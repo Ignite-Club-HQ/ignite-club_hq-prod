@@ -1,5 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
+## DEV User Management loading regression — 28 November
+- [x] Verified successful DEV backend/frontend upgrade run 46187859963 and certified identity Candid byte-for-byte against current bindings; live module d29bf6ba7924134ff23f73ac1a29d4bb34e8646fe27404920674692358925d98.
+- [ ] Diagnose authenticated deployed account-directory reads; fix indefinite loading and retain existing/deleted accounts and encrypted-name references.
+- [ ] Validate DEV directory and lifecycle regression coverage; no PROD changes or existing-account deletion.
+
 ## Safe deletion acceptance and permanent-deletion preparation — 28 November
 - [x] Validated recoverable deletion/restore and protected identities: 278 backend tests, 21 frontend tests per authentication mode, 21 OpenCloud commissioning tests and 17 active Candid contracts passed. Engine erasure refuses missing inventory/identity preparation before membership changes; restore retains holds for unresolved unlink/name coordination.
 - [x] Recorded dedicated DEV-account acceptance and held permanent-removal prerequisites in docs/opencloud/safe-account-deletion-readiness.md; no PROD, controllers, routing, environment configuration or existing accounts changed. Permanent removal is not implemented/commissioned for admission-only engines by this follow-up.
