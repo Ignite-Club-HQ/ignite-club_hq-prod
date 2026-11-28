@@ -201,4 +201,20 @@ async fn complete_private_name_suspension_sink(operation_id: String, target: Pri
         for t in i.targets.clone(){i=get(&i.request.operation_id).unwrap();i.record(t,receipt(&i,t,true),true).unwrap();save(&i);assert!(pending(&i.account.id));}
         i.phase=Phase::Done;save(&i);assert!(!pending(&i.account.id));assert_eq!(get(&i.request.operation_id).unwrap().completed.len(),3);
     }
+    #[test] fn soft_deleted_account_cannot_restore_during_private_name_coordination() {
+        let mut i = fixture();
+        i.request.operation_id = "soft-restore-private-name".into();
+        i.account.id = "soft-restore-private-name-member".into();
+        i.account.principals = vec![Principal::self_authenticating(b"soft-restore-private-name-human")];
+        let governor = Principal::self_authenticating(b"soft-restore-private-name-governor");
+        let core = super::super::CoreState { schema: super::super::SCHEMA, governor, roles: vec![], families: vec![], exclusions: vec![], challenges: vec![], external_bindings: vec![], privacy_consents: vec![], terms_acceptances: vec![], verifiers: vec![], attestation_secret: vec![], next_challenge: 0, dev_separate_principals: vec![] };
+        super::super::put_account(&i.account);
+        let record = super::super::soft_deletion::soft_delete(&core, governor, &i.account.id, 789).unwrap();
+        save(&i);
+        assert_eq!(super::super::soft_deletion::restore(&core, governor, &i.account.id), Err("Private-name suspension recovery pending".into()));
+        assert_eq!(super::super::soft_deletion::marker(&i.account.id), Some(record));
+        assert_eq!(super::super::get_account(&i.account.id).unwrap().status, AccountStatus::Suspended);
+        i.phase = Phase::Done; save(&i);
+        assert_eq!(super::super::soft_deletion::restore(&core, governor, &i.account.id).unwrap().status, AccountStatus::Active);
+    }
 }

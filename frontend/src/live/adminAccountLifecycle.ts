@@ -29,7 +29,7 @@ export function adminAccountActionError(raw: unknown): string {
   if (text.includes("restore it instead")) return "This account is deleted. Use Restore to bring it back.";
   if (text.includes("soft delete the account before")) return "Delete the account first; it can be removed permanently after that.";
   if (text.includes("permanently deleted")) return "This account was permanently deleted and can't be restored.";
-  if (text.includes("bound deletion") || text.includes("deletion registry not pinned")) return "Permanent deletion isn't switched on for this environment yet. The account stays deleted and can still be restored.";
+  if (text.includes("bound deletion") || text.includes("deletion registry not pinned") || text.includes("global account erasure and recovery are deferred")) return "Permanent deletion isn't switched on for this environment yet. The account stays deleted and can still be restored.";
   if (text.includes("deletion reservation pending") || text.includes("permanent deletion in progress") || text.includes("removal already in progress")) return "A permanent deletion is already in progress for this account. Try again shortly.";
   if (text.includes("recovery pending")) return "This account is finishing an earlier change. Try again shortly.";
   if (text.includes("app admin required") || text.includes("forbidden")) return "Your admin access couldn't be confirmed. Sign in again and retry.";

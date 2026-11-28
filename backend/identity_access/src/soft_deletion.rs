@@ -66,6 +66,8 @@ pub fn restore(core: &CoreState, caller: Principal, account_id: &str) -> Outcome
     let mut account = get_account(account_id).ok_or("Unknown account")?;
     if DELETION_TICKETS.with(|m| m.borrow().contains_key(&account_id.to_string())) { return Err("Permanent deletion in progress; cancel it first".into()); }
     if removal_intent(account_id).is_some() { return Err("Account removal already in progress".into()); }
+    if link_lifecycle().pending.iter().any(|job| job.account_id == account_id) { return Err("Unlink recovery pending".into()); }
+    if private_name_coordination::pending(account_id) { return Err("Private-name suspension recovery pending".into()); }
     account.status = record.previous_status;
     put_account(&account);
     clear(account_id);
@@ -149,5 +151,69 @@ mod tests {
         assert!(require_for_admin_erasure(&c, governor, &account).is_ok());
         soft_delete(&c, admin, &id, 5).unwrap();
         assert!(require_for_admin_erasure(&c, admin, &get_account(&id).unwrap()).is_ok());
+    }
+    #[test]
+    fn soft_delete_restore_preserve_encrypted_profile_roles_family_and_other_accounts() {
+        let (mut c, _, admin) = admin_core(b"sd-content");
+        let member = Principal::self_authenticating(b"sd-content-member");
+        let id = ensure_account(member).unwrap();
+        let other = Principal::self_authenticating(b"sd-content-other");
+        let other_id = ensure_account(other).unwrap();
+        let other_before = get_account(&other_id).unwrap();
+        let profile = Profile { account_id: id.clone(), display_name: "pii-display-name:original-encrypted-reference".into(), avatar_ref: Some("encrypted-original-photo".into()), updated_at_ns: 17, theme_preference: None, club_switcher_hint_seen_at: None };
+        put_profile_entry(&profile);
+        c.roles.push(RoleGrant { account_id: id.clone(), role: "club_admin".into(), site_id: None, club: Some("shared-club".into()), team: None });
+        c.families.push(FamilyLink { account_id: id.clone(), child_id: "retained-child".into() });
+        let core_before = encode(&c);
+        soft_delete(&c, admin, &id, 99).unwrap();
+        assert_eq!(get_profile_entry(&id), Some(profile.clone()));
+        assert_eq!(encode(&c), core_before);
+        assert_eq!(get_account(&other_id), Some(other_before.clone()));
+        assert_eq!(account_for(other).unwrap().id, other_id);
+        assert!(!account_is_erased(&id));
+        restore(&c, admin, &id).unwrap();
+        assert_eq!(get_profile_entry(&id), Some(profile));
+        assert_eq!(encode(&c), core_before);
+        assert_eq!(get_account(&other_id), Some(other_before));
+    }
+    #[test]
+    fn permanent_deletion_ticket_blocks_restore_without_losing_recoverable_marker() {
+        let (c, _, admin) = admin_core(b"sd-held");
+        let id = ensure_account(Principal::self_authenticating(b"sd-held-member")).unwrap();
+        let record = soft_delete(&c, admin, &id, 123).unwrap();
+        DELETION_TICKETS.with(|m| m.borrow_mut().insert(id.clone(), vec![0]));
+        assert_eq!(restore(&c, admin, &id), Err("Permanent deletion in progress; cancel it first".into()));
+        assert_eq!(marker(&id), Some(record));
+        assert_eq!(get_account(&id).unwrap().status, AccountStatus::Suspended);
+        DELETION_TICKETS.with(|m| m.borrow_mut().remove(&id));
+        assert_eq!(restore(&c, admin, &id).unwrap().status, AccountStatus::Active);
+    }
+    #[test]
+    fn admission_only_mode_keeps_global_erasure_closed_after_soft_deletion() {
+        let (c, _, admin) = admin_core(b"sd-admission");
+        let id = ensure_account(Principal::self_authenticating(b"sd-admission-member")).unwrap();
+        GROUP2_ADMISSION.with(|m| m.borrow_mut().set(encode(&admission::Config { member_access: true, ..Default::default() })));
+        soft_delete(&c, admin, &id, 7).unwrap();
+        assert_eq!(deferred_account_operations_clear(), Err("Global account erasure and recovery are deferred".into()));
+        assert!(!bound_deletion_released());
+        assert_eq!(get_account(&id).unwrap().status, AccountStatus::Suspended);
+        assert!(marker(&id).is_some());
+        assert_eq!(restore(&c, admin, &id).unwrap().status, AccountStatus::Active);
+    }
+    #[test]
+    fn pending_unlink_blocks_restore_and_retains_marker_until_completion() {
+        let (c, _, admin) = admin_core(b"sd-unlink");
+        let member = Principal::self_authenticating(b"sd-unlink-member");
+        let id = ensure_account(member).unwrap();
+        let record = soft_delete(&c, admin, &id, 456).unwrap();
+        let prior = link_lifecycle();
+        let mut held = prior.clone();
+        held.pending.push(UnlinkIntent { account_id: id.clone(), principal: member, version: 1, acknowledged: vec![], authorities: vec![] });
+        store_link_lifecycle(&held);
+        assert_eq!(restore(&c, admin, &id), Err("Unlink recovery pending".into()));
+        assert_eq!(marker(&id), Some(record));
+        assert_eq!(get_account(&id).unwrap().status, AccountStatus::Suspended);
+        store_link_lifecycle(&prior);
+        assert_eq!(restore(&c, admin, &id).unwrap().status, AccountStatus::Active);
     }
 }

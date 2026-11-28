@@ -10,6 +10,12 @@ export async function eraseIcpAccountAsAdmin(identity: Identity, target: IcpTarg
   let inventory: Awaited<ReturnType<typeof openAccountDeletionInventory>> | undefined;
   try {
     inventory = await openAccountDeletionInventory(target, identity, ['club_domain']);
+    // Engine admission-only deployments must never enter legacy unreserved erasure.
+    // Obtain the server-authorized ticket BEFORE revoking any club membership;
+    // the identity service's release/drain checks remain the final authority.
+    if (target.networkKind === 'cloud_engine' && inventory.revision === undefined) {
+      throw new Error('Bound deletion requires the commissioned OpenCloud registry');
+    }
     if (inventory.revision !== undefined) await client.prepareAccountDeletion(accountId, inventory.revision);
     for (const authority of inventory.targetsFor('club_domain')) {
       await inventory.validate();
