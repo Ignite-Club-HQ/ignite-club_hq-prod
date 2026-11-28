@@ -8,6 +8,7 @@ pub struct AdminAccountRow {
     pub status: AccountStatus,
     pub profile: Option<Profile>,
     pub roles: Vec<RoleGrant>,
+    pub deleted: Option<soft_deletion::SoftDeletion>,
 }
 #[derive(Clone, Debug, CandidType, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AdminAccountPage {
@@ -50,6 +51,7 @@ pub fn page(core: &CoreState, query: String, after: Option<String>, limit: u16) 
             || profile.as_ref().is_some_and(|p| p.display_name.to_lowercase().contains(&search));
         if matches && !infrastructure_only { items.push(AdminAccountRow {
             roles: core.roles.iter().filter(|r| r.account_id == account.id).cloned().collect(),
+            deleted: soft_deletion::marker(&account.id),
             account_id: account.id.clone(), principals: account.principals.clone(), status: account.status.clone(), profile,
         }); }
         if items.len() == usize::from(limit) || index == 999 {

@@ -2,13 +2,15 @@ import { useState, useEffect } from "react";
 import { adminNameReason } from "@/lib/adminNameReason";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, RefreshCw, Trash2, Search, Shield } from "lucide-react";
+import { ArrowLeft, RefreshCw, Trash2, Search, Shield, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { readAdminUserDirectory, updateAdminAccountStatus } from "@/live/adminUserDirectory";
 import { eraseIcpAccountAsAdmin } from "@/live/adminAccountDeletion";
+import { adminAccountActionError, adminAccountState, restoreAdminAccount, softDeleteAdminAccount } from "@/live/adminAccountLifecycle";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { listLiveAuditLogs } from "@/live/features/insights";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +37,9 @@ export default function IcpManageUsersPage() {
   const [roleFilter, setRoleFilter] = useState("all");
   const [teamFilter, setTeamFilter] = useState("all");
   const [refreshing, setRefreshing] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; name: string; permanent: boolean } | null>(null);
+  const [confirmText, setConfirmText] = useState("");
   const [clubSearch, setClubSearch] = useState("");
   const [teamSearch, setTeamSearch] = useState("");
   const inventory = useQuery({ queryKey: ["icp-admin-role-inventory", user?.id], enabled: isAppAdmin, queryFn: async () => {
@@ -112,14 +117,19 @@ export default function IcpManageUsersPage() {
     } catch { toast.error("Refresh failed. Please try again."); }
     finally { setRefreshing(false); }
   };
-  const change = useMutation({ mutationFn: async (input: { id: string; action: "Active" | "Suspended" | "delete" }) => {
-    if (input.action === "delete" && !confirm(`Permanently remove account ${input.id} and its club access? Existing shared club content is retained.`)) return false;
+  type AccountAction = "Active" | "Suspended" | "softDelete" | "restore" | "permanent";
+  const change = useMutation({ mutationFn: async (input: { id: string; action: AccountAction }) => {
     await withFeatureBackend("admin", { supabase: unavailable, icp: async ctx => {
-      if (input.action === "delete") await eraseIcpAccountAsAdmin(ctx.identity, ctx.target, input.id);
+      if (input.action === "permanent") await eraseIcpAccountAsAdmin(ctx.identity, ctx.target, input.id);
+      else if (input.action === "softDelete") await softDeleteAdminAccount(ctx, input.id);
+      else if (input.action === "restore") await restoreAdminAccount(ctx, input.id);
       else await updateAdminAccountStatus(ctx, input.id, input.action);
     } }, writeOnce({ shared: "app" }));
-    return true;
-  }, onSuccess: completed => { if (completed) { refresh(); toast.success("Account action completed"); } }, onError: (e: Error) => { refresh(); toast.error(e.message); } });
+    return input.action;
+  }, onSuccess: action => {
+    setPendingDelete(null); setConfirmText(""); refresh();
+    toast.success({ softDelete: "Account deleted. You can restore it from Deleted accounts.", restore: "Account restored", permanent: "Account permanently deleted. Shared club content is kept.", Active: "Account reactivated", Suspended: "Account suspended" }[action]);
+  }, onError: (e: Error) => { console.warn("[admin-accounts] action refused", e); refresh(); toast.error(adminAccountActionError(e)); } });
   const grant = useMutation({ mutationFn: async (principal: string) => {
     if (!club.trim()) throw new Error("Choose the owning club");
     const { Principal } = await import("@icp-sdk/core/principal");
@@ -130,7 +140,7 @@ export default function IcpManageUsersPage() {
   }, onSuccess: () => { refresh(); toast.success("Club role saved"); }, onError: (e: Error) => toast.error(e.message) });
   if (isLoading) return <Skeleton className="h-32 m-4" />;
   if (!isAppAdmin) return <p className="p-6 text-muted-foreground">App admins only.</p>;
-  const users = users0.filter(u => !query.trim() || [nameOf(u), u.account_id, ...u.principals.map(p => p.toText())].some(v => v.toLowerCase().includes(query.trim().toLowerCase())));
+  const users = users0.filter(u => (adminAccountState(u) === "deleted") === showDeleted).filter(u => !query.trim() || [nameOf(u), u.account_id, ...u.principals.map(p => p.toText())].some(v => v.toLowerCase().includes(query.trim().toLowerCase())));
   const clubRoles = (id: string) => { const u = users0.find(row => row.account_id === id); const aliases = new Set([id, ...(u?.principals ?? []).flatMap(p => [p.toText(), "principal:" + p.toText()])]); return (grants.data ?? []).filter(g => aliases.has(g.account_id)); };
   const roleUsers = users0.filter(u => (!club && roleFilter === "all" && teamFilter === "all") || clubRoles(u.account_id).some(g => (roleFilter === "all" || g.role === roleFilter) && (teamFilter === "all" || g.team[0] === teamFilter)));
   return <div className="max-w-4xl mx-auto p-4 space-y-5">
@@ -150,9 +160,24 @@ export default function IcpManageUsersPage() {
       <div className="divide-y">{roleUsers.map(u => <div key={u.account_id} className="py-3 flex items-center justify-between gap-2"><div className="min-w-0"><p>{nameOf(u)}</p><p className="text-xs text-muted-foreground break-all">{u.account_id}</p><div className="flex flex-wrap gap-1 mt-1">{u.roles.filter(g => g.role === "app_admin").map((g,i) => <Badge key={i}>App admin</Badge>)}{clubRoles(u.account_id).map((g,i) => <Badge key={i} variant="secondary">{g.role.replace(/_/g, " ")}{" · " + (inventory.data?.find(c => c.id === g.club[0])?.name ?? g.club[0])}{g.team[0] ? " · " + (inventory.data?.find(c => c.id === g.club[0])?.teams.find(t => t.id === g.team[0])?.name ?? g.team[0]) : ""}</Badge>)}</div>{grants.isSuccess && !clubRoles(u.account_id).length && <p className="text-xs text-muted-foreground">No club roles assigned in this view</p>}</div><Button size="sm" variant="outline" disabled={!club || grant.isPending || !u.principals[0] || !grants.isSuccess || clubRoles(u.account_id).some(g => g.role === role && (g.team[0] ?? "") === team)} onClick={() => u.principals[0] && grant.mutate(u.principals[0].toText())}><Shield className="mr-2 h-4 w-4" />Assign role</Button></div>)}</div>
       {directory.isFetchingNextPage && <p role="status">Loading remaining users…</p>}{directory.isError && <p role="alert">User directory incomplete. Refresh to retry.</p>}{!directory.hasNextPage && !directory.isFetching && grants.isSuccess && !roleUsers.length && <p>No matching users.</p>}{directory.hasNextPage && !club && <Button variant="outline" disabled={directory.isFetchingNextPage} onClick={() => directory.fetchNextPage()}>Load more users</Button>}
     </TabsContent>
-    <TabsContent value="users" className="space-y-4"><form className="flex gap-2" onSubmit={e => { e.preventDefault(); setQuery(search); }}><Input aria-label="Search users" placeholder="Name or account" value={search} onChange={e => setSearch(e.target.value)} /><Button type="submit" size="icon" aria-label="Search"><Search /></Button></form>{directory.error && <p role="alert" className="text-destructive">{directory.error.message}</p>}{directory.isPending && <Skeleton className="h-32" />}{query && (directory.hasNextPage || directory.isFetching || unlocked.isFetching) && <p role="status">Searching remaining users and encrypted names…</p>}{query && !directory.hasNextPage && !directory.isFetching && !unlocked.isFetching && !users.length && <p>No matching users.</p>}<div className="divide-y">{users.map(user => { const active = "Active" in user.status; return <div key={user.account_id} className="py-4 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-medium">{nameOf(user)}</p>{reasonOf(user) && <p className="text-xs text-muted-foreground">{reasonOf(user)} <button type="button" className="underline" onClick={() => copyReason(user)}>Copy details</button></p>}<p className="text-xs text-muted-foreground break-all">{user.account_id}</p>{user.roles.map((g,i) => <Badge key={i} variant="outline" className="mr-1">{g.role.replace(/_/g, " ")}</Badge>)}<Badge variant={active ? "secondary" : "destructive"}>{active ? "Active" : "Suspended"}</Badge></div><div className="flex gap-2"><Button size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate({ id: user.account_id, action: active ? "Suspended" : "Active" })}>{active ? "Suspend" : "Reactivate"}</Button><Button size="icon" variant="ghost" aria-label={`Delete ${user.account_id}`} disabled={change.isPending} onClick={() => change.mutate({ id: user.account_id, action: "delete" })}><Trash2 className="h-4 w-4" /></Button></div></div>; })}</div>{directory.hasNextPage && <Button variant="outline" disabled={directory.isFetchingNextPage} onClick={() => directory.fetchNextPage()}>Load more</Button>}</TabsContent>
+    <TabsContent value="users" className="space-y-4"><form className="flex gap-2" onSubmit={e => { e.preventDefault(); setQuery(search); }}><Input aria-label="Search users" placeholder="Name or account" value={search} onChange={e => setSearch(e.target.value)} /><Button type="submit" size="icon" aria-label="Search"><Search /></Button></form><div className="flex gap-2"><Button size="sm" variant={showDeleted ? "outline" : "secondary"} onClick={() => setShowDeleted(false)}>Current accounts</Button><Button size="sm" variant={showDeleted ? "secondary" : "outline"} onClick={() => setShowDeleted(true)}>Deleted accounts</Button></div>{showDeleted && !directory.hasNextPage && !directory.isPending && !users.length && <p className="text-muted-foreground">No deleted accounts.</p>}{directory.error && <p role="alert" className="text-destructive">{directory.error.message}</p>}{directory.isPending && <Skeleton className="h-32" />}{query && (directory.hasNextPage || directory.isFetching || unlocked.isFetching) && <p role="status">Searching remaining users and encrypted names…</p>}{query && !directory.hasNextPage && !directory.isFetching && !unlocked.isFetching && !users.length && <p>No matching users.</p>}<div className="divide-y">{users.map(user => { const state = adminAccountState(user); const name = nameOf(user); const deletedAt = user.deleted[0] ? new Date(Number(user.deleted[0].deleted_at_ns / 1_000_000n)).toLocaleDateString() : null; return <div key={user.account_id} className="py-4 flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><p className="font-medium">{name}</p>{reasonOf(user) && <p className="text-xs text-muted-foreground">{reasonOf(user)} <button type="button" className="underline" onClick={() => copyReason(user)}>Copy details</button></p>}<p className="text-xs text-muted-foreground break-all">{user.account_id}</p>{user.roles.map((g,i) => <Badge key={i} variant="outline" className="mr-1">{g.role.replace(/_/g, " ")}</Badge>)}<Badge variant={state === "active" ? "secondary" : "destructive"}>{state === "active" ? "Active" : state === "suspended" ? "Suspended" : `Deleted${deletedAt ? " " + deletedAt : ""}`}</Badge></div><div className="flex gap-2">{state === "deleted" ? <><Button size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate({ id: user.account_id, action: "restore" })}><RotateCcw className="mr-2 h-4 w-4" />Restore</Button><Button size="sm" variant="destructive" disabled={change.isPending} onClick={() => { setConfirmText(""); setPendingDelete({ id: user.account_id, name, permanent: true }); }}>Delete permanently</Button></> : <><Button size="sm" variant="outline" disabled={change.isPending} onClick={() => change.mutate({ id: user.account_id, action: state === "active" ? "Suspended" : "Active" })}>{state === "active" ? "Suspend" : "Reactivate"}</Button><Button size="icon" variant="ghost" aria-label={`Delete ${user.account_id}`} disabled={change.isPending} onClick={() => setPendingDelete({ id: user.account_id, name, permanent: false })}><Trash2 className="h-4 w-4" /></Button></>}</div></div>; })}</div>{directory.hasNextPage && <Button variant="outline" disabled={directory.isFetchingNextPage} onClick={() => directory.fetchNextPage()}>Load more</Button>}</TabsContent>
     <TabsContent value="audit">{audit.error && <p role="alert" className="text-destructive">{audit.error.message}</p>}{audit.data?.items.map(row => <div key={row.id} className="border-b py-3"><p>{row.action_type}</p><p className="text-xs text-muted-foreground">{new Date(Number(row.created_at_ms)).toLocaleString()}</p></div>)}</TabsContent>
     </Tabs>
+    <AlertDialog open={!!pendingDelete} onOpenChange={open => { if (!open && !change.isPending) { setPendingDelete(null); setConfirmText(""); } }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{pendingDelete?.permanent ? "Delete account permanently?" : "Delete account?"}</AlertDialogTitle>
+          <AlertDialogDescription>{pendingDelete?.permanent
+            ? <>This removes <strong>{pendingDelete?.name}</strong>'s sign-in and club access for good and can't be undone. Shared club content, results and other members' data are kept. Type DELETE to confirm.</>
+            : <><strong>{pendingDelete?.name}</strong> will be signed out of the app and moved to Deleted accounts. Nothing is erased, and you can restore the account at any time.</>}</AlertDialogDescription>
+        </AlertDialogHeader>
+        {pendingDelete?.permanent && <Input aria-label="Type DELETE to confirm" value={confirmText} onChange={e => setConfirmText(e.target.value)} placeholder="DELETE" />}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={change.isPending}>Cancel</AlertDialogCancel>
+          <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" disabled={change.isPending || (!!pendingDelete?.permanent && confirmText !== "DELETE")} onClick={e => { e.preventDefault(); if (pendingDelete) change.mutate({ id: pendingDelete.id, action: pendingDelete.permanent ? "permanent" : "softDelete" }); }}>{pendingDelete?.permanent ? "Delete permanently" : "Delete account"}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }
 // Secure-sign-in names are encrypted; app admins unlock them through the app_admin audience.

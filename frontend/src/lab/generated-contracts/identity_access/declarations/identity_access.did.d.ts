@@ -64,6 +64,7 @@ export interface AdminAccountPage {
 export interface AdminAccountRow {
   'account_id' : string,
   'status' : AccountStatus,
+  'deleted' : [] | [SoftDeletion],
   'principals' : Array<Principal>,
   'roles' : Array<RoleGrant>,
   'profile' : [] | [Profile],
@@ -574,7 +575,9 @@ export type Result_53 = { 'Ok' : PrivacyConsent } |
   { 'Err' : string };
 export type Result_54 = { 'Ok' : TermsAcceptance } |
   { 'Err' : string };
-export type Result_55 = { 'Ok' : Array<Receipt> } |
+export type Result_55 = { 'Ok' : SoftDeletion } |
+  { 'Err' : string };
+export type Result_56 = { 'Ok' : Array<Receipt> } |
   { 'Err' : string };
 export type Result_6 = { 'Ok' : WriteWindow } |
   { 'Err' : string };
@@ -614,6 +617,11 @@ export interface Snapshot {
   'groups' : Array<Group>,
   'placements' : Array<Placement>,
   'revision' : bigint,
+}
+export interface SoftDeletion {
+  'previous_status' : AccountStatus,
+  'deleted_by' : Principal,
+  'deleted_at_ns' : bigint,
 }
 export interface SourceBinding {
   'inventory_digest' : Uint8Array,
@@ -1154,6 +1162,7 @@ export interface _SERVICE {
     [bigint, bigint, string],
     Result_2
   >,
+  'restore_deleted_account' : ActorMethod<[string], Result>,
   /**
    * No-write bootstrap review: authenticate candidate receiver configuration and
    * collect management lifecycle evidence before the first inventory signature.
@@ -1262,10 +1271,15 @@ export interface _SERVICE {
   'set_theme_preference' : ActorMethod<[[] | [string]], Result_18>,
   'settle_account_deletion' : ActorMethod<[string], Result_2>,
   /**
+   * Admin-gated recoverable deletion: keeps every record, holds the account
+   * suspended, and is reversible with `restore_deleted_account`.
+   */
+  'soft_delete_account' : ActorMethod<[string], Result_55>,
+  /**
    * Fresh, authenticated full-inventory seal verification. This does not erase
    * data, release registry locks, restore histories or activate a group.
    */
-  'verify_account_removal_seals' : ActorMethod<[string], Result_55>,
+  'verify_account_removal_seals' : ActorMethod<[string], Result_56>,
   'verify_private_name_preparation' : ActorMethod<[string], Result_6>,
   'whoami' : ActorMethod<[], Result>,
   'write_approved_private_name' : ActorMethod<

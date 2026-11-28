@@ -56,6 +56,7 @@ mod membership_locations;
 mod membership_wire;
 mod membership_acceptance;
 mod admin_accounts;
+mod soft_deletion;
 mod guardian_search;
 mod private_name_audience;
 mod engine_scope;
@@ -4108,12 +4109,18 @@ fn erase_account(account_id: String) -> Outcome<()> {
     if account.principals.contains(&state.governor) {
         return Err("Governor account cannot be erased".into());
     }
+    soft_deletion::require_for_admin_erasure(&state, caller, &account)?;
     erase_account_core(&mut state, &account)?;
     store(&state);
     Ok(())
 }
 
 fn erase_account_core(state: &mut CoreState, account: &Account) -> Outcome<()> {
+    erase_account_core_inner(state, account)?;
+    soft_deletion::clear(&account.id);
+    Ok(())
+}
+fn erase_account_core_inner(state: &mut CoreState, account: &Account) -> Outcome<()> {
     if removal_intent(&account.id).is_some() { return Err("Complete receiver drain required before erasure".into()); }
     let account_id = account.id.clone();
     if account.principals.contains(&state.governor) { return Err("Governor account cannot be erased".into()); }
@@ -4501,12 +4508,31 @@ fn set_account_status(account_id: String, status: AccountStatus) -> Outcome<Acco
         return Err("Use coordinated private-name suspension".into());
     }
     if DELETION_TICKETS.with(|m|m.borrow().contains_key(&account.id)) { return Err("Deletion reservation pending".into()); }
+    if soft_deletion::marker(&account.id).is_some() { return Err("Account is deleted; restore it instead".into()); }
     if status == AccountStatus::Suspended && account.principals.contains(&state.governor) {
         return Err("Governor account cannot be suspended".into());
     }
     account.status = status;
     put_account(&account);
     Ok(account)
+}
+
+/// Admin-gated recoverable deletion: keeps every record, holds the account
+/// suspended, and is reversible with `restore_deleted_account`.
+#[ic_cdk::update]
+fn soft_delete_account(account_id: String) -> Outcome<soft_deletion::SoftDeletion> {
+    let _private_writer_lease = private_name_writer_window::enter().unwrap_or_else(|reason| ic_cdk::trap(reason));
+    let state = state();
+    if option_env!("IGNITE_PRIVATE_PROFILE_READS_REHEARSAL") == Some("1") && !private_name_writer_window::enabled() {
+        return Err("Use coordinated private-name suspension".into());
+    }
+    soft_deletion::soft_delete(&state, ic_cdk::api::msg_caller(), &account_id, ic_cdk::api::time())
+}
+
+#[ic_cdk::update]
+fn restore_deleted_account(account_id: String) -> Outcome<Account> {
+    let _private_writer_lease = private_name_writer_window::enter().unwrap_or_else(|reason| ic_cdk::trap(reason));
+    soft_deletion::restore(&state(), ic_cdk::api::msg_caller(), &account_id)
 }
 
 #[ic_cdk::update]

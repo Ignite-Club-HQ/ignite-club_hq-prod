@@ -30,6 +30,7 @@ pub async fn prepare_account_deletion(account_id: String, expected_revision: u64
     let binding=group_inventory_binding().ok_or("Deletion registry not pinned")?;
     if binding.registry_revision!=expected_revision { return Err("Deletion registry revision changed".into()); }
     let account=get_account(&account_id).ok_or("Unknown account")?;
+    soft_deletion::require_for_admin_erasure(&state(),caller,&account)?;
     if account.principals.contains(&state().governor) || removal_intent(&account_id).is_some() ||
         link_lifecycle().pending.iter().any(|j|j.account_id==account_id) { return Err("Account cannot enter bound deletion".into()); }
     let t=Ticket { account,binding };

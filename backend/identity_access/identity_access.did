@@ -42,6 +42,7 @@ type AdminAccountPage = record { next : opt text; items : vec AdminAccountRow };
 type AdminAccountRow = record {
   account_id : text;
   status : AccountStatus;
+  deleted : opt SoftDeletion;
   principals : vec principal;
   roles : vec RoleGrant;
   profile : opt Profile;
@@ -484,7 +485,8 @@ type Result_51 = variant { Ok : nat16; Err : text };
 type Result_52 = variant { Ok : Entitlement; Err : text };
 type Result_53 = variant { Ok : PrivacyConsent; Err : text };
 type Result_54 = variant { Ok : TermsAcceptance; Err : text };
-type Result_55 = variant { Ok : vec Receipt; Err : text };
+type Result_55 = variant { Ok : SoftDeletion; Err : text };
+type Result_56 = variant { Ok : vec Receipt; Err : text };
 type Result_6 = variant { Ok : WriteWindow; Err : text };
 type Result_7 = variant { Ok : CleanupAccount; Err : text };
 type Result_8 = variant { Ok : nat64; Err : text };
@@ -509,6 +511,11 @@ type Snapshot = record {
   groups : vec Group;
   placements : vec Placement;
   revision : nat64;
+};
+type SoftDeletion = record {
+  previous_status : AccountStatus;
+  deleted_by : principal;
+  deleted_at_ns : nat64;
 };
 type SourceBinding = record {
   inventory_digest : blob;
@@ -865,6 +872,7 @@ service : (Init) -> {
   reset_disposable_dev_membership_directory : (nat64, nat64, text) -> (
       Result_2,
     );
+  restore_deleted_account : (text) -> (Result);
   // No-write bootstrap review: authenticate candidate receiver configuration and
   // collect management lifecycle evidence before the first inventory signature.
   // This never pins candidate authorities, stores grants or accepts recovery.
@@ -924,9 +932,12 @@ service : (Init) -> {
   // never called `set_profile`.
   set_theme_preference : (opt text) -> (Result_18);
   settle_account_deletion : (text) -> (Result_2);
+  // Admin-gated recoverable deletion: keeps every record, holds the account
+  // suspended, and is reversible with `restore_deleted_account`.
+  soft_delete_account : (text) -> (Result_55);
   // Fresh, authenticated full-inventory seal verification. This does not erase
   // data, release registry locks, restore histories or activate a group.
-  verify_account_removal_seals : (text) -> (Result_55);
+  verify_account_removal_seals : (text) -> (Result_56);
   verify_private_name_preparation : (text) -> (Result_6);
   whoami : () -> (Result) query;
   write_approved_private_name : (text, text, opt text) -> (Result_2);

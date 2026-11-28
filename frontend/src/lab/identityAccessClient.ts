@@ -53,6 +53,8 @@ export function createIdentityAccessClient(actor: _SERVICE) {
       call(() => actor.revoke_role_scoped(accountId, role, siteId ? [siteId] : [], club ? [club] : [], team ? [team] : [])),
     setAccountStatus: (accountId: string, status: "Active" | "Suspended") =>
       call(() => actor.set_account_status(accountId, status === "Active" ? { Active: null } : { Suspended: null })),
+    softDeleteAccount: (accountId: string) => call(() => actor.soft_delete_account(accountId)),
+    restoreDeletedAccount: (accountId: string) => call(() => actor.restore_deleted_account(accountId)),
     setFamily: (accountId: string, childId: string) => call(() => actor.set_family(accountId, childId)),
     setExclusion: (accountId: string, club: string, team?: string, siteId?: string) =>
       call(() => actor.set_exclusion_scoped(accountId, siteId ? [siteId] : [], club, team ? [team] : [])),
