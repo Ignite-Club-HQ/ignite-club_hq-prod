@@ -2,8 +2,9 @@
 
 ## DEV User Management loading regression — 28 November
 - [x] Verified successful DEV backend/frontend upgrade run 46187859963 and certified identity Candid byte-for-byte against current bindings; live module d29bf6ba7924134ff23f73ac1a29d4bb34e8646fe27404920674692358925d98.
-- [ ] Diagnose authenticated deployed account-directory reads; fix indefinite loading and retain existing/deleted accounts and encrypted-name references.
-- [ ] Validate DEV directory and lifecycle regression coverage; no PROD changes or existing-account deletion.
+- [x] Reproduced and fixed a legacy-row missing-deletion-metadata render crash; bounded directory/name/role reads, plain-English read errors and retry, and completed deleted-account pagination without dropping profiles.
+- [x] 68 frontend, 11 identity-service and 8 OpenCloud regression checks passed; 17 Candid contracts match; published DEV signed-out browser and certified interface verified. Evidence: docs/opencloud/dev-user-management-regression-2026-11-28.md.
+- [ ] Authenticated deployed DEV readback: existing manual publisher/governor-access workflow now has content-free account diagnostics, but its new source must synchronize to GitHub before dispatch. User session/decryption and disposable-account Delete/Restore remain unavailable; no live-success claim or PROD changes.
 
 ## Safe deletion acceptance and permanent-deletion preparation — 28 November
 - [x] Validated recoverable deletion/restore and protected identities: 278 backend tests, 21 frontend tests per authentication mode, 21 OpenCloud commissioning tests and 17 active Candid contracts passed. Engine erasure refuses missing inventory/identity preparation before membership changes; restore retains holds for unresolved unlink/name coordination.
