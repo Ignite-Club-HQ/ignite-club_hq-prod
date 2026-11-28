@@ -1,23 +1,23 @@
 {
   "canisters": {
-    "identity_access": "cc0a411486754f0a21fb2b154c61fa57b6084271",
+    "identity_access": "c741260ad1d95ea1536e97d5991781cf0cef765c",
     "placement_registry": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "migration_coordinator": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "secret_workload_identity": "cc0a411486754f0a21fb2b154c61fa57b6084271",
-    "pii_access_control": "cc0a411486754f0a21fb2b154c61fa57b6084271",
+    "pii_access_control": "c741260ad1d95ea1536e97d5991781cf0cef765c",
     "timer_jobs": "cc0a411486754f0a21fb2b154c61fa57b6084271",
-    "club_domain": "0a4fa218c47b120baefc084eb19b673088603717",
-    "events_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
+    "club_domain": "e0e0df61e7cc1d9d99c9963583ec7c9f827e85da",
+    "events_domain": "e0e0df61e7cc1d9d99c9963583ec7c9f827e85da",
     "competition_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "mini_league_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
-    "messaging_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
-    "notification_queue": "cc0a411486754f0a21fb2b154c61fa57b6084271",
+    "messaging_domain": "86470b3564b9e7bca4cae5881f4abc579b773750",
+    "notification_queue": "e0e0df61e7cc1d9d99c9963583ec7c9f827e85da",
     "media_metadata": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "media_blob_store": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "vault_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "club_points_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
     "insights_domain": "cc0a411486754f0a21fb2b154c61fa57b6084271",
-    "shard_router": "cc0a411486754f0a21fb2b154c61fa57b6084271"
+    "shard_router": "628d1cc322c5feac1066c941642f617c9bed5c54"
   },
-  "updatedAt": "2026-11-22T02:38:08.341Z"
+  "updatedAt": "2026-11-25T04:52:49.485Z"
 }

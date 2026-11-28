@@ -754,3 +754,11 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Create and verify the single open PR #1721 targeting main; rerun 85 policy/safety and 369 backend tests successfully, without accepting, merging, deploying or dispatching commissioning.
 - [x] Reproduce frontend CI's fixture-path failure and correct module-relative inventory loading; exact frontend command now passes 39/39, root focused checks 85/85.
 - [ ] Confirm final draft-head synchronization and remote CI for PR #1721; initial c84258ff1 passed both security workflows and authorization/Rust jobs, but frontend CI reproduced a test inventory working-directory error. Corrected module-relative fixture loading; follow-up commits await platform branch synchronization and automatic CI rerun.
+
+
+
+## OpenCloud PROD admission-only commissioning — 28 November
+- [x] Add a governor-authorized, existing-account OpenCloud PROD commissioning path with immutable 31-backend pins, additive receipt storage, exact closed-registry and 24-reader verification, and no management-history or recovery-witness dependency.
+- [x] Extend the existing PROD source-build and commissioning workflow to verify live modules/controllers, apply only admission settings, commission member access, configure membership discovery, and emit readback evidence; stop before live mutations.
+- [x] Add bounded read-only account/profile and encrypted-name-presence diagnostics; never invent, import, decrypt for reporting, or overwrite names.
+- [x] Run focused Rust, deployment-policy, workflow, interface, and regression validation; prepare the PR and exact reviewed deployment procedure.
