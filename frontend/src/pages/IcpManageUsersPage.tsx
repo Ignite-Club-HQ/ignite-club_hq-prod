@@ -92,17 +92,28 @@ export default function IcpManageUsersPage() {
     retry: false, networkMode: "always",
     queryFn: ({ signal }) => withFeatureBackend("admin", { supabase: unavailable, icp: async ctx => {
       let stage = 'route';
+      const attempt = new AbortController();
+      const cancel = () => attempt.abort();
+      if (signal.aborted) cancel();
+      else signal.addEventListener('abort', cancel, { once: true });
       try {
         return await withReadDeadline((async () => {
           const { unlockAdminUserNames } = await import("@/live/adminUserNames");
           const reasons = new Map<string, string>();
-          const names = await unlockAdminUserNames(ctx, users0.map(u => ({ account_id: u.account_id, principals: u.principals, display_name: u.profile[0]?.display_name ?? null })), reasons, { onStage: next => { stage = next; } });
+          const names = await unlockAdminUserNames(ctx, users0.map(u => ({ account_id: u.account_id, principals: u.principals, display_name: u.profile[0]?.display_name ?? null })), reasons, { onStage: next => { stage = next; }, signal: attempt.signal });
           return { names, reasons };
-        })(), "Name unlocking", 30_000, signal);
+        // Match the existing 20s opening + 120s protected read + 20s closing
+        // ceilings, rather than killing valid key work at an unrelated 30s.
+        })(), "Name unlocking", 160_000, signal);
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error);
         console.warn(`[admin-names] ${stage} stage failed`, error);
         throw new Error(`Name unlocking ${stage} stage failed: ${raw}`, { cause: error });
+      } finally {
+        // Deadline/cancellation must retire the inner crypto work too; late
+        // replies cannot populate caches or overlap a replacement attempt.
+        attempt.abort();
+        signal.removeEventListener('abort', cancel);
       }
     } }, { shared: "app" }),
   });

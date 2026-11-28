@@ -1,5 +1,11 @@
 # Roadmap — launch the live (PROD) system
 
+## DEV shared admin-key timeout investigation — 28 November
+- [x] Verified both deployed DEV PII shared-key interfaces/module hashes; both public verification-key relays succeeded and anonymous shared-key requests were refused. No accounts or PROD changed.
+- [x] Corrected the supplied live `vetkey`-stage premature 30-second outer cutoff against the existing bounded route/key/closing workflow; isolated and identified shared-key versus personal fallback failures.
+- [x] Corrected mixed-page relay candidates, parallel key reads and inner cancellation; 137 focused checks passed per sign-in mode (274 total). Evidence: docs/opencloud/dev-admin-name-key-check-2026-11-28.md.
+- [ ] Actual signed-in DEV shared-key derivation, copy/backfill status and name-unlocking latency: blocked by unavailable II admin session; live public-key/anonymous checks do not prove name decryption.
+
 ## Shared app-admin encrypted names — 28 November
 - [x] Add a dedicated per-PII-canister app-admin name scope with rotating shared keys, exact original-name binding, additive migration and fail-closed current-admin authorization.
 - [x] Maintain encrypted admin copies on registration/name changes and automatically backfill them after the owner's next sign-in; preserve personal and club keys and account lifecycle behavior.

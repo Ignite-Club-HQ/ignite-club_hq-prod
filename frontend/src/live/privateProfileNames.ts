@@ -2,7 +2,7 @@ import { Principal } from "@icp-sdk/core/principal";
 import { IbeCiphertext } from "@icp-sdk/vetkeys";
 import type { FeatureBackendContext } from "./featureRouter";
 import { connectLivePiiAccessControl } from "./domains";
-import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, fetchAppAdminNameVetKey, clubNamePiiId, appAdminNamePiiId, appAdminNameGeneration, CLUB_NAME_SCHEME_PREFIX, APP_ADMIN_NAME_SCHEME_PREFIX } from "./piiVetKeys";
+import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, fetchAppAdminNameVetKey, prewarmPiiVerificationKey, clubNamePiiId, appAdminNamePiiId, appAdminNameGeneration, CLUB_NAME_SCHEME_PREFIX, APP_ADMIN_NAME_SCHEME_PREFIX } from "./piiVetKeys";
 import { unwrapCandid } from "./features/candid";
 import type { PrivateProfileAuthorityResolver } from "./privateProfileAuthority";
 import type { PrivateProfileAudience } from './privateProfileAudience';
@@ -325,7 +325,7 @@ export async function refreshPrivateOwnClubNames(
   }
 }
 
-async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}): Promise<Map<string, string>> {
+async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
   active();
   const { actor } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
   active();
@@ -333,12 +333,14 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // fetch it at the same time as the locked names instead of afterwards.
   // The server still checks membership on both requests; a refused early
   // fetch falls back to the normal ordered fetch below.
+  if (audience?.kind === 'app_admin') prewarmPiiVerificationKey(ctx);
   const earlyClubKey = audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
     ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, subjects, audience, active)).catch(() => undefined)
     : undefined;
-  const earlyAdminKey = audience?.kind === 'app_admin' && field === FIELD && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
-    ? Promise.resolve().then(() => fetchAppAdminNameVetKey(ctx, subjects, audience, active)).catch(() => undefined)
-    : undefined;
+  // Unlike a club, a directory can mix current shared copies with originals.
+  // The shared relay requires EVERY supplied subject to have a current copy;
+  // requesting it before inspecting ciphertext wastes a refused request and
+  // can hold a mixed page behind an unrelated person's missing copy.
   const rows = await unwrapCandid(
     audience ? actor.get_private_profile_names_batch(subjects, audience) : actor.get_encrypted_pii_batch(subjects, field, "profile_display", "Read authorized personal details"),
     "Read private display names",
@@ -355,6 +357,9 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   const adminGeneration = adminRows.length ? appAdminNameGeneration(adminRows[0].master_key_id) : null;
   if (adminRows.length && (!audience || audience.kind !== 'app_admin' || field !== FIELD || !adminGeneration || adminRows.some(row => appAdminNameGeneration(row.master_key_id) !== adminGeneration))) throw new Error('Invalid app-admin name key scope.');
   const individualRows = validRows.filter(row => !clubRows.includes(row) && !adminRows.includes(row));
+  if (audience?.kind === 'app_admin') console.info('[admin-names] authorized name batch', {
+    sharedCopies: adminRows.length, personalFallbacks: individualRows.length,
+  });
   const strictSharedClub = clubNameDisplaysActive(ctx.target) && audience?.kind === 'club';
   // A team has no independently derived member-name key after cutover.
   if (clubNameDisplaysActive(ctx.target) && audience?.kind === 'team') {
@@ -366,13 +371,39 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // session saves the club copy; this never decrypts originals.
   if (strictSharedClub && !clubRows.length) return new Map();
   if ((individualRows.length && !strictSharedClub) || clubRows.length || adminRows.length) phase('vetkey');
-  const keys = individualRows.length && !strictSharedClub ? await fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: active, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }) : new Map();
-  const clubKey = clubRows.length && audience ? ((await earlyClubKey) ?? await fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)) : undefined;
-  let adminKey = adminRows.length && audience ? await earlyAdminKey : undefined;
-  if (adminRows.length && audience && adminGeneration && adminKey?.generation !== adminGeneration) {
-    adminKey = await fetchAppAdminNameVetKey(ctx, adminRows.map(row => row.pii_id), audience, active, adminGeneration);
-  }
-  if (audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== (strictSharedClub ? clubRows.length : validRows.length)) throw new Error('Private-name keys were not authorized.');
+  const partialAdmin = audience?.kind === 'app_admin' && !!onNameError;
+  const keyRead = async <T>(ids: string[], label: string, read: (guard: () => void) => Promise<T>, timeoutMs: number): Promise<T | undefined> => {
+    if (!partialAdmin) return read(active);
+    let retired = false;
+    const guard = () => {
+      if (retired) throw new Error(`${label} read retired.`);
+      active();
+    };
+    try {
+      // A missing personal copy must not strand current shared names. A held
+      // task is retired before it can decrypt/cache a late reply.
+      return await boundedAuthorityCheck(() => read(guard), `${label} stage timed out.`, timeoutMs);
+    } catch (error) {
+      active();
+      ids.forEach(id => onNameError?.(id, error));
+      return undefined;
+    } finally { retired = true; }
+  };
+  // Independent shared and personal requests overlap; a refused fallback
+  // never discards an already authorized shared copy in partial admin mode.
+  const [individualKeys, clubKey, adminKey] = await Promise.all([
+    individualRows.length && !strictSharedClub
+      ? keyRead(individualRows.map(row => row.pii_id), 'Personal-name fallback', guard => fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: guard, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }), 20_000)
+      : Promise.resolve(new Map<string, import('@icp-sdk/vetkeys').VetKey>()),
+    clubRows.length && audience
+      ? (async () => (await earlyClubKey) ?? await fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active))()
+      : undefined,
+    adminRows.length && audience && adminGeneration
+      ? keyRead(adminRows.map(row => row.pii_id), 'Shared admin-name key', guard => fetchAppAdminNameVetKey(ctx, adminRows.map(row => row.pii_id), audience, guard, adminGeneration), 120_000)
+      : undefined,
+  ]);
+  const keys = individualKeys ?? new Map();
+  if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== (strictSharedClub ? clubRows.length : validRows.length)) throw new Error('Private-name keys were not authorized.');
   active();
   phase('decrypt');
   const out = new Map<string, string>();
@@ -394,7 +425,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   return out;
 }
 
-async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void): Promise<Map<string, string>> {
+async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retired = false;
   let phase: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm' = 'ciphertext';
@@ -404,7 +435,7 @@ async function boundedRead(ctx: FeatureBackendContext, subjects: string[], activ
   };
   try {
     return await Promise.race([
-      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }),
+      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }, onNameError),
       new Promise<Map<string, string>>((resolve, reject) => {
         // Cross-group team names require PII -> Identity -> Club double
         // verification and a fresh vetKey. A timed-out *pinned DEV team*
@@ -533,7 +564,10 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
       options.onStep?.('ciphertext');
       let part: Map<string, string>;
       try {
-        part = await boundedRead(route, subjects, routeActive, options.audience, options.onStep);
+        part = await boundedRead(route, subjects, routeActive, options.audience, options.onStep,
+          partial && options.audience?.kind === 'app_admin'
+            ? (subject, error) => { active(); subjectFailures.set(`${authority}\u0000${subject}`, error); }
+            : undefined);
       } catch (error) {
         // Partial mode: the server refuses a whole batch when any one subject
         // fails (e.g. a moved or unfinished account). Re-ask for each person

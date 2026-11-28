@@ -5,7 +5,7 @@ import type { FeatureBackendContext } from "./featureRouter";
 const mocks = vi.hoisted(() => ({ register: vi.fn(), read: vi.fn(), scopedRead: vi.fn(), keys: vi.fn(), clubKey: vi.fn(), adminKey: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(), rehearsal: vi.fn(), refresh: vi.fn(), lifecycleRead: vi.fn(), adminRead: vi.fn(), adminRefresh: vi.fn() }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: mocks.rehearsal }));
 vi.mock("./domains", () => ({ connectLivePiiAccessControl: vi.fn(async () => ({ actor: { register_pii: mocks.register, get_encrypted_pii_batch: mocks.read, get_private_profile_names_batch: mocks.scopedRead, refresh_private_club_name_lifecycle: mocks.refresh, read_private_club_name_lifecycle: mocks.lifecycleRead, read_private_app_admin_name_lifecycle: mocks.adminRead, refresh_private_app_admin_name_lifecycle: mocks.adminRefresh } })) }));
-vi.mock("./piiVetKeys", () => ({ encryptPiiText: mocks.encrypt, fetchPiiVetKeys: mocks.keys, fetchClubNameVetKey: mocks.clubKey, fetchAppAdminNameVetKey: mocks.adminKey, clubNamePiiId: (id: string) => `clubnames:${id}`, appAdminNamePiiId: (generation: bigint) => `appadminnames:${generation}`, appAdminNameGeneration: (scheme: string) => scheme.startsWith('vetkey-app-admin-names-v1:') ? BigInt(scheme.slice('vetkey-app-admin-names-v1:'.length)) : null, CLUB_NAME_SCHEME_PREFIX: 'vetkey-club-names-v1:', APP_ADMIN_NAME_SCHEME_PREFIX: 'vetkey-app-admin-names-v1:' }));
+vi.mock("./piiVetKeys", () => ({ encryptPiiText: mocks.encrypt, fetchPiiVetKeys: mocks.keys, fetchClubNameVetKey: mocks.clubKey, fetchAppAdminNameVetKey: mocks.adminKey, prewarmPiiVerificationKey: vi.fn(), clubNamePiiId: (id: string) => `clubnames:${id}`, appAdminNamePiiId: (generation: bigint) => `appadminnames:${generation}`, appAdminNameGeneration: (scheme: string) => scheme.startsWith('vetkey-app-admin-names-v1:') ? BigInt(scheme.slice('vetkey-app-admin-names-v1:'.length)) : null, CLUB_NAME_SCHEME_PREFIX: 'vetkey-club-names-v1:', APP_ADMIN_NAME_SCHEME_PREFIX: 'vetkey-app-admin-names-v1:' }));
 vi.mock("@icp-sdk/vetkeys", () => ({ IbeCiphertext: { deserialize: () => ({ decrypt: mocks.decrypt }) } }));
 
 import { hydratePrivateProfileNames, readPrivateOwnProfileName, preparePrivateOwnProfileName, privateProfileNameReference, refreshPrivateOwnClubNames, refreshPrivateOwnAdminName, NAME_NOT_SHARED_YET } from "./privateProfileNames";
@@ -748,7 +748,85 @@ describe('shared app-admin encrypted name copies', () => {
     ], { audience: adminScope });
     expect(rows.every(row => row.display_name === 'Paul Cranwell')).toBe(true);
     expect(mocks.adminKey).toHaveBeenCalledOnce();
+    expect(mocks.adminKey).toHaveBeenCalledWith(ctx, [subject], adminScope, expect.any(Function), 1n);
     expect(mocks.keys).toHaveBeenCalledWith(ctx, [other], 'display_name', expect.objectContaining({ audience: adminScope }));
+  });
+
+  it('does not request a shared key for a directory containing only unbackfilled originals', async () => {
+    mocks.scopedRead.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-ibe-v1', ciphertext: [9] }] });
+    const rows = await hydratePrivateProfileNames(ctx, [{ display_name: reference }], { audience: adminScope });
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.adminKey).not.toHaveBeenCalled();
+    expect(mocks.keys).toHaveBeenCalledOnce();
+  });
+
+  it('allows a cold shared derivation beyond thirty seconds without deriving personal keys', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.scopedRead.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-app-admin-names-v1:1', ciphertext: [9] }] });
+      mocks.adminKey.mockImplementation(() => new Promise(resolve => setTimeout(() => resolve({ generation: 1n, key: 'admin-key' }), 35_000)));
+      const pending = hydratePrivateProfileNames(ctx, [{ display_name: reference }], { audience: adminScope, partialNames: true });
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect((await pending)[0].display_name).toBe('Paul Cranwell');
+      expect(mocks.adminKey).toHaveBeenCalledOnce();
+      expect(mocks.keys).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retains current shared names when an unrelated personal fallback is refused', async () => {
+    mocks.scopedRead.mockResolvedValue({ Ok: [
+      { pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-app-admin-names-v1:1', ciphertext: [9] },
+      { pii_id: other, field_id: 'display_name', master_key_id: 'vetkey-ibe-v1', ciphertext: [9] },
+    ] });
+    mocks.keys.mockRejectedValue(new Error('Personal fallback refused'));
+    const rows = await hydratePrivateProfileNames(ctx, [
+      { display_name: reference },
+      { display_name: privateProfileNameReference(authority, other) },
+    ], { audience: adminScope, partialNames: true });
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(rows[1].display_name).toBeNull();
+    expect(rows[1].name_error).toBe('Personal fallback refused');
+    expect(mocks.adminKey).toHaveBeenCalledOnce();
+    expect(mocks.scopedRead).toHaveBeenCalledOnce();
+  });
+
+  it('overlaps shared derivation with a stalled personal fallback and retires that fallback at its deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.scopedRead.mockResolvedValue({ Ok: [
+        { pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-app-admin-names-v1:1', ciphertext: [9] },
+        { pii_id: other, field_id: 'display_name', master_key_id: 'vetkey-ibe-v1', ciphertext: [9] },
+      ] });
+      mocks.keys.mockImplementation(() => new Promise(() => {}));
+      const pending = hydratePrivateProfileNames(ctx, [
+        { display_name: reference },
+        { display_name: privateProfileNameReference(authority, other) },
+      ], { audience: adminScope, partialNames: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(mocks.adminKey).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(20_000);
+      const rows = await pending;
+      expect(rows[0].display_name).toBe('Paul Cranwell');
+      expect(rows[1].name_error).toBe('Personal-name fallback stage timed out.');
+      const guard = mocks.keys.mock.calls[0][3].assertActive;
+      expect(() => guard()).toThrow('retired');
+      expect(mocks.scopedRead).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('never derives any admin key after a cancelled ciphertext request returns late', async () => {
+    const controller = new AbortController();
+    let release: (value: unknown) => void = () => {};
+    mocks.scopedRead.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    const pending = hydratePrivateProfileNames(ctx, [{ display_name: reference }], { audience: adminScope, signal: controller.signal });
+    const rejected = expect(pending).rejects.toThrow('cancelled');
+    await vi.waitFor(() => expect(mocks.scopedRead).toHaveBeenCalledOnce());
+    controller.abort();
+    release({ Ok: [{ pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-app-admin-names-v1:1', ciphertext: [9] }] });
+    await rejected;
+    expect(mocks.adminKey).not.toHaveBeenCalled();
+    expect(mocks.keys).not.toHaveBeenCalled();
+    expect(mocks.decrypt).not.toHaveBeenCalled();
   });
 
   it('backfills automatically without manual name entry and skips a current copy on the next sign-in', async () => {

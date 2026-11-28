@@ -16,7 +16,7 @@ describe('admin users names-only cross-group requests', () => {
     mocks.hydrate.mockResolvedValue([{ display_name: 'Member One' }, { display_name: 'Member Two' }]);
     const names = await unlockAdminUserNames(ctx, rows);
     expect([...names]).toEqual([['account-0', 'Member One'], ['account-1', 'Member Two']]);
-    expect(mocks.hydrate).toHaveBeenCalledWith(ctx, rows, { audience: { kind: 'app_admin', authority: identity, resource: 'all', profile_revision: 0n }, partialNames: true, resolveAuthority: mocks.resolve, onStep: undefined });
+    expect(mocks.hydrate).toHaveBeenCalledWith(ctx, rows, { audience: { kind: 'app_admin', authority: identity, resource: 'all', profile_revision: 0n }, partialNames: true, resolveAuthority: mocks.resolve, onStep: undefined, signal: undefined });
   });
   it('uses the saved original alias rather than the first login alias', async () => {
     const ctx = { target: { canisterIds: { identity_access: 'mq2sj-fiaaa-aaaal-qxlqa-cai' } } } as unknown as FeatureBackendContext;

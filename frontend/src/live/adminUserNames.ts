@@ -6,7 +6,7 @@ export async function unlockAdminUserNames(
   ctx: FeatureBackendContext,
   rows: ReadonlyArray<{ account_id: string; principal?: Principal; principals?: readonly Principal[]; display_name: string | null }>,
   reasons?: Map<string, string>,
-  options: { onStage?: (stage: string) => void } = {},
+  options: { onStage?: (stage: string) => void; signal?: AbortSignal } = {},
 ): Promise<Map<string, string>> {
   const identity = ctx.target.canisterIds.identity_access;
   const wanted = rows.flatMap(row => {
@@ -29,6 +29,7 @@ export async function unlockAdminUserNames(
     partialNames: true,
     resolveAuthority: createAdminNameAuthorityResolver(ctx),
     onStep: options.onStage,
+    signal: options.signal,
   });
   console.info('[admin-names] directory unlock completed', { durationMs: Math.round(performance.now() - started), unlocked: out.filter(row => !!row.display_name).length, requested: wanted.length });
   const names = new Map<string, string>();

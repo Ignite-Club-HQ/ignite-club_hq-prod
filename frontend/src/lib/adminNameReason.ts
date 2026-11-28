@@ -3,6 +3,8 @@
 export function adminNameReason(raw: string | undefined | null): string {
   const text = (raw ?? "").toLowerCase();
   if (!text) return "Couldn't unlock this name.";
+  if (text.includes("personal-name fallback") && text.includes("timed out")) return "This name still needs its shared admin copy. Its personal key took too long to unlock.";
+  if (text.includes("shared admin-name key") && text.includes("timed out")) return "The shared admin-name key took too long to unlock. Refresh to try again.";
   if (text.includes("timed out")) return "Unlocking took too long. Tap refresh to try again.";
   if (text.includes("ciphertext stage")) return "The encrypted names couldn't be loaded. Refresh to try again.";
   if (text.includes("vetkey stage")) return "The shared admin-name key couldn't be unlocked. Refresh to try again.";

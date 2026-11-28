@@ -2,12 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const m = vi.hoisted(() => ({ admin: true, read: vi.fn(), status: vi.fn(), erase: vi.fn(), soft: vi.fn(), restore: vi.fn() }));
+const m = vi.hoisted(() => ({ admin: true, read: vi.fn(), status: vi.fn(), erase: vi.fn(), soft: vi.fn(), restore: vi.fn(), unlock: vi.fn() }));
 vi.mock("@/hooks/useIsAppAdmin", () => ({ useIsAppAdmin: () => ({ isAppAdmin: m.admin, isLoading: false }) }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "admin-1" } }) }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_: string, h: { icp: (ctx: unknown) => unknown }) => h.icp({ identity: "signed-in", target: "mainnet" }) }));
 vi.mock("@/live/adminUserDirectory", async importOriginal => ({ ...await importOriginal<typeof import("@/live/adminUserDirectory")>(), readAdminUserDirectory: m.read, updateAdminAccountStatus: m.status }));
 vi.mock("@/live/adminAccountDeletion", () => ({ eraseIcpAccountAsAdmin: m.erase }));
+vi.mock("@/live/adminUserNames", () => ({ unlockAdminUserNames: m.unlock }));
 vi.mock("@/live/adminAccountLifecycle", async importOriginal => ({ ...await importOriginal<typeof import("@/live/adminAccountLifecycle")>(), softDeleteAdminAccount: m.soft, restoreAdminAccount: m.restore }));
 vi.mock("@/live/features/insights", () => ({ listLiveAuditLogs: vi.fn() }));
 import Page from "./IcpManageUsersPage";
@@ -17,6 +18,38 @@ function deletedAccount() {
   m.read.mockResolvedValue({ items: [{ account_id: "account-1", principals: [], profile: [{ display_name: "Alex" }], status: { Suspended: null }, roles: [], deleted: [{ deleted_at_ns: 123000000n }] }], next: [] });
 }
 describe("live ICP admin users", () => {
+  it('does not kill a valid cold name unlock at the old thirty-second deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      m.read.mockResolvedValue({ items: [{ account_id: 'account-1', principals: [], profile: [{ display_name: 'pii-display-name:v1:pii:subject' }], status: { Active: null }, roles: [], deleted: [] }], next: [] });
+      let release: (names: Map<string, string>) => void = () => {};
+      m.unlock.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+      const client = open();
+      await vi.waitFor(() => expect(m.unlock).toHaveBeenCalledOnce());
+      const signal = m.unlock.mock.calls[0][3].signal as AbortSignal;
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(signal.aborted).toBe(false);
+      expect(client.getQueryState(['icp-admin-user-names', 'admin-1', 'account-1'])?.status).toBe('pending');
+      release(new Map([['account-1', 'Saved name']]));
+      await vi.waitFor(() => expect(client.getQueryState(['icp-admin-user-names', 'admin-1', 'account-1'])?.status).toBe('success'));
+      expect(signal.aborted).toBe(true);
+      expect(m.unlock).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('retires stalled inner name work at the full bounded deadline without automatic retries', async () => {
+    vi.useFakeTimers();
+    try {
+      m.read.mockResolvedValue({ items: [{ account_id: 'account-1', principals: [], profile: [{ display_name: 'pii-display-name:v1:pii:subject' }], status: { Active: null }, roles: [], deleted: [] }], next: [] });
+      m.unlock.mockImplementation(() => new Promise(() => {}));
+      const client = open();
+      await vi.waitFor(() => expect(m.unlock).toHaveBeenCalledOnce());
+      const signal = m.unlock.mock.calls[0][3].signal as AbortSignal;
+      await vi.advanceTimersByTimeAsync(160_000);
+      await vi.waitFor(() => expect(client.getQueryState(['icp-admin-user-names', 'admin-1', 'account-1'])?.status).toBe('error'));
+      expect(signal.aborted).toBe(true);
+      expect(m.unlock).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
   it("keeps pre-deletion cached account rows visible and reactivates their exact account", async () => {
     m.read.mockResolvedValue({ items: [{ account_id: "legacy-account", principals: [], profile: [], status: { Suspended: null }, roles: [] }], next: [] });
     const client = open(); await waitFor(() => expect(client.getQueryState(["icp-admin-users", "admin-1"])?.status).toBe("success"));
