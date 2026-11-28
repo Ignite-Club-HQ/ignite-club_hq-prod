@@ -1,5 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
+## Faster cold app-admin name reads — 28 November
+- [x] Overlapped pinned OpenCloud public-key warming and registry/approval reads; coalesced only overlapping complete closing checks, retaining all server permissions, encryption and fresh final evidence.
+- [x] Passed 147 focused checks per sign-in mode (294 total); controlled 7s/9s metadata waits overlap rather than sum. Evidence: docs/opencloud/admin-cold-unlock-performance-2026-11-28.md. No backend, mainnet or PROD deployment changes.
+- [ ] Actual signed-in DEV cold-unlock latency: blocked by unavailable II admin session; anonymous DEV metadata benchmarking was refused, so no live speed claim.
+
 ## DEV shared admin-key timeout investigation — 28 November
 - [x] Verified both deployed DEV PII shared-key interfaces/module hashes; both public verification-key relays succeeded and anonymous shared-key requests were refused. No accounts or PROD changed.
 - [x] Corrected the supplied live `vetkey`-stage premature 30-second outer cutoff against the existing bounded route/key/closing workflow; isolated and identified shared-key versus personal fallback failures.

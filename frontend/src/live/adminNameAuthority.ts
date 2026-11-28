@@ -66,6 +66,11 @@ export function createAdminNameAuthorityResolver(ctx: FeatureBackendContext): Pr
     active();
     const { actor } = await connectLiveShardRouter(ctx.target, identity);
     active();
+    // The OpenCloud approval and registry are independent consensus reads.
+    // Start both, then compare their complete revisions/hash before accepting
+    // either. A refused speculative read remains a refusal, never a fallback.
+    const approvalRead = engine ? actor.read_routing_approval(anchor.targetAlias) : undefined;
+    void approvalRead?.catch(() => {});
     const { readPinnedGroupRegistry } = await import('./groupRegistryPager');
     active();
     if (!anchor) throw new Error('The approved name-store directory is unavailable.');
@@ -85,7 +90,7 @@ export function createAdminNameAuthorityResolver(ctx: FeatureBackendContext): Pr
     if (anchor.configurationRevision !== undefined && anchor.approvedConfiguration && registry.configurationRevision === BigInt(anchor.configurationRevision)) {
       if (configuration !== anchor.approvedConfiguration) throw new Error('Name-store configuration changed.');
     } else {
-      const reply = await actor.read_routing_approval(anchor.targetAlias);
+      const reply = await (approvalRead ?? actor.read_routing_approval(anchor.targetAlias));
       active();
       const approval = 'Ok' in reply ? reply.Ok[0] : undefined;
       const ids = registry.groups.map(g => g.id).sort();
@@ -105,9 +110,35 @@ export function createAdminNameAuthorityResolver(ctx: FeatureBackendContext): Pr
     accountAuthoritiesFromRegistry(registry, binding);
     return { registry, binding };
   };
+  // G1/G2 closing checks overlap after decryption. Share only the currently
+  // running COMPLETE collect; a later confirmation must start fresh evidence.
+  let closingRead: Promise<Awaited<ReturnType<typeof inspect>>> | undefined;
+  const inspectClosing = () => {
+    active();
+    if (!engine) return inspect();
+    if (closingRead) return closingRead;
+    const pending = inspect();
+    closingRead = pending;
+    void pending.finally(() => { if (closingRead === pending) closingRead = undefined; }).catch(() => {});
+    return pending;
+  };
+  const prewarmedAuthorities = new Set<string>();
   let resolver: Promise<PrivateProfileAuthorityResolver> | undefined;
   return async authority => {
     active();
+    if (engine && pinned && !prewarmedAuthorities.has(authority)) {
+      const full = JSON.parse(import.meta.env.IGNITE_LIVE_OPENCLOUD_IDS_JSON || '{}') as Record<string, string>;
+      // Public verification material only: no encrypted names, private keys
+      // or reader permission are requested before the full registry proof.
+      // Never warm an arbitrary profile pointer outside this build's pins.
+      if ([full.g1_pii_access_control, full.g2_pii_access_control].includes(authority)) {
+        prewarmedAuthorities.add(authority);
+        void import('./piiVetKeys').then(({ prewarmPiiVerificationKey }) => {
+          active();
+          prewarmPiiVerificationKey({ identity, target: { ...ctx.target, canisterIds: { ...ctx.target.canisterIds, pii_access_control: authority } } });
+        }).catch(() => {});
+      }
+    }
     resolver ??= (async () => {
       const first = await inspect();
       active();
@@ -115,7 +146,7 @@ export function createAdminNameAuthorityResolver(ctx: FeatureBackendContext): Pr
       return createPrivateProfileAuthorityResolver(ctx, first.binding, async () => {
         active();
         if (opening) { opening = false; return first.registry; }
-        return (await inspect()).registry;
+        return (await inspectClosing()).registry;
       });
     })();
     const lease = await (await resolver)(authority);
