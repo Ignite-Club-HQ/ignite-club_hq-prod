@@ -21,7 +21,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import UserAnalyticsTab from "@/components/admin/UserAnalyticsTab";
-import { icpListTeams } from "@/lib/icpClubTeamLookup";
 import { useAuth } from "@/hooks/useAuth";
 
 const unavailable = async (): Promise<never> => { throw new Error("Internet Identity connection required"); };
@@ -91,12 +90,21 @@ export default function IcpManageUsersPage() {
   const unlocked = useQuery({
     queryKey: ["icp-admin-user-names", user?.id, lockedKey], enabled: isAppAdmin && lockedKey !== "", staleTime: 5 * 60_000,
     retry: false, networkMode: "always",
-    queryFn: ({ signal }) => withReadDeadline(withFeatureBackend("admin", { supabase: unavailable, icp: async ctx => {
-      const { unlockAdminUserNames } = await import("@/live/adminUserNames");
-      const reasons = new Map<string, string>();
-      const names = await unlockAdminUserNames(ctx, users0.map(u => ({ account_id: u.account_id, principals: u.principals, display_name: u.profile[0]?.display_name ?? null })), reasons);
-      return { names, reasons };
-    } }, { shared: "app" }), "Name unlocking", 30_000, signal),
+    queryFn: ({ signal }) => withFeatureBackend("admin", { supabase: unavailable, icp: async ctx => {
+      let stage = 'route';
+      try {
+        return await withReadDeadline((async () => {
+          const { unlockAdminUserNames } = await import("@/live/adminUserNames");
+          const reasons = new Map<string, string>();
+          const names = await unlockAdminUserNames(ctx, users0.map(u => ({ account_id: u.account_id, principals: u.principals, display_name: u.profile[0]?.display_name ?? null })), reasons, { onStage: next => { stage = next; } });
+          return { names, reasons };
+        })(), "Name unlocking", 30_000, signal);
+      } catch (error) {
+        const raw = error instanceof Error ? error.message : String(error);
+        console.warn(`[admin-names] ${stage} stage failed`, error);
+        throw new Error(`Name unlocking ${stage} stage failed: ${raw}`, { cause: error });
+      }
+    } }, { shared: "app" }),
   });
   const nameOf = (u: { account_id: string; profile: Array<{ display_name?: string | null }> }) =>
     unlocked.data?.names.get(u.account_id) ?? adminName(u.profile[0]?.display_name, unlocked.isPending && lockedKey !== "");

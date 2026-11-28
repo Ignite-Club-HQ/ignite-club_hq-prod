@@ -1,24 +1,24 @@
-type Request__1 = 
+type Request__1 =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type Request = 
+type Request =
  record {
    generation: nat64;
    inventory_digest: blob;
    operation_id: text;
  };
-type Receipt__3 = 
+type Receipt__3 =
  record {
    completed: bool;
    receiver: principal;
    release_epoch: nat;
    request: Request;
  };
-type Receipt__2 = 
+type Receipt__2 =
  record {
    active: nat;
    closing: bool;
@@ -26,7 +26,7 @@ type Receipt__2 =
    request: Request;
    sealed: bool;
  };
-type Receipt__1 = 
+type Receipt__1 =
  record {
    club: text;
    id: text;
@@ -34,25 +34,25 @@ type Receipt__1 =
    replica_absent: bool;
    subject: principal;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request__1;
  };
-type PrivateNameScope = 
+type PrivateNameScope =
  record {
    authority: principal;
    kind: text;
    profile_revision: nat64;
    resource: text;
  };
-type PiiDeleteResult = 
+type PiiDeleteResult =
  record {
    key_destroyed: bool;
    shredded_at: nat64;
  };
-type Main = 
+type Main =
  service {
    activate_private_name_preparation: (request: Request) ->
     (variant {
@@ -121,6 +121,12 @@ type Main =
                                       Err: text;
                                       Ok: vec opt blob;
                                     });
+   get_private_profile_app_admin_name_vetkey: (ids: vec text, scope:
+    PrivateNameScope, transport: blob) ->
+    (variant {
+       Err: text;
+       Ok: AppAdminNameKey;
+     });
    get_private_profile_club_name_vetkey: (ids: vec text, scope:
     PrivateNameScope, transport: blob) -> (variant {
                                              Err: text;
@@ -238,6 +244,12 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_private_app_admin_name_lifecycle: (subject: principal,
+    expectedOriginal: vec nat8) ->
+    (variant {
+       Err: text;
+       Ok: AppAdminNamePreparation;
+     });
    read_private_club_name_lifecycle: (subject: principal, club: text,
     expectedOriginal: opt vec nat8) ->
     (variant {
@@ -283,6 +295,12 @@ type Main =
                      Err: text;
                      Ok: opt Receipt__1;
                    });
+   refresh_private_app_admin_name_lifecycle: (subject: principal,
+    originalCiphertext: vec nat8, ciphertext: vec nat8) ->
+    (variant {
+       Err: text;
+       Ok: AppAdminNamePreparation;
+     });
    refresh_private_club_name_lifecycle: (subject: principal, club: text,
     originalCiphertext: vec nat8, ciphertext: vec nat8) ->
     (variant {
@@ -329,6 +347,11 @@ type Main =
                                 Err: text;
                                 Ok;
                               });
+   rotate_app_admin_name_key: (expected: nat) ->
+    (variant {
+       Err: text;
+       Ok: nat;
+     });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -381,7 +404,7 @@ type Main =
        Ok: bool;
      });
  };
-type EncryptedPii = 
+type EncryptedPii =
  record {
    ciphertext: vec nat8;
    field_id: text;
@@ -389,7 +412,7 @@ type EncryptedPii =
    nonce: vec nat8;
    pii_id: text;
  };
-type Configuration = 
+type Configuration =
  record {
    admission_required: bool;
    authority: opt principal;
@@ -398,13 +421,13 @@ type Configuration =
    rehearsal: bool;
    removal_enabled: bool;
  };
-type ClubMediaAuthority = 
+type ClubMediaAuthority =
  record {
    authority: opt principal;
    move_id: text;
    revision: nat;
  };
-type AuditRecord = 
+type AuditRecord =
  record {
    allowed: bool;
    field_id: text;
@@ -414,12 +437,22 @@ type AuditRecord =
    requesting_principal: principal;
    timestamp: nat64;
  };
-type AuditFilter = 
+type AuditFilter =
  record {
    opt_field_id: opt text;
    opt_from_ts: opt nat64;
    opt_pii_id: opt text;
    opt_principal: opt principal;
    opt_to_ts: opt nat64;
+ };
+type AppAdminNamePreparation =
+ record {
+   copy: opt EncryptedPii;
+   generation: nat;
+ };
+type AppAdminNameKey =
+ record {
+   encrypted_key: blob;
+   generation: nat;
  };
 service : (governorInit: principal) -> Main

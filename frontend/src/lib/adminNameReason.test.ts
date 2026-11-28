@@ -10,6 +10,10 @@ describe('admin name reasons', () => {
   it('explains an unset member directory', () => {
     expect(adminNameReason('Membership directory unconfigured')).toContain('directory');
   });
+  it('identifies a shared-key stage without exposing backend text', () => {
+    expect(adminNameReason('Name unlocking vetkey stage failed: internal derivation trap')).toContain('shared admin-name key');
+    expect(adminNameReason('Name unlocking ciphertext stage failed: internal trap')).toContain('encrypted names');
+  });
   it('never echoes unknown server text', () => {
     expect(adminNameReason('Weird internal trap 0xdead')).toBe("Couldn't unlock this name.");
   });

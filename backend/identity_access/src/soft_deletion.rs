@@ -201,6 +201,24 @@ mod tests {
         assert_eq!(restore(&c, admin, &id).unwrap().status, AccountStatus::Active);
     }
     #[test]
+    fn admin_names_survive_suspension_soft_delete_and_restore_but_not_erasure() {
+        let (c, _, admin) = admin_core(b"sd-admin-names");
+        let member = Principal::self_authenticating(b"sd-admin-names-member");
+        let id = ensure_account(member).unwrap();
+        let profile = Profile { account_id: id.clone(), display_name: "pii-display-name:v1:original:member".into(), avatar_ref: None, updated_at_ns: 1, theme_preference: None, club_switcher_hint_seen_at: None };
+        put_profile_entry(&profile);
+        let before = admin_name_subject(member).unwrap();
+        soft_delete(&c, admin, &id, 10).unwrap();
+        assert!(membership_lookup_viewer(member).is_err());
+        assert_eq!(admin_name_subject(member).unwrap(), before);
+        assert_eq!(get_profile_entry(&id), Some(profile.clone()));
+        restore(&c, admin, &id).unwrap();
+        assert_eq!(admin_name_subject(member).unwrap(), before);
+        let erased = get_account(&id).unwrap();
+        erase_account_core(&mut c.clone(), &erased).unwrap();
+        assert!(admin_name_subject(member).is_err());
+    }
+    #[test]
     fn pending_unlink_blocks_restore_and_retains_marker_until_completion() {
         let (c, _, admin) = admin_core(b"sd-unlink");
         let member = Principal::self_authenticating(b"sd-unlink-member");

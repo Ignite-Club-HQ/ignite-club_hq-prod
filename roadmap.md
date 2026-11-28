@@ -1,5 +1,12 @@
 # Roadmap — launch the live (PROD) system
 
+## Shared app-admin encrypted names — 28 November
+- [x] Add a dedicated per-PII-canister app-admin name scope with rotating shared keys, exact original-name binding, additive migration and fail-closed current-admin authorization.
+- [x] Maintain encrypted admin copies on registration/name changes and automatically backfill them after the owner's next sign-in; preserve personal and club keys and account lifecycle behavior.
+- [x] Use one coalesced shared derivation per PII canister for completed directory backfills, with batched ciphertext, session reuse and stage-specific bounded errors.
+- [x] Compile the PII/migration and pass 279 identity tests, 119 focused frontend checks per sign-in mode, OpenCloud policy suites and 17-contract Candid drift; implementation and acceptance notes: docs/opencloud/shared-app-admin-names-2026-11-28.md. No PROD deployment or approval.
+- [ ] Signed-in DEV backfill/registration/name-change/cross-group/lifecycle/revocation/rotation acceptance and actual latency/cycle measurements: requires upgraded DEV services plus owner/member II sessions; offline tests do not claim these results.
+
 ## DEV User Management loading regression — 28 November
 - [x] Verified successful DEV backend/frontend upgrade run 46187859963 and certified identity Candid byte-for-byte against current bindings; live module d29bf6ba7924134ff23f73ac1a29d4bb34e8646fe27404920674692358925d98.
 - [x] Reproduced and fixed a legacy-row missing-deletion-metadata render crash; bounded directory/name/role reads, plain-English read errors and retry, and completed deleted-account pagination without dropping profiles.

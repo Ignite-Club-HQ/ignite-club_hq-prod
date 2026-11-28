@@ -4,6 +4,10 @@ export function adminNameReason(raw: string | undefined | null): string {
   const text = (raw ?? "").toLowerCase();
   if (!text) return "Couldn't unlock this name.";
   if (text.includes("timed out")) return "Unlocking took too long. Tap refresh to try again.";
+  if (text.includes("ciphertext stage")) return "The encrypted names couldn't be loaded. Refresh to try again.";
+  if (text.includes("vetkey stage")) return "The shared admin-name key couldn't be unlocked. Refresh to try again.";
+  if (text.includes("decrypt stage")) return "The encrypted names couldn't be opened on this device.";
+  if (text.includes("closing stage") || text.includes("route stage")) return "Admin access to the name store couldn't be confirmed. Refresh to try again.";
   if (text.includes("app admin required") || text.includes("deletion pending")) return "Your admin access couldn't be confirmed for names.";
   if (text.includes("admission")) return "Your sign-in isn't admitted to the name store yet.";
   if (text.includes("membership directory unconfigured") || text.includes("directory is unavailable") || text.includes("directory is empty")) return "The member directory isn't set up for names yet.";
