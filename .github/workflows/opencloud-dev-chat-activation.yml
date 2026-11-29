@@ -1,0 +1,49 @@
+name: "[TEST] OpenCloud DEV encrypted chat activation"
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, enable]
+        default: check
+        required: true
+      confirmation:
+        description: 'For enable: ENABLE DEV ENCRYPTED CHATS'
+        type: string
+        default: ''
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: opencloud-dev-deployment
+  cancel-in-progress: false
+jobs:
+  activation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.12.0' }
+      - run: node scripts/ensure-frontend-deps.mjs
+      - name: Download the exact deployed DEV artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: opencloud-dev-backend-source-build
+          path: deploy/opencloud/work/dev-chat-activation
+          run-id: 46242018886
+          github-token: ${{ github.token }}
+      - name: Configure and reload only DEV messaging with the existing governor
+        env:
+          PEM_IN: ${{ secrets.GOVERNOR_PEM }}
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PEM="$RUNNER_TEMP/dev-chat-governor.pem"
+          trap 'rm -f "$PEM"' EXIT
+          node scripts/normalize-dev-engine-publisher-pem.mjs > "$PEM"
+          unset PEM_IN
+          GOVERNOR_PEM_FILE="$PEM" node scripts/opencloud/dev-chat-activation.mjs "$MODE" deploy/opencloud/work/dev-chat-activation

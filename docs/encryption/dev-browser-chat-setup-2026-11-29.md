@@ -13,7 +13,7 @@ The actual DirectMessagePage now has an explicit encrypted DEV entry. Browser ke
 - The live DEV website serves `DevEncryptedConversation-BRK3HtHE.js`, containing the protected vault closure guard, and `/assets/worker-5CEJgY-N.js`.
 - The live worker's `/assets/ignite_dev_private_chat_mls_bg-DAKndJms.wasm` SHA-256 matches the tested committed bytes: `9b510b93fae2367b4346209383c1596fcdbff85ae8e1dacb13f8db09594e3ae8`.
 
-This establishes deployment/asset availability, **not successful signed-in device setup or real ciphertext delivery**. The existing GitHub governor credential is used by the upgrade workflow, but no local governor credential or connected OpenCloud execution tool is available in this session, and the existing upgrade workflow does not expose a private-chat flag activation/reload operation. Do not extract/export the governor key or bypass admission to work around that. Activation is blocked on an authorized execution path using that existing governor; it was not run or scheduled here.
+This establishes deployment/asset availability, **not successful signed-in device setup or real ciphertext delivery**. The existing governor credential remains inside GitHub. A new manual DEV-only activation action now provides the missing flag/reload operation, but GitHub returned 404 for it before source synchronization; it cannot yet be dispatched. Do not extract/export the governor key or bypass admission. No live activation mutation has been run or scheduled.
 
 The explicit entry is the normal direct-conversation address with `?encrypted=1`. That parameter requests the test screen; it does not authorize encryption. Only the server's pinned DEV configuration, current account admissions and exact conversation participants do that. Eligibility for all DEV accounts does not let anybody read someone else's DM. Existing ordinary chat routes remain unchanged.
 
@@ -29,6 +29,8 @@ The explicit entry is the normal direct-conversation address with `?encrypted=1`
 If setup or delivery is unconfirmed, reopen/check it rather than resending. A lost reply is reconciled by exact readback, never automatic retransmission. Keep the profiles/browser storage: clearing it is loss of that browser's private-chat device, not a supported device replacement.
 
 ## Operator activation prerequisites
+
+The manual `[TEST] OpenCloud DEV encrypted chat activation` action now provides the governor execution path. Run `check` first, then `enable` with confirmation `ENABLE DEV ENCRYPTED CHATS` on `main`. It downloads the deployed artifact from run 46242018886, refuses either messaging canister if its installed hash differs, preflights both groups, merges only the two chat flags, and reloads exactly the same WASM with memory kept. It leaves controllers, admission, other settings, PROD and all other services unchanged. Capacity overflow and unknown replies stop; no automatic retry or removal of settings is allowed. The new workflow must sync to GitHub before it can be dispatched. It has not been run; successful flags/reload readback alone will not prove member setup or delivery.
 
 Use only the existing mapped DEV messaging service, existing governor/deployment identities and upgrade-only process. Preserve admission, removal fences, configuration and all data. No canister recreation/reinstall is required.
 
