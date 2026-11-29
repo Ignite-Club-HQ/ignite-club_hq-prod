@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { guard, MANAGEMENT_PROXY } from './dev-auto.mjs';
-import { CHAT_TARGETS, CHAT_IDENTITY, activateChat } from './dev-chat-activation-policy.mjs';
+import { CHAT_TARGETS, CHAT_IDENTITY, activateChat, verifyState } from './dev-chat-activation-policy.mjs';
 
 const [mode, work] = process.argv.slice(2);
 const config = JSON.parse(fs.readFileSync('deploy/opencloud/dev.json'));
@@ -74,7 +74,7 @@ const reload = async (target, expected) => {
     assert.equal(Buffer.from(result.hash).toString('hex'), hash(chunk), 'Chunk hash mismatch');
     chunks.push({ hash: result.hash });
   }
-  assert.deepEqual(await inspect(target), expected, 'Target changed during upload');
+  verifyState(await inspect(target), expected, 'Target changed during upload');
   const Upgrade = I.Record({ skip_pre_upgrade: I.Opt(I.Bool), wasm_memory_persistence: I.Opt(I.Variant({ keep: I.Null, replace: I.Null })) });
   await call('install_chunked_code', I.Record({ mode: I.Variant({ upgrade: I.Opt(Upgrade) }), target_canister: P, store_canister: I.Opt(P), chunk_hashes_list: I.Vec(I.Record({ hash: B })), wasm_module_hash: B, arg: B, sender_canister_version: I.Opt(I.Nat64) }), {
     mode: { upgrade: [{ skip_pre_upgrade: [false], wasm_memory_persistence: [{ keep: null }] }] }, target_canister: pid(target.id), store_canister: [], chunk_hashes_list: chunks, wasm_module_hash: Buffer.from(row.moduleSha256, 'hex'), arg: new Uint8Array(I.encode([P], [pid(config.controllers.governor)])), sender_canister_version: [],

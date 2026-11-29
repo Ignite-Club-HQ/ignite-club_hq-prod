@@ -48,3 +48,22 @@ test('unknown reload response never replays or advances to second group', async 
 test('existing enabled settings are preserved but transient configuration still reloads', async () => {
   const f = fixture(); f.states.forEach(s => { s.env = mergedSettings(s.env); }); await activateChat(f); assert.deepEqual(f.calls, [['reload', 0], ['reload', 1]]);
 });
+test('OpenCloud setting reordering must not block exact flags readback and reload', async () => {
+  const f = fixture();
+  await activateChat({ ...f, configure: async (t, desired) => {
+    f.calls.push(['configure', t.index]);
+    f.states[t.index].env = [...desired].sort((a, b) => a.name.localeCompare(b.name));
+  } });
+  assert.deepEqual(f.calls, [['configure', 0], ['reload', 0], ['configure', 1], ['reload', 1]]);
+});
+test('settings value drift still stops reload without leaking environment values', async () => {
+  const f = fixture();
+  await assert.rejects(activateChat({ ...f, configure: async (t, desired) => {
+    f.states[t.index].env = desired.map(v => v.name === 'OTHER' ? { ...v, value: 'SECRET_CHANGED' } : v);
+  } }), error => {
+    assert.equal(error.message, 'Settings readback mismatch');
+    assert.equal(JSON.stringify(error).includes('SECRET_CHANGED'), false);
+    return true;
+  });
+  assert.deepEqual(f.calls, []);
+});
