@@ -511,6 +511,14 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
+const SUPPORT_PEER_KEY = (me: string) => `ignite_support_peer_${me}`;
+function rememberSupportPeer(me: string, peer: string) {
+  try { localStorage.setItem(SUPPORT_PEER_KEY(me), peer); } catch { /* memory-only device */ }
+}
+function isRememberedSupportPeer(me: string, peer: string) {
+  try { return localStorage.getItem(SUPPORT_PEER_KEY(me)) === peer; } catch { return false; }
+}
+
 export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
   const ctx = await getIcpFeatureBackendContext();
   const me = ctx.identity.getPrincipal().toText();
@@ -557,6 +565,11 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const m = page.messages?.[0];
         if (!m) return;
         const att = m.attachment?.[0] ?? null;
+        // Server-authored welcome: only send_welcome_message posts this key, as
+        // the platform account, to a peer who shares no club with me.
+        if (m.idempotency_key === `welcome:${me}` && (m.sender?.toText?.() ?? "") === v.other && !v.sharedClubs.length) {
+          rememberSupportPeer(me, v.other);
+        }
         messages.set(id, {
           text: (m.body ?? "").trim(),
           image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
@@ -572,7 +585,8 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   }
   const result = [...found].map(([id, v]) => {
     const last = messages.get(id) ?? null;
-    const name = names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
+    const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
+    const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
     return {
       id,
       participant_1: me,

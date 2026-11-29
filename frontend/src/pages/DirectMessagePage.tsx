@@ -492,6 +492,14 @@ function LegacyDirectMessagePage() {
       // saved name through the club both people share (the same authorized
       // path the New Message picker uses) instead of showing "Unknown User".
       const savedName = data?.display_name && !data.display_name.startsWith("pii-display-name:") ? data.display_name : null;
+      if (!savedName && resolveAuthBackend() === "icp" && otherUserId && !sharedClubId && user?.id) {
+        // Platform welcome chat (recorded by the inbox from the server-authored welcome).
+        try {
+          if (localStorage.getItem(`ignite_support_peer_${user.id}`) === otherUserId) {
+            return { ...(data ?? {}), id: otherUserId, display_name: "Ignite Support", avatar_url: null } as any;
+          }
+        } catch { /* ignore */ }
+      }
       if (!savedName && resolveAuthBackend() === "icp" && otherUserId) {
         try {
           const unlocked = await withFeatureBackend("membership", {
