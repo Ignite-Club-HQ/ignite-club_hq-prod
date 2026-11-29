@@ -94,13 +94,13 @@ export async function unlockClubScopedNames(
           out.set(row.account_id, name);
           remember(caller, clubId, row.account_id, name);
         } else if (chunk.includes(row.account_id)) {
-          const error = 'name_error' in row ? row.name_error : 'Member has no saved name.';
+          const error = 'name_error' in row ? row.name_error : 'No name saved on profile.';
           console.warn('Club-scoped name read unavailable', error);
           onUnavailable?.(row.account_id, error);
         }
       }
       for (const id of chunk) {
-        if (!rows.some(row => row.account_id === id)) onUnavailable?.(id, 'Member profile not found.');
+        if (!rows.some(row => row.account_id === id)) onUnavailable?.(id, 'No sign-in profile found.');
       }
     } catch (error) {
       if (signal?.aborted) return;
