@@ -481,12 +481,35 @@ function LegacyDirectMessagePage() {
   const directNameIds = conversation ? [conversation.participant_1, conversation.participant_2] : [];
   const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, directNameIds, privateChatNames, 'direct', undefined, sharedClubId ?? undefined);
   const { data: legacyOtherUser, isLoading: legacyOtherUserLoading } = useQuery({
-    queryKey: ["dm-other-user", otherUserId, user?.id, privateChatNames],
+    queryKey: ["dm-other-user", otherUserId, user?.id, privateChatNames, sharedClubId ?? null],
     queryFn: async () => {
       const { data, error } = await selectCachedProfileById(otherUserId!);
       if (error) {
         console.error("[DM] Failed to fetch other user profile:", error.message);
         throw error;
+      }
+      // Internet Identity names are protected: unlock the other person's
+      // saved name through the club both people share (the same authorized
+      // path the New Message picker uses) instead of showing "Unknown User".
+      const savedName = data?.display_name && !data.display_name.startsWith("pii-display-name:") ? data.display_name : null;
+      if (!savedName && resolveAuthBackend() === "icp" && otherUserId) {
+        try {
+          const unlocked = await withFeatureBackend("membership", {
+            supabase: async () => new Map<string, string>(),
+            icp: async (ctx) => {
+              const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
+              if (sharedClubId) {
+                const named = await unlockClubScopedNames(ctx, sharedClubId, [otherUserId]);
+                if (named.get(otherUserId)) return named;
+              }
+              return unlockNamesThroughMyClubs(ctx, [otherUserId]);
+            },
+          }, { shared: "person" });
+          const name = unlocked.get(otherUserId);
+          if (name) return { ...(data ?? { id: otherUserId, avatar_url: null }), id: otherUserId, display_name: name };
+        } catch (unlockError) {
+          console.warn("[DM] Club-scoped name unlock unavailable", unlockError);
+        }
       }
       if (!data?.display_name) {
         console.warn("[DM] Profile returned without display_name for", otherUserId);
