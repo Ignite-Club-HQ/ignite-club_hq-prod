@@ -1,7 +1,9 @@
 // Fixed local pinned engine; never load an engine selected by a URL or settings.
 import init, { DevMlsDevice } from './pkg/ignite_dev_private_chat_mls.js';
 
-const ready = init();
+// Explicit pinned WASM input also gives this policy-corrected worker a fresh
+// content hash: immutable old worker URLs retain their original CSP in caches.
+const ready = init({ module_or_path: new URL('./pkg/ignite_dev_private_chat_mls_bg.wasm', import.meta.url) });
 const encode = value => new TextEncoder().encode(JSON.stringify(value));
 let device;
 let busy = false;

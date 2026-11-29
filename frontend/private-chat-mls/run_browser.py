@@ -36,6 +36,11 @@ async def main():
 <script type="module">import { verify } from './browser-check.mjs';
 window.check = verify().then(result => { document.querySelector('#result').textContent = JSON.stringify(result, null, 2); return result; });</script>''')
         class QuietHandler(http.server.SimpleHTTPRequestHandler):
+            def end_headers(self):
+                if self.path.split('?')[0] == '/private-chat-mls/worker.mjs':
+                    self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'self'")
+                super().end_headers()
+
             def log_message(self, *args):
                 pass
         handler = functools.partial(QuietHandler, directory=str(stage))
