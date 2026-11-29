@@ -1,5 +1,7 @@
+import { ChatHeaderShell } from '@/components/chat/ChatHeaderShell';
+import { useChatViewportHeight } from '@/hooks/useChatViewportHeight';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Check, Copy, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
+import { Check, Copy, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
@@ -14,6 +16,7 @@ export function DevEncryptedConversation({ conversationId, userId, onBack, autom
 }) {
   const setupRef = useRef<DevBrowserChatSetup>();
   const title = usePrivateChatPeerTitle(userId, conversationId) ?? 'Private conversation';
+  const chatHeight = useChatViewportHeight();
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<SetupProgress>();
   const [available, setAvailable] = useState(false);
@@ -105,11 +108,8 @@ export function DevEncryptedConversation({ conversationId, userId, onBack, autom
   if (useLegacy) return <>{legacy}</>;
   if (status?.kind === 'ready' && status.session.scope.principal === userId && status.session.scope.conversationId === conversationId) return <EncryptedDirectMessageThread key={`${userId}:${conversationId}:${attempt}`} session={status.session} title={title} onBack={onBack} />;
   const code = status?.kind === 'setup' ? status.code : undefined;
-  return <section className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
-    <header className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
-      <Button size="icon" variant="ghost" aria-label="Back to messages" onClick={onBack}><ArrowLeft className="h-5 w-5" /></Button>
-      <LockKeyhole className="h-5 w-5 text-muted-foreground" /><h1 className="truncate text-base font-semibold">{title}</h1>
-    </header>
+  return <section style={{ height: chatHeight }} className="flex min-h-0 flex-col overflow-hidden bg-background text-foreground">
+    <ChatHeaderShell type="dm" name={title} sublabel="End-to-end encrypted" />
     <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {busy && <div role="status" aria-label="Securing this chat" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Securing this chat…</div>}
