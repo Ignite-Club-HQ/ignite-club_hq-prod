@@ -1010,6 +1010,13 @@ type Main =
                                                 });
    read_native_push_access: (subject: principal, conversation_id: text) ->
     (bool);
+   read_private_chat_activity: (conversation_ids: vec text) ->
+    (vec
+      record {
+        conversation_id: text;
+        last_message_at_ms: opt nat64;
+        message_count: nat;
+      });
    read_private_chat_ciphertext: (conversation_id: text, device_id: text,
     message_id: text) -> (Result_5);
    read_private_chat_ciphertext_page: (conversation_id: text, device_id:

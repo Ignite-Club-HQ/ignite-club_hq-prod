@@ -156,6 +156,31 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
     } finally { leave(caller) }
     } finally { writer.leave(lease) }
   };
+  // Inbox listing only: when each of the caller's own encrypted DMs last had a
+  // message. Timing metadata to a current session member; never ciphertext.
+  public shared ({ caller }) func read_private_chat_activity(conversation_ids : [Text]) : async [{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }] {
+    requireCipherPilot(caller);
+    if (conversation_ids.size() > 100) Runtime.trap("Too many conversations");
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      var out : [{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }] = [];
+      for (id in conversation_ids.vals()) {
+        if (allowedPair(caller, id)) {
+          switch (registry.get(id)) {
+            case (?session) {
+              if (session.members.any(func(m : Cipher.Member) : Bool = m.owner == caller)) {
+                let n = session.records.size();
+                out := out.concat([{ conversation_id = id; message_count = n;
+                  last_message_at_ms = if (n == 0) null else ?session.records[n - 1].created_at_ms }]);
+              };
+            };
+            case null {};
+          };
+        };
+      };
+      out
+    } finally { leave(caller) }
+  };
   public shared ({ caller }) func read_private_chat_state(conversation_id : Text, device_id : Text) : async Cipher.Result<Cipher.Session> {
     requireCipherPilot(caller);
     requirePair(caller, conversation_id);

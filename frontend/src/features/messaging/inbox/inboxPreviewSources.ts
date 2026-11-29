@@ -579,6 +579,25 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       } catch { /* one unreadable DM must not blank the rest */ }
     }),
   ]);
+  // Encrypted DMs (DEV secure sign-in) have no readable server text; list them
+  // from the participant-only activity read so they still appear in the inbox.
+  const withoutText = [...found.keys()].filter((id) => !messages.has(id));
+  if (withoutText.length) {
+    try {
+      const activity: any[] = await personal(async (scoped) => {
+        const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
+        if (!isAutomaticDevTarget(scoped.target)) return [];
+        const { connectLiveMessagingDomain } = await import("@/live/domains");
+        const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
+        return (actor as any).read_private_chat_activity(withoutText);
+      });
+      for (const a of activity ?? []) {
+        const at = a?.last_message_at_ms?.[0];
+        if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) continue;
+        messages.set(a.conversation_id, { text: "🔒 Encrypted message", image_url: null, created_at: new Date(Number(at)).toISOString(), author_id: null });
+      }
+    } catch { /* older service or not released: keep the ordinary list */ }
+  }
   const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
   if (missing.length) {
     try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }

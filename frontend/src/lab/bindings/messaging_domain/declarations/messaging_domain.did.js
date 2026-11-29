@@ -1290,6 +1290,19 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Bool],
         [],
       ),
+    'read_private_chat_activity' : IDL.Func(
+        [IDL.Vec(IDL.Text)],
+        [
+          IDL.Vec(
+            IDL.Record({
+              'conversation_id' : IDL.Text,
+              'message_count' : IDL.Nat,
+              'last_message_at_ms' : IDL.Opt(IDL.Nat64),
+            })
+          ),
+        ],
+        [],
+      ),
     'read_private_chat_ciphertext' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
         [Result_5],

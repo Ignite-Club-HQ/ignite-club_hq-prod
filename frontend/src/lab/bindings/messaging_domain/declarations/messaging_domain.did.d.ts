@@ -850,6 +850,16 @@ export interface Main {
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
+  'read_private_chat_activity' : ActorMethod<
+    [Array<string>],
+    Array<
+      {
+        'conversation_id' : string,
+        'message_count' : bigint,
+        'last_message_at_ms' : [] | [bigint],
+      }
+    >
+  >,
   'read_private_chat_ciphertext' : ActorMethod<
     [string, string, string],
     Result_5

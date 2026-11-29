@@ -1132,6 +1132,11 @@ export interface MainInterface {
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
     read_native_push_access(subject: Principal, conversation_id: string): Promise<boolean>;
+    read_private_chat_activity(conversation_ids: Array<string>): Promise<Array<{
+        conversation_id: string;
+        message_count: bigint;
+        last_message_at_ms?: bigint;
+    }>>;
     read_private_chat_ciphertext(conversation_id: string, device_id: string, message_id: string): Promise<Result_5>;
     read_private_chat_ciphertext_page(conversation_id: string, device_id: string, after: bigint, limit: bigint): Promise<Result_4>;
     read_private_chat_devices(): Promise<Result__1>;
@@ -3182,25 +3187,33 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.read_native_push_access(arg0, arg1);
         return result;
     }
+    async read_private_chat_activity(arg0: Array<string>): Promise<Array<{
+        conversation_id: string;
+        message_count: bigint;
+        last_message_at_ms?: bigint;
+    }>> {
+        const result = await this.actor.read_private_chat_activity(arg0);
+        return from_candid_vec_n141(result);
+    }
     async read_private_chat_ciphertext(arg0: string, arg1: string, arg2: string): Promise<Result_5> {
         const result = await this.actor.read_private_chat_ciphertext(arg0, arg1, arg2);
-        return from_candid_Result_5_n141(result);
+        return from_candid_Result_5_n143(result);
     }
     async read_private_chat_ciphertext_page(arg0: string, arg1: string, arg2: bigint, arg3: bigint): Promise<Result_4> {
         const result = await this.actor.read_private_chat_ciphertext_page(arg0, arg1, arg2, arg3);
-        return from_candid_Result_4_n144(result);
+        return from_candid_Result_4_n146(result);
     }
     async read_private_chat_devices(): Promise<Result__1> {
         const result = await this.actor.read_private_chat_devices();
-        return from_candid_Result__1_n148(result);
+        return from_candid_Result__1_n150(result);
     }
     async read_private_chat_packages(arg0: string): Promise<Result_3> {
         const result = await this.actor.read_private_chat_packages(arg0);
-        return from_candid_Result_3_n154(result);
+        return from_candid_Result_3_n156(result);
     }
     async read_private_chat_setup(arg0: string): Promise<Result_2> {
         const result = await this.actor.read_private_chat_setup(arg0);
-        return from_candid_Result_2_n156(result);
+        return from_candid_Result_2_n158(result);
     }
     async read_private_chat_state(arg0: string, arg1: string): Promise<Result_1> {
         const result = await this.actor.read_private_chat_state(arg0, arg1);
@@ -3214,7 +3227,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_preparation(arg0);
-        return from_candid_variant_n160(result);
+        return from_candid_variant_n162(result);
     }
     async read_private_name_writer_window(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -3224,7 +3237,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_writer_window(arg0);
-        return from_candid_variant_n160(result);
+        return from_candid_variant_n162(result);
     }
     async read_profile_broadcast_batch(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint | null): Promise<{
         __kind__: "Ok";
@@ -3234,7 +3247,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_broadcast_batch(arg0, arg1, arg2, to_candid_opt_n133(arg3));
-        return from_candid_variant_n161(result);
+        return from_candid_variant_n163(result);
     }
     async read_profile_competition_admin_batch(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint | null): Promise<{
         __kind__: "Ok";
@@ -3244,7 +3257,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_competition_admin_batch(arg0, arg1, arg2, to_candid_opt_n133(arg3));
-        return from_candid_variant_n161(result);
+        return from_candid_variant_n163(result);
     }
     async read_profile_direct_batch(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint | null): Promise<{
         __kind__: "Ok";
@@ -3254,7 +3267,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_direct_batch(arg0, arg1, arg2, to_candid_opt_n133(arg3));
-        return from_candid_variant_n161(result);
+        return from_candid_variant_n163(result);
     }
     async read_vault_chat_access(arg0: Principal, arg1: string, arg2: string): Promise<{
         __kind__: "Ok";
@@ -3268,7 +3281,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_vault_chat_access(arg0, arg1, arg2);
-        return from_candid_variant_n162(result);
+        return from_candid_variant_n164(result);
     }
     async recapTransform(arg0: {
         context: Uint8Array;
@@ -3295,7 +3308,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.register_attachment_metadata(arg0, to_candid_opt_n33(arg1), arg2, arg3, to_candid_opt_n33(arg4), to_candid_opt_n73(arg5));
-        return from_candid_variant_n164(result);
+        return from_candid_variant_n166(result);
     }
     async register_scheduled_message(arg0: string, arg1: string, arg2: bigint): Promise<{
         __kind__: "Ok";
@@ -3305,7 +3318,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.register_scheduled_message(arg0, arg1, arg2);
-        return from_candid_variant_n165(result);
+        return from_candid_variant_n167(result);
     }
     async reject_join_request(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
@@ -3355,7 +3368,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.replay_scheduled_message(arg0);
-        return from_candid_variant_n165(result);
+        return from_candid_variant_n167(result);
     }
     async request_join_group(arg0: string): Promise<{
         __kind__: "Ok";
@@ -3375,7 +3388,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.resolve_content_report(arg0, arg1);
-        return from_candid_variant_n166(result);
+        return from_candid_variant_n168(result);
     }
     async restore_group(arg0: string): Promise<{
         __kind__: "Ok";
@@ -3389,11 +3402,11 @@ export class Messaging_domain implements messaging_domainInterface {
     }
     async revoke_private_chat_device(arg0: string, arg1: bigint): Promise<Result__1> {
         const result = await this.actor.revoke_private_chat_device(arg0, arg1);
-        return from_candid_Result__1_n148(result);
+        return from_candid_Result__1_n150(result);
     }
     async run_chat_photo_gallery_reminders(arg0: bigint, arg1: number, arg2: number, arg3: number): Promise<ChatPhotoReminderResult> {
         const result = await this.actor.run_chat_photo_gallery_reminders(arg0, arg1, arg2, arg3);
-        return from_candid_ChatPhotoReminderResult_n167(result);
+        return from_candid_ChatPhotoReminderResult_n169(result);
     }
     async seal_account_removal(arg0: Request__1): Promise<{
         __kind__: "Ok";
@@ -3437,7 +3450,7 @@ export class Messaging_domain implements messaging_domainInterface {
     }
     async send_private_chat_ciphertext(arg0: string, arg1: Envelope): Promise<Result> {
         const result = await this.actor.send_private_chat_ciphertext(arg0, arg1);
-        return from_candid_Result_n169(result);
+        return from_candid_Result_n171(result);
     }
     async send_system_message(arg0: Principal, arg1: string, arg2: string): Promise<{
         __kind__: "Ok";
@@ -3586,7 +3599,7 @@ export class Messaging_domain implements messaging_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_recap_config(to_candid_opt_n171(arg0));
+        const result = await this.actor.set_recap_config(to_candid_opt_n173(arg0));
         return from_candid_variant_n6(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
@@ -3647,7 +3660,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.submit_content_report(arg0, arg1, to_candid_opt_n33(arg2), arg3, to_candid_opt_n33(arg4));
-        return from_candid_variant_n166(result);
+        return from_candid_variant_n168(result);
     }
     async summarize_transcript(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -3726,7 +3739,7 @@ export class Messaging_domain implements messaging_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.update_group(arg0, to_candid_opt_n33(arg1), to_candid_opt_n33(arg2), to_candid_opt_n33(arg3), to_candid_opt_n172(arg4));
+        const result = await this.actor.update_group(arg0, to_candid_opt_n33(arg1), to_candid_opt_n33(arg2), to_candid_opt_n33(arg3), to_candid_opt_n174(arg4));
         return from_candid_variant_n7(result);
     }
     async update_message(arg0: string, arg1: string): Promise<{
@@ -3779,23 +3792,23 @@ export class Messaging_domain implements messaging_domainInterface {
     }
     async ws_close(arg0: CanisterWsCloseArguments): Promise<CanisterWsCloseResult> {
         const result = await this.actor.ws_close(arg0);
-        return from_candid_CanisterWsCloseResult_n173(result);
+        return from_candid_CanisterWsCloseResult_n175(result);
     }
     async ws_get_messages(arg0: CanisterWsGetMessagesArguments): Promise<CanisterWsGetMessagesResult> {
         const result = await this.actor.ws_get_messages(arg0);
-        return from_candid_CanisterWsGetMessagesResult_n174(result);
+        return from_candid_CanisterWsGetMessagesResult_n176(result);
     }
     async ws_message(arg0: CanisterWsMessageArguments, arg1: WsAppMessage | null): Promise<CanisterWsMessageResult> {
-        const result = await this.actor.ws_message(arg0, to_candid_opt_n176(arg1));
-        return from_candid_CanisterWsMessageResult_n179(result);
+        const result = await this.actor.ws_message(arg0, to_candid_opt_n178(arg1));
+        return from_candid_CanisterWsMessageResult_n181(result);
     }
     async ws_open(arg0: CanisterWsOpenArguments): Promise<CanisterWsOpenResult> {
         const result = await this.actor.ws_open(arg0);
-        return from_candid_CanisterWsOpenResult_n180(result);
+        return from_candid_CanisterWsOpenResult_n182(result);
     }
 }
-function from_candid_Account_n150(value: _Account): Account {
-    return from_candid_record_n151(value);
+function from_candid_Account_n152(value: _Account): Account {
+    return from_candid_record_n153(value);
 }
 function from_candid_AttachmentMetadata_n65(value: _AttachmentMetadata): AttachmentMetadata {
     return from_candid_record_n66(value);
@@ -3803,23 +3816,23 @@ function from_candid_AttachmentMetadata_n65(value: _AttachmentMetadata): Attachm
 function from_candid_Attachment_n42(value: _Attachment): Attachment {
     return from_candid_record_n43(value);
 }
-function from_candid_CanisterWsCloseResult_n173(value: _CanisterWsCloseResult): CanisterWsCloseResult {
+function from_candid_CanisterWsCloseResult_n175(value: _CanisterWsCloseResult): CanisterWsCloseResult {
     return from_candid_variant_n6(value);
 }
-function from_candid_CanisterWsGetMessagesResult_n174(value: _CanisterWsGetMessagesResult): CanisterWsGetMessagesResult {
-    return from_candid_variant_n175(value);
+function from_candid_CanisterWsGetMessagesResult_n176(value: _CanisterWsGetMessagesResult): CanisterWsGetMessagesResult {
+    return from_candid_variant_n177(value);
 }
-function from_candid_CanisterWsMessageResult_n179(value: _CanisterWsMessageResult): CanisterWsMessageResult {
+function from_candid_CanisterWsMessageResult_n181(value: _CanisterWsMessageResult): CanisterWsMessageResult {
     return from_candid_variant_n6(value);
 }
-function from_candid_CanisterWsOpenResult_n180(value: _CanisterWsOpenResult): CanisterWsOpenResult {
+function from_candid_CanisterWsOpenResult_n182(value: _CanisterWsOpenResult): CanisterWsOpenResult {
     return from_candid_variant_n6(value);
 }
 function from_candid_Challenge_n18(value: _Challenge): Challenge {
     return from_candid_record_n19(value);
 }
-function from_candid_ChatPhotoReminderResult_n167(value: _ChatPhotoReminderResult): ChatPhotoReminderResult {
-    return from_candid_variant_n168(value);
+function from_candid_ChatPhotoReminderResult_n169(value: _ChatPhotoReminderResult): ChatPhotoReminderResult {
+    return from_candid_variant_n170(value);
 }
 function from_candid_Configuration_n122(value: _Configuration): Configuration {
     return from_candid_record_n123(value);
@@ -3857,8 +3870,8 @@ function from_candid_OnlineUser_n93(value: _OnlineUser): OnlineUser {
 function from_candid_Page__1_n135(value: _Page__1): Page__1 {
     return from_candid_record_n136(value);
 }
-function from_candid_Page_n146(value: _Page): Page {
-    return from_candid_record_n147(value);
+function from_candid_Page_n148(value: _Page): Page {
+    return from_candid_record_n149(value);
 }
 function from_candid_PollResults_n86(value: _PollResults): PollResults {
     return from_candid_record_n87(value);
@@ -3878,17 +3891,17 @@ function from_candid_Request__2_n20(value: _Request__2): Request__2 {
 function from_candid_Result_1_n1(value: _Result_1): Result_1 {
     return from_candid_variant_n2(value);
 }
-function from_candid_Result_2_n156(value: _Result_2): Result_2 {
+function from_candid_Result_2_n158(value: _Result_2): Result_2 {
+    return from_candid_variant_n159(value);
+}
+function from_candid_Result_3_n156(value: _Result_3): Result_3 {
     return from_candid_variant_n157(value);
 }
-function from_candid_Result_3_n154(value: _Result_3): Result_3 {
-    return from_candid_variant_n155(value);
+function from_candid_Result_4_n146(value: _Result_4): Result_4 {
+    return from_candid_variant_n147(value);
 }
-function from_candid_Result_4_n144(value: _Result_4): Result_4 {
-    return from_candid_variant_n145(value);
-}
-function from_candid_Result_5_n141(value: _Result_5): Result_5 {
-    return from_candid_variant_n142(value);
+function from_candid_Result_5_n143(value: _Result_5): Result_5 {
+    return from_candid_variant_n144(value);
 }
 function from_candid_Result_6_n119(value: _Result_6): Result_6 {
     return from_candid_variant_n120(value);
@@ -3899,11 +3912,11 @@ function from_candid_Result__1_1_n29(value: _Result__1_1): Result__1_1 {
 function from_candid_Result__1_2_n15(value: _Result__1_2): Result__1_2 {
     return from_candid_variant_n16(value);
 }
-function from_candid_Result__1_n148(value: _Result__1): Result__1 {
-    return from_candid_variant_n149(value);
+function from_candid_Result__1_n150(value: _Result__1): Result__1 {
+    return from_candid_variant_n151(value);
 }
-function from_candid_Result_n169(value: _Result): Result {
-    return from_candid_variant_n170(value);
+function from_candid_Result_n171(value: _Result): Result {
+    return from_candid_variant_n172(value);
 }
 function from_candid_RoleGrant_n68(value: _RoleGrant): RoleGrant {
     return from_candid_record_n69(value);
@@ -3932,13 +3945,13 @@ function from_candid_opt_n12(value: [] | [bigint]): bigint | null {
 function from_candid_opt_n140(value: [] | [bigint]): bigint | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n143(value: [] | [_Receipt]): Receipt | null {
+function from_candid_opt_n145(value: [] | [_Receipt]): Receipt | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n152(value: [] | [_Challenge]): Challenge | null {
+function from_candid_opt_n154(value: [] | [_Challenge]): Challenge | null {
     return value.length === 0 ? null : from_candid_Challenge_n18(value[0]);
 }
-function from_candid_opt_n159(value: [] | [_Session]): Session | null {
+function from_candid_opt_n161(value: [] | [_Session]): Session | null {
     return value.length === 0 ? null : from_candid_Session_n3(value[0]);
 }
 function from_candid_opt_n41(value: [] | [_Attachment]): Attachment | null {
@@ -4082,7 +4095,22 @@ function from_candid_record_n139(value: {
         resource_id: value.resource_id
     };
 }
-function from_candid_record_n147(value: {
+function from_candid_record_n142(value: {
+    conversation_id: string;
+    message_count: bigint;
+    last_message_at_ms: [] | [bigint];
+}): {
+    conversation_id: string;
+    message_count: bigint;
+    last_message_at_ms?: bigint;
+} {
+    return {
+        conversation_id: value.conversation_id,
+        message_count: value.message_count,
+        last_message_at_ms: record_opt_to_undefined(from_candid_opt_n12(value.last_message_at_ms))
+    };
+}
+function from_candid_record_n149(value: {
     records: Array<_Receipt>;
     next_sequence: [] | [bigint];
 }): {
@@ -4094,7 +4122,7 @@ function from_candid_record_n147(value: {
         next_sequence: record_opt_to_undefined(from_candid_opt_n12(value.next_sequence))
     };
 }
-function from_candid_record_n151(value: {
+function from_candid_record_n153(value: {
     pending: [] | [_Challenge];
     revision: bigint;
     devices: Array<_Device>;
@@ -4104,12 +4132,12 @@ function from_candid_record_n151(value: {
     devices: Array<Device>;
 } {
     return {
-        pending: record_opt_to_undefined(from_candid_opt_n152(value.pending)),
+        pending: record_opt_to_undefined(from_candid_opt_n154(value.pending)),
         revision: value.revision,
-        devices: from_candid_vec_n153(value.devices)
+        devices: from_candid_vec_n155(value.devices)
     };
 }
-function from_candid_record_n158(value: {
+function from_candid_record_n160(value: {
     packages: Array<{
         key_package_digest: Uint8Array;
         owner: Principal;
@@ -4132,10 +4160,10 @@ function from_candid_record_n158(value: {
         packages: value.packages,
         empty: value.empty,
         enabled: value.enabled,
-        session: record_opt_to_undefined(from_candid_opt_n159(value.session))
+        session: record_opt_to_undefined(from_candid_opt_n161(value.session))
     };
 }
-function from_candid_record_n163(value: {
+function from_candid_record_n165(value: {
     can_manage: boolean;
     club: string;
     team: [] | [string];
@@ -5108,7 +5136,7 @@ function from_candid_variant_n134(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n142(value: {
+function from_candid_variant_n144(value: {
     Ok: [] | [_Receipt];
 } | {
     Err: string;
@@ -5121,13 +5149,13 @@ function from_candid_variant_n142(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n143(value.Ok)
+        Ok: from_candid_opt_n145(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n145(value: {
+function from_candid_variant_n147(value: {
     Ok: _Page;
 } | {
     Err: string;
@@ -5140,13 +5168,13 @@ function from_candid_variant_n145(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Page_n146(value.Ok)
+        Ok: from_candid_Page_n148(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n149(value: {
+function from_candid_variant_n151(value: {
     Ok: _Account;
 } | {
     Err: string;
@@ -5159,13 +5187,13 @@ function from_candid_variant_n149(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Account_n150(value.Ok)
+        Ok: from_candid_Account_n152(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n155(value: {
+function from_candid_variant_n157(value: {
     Ok: Array<_Offer>;
 } | {
     Err: string;
@@ -5184,7 +5212,7 @@ function from_candid_variant_n155(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n157(value: {
+function from_candid_variant_n159(value: {
     Ok: {
         packages: Array<{
             key_package_digest: Uint8Array;
@@ -5215,7 +5243,7 @@ function from_candid_variant_n157(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_record_n158(value.Ok)
+        Ok: from_candid_record_n160(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -5246,7 +5274,7 @@ function from_candid_variant_n16(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n160(value: {
+function from_candid_variant_n162(value: {
     Ok: _Receipt__2;
 } | {
     Err: string;
@@ -5265,7 +5293,7 @@ function from_candid_variant_n160(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n161(value: {
+function from_candid_variant_n163(value: {
     Ok: _Batch;
 } | {
     Err: string;
@@ -5284,7 +5312,7 @@ function from_candid_variant_n161(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n162(value: {
+function from_candid_variant_n164(value: {
     Ok: {
         can_manage: boolean;
         club: string;
@@ -5305,13 +5333,13 @@ function from_candid_variant_n162(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_record_n163(value.Ok)
+        Ok: from_candid_record_n165(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n164(value: {
+function from_candid_variant_n166(value: {
     Ok: _AttachmentMetadata;
 } | {
     Err: string;
@@ -5330,7 +5358,7 @@ function from_candid_variant_n164(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n165(value: {
+function from_candid_variant_n167(value: {
     Ok: _ScheduledMessage;
 } | {
     Err: string;
@@ -5349,7 +5377,7 @@ function from_candid_variant_n165(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n166(value: {
+function from_candid_variant_n168(value: {
     Ok: _ContentReport;
 } | {
     Err: string;
@@ -5368,7 +5396,7 @@ function from_candid_variant_n166(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n168(value: {
+function from_candid_variant_n170(value: {
     Ok: _ChatPhotoReminderRunResult;
 } | {
     Err: string;
@@ -5387,7 +5415,7 @@ function from_candid_variant_n168(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n170(value: {
+function from_candid_variant_n172(value: {
     Ok: _Receipt;
 } | {
     Err: string;
@@ -5406,7 +5434,7 @@ function from_candid_variant_n170(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n175(value: {
+function from_candid_variant_n177(value: {
     Ok: _CanisterOutputCertifiedMessages;
 } | {
     Err: string;
@@ -5982,7 +6010,18 @@ function from_candid_vec_n126(value: Array<_RecentConversation>): Array<RecentCo
 function from_candid_vec_n137(value: Array<_Reference>): Array<Reference> {
     return value.map((x)=>from_candid_Reference_n138(x));
 }
-function from_candid_vec_n153(value: Array<_Device>): Array<Device> {
+function from_candid_vec_n141(value: Array<{
+    conversation_id: string;
+    message_count: bigint;
+    last_message_at_ms: [] | [bigint];
+}>): Array<{
+    conversation_id: string;
+    message_count: bigint;
+    last_message_at_ms?: bigint;
+}> {
+    return value.map((x)=>from_candid_record_n142(x));
+}
+function from_candid_vec_n155(value: Array<_Device>): Array<Device> {
     return value.map((x)=>from_candid_Device_n31(x));
 }
 function from_candid_vec_n54(value: Array<_ContentReport>): Array<ContentReport> {
@@ -6024,20 +6063,20 @@ function to_candid_Challenge_n26(value: Challenge): _Challenge {
 function to_candid_Request__2_n13(value: Request__2): _Request__2 {
     return to_candid_record_n14(value);
 }
-function to_candid_WsAppMessage_n177(value: WsAppMessage): _WsAppMessage {
-    return to_candid_variant_n178(value);
+function to_candid_WsAppMessage_n179(value: WsAppMessage): _WsAppMessage {
+    return to_candid_variant_n180(value);
 }
 function to_candid_opt_n133(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n171(value: RecapConfig | null): [] | [_RecapConfig] {
+function to_candid_opt_n173(value: RecapConfig | null): [] | [_RecapConfig] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n172(value: boolean | null): [] | [boolean] {
+function to_candid_opt_n174(value: boolean | null): [] | [boolean] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n176(value: WsAppMessage | null): [] | [_WsAppMessage] {
-    return value === null ? candid_none() : candid_some(to_candid_WsAppMessage_n177(value));
+function to_candid_opt_n178(value: WsAppMessage | null): [] | [_WsAppMessage] {
+    return value === null ? candid_none() : candid_some(to_candid_WsAppMessage_n179(value));
 }
 function to_candid_opt_n28(value: Uint8Array | null): [] | [Uint8Array] {
     return value === null ? candid_none() : candid_some(value);
@@ -6108,7 +6147,7 @@ function to_candid_record_n46(value: {
         ref_id: value.ref_id
     };
 }
-function to_candid_variant_n178(value: {
+function to_candid_variant_n180(value: {
     __kind__: "chat_poke";
     chat_poke: {
         conversation_id: string;
