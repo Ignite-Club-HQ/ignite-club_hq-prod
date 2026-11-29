@@ -19,6 +19,31 @@ fn scope(seed: u8) -> Scope {
         identity_canister: "h5lly-yyaaa-aaac5-aadqq-cai".into(), messaging_canister: "gzgek-byaaa-aaac5-aadwq-cai".into(),
         principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into() }
 }
+#[test]
+fn bootstrap_forks_fresh_conversations_without_replacing_device_signer() {
+    let mut base = scope(1); base.conversation_id = "device-bootstrap".into();
+    let bootstrap = Device::new(base.clone()).unwrap();
+    let snapshot = bootstrap.snapshot().unwrap();
+    let mut packages = Vec::new();
+    for id in ["dm-first", "dm-second"] {
+        let mut d = Device::restore(base.clone(), &snapshot).unwrap();
+        let mut destination = base.clone(); destination.conversation_id = id.into();
+        d.fork_conversation(destination.clone()).unwrap();
+        assert_eq!(d.signer.public(), bootstrap.signer.public());
+        packages.push(d.key_package().unwrap());
+        assert!(Device::restore(destination.clone(), &d.snapshot().unwrap()).is_ok());
+        assert!(Device::restore(base.clone(), &d.snapshot().unwrap()).is_err());
+        assert!(d.fork_conversation(destination).is_err());
+    }
+    assert_ne!(packages[0], packages[1]);
+    for change in ["account", "device", "authority"] {
+        let mut d = Device::restore(base.clone(), &snapshot).unwrap();
+        let mut destination = base.clone(); destination.conversation_id = "dm-other".into();
+        match change { "account" => destination.principal = scope(2).principal,
+          "device" => destination.device_id = "another-device".into(), _ => destination.messaging_canister = "f4s7b-4qaaa-aaac5-aad5a-cai".into() }
+        assert!(d.fork_conversation(destination).is_err());
+    }
+}
 fn member(d: &Device) -> Member { Member { principal: d.scope.principal.clone(), device_id: d.scope.device_id.clone(), signing_key: d.signer.public().into() } }
 fn pair() -> (Device, Device, Roster) {
     let mut a = Device::new(scope(1)).unwrap();

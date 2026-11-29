@@ -815,8 +815,11 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Run focused Rust, deployment-policy, workflow, interface, and regression validation; prepare the PR and exact reviewed deployment procedure.
 
 ## Automatic encrypted DMs (DEV only, approved by Paul)
-- [ ] Backend: public key-package directory per enrolled device (publish on sign-in, one-time consume by DM peer)
-- [ ] Frontend: silent device enrollment at sign-in (web first, then Android/iOS)
-- [ ] New Message DMs auto-create the encrypted group from the peer's published package; no codes or ?encrypted=1
-- [ ] Peer without a device yet: chat waits ("waiting for X to open the app"), never sends plaintext
-- [ ] Two-account DEV acceptance, speed/cost gates, then native acceptance
+- [x] 30 November: implemented account/device-scoped sign-in enrollment, fresh per-DM public-package exchange, normal-route mode discovery and automatic two-device regressions; no PROD, email or existing-history conversion.
+- [x] Backend: authenticated immutable owner/device/conversation public packages, SHA-256 verification, digest-reuse refusal, stale/revoked-device checks and plaintext-send fences from the first pending reservation; additive migration and generated interfaces.
+- [x] Frontend: silent browser enrollment at verified sign-in; retained nonextractable sealed key, group-free bootstrap, fresh HPKE material per DM, Web Locks plus CAS, cancellation on sign-out/route changes, bounded visible recent-DM preparation and socket-triggered setup.
+- [x] New Message DMs connect on their normal addresses with no user codes; server-authorized historical mode retains the old thread and encrypted failures never mount its plaintext composer.
+- [x] Peer without setup: chat waits until their signed-in browser prepares the conversation; no plaintext fallback. Offline two-device send/reply/reopen and exact lost-Welcome readback passed.
+- [x] Local checks: 85 frontend tests, 12 locked Rust tests, 11 real-WASM Chromium groups, compiled package assertions, Motoko service check, 17 Candid contracts and edited-reader lint passed. Evidence: docs/encryption/automatic-dev-dms-2026-11-30.md.
+- [ ] Live two-account DEV acceptance: member Internet Identity sessions unavailable; auth-session refuses the user-managed backend. Normal DEV deployment and real signed-in enrollment/send/decrypt/readback remain unverified.
+- [ ] Live matched cold/warm speed and ongoing cost gates, additional-device linking/native secure storage, then Android/iOS acceptance; no native/PROD release.

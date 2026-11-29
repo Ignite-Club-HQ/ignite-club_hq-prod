@@ -18,6 +18,12 @@ type Setup = Extract<Awaited<ReturnType<SetupService['read_private_chat_setup']>
 type Session = Extract<Awaited<ReturnType<SetupService['prepare_private_chat']>>, { Ok: unknown }>['Ok'];
 type Challenge = Parameters<SetupService['complete_private_chat_device_enrollment']>[0];
 type DeviceRecord = NonNullable<Awaited<ReturnType<BrowserDeviceVault['read']>>>;
+export type PublicPackage = { owner: Principal; device_id: string; signing_key: Uint8Array | number[];
+  registry_revision: bigint; key_package: Uint8Array | number[]; key_package_digest: Uint8Array | number[] };
+export type AutomaticSetupService = SetupService & {
+  publish_private_chat_package(id: string, offer: PublicPackage): Promise<{ Ok: PublicPackage } | { Err: string }>;
+  read_private_chat_packages(id: string): Promise<{ Ok: PublicPackage[] } | { Err: string }>;
+};
 export type SetupProgress = Readonly<{ kind: 'setup'; code: string; waiting: boolean }> |
   Readonly<{ kind: 'ready'; session: EncryptedScreenSession }>;
 
@@ -45,7 +51,7 @@ export class DevBrowserChatSetup {
   private running = false;
 
   constructor(private readonly base: PrivateChatScope, private readonly service: SetupService,
-    private readonly workers: MlsWorkerFactory = () => new BrowserMlsWorker()) { scopeKey(base); }
+    private readonly workers: MlsWorkerFactory = () => new BrowserMlsWorker(), private readonly automatic = false) { scopeKey(base); }
 
   close(): void {
     this.lifetime.abort(); this.screen?.close();
@@ -53,6 +59,14 @@ export class DevBrowserChatSetup {
     this.activeWorkers.clear(); this.vault?.close(); this.messageStore?.close();
   }
   private check(): void { if (this.lifetime.signal.aborted) throw new PrivateChatError('session'); }
+  private async locked<T>(scope: PrivateChatScope, run: () => Promise<T>): Promise<T> {
+    this.check();
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return navigator.locks.request(scopeKey({ ...scope, deviceId: 'browser-setup-slot' }),
+        { signal: this.lifetime.signal }, async () => { this.check(); return run(); });
+    }
+    return run(); // IndexedDB CAS remains mandatory where Web Locks is absent.
+  }
   private async call<T>(run: () => Promise<T>): Promise<T> {
     this.check();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -74,7 +88,6 @@ export class DevBrowserChatSetup {
   async inspect(): Promise<Setup> {
     const setup = ok(await this.call(() => this.service.read_private_chat_setup(this.base.conversationId)));
     if (!setup.enabled) throw new PrivateChatError('held');
-    if (!setup.empty && setup.session.length === 0) throw new PrivateChatError('scope');
     return setup;
   }
   private async withWorker<T>(snapshot: Uint8Array | undefined, scope: PrivateChatScope,
@@ -111,6 +124,59 @@ export class DevBrowserChatSetup {
   private async save(record: DeviceRecord, payload: SetupPayload): Promise<DeviceRecord> {
     this.check(); if (!this.vault) throw new PrivateChatError('storage');
     return this.vault.save(record.scope, record.key, record.sealed.revision, payload, this.lifetime.signal);
+  }
+  async initializeDevice(): Promise<void> {
+    return this.locked(this.base, () => this.initializeDeviceUnlocked());
+  }
+  private async initializeDeviceUnlocked(): Promise<void> {
+    this.check();
+    if (this.base.conversationId !== 'device-bootstrap' || this.running) throw new PrivateChatError('scope');
+    this.running = true;
+    let payload: SetupPayload | undefined;
+    try {
+      const loaded = await this.loadDevice(); payload = loaded.payload;
+      await this.enroll(loaded.record, payload);
+    } finally { payload?.snapshot.fill(0); this.running = false; }
+  }
+  private async loadAutomaticDevice(): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
+    if (!this.vault) {
+      const vault = await BrowserDeviceVault.open(this.base);
+      if (this.lifetime.signal.aborted) { vault.close(); throw new PrivateChatError('session'); }
+      this.vault = vault;
+    }
+    const existing = await this.vault.read(); this.check();
+    if (existing) return { record: existing, payload: await this.vault.unlock(existing) };
+    const bootstrap = new DevBrowserChatSetup({ ...this.base, conversationId: 'device-bootstrap' }, this.service, this.workers);
+    const cancel = () => bootstrap.close();
+    this.lifetime.signal.addEventListener('abort', cancel, { once: true });
+    let source: SetupPayload | undefined;
+    try {
+      const loaded = await bootstrap.locked(bootstrap.base, async () => {
+        const loaded = await bootstrap.loadDevice();
+        try { return { record: await bootstrap.enroll(loaded.record, loaded.payload), payload: loaded.payload }; }
+        catch (error) { loaded.payload.snapshot.fill(0); throw error; }
+      });
+      source = loaded.payload;
+      const enrolled = loaded.record; this.check();
+      const scope = { ...this.base, deviceId: enrolled.scope.deviceId };
+      const payload = await bootstrap.withWorker(source.snapshot, enrolled.scope, async worker => {
+        await worker.request({ kind: 'forkConversation', scope }, this.lifetime.signal);
+        const keyPackage = await worker.request({ kind: 'keyPackage' }, this.lifetime.signal);
+        const snapshot = await worker.request({ kind: 'snapshot' }, this.lifetime.signal);
+        return { version: 1 as const, stage: 'device' as const, signingKey: source?.signingKey ?? new Uint8Array(),
+          keyPackage, snapshot, registryRevision: source?.registryRevision };
+      });
+      try {
+        const record = await this.saveNew(scope, enrolled.key, payload);
+        return { record, payload: await this.vault.unlock(record) };
+      } finally { payload.snapshot.fill(0); }
+    } finally {
+      source?.snapshot.fill(0); bootstrap.close(); this.lifetime.signal.removeEventListener('abort', cancel);
+    }
+  }
+  private async saveNew(scope: PrivateChatScope, key: CryptoKey, payload: SetupPayload): Promise<DeviceRecord> {
+    this.check(); if (!this.vault) throw new PrivateChatError('storage');
+    return this.vault.save(scope, key, null, payload, this.lifetime.signal);
   }
   private async enroll(record: DeviceRecord, payload: SetupPayload): Promise<DeviceRecord> {
     const digest = await packageDigest(payload.keyPackage);
@@ -162,15 +228,35 @@ export class DevBrowserChatSetup {
     })) };
   }
   async advance(peerCode?: string): Promise<SetupProgress> {
+    return this.locked(this.base, () => this.advanceUnlocked(peerCode));
+  }
+  private async advanceUnlocked(peerCode?: string): Promise<SetupProgress> {
     this.check(); if (this.running) throw new PrivateChatError('conflict');
     this.running = true; let payload: SetupPayload | undefined;
     const deadline = setTimeout(() => this.close(), 120_000);
     try {
-      await this.inspect();
-      const loaded = await this.loadDevice(); let record = loaded.record; payload = loaded.payload;
-      record = await this.enroll(record, payload);
+      const opening = await this.inspect();
+      if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
+      const loaded = this.automatic ? await this.loadAutomaticDevice() : await this.loadDevice();
+      let record = loaded.record; payload = loaded.payload;
+      if (!this.automatic) record = await this.enroll(record, payload);
       const own = await this.offer(record.scope, payload);
       const code = encodeSetupOffer(own);
+      if (this.automatic) {
+        const service = this.service as AutomaticSetupService;
+        ok(await this.call(() => service.publish_private_chat_package(record.scope.conversationId, {
+          owner: Principal.fromText(own.principal), device_id: own.deviceId, signing_key: new Uint8Array(own.signingKey),
+          registry_revision: decimal(own.registryRevision), key_package: new Uint8Array(own.keyPackage),
+          key_package_digest: new Uint8Array(own.keyPackageDigest),
+        })));
+        const offers = ok(await this.call(() => service.read_private_chat_packages(record.scope.conversationId)));
+        if (offers.length > 2 || offers.filter(o => o.owner.toText() === own.principal).length !== 1) throw new PrivateChatError('scope');
+        const remote = offers.find(o => o.owner.toText() !== own.principal);
+        if (!remote) return { kind: 'setup', code: '', waiting: true };
+        peerCode = encodeSetupOffer({ version: 1, conversation: conversationKey(record.scope), principal: remote.owner.toText(),
+          deviceId: remote.device_id, registryRevision: remote.registry_revision.toString(), signingKey: Array.from(remote.signing_key),
+          keyPackage: Array.from(remote.key_package), keyPackageDigest: Array.from(remote.key_package_digest) });
+      }
       if (peerCode) {
         const peer = await decodeSetupOffer(peerCode.trim(), record.scope);
         if (payload.peer && encodeSetupOffer(payload.peer) !== encodeSetupOffer(peer)) throw new PrivateChatError('conflict');

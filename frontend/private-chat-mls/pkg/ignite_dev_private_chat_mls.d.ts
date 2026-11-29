@@ -8,6 +8,7 @@ export class DevMlsDevice {
     create_group(): void;
     decrypt(ciphertext: Uint8Array | number[], header: Uint8Array | number[], roster: Uint8Array | number[]): Uint8Array;
     encrypt(plaintext: Uint8Array | number[], header: Uint8Array | number[], roster: Uint8Array | number[]): Uint8Array;
+    fork_conversation(scope: Uint8Array | number[]): void;
     join(welcome: Uint8Array | number[], roster: Uint8Array | number[]): void;
     key_package(): Uint8Array;
     constructor(scope: Uint8Array | number[]);
@@ -26,6 +27,7 @@ export interface InitOutput {
     readonly devmlsdevice_create_group: (a: number) => [number, number];
     readonly devmlsdevice_decrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly devmlsdevice_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+    readonly devmlsdevice_fork_conversation: (a: number, b: number, c: number) => [number, number];
     readonly devmlsdevice_join: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly devmlsdevice_key_package: (a: number) => [number, number, number, number];
     readonly devmlsdevice_new: (a: number, b: number) => [number, number, number];

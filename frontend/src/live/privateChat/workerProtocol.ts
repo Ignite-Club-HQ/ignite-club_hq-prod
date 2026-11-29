@@ -13,6 +13,7 @@ export type MlsWorkerOperation =
   | { kind: 'create'; scope: PrivateChatScope }
   | { kind: 'signingKey' }
   | { kind: 'keyPackage' }
+  | { kind: 'forkConversation'; scope: PrivateChatScope }
   | { kind: 'signEnrollment'; payload: Uint8Array }
   | { kind: 'createGroup' }
   | { kind: 'addMember'; keyPackage: Uint8Array; member: MlsMember }

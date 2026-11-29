@@ -10,9 +10,11 @@ import Option "mo:core/Option";
 import Writer "../../shared/PrivateNameWriterWindow";
 import Devices "privateChatDevices";
 import Cipher "privateChatCiphertext";
+import Packages "privateChatPackages";
+import Sha256 "mo:sha2/Sha256";
 
 // Every read is consensus and checks the original human and both current devices.
-mixin (registry : Cipher.Registry, devices : Devices.Registry, authority : Principal,
+mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, authority : Principal,
   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
@@ -23,6 +25,39 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, authority : Princ
   };
   func requirePair(caller : Principal, conversation_id : Text) {
     if (not allowedPair(caller, conversation_id)) Runtime.trap("An exact participant-only DEV direct conversation is required");
+  };
+  public shared ({ caller }) func publish_private_chat_package(conversation_id : Text, offer : Packages.Offer) : async Cipher.Result<Packages.Offer> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await authorize(caller, conversation_id);
+        requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
+        if (registry.get(conversation_id) == null and not empty(conversation_id)) return #Err("Only an empty new DM may enable encryption");
+        if (offer.key_package.size() == 0 or offer.key_package.size() > 16_384) return #Err("Bounded public key package required");
+        let previous = packagesRegistry.get(Packages.key(conversation_id, caller));
+        let result = Packages.publish(packagesRegistry, devices, caller, conversation_id, offer, Sha256.fromBlob(#sha256, offer.key_package));
+        switch (result, previous) {
+          case (#Ok(_), null) { ignore notify(conversation_id, 0, participants(conversation_id)) };
+          case (_, _) {};
+        };
+        result
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
+  public shared ({ caller }) func read_private_chat_packages(conversation_id : Text) : async Cipher.Result<[Packages.Offer]> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller, conversation_id);
+      requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
+      let offers = participants(conversation_id).flatMap<Principal, Packages.Offer>(func owner = switch (packagesRegistry.get(Packages.key(conversation_id, owner))) {
+        case null [].values();
+        case (?offer) { if (not Packages.current(devices, offer)) Runtime.trap("Conversation device revoked or changed"); [offer].values() };
+      });
+      #Ok(offers)
+    } finally { leave(caller) }
   };
   // Authorized mode discovery returns no history and grants no write permission.
   public shared ({ caller }) func read_private_chat_setup(conversation_id : Text) : async Cipher.Result<{
@@ -42,7 +77,10 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, authority : Princ
           if (not s.members.all(func m = Cipher.current(devices, m))) Runtime.trap("Encrypted conversation device revoked or changed");
           s.members.map<Cipher.Member, { owner : Principal; device_id : Text; key_package_digest : Blob }>(func m = {
             owner = m.owner; device_id = m.device_id;
-            key_package_digest = (Devices.active(Devices.account(devices, m.owner), m.device_id) ?? Runtime.trap("Current device required")).key_package_digest;
+            key_package_digest = switch (packagesRegistry.get(Packages.key(conversation_id, m.owner))) {
+              case (?offer) { if (not Packages.matches(packagesRegistry, devices, conversation_id, m)) Runtime.trap("Conversation package changed"); offer.key_package_digest };
+              case null (Devices.active(Devices.account(devices, m.owner), m.device_id) ?? Runtime.trap("Current device required")).key_package_digest;
+            };
           })
         };
       };
@@ -79,8 +117,11 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, authority : Princ
       requireCipherPilot(caller);
       requireCurrentAudience(conversation_id);
       // One immutable enrollment package is reserved to exactly one DM.
+      let automatic = participants(conversation_id).any(func owner = packagesRegistry.get(Packages.key(conversation_id, owner)) != null);
+      if (automatic and (members.size() != 2 or not members.all(func m = Packages.matches(packagesRegistry, devices, conversation_id, m))))
+        Runtime.trap("Both current conversation packages required");
       for ((id, session) in registry.entries()) {
-        if (id != conversation_id and session.members.any(func old = members.any(func m = m.owner == old.owner and m.device_id == old.device_id)))
+        if (not automatic and id != conversation_id and session.members.any(func old = members.any(func m = m.owner == old.owner and m.device_id == old.device_id)))
           Runtime.trap("This device setup is already reserved to another encrypted conversation");
       };
       metadata(Cipher.create(registry, devices, caller, conversation_id, participants(conversation_id), members, empty(conversation_id)))

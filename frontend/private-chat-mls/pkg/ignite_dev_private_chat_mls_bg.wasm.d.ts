@@ -6,6 +6,7 @@ export const devmlsdevice_add_member: (a: number, b: number, c: number, d: numbe
 export const devmlsdevice_create_group: (a: number) => [number, number];
 export const devmlsdevice_decrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
 export const devmlsdevice_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
+export const devmlsdevice_fork_conversation: (a: number, b: number, c: number) => [number, number];
 export const devmlsdevice_join: (a: number, b: number, c: number, d: number, e: number) => [number, number];
 export const devmlsdevice_key_package: (a: number) => [number, number, number, number];
 export const devmlsdevice_new: (a: number, b: number) => [number, number, number];

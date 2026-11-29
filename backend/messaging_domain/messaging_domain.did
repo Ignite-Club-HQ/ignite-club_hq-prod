@@ -125,15 +125,25 @@ type Result__1 =
    Err: text;
    Ok: Account;
  };
-type Result_4 =
+type Result_6 =
+ variant {
+   Err: text;
+   Ok: Offer;
+ };
+type Result_5 =
  variant {
    Err: text;
    Ok: opt Receipt;
  };
-type Result_3 =
+type Result_4 =
  variant {
    Err: text;
    Ok: Page;
+ };
+type Result_3 =
+ variant {
+   Err: text;
+   Ok: vec Offer;
  };
 type Result_2 =
  variant {
@@ -290,6 +300,15 @@ type OnlineUser =
    last_seen_ms: nat64;
    platform: opt text;
    user: principal;
+ };
+type Offer =
+ record {
+   device_id: text;
+   key_package: blob;
+   key_package_digest: blob;
+   owner: principal;
+   registry_revision: nat64;
+   signing_key: blob;
  };
 type MutePreference =
  record {
@@ -707,11 +726,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    messages_since: (conversation_id: text, since_ms: nat64) ->
     (variant {
        Err: text;
@@ -765,6 +784,8 @@ type Main =
                                                   Err: text;
                                                   Ok;
                                                 });
+   publish_private_chat_package: (conversation_id: text, offer: Offer) ->
+    (Result_6);
    publish_private_chat_welcome: (conversation_id: text, device_id: text,
     expected: nat64, ciphertext: blob) -> (Result_1);
    purge_club_snapshot: (club: text) -> (variant {
@@ -990,10 +1011,11 @@ type Main =
    read_native_push_access: (subject: principal, conversation_id: text) ->
     (bool);
    read_private_chat_ciphertext: (conversation_id: text, device_id: text,
-    message_id: text) -> (Result_4);
+    message_id: text) -> (Result_5);
    read_private_chat_ciphertext_page: (conversation_id: text, device_id:
-    text, after: nat64, limit: nat) -> (Result_3);
+    text, after: nat64, limit: nat) -> (Result_4);
    read_private_chat_devices: () -> (Result__1);
+   read_private_chat_packages: (conversation_id: text) -> (Result_3);
    read_private_chat_setup: (conversation_id: text) -> (Result_2);
    read_private_chat_state: (conversation_id: text, device_id: text) ->
     (Result_1);
@@ -1060,11 +1082,11 @@ type Main =
        Err: text;
        Ok;
      });
-   rekey_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    removeBulkAccessPrincipal: ("principal": principal) ->
     (variant {
        Err: text;

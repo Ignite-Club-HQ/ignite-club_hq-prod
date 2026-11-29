@@ -338,6 +338,15 @@ export const idlFactory = ({ IDL }) => {
     'subjects' : IDL.Vec(IDL.Principal),
     'generation' : IDL.Nat64,
   });
+  const Offer = IDL.Record({
+    'key_package_digest' : IDL.Vec(IDL.Nat8),
+    'registry_revision' : IDL.Nat64,
+    'owner' : IDL.Principal,
+    'device_id' : IDL.Text,
+    'signing_key' : IDL.Vec(IDL.Nat8),
+    'key_package' : IDL.Vec(IDL.Nat8),
+  });
+  const Result_6 = IDL.Variant({ 'Ok' : Offer, 'Err' : IDL.Text });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
     'admission_required' : IDL.Bool,
@@ -374,18 +383,19 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat,
     'revision' : IDL.Nat,
   });
-  const Result_4 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
+  const Result_5 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
   const Page = IDL.Record({
     'records' : IDL.Vec(Receipt),
     'next_sequence' : IDL.Opt(IDL.Nat64),
   });
-  const Result_3 = IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text });
+  const Result_4 = IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text });
   const Account = IDL.Record({
     'pending' : IDL.Opt(Challenge),
     'revision' : IDL.Nat64,
     'devices' : IDL.Vec(Device),
   });
   const Result__1 = IDL.Variant({ 'Ok' : Account, 'Err' : IDL.Text });
+  const Result_3 = IDL.Variant({ 'Ok' : IDL.Vec(Offer), 'Err' : IDL.Text });
   const Result_2 = IDL.Variant({
     'Ok' : IDL.Record({
       'packages' : IDL.Vec(
@@ -999,6 +1009,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'publish_private_chat_package' : IDL.Func(
+        [IDL.Text, Offer],
+        [Result_6],
+        [],
+      ),
     'publish_private_chat_welcome' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
         [Result_1],
@@ -1277,15 +1292,16 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_private_chat_ciphertext' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
-        [Result_4],
+        [Result_5],
         [],
       ),
     'read_private_chat_ciphertext_page' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Nat],
-        [Result_3],
+        [Result_4],
         [],
       ),
     'read_private_chat_devices' : IDL.Func([], [Result__1], []),
+    'read_private_chat_packages' : IDL.Func([IDL.Text], [Result_3], []),
     'read_private_chat_setup' : IDL.Func([IDL.Text], [Result_2], []),
     'read_private_chat_state' : IDL.Func([IDL.Text, IDL.Text], [Result_1], []),
     'read_private_name_preparation' : IDL.Func(

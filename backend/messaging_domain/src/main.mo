@@ -42,6 +42,7 @@ import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 import PrivateChatCiphertext "privateChatCiphertext";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatPilot "privateChatPilot";
+import PrivateChatPackages "privateChatPackages";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -63,6 +64,7 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
+  var private_chat_packages : PrivateChatPackages.Registry;
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
   transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
   func privateChatTarget() : Bool {
@@ -1122,7 +1124,7 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
-    if (private_chat_ciphertext.get(conv.id) != null) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
+    if (private_chat_ciphertext.get(conv.id) != null or privateChatParticipants(conv.id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conv.id, p)) != null)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
       conversation_id = conv.id;
@@ -1647,7 +1649,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (private_chat_ciphertext.get(conversation_id) != null) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
+    if (private_chat_ciphertext.get(conversation_id) != null or privateChatParticipants(conversation_id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conversation_id, p)) != null)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -5252,22 +5254,22 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   // Governor-only: moves every stored reference of one user's sign-in ID (old) to a new one.
   // Any NEW stored principal / principal-text field added to this canister must be added here.
-  public shared ({ caller }) func rekey_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func rekey_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, false)
+    rekeyImpl(caller, old, new_principal, dry_run, false)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
   // Same as rekey_principal, but allowed when the new sign-in ID already has data:
   // both IDs' records end up under the new one (keyed duplicates keep the new row).
-  public shared ({ caller }) func merge_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func merge_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, true)
+    rekeyImpl(caller, old, new_principal, dry_run, true)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
@@ -6770,7 +6772,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, Principal.fromActor(this),
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
     removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke);
 }

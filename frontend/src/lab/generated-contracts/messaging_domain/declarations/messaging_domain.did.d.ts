@@ -626,6 +626,7 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_6>,
   'publish_private_chat_welcome' : ActorMethod<
     [string, string, bigint, Uint8Array],
     Result_1
@@ -851,13 +852,14 @@ export interface Main {
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_chat_ciphertext' : ActorMethod<
     [string, string, string],
-    Result_4
+    Result_5
   >,
   'read_private_chat_ciphertext_page' : ActorMethod<
     [string, string, bigint, bigint],
-    Result_3
+    Result_4
   >,
   'read_private_chat_devices' : ActorMethod<[], Result__1>,
+  'read_private_chat_packages' : ActorMethod<[string], Result_3>,
   'read_private_chat_setup' : ActorMethod<[string], Result_2>,
   'read_private_chat_state' : ActorMethod<[string, string], Result_1>,
   'read_private_name_preparation' : ActorMethod<
@@ -1197,6 +1199,14 @@ export interface MutePreference {
   'conversation_id' : string,
   'user' : Principal,
 }
+export interface Offer {
+  'key_package_digest' : Uint8Array,
+  'registry_revision' : bigint,
+  'owner' : Principal,
+  'device_id' : string,
+  'signing_key' : Uint8Array,
+  'key_package' : Uint8Array,
+}
 export interface OnlineUser {
   'last_seen_ms' : bigint,
   'user' : Principal,
@@ -1323,9 +1333,13 @@ export type Result_2 = {
     }
   } |
   { 'Err' : string };
-export type Result_3 = { 'Ok' : Page } |
+export type Result_3 = { 'Ok' : Array<Offer> } |
   { 'Err' : string };
-export type Result_4 = { 'Ok' : [] | [Receipt] } |
+export type Result_4 = { 'Ok' : Page } |
+  { 'Err' : string };
+export type Result_5 = { 'Ok' : [] | [Receipt] } |
+  { 'Err' : string };
+export type Result_6 = { 'Ok' : Offer } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Account } |
   { 'Err' : string };

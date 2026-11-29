@@ -3,10 +3,11 @@ const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const equal = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
 
 // Exact service-shaped fixture, NOT signed-in users or an installed canister.
-export async function verifyBrowserSetup(base) {
-  const owners = [21, 22].map(n => Principal.fromUint8Array(new Uint8Array([n, 2, 3, 2])));
-  const scopes = owners.map(principal => ({ ...base, conversationId: 'offline-browser-setup', principal: principal.toText(), deviceId: 'browser-setup-slot' }));
+export async function verifyBrowserSetup(base, automatic = false) {
+  const owners = (automatic ? [31, 32] : [21, 22]).map(n => Principal.fromUint8Array(new Uint8Array([n, 2, 3, 2])));
+  const scopes = owners.map(principal => ({ ...base, conversationId: automatic ? 'offline-automatic-dm' : 'offline-browser-setup', principal: principal.toText(), deviceId: 'browser-setup-slot' }));
   const registries = owners.map(() => ({ revision: 0n, devices: [], pending: [] }));
+  const offers = new Map();
   const receipts = []; let session; let loseWelcome = true; let verifiedSignatures = 0; let welcomes = 0;
   const metadata = () => ({ ...session, records: [] });
   const service = index => {
@@ -20,10 +21,22 @@ export async function verifyBrowserSetup(base) {
             const i = owners.findIndex(p => p.toText() === member.owner.toText());
             const device = registries[i].devices.find(d => d.device_id === member.device_id);
             assert(device && registries[i].revision === member.registry_revision, 'current device package registry');
-            return { owner: member.owner, device_id: device.device_id, key_package_digest: device.key_package_digest };
+            return { owner: member.owner, device_id: device.device_id, key_package_digest: offers.get(member.owner.toText())?.key_package_digest ?? device.key_package_digest };
           }) : [] } };
       },
       read_private_chat_devices: async () => ({ Ok: registry }),
+      publish_private_chat_package: async (id, offer) => {
+        assert(id === scopes[index].conversationId && offer.owner.toText() === owner.toText(), 'caller-bound package publication');
+        const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', offer.key_package));
+        assert(equal(digest, offer.key_package_digest), 'public package exact digest');
+        const previous = offers.get(owner.toText());
+        if (previous) assert(equal(previous.key_package, offer.key_package), 'immutable one-conversation package');
+        offers.set(owner.toText(), offer); return { Ok: offer };
+      },
+      read_private_chat_packages: async id => {
+        assert(id === scopes[index].conversationId, 'participant-only package discovery');
+        return { Ok: [...offers.values()] };
+      },
       begin_private_chat_device_enrollment: async (request, expected) => {
         assert(expected === registry.revision && registry.devices.length === 0, 'fresh exact first-device revision');
         const challenge = { owner, authority: Principal.fromText(base.messagingCanister), revision: ++registry.revision,
@@ -77,12 +90,25 @@ export async function verifyBrowserSetup(base) {
       },
     };
   };
-  let a = new DevBrowserChatSetup(scopes[0], service(0)), b = new DevBrowserChatSetup(scopes[1], service(1));
+  const make = i => new DevBrowserChatSetup(scopes[i], service(i), undefined, automatic);
+  let a = make(0), b = make(1);
   try {
-    const aCode = await a.advance(), bCode = await b.advance();
-    assert(aCode.kind === 'setup' && bCode.kind === 'setup', 'two durable browser setups');
-    assert((await b.advance(aCode.code)).waiting, 'creator waits for second account consent');
-    assert((await a.advance(bCode.code)).waiting, 'joiner waits for encrypted Welcome');
+    if (automatic) {
+      for (let i = 0; i < 2; i++) {
+        const bootstrap = new DevBrowserChatSetup({ ...scopes[i], conversationId: 'device-bootstrap' }, service(i));
+        try { await bootstrap.initializeDevice(); } finally { bootstrap.close(); }
+      }
+      assert(verifiedSignatures === 2, 'two accounts enroll at sign-in before opening their DM');
+      const pending = await a.advance();
+      assert(pending.kind === 'setup' && pending.waiting && pending.code === '', 'no code or plaintext while waiting for peer');
+      assert((await b.advance()).waiting, 'automatic peer consent waits');
+      assert((await a.advance()).waiting, 'automatic joiner waits for Welcome');
+    } else {
+      const aCode = await a.advance(), bCode = await b.advance();
+      assert(aCode.kind === 'setup' && bCode.kind === 'setup', 'two durable browser setups');
+      assert((await b.advance(aCode.code)).waiting, 'creator waits for second account consent');
+      assert((await a.advance(bCode.code)).waiting, 'joiner waits for encrypted Welcome');
+    }
     let lost = false; try { await b.advance(); } catch { lost = true; }
     assert(lost && welcomes === 1, 'unknown Welcome reply preserves one exact setup');
     const bReady = await b.advance(), aReady = await a.advance();
@@ -110,7 +136,7 @@ export async function verifyBrowserSetup(base) {
       assert(wrongKeyRefused, 'first account storage key cannot decrypt second account device state');
     } finally { peerVault.close(); }
     a.close(); b.close();
-    a = new DevBrowserChatSetup(scopes[0], service(0)); b = new DevBrowserChatSetup(scopes[1], service(1));
+    a = make(0); b = make(1);
     const aRestored = await a.advance(), bRestored = await b.advance();
     assert(aRestored.kind === 'ready' && bRestored.kind === 'ready', 'browser keys and encrypted ratchets survive reopening');
     await Promise.all([aRestored.session.refresh(), bRestored.session.refresh()]);

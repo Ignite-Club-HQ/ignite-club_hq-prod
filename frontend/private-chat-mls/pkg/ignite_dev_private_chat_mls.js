@@ -107,6 +107,17 @@ export class DevMlsDevice {
         return v4;
     }
     /**
+     * @param {Uint8Array | number[]} scope
+     */
+    fork_conversation(scope) {
+        const ptr0 = passArray8ToWasm0(scope, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.devmlsdevice_fork_conversation(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {Uint8Array | number[]} welcome
      * @param {Uint8Array | number[]} roster
      */

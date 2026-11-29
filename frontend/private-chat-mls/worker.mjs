@@ -24,6 +24,8 @@ self.onmessage = async ({ data }) => {
         if (!device) throw new Error(); result = device.signing_public_key(); break;
       case 'keyPackage':
         if (!device) throw new Error(); result = device.key_package(); break;
+      case 'forkConversation':
+        if (!device) throw new Error(); device.fork_conversation(encode(operation.scope)); result = new Uint8Array(); break;
       case 'signEnrollment':
         if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
         result = device.sign_enrollment(operation.payload); break;

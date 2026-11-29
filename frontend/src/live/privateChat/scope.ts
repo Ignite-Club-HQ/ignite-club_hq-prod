@@ -14,7 +14,7 @@ export class PrivateChatError extends Error {
   constructor(public readonly stage: 'scope' | 'link' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery') {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
-      link: 'This device could not be verified. Check the code with the other device and try again.',
+      link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
       storage: 'Your private chat could not be saved securely. Free some device space and try again.',
       conflict: 'This private chat changed on another tab. Reopen it before sending.',
       session: 'This private-chat session has ended. Sign in again before continuing.',

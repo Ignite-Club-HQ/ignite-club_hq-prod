@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, Copy, Loader2, LockKeyhole, RefreshCw } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Button } from '@/components/ui/button';
@@ -6,9 +6,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { DevBrowserChatSetup, type SetupProgress } from './browserSetup';
 import { EncryptedDirectMessageThread } from './EncryptedDirectMessageThread';
 import { canonicalPrincipal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+import { createAutomaticDevSetup } from './automaticSetup';
 
-export function DevEncryptedConversation({ conversationId, userId, onBack }: {
-  conversationId: string; userId: string; onBack: () => void;
+export function DevEncryptedConversation({ conversationId, userId, onBack, automatic = false, legacy }: {
+  conversationId: string; userId: string; onBack: () => void; automatic?: boolean; legacy?: ReactNode;
 }) {
   const setupRef = useRef<DevBrowserChatSetup>();
   const [attempt, setAttempt] = useState(0);
@@ -19,11 +20,33 @@ export function DevEncryptedConversation({ conversationId, userId, onBack }: {
   const [peerCode, setPeerCode] = useState('');
   const [copied, setCopied] = useState(false);
   const generation = useRef(0);
+  const [useLegacy, setUseLegacy] = useState(false);
 
   useEffect(() => {
     const current = ++generation.current; let retired = false;
-    setStatus(undefined); setAvailable(false); setBusy(true); setError(undefined); setPeerCode('');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setUseLegacy(false); setStatus(undefined); setAvailable(false); setBusy(true); setError(undefined); setPeerCode('');
     const start = async () => {
+      if (automatic) {
+        const setup = await createAutomaticDevSetup(userId, conversationId);
+        if (retired) { setup?.close(); return; }
+        if (!setup) { setUseLegacy(true); setBusy(false); return; }
+        setupRef.current = setup;
+        const inspected = await setup.inspect();
+        if (retired) return;
+        if (!inspected.empty && inspected.session.length === 0) { setup.close(); setUseLegacy(true); setBusy(false); return; }
+        if (Capacitor.isNativePlatform()) throw new Error('Encrypted DEV chats are not ready in the phone app yet. Use the DEV website.');
+        const connect = async () => {
+          if (retired) return;
+          const next = await setup.advance();
+          if (retired) return;
+          setStatus(next); setBusy(false);
+          if (next.kind === 'setup') timer = setTimeout(() => void connect().catch(failure => {
+            if (!retired) { setError(failure instanceof PrivateChatError ? failure.message : 'Encrypted chat could not connect. Nothing was sent.'); setBusy(false); }
+          }), 3000);
+        };
+        await connect(); return;
+      }
       if (Capacitor.isNativePlatform()) throw new Error('This DEV test is available in a web browser only.');
       const { withFeatureBackend } = await import('../featureRouter');
       const setup = await withFeatureBackend('messaging', {
@@ -55,9 +78,10 @@ export function DevEncryptedConversation({ conversationId, userId, onBack }: {
     });
     return () => {
       retired = true; generation.current = current + 1;
+      clearTimeout(timer);
       setupRef.current?.close(); setupRef.current = undefined;
     };
-  }, [conversationId, userId, attempt]);
+  }, [conversationId, userId, attempt, automatic]);
 
   const advance = async (code?: string) => {
     if (busy || !setupRef.current) return;
@@ -71,6 +95,7 @@ export function DevEncryptedConversation({ conversationId, userId, onBack }: {
     } finally { if (generation.current === current) setBusy(false); }
   };
 
+  if (useLegacy) return <>{legacy}</>;
   if (status?.kind === 'ready') return <EncryptedDirectMessageThread key={`${userId}:${conversationId}:${attempt}`} session={status.session} title="Private conversation" onBack={onBack} />;
   const code = status?.kind === 'setup' ? status.code : undefined;
   return <section className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
@@ -81,8 +106,9 @@ export function DevEncryptedConversation({ conversationId, userId, onBack }: {
     <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {busy && <div role="status" aria-label="Checking private chat setup" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Checking setup…</div>}
-      {!code && available && <Button disabled={busy} onClick={() => void advance()}><LockKeyhole className="mr-2 h-4 w-4" />Set up this browser</Button>}
-      {code && <>
+      {automatic && !busy && !error && <p role="status" className="text-sm text-muted-foreground">Waiting for the other person to open Ignite…</p>}
+      {!automatic && !code && available && <Button disabled={busy} onClick={() => void advance()}><LockKeyhole className="mr-2 h-4 w-4" />Set up this browser</Button>}
+      {!automatic && code && <>
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2"><label htmlFor="my-browser-code" className="text-sm font-medium">My browser setup code</label>
             <Button size="icon" variant="ghost" aria-label="Copy browser setup code" title="Copy browser setup code" onClick={() => {

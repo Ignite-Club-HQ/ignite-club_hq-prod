@@ -120,6 +120,17 @@ impl Device {
     fn credential(&self) -> R<CredentialWithKey> {
         Ok(CredentialWithKey { credential: BasicCredential::new(self.scope.credential(&self.scope.principal, &self.scope.device_id)?).into(), signature_key: self.signer.public().into() })
     }
+    fn fork_conversation(&mut self, scope: Scope) -> R<()> {
+        scope.validate()?;
+        let mut expected = self.scope.clone();
+        expected.conversation_id = scope.conversation_id.clone();
+        // Only the retained sign-in bootstrap may mint a fresh DM candidate.
+        // Never rebind a live group, another account/device or deployment.
+        if self.group.is_some() || self.scope.conversation_id != "device-bootstrap" || scope != expected ||
+            scope.conversation_id == "device-bootstrap" { return Err(error()); }
+        self.scope = scope;
+        Ok(())
+    }
     fn key_package(&self) -> R<Vec<u8>> {
         KeyPackage::builder().build(SUITE, &self.provider, &self.signer, self.credential()?).map_err(|_| error())?
             .key_package().tls_serialize_detached().map_err(|_| error())
@@ -256,6 +267,7 @@ impl DevMlsDevice {
     }
     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.snapshot().map_err(js) }
     pub fn create_group(&mut self) -> Result<(), JsError> { self.mutate(|d| d.create()) }
+    pub fn fork_conversation(&mut self, scope: &[u8]) -> Result<(), JsError> { self.mutate(|d| d.fork_conversation(parse(scope)?)) }
     pub fn add_member(&mut self, wire: &[u8], member: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.add(wire, &parse(member)?)) }
     pub fn join(&mut self, welcome: &[u8], roster: &[u8]) -> Result<(), JsError> { self.mutate(|d| d.join(welcome, &parse(roster)?)) }
     pub fn encrypt(&mut self, plaintext: &[u8], header: &[u8], roster: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.encrypt(plaintext, &parse(header)?, &parse(roster)?)) }
