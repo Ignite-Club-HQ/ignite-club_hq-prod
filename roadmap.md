@@ -7,7 +7,9 @@
 - [x] Complete bounded library review and integration map: ts-mls synthetic browser roundtrip p95 1.3 ms, 60 exact reads, outsider/tamper/replay refused, zero vetKey calls; ts-mls is unaudited and not a production choice. OpenMLS reviewed-core WASM candidate still needs pinned audit/bridge/platform validation. Evidence: docs/encryption/private-chat-feasibility-2026-11-29.md.
 - [x] Confirm participant-only encrypted private chats with safeguarding limited to explicitly reported messages; no administrator master key.
 - [x] Confirm lost-device recovery: optional encrypted backup unlocked only by the member's personal recovery secret, never administrators; without a usable device or backup and secret, history is unrecoverable.
-- [ ] DEV prototype awaits a verified OpenMLS WASM/device-state integration; live acceptance requires authorized DEV accounts and real phones. PROD remains held. Synthetic browser timing is not DEV acceptance or a cost guarantee.
+- [x] Built pinned OpenMLS 0.9.0 synthetic WASM checkpoint: 100 exact messages, roundtrip p95 2.5 ms, zero vetKey/live-service calls; recovery, removal, replay, tamper and aborted encrypted-state saves passed. Added failure-state rollback after reproducing genuine-message loss following tampering; 9 recovery tests pass. Evidence: docs/encryption/openmls-checkpoint/result-2026-11-29.md. No live changes or real cost acceptance.
+- [ ] Implement reviewed authenticated device enrollment and transactional native/web state storage before live DEV DM wiring; published audit excludes the bridge/providers and leaves storage divergence acknowledged. Real DEV accounts and phones are required for live acceptance.
+- [ ] DEV prototype awaits the verified OpenMLS WASM/device-state checkpoint; live acceptance requires authorized DEV accounts and real phones. PROD remains held. Synthetic browser timing is not DEV acceptance or a cost guarantee.
 
 ## Faster cold app-admin name reads — 28 November
 - [x] Overlapped pinned OpenCloud public-key warming and registry/approval reads; coalesced only overlapping complete closing checks, retaining all server permissions, encryption and fresh final evidence.

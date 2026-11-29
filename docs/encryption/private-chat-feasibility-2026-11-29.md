@@ -6,7 +6,7 @@ Participant-only encryption with **zero per-message vetKeys calls** is feasible 
 
 No chat implementation, canister upgrade, real-user read/write, history conversion, PROD, email or Supabase change was made in this checkpoint. No end-to-end DEV speed/cost result is claimed.
 
-Paul confirmed: safeguarding sees only participant-reported messages, not general private-chat history. Existing history remains unchanged initially. Recovery policy still awaits confirmation; optional member-held-secret backup is proposed, never an admin master key.
+Paul confirmed: safeguarding sees only participant-reported messages, not general private-chat history. Existing history remains unchanged initially. Lost-device recovery uses an optional encrypted backup unlocked only by the member's personal recovery secret, never an admin master key. Without a usable linked device or that backup and secret, history cannot be recovered.
 
 ## Library comparison
 
@@ -69,8 +69,8 @@ Required real-device targets from approved plan: p95 warm display/send-to-readab
 
 ## Remaining blockers and next implementation boundary
 
-1. Confirm lost-all-devices recovery policy. Only reported messages go to safeguarding, already confirmed.
-2. Pin/review OpenMLS release and bridge/storage dependencies, then build a synthetic WASM two-device harness before any live wiring. ts-mls speed is not a substitute.
+1. Recovery policy confirmed: optional member-held-secret backup; only reported messages go to safeguarding. Validate the backup and device-state implementation before live wiring.
+2. Synthetic OpenMLS 0.9.0 WASM two-device checkpoint now passes; see `openmls-checkpoint/result-2026-11-29.md`. Audit scope/fixes checked, not complete current dependency or application security clearance. ts-mls speed is not a substitute; live wiring remains held for reviewed enrollment/storage.
 3. Design device verification, enrollment and atomic state/history persistence; no existing secure chat-device state is established by name/media caches.
 4. Implement a disabled DEV-only prototype after this checkpoint passes. Do not claim existing services support ciphertext based on Candid body compatibility.
 5. Signed-in DEV and real Android/iOS acceptance require authorized test accounts and devices; neither was available in this review. PROD approval remains separate.
