@@ -11,7 +11,7 @@ export type PrivateChatScope = Readonly<{
 }>;
 
 export class PrivateChatError extends Error {
-  constructor(public readonly stage: 'scope' | 'link' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held') {
+  constructor(public readonly stage: 'scope' | 'link' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery') {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Check the code with the other device and try again.',
@@ -20,6 +20,7 @@ export class PrivateChatError extends Error {
       session: 'This private-chat session has ended. Sign in again before continuing.',
       recovery: 'This backup could not be unlocked. Check your personal recovery secret.',
       held: 'Private-chat encryption is not available yet. No encrypted pilot has been enabled.',
+      delivery: 'Your encrypted message has not been confirmed. Reopen the chat to check it before sending again.',
     };
     super(messages[stage]);
     this.name = 'PrivateChatError';
@@ -58,6 +59,14 @@ export function scopeKey(scope: PrivateChatScope): string {
 
 export function bytes(value: Uint8Array): ArrayBuffer {
   return new Uint8Array(value).buffer;
+}
+
+// Shared by both participants; never use the account/device-specific storage
+// scope as the wire/group scope, or the receiving device cannot verify it.
+export function conversationKey(scope: PrivateChatScope): string {
+  scopeKey(scope);
+  return JSON.stringify(['ignite-private-conversation', 1, scope.environment, scope.host,
+    scope.identityCanister, scope.messagingCanister, scope.conversationId]);
 }
 
 // A compile-time hold, deliberately not configurable via URL, localStorage or env.

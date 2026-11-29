@@ -1,0 +1,125 @@
+use super::*;
+
+fn scope(seed: u8) -> Scope {
+    Scope { environment: "opencloud-dev".into(), host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net".into(),
+        identity_canister: "h5lly-yyaaa-aaac5-aadqq-cai".into(), messaging_canister: "gzgek-byaaa-aaac5-aadwq-cai".into(),
+        principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into() }
+}
+fn member(d: &Device) -> Member { Member { principal: d.scope.principal.clone(), device_id: d.scope.device_id.clone(), signing_key: d.signer.public().into() } }
+fn pair() -> (Device, Device, Roster) {
+    let mut a = Device::new(scope(1)).unwrap();
+    let mut b = Device::new(scope(2)).unwrap();
+    let package = b.key_package().unwrap();
+    a.create().unwrap();
+    let welcome = a.add(&package, &member(&b)).unwrap();
+    let roster = Roster { revision: "9007199254740993".into(), members: vec![member(&a), member(&b)] };
+    b.join(&welcome, &roster).unwrap();
+    (a, b, roster)
+}
+fn header(d: &Device, roster: &Roster, n: usize) -> Header {
+    Header { conversation: String::from_utf8(d.scope.conversation().unwrap()).unwrap(), revision: roster.revision.clone(),
+        epoch: d.group.as_ref().unwrap().epoch().as_u64().to_string(), sender_principal: d.scope.principal.clone(),
+        sender_device_id: d.scope.device_id.clone(), message_id: format!("msg-{n}") }
+}
+
+#[test]
+fn real_principal_credentials_roundtrip_100_messages_both_directions() {
+    let (mut a, mut b, roster) = pair();
+    let text = "Private DEV message ⚽ — exact Unicode".as_bytes();
+    for n in 0..100 {
+        let (sender, receiver) = if n % 2 == 0 { (&mut a, &mut b) } else { (&mut b, &mut a) };
+        let h = header(sender, &roster, n);
+        let wire = sender.encrypt(text, &h, &roster).unwrap();
+        assert_ne!(wire, text);
+        assert!(!wire.windows(text.len()).any(|w| w == text));
+        assert_eq!(receiver.decrypt(&wire, &h, &roster).unwrap(), text);
+    }
+}
+#[test]
+fn refuses_synthetic_anonymous_management_and_prod_credentials() {
+    for value in ["synthetic:alice", "2vxsx-fae", "aaaaa-aa"] {
+        let mut s = scope(1); s.principal = value.into(); assert!(Device::new(s).is_err());
+    }
+    let mut s = scope(1); s.environment = "opencloud-prod".into(); assert!(Device::new(s).is_err());
+    let mut s = scope(1); s.identity_canister = "fyeax-jqaaa-aaac5-aaeaq-cai".into(); assert!(Device::new(s).is_err());
+    let mut s = scope(1); s.host = "https://icp-api.io".into(); assert!(Device::new(s).is_err());
+}
+#[test]
+fn both_devices_share_group_scope_but_not_snapshot_scope() {
+    let (a, b, _) = pair();
+    assert_eq!(a.scope.conversation().unwrap(), b.scope.conversation().unwrap());
+    assert!(Device::restore(a.scope.clone(), &b.snapshot().unwrap()).is_err());
+}
+#[test]
+fn wrong_group_welcome_and_wrong_key_package_owner_are_refused() {
+    let mut a = Device::new(scope(1)).unwrap();
+    let b = Device::new(scope(2)).unwrap();
+    a.create().unwrap();
+    let mut wrong = member(&b); wrong.principal = scope(3).principal;
+    assert!(a.add(&b.key_package().unwrap(), &wrong).is_err());
+    let welcome = a.add(&b.key_package().unwrap(), &member(&b)).unwrap();
+    let roster = Roster { revision: "1".into(), members: vec![member(&a), member(&b)] };
+    let mut other = Device::restore(b.scope.clone(), &b.snapshot().unwrap()).unwrap();
+    other.scope.conversation_id = "another-dm".into();
+    assert!(other.join(&welcome, &roster).is_err());
+}
+#[test]
+fn stale_revision_epoch_or_revoked_device_cannot_send() {
+    let (mut a, _b, roster) = pair();
+    let h = header(&a, &roster, 1);
+    let mut stale = h.clone(); stale.revision = "9007199254740992".into();
+    assert!(a.encrypt(b"text", &stale, &roster).is_err());
+    let mut stale = h.clone(); stale.epoch = "0".into();
+    assert!(a.encrypt(b"text", &stale, &roster).is_err());
+    let mut revoked = roster.clone(); revoked.members.remove(0);
+    assert!(a.encrypt(b"text", &h, &revoked).is_err());
+    let mut key_changed = roster.clone(); key_changed.members[1].signing_key[0] ^= 1;
+    assert!(a.encrypt(b"text", &h, &key_changed).is_err());
+}
+#[test]
+fn all_application_metadata_is_authenticated() {
+    let (mut a, b, roster) = pair();
+    let before = b.snapshot().unwrap();
+    let h = header(&a, &roster, 1);
+    let wire = a.encrypt(b"private", &h, &roster).unwrap();
+    let mut altered = h.clone(); altered.message_id = "other-message".into();
+    assert!(Device::restore(b.scope.clone(), &before).unwrap().decrypt(&wire, &altered, &roster).is_err());
+    let mut altered = h.clone(); altered.sender_principal = b.scope.principal.clone(); altered.sender_device_id = b.scope.device_id.clone();
+    assert!(Device::restore(b.scope.clone(), &before).unwrap().decrypt(&wire, &altered, &roster).is_err());
+    assert_eq!(Device::restore(b.scope.clone(), &before).unwrap().decrypt(&wire, &h, &roster).unwrap(), b"private");
+}
+#[test]
+fn tampered_candidate_is_discarded_and_genuine_retry_works() {
+    let (mut a, b, roster) = pair();
+    let before = b.snapshot().unwrap(); let h = header(&a, &roster, 1);
+    let wire = a.encrypt(b"private", &h, &roster).unwrap();
+    let mut altered = wire.clone(); let last = altered.len() - 1; altered[last] ^= 1;
+    assert!(Device::restore(b.scope.clone(), &before).unwrap().decrypt(&altered, &h, &roster).is_err());
+    let mut accepted = Device::restore(b.scope.clone(), &before).unwrap();
+    assert_eq!(accepted.decrypt(&wire, &h, &roster).unwrap(), b"private");
+    assert!(accepted.decrypt(&wire, &h, &roster).is_err());
+}
+#[test]
+fn snapshots_cannot_cross_account_device_conversation_or_group() {
+    let (a, _, _) = pair(); let snapshot = a.snapshot().unwrap();
+    assert!(Device::restore(scope(2), &snapshot).is_err());
+    let mut s = a.scope.clone(); s.device_id = "other-device".into(); assert!(Device::restore(s, &snapshot).is_err());
+    let mut s = a.scope.clone(); s.conversation_id = "other-dm".into(); assert!(Device::restore(s, &snapshot).is_err());
+    let mut s = a.scope.clone(); s.messaging_canister = "f4s7b-4qaaa-aaac5-aad5a-cai".into(); assert!(Device::restore(s, &snapshot).is_err());
+    assert!(Device::restore(a.scope.clone(), &vec![0; MAX_STATE + 1]).is_err());
+}
+#[test]
+fn plaintext_wire_and_roster_bounds_are_enforced() {
+    let (mut a, mut b, roster) = pair(); let h = header(&a, &roster, 1);
+    assert!(a.encrypt(&vec![1; 16 * 1024 + 1], &h, &roster).is_err());
+    assert!(b.decrypt(&vec![1; MAX_WIRE + 1], &h, &roster).is_err());
+    let mut duplicates = roster.clone(); duplicates.members.push(duplicates.members[0].clone()); assert!(duplicates.validate().is_err());
+    let mut three = roster.clone(); let c = Device::new(scope(3)).unwrap(); three.members.push(member(&c)); assert!(three.validate().is_err());
+}
+#[test]
+fn lossless_revision_and_closed_schema_validation() {
+    assert_eq!(decimal("9007199254740993").unwrap(), 9007199254740993);
+    for value in ["01", "-1", "18446744073709551616", "1.0"] { assert!(decimal(value).is_err()); }
+    let mut value = serde_json::to_value(scope(1)).unwrap(); value["synthetic"] = true.into();
+    assert!(parse::<Scope>(&serde_json::to_vec(&value).unwrap()).is_err());
+}

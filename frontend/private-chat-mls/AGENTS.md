@@ -1,0 +1,2 @@
+- This locked OpenMLS workspace is the real-identity DEV worker candidate, separate from synthetic diagnostics and app dependencies; no app activation until service ciphertext contracts and authenticated acceptance exist. Why: library roundtrips are not service authorization.
+- Bind credentials, group IDs and application AAD to the exact DEV deployment and current roster keys; discard the entire worker candidate after any operation or persistence failure. Why: unauthenticated metadata and failed ratchets must not become accepted chat state.
