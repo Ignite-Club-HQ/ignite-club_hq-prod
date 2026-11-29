@@ -52,7 +52,7 @@ Repository inspection confirms ordinary `messaging_domain` text is access-contro
 
 **Not simply the admin-name design:** a deterministic vetKey per conversation generation offers access-controlled client encryption, but not forward secrecy or post-compromise recovery by itself. Canister key-release rules/governance remain part of its trust boundary. vetKeys provides encrypted client key delivery and separate scopes [8](https://docs.internetcomputer.org/concepts/vetkeys/), not automatic Signal-equivalent protection.
 
-Reuse auth, placement, authorization and deployment tooling—not name/media keys. Consider vetKeys for optional encrypted recovery only after reviewing how authority-controlled recovery affects the participant-only promise; no mandatory history-unlock dependency.
+Reuse auth, placement and deployment tooling—not name/media keys. VetKeys recovery is optional and needs a trust/cost review.
 
 ### Required protections
 
@@ -64,13 +64,13 @@ Reuse auth, placement, authorization and deployment tooling—not name/media key
 - Verified linking/removal, offline synchronization and explicit lost-device recovery; no plaintext backup/admin master key. Losing every device/recovery secret may lose history.
 - Disclose metadata visibility, compromised-device/recipient risks and malicious-web-client limits. Review publisher/controller trust before privacy claims.
 
-## Performance: keep chat fast
+## Performance and vetKeys cost gate
 
-**No paid vetKey derivation per message, scroll, refresh or pagination.** Encrypt locally from session state. Coalesce setup, overlap safe reads and decrypt visible pages plus a buffer—not every chat/history at startup. Preserve virtualization/bottom-pinning; bounded cancellation with separate setup/history/decryption errors.
+**No vetKey call per message, attachment, chat open, scroll or refresh in the proposed MLS path.** Use local session state; vetKeys only for explicitly chosen device/recovery events, not a mandatory history unlock. Coalesce setup, decrypt visible pages and preserve virtualization/cancellation. Never skip security rotations to save money.
 
-**Proposed targets, not measurements:** warm local crypto below 100 ms p95/message; warm first-page display within 200 ms of baseline; cold setup adds at most 2 seconds p95 on an agreed network. Fix failures rather than extending timeouts.
+`EngineVetKd.mo` requests **30 billion cycles per derivation**, not a verified cash charge. Hypothetical 100 monthly derivations request 3 trillion cycles; consumption/refunds/provider charges are unmeasured. Count device/recovery events, not messages; no blind paid retries.
 
-Compare identical cold/warm, cross-group, poor-network and real Android/iOS workloads. Report p50/p95 setup/display/send latency, scrolling, derivation counts/cycles, wire/storage overhead and memory/battery observations. No savings claims before measurement.
+**Proposed gate:** ≤5% extra ongoing cost versus matched DEV activity, including relay/storage/traffic; Paul approves the budget. Verify provider terms—no dollar guarantee yet. Warm targets: crypto <100 ms p95/message, display within 200 ms of baseline; cold setup adds ≤2s. Measure phone latency, calls and costs before release.
 
 ## Implementation sequence
 
