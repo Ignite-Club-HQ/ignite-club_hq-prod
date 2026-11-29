@@ -1,4 +1,4 @@
-import type { FeatureBackendContext } from './featureRouter';
+import { withFeatureBackend, type FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 
 /**
@@ -12,9 +12,11 @@ import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './
 type DirectoryRow = { account_id: string; principals: { toText(): string }[]; display_name: string | null };
 const MAX_PAGES = 5;
 const TTL_MS = 10 * 60 * 1000;
+const FAILED_TTL_MS = 60 * 1000;
+const failed = new Map<string, number>();
 const directories = new Map<string, { rows: DirectoryRow[] | null; at: number }>();
 const loading = new Map<string, Promise<DirectoryRow[] | null>>();
-onPrivateProfileSessionRetired(() => { directories.clear(); loading.clear(); });
+onPrivateProfileSessionRetired(() => { directories.clear(); loading.clear(); failed.clear(); });
 
 async function readDirectory(ctx: FeatureBackendContext, caller: string): Promise<DirectoryRow[] | null> {
   const hit = directories.get(caller);
@@ -66,8 +68,22 @@ export async function unlockNamesAsAppAdmin(
   ctx: FeatureBackendContext, ids: readonly string[], signal?: AbortSignal,
   onUnavailable?: (id: string, error: unknown) => void,
 ): Promise<Map<string, string>> {
+  if (!ids.length || signal?.aborted) return new Map();
+  // The admin name store lives on the shared deployment, never a club's group.
+  return withFeatureBackend('membership', {
+    supabase: async () => new Map<string, string>(),
+    icp: shared => {
+      if (shared.identity !== ctx.identity) throw new Error('Admin name reader identity changed.');
+      return unlockShared(shared, ids, signal, onUnavailable);
+    },
+  }, { shared: 'person' });
+}
+
+async function unlockShared(
+  ctx: FeatureBackendContext, ids: readonly string[], signal?: AbortSignal,
+  onUnavailable?: (id: string, error: unknown) => void,
+): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  if (!ids.length || signal?.aborted) return out;
   const session = capturePrivateProfileSession();
   const caller = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target]);
   const rows = await readDirectory(ctx, caller);
@@ -78,6 +94,8 @@ export async function unlockNamesAsAppAdmin(
     const row = matchDirectoryRow(rows, id);
     if (!row) continue;
     if (row.display_name && !row.display_name.startsWith('pii-display-name:')) { out.set(id, row.display_name); continue; }
+    const failedAt = failed.get(`${caller}|${row.account_id}`);
+    if (failedAt && Date.now() - failedAt < FAILED_TTL_MS) continue;
     byRow.set(row.account_id, [...(byRow.get(row.account_id) ?? []), id]);
   }
   if (!byRow.size) return out;
@@ -88,6 +106,7 @@ export async function unlockNamesAsAppAdmin(
   session();
   for (const [account, requested] of byRow) {
     const name = names.get(account);
+    if (!name && !signal?.aborted) failed.set(`${caller}|${account}`, Date.now());
     for (const id of requested) {
       if (name) out.set(id, name);
       else if (reasons.has(account)) onUnavailable?.(id, reasons.get(account));
@@ -97,4 +116,25 @@ export async function unlockNamesAsAppAdmin(
 }
 
 /** Test-only reset. */
-export function __resetAdminNameFallback() { directories.clear(); loading.clear(); }
+export function __resetAdminNameFallback() { directories.clear(); loading.clear(); failed.clear(); }
+
+/** Fill unnamed rows from a relationship read; rows keep their shape. */
+export async function fillUnnamedRowsAsAppAdmin<T extends { account_id: string; display_name: string | null }>(
+  ctx: FeatureBackendContext, rows: T[], signal?: AbortSignal,
+): Promise<T[]> {
+  const missing = rows.filter(row => !row.display_name || row.display_name.startsWith('pii-display-name:')).map(row => row.account_id);
+  if (!missing.length || signal?.aborted) return rows;
+  try {
+    const names = await unlockNamesAsAppAdmin(ctx, missing, signal);
+    if (!names.size) return rows;
+    return rows.map(row => {
+      const name = names.get(row.account_id);
+      if (!name) return row;
+      const { name_error: _dropped, ...rest } = row as T & { name_error?: string };
+      return { ...rest, display_name: name } as T;
+    });
+  } catch (error) {
+    if (!signal?.aborted) console.warn('App-admin name fallback unavailable', error);
+    return rows;
+  }
+}
