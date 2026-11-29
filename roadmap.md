@@ -3,7 +3,7 @@
 ## DEV test-club membership — 29 November
 - [x] Identified the sole active OpenCloud DEV club: OpenCloud DEV Soccer Test (`c843a3de-4f72-49b6-9b15-8c7f43e1d902`) on Group 1. No PROD/mainnet/Supabase target.
 - [x] Prepared a manual governor-only checked/add action: one ordinary `member` grant per current non-deleted account, existing roles preserved, removed/deleted accounts excluded, exact plan hash and per-account readback, no profile/lifecycle/canister changes.
-- [ ] Run the read-only DEV check, then apply the reviewed plan and verify final membership readback.
+- [x] Applied the exact checked DEV plan in run 46248868252: added two ordinary memberships and preserved the existing member. Fresh read-only run 46248952865 confirmed all three current accounts are members with zero additions remaining.
 
 ## Internet Identity DM contact picker — 29 November
 - [x] Reproduced the empty global New Message list in source: Internet Identity mode returned no candidates whenever no club was selected.
