@@ -72,7 +72,7 @@ async function readActiveClubs() {
       if (++pages > 100) throw Error('DEV club list exceeded the page budget');
       const clubs = unwrap(await bounded(actor.list_clubs(after, 100), 'Club list read'), 'Club list read');
       for (const club of clubs) {
-        if (club.is_active && club.deleted_at_ms.length === 0) found.push({ group: candidate.group, id: club.id, name: club.name });
+        if (club.is_active && club.deleted_at_ms.length === 0) found.push({ group: candidate.id, id: club.id, name: club.name });
       }
       after = clubs.length === 100 ? [clubs.at(-1).id] : [];
     } while (after.length);

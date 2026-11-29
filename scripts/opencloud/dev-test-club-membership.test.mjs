@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { buildMembershipPlan, executeMembershipPlan, membershipReadback, CONFIRMATION, TEST_CLUB } from './dev-test-club-membership-policy.mjs';
+
+const actionSource = readFileSync(new URL('./dev-test-club-membership.mjs', import.meta.url), 'utf8');
 
 const account = (accountId, principal, extra = {}) => ({ accountId, principals: [principal], deleted: false, suspended: false, ...extra });
 const grant = (accountId, extra = {}) => ({ accountId, clubId: TEST_CLUB.id, teamId: null, ...extra });
@@ -98,4 +101,9 @@ test('missing readback stops before the next account', async () => {
     readGrants: async () => fixture().grants,
   }));
   assert.deepEqual(calls, ['a']);
+});
+
+test('active-club inventory uses the configured group ID', () => {
+  assert.match(actionSource, /found\.push\(\{ group: candidate\.id, id: club\.id, name: club\.name \}\)/);
+  assert.doesNotMatch(actionSource, /group: candidate\.group/);
 });
