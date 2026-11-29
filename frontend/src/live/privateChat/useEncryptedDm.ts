@@ -1,0 +1,73 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { PrivateChatError } from './scope';
+import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
+import type { EncryptedScreenSession } from './screenSession';
+import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
+
+/**
+ * Adds encryption to the existing DM screen (no separate encrypted screen).
+ * - 'off':      not an encrypted DM (email mode, historical chat) → normal chat.
+ * - 'setting-up' / 'waiting': encrypted DM, sending held (never silently plaintext).
+ * - 'ready':    send encrypts, received messages decrypt locally.
+ */
+export type EncryptedDmState =
+  | { status: 'off' }
+  | { status: 'setting-up' | 'waiting'; error?: string }
+  | { status: 'ready'; session: EncryptedScreenSession };
+
+export function useEncryptedDm(userId: string | undefined, conversationId: string | undefined, enabled: boolean): EncryptedDmState {
+  const [state, setState] = useState<EncryptedDmState>(() => enabled && userId && conversationId ? { status: 'setting-up' } : { status: 'off' });
+  useEffect(() => {
+    if (!enabled || !userId || !conversationId) { setState({ status: 'off' }); return; }
+    let retired = false;
+    let connection: AutomaticConnection | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setState({ status: 'setting-up' });
+    const fail = (failure: unknown) => {
+      if (retired) return;
+      connection?.discard();
+      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Nothing was sent.' });
+    };
+    (async () => {
+      connection = await acquireAutomaticDevSetup(userId, conversationId);
+      if (retired) { connection?.release(); return; }
+      const setup = connection?.setup;
+      if (!setup) { setState({ status: 'off' }); return; }
+      const inspected = await setup.inspect();
+      if (retired) return;
+      // Existing chats with ordinary history stay ordinary.
+      if (!inspected.empty && inspected.session.length === 0) { connection.discard(); connection = undefined; setState({ status: 'off' }); return; }
+      if (Capacitor.isNativePlatform()) throw new Error('Encrypted chats are not ready in the phone app yet.');
+      const advance = async () => {
+        if (retired) return;
+        const next = await setup.advance();
+        if (retired) return;
+        if (next.kind === 'ready') setState({ status: 'ready', session: next.session });
+        else { setState({ status: 'waiting' }); timer = setTimeout(() => void advance().catch(fail), 3000); }
+      };
+      await advance();
+    })().catch(fail);
+    return () => { retired = true; clearTimeout(timer); connection?.release(); };
+  }, [enabled, userId, conversationId]);
+  return state;
+}
+
+const EMPTY = Object.freeze({ phase: 'locked', messages: [] }) as unknown as ReturnType<EncryptedScreenSession['getSnapshot']>;
+const noop = () => () => undefined;
+
+/** Live decrypted snapshot, refreshed on socket pokes, focus and a slow fallback poll. */
+export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefined) {
+  const snapshot = useSyncExternalStore(session?.subscribe ?? noop, session ? session.getSnapshot : () => EMPTY, session ? session.getSnapshot : () => EMPTY);
+  useEffect(() => {
+    if (!session) return;
+    const refresh = () => { if (document.visibilityState === 'visible') void session.refresh().catch(() => undefined); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const unsubscribe = subscribeChatPokes(poke => { if (poke.conversation_id === session.scope.conversationId) refresh(); });
+    const interval = window.setInterval(() => { if (!isChatWsHealthy()) refresh(); }, 15_000);
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); unsubscribe(); window.clearInterval(interval); };
+  }, [session]);
+  return snapshot;
+}

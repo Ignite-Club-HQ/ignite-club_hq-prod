@@ -1,0 +1,31 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+
+const f = vi.hoisted(() => ({ acquire: vi.fn() }));
+vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire }));
+vi.mock('../wsRealtime', () => ({ subscribeChatPokes: () => () => undefined, isChatWsHealthy: () => true }));
+
+import { useEncryptedDm } from './useEncryptedDm';
+
+describe('encryption inside the normal DM screen', () => {
+  it('email mode never starts encryption and keeps the normal chat', () => {
+    f.acquire.mockClear();
+    const { result } = renderHook(() => useEncryptedDm('user-a', 'dm-1', false));
+    expect(result.current.status).toBe('off');
+    expect(f.acquire).not.toHaveBeenCalled();
+  });
+  it('existing chats with ordinary history stay ordinary', async () => {
+    const discard = vi.fn();
+    f.acquire.mockResolvedValue({ setup: { inspect: async () => ({ empty: false, session: [] }) }, release: vi.fn(), discard });
+    const { result } = renderHook(() => useEncryptedDm('user-a', 'dm-2', true));
+    await waitFor(() => expect(result.current.status).toBe('off'));
+    expect(discard).toHaveBeenCalled();
+  });
+  it('a new ICP DM becomes encrypted once setup is ready', async () => {
+    const session = { scope: { conversationId: 'dm-3' } };
+    f.acquire.mockResolvedValue({ setup: { inspect: async () => ({ empty: true, session: [] }), advance: async () => ({ kind: 'ready', session }) }, release: vi.fn(), discard: vi.fn() });
+    const { result } = renderHook(() => useEncryptedDm('user-a', 'dm-3', true));
+    expect(result.current.status).toBe('setting-up');
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+  });
+});

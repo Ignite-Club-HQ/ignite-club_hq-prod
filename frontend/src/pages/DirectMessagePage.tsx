@@ -32,6 +32,7 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
+import { useEncryptedDm, useEncryptedDmSnapshot } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
@@ -108,7 +109,6 @@ import { Principal } from "@icp-sdk/core/principal";
 
 
 const MESSAGES_PER_PAGE = ICP_DM_FIRST_PAGE_SIZE;
-const DevEncryptedConversation = React.lazy(() => import('@/live/privateChat/DevEncryptedConversation').then(module => ({ default: module.DevEncryptedConversation })));
 
 interface DirectMessage {
   id: string;
@@ -252,21 +252,6 @@ const mergeDirectMessages = (
 };
 
 export default function DirectMessagePage() {
-  const [params] = useSearchParams();
-  const { conversationId } = useParams<{ conversationId: string }>();
-  const { user, initialized } = useAuth();
-  const navigate = useNavigate();
-  // Explicit DEV acceptance entry is resolved before legacy message/draft/AI
-  // hooks mount. The URL requests encryption; only the server can authorize it.
-  const automatic = isFeatureRoutedToIcp('messaging') || resolveAuthBackend() === 'icp';
-  // Encrypted chats are ICP-only; email mode always keeps the normal chat.
-  if (automatic) {
-    if (!initialized || !user || !conversationId) return <ChatPageSkeleton />;
-    return <React.Suspense fallback={<ChatPageSkeleton />}>
-      <DevEncryptedConversation key={`${user.id}:${conversationId}`} conversationId={conversationId} userId={user.id}
-        automatic={automatic && params.get('encrypted') !== '1'} legacy={<LegacyDirectMessagePage />} onBack={() => navigate('/messages')} />
-    </React.Suspense>;
-  }
   return <LegacyDirectMessagePage />;
 }
 
@@ -279,6 +264,12 @@ function LegacyDirectMessagePage() {
   const { conversationId } = useParams<{ conversationId: string }>();
   const useIcpLab = isFeatureRoutedToIcp("messaging") || resolveAuthBackend() === "icp";
   const navigate = useNavigate();
+  const { user: encUser } = useAuth();
+  // Encryption is added to THIS screen (ICP only): sends encrypt, received messages decrypt.
+  const encryption = useEncryptedDm(encUser?.id, conversationId, useIcpLab);
+  const encSession = encryption.status === "ready" ? encryption.session : undefined;
+  const encSnapshot = useEncryptedDmSnapshot(encSession);
+  const encryptedDm = encryption.status !== "off";
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -1467,6 +1458,16 @@ function LegacyDirectMessagePage() {
       return;
     }
     stopTyping();
+    if (encryptedDm) {
+      // Never fall back to an unencrypted send for an encrypted chat.
+      if (!encSession) { toast.message("Securing this chat… try again in a moment."); return; }
+      const submitted = message.trim();
+      setMessage("");
+      clearDraft?.();
+      void encSession.send(submitted).then((ok) => { if (!ok) { setMessage((cur) => cur || submitted); toast.error("Message not sent. Nothing left your device unencrypted."); } },
+        () => { setMessage((cur) => cur || submitted); toast.error("Message not sent. Nothing left your device unencrypted."); });
+      return;
+    }
     const baseText = message.trim();
     const newsToken = pendingNewsId ? buildNewsShareToken(queryClient, pendingNewsId) : null;
     const finalText = newsToken
@@ -1682,8 +1683,14 @@ function LegacyDirectMessagePage() {
   });
 
   const filteredMessages = useMemo(
-    () => filterChatMessagesForSearch(localMessages, searchQuery),
-    [localMessages, searchQuery],
+    () => filterChatMessagesForSearch(encryptedDm
+      ? encSnapshot.messages.map((m) => ({
+          id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
+          author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
+          __encryptedPending: m.delivery === "unconfirmed",
+        }) as unknown as DirectMessage)
+      : localMessages, searchQuery),
+    [encryptedDm, encSnapshot, conversationId, localMessages, searchQuery],
   );
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
@@ -1781,7 +1788,7 @@ function LegacyDirectMessagePage() {
             ? "Ignite Support"
             : otherUser?.display_name || rememberedThreadLabel?.title || (otherUserLoading ? "…" : "Unknown User")
         }
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         showOnlineDot={!isIgniteSupportConversation && isOtherUserOnline}
         onOpenDetails={() => setDetailsOpen(true)}
@@ -1820,7 +1827,7 @@ function LegacyDirectMessagePage() {
         chatType={isIgniteSupportConversation ? "support" : "dm"}
         chatId={conversationId!}
         name={isIgniteSupportConversation ? "Ignite Support" : (otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User"))}
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         otherUserId={otherUserId || undefined}
       />
@@ -1888,6 +1895,8 @@ function LegacyDirectMessagePage() {
                     }`}
                   >
                     <ChatMessage
+                      actionsDisabled={encryptedDm}
+                      isPending={encryptedDm && !!(msg as any).__encryptedPending}
                       id={msg.id}
                       text={msg.text}
                       imageUrl={msg.image_url}
@@ -1938,7 +1947,7 @@ function LegacyDirectMessagePage() {
         searchOpen={searchOpen}
         nativeKbHeight={nativeKbHeight}
         isIgniteSupportConversation={isIgniteSupportConversation}
-        attachmentsDisabled={!!attachmentsDisabled}
+        attachmentsDisabled={!!attachmentsDisabled || encryptedDm}
         typingUsers={typingUsers}
         replyTo={
           replyTo
