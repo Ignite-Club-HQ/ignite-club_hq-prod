@@ -459,20 +459,10 @@ function LegacyDirectMessagePage() {
         return withFeatureBackend("membership", {
           supabase: async () => null,
           icp: async (ctx) => {
-            const { listLiveClubs } = await import("@/live/features/club");
-            const { listLiveRoleGrants } = await import("@/live/features/membership");
-            const { normalizeAccountId } = await import("@/live/messagingCandidates");
-            const myId = normalizeAccountId(user.id);
-            const theirId = normalizeAccountId(otherUserId);
-            const clubs = await listLiveClubs(ctx);
-            for (const club of clubs) {
-              const grants = await listLiveRoleGrants(ctx, club.id);
-              const accountIds = new Set(grants.map((g: any) => normalizeAccountId(g.account_id)));
-              if (accountIds.has(myId) && accountIds.has(theirId)) return club.id;
-            }
-            return null;
+            const { findLiveSharedClubId } = await import("@/live/messagingCandidates");
+            return findLiveSharedClubId(ctx, otherUserId);
           },
-        }, { everyGroup: true, merge: (parts: (string | null)[]) => parts.find(Boolean) ?? null });
+        }, { shared: "person" });
       }
       const [mine, theirs] = await Promise.all([
         supabase.from("user_roles").select("club_id").eq("user_id", user.id).not("club_id", "is", null),
@@ -566,7 +556,16 @@ function LegacyDirectMessagePage() {
         },
         icp: async (ctx) => {
           try {
-            return await canLiveDmUser(ctx, Principal.fromText(otherUserId));
+            if (await canLiveDmUser(ctx, Principal.fromText(otherUserId))) return true;
+            // The messaging canister's club mirror can miss members added by
+            // an admin; club_domain is the membership authority.
+            const { findLiveSharedClubId } = await import("@/live/messagingCandidates");
+            const { liveListBlockedUsers } = await import("@/live/features/messaging");
+            const [shared, blocked] = await Promise.all([
+              findLiveSharedClubId(ctx, otherUserId),
+              liveListBlockedUsers(ctx).catch(() => [] as string[]),
+            ]);
+            return !!shared && !blocked.includes(otherUserId);
           } catch (error) {
             console.error("can_dm_user (icp) error:", error);
             // Fail open — same behavior as the Supabase branch on rpc failure.

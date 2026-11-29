@@ -157,3 +157,30 @@ export async function fetchLiveMessagingCandidatesForMember(
       .filter((clubId): clubId is string => !!clubId))];
   return fetchLiveMessagingCandidates(ctx, clubIds);
 }
+
+/**
+ * First club the caller shares with `otherId`, read from club_domain (the
+ * membership authority) with each roster read in its owning group's scope.
+ * The messaging canister's own membership mirror can lag behind club_domain
+ * (members added by an admin never reach it), so DM eligibility and the DM
+ * name locator use this instead. Returns null when no shared club is found.
+ */
+export async function findLiveSharedClubId(
+  ctx: FeatureBackendContext,
+  otherId: string,
+): Promise<string | null> {
+  const theirId = normalizeAccountId(otherId);
+  const clubIds = [...new Set((await getLiveMyRoleGrants(ctx))
+    .map(grant => grant.club[0])
+    .filter((clubId): clubId is string => !!clubId))];
+  const selfText = ctx.identity.getPrincipal().toText();
+  const results = await Promise.all(clubIds.map(async clubId => {
+    try {
+      const grants = await rememberedRoleGrants(ctx, selfText, clubId);
+      return grants.some(g => normalizeAccountId(g.account_id) === theirId) ? clubId : null;
+    } catch {
+      return null;
+    }
+  }));
+  return results.find(Boolean) ?? null;
+}
