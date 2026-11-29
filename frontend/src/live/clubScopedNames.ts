@@ -1,5 +1,6 @@
 import { withFeatureBackend, type FeatureBackendContext } from './featureRouter';
 import { onPrivateProfileSessionRetired } from './privateProfileSession';
+import { capturePrivateProfileSession } from './privateProfileSession';
 
 const PRIVATE_PREFIX = 'pii-display-name:';
 const BATCH = 25;
@@ -42,7 +43,8 @@ export async function unlockClubScopedNames(
   ctx: FeatureBackendContext, clubId: string, ids: readonly string[], signal?: AbortSignal,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const caller = ctx.identity.getPrincipal().toText();
+  const activeSession = capturePrivateProfileSession();
+  const caller = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target]);
   const wanted: string[] = [];
   for (const id of new Set(ids)) {
     const hit = recall(caller, clubId, id);
@@ -50,7 +52,8 @@ export async function unlockClubScopedNames(
   }
   if (!wanted.length || !clubId) return out;
   const { privateClubNameDisplaysEnabled } = await import('./privateClubNameDisplayMode');
-  if (!privateClubNameDisplaysEnabled()) return out;
+  const { clubNameDisplaysActive } = await import('./devCrossGroupTeamNameRoute');
+  if (!privateClubNameDisplaysEnabled() && !clubNameDisplaysActive(ctx.target)) return out;
   const { readRelationshipProfiles } = await import('./relationshipProfileRead');
   const identity = ctx.identity;
 
@@ -64,6 +67,8 @@ export async function unlockClubScopedNames(
           return readRelationshipProfiles(owner, chunk, { kind: 'club', resource: clubId }, signal);
         },
       }, { clubId });
+      activeSession();
+      if (signal?.aborted) return;
       for (const row of rows) {
         const name = row.display_name;
         if (name && !isPrivateNameReference(name) && chunk.includes(row.account_id)) {
@@ -71,9 +76,13 @@ export async function unlockClubScopedNames(
           remember(caller, clubId, row.account_id, name);
         }
       }
-    } catch {
+    } catch (error) {
+      if (signal?.aborted) return;
       // One person outside this club refuses the whole batch; isolate them.
-      if (chunk.length === 1 || depth > 6) return;
+      if (chunk.length === 1 || depth > 6) {
+        console.warn('Club-scoped name read unavailable', error);
+        return;
+      }
       const mid = Math.ceil(chunk.length / 2);
       await readChunk(chunk.slice(0, mid), depth + 1);
       await readChunk(chunk.slice(mid), depth + 1);

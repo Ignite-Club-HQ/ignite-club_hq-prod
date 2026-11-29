@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const reads: string[][] = [];
-vi.mock('./privateClubNameDisplayMode', () => ({ privateClubNameDisplaysEnabled: () => true }));
-vi.mock('./privateProfileSession', () => ({ onPrivateProfileSessionRetired: () => () => {} }));
+const policy = vi.hoisted(() => ({ displayFlag: true, targetActive: false }));
+vi.mock('./privateClubNameDisplayMode', () => ({ privateClubNameDisplaysEnabled: () => policy.displayFlag }));
+vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: () => policy.targetActive }));
+vi.mock('./privateProfileSession', () => ({ onPrivateProfileSessionRetired: () => () => {}, capturePrivateProfileSession: () => () => {} }));
 vi.mock('./featureRouter', () => ({
   withFeatureBackend: async (_f: string, impl: { icp: (ctx: unknown) => unknown }) => impl.icp(ctxStub),
 }));
@@ -16,12 +18,25 @@ vi.mock('./relationshipProfileRead', () => ({
 }));
 
 const identity = { getPrincipal: () => ({ toText: () => 'caller' }) };
-const ctxStub = { identity } as never;
+const ctxStub = { identity, target: { host: 'https://dev.example' } } as never;
 
 import { unlockClubScopedNames, __resetClubScopedNames } from './clubScopedNames';
 
 describe('club-scoped names', () => {
-  beforeEach(() => { reads.length = 0; __resetClubScopedNames(); });
+  beforeEach(() => { reads.length = 0; __resetClubScopedNames(); policy.displayFlag = true; policy.targetActive = false; });
+
+  it('reads authorized names on the active DEV target even without the asset display flag', async () => {
+    policy.displayFlag = false; policy.targetActive = true;
+    const names = await unlockClubScopedNames(ctxStub, 'club-1', ['a']);
+    expect(names.get('a')).toBe('Name a');
+    expect(reads).toEqual([['a']]);
+  });
+
+  it('does not release a foreign or disabled target with no display flag', async () => {
+    policy.displayFlag = false;
+    expect(await unlockClubScopedNames(ctxStub, 'club-1', ['a'])).toEqual(new Map());
+    expect(reads).toEqual([]);
+  });
 
   it('unlocks other members through the shared club', async () => {
     const names = await unlockClubScopedNames(ctxStub, 'club-1', ['a', 'b']);

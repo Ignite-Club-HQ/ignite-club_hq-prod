@@ -1,5 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
+## DM picker saved names — 29 November
+- [x] Corrected the legacy-mainnet-only display gate for the complete pinned OpenCloud DEV inventory (both groups); the DM picker unlocks saved club names, never uses principals/private references as names, and offers loading/unavailable/retry states. Server permissions, profiles, PROD and services unchanged.
+- [x] 143 focused tests pass in each sign-in mode (286 total), edited live readers pass lint, preview build OK.
+- [ ] Signed-in DEV picker/name readback: unavailable Internet Identity member session; GitHub synchronization/deployment is not live name-display acceptance.
+
 ## DEV test-club membership — 29 November
 - [x] Identified the sole active OpenCloud DEV club: OpenCloud DEV Soccer Test (`c843a3de-4f72-49b6-9b15-8c7f43e1d902`) on Group 1. No PROD/mainnet/Supabase target.
 - [x] Prepared a manual governor-only checked/add action: one ordinary `member` grant per current non-deleted account, existing roles preserved, removed/deleted accounts excluded, exact plan hash and per-account readback, no profile/lifecycle/canister changes.

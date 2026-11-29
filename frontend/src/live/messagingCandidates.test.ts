@@ -1,9 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureBackendContext } from "./featureRouter";
 import { AnonymousIdentity } from "@icp-sdk/core/agent";
-const mocks = vi.hoisted(() => ({ grants: vi.fn(), ownGrants: vi.fn(), inScope: vi.fn() }));
+const mocks = vi.hoisted(() => ({ grants: vi.fn(), ownGrants: vi.fn(), inScope: vi.fn(), profile: vi.fn() }));
 vi.mock("./features/membership", () => ({ listLiveRoleGrants: mocks.grants, getLiveMyRoleGrants: mocks.ownGrants }));
-vi.mock("./identityProfileCache", () => ({ getCachedIcpIdentityProfile: () => null }));
+vi.mock("./identityProfileCache", () => ({ getCachedIcpIdentityProfile: mocks.profile }));
 vi.mock("./membershipRouting", () => ({
   readMembershipInScope: (ctx: unknown, scope: unknown, read: (context: unknown) => unknown) => {
     mocks.inScope(ctx, scope);
@@ -22,6 +22,7 @@ beforeEach(() => {
   mocks.grants.mockReset().mockResolvedValue([]);
   mocks.ownGrants.mockReset().mockResolvedValue([]);
   mocks.inScope.mockReset();
+  mocks.profile.mockReset().mockReturnValue(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -61,6 +62,22 @@ describe("shared club roster warm-up", () => {
 
 describe("global direct-message contacts", () => {
   const other = "tbifj-jslqb-llr2n-54yzx-waeuk-ponhi-lildr-r5kwc-kfd5q-2sqjk-sqe";
+
+  it('preserves an actual saved name instead of the principal', async () => {
+    mocks.grants.mockResolvedValue([{ account_id: other, role: 'member', club: ['club-a'], team: [] }]);
+    mocks.profile.mockReturnValue({ displayName: 'Paul Cranwell', avatarRef: null });
+    const candidates = await fetchLiveMessagingCandidates(ctx, ['club-a']);
+    expect(candidates[0].display_name).toBe('Paul Cranwell');
+    expect(candidates[0].id).toBe(other);
+  });
+
+  it.each([null, { displayName: 'pii-display-name:opaque-reference' }])('never uses a principal or private reference as a missing name', async profile => {
+    mocks.grants.mockResolvedValue([{ account_id: other, role: 'member', club: ['club-a'], team: [] }]);
+    mocks.profile.mockReturnValue(profile);
+    const candidates = await fetchLiveMessagingCandidates(ctx, ['club-a']);
+    expect(candidates[0].display_name).toBe('Name unavailable');
+    expect(candidates[0].id).toBe(other);
+  });
 
   it("discovers every member club when no club is selected", async () => {
     mocks.ownGrants.mockResolvedValue([

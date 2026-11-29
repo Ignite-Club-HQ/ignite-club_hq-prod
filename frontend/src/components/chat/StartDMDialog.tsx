@@ -503,9 +503,9 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       .map(([clubId, ids]) => ({ clubId, userIds: [...ids].sort() }))
       .sort((a, b) => a.clubId.localeCompare(b.clubId));
   }, [dmData?.users, isIcpMessaging]);
-  const { data: icpNames } = useQuery({
+  const { data: icpNames, isFetching: loadingNames, refetch: refetchNames } = useQuery({
     queryKey: ["dm-candidate-names", user?.id, icpNameScopes],
-    enabled: isIcpMessaging && icpNameScopes.length > 0,
+    enabled: isOpen && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -521,7 +521,10 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     },
   });
   const dmableUsers = useMemo(
-    () => (dmData?.users || []).map((u) => (icpNames?.get(u.id) ? { ...u, display_name: icpNames.get(u.id)! } : u)),
+    () => (dmData?.users || []).map((u) => {
+      const name = icpNames?.get(u.id);
+      return name ? { ...u, display_name: name } : u;
+    }),
     [dmData?.users, icpNames],
   );
   const availableClubs = dmData?.clubs || [];
@@ -1149,6 +1152,14 @@ undefined
 
               {!(isCustomGroup && groupStep === 2) && (
               <div>
+                {isIcpMessaging && dmableUsers.some(u => u.display_name === 'Name unavailable') && (
+                  <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground" role="status">
+                    {loadingNames ? <><Loader2 className="h-4 w-4 shrink-0 animate-spin" />Loading member names…</> : <>
+                      <span>Some names are unavailable. Members may need to complete their profile.</span>
+                      <Button size="sm" variant="outline" onClick={() => void refetchNames()}>Try again</Button>
+                    </>}
+                  </div>
+                )}
                 <div className="space-y-1">
                   {loadingUsers && filteredUsers.length === 0 ? (
                     <div className="flex justify-center py-8">
@@ -1225,7 +1236,7 @@ undefined
                           </Avatar>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium truncate text-sm leading-tight flex items-center gap-1.5">
-                              <span className="truncate">{dmUser.display_name || "Unknown User"}</span>
+                              <span className="truncate">{loadingNames && dmUser.display_name === 'Name unavailable' ? 'Loading name…' : dmUser.display_name || "Name unavailable"}</span>
                               {idSuffix && (
                                 <span className="text-[10px] font-mono font-normal text-muted-foreground shrink-0">
                                   {idSuffix}

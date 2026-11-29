@@ -15,8 +15,8 @@ import { withReadDeadline } from "./readDeadline";
  *
  * Display names come from the identity_access profile cache when available
  * (populated after sign-in / profile completion); accounts with no cached
- * profile fall back to a short, readable form of their principal text so the
- * picker never shows a blank row.
+ * profile stay unnamed until the picker unlocks their club-scoped name;
+ * principal identifiers must never masquerade as people's names.
  */
 
 export interface LiveMessagingCandidateRole {
@@ -114,7 +114,8 @@ export async function fetchLiveMessagingCandidates(
     candidates.push({
       id: accountId,
       principal,
-      display_name: cachedProfile?.displayName || shortPrincipalLabel(accountId),
+      display_name: cachedProfile?.displayName && !cachedProfile.displayName.startsWith('pii-display-name:')
+        ? cachedProfile.displayName : 'Name unavailable',
       avatar_url: cachedProfile?.avatarRef ?? null,
       roles,
     });
