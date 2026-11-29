@@ -647,6 +647,21 @@ persistent actor class Main(governorInit : Principal) = this {
       throw Error.reject("Team chat membership revoked or team deleted");
   };
 
+  func liveTeamCanManage(subject : Principal, club : Text, team : Text) : async* Bool {
+    let configured = clubDomainCanister;
+    let cd = configured ?? throw Error.reject("Team chat authority unavailable");
+    let authority : actor {
+      read_account_read_competition_team_access : shared (Text, Principal) -> async {
+        club_id : ?Text; is_member : Bool; can_manage : Bool
+      }
+    } = actor(cd.toText());
+    let proof = try {
+      await (with timeout = 10) authority.read_account_read_competition_team_access(team, subject)
+    } catch (_) { throw Error.reject("Team chat authority unavailable; nothing was changed") };
+    if (configured != clubDomainCanister or isFenced(club) or removalReceiver.denied(subject)) throw Error.reject("Team chat authorization changed");
+    proof.club_id == ?club and proof.can_manage
+  };
+
   func requireChatAccess(subject : Principal, conversation_id : Text) : async* () {
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
     let captured = conversations.find(func(c) = c.id == conversation_id);
@@ -2584,7 +2599,9 @@ persistent actor class Main(governorInit : Principal) = this {
     var club_of_team = "";
     for (m in groupMetadata.values()) { if (m.team_id == ?team_id) { club_of_team := Option.get(m.club_id, "") } };
     await* requireChatClubMember(caller, club_of_team);
-    if (not canBrowseTeamGroups(caller, club_of_team, team_id)) return #Err("Team access forbidden");
+    // Local roles are governor-only mirrors; coaches/team admins are proven
+    // live through club_domain's team access (can_manage).
+    if (not canBrowseTeamGroups(caller, club_of_team, team_id) and not (await* liveTeamCanManage(caller, club_of_team, team_id))) return #Err("Team access forbidden");
     let matches = groupMetadata.filter(func(m) = m.team_id == ?team_id and not m.deleted);
     #Ok(Array.map<Types.GroupMetadata, Types.GroupSummary>(matches, func(m) = toGroupSummary(caller, m)))
   
