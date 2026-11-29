@@ -1817,7 +1817,13 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     // rows of the previous club render for a beat before the scope data lands
     // and filters them out. (`clubScopeFilterData` is keyed by the filter, so
     // undefined here means "not yet known for this club".)
-    if (effectiveClubFilter && !clubScopeFilterData && dmOtherUserIds.length > 0 && isOnline) {
+    // Secure sign-in: each DM row carries the clubs its peer shares with me.
+    const icpUsersInClub = useIcpLab && effectiveClubFilter
+      ? new Set(effectiveDMConversations
+        .filter((c: any) => Array.isArray(c.shared_club_ids) && c.shared_club_ids.includes(effectiveClubFilter))
+        .map((c: any) => c.other_user?.id).filter(Boolean))
+      : null;
+    if (!useIcpLab && effectiveClubFilter && !clubScopeFilterData && dmOtherUserIds.length > 0 && isOnline) {
       return [];
     }
     return filterInboxDirectMessages({
@@ -1826,11 +1832,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       drafts: allDrafts,
       hiddenMap: hiddenDMMap,
       effectiveClubId: effectiveClubFilter,
-      usersInClub: clubScopedUsersInClub,
+      usersInClub: icpUsersInClub ?? clubScopedUsersInClub,
       // Preserve the page's previous club-scope behavior for all DM peers.
       isSupportUser: () => false,
     });
-  }, [effectiveDMConversations, hiddenDMMap, query, allDrafts, effectiveClubFilter, clubScopedUsersInClub, clubScopeFilterData, dmOtherUserIds.length, isOnline]);
+  }, [effectiveDMConversations, hiddenDMMap, query, allDrafts, effectiveClubFilter, clubScopedUsersInClub, clubScopeFilterData, dmOtherUserIds.length, isOnline, useIcpLab]);
 
 
 

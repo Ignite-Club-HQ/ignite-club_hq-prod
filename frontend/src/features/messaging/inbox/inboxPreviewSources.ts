@@ -518,33 +518,34 @@ async function fetchIcpDirectConversations(userId: string, getPreviousConversati
   const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
   const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
-  const found = new Map<string, { clubId: string; other: string }>();
-  let anyOk = clubIds.length === 0;
+  const { withFeatureBackend } = await import("@/live/featureRouter");
+  const personal = <T,>(run: (scoped: FeatureBackendContext) => Promise<T>) =>
+    withFeatureBackend<T>("messaging", { supabase: async () => { throw new Error("unreachable"); }, icp: run }, { shared: "person" });
+  // DMs are person-scoped (created with { shared: "person" }), not club-scoped.
+  const rows = await personal((scoped) => readMyRecentLiveConversations(scoped, 100));
+  const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[] }>();
+  await Promise.all(rows.filter((r: any) => r.kind === "direct").map(async (r: any) => {
+    try {
+      const dm = await personal((scoped) => getLiveDirectConversation(scoped, r.conversation_id));
+      const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
+      if (other && other !== me) found.set(dm.id, { clubId: null, other, sharedClubs: [] });
+    } catch { /* not a two-person DM for this caller */ }
+  }));
+  if (!found.size) return [];
+  // Which of my clubs each peer shares (drives the club filter and name unlock).
+  const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
   await Promise.all(clubIds.map(async (clubId) => {
     try {
-      const rows = await readContentInScope(ctx, "messaging", { clubId }, (scoped) => readMyRecentLiveConversations(scoped, 100));
-      anyOk = true;
-      await Promise.all(rows.filter((r: any) => r.kind === "direct" && !found.has(r.conversation_id)).map(async (r: any) => {
-        try {
-          const dm = await readContentInScope(ctx, "messaging", { clubId }, (scoped) => getLiveDirectConversation(scoped, r.conversation_id));
-          const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
-          if (other && other !== me) found.set(dm.id, { clubId, other });
-        } catch { /* not a two-person DM for this caller */ }
-      }));
-    } catch (err) {
-      console.warn("[inbox] direct conversation read failed", { club: clubId, error: err instanceof Error ? err.message : String(err) });
-    }
+      const members = new Set((await fetchLiveMessagingCandidates(ctx, [clubId])).map((c) => c.id));
+      for (const v of found.values()) if (members.has(v.other)) { v.sharedClubs.push(clubId); v.clubId ??= clubId; }
+    } catch { /* one unreadable roster must not hide DMs */ }
   }));
-  if (!anyOk) throw new Error("We couldn't load your direct messages. Please try again.");
-  if (!found.size) return [];
-  await import("@/live/groupDispatch").then(({ clubDispatch }) =>
-    clubDispatch.remember("conversation", [...found].map(([id, v]) => [id, v.clubId] as const))).catch(() => undefined);
   const previousNames = new Map<string, any>();
   getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
   const names = new Map<string, string>();
   const byClub = new Map<string, string[]>();
-  for (const v of found.values()) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
+  for (const v of found.values()) if (v.clubId) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
   const messages = new Map<string, any>();
   await Promise.all([
     ...[...byClub].map(async ([clubId, ids]) => {
@@ -552,7 +553,7 @@ async function fetchIcpDirectConversations(userId: string, getPreviousConversati
     }),
     ...[...found].map(async ([id, v]) => {
       try {
-        const page: any = await readContentInScope(ctx, "messaging", { clubId: v.clubId }, (scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
+        const page: any = await personal((scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
         const m = page.messages?.[0];
         if (!m) return;
         const att = m.attachment?.[0] ?? null;
@@ -577,6 +578,7 @@ async function fetchIcpDirectConversations(userId: string, getPreviousConversati
       participant_1: me,
       participant_2: v.other,
       club_id: v.clubId,
+      shared_club_ids: v.sharedClubs,
       created_at: last?.created_at ?? new Date(0).toISOString(),
       updated_at: last?.created_at ?? new Date(0).toISOString(),
       created_by: null,
