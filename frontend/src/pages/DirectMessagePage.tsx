@@ -897,7 +897,16 @@ function LegacyDirectMessagePage() {
     return [...new Set((localMessages || []).map(m => m.author_id).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const getBaseProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  // The header's club-unlocked name is the authorized source for the other
+  // person; reuse it for their message and reply labels too.
+  const getProfile = (id: string) => {
+    const base = getBaseProfile(id);
+    if (id && id === otherUserId && !base?.display_name && otherUser?.display_name) return otherUser as typeof base;
+    return base;
+  };
+  const replyAuthorName = (authorId: string | null | undefined, fallback: string | null | undefined) =>
+    (authorId ? getProfile(authorId)?.display_name : null) || fallback || null;
 
   // Read tracking for DMs
   const messageIds = useMemo(() => (localMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [localMessages]);
@@ -1890,7 +1899,7 @@ function LegacyDirectMessagePage() {
                       contextId={conversationId || ""}
                       replyToMessage={
                         msg.reply_to
-                          ? { text: msg.reply_to.text, authorName: privateChatNames ? getProfile(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id ?? '')?.display_name ?? null : msg.reply_to.author?.display_name || null }
+                          ? { text: msg.reply_to.text, authorName: privateChatNames ? getProfile(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id ?? '')?.display_name ?? null : replyAuthorName(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id, msg.reply_to.author?.display_name) }
                           : null
                       }
                       hasReply={!!msg.reply_to_id}
@@ -1922,7 +1931,7 @@ function LegacyDirectMessagePage() {
         typingUsers={typingUsers}
         replyTo={
           replyTo
-            ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyTo.author?.display_name || null }
+            ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyAuthorName(replyTo.author_id, replyTo.author?.display_name) }
             : null
         }
         onCancelReply={() => setReplyTo(null)}
