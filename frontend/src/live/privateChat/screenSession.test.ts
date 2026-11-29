@@ -76,8 +76,8 @@ describe('held encrypted screen connection', () => {
     vi.spyOn(f.chats[0], 'sync').mockImplementation(async () => { await wait; return original(); });
     const refresh = a.refresh();
     await vi.waitFor(() => expect(a.getSnapshot()).toMatchObject({ phase: 'loading', messages: [{ body: 'Saved securely on this device' }] }));
-    expect(await a.send('Do not send during synchronization')).toBe(false);
-    release(); await refresh; expect(a.getSnapshot().phase).toBe('ready');
+    const queued = a.send('Waits for synchronization');
+    release(); await refresh; expect(await queued).toBe(true); expect(a.getSnapshot().phase).toBe('ready');
     f.screens.forEach(screen => screen.close());
   });
 

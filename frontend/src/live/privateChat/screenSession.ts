@@ -108,8 +108,13 @@ export class EncryptedScreenSession {
 
   async send(body: string): Promise<boolean> {
     this.check();
-    if (this.running || this.snapshot.phase !== 'ready') return false;
     if (!body.trim() || new TextEncoder().encode(body).length > 16_384) return false;
+    // Wait for an in-flight refresh instead of refusing the send.
+    while (this.running) { await new Promise<void>(resolve => this.idleListeners.add(resolve)); this.check(); }
+    // Never auto-retry after an error/unknown delivery (no replay).
+    if (this.snapshot.phase === 'locked') { await this.refresh(); this.check(); }
+    if (this.running) return this.send(body);
+    if (this.snapshot.phase !== 'ready') return false;
     this.running = true;
     this.publish({ phase: 'sending', messages: this.snapshot.messages });
     let acknowledged = false;
