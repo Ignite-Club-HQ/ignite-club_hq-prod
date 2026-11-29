@@ -649,7 +649,7 @@ export default function MessagesPage() {
     // render time. Previously this waited on hasAnyProAccess (3 serial
     // queries) before even starting, adding 2-5s to cold loads. RLS still
     // enforces who can read each conversation.
-    enabled: !!user && initialized && !useIcpLab,
+    enabled: !!user && initialized,
     staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,

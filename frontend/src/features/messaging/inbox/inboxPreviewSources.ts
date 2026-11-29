@@ -506,6 +506,88 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
   return { groups, latestMessages };
 }
 
+/**
+ * Secure-sign-in DMs: each club's messaging group reports the caller's own
+ * direct conversations; participants come from the caller-authorized DM read
+ * and the other person's real saved name from the shared club-name unlock.
+ */
+async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+  const ctx = await getIcpFeatureBackendContext();
+  const me = ctx.identity.getPrincipal().toText();
+  const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
+  const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
+  const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
+  const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
+  const found = new Map<string, { clubId: string; other: string }>();
+  let anyOk = clubIds.length === 0;
+  await Promise.all(clubIds.map(async (clubId) => {
+    try {
+      const rows = await readContentInScope(ctx, "messaging", { clubId }, (scoped) => readMyRecentLiveConversations(scoped, 100));
+      anyOk = true;
+      await Promise.all(rows.filter((r: any) => r.kind === "direct" && !found.has(r.conversation_id)).map(async (r: any) => {
+        try {
+          const dm = await readContentInScope(ctx, "messaging", { clubId }, (scoped) => getLiveDirectConversation(scoped, r.conversation_id));
+          const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
+          if (other && other !== me) found.set(dm.id, { clubId, other });
+        } catch { /* not a two-person DM for this caller */ }
+      }));
+    } catch (err) {
+      console.warn("[inbox] direct conversation read failed", { club: clubId, error: err instanceof Error ? err.message : String(err) });
+    }
+  }));
+  if (!anyOk) throw new Error("We couldn't load your direct messages. Please try again.");
+  if (!found.size) return [];
+  await import("@/live/groupDispatch").then(({ clubDispatch }) =>
+    clubDispatch.remember("conversation", [...found].map(([id, v]) => [id, v.clubId] as const))).catch(() => undefined);
+  const previousNames = new Map<string, any>();
+  getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
+  const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
+  const names = new Map<string, string>();
+  const byClub = new Map<string, string[]>();
+  for (const v of found.values()) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
+  const messages = new Map<string, any>();
+  await Promise.all([
+    ...[...byClub].map(async ([clubId, ids]) => {
+      try { (await unlockClubScopedNames(ctx, clubId, ids)).forEach((n, id) => names.set(id, n)); } catch { /* fallback below */ }
+    }),
+    ...[...found].map(async ([id, v]) => {
+      try {
+        const page: any = await readContentInScope(ctx, "messaging", { clubId: v.clubId }, (scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
+        const m = page.messages?.[0];
+        if (!m) return;
+        const att = m.attachment?.[0] ?? null;
+        messages.set(id, {
+          text: (m.body ?? "").trim(),
+          image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
+          created_at: new Date(Number(m.created_at_ms)).toISOString(),
+          author_id: m.sender?.toText?.() ?? String(m.sender ?? ""),
+        });
+      } catch { /* one unreadable DM must not blank the rest */ }
+    }),
+  ]);
+  const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
+  if (missing.length) {
+    try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
+  }
+  const result = [...found].map(([id, v]) => {
+    const last = messages.get(id) ?? null;
+    const name = names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
+    return {
+      id,
+      participant_1: me,
+      participant_2: v.other,
+      club_id: v.clubId,
+      created_at: last?.created_at ?? new Date(0).toISOString(),
+      updated_at: last?.created_at ?? new Date(0).toISOString(),
+      created_by: null,
+      other_user: { id: v.other, display_name: name, avatar_url: previousNames.get(v.other)?.avatar_url ?? null },
+      last_message: last,
+    };
+  });
+  void userId;
+  return result.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+}
+
 export async function fetchDirectMessageConversations({
   client,
   userId,
@@ -517,7 +599,7 @@ export async function fetchDirectMessageConversations({
   cachedData: ReturnType<typeof getCachedMessagesPageData>;
   getPreviousConversations: () => any[] | undefined;
 }) {
-  if (strictIcpActive()) throw new Error("Your sign-in changed. Refresh your messages.");
+  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations);
   const { data: conversations, error } = await client
     .from("direct_conversations")
     .select("*")

@@ -1235,6 +1235,12 @@ export async function recentLiveConversations(
   return unwrapCandid(actor.recent_conversations(principal, limit), "Recent conversations");
 }
 
+/** Caller's own recent conversations via the admitted account path. */
+export async function readMyRecentLiveConversations(ctx: FeatureBackendContext, limit: number) {
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.read_account_recent_conversations(ctx.identity.getPrincipal(), limit), "Recent conversations");
+}
+
 // ---------------------------------------------------------------------------
 // Club DM settings and per-user messaging settings.
 // ---------------------------------------------------------------------------
