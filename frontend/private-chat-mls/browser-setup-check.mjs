@@ -1,4 +1,4 @@
-import { Principal, DevBrowserChatSetup, BrowserDeviceVault, enrollmentSigningBytes } from './verification.js';
+import { Principal, DevBrowserChatSetup, BrowserDeviceVault, enrollmentSigningBytes, openState } from './verification.js';
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const equal = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
 
@@ -88,6 +88,7 @@ export async function verifyBrowserSetup(base) {
     const bReady = await b.advance(), aReady = await a.advance();
     assert(aReady.kind === 'ready' && bReady.kind === 'ready', 'both coordinators ready after exact Welcome readback');
     assert(verifiedSignatures === 2 && welcomes === 1, 'no replacement credentials or duplicate Welcome');
+    assert(!equal(registries[0].devices[0].signing_key, registries[1].devices[0].signing_key), 'accounts enroll distinct worker signing keys');
     await Promise.all([aReady.session.refresh(), bReady.session.refresh()]);
     assert(await aReady.session.send('Browser account A says hello ⚽'), 'first encrypted send');
     await bReady.session.refresh();
@@ -101,6 +102,13 @@ export async function verifyBrowserSetup(base) {
     assert(exportRefused, 'browser storage key cannot be exported');
     const payload = await vault.unlock(record); assert(payload.chatInitialized && payload.snapshot.length === 0, 'initial signer snapshot pruned after ratchet initialization');
     vault.close();
+    const peerVault = await BrowserDeviceVault.open(scopes[1]);
+    try {
+      const peerRecord = await peerVault.read(); assert(peerRecord && !peerRecord.key.extractable, 'peer has its own sealed nonextractable key');
+      let wrongKeyRefused = false;
+      try { await openState(peerRecord.scope, peerRecord.sealed.revision, record.key, peerRecord.sealed); } catch { wrongKeyRefused = true; }
+      assert(wrongKeyRefused, 'first account storage key cannot decrypt second account device state');
+    } finally { peerVault.close(); }
     a.close(); b.close();
     a = new DevBrowserChatSetup(scopes[0], service(0)); b = new DevBrowserChatSetup(scopes[1], service(1));
     const aRestored = await a.advance(), bRestored = await b.advance();

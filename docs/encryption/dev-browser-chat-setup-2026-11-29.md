@@ -38,6 +38,8 @@ Read back the installed Candid and module/permission evidence before supplying t
 ## Browser storage and security limits
 
 - AES-256-GCM storage keys are generated as nonextractable CryptoKeys and persisted through IndexedDB structured cloning. Exact sealed readback and successful decryption are verified before enrollment/publication.
+- Vault operations reject retained records from another account and refuse operations after closure. Revision updates verify the original device scope and decrypt the prior sealed state with the supplied key before CAS, preventing accidental device or storage-key replacement.
+- Cancellation is checked again after asynchronous cryptography and before writing; closing a vault aborts pending writes. Setup connections that finish opening after sign-out are immediately closed, not reused by the next account.
 - This is origin-scoped browser storage, **not hardware-backed storage or protection against same-origin XSS**. It must not be described as a hardware secure enclave.
 - OpenMLS signer/private package state is sealed before enrollment. Initial candidate state and the exact encrypted Welcome are sealed before publication; unknown replies reuse readback rather than generating replacements.
 - The bootstrap signer snapshot is pruned after the encrypted ratchet is initialized. Missing initialized ratchet state refuses restoration from the stale bootstrap.
@@ -51,7 +53,8 @@ Read back the installed Candid and module/permission evidence before supplying t
 
 - 11 pinned Rust worker tests, including actual-signer enrollment proof and rejection of foreign account/authority/device payloads.
 - 85 focused frontend tests in each sign-in mode (170 total), including the actual DM page boundary and retirement on account change/sign-out.
-- Nine offline Chromium groups, including two actual OpenMLS workers, nonextractable key persistence, verification of both enrollment signatures, public code exchange, both-owner setup, a lost Welcome reply with exact readback, bidirectional encrypted messages and durable browser reopening.
+- Ten offline Chromium groups, including two actual OpenMLS workers with distinct signer/storage keys, nonextractable key persistence, verification of both enrollment signatures, public code exchange, both-owner setup, a lost Welcome reply with exact readback, bidirectional encrypted messages and reopening of stored browser state.
+- The retained-record cross-account unlock was reproduced before the fix. Browser regressions now also reject foreign-account reads/unlocks, device/key replacement, stale CAS, closed operations and cancellation during asynchronous key sealing; failed saves preserve the acknowledged record.
 - Compiled pure Motoko assertions verify the default-off DEV/two-account gate; messaging compiler/check/build and 17-contract drift pass. All generated contract syntax tests pass.
 
 These use service-shaped offline fixtures, not signed-in DEV users. Actual DEV account admission, stored ciphertext readback and both-account screen acceptance remain required. Native/PROD release remains held.

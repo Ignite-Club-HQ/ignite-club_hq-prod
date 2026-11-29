@@ -1,6 +1,7 @@
 # Roadmap — launch the live (PROD) system
 
 ## Message encryption plan — 29 November
+- [x] 08:04 request: hardened browser device-key custody and public exchange; reproduced and fixed cross-account retained-record unlock, preserved device/key identity through CAS, blocked cancelled/closed setup writes and late-open connections, and verified distinct account keys plus two-worker setup in ten offline Chromium groups. Live DEV still waits on owner-selected account IDs and authorized deployment/sign-in; no private keys are exchanged.
 - [x] 07:44 request: connected the actual explicit DEV DM-screen entry, nonextractable browser key custody, worker-signer enrollment, public setup-code exchange, both-owner consent, sealed exact Welcome handling and encrypted message screen. 170 frontend checks, 11 Rust checks, compiled DEV gate assertions, nine offline Chromium groups and 17-contract drift pass. Setup instructions: docs/encryption/dev-browser-chat-setup-2026-11-29.md.
 - [ ] Live two-account DEV acceptance: waiting on the two owner-selected existing DEV principal IDs, authorized restricted DEV configuration/deployment and actual sign-in. No live activation/account mutation performed; native/PROD release remains held.
 - [x] 07:32 chat-screen connection is now implemented through the explicit server-authorized DEV browser entry; this is not proof of deployment or live acceptance.

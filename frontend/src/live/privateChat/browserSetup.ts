@@ -86,7 +86,12 @@ export class DevBrowserChatSetup {
     } finally { worker.dispose(); this.activeWorkers.delete(worker); }
   }
   private async loadDevice(): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
-    this.vault ??= await BrowserDeviceVault.open(this.base); this.check();
+    if (!this.vault) {
+      const vault = await BrowserDeviceVault.open(this.base);
+      if (this.lifetime.signal.aborted) { vault.close(); throw new PrivateChatError('session'); }
+      this.vault = vault;
+    }
+    this.check();
     let record = await this.vault.read(); this.check();
     if (!record) {
       const scope = { ...this.base, deviceId: crypto.randomUUID() };
@@ -216,7 +221,12 @@ export class DevBrowserChatSetup {
       }
       this.validateSession(session, own, peer);
       if (session.welcome.length !== 1 || !sameBytes(session.welcome[0], payload.welcome)) throw new PrivateChatError('scope');
-      this.messageStore ??= await IndexedDbStateStore.open(); this.check();
+      if (!this.messageStore) {
+        const store = await IndexedDbStateStore.open();
+        if (this.lifetime.signal.aborted) { store.close(); throw new PrivateChatError('session'); }
+        this.messageStore = store;
+      }
+      this.check();
       const chat = new DevEncryptedChat(record.scope, record.key, this.messageStore,
         new CanisterCiphertextTransport(record.scope, this.service), this.workers);
       try {
