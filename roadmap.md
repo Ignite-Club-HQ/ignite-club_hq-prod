@@ -1,6 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
 ## DM picker saved names — 29 November
+- [x] Begin shared club-name unlock as soon as the mounted selector has contacts, before it opens; overlapping screens share one account/target/club/batch read, cancelled screens cannot publish late names, and missing copies are logged without blaming profile completion.
+- [x] Keep the ICP DM selector mounted before opening; Home warms the same club-name cache, and Add Members uses authorized real names. Role-group provisioning remains roster-only; email reads, saved messages, permissions and service settings are unchanged.
+- [x] 173 focused checks pass in each backend mode (346 total); shared readers pass lint and preview compilation is clear. Read the DM/custom-group selector, its lazy mount, Add Members, role-group creation, Home warm-up, team-member search, shared candidate reader, identity profile reader, owner club-copy refresh and PII ciphertext selection. DM and Add Members needed ahead-of-tap/name hydration fixes; team search already uses club-name unlock; role-group creation/default staff-chat provisioning use identities and roles rather than displaying recipients. No name-loading database job runs in ICP mode; email selector keeps its profile query.
+- [ ] Verify instant real-name display in a signed-in DEV session and diagnose any refused/missing encrypted copies; member session unavailable in this sandbox.
 - [x] Corrected the legacy-mainnet-only display gate for the complete pinned OpenCloud DEV inventory (both groups); the DM picker unlocks saved club names, never uses principals/private references as names, and offers loading/unavailable/retry states. Server permissions, profiles, PROD and services unchanged.
 - [x] 143 focused tests pass in each sign-in mode (286 total), edited live readers pass lint, preview build OK.
 - [ ] Signed-in DEV picker/name readback: unavailable Internet Identity member session; GitHub synchronization/deployment is not live name-display acceptance.

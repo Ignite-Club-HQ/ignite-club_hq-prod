@@ -71,6 +71,23 @@ function rememberedRoleGrants(ctx: FeatureBackendContext, caller: string, clubId
 }
 export function __resetMessagingRosterMemo() { rosterMemo.clear(); }
 
+/** Person selectors unlock through shared clubs; background membership
+ * provisioning deliberately retains the roster-only helper below. */
+export async function fetchLiveNamedMessagingCandidates(
+  ctx: FeatureBackendContext, clubIds: string[], excludeIds: Set<string> = new Set(), signal?: AbortSignal,
+): Promise<LiveMessagingCandidate[]> {
+  const candidates = await fetchLiveMessagingCandidates(ctx, clubIds, excludeIds);
+  const { unlockClubScopedNames } = await import('./clubScopedNames');
+  const names = new Map<string, string>();
+  await Promise.all([...new Set(clubIds.filter(Boolean))].map(async clubId => {
+    const ids = candidates.filter(candidate => candidate.roles.some(role => role.clubId === clubId)).map(candidate => candidate.id);
+    const part = await unlockClubScopedNames(ctx, clubId, ids, signal);
+    for (const [id, name] of part) if (!names.has(id)) names.set(id, name);
+  }));
+  if (signal?.aborted) return [];
+  return candidates.map(candidate => ({ ...candidate, display_name: names.get(candidate.id) ?? candidate.display_name }));
+}
+
 export async function fetchLiveMessagingCandidates(
   ctx: FeatureBackendContext,
   clubIds: string[],

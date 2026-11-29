@@ -487,8 +487,8 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     staleTime: 2 * 60 * 1000,
   });
 
-  // Show members straight away, then fill in protected names at each club's
-  // own authority. The global picker can contain people from several clubs.
+  // The mounted picker already loads contacts while closed. Unlock names at
+  // that same point, not on the New Message tap; each club authorizes its own.
   const icpNameScopes = useMemo(() => {
     if (!isIcpMessaging) return [] as Array<{ clubId: string; userIds: string[] }>;
     const byClub = new Map<string, Set<string>>();
@@ -504,8 +504,8 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       .sort((a, b) => a.clubId.localeCompare(b.clubId));
   }, [dmData?.users, isIcpMessaging]);
   const { data: icpNames, isFetching: loadingNames, refetch: refetchNames } = useQuery({
-    queryKey: ["dm-candidate-names", user?.id, icpNameScopes],
-    enabled: isOpen && isIcpMessaging && icpNameScopes.length > 0,
+    queryKey: ["dm-candidate-names", user?.id, isIcpMessaging, icpNameScopes],
+    enabled: !!user && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -1155,7 +1155,7 @@ undefined
                 {isIcpMessaging && dmableUsers.some(u => u.display_name === 'Name unavailable') && (
                   <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground" role="status">
                     {loadingNames ? <><Loader2 className="h-4 w-4 shrink-0 animate-spin" />Loading member names…</> : <>
-                      <span>Some names are unavailable. Members may need to complete their profile.</span>
+                      <span>Couldn't unlock some member names. Try again; if this continues, ask your club administrator.</span>
                       <Button size="sm" variant="outline" onClick={() => void refetchNames()}>Try again</Button>
                     </>}
                   </div>

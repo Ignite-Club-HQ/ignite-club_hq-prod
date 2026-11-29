@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import type { RecapScopeRef } from "@/components/chat/GlobalChatRecapSheet";
+import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 
 const GlobalChatRecapSheet = lazyWithRetry(() =>
   import("@/components/chat/GlobalChatRecapSheet").then((module) => ({
@@ -96,7 +97,7 @@ export function MessagesPageDialogs({
         </Suspense>
       )}
 
-      {(hasPro || isAppAdmin) && showDMDialog && (
+      {(hasPro || isAppAdmin) && (showDMDialog || isFeatureRoutedToIcp('messaging')) && (
         <Suspense fallback={null}>
           <StartDMDialog open={showDMDialog} onOpenChange={onShowDMDialogChange} mode="dm" />
         </Suspense>

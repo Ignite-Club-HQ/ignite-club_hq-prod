@@ -1,7 +1,8 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureBackendContext } from "./featureRouter";
 import { AnonymousIdentity } from "@icp-sdk/core/agent";
-const mocks = vi.hoisted(() => ({ grants: vi.fn(), ownGrants: vi.fn(), inScope: vi.fn(), profile: vi.fn() }));
+const mocks = vi.hoisted(() => ({ grants: vi.fn(), ownGrants: vi.fn(), inScope: vi.fn(), profile: vi.fn(), names: vi.fn() }));
+vi.mock('./clubScopedNames', () => ({ unlockClubScopedNames: mocks.names }));
 vi.mock("./features/membership", () => ({ listLiveRoleGrants: mocks.grants, getLiveMyRoleGrants: mocks.ownGrants }));
 vi.mock("./identityProfileCache", () => ({ getCachedIcpIdentityProfile: mocks.profile }));
 vi.mock("./membershipRouting", () => ({
@@ -10,7 +11,7 @@ vi.mock("./membershipRouting", () => ({
     return read(ctx);
   },
 }));
-import { normalizeAccountId, fetchLiveMessagingCandidates, fetchLiveMessagingCandidatesForMember, __resetMessagingRosterMemo } from "./messagingCandidates";
+import { normalizeAccountId, fetchLiveMessagingCandidates, fetchLiveNamedMessagingCandidates, fetchLiveMessagingCandidatesForMember, __resetMessagingRosterMemo } from "./messagingCandidates";
 
 const ctx: FeatureBackendContext = {
   identity: new AnonymousIdentity(),
@@ -23,6 +24,7 @@ beforeEach(() => {
   mocks.ownGrants.mockReset().mockResolvedValue([]);
   mocks.inScope.mockReset();
   mocks.profile.mockReset().mockReturnValue(null);
+  mocks.names.mockReset().mockResolvedValue(new Map());
 });
 afterEach(() => vi.useRealTimers());
 
@@ -62,6 +64,17 @@ describe("shared club roster warm-up", () => {
 
 describe("global direct-message contacts", () => {
   const other = "tbifj-jslqb-llr2n-54yzx-waeuk-ponhi-lildr-r5kwc-kfd5q-2sqjk-sqe";
+
+  it('returns the real authorized club name to person selectors without changing membership provisioning', async () => {
+    mocks.grants.mockResolvedValue([{ account_id: other, role: 'member', club: ['club-a'], team: [] }]);
+    mocks.names.mockResolvedValue(new Map([[other, 'Paul Cranwell']]));
+    const candidates = await fetchLiveNamedMessagingCandidates(ctx, ['club-a']);
+    expect(candidates[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.names).toHaveBeenCalledWith(ctx, 'club-a', [other], undefined);
+    mocks.names.mockClear();
+    await fetchLiveMessagingCandidates(ctx, ['club-a']);
+    expect(mocks.names).not.toHaveBeenCalled();
+  });
 
   it('preserves an actual saved name instead of the principal', async () => {
     mocks.grants.mockResolvedValue([{ account_id: other, role: 'member', club: ['club-a'], team: [] }]);
