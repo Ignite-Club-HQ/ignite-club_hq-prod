@@ -77,14 +77,14 @@ describe("live ICP admin users", () => {
     open(); await screen.findByText("Alex");
     fireEvent.click(screen.getByRole("button", { name: "Delete account-1" }));
     expect(m.soft).not.toHaveBeenCalled(); expect(m.erase).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Delete account", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete account$/ }));
     await waitFor(() => expect(m.soft).toHaveBeenCalledWith(expect.anything(), "account-1"));
     expect(m.erase).not.toHaveBeenCalled(); expect(m.status).not.toHaveBeenCalled();
   });
   it("cancelling confirmation does not delete the account", async () => {
     open(); await screen.findByText("Alex");
     fireEvent.click(screen.getByRole("button", { name: "Delete account-1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Cancel$/ }));
     expect(m.soft).not.toHaveBeenCalled(); expect(m.erase).not.toHaveBeenCalled();
   });
   it("restores the selected deleted account without using reactivation or erasure", async () => {
@@ -97,9 +97,9 @@ describe("live ICP admin users", () => {
   it("requires exact typed confirmation for separate permanent deletion", async () => {
     deletedAccount(); open(); await waitFor(() => expect(m.read).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Deleted accounts" })); await screen.findByText("Alex");
-    fireEvent.click(screen.getByRole("button", { name: "Delete permanently", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: /^Delete permanently$/ }));
     const confirm = screen.getByRole("alertdialog");
-    const action = within(confirm).getByRole("button", { name: "Delete permanently", exact: true });
+    const action = within(confirm).getByRole("button", { name: /^Delete permanently$/ });
     expect(action).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Type DELETE to confirm" }), { target: { value: "delete" } });
     expect(action).toBeDisabled(); expect(m.erase).not.toHaveBeenCalled();

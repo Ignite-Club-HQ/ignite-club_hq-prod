@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ soft: vi.fn(), restore: vi.fn(), dispose: vi.fn() }));
 vi.mock("./identityAccess", () => ({ connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { softDeleteAccount: m.soft, restoreDeletedAccount: m.restore, dispose: m.dispose } }) }));
 import { adminAccountActionError, adminAccountState, restoreAdminAccount, softDeleteAdminAccount } from "./adminAccountLifecycle";
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const ctx = { target: {}, identity: {} } as any;
 beforeEach(() => vi.clearAllMocks());
 describe("admin account lifecycle", () => {

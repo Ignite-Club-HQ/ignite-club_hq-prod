@@ -21,7 +21,7 @@ function decode(wire: Uint8Array) {
   const service = idlFactory({ IDL });
   const method = service._fields.find(([name]) => name === "list_admin_accounts")?.[1];
   if (!method) throw Error("Missing generated directory interface");
-  return IDL.decode(method.retTypes, wire)[0] as { Ok: AdminAccountPage };
+  return IDL.decode(method.retTypes, wire)[0] as unknown as { Ok: AdminAccountPage };
 }
 beforeEach(() => vi.clearAllMocks());
 describe("admin account directory compatibility and bounded reads", () => {

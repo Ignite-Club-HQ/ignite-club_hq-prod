@@ -725,7 +725,6 @@ describe('partial name lists survive one refused member', () => {
 describe('shared app-admin encrypted name copies', () => {
   const other = 'rdmx6-jaaaa-aaaaa-aaadq-cai';
   const adminScope = { kind: 'app_admin' as const, authority: Principal.fromText(authority), resource: 'all', profile_revision: 0n };
-  // @ts-expect-error -- intentionally narrow OpenCloud fixture
   const cloudCtx = { ...ctx, target: { ...ctx.target, networkKind: 'cloud_engine', host: 'https://engine.example' } } as FeatureBackendContext;
 
   it('decrypts a completed directory page with one shared key and no personal derivations', async () => {

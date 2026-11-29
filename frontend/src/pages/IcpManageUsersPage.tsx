@@ -108,7 +108,7 @@ export default function IcpManageUsersPage() {
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error);
         console.warn(`[admin-names] ${stage} stage failed`, error);
-        throw new Error(`Name unlocking ${stage} stage failed: ${raw}`, { cause: error });
+        throw Object.assign(new Error(`Name unlocking ${stage} stage failed: ${raw}`), { cause: error });
       } finally {
         // Deadline/cancellation must retire the inner crypto work too; late
         // replies cannot populate caches or overlap a replacement attempt.
