@@ -18,13 +18,21 @@ vi.mock('./relationshipProfileRead', () => ({
   },
 }));
 
+const admin = vi.hoisted(() => ({ names: new Map<string, string>(), calls: [] as string[][] }));
+vi.mock('./adminNameFallback', () => ({
+  unlockNamesAsAppAdmin: async (_ctx: unknown, ids: string[]) => {
+    admin.calls.push([...ids]);
+    return new Map([...admin.names].filter(([id]) => ids.includes(id)));
+  },
+}));
+
 const identity = { getPrincipal: () => ({ toText: () => 'caller' }) };
 const ctxStub = { identity, target: { host: 'https://dev.example' } } as never;
 
 import { unlockClubScopedNames, __resetClubScopedNames } from './clubScopedNames';
 
 describe('club-scoped names', () => {
-  beforeEach(() => { reads.length = 0; __resetClubScopedNames(); policy.displayFlag = true; policy.targetActive = false; policy.hold = undefined; policy.unnamed = false; });
+  beforeEach(() => { reads.length = 0; __resetClubScopedNames(); policy.displayFlag = true; policy.targetActive = false; policy.hold = undefined; policy.unnamed = false; admin.names.clear(); admin.calls.length = 0; });
 
   it('shares a preloading read with the picker without a second name unlock', async () => {
     let finish = () => {};
@@ -94,5 +102,21 @@ describe('club-scoped names', () => {
     const names = await unlockClubScopedNames(ctxStub, 'club-1', ['a']);
     expect(names.get('a')).toBe('Name a');
     expect(reads).toEqual([]);
+  });
+
+  it('names members without a club copy for app admins and drops their stale reason', async () => {
+    policy.unnamed = true;
+    admin.names.set('b', 'Admin-read b');
+    const reasons: string[] = [];
+    const names = await unlockClubScopedNames(ctxStub, 'club-1', ['a', 'b'], undefined, id => reasons.push(id));
+    expect(admin.calls).toEqual([['a', 'b']]);
+    expect(names.get('b')).toBe('Admin-read b');
+    expect(names.has('a')).toBe(false);
+    expect(reasons).toEqual(['a']);
+  });
+
+  it('does not ask the app-admin reader for names the club already unlocked', async () => {
+    await unlockClubScopedNames(ctxStub, 'club-1', ['a']);
+    expect(admin.calls).toEqual([]);
   });
 });

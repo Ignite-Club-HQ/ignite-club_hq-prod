@@ -71,7 +71,11 @@ export async function unlockClubScopedNames(
     if (hit) out.set(id, hit); else wanted.push(id);
   }
   if (!wanted.length || !clubId) return out;
-  if (!privateClubNameDisplaysEnabled() && !clubNameDisplaysActive(ctx.target)) return out;
+  // Hold per-person refusals until the app-admin fallback has had its turn,
+  // so a name it resolves never shows a stale "unavailable" reason.
+  const unavailable = new Map<string, unknown>();
+  const report = (id: string, error: unknown) => { unavailable.set(id, error); };
+  const clubNamesOn = privateClubNameDisplaysEnabled() || clubNameDisplaysActive(ctx.target);
   const readChunk = async (chunk: string[], depth: number): Promise<void> => {
     if (!chunk.length || signal?.aborted) return;
     try {
@@ -96,18 +100,18 @@ export async function unlockClubScopedNames(
         } else if (chunk.includes(row.account_id)) {
           const error = 'name_error' in row ? row.name_error : 'No name saved on profile.';
           console.warn('Club-scoped name read unavailable', error);
-          onUnavailable?.(row.account_id, error);
+          report(row.account_id, error);
         }
       }
       for (const id of chunk) {
-        if (!rows.some(row => row.account_id === id)) onUnavailable?.(id, 'No sign-in profile found.');
+        if (!rows.some(row => row.account_id === id)) report(id, 'No sign-in profile found.');
       }
     } catch (error) {
       if (signal?.aborted) return;
       // One person outside this club refuses the whole batch; isolate them.
       if (chunk.length === 1 || depth > 6) {
         console.warn('Club-scoped name read unavailable', error);
-        chunk.forEach(id => onUnavailable?.(id, error));
+        chunk.forEach(id => report(id, error));
         return;
       }
       const mid = Math.ceil(chunk.length / 2);
@@ -115,7 +119,23 @@ export async function unlockClubScopedNames(
     }
   };
 
-  for (let i = 0; i < wanted.length; i += BATCH) await readChunk(wanted.slice(i, i + BATCH), 0);
+  if (clubNamesOn) for (let i = 0; i < wanted.length; i += BATCH) await readChunk(wanted.slice(i, i + BATCH), 0);
+  const missing = wanted.filter(id => !out.has(id));
+  if (missing.length && !signal?.aborted) {
+    try {
+      const { unlockNamesAsAppAdmin } = await import('./adminNameFallback');
+      const admin = await unlockNamesAsAppAdmin(ctx, missing, signal, (id, error) => { if (!unavailable.has(id)) report(id, error); });
+      activeSession();
+      for (const [id, name] of admin) {
+        out.set(id, name);
+        unavailable.delete(id);
+        remember(caller, clubId, id, name);
+      }
+    } catch (error) {
+      if (!signal?.aborted) console.warn('App-admin name fallback unavailable', error);
+    }
+  }
+  if (!signal?.aborted) for (const [id, error] of unavailable) if (!out.has(id)) onUnavailable?.(id, error);
   return out;
 }
 

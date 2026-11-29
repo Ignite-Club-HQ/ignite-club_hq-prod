@@ -305,6 +305,15 @@ export default function ClubDetailPage() {
         );
         const users = new Set<string>();
         for (const list of grantLists) for (const g of list as any[]) users.add(g.account_id);
+        // Club-level grants (club admins, members added directly to the club)
+        // have no team; count them too so the badge matches the member list.
+        const { listLiveRoleGrants } = await import("@/live/features/membership");
+        const clubGrants = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
+        for (const g of clubGrants) {
+          if (Array.isArray(g.team) ? g.team[0] : g.team) continue;
+          const uid = g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
+          if (uid) users.add(uid);
+        }
         return { total: users.size, adults: users.size, juniors: 0, growth: 0, monthChange: 0 };
       }
 
