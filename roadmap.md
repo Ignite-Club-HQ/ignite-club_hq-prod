@@ -813,3 +813,10 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Extend the existing PROD source-build and commissioning workflow to verify live modules/controllers, apply only admission settings, commission member access, configure membership discovery, and emit readback evidence; stop before live mutations.
 - [x] Add bounded read-only account/profile and encrypted-name-presence diagnostics; never invent, import, decrypt for reporting, or overwrite names.
 - [x] Run focused Rust, deployment-policy, workflow, interface, and regression validation; prepare the PR and exact reviewed deployment procedure.
+
+## Automatic encrypted DMs (DEV only, approved by Paul)
+- [ ] Backend: public key-package directory per enrolled device (publish on sign-in, one-time consume by DM peer)
+- [ ] Frontend: silent device enrollment at sign-in (web first, then Android/iOS)
+- [ ] New Message DMs auto-create the encrypted group from the peer's published package; no codes or ?encrypted=1
+- [ ] Peer without a device yet: chat waits ("waiting for X to open the app"), never sends plaintext
+- [ ] Two-account DEV acceptance, speed/cost gates, then native acceptance
