@@ -387,6 +387,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    enable_ai_catch_up_for_members(club_id: string, users: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: number;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     ensure_broadcast_conversation(): Promise<{
         __kind__: "Ok";
         Ok: Conversation;
@@ -2046,6 +2053,16 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.enable_ai_catch_up_for_all_members(arg0);
+        return from_candid_variant_n37(result);
+    }
+    async enable_ai_catch_up_for_members(arg0: string, arg1: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: number;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.enable_ai_catch_up_for_members(arg0, arg1);
         return from_candid_variant_n37(result);
     }
     async ensure_broadcast_conversation(): Promise<{

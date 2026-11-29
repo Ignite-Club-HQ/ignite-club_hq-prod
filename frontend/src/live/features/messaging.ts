@@ -1293,13 +1293,51 @@ export async function setLiveClubAiCatchUp(
   );
 }
 
+/**
+ * Principals holding a role in exactly this club (app-wide grants excluded:
+ * an app admin is not a member of every club for opt-in purposes).
+ * club_domain account ids are "principal:<text>".
+ */
+export function clubMemberPrincipalsFromGrants(
+  grants: ReadonlyArray<{ account_id: string; club: [] | [string] }>,
+  clubId: string,
+): Principal[] {
+  const seen = new Set<string>();
+  const out: Principal[] = [];
+  for (const grant of grants) {
+    if (grant.club[0] !== clubId) continue;
+    const text = grant.account_id.startsWith("principal:") ? grant.account_id.slice("principal:".length) : grant.account_id;
+    if (seen.has(text)) continue;
+    let principal: Principal;
+    try { principal = Principal.fromText(text); } catch { continue; }
+    if (principal.isAnonymous()) continue;
+    seen.add(text);
+    out.push(principal);
+  }
+  return out;
+}
+
+export const AI_CATCH_UP_MEMBER_BATCH = 200;
+
+/**
+ * The messaging service's own club list is never filled, so the roster comes
+ * from club_domain (the membership source of truth) and messaging_domain
+ * re-verifies every principal with club_domain before enabling anything.
+ */
 export async function enableLiveAiCatchUpForAllMembers(ctx: FeatureBackendContext, clubId: string) {
+  const { actor: club } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  const grants = await unwrapCandid(club.read_account_list_role_grants(clubId), "List club members");
+  const members = clubMemberPrincipalsFromGrants(grants, clubId);
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  const raw = await unwrapCandid(
-    actor.enable_ai_catch_up_for_all_members(clubId),
-    "Enable AI catch-up for all members",
-  );
-  return Number(raw);
+  let enabled = 0;
+  for (let i = 0; i < members.length; i += AI_CATCH_UP_MEMBER_BATCH) {
+    const raw = await unwrapCandid(
+      actor.enable_ai_catch_up_for_members(clubId, members.slice(i, i + AI_CATCH_UP_MEMBER_BATCH)),
+      "Enable AI catch-up for all members",
+    );
+    enabled += Number(raw);
+  }
+  return enabled;
 }
 
 export async function getLiveUserMessagingSettings(ctx: FeatureBackendContext) {

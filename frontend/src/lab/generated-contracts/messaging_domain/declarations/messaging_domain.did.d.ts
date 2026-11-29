@@ -292,6 +292,11 @@ export interface Main {
     { 'Ok' : number } |
       { 'Err' : string }
   >,
+  'enable_ai_catch_up_for_members' : ActorMethod<
+    [string, Array<Principal>],
+    { 'Ok' : number } |
+      { 'Err' : string }
+  >,
   'ensure_broadcast_conversation' : ActorMethod<
     [],
     { 'Ok' : Conversation } |

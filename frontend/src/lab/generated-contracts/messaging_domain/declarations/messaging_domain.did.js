@@ -605,6 +605,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Nat32, 'Err' : IDL.Text })],
         [],
       ),
+    'enable_ai_catch_up_for_members' : IDL.Func(
+        [IDL.Text, IDL.Vec(IDL.Principal)],
+        [IDL.Variant({ 'Ok' : IDL.Nat32, 'Err' : IDL.Text })],
+        [],
+      ),
     'ensure_broadcast_conversation' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : Conversation, 'Err' : IDL.Text })],

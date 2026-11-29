@@ -2481,19 +2481,11 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  // Group listing for club/team chat tabs — the canister counterpart of the
-  // Supabase `chat_groups` table select used by ChatGroupsList. Scoped to
-  // callers with some standing on the club/team (governor/app_admin, a role
-  // grant for that club/team, an explicit club membership record, or
-  // existing membership in one of the matching groups) so browsing a club's
-  // group list cannot be used to probe membership of clubs/teams the caller
-  // has no relationship with.
-  func canBrowseClubGroups(caller : Principal, club_id : Text) : Bool {
-    if (caller.equal(Principal.anonymous())) return false;
-    if (isGovernor(caller) or hasRole(caller, "app_admin", null, null) or hasRole(caller, "club_admin", ?club_id, null)) return true;
-    if (clubMemberships.any(func(m) = m.user.equal(caller) and m.club_id == club_id)) return true;
-    groupMetadata.any(func(m) = m.club_id == ?club_id and m.members.any(func(p) = p.equal(caller)))
-  };
+  // Club group listing (club chat tabs) is authorized by the live club
+  // authority: every club listing first runs requireChatClubMember(s), which
+  // asks club_domain about the caller and throws unless they currently belong
+  // to the club (governor excepted). The local clubMemberships mirror is never
+  // populated, so it must not gate browsing.
 
   func canBrowseTeamGroups(caller : Principal, club_id : Text, team_id : Text) : Bool {
     if (caller.equal(Principal.anonymous())) return false;
@@ -2573,7 +2565,6 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     let matches = groupMetadata.filter(func(m) = m.club_id == ?club_id and m.team_id == null and not m.deleted);
     #Ok(Array.map<Types.GroupMetadata, Types.GroupSummary>(matches, func(m) = toGroupSummary(caller, m)))
   
@@ -3230,7 +3221,6 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     var out : [{ summary : Types.GroupSummary; join_policy : Text; category : ?Text; requested : Bool }] = [];
     for (m in groupMetadata.values()) {
       if (m.club_id == ?club_id and m.team_id == null and not m.deleted) {
@@ -3263,7 +3253,9 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?meta, ?ci) {
         if (meta.deleted) return #Err("Group deleted");
         let club = switch (meta.club_id) { case (?c) c; case null { return #Err("Not a club group") } };
-        if (not canBrowseClubGroups(caller, club)) return #Err("Club access forbidden");
+        // requireChatAccess above verified live club membership for the
+        // conversation's club; the group must belong to that same club.
+        if (conversations[ci].club_id != club or not requiresClubMembership(conversations[ci])) return #Err("Club access forbidden");
         if (not meta.members.any(func(p) = p.equal(caller))) {
           if (meta.members.size() >= GROUP_MEMBER_LIMIT) return #Err("Group is full");
           let updated : Types.GroupMetadata = { meta with members = meta.members.concat([caller]) };
@@ -3534,7 +3526,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     if (club_ids.size() > 200) return #Err("Too many ids");
     await* requireChatClubMembers(caller, club_ids);
-    let allowed = club_ids.filter(func(c) = valid(c) and canBrowseClubGroups(caller, c));
+    let allowed = club_ids.filter(func(c) = valid(c));
     let matches = groupMetadata.filter(func(m) =
       m.team_id == null and not m.deleted and (switch (m.club_id) { case (?c) allowed.any(func(a) = a == c); case null false })
     );
@@ -3999,6 +3991,67 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  // Club-admin bulk opt-in for an explicit member list. The app reads the
+  // roster from club_domain (the membership source of truth) and passes the
+  // principals; every one is re-verified here through read_has_club_membership
+  // before any write, so the list cannot reach people outside the club. The
+  // local clubMemberships mirror is never populated, which is why
+  // enable_ai_catch_up_for_all_members always reported 0.
+  public shared ({ caller }) func enable_ai_catch_up_for_members(club_id : Text, users : [Principal]) : async { #Ok : Nat32; #Err : Text } {
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+
+    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+    await admitAccount(caller);
+    if (not valid(club_id)) return #Err("Invalid club id");
+    if (users.size() > 200) return #Err("Too many members in one request");
+    if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
+    auth(caller);
+    let configured = clubDomainCanister;
+    switch (await requireClubAdminLive(caller, club_id)) { case (?e) return #Err(e); case null {} };
+    let ?cd = configured else return #Err("Club membership authority unavailable; nothing was changed");
+    var unique : [Principal] = [];
+    for (u in users.values()) {
+      if (not u.isAnonymous() and not unique.any(func(x) = x.equal(u))) unique := unique.concat([u]);
+    };
+    let authority : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(cd.toText());
+    let pending = List.empty<(Principal, async Bool)>();
+    for (u in unique.values()) { List.add(pending, (u, (with timeout = 10) authority.read_has_club_membership(u, club_id))) };
+    var verified : [Principal] = [];
+    var unavailable = false;
+    for ((u, call) in List.values(pending)) {
+      let member = try { await call } catch (_) { unavailable := true; false };
+      if (member) verified := verified.concat([u]);
+    };
+    if (unavailable) return #Err("Club membership authority unavailable; nothing was changed");
+    await admitAccount(caller);
+    if (configured != clubDomainCanister or isFenced(club_id) or removalReceiver.denied(caller)) return #Err("Club authorization changed");
+    var count : Nat32 = 0;
+    for (u in verified.values()) {
+      if (not removalReceiver.denied(u)) {
+        switch (userMessagingSettings.find(func(s) = s.user.equal(u))) {
+          case (?s) {
+            if (not s.ai_catchup_enabled) {
+              userMessagingSettings := userMessagingSettings.filter(func(x) = not x.user.equal(u));
+              userMessagingSettings := userMessagingSettings.concat([{ s with ai_catchup_enabled = true }]);
+              count += 1;
+            };
+          };
+          case null {
+            userMessagingSettings := userMessagingSettings.concat([{ user = u; hide_message_preview = false; ai_catchup_enabled = true }]);
+            count += 1;
+          };
+        };
+      };
+    };
+    #Ok(count)
+
+    } finally { removalReceiver.leave(caller) };
+
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
@@ -5975,7 +6028,6 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     var out : [{ summary : Types.GroupSummary; join_policy : Text; category : ?Text; requested : Bool }] = [];
     for (m in groupMetadata.values()) {
       if (m.club_id == ?club_id and m.team_id == null and not m.deleted) {
@@ -6096,7 +6148,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     if (club_ids.size() > 200) return #Err("Too many ids");
     await* requireChatClubMembers(caller, club_ids);
-    let allowed = club_ids.filter(func(c) = valid(c) and canBrowseClubGroups(caller, c));
+    let allowed = club_ids.filter(func(c) = valid(c));
     let matches = groupMetadata.filter(func(m) =
       m.team_id == null and not m.deleted and (switch (m.club_id) { case (?c) allowed.any(func(a) = a == c); case null false })
     );

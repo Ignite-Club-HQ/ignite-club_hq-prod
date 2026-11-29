@@ -420,6 +420,11 @@ type Main =
        Err: text;
        Ok: nat32;
      });
+   enable_ai_catch_up_for_members: (club_id: text, users: vec principal) ->
+    (variant {
+       Err: text;
+       Ok: nat32;
+     });
    ensure_broadcast_conversation: () ->
     (variant {
        Err: text;
