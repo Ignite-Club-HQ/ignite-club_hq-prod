@@ -15,7 +15,10 @@ self.onmessage = async ({ data }) => {
   const operation = data.operation;
   const buffers = [];
   try {
-    ready ??= init({ module_or_path: fetch('/wasm/ignite-dev-private-chat-948326ee25ba5f17.wasm') });
+    // Reuse the app's already-compiled pinned module when supplied (same origin
+    // structured clone); otherwise fetch the reviewed public binary.
+    ready ??= init({ module_or_path: data.module instanceof WebAssembly.Module ? data.module
+      : fetch('/wasm/ignite-dev-private-chat-948326ee25ba5f17.wasm') });
     await ready;
     let result;
     if (!operation || typeof operation.kind !== 'string') throw new Error();

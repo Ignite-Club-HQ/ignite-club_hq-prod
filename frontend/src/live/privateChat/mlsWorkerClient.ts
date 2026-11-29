@@ -2,6 +2,16 @@ import { PrivateChatError } from './scope';
 import type { MlsWorkerOperation, MlsWorkerPort, MlsWorkerReply } from './workerProtocol';
 
 const REQUEST_TIMEOUT_MS = 10_000;
+const ENGINE_URL = '/wasm/ignite-dev-private-chat-948326ee25ba5f17.wasm';
+let compiled: Promise<WebAssembly.Module | undefined> | undefined;
+let compiledModule: WebAssembly.Module | undefined;
+
+/** Compile the pinned engine once per app session; every fresh worker reuses it. */
+export function prewarmPrivateChatEngine(): Promise<WebAssembly.Module | undefined> {
+  compiled ??= (typeof WebAssembly === 'undefined' ? Promise.resolve(undefined)
+    : WebAssembly.compileStreaming(fetch(ENGINE_URL)).then(module => (compiledModule = module), () => undefined));
+  return compiled;
+}
 
 // Not imported by application code while the server/acceptance hold is active.
 export class BrowserMlsWorker implements MlsWorkerPort {
@@ -34,7 +44,9 @@ export class BrowserMlsWorker implements MlsWorkerPort {
       this.pending = { id, resolve, reject,
         cleanup: () => { clearTimeout(timer); signal.removeEventListener('abort', abort); } };
       signal.addEventListener('abort', abort, { once: true });
-      try { this.worker.postMessage({ id, operation }); } catch { this.dispose(new PrivateChatError('worker')); }
+      // Already-compiled engine skips per-worker compilation; otherwise the worker fetches it.
+      try { this.worker.postMessage({ id, operation, module: compiledModule }); } catch { this.dispose(new PrivateChatError('worker')); }
+
     });
   }
 
