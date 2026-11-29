@@ -6,6 +6,7 @@ import { ChatMessagesScroller } from '@/components/chat/ChatMessagesScroller';
 import type { VirtualizedChatMessageListHandle } from '@/components/chat/VirtualizedChatMessageList';
 import { useMeasuredElementHeight } from '@/hooks/useMeasuredElementHeight';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
+import { useChatViewportHeight } from '@/hooks/useChatViewportHeight';
 import type { EncryptedScreenSession } from './screenSession';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
@@ -20,6 +21,8 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
   const virtualHandleRef = useRef<VirtualizedChatMessageListHandle>(null);
   const { elementRef: composerRef, height: composerHeight } = useMeasuredElementHeight<HTMLFormElement>([]);
   const isKeyboardOpen = useKeyboardOpen();
+  // Same height as the normal chat, so the composer sits above the app's header and bottom bar.
+  const chatHeight = useChatViewportHeight();
   const loading = snapshot.phase === 'loading' || snapshot.phase === 'locked';
   const ready = snapshot.phase === 'ready';
 
@@ -59,7 +62,7 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
   };
 
   return (
-    <section className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground" data-lock-keyboard-scroll="true" aria-label="Encrypted direct conversation">
+    <section style={{ height: chatHeight }} className="flex min-h-0 flex-col overflow-hidden bg-background text-foreground" data-lock-keyboard-scroll="true" aria-label="Encrypted direct conversation">
       <header className="flex shrink-0 items-center gap-3 border-b border-border bg-background px-3 py-2">
         <Button size="icon" variant="ghost" aria-label="Back to messages" onClick={onBack}><ArrowLeft className="h-5 w-5" /></Button>
         <div className="min-w-0 flex-1">
