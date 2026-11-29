@@ -11,7 +11,7 @@ export type PrivateChatScope = Readonly<{
 }>;
 
 export class PrivateChatError extends Error {
-  constructor(public readonly stage: 'scope' | 'link' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery') {
+  constructor(public readonly stage: 'scope' | 'link' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker') {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
@@ -21,6 +21,7 @@ export class PrivateChatError extends Error {
       recovery: 'This backup could not be unlocked. Check your personal recovery secret.',
       held: 'Private-chat encryption is not available yet. No encrypted pilot has been enabled.',
       delivery: 'Your encrypted message has not been confirmed. Reopen the chat to check it before sending again.',
+      worker: 'Encryption could not start in this browser. Refresh Ignite and reopen the chat. Nothing was sent.',
     };
     super(messages[stage]);
     this.name = 'PrivateChatError';

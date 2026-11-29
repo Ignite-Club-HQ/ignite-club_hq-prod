@@ -815,6 +815,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Run focused Rust, deployment-policy, workflow, interface, and regression validation; prepare the PR and exact reviewed deployment procedure.
 
 ## Automatic encrypted DMs (DEV only, approved by Paul)
+- [x] Reproduced the reported DEV DM error: certified worker CSP blocked WASM compilation and worker failure was mislabeled as sign-out. Narrow DEV-only WASM permission makes the same hosted worker initialize successfully under a temporary browser header override; JavaScript eval and remote workers remain blocked, PROD headers unchanged. Eight header/identity tests and 37 encryption regressions pass; worker failures now have a separate plain-English error.
+- [ ] Verify this repair after GitHub source synchronization and the automatic DEV website upload; current hosted headers still block WASM. Real signed-in send/receive remains unverified without member sessions.
 - [x] 30 November: implemented account/device-scoped sign-in enrollment, fresh per-DM public-package exchange, normal-route mode discovery and automatic two-device regressions; no PROD, email or existing-history conversion.
 - [x] Backend: authenticated immutable owner/device/conversation public packages, SHA-256 verification, digest-reuse refusal, stale/revoked-device checks and plaintext-send fences from the first pending reservation; additive migration and generated interfaces.
 - [x] Frontend: silent browser enrollment at verified sign-in; retained nonextractable sealed key, group-free bootstrap, fresh HPKE material per DM, Web Locks plus CAS, cancellation on sign-out/route changes, bounded visible recent-DM preparation and socket-triggered setup.

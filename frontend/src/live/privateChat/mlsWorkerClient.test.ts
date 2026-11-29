@@ -15,6 +15,15 @@ beforeEach(() => { WorkerFixture.instances.length = 0; vi.stubGlobal('Worker', W
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('bounded disposable MLS worker client', () => {
+  it('worker startup failure is not misclassified as an ended sign-in session', async () => {
+    const client = new BrowserMlsWorker();
+    const work = client.request({ kind: 'snapshot' }, new AbortController().signal);
+    const rejection = expect(work).rejects.toMatchObject({ stage: 'worker' });
+    WorkerFixture.instances[0].onerror?.();
+    await rejection;
+    expect(WorkerFixture.instances[0].terminate).toHaveBeenCalledTimes(1);
+  });
+
   it('accepts only the exact pending response and returns isolated worker bytes', async () => {
     const client = new BrowserMlsWorker();
     const work = client.request({ kind: 'snapshot' }, new AbortController().signal);
