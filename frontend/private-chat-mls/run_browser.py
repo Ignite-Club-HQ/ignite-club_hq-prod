@@ -31,6 +31,7 @@ async def main():
         (stage / 'private-chat-mls').mkdir()
         shutil.copy(SOURCE / 'worker.mjs', stage / 'private-chat-mls' / 'worker.mjs')
         shutil.copytree(SOURCE / 'pkg', stage / 'private-chat-mls' / 'pkg')
+        shutil.copytree(SOURCE.parent / 'public' / 'wasm', stage / 'wasm')
         (stage / 'index.html').write_text('''<!doctype html><title>Offline private-chat worker verification</title>
 <main><h1>Offline private-chat worker verification</h1><pre id="result">Checking…</pre></main>
 <script type="module">import { verify } from './browser-check.mjs';

@@ -17,8 +17,11 @@ CARGO_BUILD_JOBS=2 cargo test --locked
 CARGO_BUILD_JOBS=2 wasm-pack build --target web --release --no-opt -- --locked
 ```
 
-`Cargo.lock` is retained; `target/` and `pkg/` are generated and ignored.
-`worker.mjs` loads only the fixed local generated engine, never an engine URL
+`Cargo.lock` and the reviewed JS bindings are retained; `target/` is generated and ignored.
+The reviewed binary lives in `frontend/public/wasm/` with its content hash in
+the filename. After a rebuild, verify its SHA-256 and update the worker's public
+URL plus the JS binding fallback; do not restore a source-relative WASM import.
+`worker.mjs` fetches only that fixed public binary on its first client operation, never an engine URL
 from browser settings. It restores acknowledged state, encrypts/decrypts and
 exports candidate state; it does not perform service calls.
 
