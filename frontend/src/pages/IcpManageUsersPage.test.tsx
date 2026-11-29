@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const m = vi.hoisted(() => ({ admin: true, read: vi.fn(), status: vi.fn(), erase: vi.fn(), soft: vi.fn(), restore: vi.fn(), unlock: vi.fn() }));
@@ -94,18 +94,18 @@ describe("live ICP admin users", () => {
     await waitFor(() => expect(m.restore).toHaveBeenCalledWith(expect.anything(), "account-1"));
     expect(m.status).not.toHaveBeenCalled(); expect(m.erase).not.toHaveBeenCalled();
   });
-  it("requires exact typed confirmation for separate permanent deletion", async () => {
+  it("does not offer suspension for active accounts", async () => {
+    m.read.mockResolvedValue({ items: [{ account_id: "account-1", principals: [], profile: [{ display_name: "Alex" }], status: { Active: null }, roles: [], deleted: [] }], next: [] });
+    open(); await screen.findByText("Alex");
+    expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete account-1" })).toBeInTheDocument();
+  });
+  it("offers restoration but not permanent deletion while erasure is unreleased", async () => {
     deletedAccount(); open(); await waitFor(() => expect(m.read).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "Deleted accounts" })); await screen.findByText("Alex");
-    fireEvent.click(screen.getByRole("button", { name: /^Delete permanently$/ }));
-    const confirm = screen.getByRole("alertdialog");
-    const action = within(confirm).getByRole("button", { name: /^Delete permanently$/ });
-    expect(action).toBeDisabled();
-    fireEvent.change(screen.getByRole("textbox", { name: "Type DELETE to confirm" }), { target: { value: "delete" } });
-    expect(action).toBeDisabled(); expect(m.erase).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByRole("textbox", { name: "Type DELETE to confirm" }), { target: { value: "DELETE" } });
-    expect(action).toBeEnabled(); fireEvent.click(action);
-    await waitFor(() => expect(m.erase).toHaveBeenCalledWith("signed-in", "mainnet", "account-1"));
-    expect(m.soft).not.toHaveBeenCalled(); expect(m.restore).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Deleted accounts" }));
+    await screen.findByText("Alex");
+    expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete permanently" })).not.toBeInTheDocument();
+    expect(m.erase).not.toHaveBeenCalled();
   });
 });
