@@ -90,6 +90,8 @@ export interface ChatMessageProps {
    *  follows the sender's tail even after replies arrive. */
   isLastOwnMessage?: boolean;
   isPending?: boolean;
+  /** Same look, no message actions (encrypted chats: reactions, forwards, edits etc. would go through unencrypted paths). */
+  actionsDisabled?: boolean;
   /** True when the message text was edited after sending. */
   isEdited?: boolean;
   isSystemMessage?: boolean;
@@ -145,6 +147,7 @@ function ChatMessageInner({
   isLastMessage = false,
   isLastOwnMessage = false,
   isPending = false,
+  actionsDisabled = false,
   isEdited = false,
   isSystemMessage = false,
   isClubAnnouncement = false,
@@ -653,6 +656,7 @@ function ChatMessageInner({
   const reactionPickerOpenedAtRef = useRef(0);
 
   const handleLongPressStart = useCallback((e: React.TouchEvent) => {
+    if (actionsDisabled) return;
     gestureModeRef.current = "press";
     longPressTriggeredRef.current = false;
     touchStartPos.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -675,7 +679,7 @@ function ChatMessageInner({
       markLongPressOnboardingCompleted();
 
     }, 400);
-  }, [armDismissGuard]);
+  }, [armDismissGuard, actionsDisabled]);
 
   const handleTouchMove = useCallback((e: React.TouchEvent) => {
     if (!touchStartPos.current) return;
@@ -775,13 +779,14 @@ function ChatMessageInner({
 
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
+    if (actionsDisabled) return;
     if (consumeContextMenuGuard()) {
       return;
     }
     setShowMenu(true);
     setShowReactionPicker(true);
     setShowActionSheet(true);
-  }, [consumeContextMenuGuard]);
+  }, [consumeContextMenuGuard, actionsDisabled]);
 
 
   const handleStartEdit = useCallback(() => {
@@ -1087,7 +1092,7 @@ function ChatMessageInner({
                   removeReactionMutation.mutate(reactionId);
                 }}
                 isMutating={false}
-                isOpen={showReactionPicker && !isPendingMessage}
+                isOpen={showReactionPicker && !isPendingMessage && !actionsDisabled}
                 preventIfGuarded={preventIfGuarded}
                 onOpenChange={(open) => {
                   if (open) {
@@ -1390,6 +1395,7 @@ function arePropsEqual(prev: ChatMessageProps, next: ChatMessageProps) {
     prev.isLastMessage !== next.isLastMessage ||
     prev.isLastOwnMessage !== next.isLastOwnMessage ||
     prev.isPending !== next.isPending ||
+    prev.actionsDisabled !== next.actionsDisabled ||
     prev.isSystemMessage !== next.isSystemMessage ||
     prev.isClubAnnouncement !== next.isClubAnnouncement ||
     prev.contextId !== next.contextId ||

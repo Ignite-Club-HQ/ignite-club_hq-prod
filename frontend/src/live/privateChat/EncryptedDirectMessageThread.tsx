@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowLeft, LockKeyhole, RefreshCw, Send, Loader2 } from 'lucide-react';
+import { RefreshCw, Loader2 } from 'lucide-react';
+import { format } from 'date-fns';
+import { ChatHeaderShell } from '@/components/chat/ChatHeaderShell';
+import { ChatMessage } from '@/components/chat/ChatMessage';
+import { ChatDateSeparator } from '@/components/chat/ChatDateSeparator';
+import { ChatEmptyState } from '@/components/chat/ChatEmptyState';
+import { DirectMessageComposerFooter } from '@/components/chat/DirectMessageComposerFooter';
+import { useNativeKeyboardBottomInset } from '@/hooks/useNativeKeyboardBottomInset';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 import { ChatMessagesScroller } from '@/components/chat/ChatMessagesScroller';
 import type { VirtualizedChatMessageListHandle } from '@/components/chat/VirtualizedChatMessageList';
 import { useMeasuredElementHeight } from '@/hooks/useMeasuredElementHeight';
@@ -12,15 +18,16 @@ import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
 // The explicit DEV DM entry supplies a completed, server-authorized bootstrap.
 // No enrollment bypass, plaintext message cache or general release setting.
-export function EncryptedDirectMessageThread({ session, title, onBack }: {
+export function EncryptedDirectMessageThread({ session, title }: {
   session: EncryptedScreenSession; title: string; onBack: () => void;
 }) {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const [draft, setDraft] = useState('');
   const attemptedDraft = useRef<string | undefined>();
   const virtualHandleRef = useRef<VirtualizedChatMessageListHandle>(null);
-  const { elementRef: composerRef, height: composerHeight } = useMeasuredElementHeight<HTMLFormElement>([]);
+  const { elementRef: composerRef, height: composerHeight } = useMeasuredElementHeight<HTMLDivElement>([]);
   const isKeyboardOpen = useKeyboardOpen();
+  const nativeKbHeight = useNativeKeyboardBottomInset();
   // Same height as the normal chat, so the composer sits above the app's header and bottom bar.
   const chatHeight = useChatViewportHeight();
   const loading = snapshot.phase === 'loading' || snapshot.phase === 'locked';
@@ -61,39 +68,50 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
     }
   };
 
+  const msgs = snapshot.messages;
+  const me = session.scope.principal;
   return (
-    <section style={{ height: chatHeight }} className="flex min-h-0 flex-col overflow-hidden bg-background text-foreground" data-lock-keyboard-scroll="true" aria-label="Encrypted direct conversation">
-      <header className="flex shrink-0 items-center gap-3 border-b border-border bg-background px-3 py-2">
-        <Button size="icon" variant="ghost" aria-label="Back to messages" onClick={onBack}><ArrowLeft className="h-5 w-5" /></Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="break-words text-base font-semibold">{title}</h1>
-          <p className="flex items-center gap-1 text-xs text-muted-foreground"><LockKeyhole className="h-3 w-3" />End-to-end encrypted</p>
-        </div>
-        <Button size="icon" variant="ghost" aria-label="Check encrypted messages" title="Check encrypted messages" disabled={loading || snapshot.phase === 'sending' || snapshot.phase === 'closed'} onClick={() => void session.refresh().catch(() => undefined)}>
+    <div className="flex min-h-0 flex-col overflow-hidden overscroll-none" data-lock-keyboard-scroll="true" style={{ height: chatHeight }} aria-label="Encrypted direct conversation">
+      <ChatHeaderShell type="dm" name={title} sublabel="End-to-end encrypted"
+        rightSlot={<Button variant="ghost" size="icon" className="h-9 w-9" aria-label="Check encrypted messages" title="Check encrypted messages"
+          disabled={loading || snapshot.phase === 'sending' || snapshot.phase === 'closed'} onClick={() => void session.refresh().catch(() => undefined)}>
           <RefreshCw className="h-4 w-4" />
-        </Button>
-      </header>
+        </Button>} />
       {snapshot.error && <p role="alert" className="shrink-0 border-b border-border px-4 py-3 text-sm text-destructive">{snapshot.error}</p>}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {loading && <div className="flex shrink-0 items-center justify-center gap-2 py-2 text-xs text-muted-foreground" role="status" aria-label="Updating encrypted messages"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Updating…</div>}
-        {snapshot.messages.length > 0 ? <ChatMessagesScroller
-            messages={[...snapshot.messages]} hasOlderMessages={false} isLoadingOlder={false} onLoadOlder={() => undefined}
-            isPinned isKeyboardOpen={isKeyboardOpen} searchOpen={false} composerHeight={composerHeight} currentUserId={session.scope.principal} virtualHandleRef={virtualHandleRef}
-            renderRow={message => <article className={`flex px-4 py-1 ${message.author === session.scope.principal ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[85%] rounded-md px-3 py-2 ${message.author === session.scope.principal ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'}`}>
-                <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm">{message.body}</p>
-                <p className="mt-1 text-xs opacity-75">{message.delivery === 'unconfirmed' ? 'Delivery unconfirmed' : new Date(message.sentAtMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</p>
-              </div>
-            </article>}
-          /> : ready ? <p className="m-auto px-4 text-sm text-muted-foreground">No messages yet</p> : null}
+      <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
+        {loading && msgs.length === 0 ? <div className="flex justify-center py-8" role="status" aria-label="Updating encrypted messages"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>
+        : msgs.length > 0 ? <ChatMessagesScroller
+            messages={[...msgs]} hasOlderMessages={false} isLoadingOlder={false} onLoadOlder={() => undefined}
+            isPinned isKeyboardOpen={isKeyboardOpen} searchOpen={false} composerHeight={composerHeight} currentUserId={me} virtualHandleRef={virtualHandleRef}
+            renderRow={(message, index) => {
+              const prev = index > 0 ? msgs[index - 1] : undefined;
+              const next = msgs[index + 1];
+              const day = (ms: number) => new Date(ms).toDateString();
+              const showDate = !prev || day(prev.sentAtMs) !== day(message.sentAtMs);
+              const near = (a?: typeof message, b?: typeof message) => !!a && !!b && a.author === b.author && Math.abs(a.sentAtMs - b.sentAtMs) < 5 * 60_000 && day(a.sentAtMs) === day(b.sentAtMs);
+              const isOwn = message.author === me;
+              return <>
+                {showDate && <ChatDateSeparator date={new Date(message.sentAtMs)} />}
+                <ChatMessage id={message.id} text={message.body} authorId={message.author}
+                  authorName={isOwn ? null : title} timestamp={format(new Date(message.sentAtMs), 'h:mm a')}
+                  isOwn={isOwn} currentUserId={me} messageType="dm" queryKey={['encrypted-dm', session.scope.conversationId]}
+                  contextId={session.scope.conversationId} isPending={message.delivery === 'unconfirmed'} actionsDisabled
+                  isLastMessage={index === msgs.length - 1}
+                  isLastOwnMessage={isOwn && !msgs.slice(index + 1).some(m => m.author === me)}
+                  groupedWithPrev={near(prev, message)} groupedWithNext={near(message, next)} />
+              </>;
+            }}
+          /> : ready ? <ChatEmptyState title={`Start a conversation with ${title}`} /> : null}
       </div>
-      <form ref={composerRef} className="flex shrink-0 items-end gap-2 border-t border-border bg-background p-3" onSubmit={event => { event.preventDefault(); void send(); }}>
-        <Textarea aria-label="Private message" placeholder="Type a message…" value={draft} onChange={event => setDraft(event.target.value)} disabled={!ready} className="min-h-11 max-h-32 resize-none" rows={2}
-          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
-        <Button type="submit" size="icon" aria-label="Send encrypted message" title="Send encrypted message" disabled={!ready || !draft.trim()}>
-          {snapshot.phase === 'sending' ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" /> : <Send className="h-4 w-4" />}
-        </Button>
-      </form>
-    </section>
+      <DirectMessageComposerFooter composerRef={composerRef} searchOpen={false} nativeKbHeight={nativeKbHeight}
+        isIgniteSupportConversation={false} attachmentsDisabled typingUsers={[]} replyTo={null} onCancelReply={() => undefined}
+        editingMessage={null} onCancelEdit={() => undefined} scheduleTarget={null} scheduleDialogOpen={false}
+        onScheduleDialogOpenChange={() => undefined} onScheduled={() => undefined} pendingNewsId={null} onPendingNewsIdChange={() => undefined}
+        isSending={snapshot.phase === 'sending'} imageUrl={null} onImageUploaded={() => undefined}
+        message={draft} onMessageChange={setDraft} onStartTyping={() => undefined} onStopTyping={() => undefined}
+        onKeyPress={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }}
+        onSend={() => void send()} eventPickerOpen={false} onEventPickerOpenChange={() => undefined}
+        newsPickerOpen={false} onNewsPickerOpenChange={() => undefined} boardPickerOpen={false} onBoardPickerOpenChange={() => undefined} />
+    </div>
   );
 }
