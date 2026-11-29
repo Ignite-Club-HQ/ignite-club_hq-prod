@@ -32,7 +32,7 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
-import { useEncryptedDm, useEncryptedDmSnapshot } from "@/live/privateChat/useEncryptedDm";
+import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
@@ -270,6 +270,7 @@ function LegacyDirectMessagePage() {
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
   const encSnapshot = useEncryptedDmSnapshot(encSession);
   const encryptedDm = encryption.status !== "off";
+  const [encOptimistic, setEncOptimistic] = useState<OptimisticEncryptedMessage[]>([]);
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -1464,8 +1465,24 @@ function LegacyDirectMessagePage() {
       const submitted = message.trim();
       setMessage("");
       clearDraft?.();
-      void encSession.send(submitted).then((ok) => { if (!ok) { setMessage((cur) => cur || submitted); toast.error("Message not sent. Nothing left your device unencrypted."); } },
-        () => { setMessage((cur) => cur || submitted); toast.error("Message not sent. Nothing left your device unencrypted."); });
+      // Show the message instantly; confirm quietly. An unclear delivery is
+      // checked by exact readback (never re-sent); only a definite miss fails.
+      const item: OptimisticEncryptedMessage = { id: `enc-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, body: submitted, sentAtMs: Date.now(), status: "sending" };
+      setEncOptimistic((cur) => [...cur, item]);
+      const drop = () => setEncOptimistic((cur) => cur.filter((x) => x.id !== item.id));
+      const settle = async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 0 : 4000));
+          await encSession.refresh().catch(() => undefined);
+          const snap = encSession.getSnapshot();
+          if (isOptimisticSettled(item, snap.messages, undefined)) { drop(); return; }
+          if (snap.phase === "ready") break; // definitely not on the server
+        }
+        drop();
+        setMessage((cur) => cur || submitted);
+        toast.error("Message didn't send. It's back in the box — tap send to try again.");
+      };
+      void encSession.send(submitted).then((ok) => { if (ok) drop(); else void settle(); }, () => void settle());
       return;
     }
     const baseText = message.trim();
@@ -1684,13 +1701,14 @@ function LegacyDirectMessagePage() {
 
   const filteredMessages = useMemo(
     () => filterChatMessagesForSearch(encryptedDm
-      ? encSnapshot.messages.map((m) => ({
+      ? [...encSnapshot.messages, ...encOptimistic.filter((o) => !isOptimisticSettled(o, encSnapshot.messages, undefined))
+          .map((o) => ({ id: o.id, body: o.body, sentAtMs: o.sentAtMs, author: encUser?.id ?? "", delivery: "unconfirmed" as const }))].map((m) => ({
           id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
           author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
           __encryptedPending: m.delivery === "unconfirmed",
         }) as unknown as DirectMessage)
       : localMessages, searchQuery),
-    [encryptedDm, encSnapshot, conversationId, localMessages, searchQuery],
+    [encryptedDm, encSnapshot, encOptimistic, encUser?.id, conversationId, localMessages, searchQuery],
   );
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;

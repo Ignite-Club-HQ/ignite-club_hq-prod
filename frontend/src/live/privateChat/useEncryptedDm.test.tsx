@@ -5,7 +5,7 @@ const f = vi.hoisted(() => ({ acquire: vi.fn() }));
 vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire }));
 vi.mock('../wsRealtime', () => ({ subscribeChatPokes: () => () => undefined, isChatWsHealthy: () => true }));
 
-import { useEncryptedDm } from './useEncryptedDm';
+import { useEncryptedDm, isOptimisticSettled } from './useEncryptedDm';
 
 describe('encryption inside the normal DM screen', () => {
   it('email mode never starts encryption and keeps the normal chat', () => {
@@ -27,5 +27,15 @@ describe('encryption inside the normal DM screen', () => {
     const { result } = renderHook(() => useEncryptedDm('user-a', 'dm-3', true));
     expect(result.current.status).toBe('setting-up');
     await waitFor(() => expect(result.current.status).toBe('ready'));
+  });
+});
+
+describe('isOptimisticSettled', () => {
+  const item = { id: 'p', body: 'Hi', sentAtMs: 10_000, status: 'sending' as const };
+  it('settles when the same text appears from this send', () => {
+    expect(isOptimisticSettled(item, [{ author: 'me', body: 'Hi', sentAtMs: 10_200 }], undefined)).toBe(true);
+  });
+  it('does not settle on an older identical message', () => {
+    expect(isOptimisticSettled(item, [{ author: 'me', body: 'Hi', sentAtMs: 1_000 }], undefined)).toBe(false);
   });
 });

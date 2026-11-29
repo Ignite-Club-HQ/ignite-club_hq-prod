@@ -71,3 +71,11 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
   }, [session]);
   return snapshot;
 }
+
+/** An encrypted message shown instantly while it is being sent. */
+export type OptimisticEncryptedMessage = Readonly<{ id: string; body: string; sentAtMs: number; status: 'sending' | 'failed' }>;
+
+/** True once the saved/decrypted history holds this optimistic send (same text, sent at or after it started). */
+export function isOptimisticSettled(item: OptimisticEncryptedMessage, messages: readonly { author: string; body: string; sentAtMs: number }[], selfId: string | undefined): boolean {
+  return messages.some(m => m.body === item.body && m.sentAtMs >= item.sentAtMs - 5_000 && (!selfId || m.author === selfId));
+}
