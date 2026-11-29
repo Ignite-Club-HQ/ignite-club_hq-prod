@@ -5,8 +5,10 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
 const f = vi.hoisted(() => ({
   account: { id: 'existing-dev-principal-a' } as { id: string } | null,
-  draft: vi.fn(), encrypted: vi.fn(), closed: vi.fn(),
+  draft: vi.fn(), encrypted: vi.fn(), closed: vi.fn(), mode: 'icp' as 'icp' | 'email',
 }));
+vi.mock('@/live/authBackendMode', async (o) => ({ ...(await o<object>()), resolveAuthBackend: () => f.mode }));
+vi.mock('@/live/loadBackendRouting', async (o) => ({ ...(await o<object>()), isFeatureRoutedToIcp: () => false }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: f.account, initialized: true }) }));
 vi.mock('@/hooks/useChatDraft', () => ({ useChatDraft: f.draft, useChatDraftReply: vi.fn() }));
 vi.mock('@/live/privateChat/DevEncryptedConversation', () => ({
@@ -41,5 +43,12 @@ describe('real DM page encrypted entry boundary', () => {
     f.account = null; rendered.rerender(screen());
     await waitFor(() => expect(f.closed).toHaveBeenCalledWith('existing-dev-principal-b'));
     expect(f.draft).not.toHaveBeenCalled(); rendered.unmount();
+  });
+  it('never opens the encrypted screen in email mode, even with the test link', () => {
+    f.mode = 'email'; f.account = { id: 'email-user' }; f.encrypted.mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // The normal chat needs app providers this test omits; only the route choice matters.
+    try { render(screen()).unmount(); } catch { /* normal chat mounted */ }
+    expect(f.encrypted).not.toHaveBeenCalled(); f.mode = 'icp';
   });
 });

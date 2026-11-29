@@ -259,7 +259,8 @@ export default function DirectMessagePage() {
   // Explicit DEV acceptance entry is resolved before legacy message/draft/AI
   // hooks mount. The URL requests encryption; only the server can authorize it.
   const automatic = isFeatureRoutedToIcp('messaging') || resolveAuthBackend() === 'icp';
-  if (params.get('encrypted') === '1' || automatic) {
+  // Encrypted chats are ICP-only; email mode always keeps the normal chat.
+  if (automatic) {
     if (!initialized || !user || !conversationId) return <ChatPageSkeleton />;
     return <React.Suspense fallback={<ChatPageSkeleton />}>
       <DevEncryptedConversation key={`${user.id}:${conversationId}`} conversationId={conversationId} userId={user.id}
