@@ -4,9 +4,9 @@
 
 The actual DirectMessagePage now has an explicit encrypted DEV entry. Browser key custody, worker enrollment signing, public setup-code exchange, both-owner consent, durable encrypted Welcome handling and the existing encrypted send/receive screen are connected in code.
 
-**Live DEV has not been enabled or verified in this task.** The two owner-selected existing Internet Identity principals are still needed. Their restricted permission must be configured on the existing DEV messaging canister and the reviewed code/worker assets deployed through the existing DEV process. No live canister configuration, account mutation, new identity, private-key export, PROD, mainnet, Supabase or CI change was performed.
+**Live DEV has not been enabled or verified in this task.** Paul approved eligibility for **all currently admitted DEV Internet Identity accounts** at 08:12 UTC; no named account-ID allowlist is needed. The explicit DEV permission must still be configured on the existing messaging canister and the reviewed code/worker assets deployed through the existing DEV process. No live canister configuration, account mutation, new identity, private-key export, PROD, mainnet, Supabase or CI change was performed.
 
-The explicit entry is the normal direct-conversation address with `?encrypted=1`. That parameter requests the test screen; it does not authorize encryption. Only the server's pinned DEV/two-account admission permission does that. Existing ordinary chat routes remain unchanged.
+The explicit entry is the normal direct-conversation address with `?encrypted=1`. That parameter requests the test screen; it does not authorize encryption. Only the server's pinned DEV configuration, current account admissions and exact conversation participants do that. Eligibility for all DEV accounts does not let anybody read someone else's DM. Existing ordinary chat routes remain unchanged.
 
 ## Paul's setup steps, after the DEV deployment and permission are confirmed
 
@@ -28,10 +28,10 @@ The permission requires all of:
 - The canister is one of the pinned OpenCloud DEV messaging IDs and its configured identity authority is `h5lly-yyaaa-aaac5-aadqq-cai`.
 - Existing effective account admission is enabled.
 - `IGNITE_DEV_PRIVATE_CHAT_PILOT=1`.
-- `IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_A` and `IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_B` are the two distinct owner-selected **DEV** principals. These are public account IDs, not private keys.
-- The conversation has exactly those two current admitted, unblocked participants and starts empty.
+- `IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS=1`, explicitly permitting all currently admitted DEV accounts. The former `ACCOUNT_A`/`ACCOUNT_B` settings are no longer used; an old pilot flag alone cannot silently broaden eligibility.
+- The caller is a current participant in an exact two-person DM; both participants are currently admitted and unblocked, enroll their own devices and consent, and the DM starts empty. A third eligible account remains forbidden from this DM.
 
-These settings are captured as transient configuration on upgrade; configure through the existing authorized OpenCloud process and upgrade the existing service without altering admission. Check the engine's configuration capacity before adding settings. Source sync alone is not proof of live installation or these settings. Missing settings keep the test disabled; PROD IDs/identity and third accounts fail closed.
+These settings are captured as transient configuration on upgrade; configure through the existing authorized OpenCloud process and upgrade the existing service without altering admission. Check the engine's configuration capacity before adding settings. Source sync alone is not proof of live installation or these settings. Missing settings keep the test disabled; PROD IDs/identity, anonymous callers, denied accounts and nonparticipants fail closed. Existing storage/device quotas and one-DM-per-enrollment-package restrictions remain unchanged.
 
 Read back the installed Candid and module/permission evidence before supplying the final test URL. This document does not authorize any PROD operation or general rollout.
 
@@ -55,7 +55,7 @@ Read back the installed Candid and module/permission evidence before supplying t
 - 85 focused frontend tests in each sign-in mode (170 total), including the actual DM page boundary and retirement on account change/sign-out.
 - Ten offline Chromium groups, including two actual OpenMLS workers with distinct signer/storage keys, nonextractable key persistence, verification of both enrollment signatures, public code exchange, both-owner setup, a lost Welcome reply with exact readback, bidirectional encrypted messages and reopening of stored browser state.
 - The retained-record cross-account unlock was reproduced before the fix. Browser regressions now also reject foreign-account reads/unlocks, device/key replacement, stale CAS, closed operations and cancellation during asynchronous key sealing; failed saves preserve the acknowledged record.
-- Compiled pure Motoko assertions verify the default-off DEV/two-account gate; messaging compiler/check/build and 17-contract drift pass. All generated contract syntax tests pass.
+- 23 compiled pure Motoko assertions pass for the default-off DEV/all-admitted-accounts gate, both DEV groups, third-account eligibility for its own DM, and refusal of third-party access, duplicate/anonymous participants and three-person groups. Messaging check/build passes and the fresh `.mops/.build/messaging_domain.did` matches the reviewed contract after parameter-label/whitespace normalization. These policy assertions are not live admission evidence; frontend/worker byte contracts are unchanged by widening eligibility.
 
 These use service-shaped offline fixtures, not signed-in DEV users. Actual DEV account admission, stored ciphertext readback and both-account screen acceptance remain required. Native/PROD release remains held.
 

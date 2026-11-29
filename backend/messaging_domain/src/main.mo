@@ -64,17 +64,16 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
-  transient let privateChatPilotFirst = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_A");
-  transient let privateChatPilotSecond = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_B");
+  transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
   func privateChatTarget() : Bool {
     PrivateChatPilot.configured(Principal.fromActor(this), accountAdmissionAuthority, accountAdmissionEnabled,
-      privateChatPilotEnabled, privateChatPilotFirst, privateChatPilotSecond)
+      privateChatPilotEnabled, privateChatPilotAllAccounts)
   };
   func privateChatCaller(caller : Principal) : Bool {
-    PrivateChatPilot.caller(caller, privateChatPilotFirst, privateChatPilotSecond)
+    PrivateChatPilot.caller(caller)
   };
   func privateChatPair(caller : Principal, id : Text) : Bool {
-    privateChatCaller(caller) and PrivateChatPilot.pair(privateChatParticipants(id), privateChatPilotFirst, privateChatPilotSecond)
+    PrivateChatPilot.pair(caller, privateChatParticipants(id))
   };
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;

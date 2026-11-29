@@ -22,7 +22,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, authority : Princ
       Runtime.trap("DEV private-chat ciphertext delivery is not released");
   };
   func requirePair(caller : Principal, conversation_id : Text) {
-    if (not allowedPair(caller, conversation_id)) Runtime.trap("This conversation is not in the two-account DEV encryption test");
+    if (not allowedPair(caller, conversation_id)) Runtime.trap("An exact participant-only DEV direct conversation is required");
   };
   // Authorized mode discovery returns no history and grants no write permission.
   public shared ({ caller }) func read_private_chat_setup(conversation_id : Text) : async Cipher.Result<{
