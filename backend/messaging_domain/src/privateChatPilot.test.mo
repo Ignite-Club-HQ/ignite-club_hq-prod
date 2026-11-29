@@ -1,0 +1,24 @@
+import Principal "mo:core/Principal";
+import Pilot "privateChatPilot";
+
+let dev = Principal.fromText("gzgek-byaaa-aaac5-aadwq-cai");
+let identity = ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai");
+let first = Principal.fromBlob("\01\02\03\02");
+let second = Principal.fromBlob("\04\05\06\02");
+let outsider = Principal.fromBlob("\07\08\09\02");
+let a = ?first.toText(); let b = ?second.toText();
+assert not Pilot.configured(dev, identity, true, null, a, b);
+assert not Pilot.configured(dev, identity, true, ?"1", null, b);
+assert not Pilot.configured(dev, identity, true, ?"1", a, a);
+assert not Pilot.configured(dev, identity, false, ?"1", a, b);
+assert not Pilot.configured(Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai"), identity, true, ?"1", a, b);
+assert not Pilot.configured(dev, ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai"), true, ?"1", a, b);
+assert Pilot.configured(dev, identity, true, ?"1", a, b);
+assert Pilot.caller(first, a, b); assert Pilot.caller(second, a, b);
+assert not Pilot.caller(outsider, a, b);
+assert not Pilot.caller(Principal.anonymous(), a, b);
+assert Pilot.pair([first, second], a, b);
+assert Pilot.pair([second, first], a, b);
+assert not Pilot.pair([first, outsider], a, b);
+assert not Pilot.pair([first, first], a, b);
+assert not Pilot.pair([first, second, outsider], a, b);

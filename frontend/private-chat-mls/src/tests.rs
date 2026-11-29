@@ -1,5 +1,19 @@
 use super::*;
 
+#[test]
+fn enrollment_signature_uses_worker_signer_and_rejects_foreign_scope() {
+    let d = Device::new(scope(1)).unwrap();
+    let hex: String = d.signer.public().iter().map(|b| format!("{b:02x}")).collect();
+    let payload = format!("ignite-private-device-enrollment-v1\n{}\n{}\n1\n{}\n{}\n{}\nnone\n{}\n123", d.scope.messaging_canister, d.scope.principal, d.scope.device_id, hex, "00".repeat(32), "01".repeat(32));
+    let signature = d.sign_enrollment(payload.as_bytes()).unwrap();
+    assert_eq!(signature.len(), 64);
+    assert_eq!(signature, d.signer.sign(payload.as_bytes()).unwrap());
+    for (from, to) in [(d.scope.principal.as_str(), "aaaaa-aa"), (d.scope.messaging_canister.as_str(), "fyeax-jqaaa-aaac5-aaeaq-cai"), (d.scope.device_id.as_str(), "wrong-device"), (hex.as_str(), "00")] {
+        assert!(d.sign_enrollment(payload.replace(from, to).as_bytes()).is_err());
+    }
+    assert!(d.sign_enrollment(b"unrestricted arbitrary signing request").is_err());
+}
+
 fn scope(seed: u8) -> Scope {
     Scope { environment: "opencloud-dev".into(), host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net".into(),
         identity_canister: "h5lly-yyaaa-aaac5-aadqq-cai".into(), messaging_canister: "gzgek-byaaa-aaac5-aadwq-cai".into(),

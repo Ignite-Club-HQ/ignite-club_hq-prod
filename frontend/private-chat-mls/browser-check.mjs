@@ -1,5 +1,6 @@
 import init, { DevMlsDevice } from './private-chat-mls/pkg/ignite_dev_private_chat_mls.js';
 import { Principal, DevEncryptedChat, EncryptedScreenSession, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
+import { verifyBrowserSetup } from './browser-setup-check.mjs';
 
 const encode = v => new TextEncoder().encode(JSON.stringify(v));
 const assert = (ok, label) => { if (!ok) throw new Error(label); };
@@ -97,6 +98,8 @@ export async function verify() {
     await verifyTypedDelivery(base, store, keys);
     tests.push('real WASM workers use typed canister-contract fixture pages with sealed delivery cursors and no refresh replay');
     tests.push('isolated screen sessions display bidirectional exact text through real WASM and typed ciphertext fixture, not live accounts');
+    await verifyBrowserSetup(base);
+    tests.push('durable nonextractable browser keys, actual worker enrollment signatures, two-party setup codes, exact lost-Welcome readback, bidirectional messages and browser reopening');
     return { passed: tests.length, tests, offlineOnly: true, authenticatedDevAcceptance: false,
       roundtripMaxMs: Math.max(...times), sends: sendCount };
   } finally { aChat.close(); bChat.close(); store.close(); }

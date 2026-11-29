@@ -6,11 +6,11 @@ import Runtime "mo:core/Runtime";
 import Devices "privateChatDevices";
 
 mixin (registry : Devices.Registry, authority : Principal,
-  allowedTarget : () -> Bool, authorize : Principal -> async (), nowMs : () -> Nat64,
+  allowedTarget : () -> Bool, allowedCaller : Principal -> Bool, authorize : Principal -> async (), nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> ()) {
   func requireDevicePilot(caller : Principal) {
     if (caller.isAnonymous()) Runtime.trap("Authenticated account required");
-    if (not Devices.released() or not allowedTarget()) Runtime.trap("Private chat device enrollment is not released");
+    if (not allowedTarget() or not allowedCaller(caller)) Runtime.trap("Private chat device enrollment is not enabled for this DEV account");
   };
   public shared ({ caller }) func begin_private_chat_device_enrollment(request : Devices.Request, expected : Nat64)
     : async Devices.Result<{ challenge : Devices.Challenge; signing_bytes : Blob }> {

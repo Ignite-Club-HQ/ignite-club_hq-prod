@@ -125,15 +125,32 @@ type Result__1 =
    Err: text;
    Ok: Account;
  };
-type Result_3 =
+type Result_4 =
  variant {
    Err: text;
    Ok: opt Receipt;
  };
-type Result_2 =
+type Result_3 =
  variant {
    Err: text;
    Ok: Page;
+ };
+type Result_2 =
+ variant {
+   Err: text;
+   Ok:
+    record {
+      "empty": bool;
+      enabled: bool;
+      packages:
+       vec
+        record {
+          device_id: text;
+          key_package_digest: blob;
+          owner: principal;
+        };
+      session: opt Session;
+    };
  };
 type Result_1 =
  variant {
@@ -968,10 +985,11 @@ type Main =
    read_native_push_access: (subject: principal, conversation_id: text) ->
     (bool);
    read_private_chat_ciphertext: (conversation_id: text, device_id: text,
-    message_id: text) -> (Result_3);
+    message_id: text) -> (Result_4);
    read_private_chat_ciphertext_page: (conversation_id: text, device_id:
-    text, after: nat64, limit: nat) -> (Result_2);
+    text, after: nat64, limit: nat) -> (Result_3);
    read_private_chat_devices: () -> (Result__1);
+   read_private_chat_setup: (conversation_id: text) -> (Result_2);
    read_private_chat_state: (conversation_id: text, device_id: text) ->
     (Result_1);
    read_private_name_preparation: (request: Request) ->

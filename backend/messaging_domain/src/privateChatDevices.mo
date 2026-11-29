@@ -29,8 +29,8 @@ module {
   public let MAX_DEVICES = 8;
   public let MAX_ACCOUNTS = 4096;
   public let CHALLENGE_TTL_MS : Nat64 = 60_000;
-  // Deliberately no env, URL or governor setter. Integration/review/DEV acceptance
-  // must precede any separate release change. Even DEV is not enabled here.
+  // General rollout remains held. Endpoint composition has a separately
+  // default-disabled, exact-two-account DEV acceptance permission.
   public func released() : Bool { false };
   public func devAuthority(authority : Principal, identity : ?Principal) : Bool {
     identity == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai") and

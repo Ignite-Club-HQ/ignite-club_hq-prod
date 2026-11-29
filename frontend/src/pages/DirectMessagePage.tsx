@@ -108,6 +108,7 @@ import { Principal } from "@icp-sdk/core/principal";
 
 
 const MESSAGES_PER_PAGE = ICP_DM_FIRST_PAGE_SIZE;
+const DevEncryptedConversation = React.lazy(() => import('@/live/privateChat/DevEncryptedConversation').then(module => ({ default: module.DevEncryptedConversation })));
 
 interface DirectMessage {
   id: string;
@@ -251,6 +252,22 @@ const mergeDirectMessages = (
 };
 
 export default function DirectMessagePage() {
+  const [params] = useSearchParams();
+  const { conversationId } = useParams<{ conversationId: string }>();
+  const { user, initialized } = useAuth();
+  const navigate = useNavigate();
+  // Explicit DEV acceptance entry is resolved before legacy message/draft/AI
+  // hooks mount. The URL requests encryption; only the server can authorize it.
+  if (params.get('encrypted') === '1') {
+    if (!initialized || !user || !conversationId) return <ChatPageSkeleton />;
+    return <React.Suspense fallback={<ChatPageSkeleton />}>
+      <DevEncryptedConversation key={`${user.id}:${conversationId}`} conversationId={conversationId} userId={user.id} onBack={() => navigate('/messages')} />
+    </React.Suspense>;
+  }
+  return <LegacyDirectMessagePage />;
+}
+
+function LegacyDirectMessagePage() {
   // [chat-perf-diag] track mount/unmount lifetime
   React.useEffect(() => {
     const k = noteChatMount("DirectMessage", null);

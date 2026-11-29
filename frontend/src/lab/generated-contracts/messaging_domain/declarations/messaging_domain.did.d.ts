@@ -846,13 +846,14 @@ export interface Main {
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_chat_ciphertext' : ActorMethod<
     [string, string, string],
-    Result_3
+    Result_4
   >,
   'read_private_chat_ciphertext_page' : ActorMethod<
     [string, string, bigint, bigint],
-    Result_2
+    Result_3
   >,
   'read_private_chat_devices' : ActorMethod<[], Result__1>,
+  'read_private_chat_setup' : ActorMethod<[string], Result_2>,
   'read_private_chat_state' : ActorMethod<[string, string], Result_1>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
@@ -1302,9 +1303,24 @@ export type Result = { 'Ok' : Receipt } |
   { 'Err' : string };
 export type Result_1 = { 'Ok' : Session } |
   { 'Err' : string };
-export type Result_2 = { 'Ok' : Page } |
+export type Result_2 = {
+    'Ok' : {
+      'packages' : Array<
+        {
+          'key_package_digest' : Uint8Array,
+          'owner' : Principal,
+          'device_id' : string,
+        }
+      >,
+      'empty' : boolean,
+      'enabled' : boolean,
+      'session' : [] | [Session],
+    }
+  } |
   { 'Err' : string };
-export type Result_3 = { 'Ok' : [] | [Receipt] } |
+export type Result_3 = { 'Ok' : Page } |
+  { 'Err' : string };
+export type Result_4 = { 'Ok' : [] | [Receipt] } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Account } |
   { 'Err' : string };

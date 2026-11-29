@@ -41,6 +41,7 @@ import PrivateChatDevices "privateChatDevices";
 import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 import PrivateChatCiphertext "privateChatCiphertext";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
+import PrivateChatPilot "privateChatPilot";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -62,8 +63,18 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
+  transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
+  transient let privateChatPilotFirst = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_A");
+  transient let privateChatPilotSecond = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ACCOUNT_B");
   func privateChatTarget() : Bool {
-    accountAdmissionEnabled and PrivateChatDevices.devAuthority(Principal.fromActor(this), accountAdmissionAuthority)
+    PrivateChatPilot.configured(Principal.fromActor(this), accountAdmissionAuthority, accountAdmissionEnabled,
+      privateChatPilotEnabled, privateChatPilotFirst, privateChatPilotSecond)
+  };
+  func privateChatCaller(caller : Principal) : Bool {
+    PrivateChatPilot.caller(caller, privateChatPilotFirst, privateChatPilotSecond)
+  };
+  func privateChatPair(caller : Principal, id : Text) : Bool {
+    privateChatCaller(caller) and PrivateChatPilot.pair(privateChatParticipants(id), privateChatPilotFirst, privateChatPilotSecond)
   };
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
@@ -6654,7 +6665,7 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
   include PrivateChatDeviceEndpoints(private_chat_devices, Principal.fromActor(this), privateChatTarget,
-    admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
+    privateChatCaller, admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
   func privateChatParticipants(id : Text) : [Principal] {
     switch (conversations.find(func c = c.id == id)) {
       case (?c) { if (c.club_id == "dm" and c.team_id == null) c.participants else [] };
@@ -6687,7 +6698,11 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     } finally { removalReceiver.leave(peer) }
   };
+  func privateChatWsPoke(id : Text, sequence : Nat64, audience : [Principal]) : async () {
+    let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
+    for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
+  };
   include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, Principal.fromActor(this),
-    privateChatTarget, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
-    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate);
+    privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
+    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke);
 }

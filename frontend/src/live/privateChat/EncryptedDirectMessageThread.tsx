@@ -7,9 +7,10 @@ import type { VirtualizedChatMessageListHandle } from '@/components/chat/Virtual
 import { useMeasuredElementHeight } from '@/hooks/useMeasuredElementHeight';
 import { useKeyboardOpen } from '@/hooks/useKeyboardOpen';
 import type { EncryptedScreenSession } from './screenSession';
+import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
-// Acceptance-screen connection only. No route/ordinary DM import, enrollment
-// bypass, fake encrypted badge, plaintext message cache or release setting.
+// The explicit DEV DM entry supplies a completed, server-authorized bootstrap.
+// No enrollment bypass, plaintext message cache or general release setting.
 export function EncryptedDirectMessageThread({ session, title, onBack }: {
   session: EncryptedScreenSession; title: string; onBack: () => void;
 }) {
@@ -28,11 +29,15 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
     const onVisible = () => { if (document.visibilityState === 'visible') void session.refresh().catch(() => undefined); };
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
+    const unsubscribe = subscribeChatPokes(onVisible);
+    const timer = window.setInterval(() => { if (!isChatWsHealthy()) onVisible(); }, 15_000);
     return () => {
       window.removeEventListener('focus', onVisible);
       document.removeEventListener('visibilitychange', onVisible);
+      unsubscribe(); window.clearInterval(timer);
       attemptedDraft.current = undefined;
-      session.close();
+      // The owning setup connection closes on account/route change. A thread
+      // effect cleanup must not destroy its parent's session during StrictMode.
     };
   }, [session]);
 

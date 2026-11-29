@@ -4,6 +4,7 @@ use openmls::prelude::*;
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::OpenMlsProvider;
+use openmls_traits::signatures::Signer;
 use serde::{Deserialize as De, Serialize as Ser};
 use tls_codec::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -99,6 +100,16 @@ struct Snapshot { version: u8, scope: Scope, signer_public: Vec<u8>, group_id: O
 
 struct Device { provider: OpenMlsRustCrypto, signer: SignatureKeyPair, scope: Scope, group: Option<MlsGroup> }
 impl Device {
+    fn sign_enrollment(&self, payload: &[u8]) -> R<Vec<u8>> {
+        if payload.len() > 4096 { return Err(error()); }
+        let text = std::str::from_utf8(payload).map_err(|_| error())?;
+        let lines: Vec<_> = text.split('\n').collect();
+        let hex: String = self.signer.public().iter().map(|b| format!("{b:02x}")).collect();
+        if lines.len() != 10 || lines[0] != "ignite-private-device-enrollment-v1" ||
+            lines[1] != self.scope.messaging_canister || lines[2] != self.scope.principal ||
+            lines[4] != self.scope.device_id || lines[5] != hex { return Err(error()); }
+        self.signer.sign(payload).map_err(|_| error())
+    }
     fn new(scope: Scope) -> R<Self> {
         scope.validate()?;
         let provider = OpenMlsRustCrypto::default();
@@ -238,6 +249,11 @@ impl DevMlsDevice {
     pub fn restore(scope: &[u8], snapshot: &[u8]) -> Result<DevMlsDevice, JsError> { Ok(Self { device: Some(Device::restore(parse(scope).map_err(js)?, snapshot).map_err(js)?) }) }
     pub fn signing_public_key(&self) -> Result<Vec<u8>, JsError> { Ok(self.device.as_ref().ok_or_else(|| js(error()))?.signer.public().into()) }
     pub fn key_package(&self) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.key_package().map_err(js) }
+    // Only sign the exact enrolled device's canonical server challenge; never
+    // expose a general signing oracle or the private key to the UI.
+    pub fn sign_enrollment(&self, payload: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.device.as_ref().ok_or_else(|| js(error()))?.sign_enrollment(payload).map_err(js)
+    }
     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.snapshot().map_err(js) }
     pub fn create_group(&mut self) -> Result<(), JsError> { self.mutate(|d| d.create()) }
     pub fn add_member(&mut self, wire: &[u8], member: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.add(wire, &parse(member)?)) }

@@ -1,0 +1,117 @@
+import { Principal, DevBrowserChatSetup, BrowserDeviceVault, enrollmentSigningBytes } from './verification.js';
+const assert = (ok, message) => { if (!ok) throw new Error(message); };
+const equal = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
+
+// Exact service-shaped fixture, NOT signed-in users or an installed canister.
+export async function verifyBrowserSetup(base) {
+  const owners = [21, 22].map(n => Principal.fromUint8Array(new Uint8Array([n, 2, 3, 2])));
+  const scopes = owners.map(principal => ({ ...base, conversationId: 'offline-browser-setup', principal: principal.toText(), deviceId: 'browser-setup-slot' }));
+  const registries = owners.map(() => ({ revision: 0n, devices: [], pending: [] }));
+  const receipts = []; let session; let loseWelcome = true; let verifiedSignatures = 0; let welcomes = 0;
+  const metadata = () => ({ ...session, records: [] });
+  const service = index => {
+    const owner = owners[index], registry = registries[index];
+    const bound = device => session && session.members.some(m => m.owner.toText() === owner.toText() && m.device_id === device);
+    return {
+      read_private_chat_setup: async id => {
+        assert(id === scopes[index].conversationId, 'setup scope');
+        return { Ok: { enabled: true, empty: receipts.length === 0, session: session ? [metadata()] : [],
+          packages: session ? session.members.map(member => {
+            const i = owners.findIndex(p => p.toText() === member.owner.toText());
+            const device = registries[i].devices.find(d => d.device_id === member.device_id);
+            assert(device && registries[i].revision === member.registry_revision, 'current device package registry');
+            return { owner: member.owner, device_id: device.device_id, key_package_digest: device.key_package_digest };
+          }) : [] } };
+      },
+      read_private_chat_devices: async () => ({ Ok: registry }),
+      begin_private_chat_device_enrollment: async (request, expected) => {
+        assert(expected === registry.revision && registry.devices.length === 0, 'fresh exact first-device revision');
+        const challenge = { owner, authority: Principal.fromText(base.messagingCanister), revision: ++registry.revision,
+          request, nonce: crypto.getRandomValues(new Uint8Array(32)), expires_at_ms: BigInt(Date.now() + 60000) };
+        registry.pending = [challenge]; return { Ok: { challenge, signing_bytes: enrollmentSigningBytes(challenge) } };
+      },
+      complete_private_chat_device_enrollment: async (challenge, signature, approval) => {
+        assert(challenge === registry.pending[0] && approval.length === 0, 'exact pending first-device challenge');
+        const key = await crypto.subtle.importKey('raw', challenge.request.signing_key, 'Ed25519', false, ['verify']);
+        assert(await crypto.subtle.verify('Ed25519', key, signature, enrollmentSigningBytes(challenge)), 'actual worker signature verifies against enrolled public key');
+        verifiedSignatures++;
+        const device = { device_id: challenge.request.device_id, signing_key: challenge.request.signing_key,
+          key_package_digest: challenge.request.key_package_digest, enrolled_at_ms: BigInt(Date.now()), revoked_at_ms: [] };
+        registry.devices.push(device); registry.pending = []; registry.revision++; return { Ok: device };
+      },
+      prepare_private_chat: async (_id, members) => {
+        for (const member of members) {
+          const i = owners.findIndex(p => p.toText() === member.owner.toText());
+          assert(i >= 0 && member.registry_revision === registries[i].revision, 'exact roster owner/revision');
+          assert(equal(member.signing_key, registries[i].devices[0].signing_key), 'registered worker signer');
+        }
+        if (!session) session = { conversation_id: base.conversationId === scopes[index].conversationId ? base.conversationId : scopes[index].conversationId,
+          revision: 1n, epoch: 1n, members, accepted: [owner], welcome: [], records: [], next_sequence: 1n };
+        else assert(session.members.every((m, i) => m.owner.toText() === members[i].owner.toText() && m.device_id === members[i].device_id), 'exact idempotent prepare');
+        return { Ok: metadata() };
+      },
+      accept_private_chat: async (_id, device, revision) => {
+        assert(bound(device) && revision === session.revision, 'caller-bound consent');
+        if (!session.accepted.some(p => p.toText() === owner.toText())) session.accepted.push(owner);
+        return { Ok: metadata() };
+      },
+      publish_private_chat_welcome: async (_id, device, revision, welcome) => {
+        assert(bound(device) && session.accepted.length === 2 && session.accepted[0].toText() === owner.toText() && revision === 1n, 'both consent and creator');
+        if (session.welcome.length) assert(equal(welcome, session.welcome[0]), 'immutable exact Welcome');
+        else { session.welcome = [welcome.slice()]; welcomes++; }
+        if (loseWelcome) { loseWelcome = false; throw new Error('fixture lost Welcome reply'); }
+        return { Ok: metadata() };
+      },
+      read_private_chat_state: async (_id, device) => { assert(bound(device), 'current own device'); return { Ok: metadata() }; },
+      send_private_chat_ciphertext: async (_id, envelope) => {
+        assert(bound(envelope.header.sender_device_id) && envelope.header.sender.toText() === owner.toText(), 'caller-bound ciphertext sender');
+        assert(Object.keys(envelope).sort().join(',') === 'ciphertext,header', 'ciphertext-only service record');
+        const receipt = { envelope, sequence: session.next_sequence++, created_at_ms: BigInt(Date.now()) };
+        receipts.push(receipt); return { Ok: receipt };
+      },
+      read_private_chat_ciphertext: async (_id, device, id) => { assert(bound(device), 'exact reader'); return { Ok: receipts.filter(r => r.envelope.header.message_id === id) }; },
+      read_private_chat_ciphertext_page: async (_id, device, after, limit) => {
+        assert(bound(device), 'current page reader');
+        const remaining = receipts.filter(r => r.sequence > after), page = remaining.slice(0, Number(limit));
+        return { Ok: { records: page, next_sequence: remaining.length > page.length ? [page.at(-1).sequence] : [] } };
+      },
+    };
+  };
+  let a = new DevBrowserChatSetup(scopes[0], service(0)), b = new DevBrowserChatSetup(scopes[1], service(1));
+  try {
+    const aCode = await a.advance(), bCode = await b.advance();
+    assert(aCode.kind === 'setup' && bCode.kind === 'setup', 'two durable browser setups');
+    assert((await b.advance(aCode.code)).waiting, 'creator waits for second account consent');
+    assert((await a.advance(bCode.code)).waiting, 'joiner waits for encrypted Welcome');
+    let lost = false; try { await b.advance(); } catch { lost = true; }
+    assert(lost && welcomes === 1, 'unknown Welcome reply preserves one exact setup');
+    const bReady = await b.advance(), aReady = await a.advance();
+    assert(aReady.kind === 'ready' && bReady.kind === 'ready', 'both coordinators ready after exact Welcome readback');
+    assert(verifiedSignatures === 2 && welcomes === 1, 'no replacement credentials or duplicate Welcome');
+    await Promise.all([aReady.session.refresh(), bReady.session.refresh()]);
+    assert(await aReady.session.send('Browser account A says hello ⚽'), 'first encrypted send');
+    await bReady.session.refresh();
+    assert(bReady.session.getSnapshot().messages.at(-1).body === 'Browser account A says hello ⚽', 'second account reads decrypted text');
+    assert(await bReady.session.send('Browser account B replies privately'), 'encrypted reply');
+    await aReady.session.refresh();
+    assert(aReady.session.getSnapshot().messages.at(-1).body === 'Browser account B replies privately', 'first account decrypts reply');
+    const vault = await BrowserDeviceVault.open(scopes[0]);
+    const record = await vault.read(); assert(record && !record.key.extractable, 'structured-cloned key remains nonextractable');
+    let exportRefused = false; try { await crypto.subtle.exportKey('raw', record.key); } catch { exportRefused = true; }
+    assert(exportRefused, 'browser storage key cannot be exported');
+    const payload = await vault.unlock(record); assert(payload.chatInitialized && payload.snapshot.length === 0, 'initial signer snapshot pruned after ratchet initialization');
+    vault.close();
+    a.close(); b.close();
+    a = new DevBrowserChatSetup(scopes[0], service(0)); b = new DevBrowserChatSetup(scopes[1], service(1));
+    const aRestored = await a.advance(), bRestored = await b.advance();
+    assert(aRestored.kind === 'ready' && bRestored.kind === 'ready', 'browser keys and encrypted ratchets survive reopening');
+    await Promise.all([aRestored.session.refresh(), bRestored.session.refresh()]);
+    assert(aRestored.session.getSnapshot().messages.length === 2 && bRestored.session.getSnapshot().messages.length === 2, 'both reopened histories agree');
+    assert(await aRestored.session.send('After reopening, still encrypted'), 'restored sender works');
+    await bRestored.session.refresh();
+    assert(bRestored.session.getSnapshot().messages.at(-1).body === 'After reopening, still encrypted', 'restored recipient decrypts next message');
+    assert(verifiedSignatures === 2 && welcomes === 1, 'reopen did not enroll or bootstrap again');
+    assert(receipts.every(r => !new TextDecoder().decode(r.envelope.ciphertext).includes('Browser account')), 'service fixture stores no readable message bodies');
+    return { verifiedSignatures, welcomes, messages: receipts.length, offlineOnly: true };
+  } finally { a.close(); b.close(); }
+}

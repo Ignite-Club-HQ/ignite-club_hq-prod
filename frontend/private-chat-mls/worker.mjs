@@ -17,6 +17,24 @@ self.onmessage = async ({ data }) => {
     let result;
     if (!operation || typeof operation.kind !== 'string') throw new Error();
     switch (operation.kind) {
+      case 'create':
+        if (device) throw new Error();
+        device = new DevMlsDevice(encode(operation.scope)); result = new Uint8Array(); break;
+      case 'signingKey':
+        if (!device) throw new Error(); result = device.signing_public_key(); break;
+      case 'keyPackage':
+        if (!device) throw new Error(); result = device.key_package(); break;
+      case 'signEnrollment':
+        if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
+        result = device.sign_enrollment(operation.payload); break;
+      case 'createGroup':
+        if (!device) throw new Error(); device.create_group(); result = new Uint8Array(); break;
+      case 'addMember':
+        if (!device || !(operation.keyPackage instanceof Uint8Array)) throw new Error();
+        result = device.add_member(operation.keyPackage, encode(operation.member)); break;
+      case 'join':
+        if (!device || !(operation.welcome instanceof Uint8Array)) throw new Error();
+        device.join(operation.welcome, encode(operation.roster)); result = new Uint8Array(); break;
       case 'restore':
         if (device || !(operation.snapshot instanceof Uint8Array)) throw new Error();
         buffers.push(operation.snapshot);

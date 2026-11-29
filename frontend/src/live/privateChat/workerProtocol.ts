@@ -10,6 +10,13 @@ export type MlsHeader = Readonly<{
 }>;
 export type MlsCiphertext = Readonly<{ header: MlsHeader; ciphertext: Uint8Array }>;
 export type MlsWorkerOperation =
+  | { kind: 'create'; scope: PrivateChatScope }
+  | { kind: 'signingKey' }
+  | { kind: 'keyPackage' }
+  | { kind: 'signEnrollment'; payload: Uint8Array }
+  | { kind: 'createGroup' }
+  | { kind: 'addMember'; keyPackage: Uint8Array; member: MlsMember }
+  | { kind: 'join'; welcome: Uint8Array; roster: MlsRoster }
   | { kind: 'restore'; scope: PrivateChatScope; snapshot: Uint8Array }
   | { kind: 'encrypt'; roster: MlsRoster; header: MlsHeader; plaintext: Uint8Array }
   | { kind: 'decrypt'; roster: MlsRoster; envelope: MlsCiphertext }

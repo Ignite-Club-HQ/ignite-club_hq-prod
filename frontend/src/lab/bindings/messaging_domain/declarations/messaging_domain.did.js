@@ -374,18 +374,33 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat,
     'revision' : IDL.Nat,
   });
-  const Result_3 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
+  const Result_4 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
   const Page = IDL.Record({
     'records' : IDL.Vec(Receipt),
     'next_sequence' : IDL.Opt(IDL.Nat64),
   });
-  const Result_2 = IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text });
+  const Result_3 = IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text });
   const Account = IDL.Record({
     'pending' : IDL.Opt(Challenge),
     'revision' : IDL.Nat64,
     'devices' : IDL.Vec(Device),
   });
   const Result__1 = IDL.Variant({ 'Ok' : Account, 'Err' : IDL.Text });
+  const Result_2 = IDL.Variant({
+    'Ok' : IDL.Record({
+      'packages' : IDL.Vec(
+        IDL.Record({
+          'key_package_digest' : IDL.Vec(IDL.Nat8),
+          'owner' : IDL.Principal,
+          'device_id' : IDL.Text,
+        })
+      ),
+      'empty' : IDL.Bool,
+      'enabled' : IDL.Bool,
+      'session' : IDL.Opt(Session),
+    }),
+    'Err' : IDL.Text,
+  });
   const Receipt__2 = IDL.Record({
     'active' : IDL.Nat,
     'request' : Request,
@@ -1257,15 +1272,16 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_private_chat_ciphertext' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
-        [Result_3],
+        [Result_4],
         [],
       ),
     'read_private_chat_ciphertext_page' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Nat],
-        [Result_2],
+        [Result_3],
         [],
       ),
     'read_private_chat_devices' : IDL.Func([], [Result__1], []),
+    'read_private_chat_setup' : IDL.Func([IDL.Text], [Result_2], []),
     'read_private_chat_state' : IDL.Func([IDL.Text, IDL.Text], [Result_1], []),
     'read_private_name_preparation' : IDL.Func(
         [Request],

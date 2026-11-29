@@ -26,6 +26,7 @@ async def main():
                         '--outfile=' + str(stage / 'verification.js')], cwd=PROJECT, check=True,
                        stdout=subprocess.DEVNULL)
         shutil.copy(SOURCE / 'browser-check.mjs', stage / 'browser-check.mjs')
+        shutil.copy(SOURCE / 'browser-setup-check.mjs', stage / 'browser-setup-check.mjs')
         (stage / 'private-chat-mls').mkdir()
         shutil.copy(SOURCE / 'worker.mjs', stage / 'private-chat-mls' / 'worker.mjs')
         shutil.copytree(SOURCE / 'pkg', stage / 'private-chat-mls' / 'pkg')
@@ -58,7 +59,7 @@ window.check = verify().then(result => { document.querySelector('#result').textC
                 page.on('pageerror', lambda e: errors.append(str(e)))
                 await page.goto(origin, wait_until='domcontentloaded')
                 result = await asyncio.wait_for(page.evaluate('() => window.check'), timeout=120)
-                assert result['passed'] == 8, result
+                assert result['passed'] == 9, result
                 assert not unexpected, unexpected
                 assert not errors, errors
                 await page.get_by_role('main').screenshot(path=str(OUTPUT / 'verified.png'))
