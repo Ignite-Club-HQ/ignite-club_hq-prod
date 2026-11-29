@@ -10,6 +10,14 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
+export interface AppAdminNameKey {
+  'encrypted_key' : Uint8Array,
+  'generation' : bigint,
+}
+export interface AppAdminNamePreparation {
+  'copy' : [] | [EncryptedPii],
+  'generation' : bigint,
+}
 export interface AuditFilter {
   'opt_from_ts' : [] | [bigint],
   'opt_to_ts' : [] | [bigint],
@@ -113,6 +121,11 @@ export interface Main {
   'get_encrypted_pii_vetkeys_batch' : ActorMethod<
     [Array<string>, string, Uint8Array],
     { 'Ok' : Array<[] | [Uint8Array]> } |
+      { 'Err' : string }
+  >,
+  'get_private_profile_app_admin_name_vetkey' : ActorMethod<
+    [Array<string>, PrivateNameScope, Uint8Array],
+    { 'Ok' : AppAdminNameKey } |
       { 'Err' : string }
   >,
   'get_private_profile_club_name_vetkey' : ActorMethod<
@@ -224,6 +237,11 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_private_app_admin_name_lifecycle' : ActorMethod<
+    [Principal, Uint8Array],
+    { 'Ok' : AppAdminNamePreparation } |
+      { 'Err' : string }
+  >,
   'read_private_club_name_lifecycle' : ActorMethod<
     [Principal, string, [] | [Uint8Array]],
     { 'Ok' : [] | [EncryptedPii] } |
@@ -270,6 +288,11 @@ export interface Main {
     { 'Ok' : [] | [Receipt__1] } |
       { 'Err' : string }
   >,
+  'refresh_private_app_admin_name_lifecycle' : ActorMethod<
+    [Principal, Uint8Array, Uint8Array],
+    { 'Ok' : AppAdminNamePreparation } |
+      { 'Err' : string }
+  >,
   'refresh_private_club_name_lifecycle' : ActorMethod<
     [Principal, string, Uint8Array, Uint8Array],
     { 'Ok' : null } |
@@ -313,6 +336,11 @@ export interface Main {
   'revoke_pii_read_competition' : ActorMethod<
     [string, string, string],
     { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'rotate_app_admin_name_key' : ActorMethod<
+    [bigint],
+    { 'Ok' : bigint } |
       { 'Err' : string }
   >,
   'seal_account_removal' : ActorMethod<

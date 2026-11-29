@@ -410,9 +410,15 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : IDL.Opt(TermsAcceptance),
     'Err' : IDL.Text,
   });
+  const SoftDeletion = IDL.Record({
+    'previous_status' : AccountStatus,
+    'deleted_by' : IDL.Principal,
+    'deleted_at_ns' : IDL.Nat64,
+  });
   const AdminAccountRow = IDL.Record({
     'account_id' : IDL.Text,
     'status' : AccountStatus,
+    'deleted' : IDL.Opt(SoftDeletion),
     'principals' : IDL.Vec(IDL.Principal),
     'roles' : IDL.Vec(RoleGrant),
     'profile' : IDL.Opt(Profile),
@@ -678,7 +684,8 @@ export const idlFactory = ({ IDL }) => {
   const Result_52 = IDL.Variant({ 'Ok' : Entitlement, 'Err' : IDL.Text });
   const Result_53 = IDL.Variant({ 'Ok' : PrivacyConsent, 'Err' : IDL.Text });
   const Result_54 = IDL.Variant({ 'Ok' : TermsAcceptance, 'Err' : IDL.Text });
-  const Result_55 = IDL.Variant({ 'Ok' : IDL.Vec(Receipt), 'Err' : IDL.Text });
+  const Result_55 = IDL.Variant({ 'Ok' : SoftDeletion, 'Err' : IDL.Text });
+  const Result_56 = IDL.Variant({ 'Ok' : IDL.Vec(Receipt), 'Err' : IDL.Text });
   
   return IDL.Service({
     'accept_link' : IDL.Func([IDL.Nat64], [Result], []),
@@ -1010,6 +1017,7 @@ export const idlFactory = ({ IDL }) => {
         [Result_2],
         [],
       ),
+    'restore_deleted_account' : IDL.Func([IDL.Text], [Result], []),
     'review_production_account_inventory' : IDL.Func(
         [Expectation, IDL.Nat64],
         [Result_28],
@@ -1088,7 +1096,8 @@ export const idlFactory = ({ IDL }) => {
     'set_terms_acceptance' : IDL.Func([IDL.Nat32], [Result_54], []),
     'set_theme_preference' : IDL.Func([IDL.Opt(IDL.Text)], [Result_18], []),
     'settle_account_deletion' : IDL.Func([IDL.Text], [Result_2], []),
-    'verify_account_removal_seals' : IDL.Func([IDL.Text], [Result_55], []),
+    'soft_delete_account' : IDL.Func([IDL.Text], [Result_55], []),
+    'verify_account_removal_seals' : IDL.Func([IDL.Text], [Result_56], []),
     'verify_private_name_preparation' : IDL.Func([IDL.Text], [Result_6], []),
     'whoami' : IDL.Func([], [Result], ['query']),
     'write_approved_private_name' : IDL.Func(

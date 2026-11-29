@@ -7,6 +7,7 @@ import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import PrivateNameReleaseFence "../../shared/PrivateNameReleaseFence";
 import PrivateNameCleanup "../../shared/PrivateNameCleanup";
+import AppAdminNames "AppAdminNames";
 import Error "mo:core/Error";
 import PrimMem "mo:⛔";
 /// PII Access Control Canister
@@ -126,6 +127,8 @@ persistent actor class Main(governorInit : Principal) = this {
     nonce : [Nat8];
     master_key_id : Text;
   };
+  public type AppAdminNameKey = { generation : Nat; encrypted_key : Blob };
+  public type AppAdminNamePreparation = { generation : Nat; copy : ?EncryptedPii };
 
   public type AuditRecord = {
     timestamp : Nat64;
@@ -229,7 +232,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // The shared photo identity is accessible ONLY through its membership
   // relay. Generic records must never alias it, even with separator injection.
   func reservedMediaIdentity(pii_id : Text, field_id : Text) : Bool {
-    Text.startsWith(pii_id, #text "clubmedia:") or Text.startsWith(pii_id, #text "clubnames:") or Text.startsWith(field_id, #text "club_display_name:") or Text.contains(pii_id, #char '\u{1F}') or Text.contains(field_id, #char '\u{1F}')
+    Text.startsWith(pii_id, #text "clubmedia:") or Text.startsWith(pii_id, #text "clubnames:") or Text.startsWith(pii_id, #text "appadminnames:") or Text.startsWith(field_id, #text "club_display_name:") or field_id == AppAdminNames.field() or Text.contains(pii_id, #char '\u{1F}') or Text.contains(field_id, #char '\u{1F}')
   };
 
   // ==================== State ====================
@@ -737,6 +740,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_name_release_intents : Map.Map<Text, PrivateNameReleaseFence.Intent>;
   var private_name_release_epoch : Nat;
   var private_name_cleanup_receipts : Map.Map<Text, { caller : Principal; receipt : PrivateNameCleanup.Receipt }>;
+  var app_admin_name_generation : Nat;
   func privateNameVerifier() : ?Principal {
     if (not privateNamesRehearsal and not privateClubNameDisplays) return null;
     switch (privateNamesIdentity) {
@@ -829,6 +833,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Field is fixed: guardian/family/member scopes NEVER unlock email/media.
   public shared ({ caller }) func get_private_profile_names_batch(ids : [Text], scope : PrivateNameScope) : async { #Ok : [EncryptedPii]; #Err : Text } {
     let releaseEpoch = private_name_release_epoch;
+    let adminGeneration = app_admin_name_generation;
     if (not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name release fenced or not configured");
     if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
     try {
@@ -843,20 +848,27 @@ persistent actor class Main(governorInit : Principal) = this {
         let final = await authorizePrivateNames(caller, ids, scope);
         if (epoch != mediaAuthEpoch or first != final or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
       };
+      if (scope.kind == "app_admin" and adminGeneration != app_admin_name_generation) return #Err("Admin name key generation changed");
       var out : [EncryptedPii] = [];
       for (id in ids.values()) {
         let r = pii_records.find(func r = r.pii_id == id and r.field_id == "display_name") ?? return #Err("Private name not found");
         let selected = if (scope.kind == "club") {
           let replica = pii_records.find(func row = row.pii_id == id and row.field_id == clubNameField(scope.resource));
-          if (scope.kind == "club" and (sharedClubNameEnforcement or (devG2SharedClubNames and devG2SharedClubScope(scope)))) {
-            // One shared key for all adult name copies in this exact club (per source).
-            // Never fall back to the original individual IBE ciphertext.
+          if (sharedClubNameEnforcement or (devG2SharedClubNames and devG2SharedClubScope(scope))) {
             let copy = replica ?? return #Err("Club-encrypted name copy missing");
-            if (copy.domain_owner.toText() != id or copy.master_key_id != clubNameScheme(scope.resource)) {
-              return #Err("Invalid club-encrypted name copy");
-            };
+            if (copy.domain_owner.toText() != id or copy.master_key_id != clubNameScheme(scope.resource)) return #Err("Invalid club-encrypted name copy");
             copy
           } else replica ?? r
+        } else if (scope.kind == "app_admin") {
+          switch (pii_records.find(func row = row.pii_id == id and row.field_id == AppAdminNames.field())) {
+            case (?copy) {
+              if (copy.domain_owner.toText() != id or copy.ciphertext.size() == 0 or copy.ciphertext.size() > 4096) return #Err("Invalid app-admin name copy");
+              // During initial backfill or rotation, retain the original
+              // person-key fallback. Completed copies share one current key.
+              if (AppAdminNames.isCurrent(copy.master_key_id, adminGeneration)) copy else r
+            };
+            case null r
+          }
         } else r;
         log_audit(caller, id, "display_name", "private_name_read", true, scope.kind);
         out := out.concat([{ pii_id = id; field_id = "display_name"; ciphertext = selected.ciphertext; nonce = selected.nonce; master_key_id = selected.master_key_id }]);
@@ -1154,6 +1166,110 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
   };
 
+  // ==================== Shared app-admin adult-name key ====================
+  // One dedicated scope and current generation per PII canister. It is not a
+  // simulated club and never aliases personal, club, team, photo or email keys.
+  func appAdminCopy(id : Text) : ?PiiRecord {
+    pii_records.find(func r = r.pii_id == id and AppAdminNames.invalidatedByOriginal(r.field_id))
+  };
+  func publicAppAdminCopy(r : PiiRecord) : EncryptedPii {
+    { pii_id = r.pii_id; field_id = "display_name"; ciphertext = r.ciphertext; nonce = []; master_key_id = r.master_key_id }
+  };
+
+  // Owner-only preparation/readback. Expected original bytes bind the copy to
+  // exactly the name version being maintained; no plaintext or key is returned.
+  public shared ({ caller }) func read_private_app_admin_name_lifecycle(subject : Principal, expectedOriginal : [Nat8]) : async { #Ok : AppAdminNamePreparation; #Err : Text } {
+    if ((not privateNamesRehearsal and not privateClubNameDisplays) or subject.isAnonymous() or subject == Principal.fromText("aaaaa-aa")) return #Err("Exact released admin-name target required");
+    if (not privateNamesRehearsal and caller != subject) return #Err("Name owner required");
+    if (not isGovernor(caller) and caller != subject) return #Err("Name owner required");
+    if (expectedOriginal.size() == 0 or expectedOriginal.size() > 4096) return #Err("Bounded saved original bytes required");
+    let original = pii_records.find(func r = r.pii_id == subject.toText() and r.field_id == "display_name") ?? return #Err("Original private name required");
+    if (original.domain_owner != subject or original.master_key_id != vetkeySchemeId() or original.ciphertext != expectedOriginal) return #Err("Original name changed; retain lifecycle lock");
+    switch (appAdminCopy(subject.toText())) {
+      case null #Ok({ generation = app_admin_name_generation; copy = null });
+      case (?copy) {
+        if (copy.domain_owner != subject) return #Err("Admin-name copy binding changed");
+        #Ok({ generation = app_admin_name_generation; copy = ?publicAppAdminCopy(copy) })
+      }
+    }
+  };
+
+  // Create or advance the caller's own copy. Original-name replacement already
+  // deletes this copy. A same-generation conflicting write is never replayed;
+  // an older generation may advance only against the unchanged original bytes.
+  public shared ({ caller }) func refresh_private_app_admin_name_lifecycle(subject : Principal, originalCiphertext : [Nat8], ciphertext : [Nat8]) : async { #Ok : AppAdminNamePreparation; #Err : Text } {
+    if ((not privateNamesRehearsal and not privateClubNameDisplays) or subject.isAnonymous() or subject == Principal.fromText("aaaaa-aa")) return #Err("Exact released admin-name target required");
+    if (not privateNamesRehearsal and caller != subject) return #Err("Name owner required");
+    if (not isGovernor(caller) and caller != subject) return #Err("Name owner required");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(e)) return #Err(e) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
+      try {
+        await admitAccount(caller); auth(caller);
+        if (originalCiphertext.size() == 0 or originalCiphertext.size() > 4096 or ciphertext.size() == 0 or ciphertext.size() > 4096) return #Err("Bounded saved name bytes required");
+        let original = pii_records.find(func r = r.pii_id == subject.toText() and r.field_id == "display_name") ?? return #Err("Original private name required");
+        if (original.domain_owner != subject or original.master_key_id != vetkeySchemeId() or original.ciphertext != originalCiphertext) return #Err("Original name changed; retain lifecycle lock");
+        let generation = app_admin_name_generation;
+        switch (appAdminCopy(subject.toText())) {
+          case (?copy) {
+            if (copy.domain_owner != subject) return #Err("Admin-name copy binding changed");
+            if (AppAdminNames.isCurrent(copy.master_key_id, generation)) {
+              if (copy.ciphertext != ciphertext) return #Err("Conflicting admin-name copy retained; never replay");
+              return #Ok({ generation; copy = ?publicAppAdminCopy(copy) })
+            }
+          };
+          case null {}
+        };
+        let record : PiiRecord = { original with field_id = AppAdminNames.field(); ciphertext; nonce = []; master_key_id = AppAdminNames.scheme(generation); readers = [] };
+        pii_records := pii_records.filter(func r = not (r.pii_id == subject.toText() and AppAdminNames.invalidatedByOriginal(r.field_id))).concat([record]);
+        mediaAuthEpoch += 1;
+        log_audit(caller, subject.toText(), AppAdminNames.field(), "app_admin_name_refresh", true, "Exact original name generation");
+        #Ok({ generation; copy = ?publicAppAdminCopy(record) })
+      } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  // Governor-only rotation does not decrypt, delete or rewrite any name. Old
+  // copies temporarily fall back to personal keys and advance on owner sign-in.
+  public shared ({ caller }) func rotate_app_admin_name_key(expected : Nat) : async { #Ok : Nat; #Err : Text } {
+    auth(caller);
+    if (not isGovernor(caller) or privateNameVerifier() == null) return #Err("Configured governor and name identity required");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(e)) return #Err(e) };
+    try {
+      let next = AppAdminNames.rotate(expected, app_admin_name_generation) ?? return #Err("Admin name key generation changed");
+      app_admin_name_generation := next;
+      mediaAuthEpoch += 1;
+      log_audit(caller, AppAdminNames.piiId(next), "display_name", "app_admin_name_rotate", true, "Rotated shared admin-name generation");
+      #Ok(next)
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  // Current app_admin permission is checked by the pinned identity service
+  // before and after ONE derivation for the whole batch. No old-generation or
+  // person-specific key is released through this endpoint.
+  public shared ({ caller }) func get_private_profile_app_admin_name_vetkey(ids : [Text], scope : PrivateNameScope, transport : Blob) : async { #Ok : AppAdminNameKey; #Err : Text } {
+    let releaseEpoch = private_name_release_epoch;
+    let generation = app_admin_name_generation;
+    if (scope.kind != "app_admin" or scope.resource != "all" or ids.size() == 0 or transport.size() != 48) return #Err("Exact app-admin name audience required");
+    if (not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name release fenced or not configured");
+    if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
+    try {
+      await admitAccount(caller); auth(caller);
+      let epoch = mediaAuthEpoch;
+      let first = await authorizePrivateNames(caller, ids, scope);
+      for (id in ids.values()) {
+        let copy = appAdminCopy(id) ?? return #Err("App-admin name copy not backfilled");
+        if (copy.domain_owner.toText() != id or not AppAdminNames.isCurrent(copy.master_key_id, generation) or copy.ciphertext.size() == 0 or copy.ciphertext.size() > 4096) return #Err("App-admin name copy is not current")
+      };
+      let key = await encryptionDeriveKey<system>(ibeIdentity(AppAdminNames.piiId(generation), "display_name"), vetkdContext(), vetkdKeyId<system>(), transport);
+      await admitAccount(caller);
+      let final = await authorizePrivateNames(caller, ids, scope);
+      if (epoch != mediaAuthEpoch or first != final or generation != app_admin_name_generation or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
+      log_audit(caller, AppAdminNames.piiId(generation), "display_name", "app_admin_name_vetkey", true, "One current shared key per PII canister");
+      #Ok({ generation; encrypted_key = key })
+    } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+  };
+
   // ==================== Per-club photo key ====================
 
   // Club photos are IBE-encrypted to ONE identity per club
@@ -1371,7 +1487,7 @@ persistent actor class Main(governorInit : Principal) = this {
     // Remove existing if any, then append
     mediaAuthEpoch += 1;
     pii_records := Array.filter<PiiRecord>(pii_records, func(r) {
-      not (r.pii_id == pii_id and (r.field_id == field_id or (field_id == "display_name" and Text.startsWith(r.field_id, #text "club_display_name:"))))
+      not (r.pii_id == pii_id and (r.field_id == field_id or (field_id == "display_name" and (Text.startsWith(r.field_id, #text "club_display_name:") or AppAdminNames.invalidatedByOriginal(r.field_id)))))
     }).concat([record]);
 
     log_audit(caller, pii_id, field_id, "register", true, "PII Registration");
@@ -1812,7 +1928,7 @@ persistent actor class Main(governorInit : Principal) = this {
         // Remove the record (cryptographic erasure)
         mediaAuthEpoch += 1;
         pii_records := Array.filter<PiiRecord>(pii_records, func(rec) {
-          not (rec.pii_id == pii_id and (rec.field_id == field_id or (field_id == "display_name" and Text.startsWith(rec.field_id, #text "club_display_name:"))))
+          not (rec.pii_id == pii_id and (rec.field_id == field_id or (field_id == "display_name" and (Text.startsWith(rec.field_id, #text "club_display_name:") or AppAdminNames.invalidatedByOriginal(rec.field_id)))))
         });
 
         let now = now_ns();

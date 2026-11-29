@@ -60,6 +60,7 @@ export function clearPiiVetKeyCache(): void {
   verificationKeyCache = null;
   vetKeyCache.clear();
   clubNameKeyCache.clear();
+  appAdminNameKeyCache.clear();
   clubMediaKeyCache.clear();
   sharedKeyCache.clear();
   clubMediaLockSupported.clear();
@@ -75,7 +76,19 @@ const clubMediaKeyCache = new Map<string, Promise<VetKey>>();
 const clubMediaLockSupported = new Map<string, Promise<boolean>>();
 
 const clubNameKeyCache = new Map<string, Promise<VetKey>>();
+const appAdminNameKeyCache = new Map<string, Promise<{ generation: bigint; key: VetKey }>>();
 export const CLUB_NAME_SCHEME_PREFIX = 'vetkey-club-names-v1:';
+export const APP_ADMIN_NAME_SCHEME_PREFIX = 'vetkey-app-admin-names-v1:';
+export const APP_ADMIN_NAME_FIELD = 'app_admin_display_name';
+export function appAdminNamePiiId(generation: bigint): string {
+  if (generation < 1n) throw new Error('Invalid app-admin name generation.');
+  return `appadminnames:${generation}`;
+}
+export function appAdminNameGeneration(masterKeyId: string): bigint | null {
+  if (!masterKeyId.startsWith(APP_ADMIN_NAME_SCHEME_PREFIX)) return null;
+  const value = masterKeyId.slice(APP_ADMIN_NAME_SCHEME_PREFIX.length);
+  return /^(0|[1-9]\d*)$/.test(value) && value !== '0' ? BigInt(value) : null;
+}
 export function clubNamePiiId(club: string): string {
   if (!club || club.length > 64 || club.includes('\u001f') || club.includes('/')) throw new Error('Invalid club name scope.');
   return `clubnames:${club}`;
@@ -138,6 +151,64 @@ export async function fetchClubNameVetKey(
   const key = await pending;
   active();
   return key;
+}
+
+/** One current app-admin name key per PII canister and signed-in admin.
+ * Ciphertext reads still authorize every refresh server-side. This cache only
+ * avoids repeating paid derivation across pages/searches; it is never persisted.
+ */
+export async function fetchAppAdminNameVetKey(
+  ctx: FeatureBackendContext,
+  ids: string[],
+  audience: PrivateProfileAudience,
+  assertActive: () => void,
+  expectedGeneration?: bigint,
+): Promise<{ generation: bigint; key: VetKey }> {
+  if (audience.kind !== 'app_admin' || audience.resource !== 'all' || !ids.length || ids.length > 25 || new Set(ids).size !== ids.length) throw new Error('Exact bounded app-admin name audience required.');
+  const identity = ctx.identity;
+  const principal = identity.getPrincipal().toText();
+  const target = JSON.stringify(ctx.target);
+  const scope = { ...audience };
+  const subjects = [...ids];
+  const generation = clubNameKeyGeneration;
+  const active = () => {
+    assertActive();
+    if (generation !== clubNameKeyGeneration || ctx.identity !== identity || identity.getPrincipal().toText() !== principal || JSON.stringify(ctx.target) !== target) throw new Error('App-admin name key context changed.');
+  };
+  active();
+  const cacheId = `${target}|${principal}|${scope.authority.toText()}`;
+  const cached = appAdminNameKeyCache.get(cacheId);
+  if (cached) {
+    const current = await cached;
+    active();
+    if (expectedGeneration === undefined || current.generation === expectedGeneration) return current;
+  }
+  const pending = (async () => {
+    const started = performance.now();
+    const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, identity);
+    active();
+    const transport = TransportSecretKey.random();
+    const [{ key: verification }, reply] = await readSharedVetKeyMaterialsConcurrently(
+      () => getPiiVerificationKey(ctx),
+      () => unwrapCandid((actor as unknown as {
+        get_private_profile_app_admin_name_vetkey: (ids: string[], scope: PrivateProfileAudience, transport: Uint8Array) => Promise<{ Ok: { generation: bigint; encrypted_key: Uint8Array | number[] } } | { Err: string }>;
+      }).get_private_profile_app_admin_name_vetkey(subjects, scope, transport.publicKeyBytes()), 'Unlock app-admin names'),
+    );
+    active();
+    const key = EncryptedVetKey.deserialize(Uint8Array.from(reply.encrypted_key)).decryptAndVerify(transport, verification, piiIbeIdentity(appAdminNamePiiId(reply.generation), 'display_name'));
+    active();
+    console.info('[admin-names] shared key derived', { canisterId: canisterId.toText(), generation: reply.generation.toString(), durationMs: Math.round(performance.now() - started) });
+    return { generation: reply.generation, key };
+  })();
+  appAdminNameKeyCache.set(cacheId, pending);
+  void pending.catch(() => { if (appAdminNameKeyCache.get(cacheId) === pending) appAdminNameKeyCache.delete(cacheId); });
+  const current = await pending;
+  active();
+  if (expectedGeneration !== undefined && current.generation !== expectedGeneration) {
+    appAdminNameKeyCache.delete(cacheId);
+    throw new Error('App-admin name key generation changed; retry the authorized read.');
+  }
+  return current;
 }
 
 /** pii id whose IBE identity locks every photo of a club. Mirrors main.mo. */

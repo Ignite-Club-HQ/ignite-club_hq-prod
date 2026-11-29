@@ -2,7 +2,7 @@ import { Principal } from "@icp-sdk/core/principal";
 import { IbeCiphertext } from "@icp-sdk/vetkeys";
 import type { FeatureBackendContext } from "./featureRouter";
 import { connectLivePiiAccessControl } from "./domains";
-import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, clubNamePiiId, CLUB_NAME_SCHEME_PREFIX } from "./piiVetKeys";
+import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, fetchAppAdminNameVetKey, prewarmPiiVerificationKey, clubNamePiiId, appAdminNamePiiId, appAdminNameGeneration, CLUB_NAME_SCHEME_PREFIX, APP_ADMIN_NAME_SCHEME_PREFIX } from "./piiVetKeys";
 import { unwrapCandid } from "./features/candid";
 import type { PrivateProfileAuthorityResolver } from "./privateProfileAuthority";
 import type { PrivateProfileAudience } from './privateProfileAudience';
@@ -42,6 +42,11 @@ async function prepareOwnField(ctx: FeatureBackendContext, value: string): Promi
   const values = await readNames(ctx, [subject], FIELD, active, undefined, true);
   active();
   if (values.get(subject) !== value) throw new Error("Private profile readback was not confirmed.");
+  if (ctx.target.networkKind === 'cloud_engine') {
+    active();
+    await refreshPrivateOwnAdminName(ctx, value, active);
+    active();
+  }
   return privateProfileNameReference(authority, subject);
 }
 
@@ -100,7 +105,10 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     if (!name) throw new Error('Private display name could not be unlocked yet.');
     if (ref.subject === caller) {
       (await import('./ownPrivateName')).rememberOwnPrivateName(caller, name);
-      if (options.scheduleBackfill !== false) scheduleOwnClubNameBackfill(ctx, caller, name);
+      if (options.scheduleBackfill !== false) {
+        scheduleOwnClubNameBackfill(ctx, caller, name);
+        scheduleOwnAdminNameBackfill(ctx, caller, name);
+      }
     }
     return name;
   } finally { retired = true; clearTimeout(timer); }
@@ -147,6 +155,62 @@ export async function preparePrivateOwnClubName(ctx: FeatureBackendContext, club
   const row = await unwrapCandid(api.read_private_club_name_preparation(identity.getPrincipal(), club), 'Verify private club name');
   active();
   if (row.master_key_id !== `${CLUB_NAME_SCHEME_PREFIX}${club}` || row.ciphertext.length !== ciphertext.length || ciphertext.some((b, i) => row.ciphertext[i] !== b)) throw new Error('Club name preparation readback mismatch.');
+}
+
+/** Maintain the owner's dedicated app-admin copy on OpenCloud. No canister sees
+ * plaintext. Existing current copies need neither a personal derivation nor a
+ * rewrite; missing/stale copies are repaired automatically after sign-in. */
+export async function refreshPrivateOwnAdminName(
+  ctx: FeatureBackendContext,
+  name: string,
+  assertSaveActive: () => void = () => {},
+): Promise<void> {
+  if (ctx.target.networkKind !== 'cloud_engine') return;
+  const value = name.trim();
+  if (!value || new TextEncoder().encode(value).length > 512) throw new Error('A display name of at most 512 bytes is required.');
+  const identity = ctx.identity;
+  const subject = canonicalPrincipal(identity.getPrincipal().toText());
+  const target = JSON.stringify(ctx.target);
+  const sessionActive = capturePrivateProfileSession();
+  const active = () => {
+    assertSaveActive();
+    sessionActive();
+    if (ctx.identity !== identity || identity.getPrincipal().toText() !== subject || JSON.stringify(ctx.target) !== target) throw new Error('Admin-name maintenance changed.');
+  };
+  active();
+  const { actor } = await connectLivePiiAccessControl(ctx.target, identity);
+  active();
+  const api = actor as unknown as {
+    read_private_app_admin_name_lifecycle: (subject: Principal, original: Uint8Array) => Promise<{ Ok: { generation: bigint; copy: [] | [{ ciphertext: number[] | Uint8Array; master_key_id: string; pii_id: string; field_id: string }] } } | { Err: string }>;
+    refresh_private_app_admin_name_lifecycle: (subject: Principal, original: Uint8Array, ciphertext: Uint8Array) => Promise<{ Ok: { generation: bigint; copy: [] | [{ ciphertext: number[] | Uint8Array; master_key_id: string; pii_id: string; field_id: string }] } } | { Err: string }>;
+  };
+  const originals = await unwrapCandid(actor.get_encrypted_pii_batch([subject], FIELD, 'profile_display', 'Maintain app-admin name copy'), 'Read original private name');
+  active();
+  const original = originals[0];
+  if (originals.length !== 1 || !original || original.pii_id !== subject || original.field_id !== FIELD || original.master_key_id !== 'vetkey-ibe-v1') throw new Error('Exact original private name required.');
+  const originalBytes = Uint8Array.from(original.ciphertext);
+  if (!originalBytes.length || originalBytes.length > 4096) throw new Error('Bounded original private name required.');
+  const prepared = await unwrapCandid(api.read_private_app_admin_name_lifecycle(identity.getPrincipal(), originalBytes), 'Check app-admin name copy');
+  active();
+  const expectedScheme = `vetkey-app-admin-names-v1:${prepared.generation}`;
+  const existing = prepared.copy[0];
+  if (existing) {
+    if (existing.pii_id !== subject || existing.field_id !== FIELD || !appAdminNameGeneration(existing.master_key_id)) throw new Error('Admin-name copy binding changed.');
+    if (existing.master_key_id === expectedScheme) return;
+  }
+  // Verify the owner-supplied plaintext against the original before making a
+  // missing or rotated shared copy. A stale reply can never attach a new name.
+  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
+  active();
+  const key = keys.get(subject);
+  if (!key || new TextDecoder('utf-8', { fatal: true }).decode(IbeCiphertext.deserialize(originalBytes).decrypt(key)) !== value) throw new Error('Original private name changed.');
+  const ciphertext = await encryptPiiText(ctx, appAdminNamePiiId(prepared.generation), FIELD, value);
+  active();
+  const saved = await unwrapCandid(api.refresh_private_app_admin_name_lifecycle(identity.getPrincipal(), originalBytes, ciphertext), 'Refresh app-admin name copy');
+  active();
+  if (saved.generation !== prepared.generation) throw new Error('Admin-name key generation changed.');
+  const copy = saved.copy[0];
+  if (!copy || copy.pii_id !== subject || copy.field_id !== FIELD || copy.master_key_id !== expectedScheme || copy.ciphertext.length !== ciphertext.length || ciphertext.some((b, i) => copy.ciphertext[i] !== b)) throw new Error('Admin-name maintenance readback mismatch.');
 }
 
 /** Normal-save connection under the dedicated club-display release. Original replacement
@@ -261,7 +325,7 @@ export async function refreshPrivateOwnClubNames(
   }
 }
 
-async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}): Promise<Map<string, string>> {
+async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
   active();
   const { actor } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
   active();
@@ -269,9 +333,14 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // fetch it at the same time as the locked names instead of afterwards.
   // The server still checks membership on both requests; a refused early
   // fetch falls back to the normal ordered fetch below.
+  if (audience?.kind === 'app_admin') prewarmPiiVerificationKey(ctx);
   const earlyClubKey = audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
     ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, subjects, audience, active)).catch(() => undefined)
     : undefined;
+  // Unlike a club, a directory can mix current shared copies with originals.
+  // The shared relay requires EVERY supplied subject to have a current copy;
+  // requesting it before inspecting ciphertext wastes a refused request and
+  // can hold a mixed page behind an unrelated person's missing copy.
   const rows = await unwrapCandid(
     audience ? actor.get_private_profile_names_batch(subjects, audience) : actor.get_encrypted_pii_batch(subjects, field, "profile_display", "Read authorized personal details"),
     "Read private display names",
@@ -284,7 +353,13 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   if (audience && validRows.length !== subjects.length) throw new Error('Private-name audience did not authorize every candidate.');
   const clubRows = validRows.filter(row => row.master_key_id?.startsWith('vetkey-club-names-'));
   if (clubRows.length && (!audience || audience.kind !== 'club' || field !== FIELD || clubRows.some(row => row.master_key_id !== `${CLUB_NAME_SCHEME_PREFIX}${audience.resource}`))) throw new Error('Invalid club name key scope.');
-  const individualRows = validRows.filter(row => !clubRows.includes(row));
+  const adminRows = validRows.filter(row => row.master_key_id?.startsWith(APP_ADMIN_NAME_SCHEME_PREFIX));
+  const adminGeneration = adminRows.length ? appAdminNameGeneration(adminRows[0].master_key_id) : null;
+  if (adminRows.length && (!audience || audience.kind !== 'app_admin' || field !== FIELD || !adminGeneration || adminRows.some(row => appAdminNameGeneration(row.master_key_id) !== adminGeneration))) throw new Error('Invalid app-admin name key scope.');
+  const individualRows = validRows.filter(row => !clubRows.includes(row) && !adminRows.includes(row));
+  if (audience?.kind === 'app_admin') console.info('[admin-names] authorized name batch', {
+    sharedCopies: adminRows.length, personalFallbacks: individualRows.length,
+  });
   const strictSharedClub = clubNameDisplaysActive(ctx.target) && audience?.kind === 'club';
   // A team has no independently derived member-name key after cutover.
   if (clubNameDisplaysActive(ctx.target) && audience?.kind === 'team') {
@@ -295,16 +370,46 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // (reported as not yet shared) until they open the app and their own
   // session saves the club copy; this never decrypts originals.
   if (strictSharedClub && !clubRows.length) return new Map();
-  if ((individualRows.length && !strictSharedClub) || clubRows.length) phase('vetkey');
-  const keys = individualRows.length && !strictSharedClub ? await fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: active, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }) : new Map();
-  const clubKey = clubRows.length && audience ? ((await earlyClubKey) ?? await fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)) : undefined;
-  if (audience && keys.size + (clubKey ? clubRows.length : 0) !== (strictSharedClub ? clubRows.length : validRows.length)) throw new Error('Private-name keys were not authorized.');
+  if ((individualRows.length && !strictSharedClub) || clubRows.length || adminRows.length) phase('vetkey');
+  const partialAdmin = audience?.kind === 'app_admin' && !!onNameError;
+  const keyRead = async <T>(ids: string[], label: string, read: (guard: () => void) => Promise<T>, timeoutMs: number): Promise<T | undefined> => {
+    if (!partialAdmin) return read(active);
+    let retired = false;
+    const guard = () => {
+      if (retired) throw new Error(`${label} read retired.`);
+      active();
+    };
+    try {
+      // A missing personal copy must not strand current shared names. A held
+      // task is retired before it can decrypt/cache a late reply.
+      return await boundedAuthorityCheck(() => read(guard), `${label} stage timed out.`, timeoutMs);
+    } catch (error) {
+      active();
+      ids.forEach(id => onNameError?.(id, error));
+      return undefined;
+    } finally { retired = true; }
+  };
+  // Independent shared and personal requests overlap; a refused fallback
+  // never discards an already authorized shared copy in partial admin mode.
+  const [individualKeys, clubKey, adminKey] = await Promise.all([
+    individualRows.length && !strictSharedClub
+      ? keyRead(individualRows.map(row => row.pii_id), 'Personal-name fallback', guard => fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: guard, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }), 20_000)
+      : Promise.resolve(new Map<string, import('@icp-sdk/vetkeys').VetKey>()),
+    clubRows.length && audience
+      ? (async () => (await earlyClubKey) ?? await fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active))()
+      : undefined,
+    adminRows.length && audience && adminGeneration
+      ? keyRead(adminRows.map(row => row.pii_id), 'Shared admin-name key', guard => fetchAppAdminNameVetKey(ctx, adminRows.map(row => row.pii_id), audience, guard, adminGeneration), 120_000)
+      : undefined,
+  ]);
+  const keys = individualKeys ?? new Map();
+  if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== (strictSharedClub ? clubRows.length : validRows.length)) throw new Error('Private-name keys were not authorized.');
   active();
   phase('decrypt');
   const out = new Map<string, string>();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const row of validRows) {
-    const key = clubRows.includes(row) ? clubKey : keys.get(row.pii_id);
+    const key = clubRows.includes(row) ? clubKey : adminRows.includes(row) ? adminKey?.key : keys.get(row.pii_id);
     if (!key) continue;
     try {
       const name = decoder.decode(IbeCiphertext.deserialize(Uint8Array.from(row.ciphertext)).decrypt(key));
@@ -320,7 +425,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   return out;
 }
 
-async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void): Promise<Map<string, string>> {
+async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retired = false;
   let phase: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm' = 'ciphertext';
@@ -330,7 +435,7 @@ async function boundedRead(ctx: FeatureBackendContext, subjects: string[], activ
   };
   try {
     return await Promise.race([
-      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }),
+      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }, onNameError),
       new Promise<Map<string, string>>((resolve, reject) => {
         // Cross-group team names require PII -> Identity -> Club double
         // verification and a fresh vetKey. A timed-out *pinned DEV team*
@@ -459,7 +564,10 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
       options.onStep?.('ciphertext');
       let part: Map<string, string>;
       try {
-        part = await boundedRead(route, subjects, routeActive, options.audience, options.onStep);
+        part = await boundedRead(route, subjects, routeActive, options.audience, options.onStep,
+          partial && options.audience?.kind === 'app_admin'
+            ? (subject, error) => { active(); subjectFailures.set(`${authority}\u0000${subject}`, error); }
+            : undefined);
       } catch (error) {
         // Partial mode: the server refuses a whole batch when any one subject
         // fails (e.g. a moved or unfinished account). Re-ask for each person
@@ -535,7 +643,22 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
     return { ...profile, display_name: name ?? null };
   });
 }
+const ownAdminNameBackfills = new Set<string>();
 const ownClubNameBackfills = new Set<string>();
+
+/** Existing OpenCloud accounts need no manual name re-entry: after their own
+ * original name unlocks, create the shared admin copy once in the background. */
+function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
+  if (ctx.target.networkKind !== 'cloud_engine') return;
+  const slot = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control}|${caller}`;
+  if (ownAdminNameBackfills.has(slot)) return;
+  ownAdminNameBackfills.add(slot);
+  setTimeout(() => {
+    void refreshPrivateOwnAdminName(ctx, name).catch(error => {
+      console.warn('[profile] app-admin name backfill skipped', error);
+    }).finally(() => ownAdminNameBackfills.delete(slot));
+  }, 1500);
+}
 
 /** Best-effort, once per session per account: copy the caller's own unlocked
  * name to every club they belong to. Never blocks or throws. */

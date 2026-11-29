@@ -53,6 +53,10 @@ export const idlFactory = ({ IDL }) => {
     'authority' : IDL.Principal,
     'profile_revision' : IDL.Nat64,
   });
+  const AppAdminNameKey = IDL.Record({
+    'encrypted_key' : IDL.Vec(IDL.Nat8),
+    'generation' : IDL.Nat,
+  });
   const Request__1 = IDL.Record({
     'account_id' : IDL.Text,
     'inventory_digest' : IDL.Vec(IDL.Nat8),
@@ -83,6 +87,10 @@ export const idlFactory = ({ IDL }) => {
     'move_id' : IDL.Text,
     'authority' : IDL.Opt(IDL.Principal),
     'revision' : IDL.Nat,
+  });
+  const AppAdminNamePreparation = IDL.Record({
+    'copy' : IDL.Opt(EncryptedPii),
+    'generation' : IDL.Nat,
   });
   const Receipt__2 = IDL.Record({
     'active' : IDL.Nat,
@@ -158,6 +166,11 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'get_private_profile_app_admin_name_vetkey' : IDL.Func(
+        [IDL.Vec(IDL.Text), PrivateNameScope, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : AppAdminNameKey, 'Err' : IDL.Text })],
         [],
       ),
     'get_private_profile_club_name_vetkey' : IDL.Func(
@@ -300,6 +313,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_private_app_admin_name_lifecycle' : IDL.Func(
+        [IDL.Principal, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : AppAdminNamePreparation, 'Err' : IDL.Text })],
+        [],
+      ),
     'read_private_club_name_lifecycle' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Opt(IDL.Vec(IDL.Nat8))],
         [IDL.Variant({ 'Ok' : IDL.Opt(EncryptedPii), 'Err' : IDL.Text })],
@@ -349,6 +367,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(Receipt__1), 'Err' : IDL.Text })],
         [],
       ),
+    'refresh_private_app_admin_name_lifecycle' : IDL.Func(
+        [IDL.Principal, IDL.Vec(IDL.Nat8), IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : AppAdminNamePreparation, 'Err' : IDL.Text })],
+        [],
+      ),
     'refresh_private_club_name_lifecycle' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Vec(IDL.Nat8), IDL.Vec(IDL.Nat8)],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -392,6 +415,11 @@ export const idlFactory = ({ IDL }) => {
     'revoke_pii_read_competition' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'rotate_app_admin_name_key' : IDL.Func(
+        [IDL.Nat],
+        [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
         [],
       ),
     'seal_account_removal' : IDL.Func(

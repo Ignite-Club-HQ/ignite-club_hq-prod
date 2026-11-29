@@ -63,4 +63,35 @@ describe("administrator erasure", () => {
     await expect(eraseIcpAccountAsAdmin({} as Identity, target('legacy'), 'selected-account')).rejects.toThrow('requires club_domain');
     expect(m.revoke).not.toHaveBeenCalled(); expect(m.erase).not.toHaveBeenCalled();
   });
+  it.each(['opencloud-dev', 'opencloud-prod'])('refuses uncommissioned %s before changing any membership', async alias => {
+    const engine = { ...target('club'), alias, networkKind: 'cloud_engine', deploymentClass: 'cloud_engine' } as IcpTargetConfig;
+    await expect(eraseIcpAccountAsAdmin({} as Identity, engine, 'selected-account')).rejects.toThrow('commissioned OpenCloud registry');
+    expect(m.prepare).not.toHaveBeenCalled();
+    expect(m.revoke).not.toHaveBeenCalled();
+    expect(m.erase).not.toHaveBeenCalled();
+    expect(m.commit).not.toHaveBeenCalled();
+    expect(m.dispose).toHaveBeenCalledOnce();
+  });
+  it.each(['opencloud-dev', 'opencloud-prod'])('keeps %s memberships intact when admission-only identity refuses preparation', async alias => {
+    m.active = true; m.targets = [target('g2')];
+    m.prepare.mockRejectedValue(new Error('Global account erasure and recovery are deferred'));
+    const engine = { ...target('g1'), alias, networkKind: 'cloud_engine', deploymentClass: 'cloud_engine' } as IcpTargetConfig;
+    await expect(eraseIcpAccountAsAdmin({} as Identity, engine, 'selected-account')).rejects.toThrow('deferred');
+    expect(m.prepare).toHaveBeenCalledWith('selected-account', 4n);
+    expect(m.revoke).not.toHaveBeenCalled();
+    expect(m.erase).not.toHaveBeenCalled();
+    expect(m.commit).not.toHaveBeenCalled();
+    expect(m.settle).not.toHaveBeenCalled();
+    expect(m.sessionDispose).toHaveBeenCalledOnce();
+    expect(m.dispose).toHaveBeenCalledOnce();
+  });
+  it('does not repeat a committed deletion after uncertain settlement', async () => {
+    m.active = true; m.targets = [target('g2')];
+    m.settle.mockRejectedValue(new Error('Deletion settlement uncertain; retry'));
+    await expect(eraseIcpAccountAsAdmin({} as Identity, target('g1'), 'selected-account')).rejects.toThrow('settlement uncertain');
+    expect(m.commit).toHaveBeenCalledOnce();
+    expect(m.settle).toHaveBeenCalledOnce();
+    expect(m.erase).not.toHaveBeenCalled();
+    expect(m.dispose).toHaveBeenCalledOnce();
+  });
 });

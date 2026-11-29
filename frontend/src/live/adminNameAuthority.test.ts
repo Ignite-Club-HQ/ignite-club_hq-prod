@@ -7,9 +7,10 @@ import { createAdminNameAuthorityResolver } from './adminNameAuthority';
 import type { ShardGroup } from '../lab/bindings/shard_router/declarations/shard_router.did';
 import opencloud from '../../../deploy/opencloud/dev.json';
 
-const mocks = vi.hoisted(() => ({ page: vi.fn(), approval: vi.fn(), dev: vi.fn() }));
+const mocks = vi.hoisted(() => ({ page: vi.fn(), approval: vi.fn(), dev: vi.fn(), warm: vi.fn() }));
 vi.mock('./domains', () => ({ connectLiveShardRouter: async () => ({ actor: { read_group_registry_page: mocks.page, read_routing_approval: mocks.approval } }) }));
 vi.mock('./devCrossGroupTeamNameRoute', () => ({ createDevCrossGroupTeamNameResolver: (...args: unknown[]) => mocks.dev(...args) }));
+vi.mock('./piiVetKeys', () => ({ prewarmPiiVerificationKey: mocks.warm }));
 vi.mock('./generated/routingGates', () => ({ ROUTING_GATES_SNAPSHOT: { approved: true, host: 'https://icp-api.io', routerCanisterId: 'jcdfe-vqaaa-aaaal-qxloq-cai', targetAlias: 'mainnet' } }));
 const p = (n: number) => Principal.fromUint8Array(Uint8Array.from([n, 1]));
 async function setup() {
@@ -30,9 +31,21 @@ async function setup() {
   const authorities = groups.map(g => g.domains.find(d => d.domain === 'pii_access_control')?.canister.toText() ?? '');
   return { ctx, registry, approved, authorities, resolve: createAdminNameAuthorityResolver(ctx) };
 }
-beforeEach(() => { vi.clearAllMocks(); mocks.dev.mockReturnValue(undefined); });
+beforeEach(async () => {
+  vi.clearAllMocks(); mocks.dev.mockReturnValue(undefined);
+  // Preload the mocked dynamic transport before parallel imports start.
+  await import('./domains');
+});
 afterEach(() => vi.unstubAllEnvs());
 describe('app-admin original names across every registered group', () => {
+  it('keeps non-OpenCloud closing reads fresh', async () => {
+    const f = await setup();
+    const leases = [await f.resolve(f.authorities[0]), await f.resolve(f.authorities[1])];
+    mocks.page.mockClear();
+    for (const lease of leases) await lease.confirm();
+    expect(mocks.page).toHaveBeenCalledTimes(2);
+    expect(mocks.warm).not.toHaveBeenCalled();
+  });
   it('routes base, group two and group three without changing name ownership or shared identity', async () => {
     const f = await setup();
     for (const authority of f.authorities) {
@@ -122,6 +135,75 @@ async function setupOpenCloud() {
 }
 
 describe('OpenCloud app-admin names', () => {
+  it('finishes independent 7s registry and 9s approval reads in 9s rather than 16s', async () => {
+    const f = await setupOpenCloud();
+    vi.useFakeTimers();
+    try {
+      mocks.page.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ Ok: f.registry }), 7000)));
+      mocks.approval.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve({ Ok: [f.approved] }), 9000)));
+      let finished = false;
+      const pending = f.resolve(opencloud.groups[0].canisterIds.pii_access_control).then(lease => { finished = true; return lease; });
+      await vi.waitFor(() => {
+        expect(mocks.page).toHaveBeenCalledOnce();
+        expect(mocks.approval).toHaveBeenCalledOnce();
+      });
+      await vi.advanceTimersByTimeAsync(9000);
+      await pending;
+      expect(finished).toBe(true);
+      expect(mocks.page).toHaveBeenCalledOnce();
+      expect(mocks.approval).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+  it('starts public-key warming and live approval before a stalled opening registry completes', async () => {
+    const f = await setupOpenCloud();
+    let release: (value: unknown) => void = () => {};
+    mocks.page.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const authority = opencloud.groups[1].canisterIds.pii_access_control;
+    const pending = f.resolve(authority);
+    await vi.waitFor(() => {
+      expect(mocks.page).toHaveBeenCalledOnce();
+      expect(mocks.approval).toHaveBeenCalledOnce();
+      expect(mocks.warm).toHaveBeenCalledWith(expect.objectContaining({
+        identity: f.ctx.identity,
+        target: expect.objectContaining({ host: opencloud.apiHost, canisterIds: expect.objectContaining({ pii_access_control: authority }) }),
+      }));
+    });
+    release({ Ok: f.registry });
+    expect((await pending).context.target.canisterIds.pii_access_control).toBe(authority);
+  });
+  it('never warms an arbitrary name-store reference', async () => {
+    const f = await setupOpenCloud();
+    await expect(f.resolve(p(115).toText())).rejects.toThrow('verified deployment');
+    expect(mocks.warm).not.toHaveBeenCalled();
+  });
+  it('coalesces only overlapping complete closing checks and rereads after settlement', async () => {
+    const f = await setupOpenCloud();
+    const leases = await Promise.all(opencloud.groups.map(group => f.resolve(group.canisterIds.pii_access_control)));
+    mocks.page.mockClear(); mocks.approval.mockClear();
+    let release: (value: unknown) => void = () => {};
+    mocks.page.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const pending = Promise.all(leases.map(lease => lease.confirm()));
+    await vi.waitFor(() => expect(mocks.page).toHaveBeenCalledOnce());
+    expect(mocks.approval).toHaveBeenCalledOnce();
+    release({ Ok: f.registry });
+    await pending;
+    await leases[0].confirm();
+    expect(mocks.page).toHaveBeenCalledTimes(2);
+    expect(mocks.approval).toHaveBeenCalledTimes(2);
+  });
+  it('refuses all overlapping closers if live approval is revoked, then permits a fresh reviewed read', async () => {
+    const f = await setupOpenCloud();
+    const leases = await Promise.all(opencloud.groups.map(group => f.resolve(group.canisterIds.pii_access_control)));
+    mocks.approval.mockResolvedValueOnce({ Ok: [] });
+    const outcomes = await Promise.allSettled(leases.map(lease => lease.confirm()));
+    expect(outcomes.every(result => result.status === 'rejected')).toBe(true);
+    await expect(leases[0].confirm()).resolves.toBeUndefined();
+  });
+  it('refuses mismatched independently collected approval even if the registry itself is complete', async () => {
+    const f = await setupOpenCloud();
+    f.approved.configuration_revision += 1n;
+    await expect(f.resolve(opencloud.groups[0].canisterIds.pii_access_control)).rejects.toThrow('not been approved');
+  });
   it('uses the pinned OpenCloud registry and live approval for both groups', async () => {
     const f = await setupOpenCloud();
     for (const configured of opencloud.groups) {

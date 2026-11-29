@@ -1,5 +1,39 @@
 # Roadmap — launch the live (PROD) system
 
+## Faster cold app-admin name reads — 28 November
+- [x] Overlapped pinned OpenCloud public-key warming and registry/approval reads; coalesced only overlapping complete closing checks, retaining all server permissions, encryption and fresh final evidence.
+- [x] Passed 147 focused checks per sign-in mode (294 total); controlled 7s/9s metadata waits overlap rather than sum. Evidence: docs/opencloud/admin-cold-unlock-performance-2026-11-28.md. No backend, mainnet or PROD deployment changes.
+- [ ] Actual signed-in DEV cold-unlock latency: blocked by unavailable II admin session; anonymous DEV metadata benchmarking was refused, so no live speed claim.
+
+## DEV shared admin-key timeout investigation — 28 November
+- [x] Verified both deployed DEV PII shared-key interfaces/module hashes; both public verification-key relays succeeded and anonymous shared-key requests were refused. No accounts or PROD changed.
+- [x] Corrected the supplied live `vetkey`-stage premature 30-second outer cutoff against the existing bounded route/key/closing workflow; isolated and identified shared-key versus personal fallback failures.
+- [x] Corrected mixed-page relay candidates, parallel key reads and inner cancellation; 137 focused checks passed per sign-in mode (274 total). Evidence: docs/opencloud/dev-admin-name-key-check-2026-11-28.md.
+- [ ] Actual signed-in DEV shared-key derivation, copy/backfill status and name-unlocking latency: blocked by unavailable II admin session; live public-key/anonymous checks do not prove name decryption.
+
+## Shared app-admin encrypted names — 28 November
+- [x] Add a dedicated per-PII-canister app-admin name scope with rotating shared keys, exact original-name binding, additive migration and fail-closed current-admin authorization.
+- [x] Maintain encrypted admin copies on registration/name changes and automatically backfill them after the owner's next sign-in; preserve personal and club keys and account lifecycle behavior.
+- [x] Use one coalesced shared derivation per PII canister for completed directory backfills, with batched ciphertext, session reuse and stage-specific bounded errors.
+- [x] Compile the PII/migration and pass 279 identity tests, 119 focused frontend checks per sign-in mode, OpenCloud policy suites and 17-contract Candid drift; implementation and acceptance notes: docs/opencloud/shared-app-admin-names-2026-11-28.md. No PROD deployment or approval.
+- [ ] Signed-in DEV backfill/registration/name-change/cross-group/lifecycle/revocation/rotation acceptance and actual latency/cycle measurements: requires upgraded DEV services plus owner/member II sessions; offline tests do not claim these results.
+
+## DEV User Management loading regression — 28 November
+- [x] Verified successful DEV backend/frontend upgrade run 46187859963 and certified identity Candid byte-for-byte against current bindings; live module d29bf6ba7924134ff23f73ac1a29d4bb34e8646fe27404920674692358925d98.
+- [x] Reproduced and fixed a legacy-row missing-deletion-metadata render crash; bounded directory/name/role reads, plain-English read errors and retry, and completed deleted-account pagination without dropping profiles.
+- [x] 68 frontend, 11 identity-service and 8 OpenCloud regression checks passed; 17 Candid contracts match; published DEV signed-out browser and certified interface verified. Evidence: docs/opencloud/dev-user-management-regression-2026-11-28.md.
+- [ ] Authenticated deployed DEV readback: existing manual publisher/governor-access workflow now has content-free account diagnostics, but its new source must synchronize to GitHub before dispatch. User session/decryption and disposable-account Delete/Restore remain unavailable; no live-success claim or PROD changes.
+
+## Safe deletion acceptance and permanent-deletion preparation — 28 November
+- [x] Validated recoverable deletion/restore and protected identities: 278 backend tests, 21 frontend tests per authentication mode, 21 OpenCloud commissioning tests and 17 active Candid contracts passed. Engine erasure refuses missing inventory/identity preparation before membership changes; restore retains holds for unresolved unlink/name coordination.
+- [x] Recorded dedicated DEV-account acceptance and held permanent-removal prerequisites in docs/opencloud/safe-account-deletion-readiness.md; no PROD, controllers, routing, environment configuration or existing accounts changed. Permanent removal is not implemented/commissioned for admission-only engines by this follow-up.
+- [ ] Signed-in DEV test-account Delete/Restore acceptance: requires a usable Internet Identity admin session and owner-selected dedicated test account; session minting is unavailable for this user-managed backend.
+- [ ] Permanent-removal live commissioning: held pending reviewed full-inventory/drain/journal/witness acceptance; admission-only commissioning does not authorize erasure.
+
+## ICP gallery and chat image allowance parity — 28 November
+- [x] Compared email/ICP checks; added whole-album and pre-encryption photo admission, complete counters, authoritative club/team entitlement, team-chat club paths and usage refresh. Ten focused files passed in each mode (130 checks); preview build OK. No live deployment or data changes. Evidence: docs/icp-photo-upload-limit-parity-2026-11-28.md.
+- [ ] Signed-in gallery/chat upload and installed-phone acceptance: blocked by unavailable member session/device; no live upload result claimed.
+
 ## Preview compatibility errors — 28 November
 - [x] Corrected SDK factory, joined-relation, notification payload and RPC promise typing; affected Deno checks and 36 regressions passed, preview build OK; no live operations performed.
 
@@ -720,6 +754,7 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Create and verify the single open PR #1721 targeting main; rerun 85 policy/safety and 369 backend tests successfully, without accepting, merging, deploying or dispatching commissioning.
 - [x] Reproduce frontend CI's fixture-path failure and correct module-relative inventory loading; exact frontend command now passes 39/39, root focused checks 85/85.
 - [ ] Confirm final draft-head synchronization and remote CI for PR #1721; initial c84258ff1 passed both security workflows and authorization/Rust jobs, but frontend CI reproduced a test inventory working-directory error. Corrected module-relative fixture loading; follow-up commits await platform branch synchronization and automatic CI rerun.
+
 
 
 ## OpenCloud PROD admission-only commissioning — 28 November
