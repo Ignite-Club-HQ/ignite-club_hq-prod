@@ -509,6 +509,14 @@ export default function ClubDetailPage() {
   });
 
   // Group roles by user - use user_id as fallback if profiles.id is missing
+  // ICP: once the member list has loaded it is the authority for the badge,
+  // so the count always matches the people listed below it.
+  const icpListedMemberTotal = isIcpAccount && rawClubMembers.length
+    ? new Set((rawClubMembers as any[]).map((m) => String(m.user_id ?? "").replace(/^principal:/, "")).filter(Boolean)).size
+    : null;
+  const shownMemberCount = clubMemberCount && icpListedMemberTotal !== null && icpListedMemberTotal > (clubMemberCount.adults ?? 0)
+    ? { ...clubMemberCount, adults: icpListedMemberTotal, total: icpListedMemberTotal + (clubMemberCount.juniors ?? 0) }
+    : clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
     const userId = role.profiles?.id || role.user_id;
     if (!userId) return acc;
@@ -2149,7 +2157,7 @@ export default function ClubDetailPage() {
                 <div className="flex flex-col items-start">
                   <div className="flex items-center gap-2">
                     <span className="text-lg font-bold">
-                      👥 {clubMemberCount?.total ?? "—"} Members
+                      👥 {shownMemberCount?.total ?? "—"} Members
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground font-normal">
@@ -2157,7 +2165,7 @@ export default function ClubDetailPage() {
                       <span>Member numbers unavailable — pull to refresh</span>
                     ) : (
                       <>
-                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : clubMemberCount?.adults ?? 0} Adults</span>
+                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : shownMemberCount?.adults ?? 0} Adults</span>
                         <span>•</span>
                         <span>{isMemberCountLoading && !clubMemberCount ? "—" : clubMemberCount?.juniors ?? 0} Juniors</span>
                       </>
