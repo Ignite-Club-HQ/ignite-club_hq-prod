@@ -66,11 +66,13 @@ Reuse auth, placement and deployment tooling—not name/media keys. VetKeys reco
 
 ## Performance and vetKeys cost gate
 
-**No vetKey call per message, attachment, chat open, scroll or refresh in the proposed MLS path.** Use local session state; vetKeys only for explicitly chosen device/recovery events, not a mandatory history unlock. Coalesce setup, decrypt visible pages and preserve virtualization/cancellation. Never skip security rotations to save money.
+**No vetKey calls for messages/files/chat opens/scroll/refresh in MLS.** Optional device/recovery use only. Reuse authorized state, coalesce setup, decrypt visible pages, preserve virtualization/cancellation. Never skip security rotation to save money.
 
-`EngineVetKd.mo` requests **30 billion cycles per derivation**, not a verified cash charge. Hypothetical 100 monthly derivations request 3 trillion cycles; consumption/refunds/provider charges are unmeasured. Count device/recovery events, not messages; no blind paid retries.
+Relay budget: **30 billion cycles/call** (`EngineVetKd.mo`); hypothetical 100 monthly calls request 3 trillion. Consumption/refunds/cash charges unmeasured; no blind paid retries.
 
-**Proposed gate:** ≤5% extra ongoing cost versus matched DEV activity, including relay/storage/traffic; Paul approves the budget. Verify provider terms—no dollar guarantee yet. Warm targets: crypto <100 ms p95/message, display within 200 ms of baseline; cold setup adds ≤2s. Measure phone latency, calls and costs before release.
+**Cost gate:** proposed ≤5% extra ongoing cost versus matched DEV activity, including relay/storage/traffic; Paul approves the budget. Verify provider terms—no dollar guarantee yet.
+
+**Mandatory targets—not results:** p95 warm display/send-to-readable overhead ≤200 ms; local crypto <100 ms/message. On an agreed normal network, cold/no-cache first readable page ≤3s after authenticated open, ≤2s above baseline. Also measure total tap-to-readable, including auth/resume. Test real phones/web, both groups, long histories, weak networks and membership changes. Failed gates block rollout; fix design, not timeouts or hidden prewarming waits.
 
 ## Implementation sequence
 

@@ -3,6 +3,7 @@
 ## Message encryption plan — 29 November
 - [x] Compare Signal, WhatsApp, Telegram and Slack; recommend a DEV-first participant-only private-chat pilot with explicit safeguarding, recovery and feature trade-offs.
 - [x] Add no per-message vetKeys calls, optional event-scoped recovery, bounded paid retries, a labeled relay-budget example and a proposed measured 5% cost gate; actual DEV/provider costs remain unmeasured. No live changes or production release.
+- [x] Make comparable chat speed and fast cold unlocking release gates, measured on real DEV phones; no rollout on failed targets, longer timeouts or hidden background waits.
 
 ## Faster cold app-admin name reads — 28 November
 - [x] Overlapped pinned OpenCloud public-key warming and registry/approval reads; coalesced only overlapping complete closing checks, retaining all server permissions, encryption and fresh final evidence.
