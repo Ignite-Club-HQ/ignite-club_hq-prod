@@ -1,109 +1,87 @@
-# Move Ignite DEV and PROD to OpenCloud
+# Ignite message encryption: comparison and recommended plan
 
 ## Recommendation
 
-Use one engine for independent **DEV and PROD**, with **direct canister creation on OpenCloud as the route** — no Git/CI connection. Prove DEV first; retain ICP data only if straightforward, otherwise launch fresh.
+**Yes—encrypt direct messages and explicitly private groups first, then assess club-wide chats.** Aim for participant-only end-to-end encryption, not merely a shared key that hides text in storage. Do not reuse the app-admin name key or club photo key for private messages.
 
-**Confirmed: ICP only.** Email/Supabase customers, data, subscriptions and payment records stay untouched. Old ICP data retention is optional, not a release blocker. Prepare the replacement first; delete originals only after handover and exact-target confirmation.
+Start with bounded OpenCloud DEV feasibility and a prototype. No production release, history rewrite, email-mode change or live account mutation is approved.
 
-**Future split: fresh DEV on engine 2; PROD stays on engine 1, canisters/keys unchanged.** No encrypted DEV migration; new groups may use other engines.
+**Decision awaiting Paul:** whether safeguarding staff see only messages deliberately reported by participants (recommended), or are disclosed readers of private chats. Hold the reader/recovery policy until answered; there must be no hidden administrator backdoor.
 
-## What exists already
+## How other apps compare
 
-- Reuse existing engine installation, controller, encryption, grouping and recovery preparation.
-- November 17 observations verified eighteen DEV modules and a responding public encryption-key path, **not** complete current setup or real-engine member decryption.
-- Prepared two-group DEV layout: six shared parts, including the website, plus thirteen per group — **32 canisters**. Group 2 IDs need independent verification.
-- Existing DEV website updates are manual and held. Direct OpenCloud deployment replaces that role; no Git/CI auto-deployer is introduced.
-- PROD promotion targets mainnet and assumes mainnet funding. Replacing IDs alone is unsafe.
-
-## Target arrangement
-
-| Area | DEV | PROD |
+| App | Message protection | Lesson for Ignite |
 |---|---|---|
-| Initial engine | Existing OpenCloud engine | Same engine |
-| Console organisation | One complete DEV app | One complete PROD app |
-| Canisters | DEV-only shared services and independent groups | PROD-only shared services and independent groups |
-| Code source | `main` | `prod`, after merging tested code |
-| Deployment permissions | DEV-only governor and website publisher | Separate PROD-only governor and website publisher |
-| Data | Fresh test data | Straightforward verified old-PROD retention, otherwise fresh; never DEV data |
-| Email service | Existing DEV Supabase | Existing PROD Supabase, unchanged |
+| Signal | End-to-end encryption; linked devices and encrypted backups. | Plan device linking and recovery, not just message encryption. |
+| WhatsApp | Personal DMs/groups are end-to-end encrypted; business/AI differ. | Familiar group chat is possible; AI/backups need explicit boundaries. |
+| Telegram | Cloud chats are client-server encrypted; Secret Chats are end-to-end/device-specific. | Cloud convenience is not participant-only privacy. |
+| Slack | At-rest/in-transit encryption and organisational access, not participant-only E2EE. | Service-readable text supports search/admin, but offers different privacy. |
 
-Keep each environment's website and backend together. Two groups per environment means **64 total canisters**, subject to measured engine capacity. Separate 32-canister environment apps fit the published 50-canister app-record limit; verify the actual operator's limit before provisioning. More groups may require a reviewed console organisation change.
+Official sources: Signal backups and linked devices [1](https://support.signal.org/hc/en-us/articles/9708267671322-Signal-Secure-Backups), [2](https://support.signal.org/hc/en-us/articles/360007320551-Linked-Devices); WhatsApp privacy and backups [3](https://www.whatsapp.com/privacyquestions), [4](https://blog.whatsapp.com/end-to-end-encrypted-backups-on-whatsapp); Telegram technical FAQ [5](https://core.telegram.org/techfaq); Slack security [6](https://slack.com/resources/why-use-slack/security-at-Slack).
 
-## Phase 1 — Create the combined DEV app directly on OpenCloud
+**For Ignite:** participant privacy for sensitive chats, existing club-wide collaboration initially. Client-side encryption alone is not Signal-equivalent security.
 
-1. Obtain owner-authorized current DEV readback: engine/subnet/operator/proxy, every canister, modules, controllers, internal governors and service links. A new controller does not change an internal governor.
-2. Create one new OpenCloud DEV app containing all **32 canisters** (six shared including the frontend, plus two independent thirteen-service groups) with fresh IDs and fresh DEV data — Paul has confirmed new IDs are acceptable. Creation happens directly on the engine (console or a connected assistant with owner sign-in), not through Git/CI and not through another bundle upload.
-3. Grant the existing DEV governor at engine level and the website publisher to the frontend canister only. Verify controller/internal-governor authority, retain owner access and protect credentials.
-4. Record old/new PROD infrastructure, identity, purchase and push dependencies. Make one bounded metadata/schema/encryption feasibility assessment; no broad customer-content export or Supabase migration.
+## Ignite today
 
-**Deliverable:** one combined DEV app on OpenCloud and a retain-or-fresh recommendation. No controller shortcuts.
+Repository inspection confirms ordinary `messaging_domain` text is access-controlled, not content-encrypted. The service processes it for search, notification previews, mentions, forwards, scheduled sends and AI recaps. Photos/files are encrypted, but shared club keys are too broad for private chats. Existing vetKeys/auth infrastructure can help; recent name-unlock delays show why cold setup must be measured. This is source inspection, not live acceptance.
 
-## Phase 2 — Finish DEV in one implementation batch
+## Scope and user experience
 
-1. Finish the combined DEV app and both independent groups. Preserve working IDs/encryption settings; verify shared/group links, permissions and registries.
-2. Complete bounded-wait, cycle-free cross-subnet calls in both directions, caller-isolated proxy VetKeys and direct HTTPS outcalls. Preserve mainnet/email behavior.
-3. Deploy code directly to the exact engine inventory, subnet, controllers, governors and module fingerprints. Upgrade with memory preserved, then sync website files; start mapped canisters if needed. Never reinstall on failure.
-4. Prove a harmless `main` update through direct OpenCloud deployment: both groups update as needed, then the website publishes with engine IDs; test data and decryption survive. Updates are triggered deliberately, never automatically.
-5. Reuse durable receipts; uncertain mutations stop for authenticated readback, never blind replay.
+- Pilot new DEV direct messages, then explicitly private groups. No new chat-management screens. Staff/club-wide threads and email parity are later phases; email stays unchanged and ICP never falls back to Supabase.
+- Preserve history unchanged initially with an explicit encryption-start boundary. Never label older plaintext as encrypted. Later conversion requires a separately approved resumable procedure preserving replies, authors, timestamps and files.
+- Once encrypted, reject plaintext from old clients or failed setup. A rollback may pause sending but must preserve ciphertext readers; never silently downgrade.
 
-**Deliverable:** verified DEV automatic updates. Enable/repoint DEV only after your separate release approval; PROD stays untouched.
+### Changes to familiar features
 
-## Phase 3 — Prove DEV and shared-engine operations
+| Feature | Proposed private-chat behaviour |
+|---|---|
+| Text/replies/edits/forwards | Encrypt text and quotes; re-encrypt forwards for their authorized destination. |
+| Photos/files | Conversation-specific protection for new attachments, captions and sensitive filenames. Club-key files need reviewed conversion before participant-only claims. |
+| Search | Local decrypted-history search, distinguishing downloaded history from unsearched pages; no plaintext server index/query. |
+| Notifications | Generic “New message”; no text through queues, push workers or Firebase. Device-decrypted previews come later. |
+| Mentions/reactions/polls | Declare remaining metadata; encrypt sensitive payloads or hold unsupported pilot features. Preserve authorized poll-voter visibility. |
+| AI Catch Me Up | Hold server recaps for encrypted chats; later assess on-device AI or explicitly consented sharing. |
+| Scheduled sends | Ciphertext only; stale membership/generation rejects delivery until an authorized client re-encrypts. No stored plaintext workaround. |
+| Abuse reports | Participants explicitly share selected messages/context; disclosed exception, not blanket access. Review evidence provenance without promising unforgeable reports. |
 
-Run one consolidated acceptance batch against real authorized test accounts in both groups:
+## Technical design and security gates
 
-- Browser and Android/iOS sign-in/resume preserve identity and memberships.
-- Clubs/teams/events, chats/attachments, real names, history and match statistics work in both groups.
-- Other authorized members freshly decrypt gallery/chat/Vault files with byte/MIME/extension equality, cleared key caches and after an upgrade.
-- Outsiders/removed members are denied without breaking their unrelated club.
-- New-game auto-subs reset, clocks resume correctly and locked-phone sub/chat/event alerts deliver correct content, not merely queue.
-- Disposable encrypted backup/restore proves fresh readable recovery under the original key authority, not just ciphertext hashes.
-- Measure startup/operation latency and aggregate resource use. Destructive/high-load tests run away from the intended shared PROD engine.
+### Choose a proven conversation protocol
 
-Set PROD execution reservations and DEV memory caps from measurements; they do not eliminate shared-resource risks. Verify rental/egress terms, top-ups, proxy funding, exhaustion/retention behavior, warnings and recovery. Do not infer club capacity or prices from disk specifications.
+**Preferred:** evaluate a maintained Messaging Layer Security (MLS) library for DMs and groups, checking browser/Capacitor support, security review, licence, maintenance and bundle cost before selection. MLS standardizes asynchronous group keys with forward secrecy and post-compromise security [7](https://www.rfc-editor.org/info/rfc9420/). A standard does not certify our implementation. Never hand-roll a ratchet; return a documented alternative if no suitable library works.
 
-**Deliverable:** a single pass/fail report tied to the exact source and real engine configuration, including outstanding physical-phone checks.
+**Not simply the admin-name design:** a deterministic vetKey per conversation generation offers access-controlled client encryption, but not forward secrecy or post-compromise recovery by itself. Canister key-release rules/governance remain part of its trust boundary. vetKeys provides encrypted client key delivery and separate scopes [8](https://docs.internetcomputer.org/concepts/vetkeys/), not automatic Signal-equivalent protection.
 
-## Phase 4 — Retain data only if easy; otherwise start fresh
+Reuse auth, placement, authorization and deployment tooling—not name/media keys. Consider vetKeys for optional encrypted recovery only after reviewing how authority-controlled recovery affects the participant-only promise; no mandatory history-unlock dependency.
 
-**One bounded review.** Report retention scope, dependencies, changes and effort before transfer work.
+### Required protections
 
-- **Keep:** supported complete transfer, rehearsed with correct ownership/roles/links and fresh reads. Existing snapshots may suit unencrypted state, but new IDs need verified remapping.
-- **Fresh:** retention requires re-encryption, key relays, extensive reconstruction or uncertain recovery. No broken club shells/orphans; old ciphertext cannot simply use new proxy keys.
-- If unclear, recommend fresh and return the scope/effort decision. No automatic deletion or open-ended migration debugging.
+- Verify device identity/membership; prevent silent reader addition/key substitution. Isolate DEV/PROD, conversations and key generations, including cross-group routing.
+- Preserve live server admission/membership/blocking checks. Crypto membership must agree after interrupted updates. Removal/suspension/soft deletion block new access and rotate future-message keys; restore only with current entitlement. Permanent erasure remains disabled.
+- Rotation cannot retract downloaded history/keys/screenshots. No pre-join history by default; deliberate sharing is separate.
+- Only devices decrypt. Store ciphertext/necessary metadata; use proven authenticated encryption, replay protection and conversation/sender/message/generation binding.
+- Review native secure storage and web storage, isolate accounts, clear session memory on sign-out and encrypt saved history. Do not inherit long-lived club caches unexamined.
+- Verified linking/removal, offline synchronization and explicit lost-device recovery; no plaintext backup/admin master key. Losing every device/recovery secret may lose history.
+- Disclose metadata visibility, compromised-device/recipient risks and malicious-web-client limits. Review publisher/controller trust before privacy claims.
 
-After provisioning approval, create independent PROD groups, signers and proxy routing. Verify links/registries/workers; no DEV IDs/data/settings copy. Admission/delivery stay closed until accepted.
+## Performance: keep chat fast
 
-Retained data needs exact-transfer approval and identity/permission proof. Fresh PROD imports no old data/alerts; pin sign-in origins, recreate/rejoin clubs and authorize your verified administrator.
+**No paid vetKey derivation per message, scroll, refresh or pagination.** Encrypt locally from session state. Coalesce setup, overlap safe reads and decrypt visible pages plus a buffer—not every chat/history at startup. Preserve virtualization/bottom-pinning; bounded cancellation with separate setup/history/decryption errors.
 
-Preserve purchases/subscriptions; review entitlement restoration separately. Disposal consent excludes future customer data.
+**Proposed targets, not measurements:** warm local crypto below 100 ms p95/message; warm first-page display within 200 ms of baseline; cold setup adds at most 2 seconds p95 on an agreed network. Fix failures rather than extending timeouts.
 
-**Deliverable:** independent PROD, easy retention or clean start; no complex migration dependency.
+Compare identical cold/warm, cross-group, poor-network and real Android/iOS workloads. Report p50/p95 setup/display/send latency, scrolling, derivation counts/cycles, wire/storage overhead and memory/battery observations. No savings claims before measurement.
 
-## Phase 5 — Prepare PROD releases and the live handover
+## Implementation sequence
 
-1. Prepare verified, closed PROD engine groups with independent PROD credentials and database/public key.
-2. Deploy PROD code directly to the OpenCloud PROD canisters from the **`prod`** source. Preserve promotion/database jobs; require exact-source database success, group upgrades, then website publication. No competing mainnet/engine runner or engine funding assumptions.
-3. Verify consistent web/native sign-in: old-account continuity if retaining data, fresh setup otherwise. Clear stale ICP account/club/key caches on deployment change without wiping email data. Pin the intended origin before fresh accounts.
-4. Review website/native destinations, routing snapshots, invites/universal links, purchase verification and push queues/workers/devices. Preserve store/package identity, product IDs, prices, subscriptions and email push.
-5. Rehearse stale-client handling: old installed apps must not continue writing to a retired service or silently reach DEV. Coordinate the required native release, old-source write closure and website switch; no unproven zero-downtime promise.
-6. Obtain your separate live approval. Verify successful PROD database and engine jobs for the exact source commit before traffic/hosting changes. DNS, push scheduling and all-member activation remain separately approved.
+1. **Feasibility/policy checkpoint:** settle safeguarding, history and recovery; assess one maintained library; map every body-processing/file-audience path. Deliver a concrete design and cost estimate before selecting the protocol.
+2. **DEV-only DM prototype:** disabled-by-default pilot on existing canisters, additive state/contracts and regenerated bindings. Include verified devices, encrypted sends/reads/edits/files, generic notifications, explicit reporting/errors and old-client rejection. Preserve names, stable data and auth; no recreation or bulk history conversion.
+3. **Private groups/lifecycle:** joins, removals, suspension, soft deletion/restoration, recovery, offline concurrency and cross-group users. Test outsiders, substituted keys, tampering, replay and interrupted generation changes. Prove former members cannot decrypt subsequent ciphertext, while documenting old-history limits; preserve unrelated content.
+4. **Real DEV acceptance/security review:** authorized disposable accounts on web and real Android/iOS. Check canister storage, queues, logs, schedules, backups and AI contain no pilot plaintext. Measure speed/cycles; validate backend, frontend, Candid compatibility and deployment checks. Fixtures alone do not qualify.
+5. **Separate PROD proposal:** only after DEV passes, return exact tested commit, findings, limitations, metrics and migration/rollback procedure. Paul separately approves deployment/limited rollout via normal main-to-prod promotion; no DEV keys/data copied. Club-wide/email changes remain later decisions.
 
-**Deliverable:** rehearsed handover and rollback boundary. Retaining originals permits switch-back before new PROD business writes. Afterwards, a rollback must preserve new OpenCloud data or explicitly obtain your approval to discard it; today's permission concerns old PROD data, not future customer data.
+## Immediate next step
 
-## Phase 6 — Operate and scale
+Approve the **bounded DEV feasibility/prototype**, subject to the safeguarding decision—not encryption of every existing thread. First prove two DEV accounts can exchange/reopen private text/files promptly without service plaintext or broken account/recovery safeguards.
 
-Retire old mainnet ICP targets only after handover and exact approval; no Supabase changes. Monitor resources, balance and readable backups.
-
-When separating environments:
-- Create engine 2's proxy and complete fresh DEV app/groups/test data; no encrypted snapshot migration.
-- Verify DEV, then repoint only DEV deployment targets and DEV sites. Keep `prod`, PROD canisters, proxy/keys, hosting and data unchanged on engine 1.
-- Retire exact old DEV targets only; preserve engine 1/proxy and PROD permissions/settings.
-- Grow capacity from measurements; add new groups elsewhere, never relocate encrypted clubs.
-
-## Scope of approval and next implementation batch
-
-Approval starts **direct creation of the combined DEV app on OpenCloud, consolidated acceptance and a bounded retain-or-fresh assessment**. Controller changes, DEV release, PROD provisioning, transfer/cutover and old-canister deletion retain action approvals. No live reset now; Supabase is excluded.
-
-First result: one working combined DEV app on OpenCloud, one acceptance report and a simple data recommendation; then independent PROD on the same engine.
+**Status:** comparison and plan only; no implementation, live acceptance or PROD changes.
