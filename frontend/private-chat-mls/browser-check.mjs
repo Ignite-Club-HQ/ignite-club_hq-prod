@@ -1,5 +1,5 @@
 import init, { DevMlsDevice } from './private-chat-mls/pkg/ignite_dev_private_chat_mls.js';
-import { Principal, DevEncryptedChat, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
+import { Principal, DevEncryptedChat, EncryptedScreenSession, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
 
 const encode = v => new TextEncoder().encode(JSON.stringify(v));
 const assert = (ok, label) => { if (!ok) throw new Error(label); };
@@ -96,6 +96,7 @@ export async function verify() {
     tests.push('sealed history cannot be opened by the other participant device key');
     await verifyTypedDelivery(base, store, keys);
     tests.push('real WASM workers use typed canister-contract fixture pages with sealed delivery cursors and no refresh replay');
+    tests.push('isolated screen sessions display bidirectional exact text through real WASM and typed ciphertext fixture, not live accounts');
     return { passed: tests.length, tests, offlineOnly: true, authenticatedDevAcceptance: false,
       roundtripMaxMs: Math.max(...times), sends: sendCount };
   } finally { aChat.close(); bChat.close(); store.close(); }
@@ -154,5 +155,22 @@ async function verifyTypedDelivery(base, store, keys) {
     assert(await bChat.sync() === 1, 'restored cursor receives next ciphertext');
     assert((await bChat.history()).at(-1).body === 'Typed restore receives next ciphertext', 'restored worker decrypts');
     assert(records.every(r => !new TextDecoder().decode(r.envelope.ciphertext).includes('Typed ciphertext delivery')), 'fixture stored ciphertext only');
+    const aScreen = new EncryptedScreenSession(aScope, aChat), bScreen = new EncryptedScreenSession(bScope, bChat);
+    try {
+      await Promise.all([aScreen.refresh(), bScreen.refresh()]);
+      for (let i = 0; i < 4; i++) {
+        const [sender, receiver] = i % 2 ? [bScreen, aScreen] : [aScreen, bScreen];
+        const text = `Encrypted screen account message ${i} ⚽`;
+        assert(await sender.send(text), 'screen send confirms ciphertext');
+        await receiver.refresh();
+        assert(receiver.getSnapshot().messages.at(-1).body === text, 'receiving screen exposes exact decrypted text');
+        assert(receiver.getSnapshot().messages.at(-1).delivery === 'confirmed', 'screen confirms after sealed save');
+        assert(sender.getSnapshot().messages.at(-1).body === text, 'sender screen shows exact own message');
+      }
+      const writes = records.length;
+      await Promise.all([aScreen.refresh(), bScreen.refresh()]);
+      assert(records.length === writes, 'screen refresh does not retransmit');
+      assert(aScreen.getSnapshot().messages.length === bScreen.getSnapshot().messages.length, 'both screen histories agree');
+    } finally { aScreen.close(); bScreen.close(); }
   } finally { aChat.close(); bChat.close(); }
 }

@@ -1,6 +1,8 @@
 # Roadmap — launch the live (PROD) system
 
 ## Message encryption plan — 29 November
+- [ ] 07:32 request: connect the real chat screen to the encrypted coordinator. Isolated screen/session connection is prepared and tested but cannot be imported into the live page yet: secure device/key-package/Welcome setup, server release and authenticated two-account acceptance remain blockers.
+- [x] Prepared scope-bound encrypted thread/screen sessions, fresh-authorized sealed views, explicit uncertain-delivery status, exact readback and memory-only drafts. Offline real-WASM screen-session verification passes; this is not an enabled application screen or two-account DEV acceptance. Evidence: docs/encryption/dev-encrypted-screen-2026-11-29.md.
 - [ ] 07:13 request: add DEV-only caller-authorized ciphertext storage/delivery and typed worker transport, then test two owner-selected existing DEV accounts. Signed-in testing is unavailable in this sandbox; hold activation and existing-account mutations until authenticated acceptance.
 - [ ] Owner-selected acceptance accounts: Paul Cranwell (Admin) and Paul (email supplied in chat). Confirm both have existing DEV Internet Identity accounts; do not convert an email account, create identities or use Supabase as a ciphertext relay. Authenticated sessions remain unavailable.
 - [x] Added seven held DEV ciphertext service endpoints, an empty additive session registry, typed real-canister transport and sealed delivery-cursor synchronization. Compiled storage policy, 140 frontend checks, 203 preserved API signatures, 17-contract drift and seven offline real-WASM browser groups pass. Evidence: docs/encryption/dev-ciphertext-delivery-2026-11-29.md; not deployed or authenticated DEV acceptance.

@@ -10,6 +10,7 @@ export type CurrentPrivateChat = Readonly<{ scope: string; epoch: string; roster
 export type CiphertextReceipt = Readonly<{ envelope: MlsCiphertext; sequence: string }>;
 export type DeliveredCiphertext = CiphertextReceipt & Readonly<{ sentAtMs: number }>;
 export type CiphertextPage = Readonly<{ records: readonly DeliveredCiphertext[]; nextSequence?: string }>;
+export type PrivateChatViewMessage = RetainedMessage & Readonly<{ delivery: 'confirmed' | 'unconfirmed' }>;
 
 // Contract for the FUTURE caller-bound consensus ciphertext endpoints. There
 // is deliberately no legacy send_message adapter, actor cast, or role boolean.
@@ -51,6 +52,8 @@ export class DevEncryptedChat {
   }
 
   close(): void { this.key = undefined; this.lifetime.abort(); this.session.close(); }
+
+  binding(): PrivateChatScope { return this.scope; }
 
   private check(): CryptoKey {
     if (this.lifetime.signal.aborted || !this.key) throw new PrivateChatError('session');
@@ -207,6 +210,22 @@ export class DevEncryptedChat {
       const state = await this.state();
       try { await this.bound(current)(this.lifetime.signal); return Object.freeze(state.history.map(message => Object.freeze({ ...message }))); }
       finally { state.snapshot.fill(0); }
+    });
+  }
+
+  // Screen reads are fresh-authorized and never mistake a sealed but unconfirmed
+  // outgoing record for successful delivery, including after a page reload.
+  view(): Promise<readonly PrivateChatViewMessage[]> {
+    return this.serial(async () => {
+      const current = await this.current();
+      const state = await this.state();
+      try {
+        await this.bound(current)(this.lifetime.signal);
+        return Object.freeze(state.history.map(message => Object.freeze({ ...message,
+          delivery: state.outbox.some(item => item.envelope.header.messageId === message.id && item.status === 'pending')
+            ? 'unconfirmed' as const : 'confirmed' as const,
+        })));
+      } finally { state.snapshot.fill(0); }
     });
   }
 }

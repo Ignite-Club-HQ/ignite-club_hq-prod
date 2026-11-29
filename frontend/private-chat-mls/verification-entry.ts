@@ -5,3 +5,4 @@ export { IndexedDbStateStore, openState } from '../src/live/privateChat/sealedSt
 export { BrowserMlsWorker } from '../src/live/privateChat/mlsWorkerClient';
 export { scopeKey, conversationKey } from '../src/live/privateChat/scope';
 export { CanisterCiphertextTransport } from '../src/live/privateChat/canisterTransport';
+export { EncryptedScreenSession } from '../src/live/privateChat/screenSession';
