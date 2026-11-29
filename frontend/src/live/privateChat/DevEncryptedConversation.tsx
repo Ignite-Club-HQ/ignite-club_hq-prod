@@ -7,11 +7,13 @@ import { DevBrowserChatSetup, type SetupProgress } from './browserSetup';
 import { EncryptedDirectMessageThread } from './EncryptedDirectMessageThread';
 import { canonicalPrincipal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import { createAutomaticDevSetup } from './automaticSetup';
+import { usePrivateChatPeerTitle } from './usePrivateChatPeerTitle';
 
 export function DevEncryptedConversation({ conversationId, userId, onBack, automatic = false, legacy }: {
   conversationId: string; userId: string; onBack: () => void; automatic?: boolean; legacy?: ReactNode;
 }) {
   const setupRef = useRef<DevBrowserChatSetup>();
+  const title = usePrivateChatPeerTitle(userId, conversationId) ?? 'Private conversation';
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<SetupProgress>();
   const [available, setAvailable] = useState(false);
@@ -96,16 +98,16 @@ export function DevEncryptedConversation({ conversationId, userId, onBack, autom
   };
 
   if (useLegacy) return <>{legacy}</>;
-  if (status?.kind === 'ready') return <EncryptedDirectMessageThread key={`${userId}:${conversationId}:${attempt}`} session={status.session} title="Private conversation" onBack={onBack} />;
+  if (status?.kind === 'ready') return <EncryptedDirectMessageThread key={`${userId}:${conversationId}:${attempt}`} session={status.session} title={title} onBack={onBack} />;
   const code = status?.kind === 'setup' ? status.code : undefined;
   return <section className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
     <header className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2">
       <Button size="icon" variant="ghost" aria-label="Back to messages" onClick={onBack}><ArrowLeft className="h-5 w-5" /></Button>
-      <LockKeyhole className="h-5 w-5 text-muted-foreground" /><h1 className="text-base font-semibold">Private conversation</h1>
+      <LockKeyhole className="h-5 w-5 text-muted-foreground" /><h1 className="truncate text-base font-semibold">{title}</h1>
     </header>
     <div className="flex-1 space-y-5 overflow-y-auto px-4 py-6">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      {busy && <div role="status" aria-label="Checking private chat setup" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Checking setup…</div>}
+      {busy && <div role="status" aria-label="Securing this chat" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Securing this chat…</div>}
       {automatic && !busy && !error && <p role="status" className="text-sm text-muted-foreground">Waiting for the other person to open Ignite…</p>}
       {!automatic && !code && available && <Button disabled={busy} onClick={() => void advance()}><LockKeyhole className="mr-2 h-4 w-4" />Set up this browser</Button>}
       {!automatic && code && <>

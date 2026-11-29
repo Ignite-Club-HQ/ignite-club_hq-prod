@@ -1438,6 +1438,8 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     let stop: (() => void) | undefined;
     void import('@/live/privateChat/automaticSetup').then(module => {
       if (!retired) stop = module.startAutomaticDevEncryption(principal);
+      // Warm the browser cache with the encryption engine so the first DM opens fast.
+      if (!retired) void fetch('/wasm/ignite-dev-private-chat-948326ee25ba5f17.wasm').catch(() => undefined);
     }).catch(() => console.warn('[Auth] DEV encryption preparation is unavailable'));
     return () => { retired = true; stop?.(); };
   }, [principal, signingOut]);
