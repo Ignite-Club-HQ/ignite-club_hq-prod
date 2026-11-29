@@ -37,6 +37,8 @@ import DefaultChatPolicy "defaultChatPolicy";
 import PrivateDirectNames "privateDirectNames";
 import BroadcastReadPolicy "broadcastReadPolicy";
 import PrivateProfileAudience "../../shared/PrivateProfileAudience";
+import PrivateChatDevices "privateChatDevices";
+import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -56,6 +58,10 @@ persistent actor class Main(governorInit : Principal) = this {
   var removal_active : Map.Map<Principal, Nat>;
   transient let removalReceiver = RemovalReceiver.Gate(AccountProtection.removalEnabled(accountProtectionMode), accountAdmissionAuthority, removal_intents, removal_subjects, removal_active);
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
+  var private_chat_devices : PrivateChatDevices.Registry;
+  func privateChatTarget() : Bool {
+    accountAdmissionEnabled and PrivateChatDevices.devAuthority(Principal.fromActor(this), accountAdmissionAuthority)
+  };
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
   transient let privateNameWriterGate = PrivateNameWriterWindow.Gate(Runtime.envVar<system>("IGNITE_PRIVATE_NAME_WRITER_REHEARSAL") == ?"1", accountAdmissionAuthority, private_name_writer_intents, 4096);
@@ -5187,6 +5193,10 @@ persistent actor class Main(governorInit : Principal) = this {
     if (old.equal(Principal.anonymous()) or new.equal(Principal.anonymous())) return #err("Invalid principal");
     if (old.equal(new)) return #err("old and new must differ");
     if (old.equal(governor)) return #err("Cannot rekey the governor");
+    // Signed device credentials bind the original account. Never silently rewrite
+    // or merge them into another principal's authority, including dry runs.
+    if (private_chat_devices.get(old) != null or private_chat_devices.get(new) != null)
+      return #err("Private chat devices require reviewed account re-enrollment before rekey or merge");
 
     // Conflict guard: count NON-EPHEMERAL records that already reference `new`.
     // Ephemeral/excluded: presence (online pings), typingPings (typing indicators).
@@ -6638,4 +6648,6 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
+  include PrivateChatDeviceEndpoints(private_chat_devices, Principal.fromActor(this), privateChatTarget,
+    admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
 }

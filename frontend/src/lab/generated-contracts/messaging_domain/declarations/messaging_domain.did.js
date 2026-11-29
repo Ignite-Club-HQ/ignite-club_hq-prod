@@ -29,6 +29,27 @@ export const idlFactory = ({ IDL }) => {
     'deleted_at_ms' : IDL.Opt(IDL.Nat64),
     'avatar' : IDL.Opt(IDL.Text),
   });
+  const Request__2 = IDL.Record({
+    'key_package_digest' : IDL.Vec(IDL.Nat8),
+    'device_id' : IDL.Text,
+    'approving_device_id' : IDL.Opt(IDL.Text),
+    'signing_key' : IDL.Vec(IDL.Nat8),
+  });
+  const Challenge = IDL.Record({
+    'owner' : IDL.Principal,
+    'request' : Request__2,
+    'nonce' : IDL.Vec(IDL.Nat8),
+    'authority' : IDL.Principal,
+    'revision' : IDL.Nat64,
+    'expires_at_ms' : IDL.Nat64,
+  });
+  const Result_2 = IDL.Variant({
+    'Ok' : IDL.Record({
+      'challenge' : Challenge,
+      'signing_bytes' : IDL.Vec(IDL.Nat8),
+    }),
+    'Err' : IDL.Text,
+  });
   const BroadcastResult = IDL.Record({
     'skipped' : IDL.Vec(IDL.Text),
     'delivered' : IDL.Nat32,
@@ -43,6 +64,14 @@ export const idlFactory = ({ IDL }) => {
     'message_id' : IDL.Opt(IDL.Text),
     'options' : IDL.Vec(IDL.Text),
   });
+  const Device = IDL.Record({
+    'key_package_digest' : IDL.Vec(IDL.Nat8),
+    'device_id' : IDL.Text,
+    'signing_key' : IDL.Vec(IDL.Nat8),
+    'revoked_at_ms' : IDL.Opt(IDL.Nat64),
+    'enrolled_at_ms' : IDL.Nat64,
+  });
+  const Result_1 = IDL.Variant({ 'Ok' : Device, 'Err' : IDL.Text });
   const Conversation = IDL.Record({
     'id' : IDL.Text,
     'participants' : IDL.Vec(IDL.Principal),
@@ -311,6 +340,12 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat,
     'revision' : IDL.Nat,
   });
+  const Account = IDL.Record({
+    'pending' : IDL.Opt(Challenge),
+    'revision' : IDL.Nat64,
+    'devices' : IDL.Vec(Device),
+  });
+  const Result = IDL.Variant({ 'Ok' : Account, 'Err' : IDL.Text });
   const Receipt__1 = IDL.Record({
     'active' : IDL.Nat,
     'request' : Request,
@@ -419,6 +454,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'begin_private_chat_device_enrollment' : IDL.Func(
+        [Request__2, IDL.Nat64],
+        [Result_2],
+        [],
+      ),
     'block_user' : IDL.Func(
         [IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -433,6 +473,11 @@ export const idlFactory = ({ IDL }) => {
     'close_poll' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Poll, 'Err' : IDL.Text })],
+        [],
+      ),
+    'complete_private_chat_device_enrollment' : IDL.Func(
+        [Challenge, IDL.Vec(IDL.Nat8), IDL.Opt(IDL.Vec(IDL.Nat8))],
+        [Result_1],
         [],
       ),
     'create_conversation' : IDL.Func(
@@ -1154,6 +1199,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Bool],
         [],
       ),
+    'read_private_chat_devices' : IDL.Func([], [Result], []),
     'read_private_name_preparation' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : Receipt__1, 'Err' : IDL.Text })],
@@ -1263,6 +1309,11 @@ export const idlFactory = ({ IDL }) => {
     'restore_group' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'revoke_private_chat_device' : IDL.Func(
+        [IDL.Text, IDL.Nat64],
+        [Result],
         [],
       ),
     'run_chat_photo_gallery_reminders' : IDL.Func(

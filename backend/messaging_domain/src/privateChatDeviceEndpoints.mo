@@ -1,0 +1,60 @@
+import Blob "mo:core/Blob";
+import Error "mo:core/Error";
+import Nat64 "mo:core/Nat64";
+import Principal "mo:core/Principal";
+import Runtime "mo:core/Runtime";
+import Devices "privateChatDevices";
+
+mixin (registry : Devices.Registry, authority : Principal,
+  allowedTarget : () -> Bool, authorize : Principal -> async (), nowMs : () -> Nat64,
+  enter : Principal -> Bool, leave : Principal -> ()) {
+  func requireDevicePilot(caller : Principal) {
+    if (caller.isAnonymous()) Runtime.trap("Authenticated account required");
+    if (not Devices.released() or not allowedTarget()) Runtime.trap("Private chat device enrollment is not released");
+  };
+  public shared ({ caller }) func begin_private_chat_device_enrollment(request : Devices.Request, expected : Nat64)
+    : async Devices.Result<{ challenge : Devices.Challenge; signing_bytes : Blob }> {
+    requireDevicePilot(caller);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller);
+      let random : actor { raw_rand : shared () -> async Blob } = actor("aaaaa-aa");
+      let nonce = await (with timeout = 10) random.raw_rand();
+      await authorize(caller);
+      requireDevicePilot(caller);
+      switch (Devices.issue(registry, caller, authority, request, nonce, nowMs(), expected)) {
+        case (#Err(reason)) #Err(reason);
+        case (#Ok(challenge)) #Ok({ challenge; signing_bytes = Devices.signingBytes(challenge) });
+      }
+    } finally { leave(caller) }
+  };
+  public shared ({ caller }) func complete_private_chat_device_enrollment(challenge : Devices.Challenge,
+    signature : Blob, approving_signature : ?Blob) : async Devices.Result<Devices.Device> {
+    requireDevicePilot(caller);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller);
+      requireDevicePilot(caller);
+      Devices.enroll(registry, caller, authority, challenge, signature, approving_signature, nowMs())
+    } finally { leave(caller) }
+  };
+  public shared ({ caller }) func read_private_chat_devices() : async Devices.Result<Devices.Account> {
+    requireDevicePilot(caller);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller);
+      requireDevicePilot(caller);
+      #Ok(Devices.account(registry, caller))
+    } finally { leave(caller) }
+  };
+  public shared ({ caller }) func revoke_private_chat_device(device_id : Text, expected : Nat64)
+    : async Devices.Result<Devices.Account> {
+    requireDevicePilot(caller);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller);
+      requireDevicePilot(caller);
+      Devices.revoke(registry, caller, device_id, expected, nowMs())
+    } finally { leave(caller) }
+  };
+};

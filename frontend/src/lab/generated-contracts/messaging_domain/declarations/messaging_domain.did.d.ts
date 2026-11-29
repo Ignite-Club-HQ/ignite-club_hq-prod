@@ -10,6 +10,11 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
+export interface Account {
+  'pending' : [] | [Challenge],
+  'revision' : bigint,
+  'devices' : Array<Device>,
+}
 export interface Attachment {
   'url' : [] | [string],
   'kind' : string,
@@ -65,6 +70,14 @@ export interface CanisterWsOpenArguments {
 }
 export type CanisterWsOpenResult = { 'Ok' : null } |
   { 'Err' : string };
+export interface Challenge {
+  'owner' : Principal,
+  'request' : Request__2,
+  'nonce' : Uint8Array,
+  'authority' : Principal,
+  'revision' : bigint,
+  'expires_at_ms' : bigint,
+}
 export type ChatPhotoReminderResult = { 'Ok' : ChatPhotoReminderRunResult } |
   { 'Err' : string };
 export interface ChatPhotoReminderRunResult {
@@ -116,6 +129,13 @@ export interface Conversation {
   'team_id' : [] | [string],
   'next_sequence' : bigint,
   'club_id' : string,
+}
+export interface Device {
+  'key_package_digest' : Uint8Array,
+  'device_id' : string,
+  'signing_key' : Uint8Array,
+  'revoked_at_ms' : [] | [bigint],
+  'enrolled_at_ms' : bigint,
 }
 export interface DmLink {
   'a' : Principal,
@@ -200,6 +220,10 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'begin_private_chat_device_enrollment' : ActorMethod<
+    [Request__2, bigint],
+    Result_2
+  >,
   'block_user' : ActorMethod<[Principal], { 'Ok' : null } | { 'Err' : string }>,
   'broadcast_announcement' : ActorMethod<
     [string, Array<string>, boolean, string, string],
@@ -208,6 +232,10 @@ export interface Main {
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
   'close_poll' : ActorMethod<[string], { 'Ok' : Poll } | { 'Err' : string }>,
+  'complete_private_chat_device_enrollment' : ActorMethod<
+    [Challenge, Uint8Array, [] | [Uint8Array]],
+    Result_1
+  >,
   'create_conversation' : ActorMethod<
     [string, [] | [string], Array<Principal>],
     { 'Ok' : Conversation } |
@@ -801,6 +829,7 @@ export interface Main {
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
+  'read_private_chat_devices' : ActorMethod<[], Result>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
     { 'Ok' : Receipt__1 } |
@@ -892,6 +921,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'restore_group' : ActorMethod<[string], { 'Ok' : null } | { 'Err' : string }>,
+  'revoke_private_chat_device' : ActorMethod<[string, bigint], Result>,
   'run_chat_photo_gallery_reminders' : ActorMethod<
     [bigint, number, number, number],
     ChatPhotoReminderResult
@@ -1222,6 +1252,20 @@ export interface Request__1 {
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
+export interface Request__2 {
+  'key_package_digest' : Uint8Array,
+  'device_id' : string,
+  'approving_device_id' : [] | [string],
+  'signing_key' : Uint8Array,
+}
+export type Result = { 'Ok' : Account } |
+  { 'Err' : string };
+export type Result_1 = { 'Ok' : Device } |
+  { 'Err' : string };
+export type Result_2 = {
+    'Ok' : { 'challenge' : Challenge, 'signing_bytes' : Uint8Array }
+  } |
+  { 'Err' : string };
 export interface RoleGrant {
   'role' : string,
   'user' : Principal,

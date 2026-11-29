@@ -1,9 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
 ## Message encryption plan — 29 November
+- [x] Continue from the main project with additive compile-time-held DEV device-enrollment state/contracts, exact owner/dual signatures, single-use revision CAS and retained revocation. Pure compiled security assertions pass; evidence: docs/encryption/dev-device-enrollment-2026-11-29.md. This is not integrated messaging or live acceptance.
 - [ ] Draft integration request: implement real opt-in DEV DM encryption; migration files are forbidden in this draft, so additive backend state/contracts must be completed from the main project. Live activation remains held; no existing-account/history mutations.
 - [x] Completed disconnected client link-signature verification, sealed IndexedDB revision-CAS, candidate-disposal/session cancellation, history-only personal-secret backup and proposed ciphertext framing. 29 new + 3 ordinary-send tests, 6 local Chromium storage checks, 37 workflow safety tests and 17 existing Candid contracts passed; no integrated/live chat claim. Evidence: docs/encryption/dev-integration-draft-status-2026-11-29.md.
-- [ ] Real integration requires main-project additive migrations, authenticated canister device enrollment, reviewed non-synthetic MLS worker/native-web key storage and server ciphertext policy. Draft migration restriction blocks backend completion; no live pilot activation.
+- [ ] Complete real integration: device enrollment state/contracts are prepared, but authenticated server acceptance, reviewed non-synthetic MLS worker/native-web key storage and additive server ciphertext policy remain unfinished; no live pilot activation.
 - [ ] Actual two-account DEV/phone acceptance and relay/provider measurements: blocked by unavailable authorized ICP test sessions, no ICP CLI/real phones and incomplete integration. PROD remains untouched.
 - [x] Compare Signal, WhatsApp, Telegram and Slack; recommend a DEV-first participant-only private-chat pilot with explicit safeguarding, recovery and feature trade-offs.
 - [x] Add no per-message vetKeys calls, optional event-scoped recovery, bounded paid retries, a labeled relay-budget example and a proposed measured 5% cost gate; actual DEV/provider costs remain unmeasured. No live changes or production release.
