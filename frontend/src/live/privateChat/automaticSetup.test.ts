@@ -26,7 +26,7 @@ vi.mock('./browserSetup', () => ({ DevBrowserChatSetup: class {
   async inspect() { return { empty: false, session: [{}] }; }
 } }));
 let stop: (() => void) | undefined;
-afterEach(() => { stop?.(); stop = undefined; fixture.instances.length = 0; });
+afterEach(() => { stop?.(); stop = undefined; fixture.instances.length = 0; fixture.principal = 'h5lly-yyaaa-aaac5-aadqq-cai'; });
 const dev = { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
   canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } };
 describe('automatic DEV encryption scope', () => {
@@ -57,6 +57,41 @@ describe('automatic DEV encryption scope', () => {
       const second = await acquireAutomaticDevSetup(fixture.principal, 'isolated-dm');
       expect(second?.setup).not.toBe(first?.setup); second?.release();
     } finally { fixture.target.canisterIds.messaging_domain = dev.canisterIds.messaging_domain; first?.release(); }
+  });
+  it('switches A to B to A on one device without retaining the signed-out account connection', async () => {
+    const accountA = fixture.principal;
+    const accountB = 'f4s7b-4qaaa-aaac5-aad5a-cai';
+    stop = startAutomaticDevEncryption(accountA);
+    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.principal === accountA && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
+    const first = await acquireAutomaticDevSetup(accountA, 'one-device-dm');
+    expect(first).toBeDefined();
+    stop(); stop = undefined;
+    expect(first?.setup.close).toHaveBeenCalledTimes(1);
+
+    fixture.principal = accountB;
+    stop = startAutomaticDevEncryption(accountB);
+    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.principal === accountB && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
+    const second = await acquireAutomaticDevSetup(accountB, 'one-device-dm');
+    expect(second).toBeDefined();
+    expect(second?.setup.binding().principal).toBe(accountB);
+    expect(second?.setup).not.toBe(first?.setup);
+    await expect(acquireAutomaticDevSetup(accountA, 'one-device-dm')).rejects.toMatchObject({ stage: 'session' });
+    // Late cleanup from A cannot release/discard B's connection.
+    first?.release(); first?.discard();
+    expect(second?.setup.close).not.toHaveBeenCalled();
+    stop(); stop = undefined;
+    expect(second?.setup.close).toHaveBeenCalledTimes(1);
+
+    const previousInstances = fixture.instances.length;
+    fixture.principal = accountA;
+    stop = startAutomaticDevEncryption(accountA);
+    await vi.waitFor(() => expect(fixture.instances.slice(previousInstances).find(instance => instance.scope.principal === accountA && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
+    const restored = await acquireAutomaticDevSetup(accountA, 'one-device-dm');
+    expect(restored).toBeDefined();
+    expect(restored?.setup.binding().principal).toBe(accountA);
+    expect(restored?.setup).not.toBe(first?.setup);
+    expect(restored?.setup).not.toBe(second?.setup);
+    second?.release(); restored?.release();
   });
   it('permits only the two pinned DEV messaging authorities', () => {
     expect(isAutomaticDevTarget(dev)).toBe(true);

@@ -21,6 +21,13 @@
 
 ## Validation and limits
 
+### Two accounts on one device
+
+- Separate browser profiles are not required when accounts take turns. A persistent browser retains distinct principal/deployment-scoped sealed device keys and chat ratchets; sign-out closes the old account's workers, connections and pending work without deleting its sealed records. A second account cannot unlock the first account's records.
+- Added a real-WASM Chromium regression with only one account connection active at a time in the same page/origin/IndexedDB: alternate A/B setup without codes, recover an injected lost Welcome reply, then exchange and read back five exact encrypted messages across repeated account switches. Only two distinct enrollment signatures and one Welcome are created; established chats do not repeat package/consent setup.
+- The full offline browser suite now has 12 groups. This is synthetic service-fixture evidence, not a live Internet Identity sign-in or a physical-phone test; live DEV acceptance remains unverified.
+- Automatic setup no longer returns the laboratory setup code while awaiting consent/Welcome. Manual offline acceptance remains unchanged.
+
 - Locked OpenMLS Rust tests: 12 passed, including fresh packages for separate DMs with the same retained signer and refused foreign-account/device/deployment rebinding.
 - Offline real-WASM Chromium checks: 11 groups passed, including automatic two-account enrollment, no-code public exchange, waiting without plaintext, lost-Welcome exact readback, bidirectional decrypted messages and history reopening.
 - Focused frontend encryption tests: 85 passed. Compiled Motoko package assertions, messaging service check, all 17 Candid contracts and edited-reader lint passed. Library fixtures are **not** signed-in DEV account acceptance.
@@ -38,8 +45,16 @@ Website: https://h2knm-vaaaa-aaac5-aadqa-cai.icp.net
 
 This verifies deployment, not authenticated enrollment or actual two-account delivery. PROD, email, existing conversations and accounts were not modified during this verification.
 
-1. Sign into two existing DEV Internet Identity accounts in separate persistent browser profiles on the normal DEV website.
+1. Use two existing DEV Internet Identity accounts on the normal DEV website. They may take turns in the **same persistent browser on one device**; separate persistent profiles are optional for simultaneous testing.
 2. Both accounts must share the test club. Start a brand-new empty DM normally; do not add any URL parameters or exchange codes.
 3. Keep both profiles open in Ignite. Confirm the encrypted status, send a distinctive Unicode message, reply and reopen both profiles.
 4. Confirm both screens retain the exact messages and the canister stores ciphertext-only records. Check an unopened peer waits with no plaintext send.
 5. Measure the approved cold/warm speed and matched ongoing resource gates before any broader/native/PROD release.
+
+### Same-browser acceptance
+
+1. Sign in as A and open a brand-new empty DM with B. Sign out normally, then sign in as B in the same browser and open that DM.
+2. During initial setup, alternate back to A and B as needed until each has completed authenticated setup. The other account can be signed out; its published public package remains available. No codes or special addresses are used, and nothing is sent as plaintext while waiting.
+3. Send as A, sign out, sign in as B, open the same DM and confirm the exact decrypted message; reply, switch back to A and verify the reply and retained history.
+4. Do not clear site data or use disposable private browsing: stored sealed keys are required for history. Only one account is signed in at a time; two ordinary tabs share the browser's sign-in and are not independent accounts.
+5. Confirm real DEV delivery and phone timing separately. These steps do not authorize native/PROD encryption or recover deleted browser keys.

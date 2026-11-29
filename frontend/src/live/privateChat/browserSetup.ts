@@ -257,7 +257,7 @@ export class DevBrowserChatSetup {
       }
       if (!this.automatic) record = await this.enroll(record, payload);
       const own = await this.offer(record.scope, payload);
-      const code = encodeSetupOffer(own);
+      const code = this.automatic ? '' : encodeSetupOffer(own);
       if (this.automatic) {
         const service = this.service as AutomaticSetupService;
         ok(await this.call(() => service.publish_private_chat_package(record.scope.conversationId, {

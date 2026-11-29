@@ -834,3 +834,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Decrypt incoming ciphertext for retained/recent DEV chats on exact-DM socket pokes and foreground recovery without overlapping ratchets; queue pokes received during an active read/send and keep hidden browser tabs paused until resume.
 - [x] Verify the speed improvements: 94 focused tests in each sign-in mode (188 total), edited-reader lint and preview compilation pass; eleven real-WASM offline groups pass on desktop and phone-emulated Chromium. Evidence: docs/encryption/automatic-dev-dms-2026-11-30.md. No backend, PROD, native, email or existing-history conversion.
 - [ ] Verify this follow-up's DEV deployment and real two-account/physical-phone latency/cost acceptance; no usable member Internet Identity sessions or physical phone are available here.
+
+## Same-device encrypted account switching
+- [x] Verify account-runtime A/B/A isolation and offline real-WASM two-account switching in one persistent browser: separate sealed keys, five exact ciphertext-only messages, restored history, signed-out connection refusal, no codes and no repeated established setup. Twelve phone-emulated Chromium groups pass; real DEV sign-in is not claimed.
+- [x] Document one-device setup and retain the real-account/physical-phone acceptance hold; no PROD or native changes.
+- [ ] Real two-account same-browser DEV send/readback: requires Paul's existing Internet Identity sessions and phone; deployment of the no-code return correction also needs verification.

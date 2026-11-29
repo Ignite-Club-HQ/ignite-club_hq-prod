@@ -69,7 +69,7 @@ window.check = verify().then(result => { document.querySelector('#result').textC
                 page.on('pageerror', lambda e: errors.append(str(e)))
                 await page.goto(origin, wait_until='domcontentloaded')
                 result = await asyncio.wait_for(page.evaluate('() => window.check'), timeout=120)
-                assert result['passed'] == 11, result
+                assert result['passed'] == 12, result
                 assert not unexpected, unexpected
                 assert not errors, errors
                 result['browserProfile'] = 'phone-emulation' if phone else 'desktop'

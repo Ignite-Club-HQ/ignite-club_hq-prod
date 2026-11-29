@@ -103,6 +103,8 @@ export async function verify() {
     tests.push('durable nonextractable browser keys, actual worker enrollment signatures, two-party setup codes, exact lost-Welcome readback, bidirectional messages and browser reopening');
     await verifyBrowserSetup(base, true);
     tests.push('automatic sign-in enrollment, public-package exchange without codes, peer wait, exact lost-Welcome recovery, bidirectional ciphertext and restored histories');
+    await verifyBrowserSetup(base, true, true);
+    tests.push('one persistent browser alternates A/B sign-in, restores separate sealed keys, decrypts five queued messages and refuses signed-out connections without codes');
     await verifyBrowserVault(base);
     tests.push('browser vault rejects foreign-account records, device/key replacement, stale CAS, closed sessions and cancellation during key sealing');
     return { passed: tests.length, tests, offlineOnly: true, authenticatedDevAcceptance: false,

@@ -3,9 +3,9 @@ const assert = (ok, message) => { if (!ok) throw new Error(message); };
 const equal = (a, b) => a.length === b.length && Array.from(a).every((v, i) => v === b[i]);
 
 // Exact service-shaped fixture, NOT signed-in users or an installed canister.
-export async function verifyBrowserSetup(base, automatic = false) {
-  const owners = (automatic ? [31, 32] : [21, 22]).map(n => Principal.fromUint8Array(new Uint8Array([n, 2, 3, 2])));
-  const scopes = owners.map(principal => ({ ...base, conversationId: automatic ? 'offline-automatic-dm' : 'offline-browser-setup', principal: principal.toText(), deviceId: 'browser-setup-slot' }));
+export async function verifyBrowserSetup(base, automatic = false, sameDevice = false) {
+  const owners = (sameDevice ? [51, 52] : automatic ? [31, 32] : [21, 22]).map(n => Principal.fromUint8Array(new Uint8Array([n, 2, 3, 2])));
+  const scopes = owners.map(principal => ({ ...base, conversationId: sameDevice ? 'offline-one-device-dm' : automatic ? 'offline-automatic-dm' : 'offline-browser-setup', principal: principal.toText(), deviceId: 'browser-setup-slot' }));
   const registries = owners.map(() => ({ revision: 0n, devices: [], pending: [] }));
   const offers = new Map();
   const receipts = []; let session; let loseWelcome = true; let verifiedSignatures = 0; let welcomes = 0;
@@ -94,7 +94,74 @@ export async function verifyBrowserSetup(base, automatic = false) {
       },
     };
   };
-  const make = i => new DevBrowserChatSetup(scopes[i], service(i), undefined, automatic);
+  let signedIn = -1;
+  const make = i => {
+    const endpoints = service(i);
+    const actor = sameDevice ? Object.fromEntries(Object.entries(endpoints).map(([name, call]) => [name, async (...args) => {
+      assert(signedIn === i, 'only the currently signed-in account can call the service');
+      return call(...args);
+    }])) : endpoints;
+    return new DevBrowserChatSetup(scopes[i], actor, undefined, automatic);
+  };
+  if (sameDevice) {
+    let current;
+    const switchTo = async i => {
+      const previous = current;
+      previous?.close(); signedIn = i;
+      if (previous) {
+        let refused = false; try { await previous.advance(); } catch (error) { refused = error.stage === 'session'; }
+        assert(refused, 'signed-out account cannot reuse its encryption connection');
+      }
+      current = make(i); return current;
+    };
+    try {
+      // Only one account/worker session is active, all using this page's same
+      // origin and IndexedDB. No second context, storage partition or codes.
+      let ready = false;
+      const readyAccounts = new Set();
+      for (let turn = 0; turn < 12; turn++) {
+        const index = turn % 2;
+        const setup = await switchTo(index);
+        let progress;
+        try { progress = await setup.advance(); }
+        catch (error) {
+          assert(error.stage === 'delivery' && welcomes === 1 && !loseWelcome, 'only the injected lost-Welcome reply is recoverable');
+          continue;
+        }
+        if (progress.kind === 'setup') assert(progress.code === '' && progress.waiting, 'switching never requires codes or plaintext fallback');
+        if (progress.kind === 'ready') readyAccounts.add(index);
+        if (index === 0 && readyAccounts.size === 2) { ready = true; break; }
+      }
+      assert(ready && verifiedSignatures === 2 && welcomes === 1, 'alternating sign-in establishes two distinct accounts without new devices');
+      const readySetup = await current.advance();
+      await readySetup.session.refresh();
+      assert(await readySetup.session.send('One phone: A sends encrypted ⚽'), 'A sends after sequential setup');
+      const writes = packageWrites, prepared = prepares;
+      const expected = ['One phone: A sends encrypted ⚽'];
+      for (let turn = 0; turn < 4; turn++) {
+        const index = turn % 2 ? 0 : 1;
+        const setup = await switchTo(index), progress = await setup.advance();
+        assert(progress.kind === 'ready', 'each account restores its own sealed ratchet');
+        await progress.session.refresh();
+        assert(JSON.stringify(progress.session.getSnapshot().messages.map(m => m.body)) === JSON.stringify(expected), 'newly signed-in account decrypts all exact queued text');
+        const text = `One phone: account ${index} reply ${turn} ⚽`;
+        assert(await progress.session.send(text), 'switched account sends encrypted reply'); expected.push(text);
+      }
+      const final = await (await switchTo(1)).advance(); await final.session.refresh();
+      assert(JSON.stringify(final.session.getSnapshot().messages.map(m => m.body)) === JSON.stringify(expected), 'receiver reads final reply after another sign-in');
+      assert(verifiedSignatures === 2 && welcomes === 1 && packageWrites === writes && prepares === prepared, 'switching preserves enrolled keys and never repeats group setup');
+      const vaults = await Promise.all(scopes.map(scope => BrowserDeviceVault.open(scope)));
+      try {
+        const records = await Promise.all(vaults.map(vault => vault.read()));
+        assert(records.every(record => record && !record.key.extractable), 'both accounts retain nonextractable sealed keys in one browser');
+        let refused = false; try { await vaults[1].unlock(records[0]); } catch (error) { refused = error.stage === 'scope'; }
+        assert(refused, 'B cannot unlock A device record after switching');
+        assert(!equal(registries[0].devices[0].signing_key, registries[1].devices[0].signing_key), 'same physical device has separate account signing keys');
+      } finally { vaults.forEach(vault => vault.close()); }
+      assert(receipts.length === 5 && receipts.every(r => !new TextDecoder().decode(r.envelope.ciphertext).includes('One phone:')), 'all five same-device messages are stored only as ciphertext');
+      return { verifiedSignatures, welcomes, messages: receipts.length, sameBrowser: true, offlineOnly: true };
+    } finally { current?.close(); signedIn = -1; }
+  }
   let a = make(0), b = make(1);
   try {
     if (automatic) {
