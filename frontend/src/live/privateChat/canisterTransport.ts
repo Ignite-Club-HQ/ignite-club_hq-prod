@@ -6,8 +6,11 @@ import type { CiphertextReceipt, CurrentPrivateChat, DevCiphertextTransport, Del
 import { boundedId, canonicalPrincipal, conversationKey, decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import type { MlsCiphertext } from './workerProtocol';
 
-type Service = Pick<_SERVICE, 'read_private_chat_state' | 'send_private_chat_ciphertext' |
-  'read_private_chat_ciphertext' | 'read_private_chat_ciphertext_page'>;
+type TransportMethod = 'read_private_chat_state' | 'send_private_chat_ciphertext' |
+  'read_private_chat_ciphertext' | 'read_private_chat_ciphertext_page';
+type Service = {
+  [Method in TransportMethod]: (...args: Parameters<_SERVICE[Method]>) => ReturnType<_SERVICE[Method]>;
+};
 type Session = Extract<Awaited<ReturnType<Service['read_private_chat_state']>>, { Ok: unknown }>['Ok'];
 type Receipt = Extract<Awaited<ReturnType<Service['send_private_chat_ciphertext']>>, { Ok: unknown }>['Ok'];
 type Envelope = Parameters<Service['send_private_chat_ciphertext']>[1];
