@@ -4,7 +4,16 @@
 
 The actual DirectMessagePage now has an explicit encrypted DEV entry. Browser key custody, worker enrollment signing, public setup-code exchange, both-owner consent, durable encrypted Welcome handling and the existing encrypted send/receive screen are connected in code.
 
-**Live DEV has not been enabled or verified in this task.** Paul approved eligibility for **all currently admitted DEV Internet Identity accounts** at 08:12 UTC; no named account-ID allowlist is needed. The explicit DEV permission must still be configured on the existing messaging canister and the reviewed code/worker assets deployed through the existing DEV process. No live canister configuration, account mutation, new identity, private-key export, PROD, mainnet, Supabase or CI change was performed.
+**DEV code and worker assets are deployed; encrypted-message activation and signed-in delivery are not verified.** Paul approved eligibility for **all currently admitted DEV Internet Identity accounts** at 08:12 UTC and requested activation after the connection is live at 08:19 UTC; no named account-ID allowlist is needed. The explicit DEV permission still needs an authorized governor configuration/reload operation. No activation mutation, account mutation, new identity, private-key export, PROD, mainnet, Supabase or CI change was performed in this verification task.
+
+### Live deployment evidence
+
+- The reviewed source commit `df5a4d982c464d9e4062ab428d383b1bdb4d7c80` is present in `Ignite-Club-HQ/ignite-club_hq-prod`.
+- [DEV automatic deployment run 46242018886](https://github.com/Ignite-Club-HQ/ignite-club_hq-prod/actions/runs/46242018886) reports successful gate, source build, backend and frontend jobs for that exact commit. Backend job: `141281563086`; frontend job: `141282091832`. These were not skipped.
+- The live DEV website serves `DevEncryptedConversation-BRK3HtHE.js`, containing the protected vault closure guard, and `/assets/worker-5CEJgY-N.js`.
+- The live worker's `/assets/ignite_dev_private_chat_mls_bg-DAKndJms.wasm` SHA-256 matches the tested committed bytes: `9b510b93fae2367b4346209383c1596fcdbff85ae8e1dacb13f8db09594e3ae8`.
+
+This establishes deployment/asset availability, **not successful signed-in device setup or real ciphertext delivery**. The existing GitHub governor credential is used by the upgrade workflow, but no local governor credential or connected OpenCloud execution tool is available in this session, and the existing upgrade workflow does not expose a private-chat flag activation/reload operation. Do not extract/export the governor key or bypass admission to work around that. Activation is blocked on an authorized execution path using that existing governor; it was not run or scheduled here.
 
 The explicit entry is the normal direct-conversation address with `?encrypted=1`. That parameter requests the test screen; it does not authorize encryption. Only the server's pinned DEV configuration, current account admissions and exact conversation participants do that. Eligibility for all DEV accounts does not let anybody read someone else's DM. Existing ordinary chat routes remain unchanged.
 
