@@ -87,10 +87,19 @@ export class DevBrowserChatSetup {
       console.warn('[private-chat] setup call unavailable'); throw new PrivateChatError('delivery');
     } finally { clearTimeout(timer); this.lifetime.signal.removeEventListener('abort', cancel); }
   }
+  private recentOpening?: { at: number; setup: Setup };
   async inspect(): Promise<Setup> {
     const setup = ok(await this.call(() => this.service.read_private_chat_setup(this.base.conversationId)));
     if (!setup.enabled) throw new PrivateChatError('held');
+    this.recentOpening = { at: Date.now(), setup };
     return setup;
+  }
+  // Reuse a server answer read moments ago (single use) instead of paying
+  // another consensus round trip; every later write is still server-checked.
+  private async openingSetup(): Promise<Setup> {
+    const recent = this.recentOpening; this.recentOpening = undefined;
+    if (recent && Date.now() - recent.at < 3_000) return recent.setup;
+    return this.inspect();
   }
   private async withWorker<T>(snapshot: Uint8Array | undefined, scope: PrivateChatScope,
     run: (worker: MlsWorkerPort) => Promise<T>): Promise<T> {
@@ -245,7 +254,7 @@ export class DevBrowserChatSetup {
         await this.screen.loadSavedHistory();
         this.check(); return { kind: 'ready', session: this.screen };
       }
-      const opening = await this.inspect();
+      const opening = await this.openingSetup();
       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
       const loaded = this.automatic ? await this.loadAutomaticDevice() : await this.loadDevice();
       let record = loaded.record; payload = loaded.payload;
@@ -284,13 +293,16 @@ export class DevBrowserChatSetup {
       const members = [own, peer].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
         owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
       }));
+      // Package check reads run alongside prepare (independent server reads).
+      const setupRead = this.inspect();
+      setupRead.catch(() => undefined);
       let session = ok(await this.call(() => this.service.prepare_private_chat(record.scope.conversationId, members)));
       let roster = this.validateSession(session, own, peer);
       if (!session.accepted.some(p => p.toText() === own.principal)) {
         session = ok(await this.call(() => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
         roster = this.validateSession(session, own, peer);
       }
-      const setup = await this.inspect();
+      const setup = await setupRead;
       for (const offer of [own, peer]) {
         const pkg = setup.packages.find(p => p.owner.toText() === offer.principal && p.device_id === offer.deviceId);
         if (!pkg || !sameBytes(pkg.key_package_digest, offer.keyPackageDigest)) throw new PrivateChatError('link');
@@ -313,7 +325,7 @@ export class DevBrowserChatSetup {
         });
         payload.snapshot.fill(0); payload.snapshot = output.snapshot; payload.welcome = output.welcome; payload.stage = 'group';
         if (!payload.welcome || payload.welcome.length > 16_384) throw new PrivateChatError('scope');
-        await this.inspect(); record = await this.save(record, payload); // exact Welcome + candidate before publication
+        [, record] = await Promise.all([this.inspect(), this.save(record, payload)]); // exact Welcome + candidate before publication
       }
       if (!payload.welcome) throw new PrivateChatError('storage');
       if (initiator && session.welcome.length === 0) {
