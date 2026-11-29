@@ -21,6 +21,14 @@
 
 ## Real-account acceptance after the normal DEV update
 
+### Deployment verified — 29 November, 20:50 UTC
+
+GitHub run `46307966723` deployed commit `47105b06cb6899b28d368cf5d84adb4fe7756f92` automatically before the follow-up deployment request. Both the backend upgrade job and frontend sync job succeeded; no duplicate deployment was dispatched. The served website now includes `automaticSetup-DgfyAtiq.js`, imported by the normal DM page. Both DEV messaging canisters expose matching signatures for public-package publication/read, setup read, Welcome publication and ciphertext-page read. Certified interfaces differ in formatting/type ordering from the checked-in file; full byte equality is not claimed. The signed-out DEV sign-in page renders without page errors.
+
+Website: https://h2knm-vaaaa-aaac5-aadqa-cai.icp.net
+
+This verifies deployment, not authenticated enrollment or actual two-account delivery. PROD, email, existing conversations and accounts were not modified during this verification.
+
 1. Sign into two existing DEV Internet Identity accounts in separate persistent browser profiles on the normal DEV website.
 2. Both accounts must share the test club. Start a brand-new empty DM normally; do not add any URL parameters or exchange codes.
 3. Keep both profiles open in Ignite. Confirm the encrypted status, send a distinctive Unicode message, reply and reopen both profiles.
