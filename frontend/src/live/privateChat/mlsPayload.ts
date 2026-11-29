@@ -1,17 +1,19 @@
-import { boundedId, canonicalPrincipal, PrivateChatError } from './scope';
+import { boundedId, canonicalPrincipal, decimal, PrivateChatError } from './scope';
 import { MAX_DEVICE_STATE_BYTES } from './sealedState';
 import type { RetainedMessage } from './historyRecovery';
 import type { MlsCiphertext, MlsRoster } from './workerProtocol';
 
 export type StoredOutbox = Readonly<{ envelope: MlsCiphertext; status: 'pending' | 'acknowledged' }>;
-export type MlsPayload = { version: 1; snapshot: Uint8Array; history: RetainedMessage[]; outbox: StoredOutbox[] };
+export type MlsPayload = { version: 1; snapshot: Uint8Array; history: RetainedMessage[]; outbox: StoredOutbox[]; deliverySequence?: string };
 export type MlsMutation =
   | { kind: 'send'; envelope: MlsCiphertext; roster: MlsRoster; body: string; sentAtMs: number }
   | { kind: 'receive'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number }
+  | { kind: 'deliver'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number; sequence: string }
   | { kind: 'acknowledge'; messageId: string };
 
 export function pack(value: unknown): Uint8Array {
-  const result = new TextEncoder().encode(JSON.stringify(value, (_key, v) => v instanceof Uint8Array ? { bytes: Array.from(v) } : v));
+  const result = new TextEncoder().encode(JSON.stringify(value, (_key, v) =>
+    ArrayBuffer.isView(v) && Object.prototype.toString.call(v) === '[object Uint8Array]' ? { bytes: Array.from(v as Uint8Array) } : v));
   if (result.length > MAX_DEVICE_STATE_BYTES) throw new PrivateChatError('storage');
   return result;
 }
@@ -31,9 +33,11 @@ export function unpack<T>(bytes: Uint8Array): T {
 
 export function readPayload(bytes: Uint8Array): MlsPayload {
   const p = unpack<MlsPayload>(bytes);
-  if (!p || Object.keys(p).sort().join(',') !== 'history,outbox,snapshot,version' || p.version !== 1 ||
+  const fields = p && Object.keys(p).sort().join(',');
+  if (!p || !['history,outbox,snapshot,version', 'deliverySequence,history,outbox,snapshot,version'].includes(fields) || p.version !== 1 ||
       !(p.snapshot instanceof Uint8Array) || !Array.isArray(p.history) || p.history.length > 256 ||
       !Array.isArray(p.outbox) || p.outbox.length > 256) throw new PrivateChatError('storage');
+  if (p.deliverySequence !== undefined) decimal(p.deliverySequence);
   const ids = new Set<string>();
   for (const message of p.history) {
     boundedId(message.id); canonicalPrincipal(message.author);

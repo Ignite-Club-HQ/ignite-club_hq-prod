@@ -39,6 +39,8 @@ import BroadcastReadPolicy "broadcastReadPolicy";
 import PrivateProfileAudience "../../shared/PrivateProfileAudience";
 import PrivateChatDevices "privateChatDevices";
 import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
+import PrivateChatCiphertext "privateChatCiphertext";
+import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -59,6 +61,7 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let removalReceiver = RemovalReceiver.Gate(AccountProtection.removalEnabled(accountProtectionMode), accountAdmissionAuthority, removal_intents, removal_subjects, removal_active);
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
   var private_chat_devices : PrivateChatDevices.Registry;
+  var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   func privateChatTarget() : Bool {
     accountAdmissionEnabled and PrivateChatDevices.devAuthority(Principal.fromActor(this), accountAdmissionAuthority)
   };
@@ -1094,6 +1097,7 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
+    if (private_chat_ciphertext.get(conv.id) != null) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
       conversation_id = conv.id;
@@ -1618,6 +1622,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (private_chat_ciphertext.get(conversation_id) != null) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -6650,4 +6655,39 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   include PrivateChatDeviceEndpoints(private_chat_devices, Principal.fromActor(this), privateChatTarget,
     admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
+  func privateChatParticipants(id : Text) : [Principal] {
+    switch (conversations.find(func c = c.id == id)) {
+      case (?c) { if (c.club_id == "dm" and c.team_id == null) c.participants else [] };
+      case null [];
+    }
+  };
+  func privateChatEmpty(id : Text) : Bool {
+    switch (conversations.find(func c = c.id == id)) {
+      case (?c) { c.next_sequence == 1 and not messages.any(func m = m.conversation_id == id) };
+      case null false;
+    }
+  };
+  func authorizePrivateChat(caller : Principal, id : Text) : async () {
+    auth(caller);
+    let opening = conversations.find(func c = c.id == id) ?? throw Error.reject("Direct conversation not found");
+    if (opening.club_id != "dm" or opening.team_id != null or opening.participants.size() != 2 or
+      opening.participants[0] == opening.participants[1] or not opening.participants.any(func p = p == caller))
+      throw Error.reject("Exact participant-only DM required");
+    let peer = opening.participants.find(func p = p != caller) ?? throw Error.reject("Direct conversation peer required");
+    if (not removalReceiver.enter(peer)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await admitAccount(caller);
+      await admitAccount(peer);
+      if (conversations.find(func c = c.id == id) != ?opening or convFenced(id) or
+        removalReceiver.denied(caller) or removalReceiver.denied(peer) or isBlockedPair(caller, peer))
+        throw Error.reject("Direct conversation authorization changed");
+      switch (getGroupMetadataFor(id)) {
+        case (?m) { if (m.deleted or m.kind != "direct" or m.admin_only_posting) throw Error.reject("Exact active direct conversation required") };
+        case null {};
+      };
+    } finally { removalReceiver.leave(peer) }
+  };
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, Principal.fromActor(this),
+    privateChatTarget, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
+    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate);
 }

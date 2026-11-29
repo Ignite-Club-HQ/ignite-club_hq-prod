@@ -1,6 +1,6 @@
 import type { CandidateFactory, ProtocolCandidate } from './candidateCommit';
 import { pack, readPayload, unpack, type MlsMutation, type MlsPayload } from './mlsPayload';
-import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+import { decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import type { MlsWorkerFactory, MlsWorkerPort } from './workerProtocol';
 
 export class MlsCandidateFactory implements CandidateFactory {
@@ -28,8 +28,22 @@ export class MlsCandidateFactory implements CandidateFactory {
           state.outbox = state.outbox.map(entry => entry === item ? { ...entry, status: 'acknowledged' } : entry);
           return;
         }
-        if (op.kind !== 'send' && op.kind !== 'receive') throw new PrivateChatError('scope');
+        if (op.kind !== 'send' && op.kind !== 'receive' && op.kind !== 'deliver') throw new PrivateChatError('scope');
         const header = op.envelope.header;
+        if (op.kind === 'deliver') {
+          if (decimal(op.sequence) !== decimal(state.deliverySequence ?? '0') + 1n) throw new PrivateChatError('conflict');
+          if (header.senderPrincipal === this.scope.principal && header.senderDeviceId === this.scope.deviceId) {
+            const item = state.outbox.find(item => item.envelope.header.messageId === header.messageId);
+            const own = item?.envelope.header;
+            if (!item || !own || own.conversation !== header.conversation || own.revision !== header.revision || own.epoch !== header.epoch ||
+                own.senderPrincipal !== header.senderPrincipal || own.senderDeviceId !== header.senderDeviceId || own.messageId !== header.messageId ||
+                item.envelope.ciphertext.length !== op.envelope.ciphertext.length ||
+                !item.envelope.ciphertext.every((byte, index) => byte === op.envelope.ciphertext[index])) throw new PrivateChatError('delivery');
+            state.outbox = state.outbox.map(entry => entry === item ? { ...entry, status: 'acknowledged' } : entry);
+            state.deliverySequence = op.sequence;
+            return;
+          }
+        }
         if (!Number.isSafeInteger(op.sentAtMs) || op.sentAtMs < 0 || state.history.some(m => m.id === header.messageId)) throw new PrivateChatError('conflict');
         let plaintext: Uint8Array | undefined;
         try {
@@ -59,6 +73,7 @@ export class MlsCandidateFactory implements CandidateFactory {
           }
           state.snapshot.fill(0);
           state.snapshot = await worker.request({ kind: 'snapshot' }, mutationSignal);
+          if (op.kind === 'deliver') state.deliverySequence = op.sequence;
         } finally { plaintext?.fill(0); }
       },
       exportSealedPayload: async () => {

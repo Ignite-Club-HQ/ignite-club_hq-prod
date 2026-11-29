@@ -73,6 +73,79 @@ async function fixture() {
 }
 
 describe('held DEV worker-to-ciphertext delivery coordinator', () => {
+  it('reads ciphertext pages and persists the cursor with decrypted history, without replay on refresh', async () => {
+    const f = await fixture();
+    f.transport.readPage = vi.fn(async after => ({ records: after === '0' ? [{ envelope: f.envelope, sequence: '1', sentAtMs: 123 }] : [] }));
+    expect(await f.chat.sync()).toBe(1);
+    expect((await f.saved()).deliverySequence).toBe('1');
+    expect((await f.chat.history())[0].body).toBe('Received private message ⚽');
+    expect(await f.chat.sync()).toBe(0);
+    expect(f.calls.filter(op => op.kind === 'decrypt')).toHaveLength(1);
+    expect(f.transport.readPage).toHaveBeenLastCalledWith('1', 32, expect.any(AbortSignal));
+  });
+
+  it('failed receiver persistence keeps the delivery cursor and permits genuine retry', async () => {
+    const f = await fixture();
+    f.transport.readPage = async () => ({ records: [{ envelope: f.envelope, sequence: '1', sentAtMs: 123 }] });
+    f.store.fail = true;
+    await expect(f.chat.sync()).rejects.toMatchObject({ stage: 'storage' });
+    expect((await f.saved()).deliverySequence).toBeUndefined();
+    expect((await f.saved()).history).toHaveLength(0);
+    f.store.fail = false;
+    expect(await f.chat.sync()).toBe(1);
+    expect((await f.saved()).deliverySequence).toBe('1');
+  });
+
+  it('an own ciphertext echo advances delivery without decrypting or encrypting again', async () => {
+    const f = await fixture();
+    await f.chat.send('Saved sender text', 'own-message', 123);
+    const receipt = f.rows.get('own-message');
+    if (!receipt) throw new Error('Missing ciphertext receipt');
+    f.transport.readPage = async () => ({ records: [{ ...receipt, sentAtMs: 123 }] });
+    const calls = f.calls.length;
+    expect(await f.chat.sync()).toBe(1);
+    expect(f.calls).toHaveLength(calls);
+    expect((await f.saved()).history).toHaveLength(1);
+    expect((await f.saved()).deliverySequence).toBe('1');
+  });
+
+  it('a modified own echo never advances the delivery cursor', async () => {
+    const f = await fixture();
+    await f.chat.send('Saved sender text', 'own-message', 123);
+    const receipt = f.rows.get('own-message');
+    if (!receipt) throw new Error('Missing ciphertext receipt');
+    const changed = structuredClone(receipt); changed.envelope.ciphertext[0] ^= 1;
+    f.transport.readPage = async () => ({ records: [{ ...changed, sentAtMs: 123 }] });
+    await expect(f.chat.sync()).rejects.toMatchObject({ stage: 'delivery' });
+    expect((await f.saved()).deliverySequence).toBeUndefined();
+  });
+
+  it('a delivery sequence gap never skips a message or changes secure storage', async () => {
+    const f = await fixture();
+    f.transport.readPage = async () => ({ records: [{ envelope: f.envelope, sequence: '2', sentAtMs: 123 }] });
+    await expect(f.chat.sync()).rejects.toMatchObject({ stage: 'scope' });
+    expect((await f.saved()).deliverySequence).toBeUndefined();
+    expect(f.calls).toHaveLength(0);
+  });
+
+  it('revocation during a page read blocks decryption and cursor advancement', async () => {
+    const f = await fixture();
+    f.transport.readPage = async () => {
+      f.transport.authorize = async () => { throw new PrivateChatError('session'); };
+      return { records: [{ envelope: f.envelope, sequence: '1', sentAtMs: 123 }] };
+    };
+    await expect(f.chat.sync()).rejects.toMatchObject({ stage: 'session' });
+    expect((await f.saved()).history).toHaveLength(0);
+    expect((await f.saved()).deliverySequence).toBeUndefined();
+  });
+
+  it('a failed ciphertext page read is not treated as an empty inbox', async () => {
+    const f = await fixture();
+    f.transport.readPage = async () => { throw new PrivateChatError('delivery'); };
+    await expect(f.chat.sync()).rejects.toMatchObject({ stage: 'delivery' });
+    expect((await f.saved()).deliverySequence).toBeUndefined();
+  });
+
   it('uses a common wire scope across two devices and separate sealed storage scopes', () => {
     const peer = { ...scope, principal: other, deviceId: 'device-b' };
     expect(conversationKey(scope)).toBe(conversationKey(peer));

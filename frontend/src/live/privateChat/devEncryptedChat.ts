@@ -8,6 +8,8 @@ import type { MlsCiphertext, MlsHeader, MlsRoster, MlsWorkerFactory } from './wo
 
 export type CurrentPrivateChat = Readonly<{ scope: string; epoch: string; roster: MlsRoster }>;
 export type CiphertextReceipt = Readonly<{ envelope: MlsCiphertext; sequence: string }>;
+export type DeliveredCiphertext = CiphertextReceipt & Readonly<{ sentAtMs: number }>;
+export type CiphertextPage = Readonly<{ records: readonly DeliveredCiphertext[]; nextSequence?: string }>;
 
 // Contract for the FUTURE caller-bound consensus ciphertext endpoints. There
 // is deliberately no legacy send_message adapter, actor cast, or role boolean.
@@ -15,6 +17,7 @@ export interface DevCiphertextTransport {
   authorize(signal: AbortSignal): Promise<CurrentPrivateChat>;
   send(envelope: MlsCiphertext, signal: AbortSignal): Promise<CiphertextReceipt>;
   readExact(messageId: string, signal: AbortSignal): Promise<CiphertextReceipt | undefined>;
+  readPage?(afterSequence: string, limit: number, signal: AbortSignal): Promise<CiphertextPage>;
 }
 
 function sameEnvelope(a: MlsCiphertext, b: MlsCiphertext): boolean {
@@ -167,6 +170,34 @@ export class DevEncryptedChat {
       if (copy.header.conversation !== conversationKey(this.scope) || copy.header.revision !== current.roster.revision || copy.header.epoch !== current.epoch) throw new PrivateChatError('scope');
       const operation = pack({ kind: 'receive', envelope: copy, roster: current.roster, sentAtMs });
       try { await this.session.commit(operation, this.bound(current), this.lifetime.signal); } finally { operation.fill(0); }
+    });
+  }
+
+  // Persist the delivery cursor WITH each decrypted candidate. A failed save,
+  // page read or revoked membership cannot advance it or lose unread ciphertext.
+  sync(): Promise<number> {
+    return this.serial(async () => {
+      if (!this.transport.readPage) throw new PrivateChatError('held');
+      const current = await this.current();
+      const state = await this.state();
+      let cursor = state.deliverySequence ?? '0';
+      state.snapshot.fill(0);
+      const page = await this.transport.readPage(cursor, 32, this.lifetime.signal);
+      this.check();
+      if (!Array.isArray(page.records) || page.records.length > 32) throw new PrivateChatError('scope');
+      let received = 0;
+      for (const receipt of page.records) {
+        const envelope = structuredClone(receipt.envelope);
+        if (decimal(receipt.sequence) !== decimal(cursor) + 1n || envelope.header.conversation !== conversationKey(this.scope) ||
+            envelope.header.revision !== current.roster.revision || envelope.header.epoch !== current.epoch) throw new PrivateChatError('scope');
+        const operation = pack({ kind: 'deliver', envelope, roster: current.roster, sentAtMs: receipt.sentAtMs, sequence: receipt.sequence });
+        try { await this.session.commit(operation, this.bound(current), this.lifetime.signal); }
+        finally { operation.fill(0); }
+        cursor = receipt.sequence;
+        received += 1;
+      }
+      if (page.nextSequence !== undefined && (page.records.length !== 32 || page.nextSequence !== cursor)) throw new PrivateChatError('scope');
+      return received;
     });
   }
 

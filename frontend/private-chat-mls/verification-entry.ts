@@ -4,3 +4,4 @@ export { DevEncryptedChat } from '../src/live/privateChat/devEncryptedChat';
 export { IndexedDbStateStore, openState } from '../src/live/privateChat/sealedState';
 export { BrowserMlsWorker } from '../src/live/privateChat/mlsWorkerClient';
 export { scopeKey, conversationKey } from '../src/live/privateChat/scope';
+export { CanisterCiphertextTransport } from '../src/live/privateChat/canisterTransport';

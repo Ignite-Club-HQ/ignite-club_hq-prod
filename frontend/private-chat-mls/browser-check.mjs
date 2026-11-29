@@ -1,5 +1,5 @@
 import init, { DevMlsDevice } from './private-chat-mls/pkg/ignite_dev_private_chat_mls.js';
-import { Principal, DevEncryptedChat, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
+import { Principal, DevEncryptedChat, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
 
 const encode = v => new TextEncoder().encode(JSON.stringify(v));
 const assert = (ok, label) => { if (!ok) throw new Error(label); };
@@ -94,7 +94,65 @@ export async function verify() {
     await rejected(() => openState(bScope, stored.revision, keys[1], stored), 'other device cannot unlock local state');
     assert(!new TextDecoder().decode(stored.ciphertext).includes('Offline worker private text'), 'persisted record contains no readable text');
     tests.push('sealed history cannot be opened by the other participant device key');
+    await verifyTypedDelivery(base, store, keys);
+    tests.push('real WASM workers use typed canister-contract fixture pages with sealed delivery cursors and no refresh replay');
     return { passed: tests.length, tests, offlineOnly: true, authenticatedDevAcceptance: false,
       roundtripMaxMs: Math.max(...times), sends: sendCount };
   } finally { aChat.close(); bChat.close(); store.close(); }
+}
+
+// Exact service-shaped fixture, NOT an installed DEV canister or signed-in account.
+async function verifyTypedDelivery(base, store, keys) {
+  const aOwner = Principal.fromUint8Array(new Uint8Array([10, 11, 12, 2]));
+  const bOwner = Principal.fromUint8Array(new Uint8Array([13, 14, 15, 2]));
+  const aScope = { ...base, conversationId: 'offline-typed-delivery', principal: aOwner.toText(), deviceId: 'device-a' };
+  const bScope = { ...base, conversationId: 'offline-typed-delivery', principal: bOwner.toText(), deviceId: 'device-b' };
+  const a = new DevMlsDevice(encode(aScope)); const b = new DevMlsDevice(encode(bScope));
+  const roster = { revision: '1', members: [
+    { principal: aScope.principal, deviceId: 'device-a', signingKey: Array.from(a.signing_public_key()) },
+    { principal: bScope.principal, deviceId: 'device-b', signingKey: Array.from(b.signing_public_key()) },
+  ] };
+  a.create_group();
+  const welcome = a.add_member(b.key_package(), encode(roster.members[1]));
+  b.join(welcome, encode(roster));
+  const aState = a.snapshot(), bState = b.snapshot(); a.free(); b.free();
+  const records = []; let sequence = 0n;
+  const service = {
+    read_private_chat_state: async () => ({ Ok: { conversation_id: aScope.conversationId, revision: 1n, epoch: 1n,
+      accepted: [aOwner, bOwner], welcome: [welcome], records: [], next_sequence: sequence + 1n,
+      members: roster.members.map((m, i) => ({ owner: i ? bOwner : aOwner, device_id: m.deviceId,
+        signing_key: new Uint8Array(m.signingKey), registry_revision: 2n })) } }),
+    send_private_chat_ciphertext: async (id, envelope) => {
+      assert(id === aScope.conversationId, 'exact canister conversation');
+      assert(Object.keys(envelope).sort().join(',') === 'ciphertext,header', 'no plaintext in canister write');
+      const receipt = { envelope, sequence: ++sequence, created_at_ms: 2000n + sequence };
+      records.push(receipt); return { Ok: receipt };
+    },
+    read_private_chat_ciphertext: async (_id, _device, messageId) => ({ Ok: records.filter(r => r.envelope.header.message_id === messageId) }),
+    read_private_chat_ciphertext_page: async (_id, _device, after, limit) => {
+      const remaining = records.filter(r => r.sequence > after), page = remaining.slice(0, Number(limit));
+      return { Ok: { records: page, next_sequence: remaining.length > page.length ? [page.at(-1).sequence] : [] } };
+    },
+  };
+  const aChat = new DevEncryptedChat(aScope, keys[0], store, new CanisterCiphertextTransport(aScope, service), () => new BrowserMlsWorker());
+  let bChat = new DevEncryptedChat(bScope, keys[1], store, new CanisterCiphertextTransport(bScope, service), () => new BrowserMlsWorker());
+  try {
+    await aChat.initialize(aState); await bChat.initialize(bState); aState.fill(0); bState.fill(0);
+    for (let i = 0; i < 10; i++) {
+      const [sender, receiver] = i % 2 ? [bChat, aChat] : [aChat, bChat];
+      const body = `Typed ciphertext delivery ${i} ⚽`;
+      await sender.send(body, `typed-${i}`, 2000 + i);
+      assert(await receiver.sync() > 0, 'receiver delivers a ciphertext page');
+      assert((await receiver.history()).at(-1).body === body, 'typed receiving worker decrypts exact text');
+      await sender.sync();
+      assert(await receiver.sync() === 0, 'refresh does not replay decrypted messages');
+    }
+    bChat.close();
+    bChat = new DevEncryptedChat(bScope, keys[1], store, new CanisterCiphertextTransport(bScope, service), () => new BrowserMlsWorker());
+    assert(await bChat.sync() === 0, 'sealed cursor survives session restore');
+    await aChat.send('Typed restore receives next ciphertext', 'typed-restored', 3000);
+    assert(await bChat.sync() === 1, 'restored cursor receives next ciphertext');
+    assert((await bChat.history()).at(-1).body === 'Typed restore receives next ciphertext', 'restored worker decrypts');
+    assert(records.every(r => !new TextDecoder().decode(r.envelope.ciphertext).includes('Typed ciphertext delivery')), 'fixture stored ciphertext only');
+  } finally { aChat.close(); bChat.close(); }
 }
