@@ -49,6 +49,7 @@ export class DevBrowserChatSetup {
   private screen?: EncryptedScreenSession;
   private readonly activeWorkers = new Set<MlsWorkerPort>();
   private running = false;
+  private advancing?: Promise<SetupProgress>;
 
   constructor(private readonly base: PrivateChatScope, private readonly service: SetupService,
     private readonly workers: MlsWorkerFactory = () => new BrowserMlsWorker(), private readonly automatic = false) { scopeKey(base); }
@@ -58,6 +59,7 @@ export class DevBrowserChatSetup {
     for (const worker of this.activeWorkers) worker.dispose();
     this.activeWorkers.clear(); this.vault?.close(); this.messageStore?.close();
   }
+  binding(): PrivateChatScope { return { ...this.base }; }
   private check(): void { if (this.lifetime.signal.aborted) throw new PrivateChatError('session'); }
   private async locked<T>(scope: PrivateChatScope, run: () => Promise<T>): Promise<T> {
     this.check();
@@ -228,17 +230,31 @@ export class DevBrowserChatSetup {
     })) };
   }
   async advance(peerCode?: string): Promise<SetupProgress> {
-    return this.locked(this.base, () => this.advanceUnlocked(peerCode));
+    if (this.automatic && this.advancing) return this.advancing;
+    const work = this.locked(this.base, () => this.advanceUnlocked(peerCode));
+    if (this.automatic) this.advancing = work;
+    try { return await work; }
+    finally { if (this.advancing === work) this.advancing = undefined; }
   }
   private async advanceUnlocked(peerCode?: string): Promise<SetupProgress> {
     this.check(); if (this.running) throw new PrivateChatError('conflict');
     this.running = true; let payload: SetupPayload | undefined;
     const deadline = setTimeout(() => this.close(), 120_000);
     try {
+      if (this.screen) {
+        await this.screen.loadSavedHistory();
+        this.check(); return { kind: 'ready', session: this.screen };
+      }
       const opening = await this.inspect();
       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
       const loaded = this.automatic ? await this.loadAutomaticDevice() : await this.loadDevice();
       let record = loaded.record; payload = loaded.payload;
+      // A committed chat reopens from its sealed ratchet/history. Never replay
+      // package publication, consent, Welcome creation or device enrollment.
+      if (payload.chatInitialized) {
+        if (payload.stage !== 'group' || opening.session.length !== 1) throw new PrivateChatError('storage');
+        return await this.openScreen(record, payload);
+      }
       if (!this.automatic) record = await this.enroll(record, payload);
       const own = await this.offer(record.scope, payload);
       const code = encodeSetupOffer(own);
@@ -307,28 +323,35 @@ export class DevBrowserChatSetup {
       }
       this.validateSession(session, own, peer);
       if (session.welcome.length !== 1 || !sameBytes(session.welcome[0], payload.welcome)) throw new PrivateChatError('scope');
-      if (!this.messageStore) {
-        const store = await IndexedDbStateStore.open();
-        if (this.lifetime.signal.aborted) { store.close(); throw new PrivateChatError('session'); }
-        this.messageStore = store;
+      return await this.openScreen(record, payload);
+    } finally { clearTimeout(deadline); payload?.snapshot.fill(0); this.running = false; }
+  }
+
+  private async openScreen(record: DeviceRecord, payload: SetupPayload): Promise<SetupProgress> {
+    if (!this.messageStore) {
+      const store = await IndexedDbStateStore.open();
+      if (this.lifetime.signal.aborted) { store.close(); throw new PrivateChatError('session'); }
+      this.messageStore = store;
+    }
+    this.check();
+    const chat = new DevEncryptedChat(record.scope, record.key, this.messageStore,
+      new CanisterCiphertextTransport(record.scope, this.service), this.workers);
+    try {
+      const existing = await this.messageStore.read(scopeKey(record.scope));
+      if (!existing) {
+        if (payload.chatInitialized) throw new PrivateChatError('storage');
+        await chat.initialize(payload.snapshot);
+      }
+      if (!payload.chatInitialized) {
+        payload.chatInitialized = true;
+        payload.snapshot.fill(0); payload.snapshot = new Uint8Array();
+        await this.save(record, payload);
       }
       this.check();
-      const chat = new DevEncryptedChat(record.scope, record.key, this.messageStore,
-        new CanisterCiphertextTransport(record.scope, this.service), this.workers);
-      try {
-        const existing = await this.messageStore.read(scopeKey(record.scope));
-        if (!existing) {
-          if (payload.chatInitialized) throw new PrivateChatError('storage');
-          await chat.initialize(payload.snapshot);
-        }
-        if (!payload.chatInitialized) {
-          payload.chatInitialized = true;
-          payload.snapshot.fill(0); payload.snapshot = new Uint8Array();
-          record = await this.save(record, payload);
-        }
-        this.check(); this.screen = new EncryptedScreenSession(record.scope, chat);
-        return { kind: 'ready', session: this.screen };
-      } catch (error) { chat.close(); throw error; }
-    } finally { clearTimeout(deadline); payload?.snapshot.fill(0); this.running = false; }
+      const screen = new EncryptedScreenSession(record.scope, chat);
+      await screen.loadSavedHistory(); this.check();
+      this.screen = screen;
+      return { kind: 'ready', session: screen };
+    } catch (error) { chat.close(); throw error; }
   }
 }

@@ -8,7 +8,16 @@
 - Normal DM addresses discover encrypted mode before legacy hooks mount. New empty DEV DMs connect automatically, with no setup-code UI or special URL. Historical ordinary DMs retain the original thread.
 - Pending packages fence both ordinary plaintext-send entry points. A peer without setup is a waiting state, not permission to send plaintext.
 - Both accounts still accept through their authenticated browser sessions. Visible sign-in background preparation discovers recent direct conversations; package publication emits participant-only socket pokes. Completed setup has no continual per-DM polling on a healthy socket.
-- Web Locks serialize setup against background preparation/other tabs; sealed-state CAS remains mandatory. Sign-out/route cancellation closes workers, connections and pending writes.
+- Web Locks serialize setup against background preparation/other tabs; sealed-state CAS remains mandatory. Routes release retained connections, while sign-out closes all connections and pending work.
+
+### Phone-browser speed improvements — 29 November, 22:48 UTC
+
+- An account-lifetime, memory-only pool retains up to ten full-deployment/conversation-bound chat connections. Foreground routes and background readers share one setup; mounted connections are not evicted, idle ones may be. Sign-out/account changes close the entire pool; failed setup connections are discarded. No extra persistent plaintext/key cache was added.
+- Warm reopening reuses the authorized screen/key. Cold reopening uses the already committed AES-GCM ratchet/history without repeating package publication, consent, enrollment or Welcome setup. Concurrent automatic setup joins one in-flight operation.
+- Already-read history is opened locally and freshly server-authorized before ciphertext paging finishes; it remains visible with an updating indicator. Sending stays disabled while synchronization is in progress. Refused authorization/storage reads erase visible text.
+- Incoming socket pokes target their exact DM rather than rescanning every conversation. Recent chats are prepared at sign-in and on foreground/fallback recovery; incoming ciphertext is decrypted and sealed before opening the chat. Hidden phone tabs defer work until foreground recovery. Pokes during an active read/send are queued and drained, never overlapping ratchets or silently skipping a wake-up.
+- Focused encryption regressions: 94 passed in each sign-in mode (188 total); edited-reader lint passed and preview compilation is clear. Eleven offline real-WASM Chromium groups passed on desktop and on a 411×850 touch/mobile-emulated browser, including retained concurrent reopening, zero repeated setup writes on warm/cold reopening, early saved-history display during a held delivery page, exact two-account ciphertext exchange and denied-authority cache clearing. The phone-emulated run is not a physical-device test.
+- These are offline implementation checks, not real Internet Identity account acceptance or physical-phone latency/cost measurements. DEV deployment of this follow-up must be verified separately. Native Android/iOS encryption and PROD remain deferred.
 
 ## Validation and limits
 

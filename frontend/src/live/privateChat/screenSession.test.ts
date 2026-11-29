@@ -67,6 +67,44 @@ async function fixture() {
 }
 
 describe('held encrypted screen connection', () => {
+  it('reveals freshly authorized sealed history before a slow ciphertext page completes', async () => {
+    const f = await fixture(); const [a] = f.screens;
+    await a.refresh(); await a.send('Saved securely on this device');
+    let release: () => void = () => {};
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const original = f.chats[0].sync.bind(f.chats[0]);
+    vi.spyOn(f.chats[0], 'sync').mockImplementation(async () => { await wait; return original(); });
+    const refresh = a.refresh();
+    await vi.waitFor(() => expect(a.getSnapshot()).toMatchObject({ phase: 'loading', messages: [{ body: 'Saved securely on this device' }] }));
+    expect(await a.send('Do not send during synchronization')).toBe(false);
+    release(); await refresh; expect(a.getSnapshot().phase).toBe('ready');
+    f.screens.forEach(screen => screen.close());
+  });
+
+  it('loads saved history without starting a crypto worker or reading a delivery page', async () => {
+    const f = await fixture(); const [a] = f.screens;
+    await a.refresh(); await a.send('Previously read');
+    const page = vi.spyOn(f.chats[0], 'sync');
+    await a.loadSavedHistory(); expect(page).not.toHaveBeenCalled();
+    expect(a.getSnapshot().messages[0].body).toBe('Previously read');
+    f.deny(); await expect(a.loadSavedHistory()).rejects.toThrow();
+    expect(a.getSnapshot().messages).toEqual([]); f.screens.forEach(screen => screen.close());
+  });
+
+  it('does not lose an incoming poke while another refresh is running', async () => {
+    const f = await fixture(); const [a, b] = f.screens;
+    await Promise.all([a.refresh(), b.refresh()]);
+    const original = f.chats[0].sync.bind(f.chats[0]);
+    let unblock: () => void = () => {};
+    const wait = new Promise<void>(resolve => { unblock = resolve; });
+    const sync = vi.spyOn(f.chats[0], 'sync').mockImplementationOnce(async () => {
+      const count = await original(); await wait; return count;
+    });
+    const first = a.refresh(); await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+    await b.send('Arrived while reading'); await a.refresh(); unblock(); await first;
+    await vi.waitFor(() => expect(a.getSnapshot().messages[0]?.body).toBe('Arrived while reading'));
+    expect(sync).toHaveBeenCalledTimes(2); f.screens.forEach(screen => screen.close());
+  });
   it('displays exact messages in both account views only after ciphertext delivery and sealed saves', async () => {
     const f = await fixture(); const [a, b] = f.screens;
     await Promise.all([a.refresh(), b.refresh()]);

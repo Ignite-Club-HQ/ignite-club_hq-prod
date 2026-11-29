@@ -15,6 +15,8 @@ export class EncryptedScreenSession {
   private readonly listeners = new Set<() => void>();
   private closed = false;
   private running = false;
+  private refreshQueued = false;
+  private readonly idleListeners = new Set<() => void>();
   private attemptId: string | undefined;
 
   constructor(readonly scope: PrivateChatScope, private readonly chat: DevEncryptedChat) {
@@ -51,25 +53,57 @@ export class EncryptedScreenSession {
     }
     this.check();
     const before = await this.chat.view();
+    let reconciled = false;
     for (const message of before) {
       this.check();
-      if (message.delivery === 'unconfirmed') await this.chat.reconcile(message.id);
+      if (message.delivery === 'unconfirmed') { await this.chat.reconcile(message.id); reconciled = true; }
     }
     this.check();
-    const messages = await this.chat.view();
+    const messages = reconciled ? await this.chat.view() : before;
     this.check();
     this.publish({ phase: messages.some(message => message.delivery === 'unconfirmed') ? 'unconfirmed' : 'ready', messages,
       confirmedSendId: messages.find(message => message.id === this.attemptId && message.delivery === 'confirmed')?.id });
   }
 
+  async loadSavedHistory(): Promise<void> {
+    this.check();
+    if (this.running) {
+      await new Promise<void>(resolve => this.idleListeners.add(resolve));
+      this.check(); return this.loadSavedHistory();
+    }
+    this.running = true;
+    try {
+      // Reads the existing AES-GCM sealed history, without starting WASM or
+      // waiting for the ciphertext page. view() still checks current authority.
+      const messages = await this.chat.view();
+      this.check();
+      this.publish({ phase: 'loading', messages });
+    } catch (error) { this.fail(error); throw error; }
+    finally { this.running = false; this.drainRefresh(); }
+  }
+
+  private drainRefresh(): void {
+    for (const listener of this.idleListeners) listener();
+    this.idleListeners.clear();
+    if (this.refreshQueued && !this.closed) {
+      this.refreshQueued = false;
+      void this.refresh().catch(() => undefined);
+    }
+  }
+
   async refresh(): Promise<void> {
     this.check();
-    if (this.running) return; // join via subscribed state; never overlap ratchets
+    if (this.running) { this.refreshQueued = true; return; }
     this.running = true;
-    this.publish({ phase: 'loading', messages: [] });
-    try { await this.read(); }
+    try {
+      // Refresh authorization before retaining visible history. Refusals erase
+      // it; success reveals saved rows before network delivery/decryption.
+      const messages = await this.chat.view(); this.check();
+      this.publish({ phase: 'loading', messages });
+      await this.read();
+    }
     catch (error) { this.fail(error); }
-    finally { this.running = false; }
+    finally { this.running = false; this.drainRefresh(); }
   }
 
   async send(body: string): Promise<boolean> {
@@ -89,14 +123,16 @@ export class EncryptedScreenSession {
     } catch (error) {
       this.fail(error);
       return !this.closed && acknowledged; // unknown sends retain draft until exact readback
-    } finally { this.running = false; }
+    } finally { this.running = false; this.drainRefresh(); }
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.chat.close();
-    this.snapshot = Object.freeze({ phase: 'closed', messages: [] });
+    for (const listener of this.idleListeners) listener();
+    this.idleListeners.clear();
+    this.snapshot = Object.freeze({ phase: 'closed', messages: [], ...(this.snapshot.error ? { error: this.snapshot.error } : {}) });
     for (const listener of this.listeners) listener();
     this.listeners.clear();
   }

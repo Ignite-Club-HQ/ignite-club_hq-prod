@@ -29,7 +29,7 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
     const onVisible = () => { if (document.visibilityState === 'visible') void session.refresh().catch(() => undefined); };
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
-    const unsubscribe = subscribeChatPokes(onVisible);
+    const unsubscribe = subscribeChatPokes(poke => { if (poke.conversation_id === session.scope.conversationId) onVisible(); });
     const timer = window.setInterval(() => { if (!isChatWsHealthy()) onVisible(); }, 15_000);
     return () => {
       window.removeEventListener('focus', onVisible);
@@ -72,8 +72,8 @@ export function EncryptedDirectMessageThread({ session, title, onBack }: {
       </header>
       {snapshot.error && <p role="alert" className="shrink-0 border-b border-border px-4 py-3 text-sm text-destructive">{snapshot.error}</p>}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {loading ? <div className="flex flex-1 items-center justify-center" role="status" aria-label="Unlocking encrypted messages"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground motion-reduce:animate-none" /></div>
-          : snapshot.messages.length > 0 ? <ChatMessagesScroller
+        {loading && <div className="flex shrink-0 items-center justify-center gap-2 py-2 text-xs text-muted-foreground" role="status" aria-label="Updating encrypted messages"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" />Updating…</div>}
+        {snapshot.messages.length > 0 ? <ChatMessagesScroller
             messages={[...snapshot.messages]} hasOlderMessages={false} isLoadingOlder={false} onLoadOlder={() => undefined}
             isPinned isKeyboardOpen={isKeyboardOpen} searchOpen={false} composerHeight={composerHeight} currentUserId={session.scope.principal} virtualHandleRef={virtualHandleRef}
             renderRow={message => <article className={`flex px-4 py-1 ${message.author === session.scope.principal ? 'justify-end' : 'justify-start'}`}>

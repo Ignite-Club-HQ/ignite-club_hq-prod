@@ -9,6 +9,7 @@ export async function verifyBrowserSetup(base, automatic = false) {
   const registries = owners.map(() => ({ revision: 0n, devices: [], pending: [] }));
   const offers = new Map();
   const receipts = []; let session; let loseWelcome = true; let verifiedSignatures = 0; let welcomes = 0;
+  let packageWrites = 0; let prepares = 0; let denied = false; let holdPage;
   const metadata = () => ({ ...session, records: [] });
   const service = index => {
     const owner = owners[index], registry = registries[index];
@@ -26,6 +27,7 @@ export async function verifyBrowserSetup(base, automatic = false) {
       },
       read_private_chat_devices: async () => ({ Ok: registry }),
       publish_private_chat_package: async (id, offer) => {
+        packageWrites++;
         assert(id === scopes[index].conversationId && offer.owner.toText() === owner.toText(), 'caller-bound package publication');
         const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', offer.key_package));
         assert(equal(digest, offer.key_package_digest), 'public package exact digest');
@@ -53,6 +55,7 @@ export async function verifyBrowserSetup(base, automatic = false) {
         registry.devices.push(device); registry.pending = []; registry.revision++; return { Ok: device };
       },
       prepare_private_chat: async (_id, members) => {
+        prepares++;
         for (const member of members) {
           const i = owners.findIndex(p => p.toText() === member.owner.toText());
           assert(i >= 0 && member.registry_revision === registries[i].revision, 'exact roster owner/revision');
@@ -75,7 +78,7 @@ export async function verifyBrowserSetup(base, automatic = false) {
         if (loseWelcome) { loseWelcome = false; throw new Error('fixture lost Welcome reply'); }
         return { Ok: metadata() };
       },
-      read_private_chat_state: async (_id, device) => { assert(bound(device), 'current own device'); return { Ok: metadata() }; },
+      read_private_chat_state: async (_id, device) => { assert(!denied && bound(device), 'current own device'); return { Ok: metadata() }; },
       send_private_chat_ciphertext: async (_id, envelope) => {
         assert(bound(envelope.header.sender_device_id) && envelope.header.sender.toText() === owner.toText(), 'caller-bound ciphertext sender');
         assert(Object.keys(envelope).sort().join(',') === 'ciphertext,header', 'ciphertext-only service record');
@@ -84,6 +87,7 @@ export async function verifyBrowserSetup(base, automatic = false) {
       },
       read_private_chat_ciphertext: async (_id, device, id) => { assert(bound(device), 'exact reader'); return { Ok: receipts.filter(r => r.envelope.header.message_id === id) }; },
       read_private_chat_ciphertext_page: async (_id, device, after, limit) => {
+        if (holdPage) await holdPage;
         assert(bound(device), 'current page reader');
         const remaining = receipts.filter(r => r.sequence > after), page = remaining.slice(0, Number(limit));
         return { Ok: { records: page, next_sequence: remaining.length > page.length ? [page.at(-1).sequence] : [] } };
@@ -122,6 +126,16 @@ export async function verifyBrowserSetup(base, automatic = false) {
     assert(await bReady.session.send('Browser account B replies privately'), 'encrypted reply');
     await aReady.session.refresh();
     assert(aReady.session.getSnapshot().messages.at(-1).body === 'Browser account B replies privately', 'first account decrypts reply');
+    const writesBeforeWarmReopen = packageWrites, preparesBeforeWarmReopen = prepares;
+    const [warmA, concurrentA] = await Promise.all([a.advance(), a.advance()]);
+    assert(warmA.session === aReady.session && concurrentA.session === aReady.session, 'warm concurrent reopening retains one account-bound connection');
+    assert(packageWrites === writesBeforeWarmReopen && prepares === preparesBeforeWarmReopen, 'warm reopen performs no package/consent writes');
+    assert(warmA.session.getSnapshot().messages.length === 2, 'warm history appears before ciphertext synchronization');
+    let releasePage; holdPage = new Promise(resolve => { releasePage = resolve; });
+    const slowRefresh = warmA.session.refresh();
+    for (let i = 0; i < 100 && warmA.session.getSnapshot().phase !== 'loading'; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert(warmA.session.getSnapshot().messages.length === 2, 'saved encrypted history stays visible during slow delivery reads');
+    releasePage(); holdPage = undefined; await slowRefresh;
     const vault = await BrowserDeviceVault.open(scopes[0]);
     const record = await vault.read(); assert(record && !record.key.extractable, 'structured-cloned key remains nonextractable');
     let exportRefused = false; try { await crypto.subtle.exportKey('raw', record.key); } catch { exportRefused = true; }
@@ -139,6 +153,8 @@ export async function verifyBrowserSetup(base, automatic = false) {
     a = make(0); b = make(1);
     const aRestored = await a.advance(), bRestored = await b.advance();
     assert(aRestored.kind === 'ready' && bRestored.kind === 'ready', 'browser keys and encrypted ratchets survive reopening');
+    assert(aRestored.session.getSnapshot().messages.length === 2, 'sealed history loads before cold-reopen delivery reads');
+    assert(packageWrites === writesBeforeWarmReopen && prepares === preparesBeforeWarmReopen, 'cold reopen does not replay automatic package or consent writes');
     await Promise.all([aRestored.session.refresh(), bRestored.session.refresh()]);
     assert(aRestored.session.getSnapshot().messages.length === 2 && bRestored.session.getSnapshot().messages.length === 2, 'both reopened histories agree');
     assert(await aRestored.session.send('After reopening, still encrypted'), 'restored sender works');
@@ -146,6 +162,8 @@ export async function verifyBrowserSetup(base, automatic = false) {
     assert(bRestored.session.getSnapshot().messages.at(-1).body === 'After reopening, still encrypted', 'restored recipient decrypts next message');
     assert(verifiedSignatures === 2 && welcomes === 1, 'reopen did not enroll or bootstrap again');
     assert(receipts.every(r => !new TextDecoder().decode(r.envelope.ciphertext).includes('Browser account')), 'service fixture stores no readable message bodies');
+    denied = true; await aRestored.session.refresh();
+    assert(aRestored.session.getSnapshot().phase === 'error' && aRestored.session.getSnapshot().messages.length === 0, 'denied fresh authority erases cached visible history');
     return { verifiedSignatures, welcomes, messages: receipts.length, offlineOnly: true };
   } finally { a.close(); b.close(); }
 }

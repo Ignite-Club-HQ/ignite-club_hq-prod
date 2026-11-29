@@ -2,6 +2,11 @@ import { Capacitor } from '@capacitor/core';
 import { DevBrowserChatSetup } from './browserSetup';
 import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
+import { RetainedConnections } from './retainedConnections';
+
+export type AutomaticConnection = { setup: DevBrowserChatSetup; release(): void; discard(): void };
+let accountRuntime: { principal: string; connections: RetainedConnections<DevBrowserChatSetup> } | undefined;
+let accountGeneration = 0;
 
 export function isAutomaticDevTarget(target: { host: string; provider: string; networkKind?: string; canisterIds: Record<string, string | undefined> }): boolean {
   return target.provider === 'icp' && target.networkKind === 'cloud_engine' &&
@@ -29,17 +34,54 @@ export async function createAutomaticDevSetup(principal: string, conversationId:
   }, { shared: 'person' });
 }
 
+export async function acquireAutomaticDevSetup(principal: string, conversationId: string): Promise<AutomaticConnection | undefined> {
+  const generation = accountGeneration;
+  const initial = accountRuntime;
+  if (initial && initial.principal !== principal) throw new PrivateChatError('session');
+  // Resolve the current authority on each acquire; a changed deployment cannot
+  // reuse an old actor/key even when the principal and conversation match.
+  const candidate = await createAutomaticDevSetup(principal, conversationId);
+  if (generation !== accountGeneration) { candidate?.close(); throw new PrivateChatError('session'); }
+  if (!candidate) return undefined;
+  // A route can mount before the sign-in effect finishes importing this module.
+  // Only the current, server-bound identity check above can create that runtime.
+  const runtime = accountRuntime ?? { principal, connections: new RetainedConnections<DevBrowserChatSetup>() };
+  if (runtime.principal !== principal) { candidate.close(); throw new PrivateChatError('session'); }
+  accountRuntime = runtime;
+  try {
+    const lease = runtime.connections.acquire(scopeKey(candidate.binding()), () => candidate);
+    if (lease.value !== candidate) candidate.close();
+    return { setup: lease.value, release: lease.release, discard: lease.discard };
+  } catch (error) { candidate.close(); throw error; }
+}
+
 // Session-scoped background enrollment, never a sign-in blocker or key export.
 export function startAutomaticDevEncryption(principal: string): () => void {
+  if (accountRuntime?.principal !== principal) { accountRuntime?.connections.close(); accountGeneration++; }
+  const runtime = accountRuntime?.principal === principal ? accountRuntime : { principal, connections: new RetainedConnections<DevBrowserChatSetup>() };
+  accountRuntime = runtime;
   const lifetime = new AbortController();
   let active: DevBrowserChatSetup | undefined;
+  let connection: AutomaticConnection | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scanning = false;
   let armed = false;
+  let queued = false;
+  const pokedConversations = new Set<string>();
   let unsubscribe: (() => void) | undefined;
-  const wake = () => { if (armed && !scanning && !lifetime.signal.aborted) { clearTimeout(timer); void scan(); } };
+  const wake = () => {
+    if (!armed || lifetime.signal.aborted || document.visibilityState === 'hidden') return;
+    if (scanning) { queued = true; return; }
+    clearTimeout(timer); void scan();
+  };
+  const onPoke = (poke: { conversation_id: string }) => {
+    if (pokedConversations.size < 10) pokedConversations.add(poke.conversation_id);
+    wake();
+  };
   const stop = () => {
-    lifetime.abort(); clearTimeout(timer); active?.close(); unsubscribe?.();
+    lifetime.abort(); clearTimeout(timer); active?.close(); connection?.release(); unsubscribe?.();
+    runtime.connections.close();
+    if (accountRuntime === runtime) { accountRuntime = undefined; accountGeneration++; }
     window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake);
   };
   const scan = async () => {
@@ -48,29 +90,45 @@ export function startAutomaticDevEncryption(principal: string): () => void {
     let pending = false;
     try {
       if (lifetime.signal.aborted || document.visibilityState === 'hidden') return;
-      const { withFeatureBackend } = await import('../featureRouter');
-      const { readMyRecentLiveConversations } = await import('../features/messaging');
-      const rows = await withFeatureBackend('messaging', { supabase: async () => [], icp: async ctx => {
-        if (!isAutomaticDevTarget(ctx.target) || ctx.identity.getPrincipal().toText() !== principal) throw new PrivateChatError('session');
-        return readMyRecentLiveConversations(ctx, 20);
-      } }, { shared: 'person' });
+      let rows: { kind: string; conversation_id: string }[];
+      if (pokedConversations.size > 0) {
+        // A socket poke is only a hint: acquire/inspect/view still authorize the
+        // exact conversation. Do not rescan every chat for one incoming message.
+        rows = [...pokedConversations].map(conversation_id => ({ kind: 'direct', conversation_id }));
+        pokedConversations.clear();
+      } else {
+        const { withFeatureBackend } = await import('../featureRouter');
+        const { readMyRecentLiveConversations } = await import('../features/messaging');
+        rows = await withFeatureBackend('messaging', { supabase: async () => [], icp: async ctx => {
+          if (!isAutomaticDevTarget(ctx.target) || ctx.identity.getPrincipal().toText() !== principal) throw new PrivateChatError('session');
+          return readMyRecentLiveConversations(ctx, 20);
+        } }, { shared: 'person' });
+      }
       for (const row of rows.filter(r => r.kind === 'direct').slice(0, 10)) {
         if (lifetime.signal.aborted) return;
-        active = await createAutomaticDevSetup(principal, row.conversation_id);
-        if (lifetime.signal.aborted) { active?.close(); return; }
         try {
-          if (active) {
-            const state = await active.inspect();
-            if (state.empty && !state.session[0]?.welcome.length) pending = (await active.advance()).kind !== 'ready' || pending;
+          connection = await acquireAutomaticDevSetup(principal, row.conversation_id);
+          if (lifetime.signal.aborted) { connection?.release(); return; }
+          if (connection) {
+            const state = await connection.setup.inspect();
+            if (state.empty || state.session.length > 0) {
+              const progress = await connection.setup.advance();
+              if (progress.kind === 'ready') {
+                await progress.session.refresh();
+                if (progress.session.getSnapshot().phase === 'error') connection.discard();
+              }
+              else pending = true;
+            }
           }
-        } catch { /* refused/unknown setup stays locked, never downgrade */ }
-        finally { active?.close(); active = undefined; }
+        } catch { connection?.discard(); /* refused/unknown setup stays locked */ }
+        finally { connection?.release(); connection = undefined; }
       }
     } catch { console.warn('[private-chat] background DEV setup is unavailable'); }
     finally {
       scanning = false;
       // No endless per-DM scans when the socket is healthy and setup is done.
-      if (!lifetime.signal.aborted && (pending || !isChatWsHealthy())) timer = setTimeout(wake, pending ? 15_000 : 60_000);
+      if (!lifetime.signal.aborted && queued) { queued = false; timer = setTimeout(wake, 0); }
+      else if (!lifetime.signal.aborted && (pending || !isChatWsHealthy())) timer = setTimeout(wake, pending ? 15_000 : 60_000);
     }
   };
   void (async () => {
@@ -81,7 +139,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       if (!active) return;
       await active.initializeDevice(); active.close(); active = undefined;
       if (!lifetime.signal.aborted) {
-        armed = true; unsubscribe = subscribeChatPokes(wake);
+        armed = true; unsubscribe = subscribeChatPokes(onPoke);
         window.addEventListener('focus', wake); document.addEventListener('visibilitychange', wake);
         await scan();
       }

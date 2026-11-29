@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from playwright.async_api import async_playwright
@@ -52,7 +53,9 @@ window.check = verify().then(result => { document.querySelector('#result').textC
         try:
             async with async_playwright() as p:
                 browser = await p.chromium.launch(headless=True)
-                context = await browser.new_context()
+                phone = '--phone' in sys.argv
+                context = await browser.new_context(**({'viewport': {'width': 411, 'height': 850},
+                    'is_mobile': True, 'has_touch': True} if phone else {}))
                 unexpected = []
                 async def guard(route):
                     if not route.request.url.startswith(origin + '/'):
@@ -69,6 +72,7 @@ window.check = verify().then(result => { document.querySelector('#result').textC
                 assert result['passed'] == 11, result
                 assert not unexpected, unexpected
                 assert not errors, errors
+                result['browserProfile'] = 'phone-emulation' if phone else 'desktop'
                 await page.get_by_role('main').screenshot(path=str(OUTPUT / 'verified.png'))
                 (OUTPUT / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result, indent=2))
