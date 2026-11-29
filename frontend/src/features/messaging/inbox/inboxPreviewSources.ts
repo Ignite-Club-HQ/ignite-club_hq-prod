@@ -511,7 +511,7 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
-async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
   const ctx = await getIcpFeatureBackendContext();
   const me = ctx.identity.getPrincipal().toText();
   const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
