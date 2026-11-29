@@ -107,3 +107,10 @@ test('active-club inventory uses the configured group ID', () => {
   assert.match(actionSource, /found\.push\(\{ group: candidate\.id, id: club\.id, name: club\.name \}\)/);
   assert.doesNotMatch(actionSource, /group: candidate\.group/);
 });
+
+test('roster and removal reads use protected consensus methods', () => {
+  assert.match(actionSource, /clubActor\.read_account_list_role_grants\(TEST_CLUB\.id\)/);
+  assert.match(actionSource, /clubActor\.read_account_list_removed_members\(TEST_CLUB\.id\)/);
+  assert.doesNotMatch(actionSource, /clubActor\.list_role_grants\(/);
+  assert.doesNotMatch(actionSource, /clubActor\.list_removed_members\(/);
+});

@@ -82,11 +82,11 @@ async function readActiveClubs() {
 }
 
 const readGrants = async () => {
-  const rows = unwrap(await bounded(clubActor.list_role_grants(TEST_CLUB.id), 'Club roster read'), 'Club roster read');
+  const rows = unwrap(await bounded(clubActor.read_account_list_role_grants(TEST_CLUB.id), 'Club roster read'), 'Club roster read');
   return rows.map(row => ({ accountId: row.account_id, clubId: row.club[0] ?? null, teamId: row.team[0] ?? null }));
 };
 const readRemoved = async () => {
-  const rows = unwrap(await bounded(clubActor.list_removed_members(TEST_CLUB.id), 'Removed-member read'), 'Removed-member read');
+  const rows = unwrap(await bounded(clubActor.read_account_list_removed_members(TEST_CLUB.id), 'Removed-member read'), 'Removed-member read');
   return rows.filter(row => row.club === TEST_CLUB.id).map(row => row.user.toText());
 };
 
