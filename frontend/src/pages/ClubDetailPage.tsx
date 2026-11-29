@@ -416,26 +416,31 @@ export default function ClubDetailPage() {
         );
         const userOf = (g: any): string =>
           g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
-        const ids = Array.from(new Set(grantLists.flatMap((l) => l.grants.map(userOf)).filter(Boolean)));
-        const profiles = (await listLiveProfilesByIds(ctx, ids, { clubId: id! }).catch(() => [])) as any[];
-        const byId = new Map(profiles.map((p) => [p.account_id, p]));
         const { accountIdForPrincipal } = await import("@/live/features/identityAccessClient");
         const selfIds = new Set<string>([user?.id, user?.id ? `principal:${user.id}` : null, (myProfile as any)?.id].filter(Boolean) as string[]);
         if (user?.id) { const a = await accountIdForPrincipal(user.id); if (a) selfIds.add(a); }
-        for (const sid of selfIds) {
-          const cur = byId.get(sid);
-          if ((!cur || !cur.display_name) && myProfile?.display_name) byId.set(sid, { ...(cur ?? {}), account_id: sid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
-        }
-        // Club-level grants (e.g. club_admin for the creator) have no team.
+        // Club-level grants (e.g. club_admin for the creator, members added
+        // straight to the club) have no team. Read them BEFORE the name lookup
+        // so those members' names are requested too.
         // The full list is club-admin-only; fall back to the caller's own grants.
         const { listLiveRoleGrants, getLiveMyRoleGrants } = await import("@/live/features/membership");
         let clubGrants: any[] = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
         if (!clubGrants.length) {
           const mine = ((await getLiveMyRoleGrants(ctx).catch(() => [])) as any[]) ?? [];
-          const selfUid = Array.from(selfIds).find((s) => byId.has(s)) ?? user?.id ?? "";
+          const selfUid = Array.from(selfIds)[0] ?? user?.id ?? "";
           clubGrants = mine
             .filter((g) => (g.club?.[0] ?? null) === id)
             .map((g) => ({ ...g, account_id: g.account_id ?? selfUid }));
+        }
+        const ids = Array.from(new Set([
+          ...grantLists.flatMap((l) => l.grants.map(userOf)),
+          ...clubGrants.filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team)).map(userOf),
+        ].filter(Boolean)));
+        const profiles = (await listLiveProfilesByIds(ctx, ids, { clubId: id! }).catch(() => [])) as any[];
+        const byId = new Map(profiles.map((p) => [p.account_id, p]));
+        for (const sid of selfIds) {
+          const cur = byId.get(sid);
+          if ((!cur || !cur.display_name) && myProfile?.display_name) byId.set(sid, { ...(cur ?? {}), account_id: sid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
         }
         const clubLevel = clubGrants
           .filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team))
