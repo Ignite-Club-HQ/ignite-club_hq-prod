@@ -1,5 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
+## DEV test-club membership — 29 November
+- [x] Identified the sole active OpenCloud DEV club: OpenCloud DEV Soccer Test (`c843a3de-4f72-49b6-9b15-8c7f43e1d902`) on Group 1. No PROD/mainnet/Supabase target.
+- [x] Prepared a manual governor-only checked/add action: one ordinary `member` grant per current non-deleted account, existing roles preserved, removed/deleted accounts excluded, exact plan hash and per-account readback, no profile/lifecycle/canister changes.
+- [ ] Run the read-only DEV check, then apply the reviewed plan and verify final membership readback.
+
 ## Internet Identity DM contact picker — 29 November
 - [x] Reproduced the empty global New Message list in source: Internet Identity mode returned no candidates whenever no club was selected.
 - [x] Discover the caller's clubs for the global picker, route every roster through its own club authority, merge duplicate contacts, and unlock protected names per club. Existing server permissions and shared-club privacy remain unchanged; focused contact/routing tests and preview build pass.
