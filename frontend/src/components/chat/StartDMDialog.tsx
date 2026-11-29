@@ -23,7 +23,7 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { withReadDeadline } from "@/live/readDeadline";
 import { getOrCreateLiveDm } from "@/live/features/messaging";
-import { fetchLiveMessagingCandidates } from "@/live/messagingCandidates";
+import { fetchLiveMessagingCandidatesForMember } from "@/live/messagingCandidates";
 import { Principal } from "@icp-sdk/core/principal";
 import {
   Select,
@@ -303,8 +303,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
         return withReadDeadline(withFeatureBackend("messaging", {
           supabase: async () => ({ users: [] as DMableUser[], clubs: [] as ClubInfo[], teams: [] as TeamInfo[] }),
           icp: async (ctx) => {
-            if (!activeClubFilter) return { users: [] as DMableUser[], clubs: [] as ClubInfo[], teams: [] as TeamInfo[] };
-            const candidates = await fetchLiveMessagingCandidates(ctx, [activeClubFilter]);
+            const candidates = await fetchLiveMessagingCandidatesForMember(ctx, activeClubFilter);
             const users: DMableUser[] = candidates.map((c) => ({
               id: c.id,
               display_name: c.display_name,
@@ -319,7 +318,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
             }));
             return { users, clubs: [] as ClubInfo[], teams: [] as TeamInfo[] };
           },
-        }, { clubId: activeClubFilter ?? "" }), "Club members", 20_000, signal);
+        }, activeClubFilter ? { clubId: activeClubFilter } : { shared: "app" }), "Club members", 20_000, signal);
       }
       // Get Pro clubs user is a member of
       const { data: userRoles } = await supabase
@@ -488,20 +487,38 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     staleTime: 2 * 60 * 1000,
   });
 
-  // Show members straight away, then fill in their protected names for this club.
-  const icpNameIds = useMemo(
-    () => (isIcpMessaging ? (dmData?.users ?? []).map((u) => u.id) : []),
-    [dmData?.users, isIcpMessaging],
-  );
+  // Show members straight away, then fill in protected names at each club's
+  // own authority. The global picker can contain people from several clubs.
+  const icpNameScopes = useMemo(() => {
+    if (!isIcpMessaging) return [] as Array<{ clubId: string; userIds: string[] }>;
+    const byClub = new Map<string, Set<string>>();
+    for (const candidate of dmData?.users ?? []) {
+      for (const clubId of candidate.club_ids) {
+        const ids = byClub.get(clubId) ?? new Set<string>();
+        ids.add(candidate.id);
+        byClub.set(clubId, ids);
+      }
+    }
+    return [...byClub.entries()]
+      .map(([clubId, ids]) => ({ clubId, userIds: [...ids].sort() }))
+      .sort((a, b) => a.clubId.localeCompare(b.clubId));
+  }, [dmData?.users, isIcpMessaging]);
   const { data: icpNames } = useQuery({
-    queryKey: ["dm-candidate-names", user?.id, activeClubFilter, icpNameIds.join(",")],
-    enabled: isIcpMessaging && !!activeClubFilter && icpNameIds.length > 0,
+    queryKey: ["dm-candidate-names", user?.id, icpNameScopes],
+    enabled: isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
-    queryFn: ({ signal }) => withFeatureBackend("messaging", {
-      supabase: async () => new Map<string, string>(),
-      icp: async (ctx) => (await import("@/live/clubScopedNames")).unlockClubScopedNames(ctx, activeClubFilter!, icpNameIds, signal),
-    }, { clubId: activeClubFilter! }),
+    queryFn: async ({ signal }) => {
+      const merged = new Map<string, string>();
+      await Promise.all(icpNameScopes.map(async ({ clubId, userIds }) => {
+        const names = await withFeatureBackend("messaging", {
+          supabase: async () => new Map<string, string>(),
+          icp: async (ctx) => (await import("@/live/clubScopedNames")).unlockClubScopedNames(ctx, clubId, userIds, signal),
+        }, { clubId });
+        for (const [id, name] of names) if (!merged.has(id)) merged.set(id, name);
+      }));
+      return merged;
+    },
   });
   const dmableUsers = useMemo(
     () => (dmData?.users || []).map((u) => (icpNames?.get(u.id) ? { ...u, display_name: icpNames.get(u.id)! } : u)),
@@ -1146,7 +1163,7 @@ undefined
                     <div className="py-8 text-center text-muted-foreground">
                       {searchQuery || selectedClubId !== "all" || selectedTeamId !== "all" 
                         ? "No members found" 
-                        : "No members available to message"}
+                        : "No other members found in your clubs. Both accounts need to belong to the same club before you can send a direct message."}
                     </div>
                   ) : (
                     filteredUsers.map((dmUser) => {

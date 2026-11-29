@@ -1,16 +1,28 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureBackendContext } from "./featureRouter";
 import { AnonymousIdentity } from "@icp-sdk/core/agent";
-const mocks = vi.hoisted(() => ({ grants: vi.fn() }));
-vi.mock("./features/membership", () => ({ listLiveRoleGrants: mocks.grants }));
-import { normalizeAccountId, fetchLiveMessagingCandidates, __resetMessagingRosterMemo } from "./messagingCandidates";
+const mocks = vi.hoisted(() => ({ grants: vi.fn(), ownGrants: vi.fn(), inScope: vi.fn() }));
+vi.mock("./features/membership", () => ({ listLiveRoleGrants: mocks.grants, getLiveMyRoleGrants: mocks.ownGrants }));
+vi.mock("./identityProfileCache", () => ({ getCachedIcpIdentityProfile: () => null }));
+vi.mock("./membershipRouting", () => ({
+  readMembershipInScope: (ctx: unknown, scope: unknown, read: (context: unknown) => unknown) => {
+    mocks.inScope(ctx, scope);
+    return read(ctx);
+  },
+}));
+import { normalizeAccountId, fetchLiveMessagingCandidates, fetchLiveMessagingCandidatesForMember, __resetMessagingRosterMemo } from "./messagingCandidates";
 
 const ctx: FeatureBackendContext = {
   identity: new AnonymousIdentity(),
   target: { provider: "icp", alias: "test", host: "https://icp-api.io", networkKind: "public_mainnet",
     deploymentClass: "public_subnet", canisterIds: { club_domain: "original" } },
 };
-beforeEach(() => { __resetMessagingRosterMemo(); mocks.grants.mockReset().mockResolvedValue([]); });
+beforeEach(() => {
+  __resetMessagingRosterMemo();
+  mocks.grants.mockReset().mockResolvedValue([]);
+  mocks.ownGrants.mockReset().mockResolvedValue([]);
+  mocks.inScope.mockReset();
+});
 afterEach(() => vi.useRealTimers());
 
 describe("shared club roster warm-up", () => {
@@ -44,6 +56,37 @@ describe("shared club roster warm-up", () => {
     await rejected;
     await fetchLiveMessagingCandidates(ctx, ["club-a"]);
     expect(mocks.grants).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("global direct-message contacts", () => {
+  const other = "tbifj-jslqb-llr2n-54yzx-waeuk-ponhi-lildr-r5kwc-kfd5q-2sqjk-sqe";
+
+  it("discovers every member club when no club is selected", async () => {
+    mocks.ownGrants.mockResolvedValue([
+      { club: ["club-a"], team: [] },
+      { club: ["club-b"], team: [] },
+      { club: ["club-a"], team: [] },
+    ]);
+    mocks.grants.mockImplementation(async (_ctx, clubId) => [
+      { account_id: `principal:${other}`, role: "parent", club: [clubId], team: [] },
+    ]);
+
+    const candidates = await fetchLiveMessagingCandidatesForMember(ctx, null);
+
+    expect(mocks.ownGrants).toHaveBeenCalledWith(ctx);
+    expect(mocks.grants).toHaveBeenCalledTimes(2);
+    expect(mocks.inScope).toHaveBeenCalledWith(ctx, { clubId: "club-a" });
+    expect(mocks.inScope).toHaveBeenCalledWith(ctx, { clubId: "club-b" });
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].roles.map(role => role.clubId).sort()).toEqual(["club-a", "club-b"]);
+  });
+
+  it("keeps a selected club scoped without a caller-wide roster read", async () => {
+    await fetchLiveMessagingCandidatesForMember(ctx, "club-a");
+    expect(mocks.ownGrants).not.toHaveBeenCalled();
+    expect(mocks.grants).toHaveBeenCalledWith(ctx, "club-a");
+    expect(mocks.grants).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -1,7 +1,8 @@
 import { Principal } from "@icp-sdk/core/principal";
 import type { FeatureBackendContext } from "./featureRouter";
-import { listLiveRoleGrants } from "./features/membership";
+import { getLiveMyRoleGrants, listLiveRoleGrants } from "./features/membership";
 import { getCachedIcpIdentityProfile } from "./identityProfileCache";
+import { readMembershipInScope } from "./membershipRouting";
 import { withReadDeadline } from "./readDeadline";
 
 /**
@@ -58,7 +59,11 @@ function rememberedRoleGrants(ctx: FeatureBackendContext, caller: string, clubId
     Object.entries(ctx.target.canisterIds).sort(([a], [b]) => a.localeCompare(b)), clubId]);
   const hit = rosterMemo.get(key);
   if (hit && Date.now() - hit.at < ROSTER_TTL_MS) return hit.read;
-  const read = withReadDeadline(listLiveRoleGrants(ctx, clubId), "Club members", 20_000);
+  const read = withReadDeadline(
+    readMembershipInScope(ctx, { clubId }, scoped => listLiveRoleGrants(scoped, clubId)),
+    "Club members",
+    20_000,
+  );
   rosterMemo.set(key, { at: Date.now(), read });
   read.catch(() => { if (rosterMemo.get(key)?.read === read) rosterMemo.delete(key); });
   if (rosterMemo.size > 50) rosterMemo.delete(rosterMemo.keys().next().value as string);
@@ -115,4 +120,22 @@ export async function fetchLiveMessagingCandidates(
     });
   }
   return candidates;
+}
+
+/**
+ * Load contacts for the global New Message picker as well as a club-scoped one.
+ * With no selected club, discover the caller's memberships first instead of
+ * treating "all clubs" as an empty roster. Each roster is still read from its
+ * owning group by fetchLiveMessagingCandidates.
+ */
+export async function fetchLiveMessagingCandidatesForMember(
+  ctx: FeatureBackendContext,
+  activeClubId?: string | null,
+): Promise<LiveMessagingCandidate[]> {
+  const clubIds = activeClubId
+    ? [activeClubId]
+    : [...new Set((await getLiveMyRoleGrants(ctx))
+      .map(grant => grant.club[0])
+      .filter((clubId): clubId is string => !!clubId))];
+  return fetchLiveMessagingCandidates(ctx, clubIds);
 }

@@ -1,5 +1,10 @@
 # Roadmap — launch the live (PROD) system
 
+## Internet Identity DM contact picker — 29 November
+- [x] Reproduced the empty global New Message list in source: Internet Identity mode returned no candidates whenever no club was selected.
+- [x] Discover the caller's clubs for the global picker, route every roster through its own club authority, merge duplicate contacts, and unlock protected names per club. Existing server permissions and shared-club privacy remain unchanged; focused contact/routing tests and preview build pass.
+- [ ] Signed-in DEV readback with Paul's two accounts: requires their Internet Identity sessions; if they share no club, the picker now explains that requirement instead of implying a loading failure.
+
 ## Message encryption plan — 29 November
 - [x] 08:52 GitHub/DEV activation: source CI 46244341004 and DEV deployment 46244340974 passed for 633f97b60; corrected governor check 46244726268 passed, then enable 46244815779 completed both same-module keep-memory reloads with 2/2 chat flags each and unchanged f13dd136 module. Independent post-activation read-only check 46244985923 also passed. No member/history mutations, key exports or PROD changes.
 - [ ] 08:52 real test chat: blocked because no two existing DEV Internet Identity sessions are available; Lovable auth-session refuses this user-managed backend. Live site opens /auth without page errors. Actual device enrollment, stored ciphertext, receiver decryption and reopen must be tested through the two signed-in persistent profiles; no offline fixture counts as acceptance.
