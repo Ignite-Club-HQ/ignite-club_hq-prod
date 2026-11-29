@@ -4,6 +4,9 @@
 - [x] Compare Signal, WhatsApp, Telegram and Slack; recommend a DEV-first participant-only private-chat pilot with explicit safeguarding, recovery and feature trade-offs.
 - [x] Add no per-message vetKeys calls, optional event-scoped recovery, bounded paid retries, a labeled relay-budget example and a proposed measured 5% cost gate; actual DEV/provider costs remain unmeasured. No live changes or production release.
 - [x] Make comparable chat speed and fast cold unlocking release gates, measured on real DEV phones; no rollout on failed targets, longer timeouts or hidden background waits.
+- [x] Complete bounded library review and integration map: ts-mls synthetic browser roundtrip p95 1.3 ms, 60 exact reads, outsider/tamper/replay refused, zero vetKey calls; ts-mls is unaudited and not a production choice. OpenMLS reviewed-core WASM candidate still needs pinned audit/bridge/platform validation. Evidence: docs/encryption/private-chat-feasibility-2026-11-29.md.
+- [x] Confirm participant-only encrypted private chats with safeguarding limited to explicitly reported messages; no administrator master key.
+- [ ] DEV prototype awaits lost-device recovery choice and a verified OpenMLS WASM/device-state integration; live acceptance requires authorized DEV accounts and real phones. PROD remains held. Synthetic browser timing is not DEV acceptance or a cost guarantee.
 
 ## Faster cold app-admin name reads — 28 November
 - [x] Overlapped pinned OpenCloud public-key warming and registry/approval reads; coalesced only overlapping complete closing checks, retaining all server permissions, encryption and fresh final evidence.

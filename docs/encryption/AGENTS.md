@@ -1,0 +1,1 @@
+- Encryption feasibility diagnostics use synthetic identities only and never enter the app import graph or access live services; why: permissive library test credentials and local timing cannot authorize production messaging.
