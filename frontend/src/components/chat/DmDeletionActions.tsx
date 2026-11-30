@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Trash2 } from 'lucide-react';
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { ContextMenuItem } from '@/components/ui/context-menu';
@@ -8,6 +8,14 @@ import { useIsAppAdmin } from '@/hooks/useIsAppAdmin';
 import { deleteDmConversation, type DmDeletionScope } from '@/features/messaging/dmDeletion';
 import { toast } from 'sonner';
 
+type DeletionRequest = { conversationId: string; displayName: string; onDeleted: () => void; scope: DmDeletionScope };
+
+// The confirmation lives outside the menu: menus unmount their items when they
+// close, which previously took the dialog with them so nothing happened.
+let current: DeletionRequest | undefined;
+const listeners = new Set<(r: DeletionRequest | undefined) => void>();
+function setRequest(r: DeletionRequest | undefined) { current = r; listeners.forEach(l => l(r)); }
+
 export function DmDeletionActions({ conversationId, displayName, onDeleted, variant = 'dropdown' }: {
   conversationId: string;
   displayName: string;
@@ -16,40 +24,49 @@ export function DmDeletionActions({ conversationId, displayName, onDeleted, vari
 }) {
   const { user } = useAuth();
   const { isAppAdmin } = useIsAppAdmin();
-  const [scope, setScope] = useState<DmDeletionScope>();
-  const [deleting, setDeleting] = useState(false);
   if (!user) return null;
+  const Item = variant === 'context' ? ContextMenuItem : DropdownMenuItem;
+  const open = (scope: DmDeletionScope) => setRequest({ conversationId, displayName, onDeleted, scope });
+  return <>
+    <Item className="text-destructive" onSelect={() => open('me')}>
+      <Trash2 className="h-4 w-4 mr-2" /> Delete for me
+    </Item>
+    {isAppAdmin && <Item className="text-destructive" onSelect={() => open('everyone')}>
+      <Trash2 className="h-4 w-4 mr-2" /> Delete for everyone
+    </Item>}
+  </>;
+}
+
+export function DmDeletionDialogHost() {
+  const { user } = useAuth();
+  const [request, setLocal] = useState<DeletionRequest | undefined>(current);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => { listeners.add(setLocal); return () => { listeners.delete(setLocal); }; }, []);
+  const scope = request?.scope;
 
   const confirm = async () => {
-    if (!scope) return;
+    if (!request || !user) return;
     setDeleting(true);
     try {
-      await deleteDmConversation({ userId: user.id, conversationId, scope });
-      toast.success(scope === 'me' ? 'Conversation deleted for you' : 'Conversation permanently deleted');
-      setScope(undefined);
-      onDeleted();
+      await deleteDmConversation({ userId: user.id, conversationId: request.conversationId, scope: request.scope });
+      toast.success(request.scope === 'me' ? 'Conversation deleted for you' : 'Conversation permanently deleted');
+      setRequest(undefined);
+      request.onDeleted();
     } catch (error) {
       console.error('[dm-delete] failed', error);
       toast.error('The conversation couldn’t be deleted. Check your connection and try again.');
     } finally { setDeleting(false); }
   };
 
-  const Item = variant === 'context' ? ContextMenuItem : DropdownMenuItem;
-  return <>
-    <Item className="text-destructive" onSelect={() => setScope('me')}>
-      <Trash2 className="h-4 w-4 mr-2" /> Delete for me
-    </Item>
-    {isAppAdmin && <Item className="text-destructive" onSelect={() => setScope('everyone')}>
-      <Trash2 className="h-4 w-4 mr-2" /> Delete for everyone
-    </Item>}
-    <AlertDialog open={!!scope} onOpenChange={open => { if (!open && !deleting) setScope(undefined); }}>
+  return (
+    <AlertDialog open={!!request} onOpenChange={o => { if (!o && !deleting) setRequest(undefined); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{scope === 'everyone' ? 'Permanently delete for both people?' : 'Delete this conversation for you?'}</AlertDialogTitle>
           <AlertDialogDescription>
             {scope === 'everyone'
-              ? `This permanently erases your conversation with ${displayName} and its messages for both accounts. This cannot be undone.`
-              : `Your messages with ${displayName} up to now will no longer be visible to you. They keep their copy. Genuinely new messages can still arrive.`}
+              ? `This permanently erases your conversation with ${request?.displayName} and its messages for both accounts. This cannot be undone.`
+              : `Your messages with ${request?.displayName} up to now will no longer be visible to you. They keep their copy. Genuinely new messages can still arrive.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -61,5 +78,5 @@ export function DmDeletionActions({ conversationId, displayName, onDeleted, vari
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </>;
+  );
 }

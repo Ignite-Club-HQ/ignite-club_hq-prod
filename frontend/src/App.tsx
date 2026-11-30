@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ScrollToTop } from "@/components/ScrollToTop";
 import { AuthProvider, IcpAuthProvider } from "@/hooks/useAuth";
+import { DmDeletionDialogHost } from "@/components/chat/DmDeletionActions";
 import { ClubBackendEnforcement } from "@/components/ClubBackendEnforcement";
 import { useIcpAuthScreen, subscribeAuthChoice } from "@/live/authBackendMode";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -555,6 +556,7 @@ const App = () => {
           <DevRibbon />
           <Toaster />
           <Sonner />
+          <DmDeletionDialogHost />
           <Suspense fallback={null}><IcpGapFeedback /></Suspense>
           <TestingIssuesPanel />
           <IcsPreviewFallbackDialog />
