@@ -3,7 +3,8 @@ import { Principal } from '@icp-sdk/core/principal';
 import type { Identity } from '@icp-sdk/core/agent';
 import type { IcpTargetConfig } from './targetRegistry';
 
-const mocks = vi.hoisted(() => ({ authority: vi.fn(), get: vi.fn(), set: vi.fn(), dispose: vi.fn(), cache: vi.fn(), rehearsal: vi.fn(), prepare: vi.fn(), refresh: vi.fn(), readOwn: vi.fn(), schedule: vi.fn(), hydrate: vi.fn(), grants: vi.fn(), evidence: vi.fn(), resolve: vi.fn(), confirm: vi.fn() }));
+const mocks = vi.hoisted(() => ({ authority: vi.fn(), get: vi.fn(), set: vi.fn(), dispose: vi.fn(), cache: vi.fn(), rehearsal: vi.fn(), prepare: vi.fn(), refresh: vi.fn(), readOwn: vi.fn(), schedule: vi.fn(), hydrate: vi.fn(), grants: vi.fn(), evidence: vi.fn(), resolve: vi.fn(), confirm: vi.fn(), clubActive: vi.fn(() => false) }));
+vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: mocks.clubActive }));
 vi.mock('./privateProfileEvidence', () => ({ readPrivateProfileEvidence: mocks.evidence }));
 vi.mock('./privateProfileAuthority', () => ({ createLivePrivateProfileAuthorityResolver: () => mocks.resolve }));
 vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true, connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { readSecureNameAuthority: mocks.authority, getProfile: mocks.get, setProfile: mocks.set, dispose: mocks.dispose } }) }));
@@ -73,6 +74,14 @@ it('a first production profile save still works when no profile exists yet', asy
   expect(mocks.readOwn).not.toHaveBeenCalled();
   expect(mocks.prepare).toHaveBeenCalledOnce();
   expect(mocks.set).toHaveBeenCalledWith(reference, undefined);
+});
+it('a pinned OpenCloud (DEV or PROD) save refreshes club name copies without a build flag', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.clubActive.mockReturnValueOnce(true);
+  mocks.refresh.mockResolvedValue(undefined);
+  await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+  expect(mocks.refresh.mock.calls[0][1]).toBe('After');
 });
 it('a failed club-copy refresh queues a fresh owner-authorized reconciliation', async () => {
   mocks.rehearsal.mockReturnValue(false);

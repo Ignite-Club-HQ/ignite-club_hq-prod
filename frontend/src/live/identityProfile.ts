@@ -110,12 +110,14 @@ export async function saveIcpIdentityProfile(
         : await preparePrivateOwnProfileName({ identity, target }, input.displayName);
       active();
       const { refreshPrivateOwnClubNames, schedulePrivateOwnClubNameBackfill } = await import('./privateProfileNames');
-      const { privateClubNameDisplaysEnabled } = await import('./privateClubNameDisplayMode');
+      const [{ privateClubNameDisplaysEnabled }, { clubNameDisplaysActive }] = await Promise.all([
+        import('./privateClubNameDisplayMode'), import('./devCrossGroupTeamNameRoute'),
+      ]);
       // Club-readable copy is best-effort: the own name is already saved and
       // verified; a club copy failure must not fail the whole save. Queue a
       // fresh readback/reconcile pass so a transient failure does not leave
       // every club surface showing "Unknown User" until the next sign-in.
-      if (privateClubNameDisplaysEnabled()) {
+      if (privateClubNameDisplaysEnabled() || clubNameDisplaysActive(target)) {
         try {
           await refreshPrivateOwnClubNames({ identity, target }, input.displayName, async () => {
             const { getLiveMyRoleGrants } = await import('./features/membership');
