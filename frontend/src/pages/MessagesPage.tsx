@@ -833,6 +833,41 @@ export default function MessagesPage() {
     });
   }, [user?.id, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
 
+  // Persist the DM list so the DMs tab shows instantly on the next visit.
+  // Decrypted (or still-sending) encrypted-DM text stays memory-only: those
+  // rows are stored with the lock label and re-patched from memory.
+  useEffect(() => {
+    if (!user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
+    const userId = user.id;
+    const rows = dmConversations as any[];
+    let gone = false;
+    void import("@/live/privateChat/encryptedPreviewMemory").then(({ readEncryptedPreview, readPendingEncryptedSends }) => {
+      if (gone) return;
+      const latestDMMessages: Record<string, any> = {};
+      for (const r of rows) {
+        const m = r?.last_message;
+        if (!m) continue;
+        const secret = !!readEncryptedPreview(userId, r.id) || readPendingEncryptedSends(userId, r.id).length > 0;
+        latestDMMessages[r.id] = {
+          text: secret ? "🔒 Encrypted message" : (typeof m.text === "string" ? m.text : ""),
+          author: m.author_id === userId ? "You" : "",
+          created_at: typeof m.created_at === "string" ? m.created_at : "",
+          image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
+        };
+      }
+      cacheMessagesPageData(userId, {
+        dmConversations: rows.map((r) => ({
+          id: r.id, participant_1: r.participant_1, participant_2: r.participant_2,
+          updated_at: r.updated_at, created_at: r.created_at, created_by: r.created_by ?? null,
+          shared_club_ids: r.shared_club_ids,
+          other_user: r.other_user ? { id: r.other_user.id, display_name: r.other_user.display_name ?? null, avatar_url: r.other_user.avatar_url ?? null } : null,
+        })) as any,
+        latestDMMessages,
+      });
+    }).catch(() => undefined);
+    return () => { gone = true; };
+  }, [user?.id, dmConversations, dmFetched, dmError]);
+
   // Prefetch is kept separate from inbox composition so native can suppress
   // speculative work without changing cached conversation/read-model state.
   useInboxThreadPrefetch({
