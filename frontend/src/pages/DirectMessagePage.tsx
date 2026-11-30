@@ -88,7 +88,7 @@ import { ChatSearchBar, ChatSearchLoadingState } from "@/components/chat/ChatSea
 import { useChatHistorySearch } from "@/hooks/useChatHistorySearch";
 import { createChatHistorySearchFetcher } from "@/features/messaging/thread/chatHistorySearchFetcher";
 import { DIRECT_CHAT_SCOPE } from "@/features/messaging/scopes/chatScopeAdapters";
-import { isIgniteSupportUser } from "@/lib/systemUser";
+import { isIgniteSupportPeer, isRememberedSupportPeer } from "@/lib/systemUser";
 import { useMessageReads } from "@/hooks/useMessageReads";
 import { useMarkVisibleChatMessagesRead } from "@/hooks/useMarkVisibleChatMessagesRead";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
@@ -454,7 +454,7 @@ function LegacyDirectMessagePage() {
     : null;
 
   // Check if this is a conversation with Ignite Support (system user)
-  const isIgniteSupportConversation = isIgniteSupportUser(otherUserId);
+  const isIgniteSupportConversation = isIgniteSupportPeer(user?.id, otherUserId);
 
   // Live presence — true when the other user has the app open in any tab.
   const legacyOtherOnline = useIsUserOnline(otherUserId);
@@ -512,7 +512,7 @@ function LegacyDirectMessagePage() {
       if (!savedName && resolveAuthBackend() === "icp" && otherUserId && !sharedClubId && user?.id) {
         // Platform welcome chat (recorded by the inbox from the server-authored welcome).
         try {
-          if (localStorage.getItem(`ignite_support_peer_${user.id}`) === otherUserId) {
+          if (isRememberedSupportPeer(user.id, otherUserId)) {
             return { ...(data ?? {}), id: otherUserId, display_name: "Ignite Support", avatar_url: null } as any;
           }
         } catch { /* ignore */ }
@@ -590,7 +590,7 @@ function LegacyDirectMessagePage() {
     queryFn: async () => {
       if (!otherUserId) return false;
       // Always allow DMs with Ignite Support
-      if (isIgniteSupportUser(otherUserId)) return true;
+      if (isIgniteSupportPeer(user?.id, otherUserId)) return true;
 
       return withFeatureBackend("messaging", {
         supabase: async () => {
@@ -1942,7 +1942,7 @@ function LegacyDirectMessagePage() {
                       text={msg.text}
                       imageUrl={msg.image_url}
                       authorId={msg.author_id}
-                      authorName={isIgniteSupportUser(msg.author_id) ? "Ignite Support" : (getProfile(msg.author_id)?.display_name || (privateChatNames ? null : msg.author?.display_name) || null)}
+                      authorName={isIgniteSupportPeer(user?.id, msg.author_id) ? "Ignite Support" : (getProfile(msg.author_id)?.display_name || (privateChatNames ? null : msg.author?.display_name) || null)}
                       authorAvatar={getProfile(msg.author_id)?.avatar_url || (privateChatNames ? null : msg.author?.avatar_url) || null}
                       timestamp={format(new Date(msg.created_at), "h:mm a")}
                       isOwn={msg.author_id === user?.id}

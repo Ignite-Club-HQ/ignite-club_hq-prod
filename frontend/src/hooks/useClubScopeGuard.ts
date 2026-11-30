@@ -11,7 +11,7 @@ import { resolveRouteClubScope } from "@/lib/routeClubScope";
 import { lookupRouteClubId } from "@/lib/clubScopeLookup";
 
 import { useAuth } from "@/hooks/useAuth";
-import { isIgniteSupportUser } from "@/lib/systemUser";
+import { isIgniteSupportPeer } from "@/lib/systemUser";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 // features/competitions is imported lazily in the icp provider below so the
@@ -126,7 +126,7 @@ export function useClubScopeGuard() {
       if (error || !data) return true;
       const otherId =
         data.participant_1 === user.id ? data.participant_2 : data.participant_1;
-      if (!otherId || otherId === user.id || isIgniteSupportUser(otherId)) return true;
+      if (!otherId || otherId === user.id || isIgniteSupportPeer(user.id, otherId)) return true;
       const { data: isMember, error: memberError } = await supabase.rpc("is_club_member", {
         _user_id: otherId,
         _club_id: activeClubFilter,

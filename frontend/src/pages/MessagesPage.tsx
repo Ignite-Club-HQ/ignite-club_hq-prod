@@ -32,7 +32,7 @@ import { useClubTheme } from "@/hooks/useClubTheme";
 import { fetchUnreadMessageCounts } from "@/lib/unreadMessageCounts";
 import { useUnreadMessageCounts } from "@/hooks/useUnreadMessageCounts";
 import { useGroupChatUnreadCache } from "@/hooks/useGroupChatUnreadCache";
-import { isIgniteSupportUser } from "@/lib/systemUser";
+import { isIgniteSupportPeer } from "@/lib/systemUser";
 import { queueChatInvalidation } from "@/lib/chatInvalidationQueue";
 
 import { useMessagesPageBootstrap } from "@/hooks/useMessagesPageBootstrap";
@@ -1945,7 +1945,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     showSupport: !!showIgniteSupport,
     systemMessage,
     drafts: allDrafts,
-    isSupportUser: isIgniteSupportUser,
+    isSupportUser: (userId?: string | null) => isIgniteSupportPeer(user?.id, userId),
   }), [
     showBroadcast, displayLatestBroadcast, unreadCounts, groupUnreadCache,
     filteredClubs, displayLatestClubMessages, isLoadingClubProStatus, isFetchingClubProStatus, clubProStatus, mutedChats,
