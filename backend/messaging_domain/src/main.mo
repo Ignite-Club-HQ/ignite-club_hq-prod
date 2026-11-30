@@ -4932,8 +4932,14 @@ persistent actor class Main(governorInit : Principal) = this {
         auth(caller);
         if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
         let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
-        if (not DirectConversationDeletion.canDeleteEveryone(caller, conversation,
-          isGovernor(caller) or hasRole(caller, "app_admin", null, null))) return #Err("Participant app admin required");
+        // App-admin status lives on club_domain; the local roles mirror is
+        // empty for secure-sign-in accounts and must not decide this.
+        let appAdmin = isGovernor(caller) or hasRole(caller, "app_admin", null, null) or (switch (await clubDomainRef()) {
+          case null false;
+          case (?cd) { try { if (accountAdmissionEnabled) await cd.read_account_is_app_admin(caller) else await cd.is_app_admin(caller) } catch (_) { false } };
+        });
+        let ?current = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
+        if (not DirectConversationDeletion.canDeleteEveryone(caller, current, appAdmin)) return #Err("Participant app admin required");
         let deletedAt = nowMs();
         let removed = purgeConversations(func c = c.id == conversation_id, null);
         if (removed != 1) return #Err("Direct conversation not found");
