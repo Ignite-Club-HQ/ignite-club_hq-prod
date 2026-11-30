@@ -21,7 +21,7 @@ function ok<T>(result: { Ok: T } | { Err: string }): T {
   if ('Ok' in result) return result.Ok;
   // Raw authority refusals are never presented as UI text or converted to empty pages.
   console.warn('[private-chat] ciphertext service refused:', result.Err);
-  throw new PrivateChatError('delivery');
+  throw new PrivateChatError(/device revoked/i.test(result.Err) ? 'peerChanged' : 'delivery');
 }
 function unsigned(value: bigint): string { const text = value.toString(); decimal(text); return text; }
 function blob(value: Uint8Array | number[]): Uint8Array {
@@ -48,7 +48,7 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
         signal.addEventListener('abort', cancel, { once: true });
         timer = setTimeout(() => reject(new PrivateChatError('delivery')), this.timeoutMs);
         run().then(value => signal.aborted ? reject(new PrivateChatError('session')) : resolve(value),
-          error => reject(error instanceof PrivateChatError ? error : new PrivateChatError('delivery')));
+          error => reject(error instanceof PrivateChatError ? error : new PrivateChatError(/device revoked/i.test(String((error as Error)?.message)) ? 'peerChanged' : 'delivery')));
       });
     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
   }

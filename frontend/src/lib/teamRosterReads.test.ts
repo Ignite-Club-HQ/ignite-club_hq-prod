@@ -84,4 +84,9 @@ describe('authorized team roster reads', () => {
     expect(teamRoleRows([{ account_id: 'principal:abc', role: 'coach' }, { account_id: 'uuid', role: 'parent' }]))
       .toEqual([{ id: 'abc:coach', user_id: 'abc', role: 'coach', profiles: null }, { id: 'uuid:parent', user_id: 'uuid', role: 'parent', profiles: null }]);
   });
+  it('treats the server saying a club name copy is missing as not shared yet', () => {
+    expect(teamRosterReadFailureCode(new Error('Club-encrypted name copy missing'))).toBe('NOT_SHARED_YET');
+    expect(teamRosterReadFailureCode(new Error('Club name replica not found'))).toBe('NOT_SHARED_YET');
+    expect(teamRosterReadFailureCode(new Error('Configured private-name service required'))).toBe('SERVICE_NOT_ADMITTED');
+  });
 });

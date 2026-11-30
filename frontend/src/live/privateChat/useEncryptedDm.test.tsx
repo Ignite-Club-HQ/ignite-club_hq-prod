@@ -6,6 +6,7 @@ vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire }));
 vi.mock('../wsRealtime', () => ({ subscribeChatPokes: () => () => undefined, isChatWsHealthy: () => true }));
 
 import { useEncryptedDm, isOptimisticSettled } from './useEncryptedDm';
+import { PrivateChatError } from './scope';
 
 describe('encryption inside the normal DM screen', () => {
   it('email mode never starts encryption and keeps the normal chat', () => {
@@ -32,6 +33,15 @@ describe('encryption inside the normal DM screen', () => {
     f.acquire.mockResolvedValue({ setup: { inspect: async () => ({ empty: true, session: [] }), advance: async () => ({ kind: 'setup', code: '', waiting: true }) }, release: vi.fn(), discard: vi.fn() });
     const { result, unmount } = renderHook(() => useEncryptedDm('user-a', 'dm-4', true));
     await waitFor(() => expect(result.current.status).toBe('waiting'));
+    unmount();
+  });
+  it('says encryption lives on another device and stops retrying when this browser cannot join', async () => {
+    f.acquire.mockReset();
+    f.acquire.mockRejectedValue(new PrivateChatError('replaced'));
+    const { result, unmount } = renderHook(() => useEncryptedDm('user-a', 'dm-5', true));
+    await waitFor(() => expect(result.current).toMatchObject({ status: 'setting-up', final: true }));
+    await new Promise(r => setTimeout(r, 1800));
+    expect(f.acquire).toHaveBeenCalledTimes(1);
     unmount();
   });
 });

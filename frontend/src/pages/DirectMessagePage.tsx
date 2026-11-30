@@ -1860,7 +1860,7 @@ function LegacyDirectMessagePage() {
 
       {encryption.status === "setting-up" && encryption.error && (
         <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
-          {encryption.error} We’ll keep trying. Nothing will be sent unencrypted.
+          {encryption.error}{"final" in encryption && encryption.final ? "" : " We’ll keep trying. Nothing will be sent unencrypted."}
         </div>
       )}
 

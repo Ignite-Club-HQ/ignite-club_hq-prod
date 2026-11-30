@@ -49,6 +49,8 @@ export type TeamRosterFailureCode = 'SESSION' | 'PERMISSION' | 'TIMEOUT' | 'TRAN
 /** Fixed, non-sensitive server/client refusal texts for parent names. */
 const KNOWN_NAME_FAILURES: ReadonlyArray<[RegExp, TeamRosterFailureCode]> = [
   [/^Club name copy not saved yet\.$/, 'NOT_SHARED_YET'],
+  // The server's own wording when the person's club copy doesn't exist yet.
+  [/Club-encrypted name copy missing|Club name replica not found/, 'NOT_SHARED_YET'],
   [/^No sign-in profile found\.$/, 'NO_PROFILE'],
   [/^No name saved on profile\.$/, 'NO_NAME_SAVED'],
   [/Configured private-name service required|DEV G2 private-name service authority changed/, 'SERVICE_NOT_ADMITTED'],

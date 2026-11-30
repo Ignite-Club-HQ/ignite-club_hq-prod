@@ -196,7 +196,13 @@ export class DevBrowserChatSetup {
     const matching = () => registry.devices.find(d => d.device_id === record.scope.deviceId && d.revoked_at_ms.length === 0 &&
       sameBytes(d.signing_key, payload.signingKey) && sameBytes(d.key_package_digest, digest));
     if (!matching()) {
-      if (payload.registryRevision !== undefined || registry.devices.length > 0) throw new PrivateChatError('link');
+      if (payload.registryRevision !== undefined) {
+        // A newer browser/app took over this account (owner policy): stop, never take it back.
+        const own = registry.devices.find(d => d.device_id === record.scope.deviceId);
+        throw new PrivateChatError(own && own.revoked_at_ms.length > 0 ? 'replaced' : 'link');
+      }
+      // First use here while another device is enrolled: enrolling without an
+      // approver takes over; the server revokes the older devices on commit.
       const request = { device_id: record.scope.deviceId, signing_key: payload.signingKey, key_package_digest: digest,
         approving_device_id: [] as [] };
       let challenge = registry.pending[0];

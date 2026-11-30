@@ -13,13 +13,14 @@ import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
  */
 export type EncryptedDmState =
   | { status: 'off' }
-  | { status: 'setting-up' | 'waiting'; error?: string }
+  | { status: 'setting-up' | 'waiting'; error?: string; final?: boolean }
   | { status: 'ready'; session: EncryptedScreenSession };
 
 export function encryptedDmStatusLabel(state: EncryptedDmState, otherName?: string): string | undefined {
   if (state.status === 'off') return undefined;
   if (state.status === 'ready') return 'End-to-end encrypted';
   if (state.status === 'waiting') return `Waiting for ${otherName || 'the other person'}’s device to finish automatic setup`;
+  if (state.status === 'setting-up' && state.final) return 'Encryption is set up on another device';
   return state.error ? 'Encryption could not start — retrying' : 'Securing chat…';
 }
 
@@ -44,7 +45,9 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
       // connection must keep its ratchet. Retry with bounded backoff so a
       // busy moment (e.g. a message still sending) never leaves the chat stuck.
       connection?.release(); connection = undefined;
-      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Nothing was sent.' });
+      const final = failure instanceof PrivateChatError && (failure.stage === 'replaced' || failure.stage === 'peerChanged');
+      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Nothing was sent.', ...(final ? { final } : {}) });
+      if (final) return; // device moved: retrying can never fix this chat
       if (failure instanceof Error && /not ready in the phone app/.test(failure.message)) return;
       const delay = Math.min(15000, 1500 * 2 ** attempt++);
       timer = setTimeout(() => void start().catch(fail), delay);
