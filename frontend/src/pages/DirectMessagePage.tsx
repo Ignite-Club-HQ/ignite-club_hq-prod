@@ -32,6 +32,7 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
+import { readEncryptedThread } from "@/live/privateChat/encryptedPreviewMemory";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -268,7 +269,13 @@ function LegacyDirectMessagePage() {
   // Encryption is added to THIS screen (ICP only): sends encrypt, received messages decrypt.
   const encryption = useEncryptedDm(encUser?.id, conversationId, useIcpLab);
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
-  const encSnapshot = useEncryptedDmSnapshot(encSession);
+  const liveEncSnapshot = useEncryptedDmSnapshot(encSession);
+  // Until the session is secured, show this session's already-decrypted thread (memory only).
+  const encSnapshot = useMemo(() => {
+    if (liveEncSnapshot.messages.length || liveEncSnapshot.phase !== "locked") return liveEncSnapshot;
+    const remembered = readEncryptedThread(conversationId);
+    return remembered.length ? { ...liveEncSnapshot, messages: remembered } : liveEncSnapshot;
+  }, [liveEncSnapshot, conversationId]);
   const encryptedDm = encryption.status !== "off";
   const [encOptimistic, setEncOptimistic] = useState<OptimisticEncryptedMessage[]>([]);
   const [searchParams] = useSearchParams();

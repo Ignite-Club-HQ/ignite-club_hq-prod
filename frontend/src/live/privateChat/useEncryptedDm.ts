@@ -3,7 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { PrivateChatError } from './scope';
 import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
 import type { EncryptedScreenSession } from './screenSession';
-import { rememberEncryptedPreview } from './encryptedPreviewMemory';
+import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
 /**
@@ -73,6 +73,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
   useEffect(() => {
     const last = snapshot.messages[snapshot.messages.length - 1];
     const self = session?.scope.principal;
+    if (session && self && snapshot.phase !== 'locked') rememberEncryptedThread(self, session.scope.conversationId, snapshot.messages);
     if (session && last && self) rememberEncryptedPreview(self, session.scope.conversationId, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author });
   }, [session, snapshot]);
   return snapshot;

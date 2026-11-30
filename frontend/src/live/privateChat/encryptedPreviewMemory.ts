@@ -18,4 +18,16 @@ export function readEncryptedPreview(userId: string, conversationId: string): En
   return owner === userId ? previews.get(conversationId) : undefined;
 }
 
-export function clearEncryptedPreviews(): void { previews.clear(); owner = undefined; }
+export function clearEncryptedPreviews(): void { previews.clear(); owner = undefined; threads.clear(); threadOwner = undefined; }
+
+/** Last decrypted thread seen this session (memory only), shown while the chat re-secures. */
+type ThreadMessage = Readonly<{ id: string; body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }>;
+const threads = new Map<string, readonly ThreadMessage[]>();
+let threadOwner: string | undefined;
+export function rememberEncryptedThread(userId: string, conversationId: string, messages: readonly ThreadMessage[]): void {
+  if (threadOwner !== userId) { threads.clear(); threadOwner = userId; }
+  if (messages.length) threads.set(conversationId, messages.slice(-200));
+}
+export function readEncryptedThread(conversationId: string | undefined): readonly ThreadMessage[] {
+  return conversationId ? threads.get(conversationId) ?? [] : [];
+}
