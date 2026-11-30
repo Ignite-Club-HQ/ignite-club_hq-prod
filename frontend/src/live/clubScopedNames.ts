@@ -119,7 +119,14 @@ export async function unlockClubScopedNames(
     }
   };
 
-  if (clubNamesOn) for (let i = 0; i < wanted.length; i += BATCH) await readChunk(wanted.slice(i, i + BATCH), 0);
+  // Bound concurrency to two batches so larger rosters do not serialize
+  // every authorized read or flood the owning canister.
+  if (clubNamesOn) for (let i = 0; i < wanted.length && !signal?.aborted; i += BATCH * 2) {
+    await Promise.all([
+      readChunk(wanted.slice(i, i + BATCH), 0),
+      readChunk(wanted.slice(i + BATCH, i + BATCH * 2), 0),
+    ]);
+  }
   const missing = wanted.filter(id => !out.has(id));
   if (missing.length && !signal?.aborted) {
     try {
