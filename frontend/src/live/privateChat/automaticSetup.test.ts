@@ -6,6 +6,7 @@ const fixture = vi.hoisted(() => ({
   target: { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
     canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } },
   rows: [{ kind: 'direct', conversation_id: 'recent-dm' }],
+  empty: new Set<string>(),
   instances: [] as { scope: { principal: string; conversationId: string }; close: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn>; advance: ReturnType<typeof vi.fn> }[],
   poke: undefined as ((poke: { conversation_id: string; sequence: bigint }) => void) | undefined,
 }));
@@ -19,14 +20,18 @@ vi.mock('../domains', () => ({ connectLiveMessagingDomain: async () => ({ actor:
 vi.mock('../features/messaging', () => ({ readMyRecentLiveConversations: async () => fixture.rows }));
 vi.mock('./browserSetup', () => ({ DevBrowserChatSetup: class {
   close = vi.fn(); refresh = vi.fn(async () => undefined);
-  advance = vi.fn(async () => ({ kind: 'ready', session: { refresh: this.refresh, getSnapshot: () => ({ phase: 'ready' }) } }));
+  advance = vi.fn(async () => ({ kind: 'ready', session: { refresh: this.refresh, getSnapshot: () => ({ phase: 'ready', messages: [] }) } }));
   constructor(readonly scope: { principal: string; conversationId: string }) { fixture.instances.push(this); }
   binding() { return this.scope; }
   async initializeDevice() {}
-  async inspect() { return { empty: false, session: [{}] }; }
+  async inspect() { return { empty: fixture.empty.has(this.scope.conversationId), session: fixture.empty.has(this.scope.conversationId) ? [] : [{}] }; }
 } }));
 let stop: (() => void) | undefined;
-afterEach(() => { stop?.(); stop = undefined; fixture.instances.length = 0; fixture.principal = 'h5lly-yyaaa-aaac5-aadqq-cai'; });
+afterEach(() => {
+  stop?.(); stop = undefined; vi.useRealTimers(); fixture.instances.length = 0;
+  fixture.rows = [{ kind: 'direct', conversation_id: 'recent-dm' }]; fixture.empty.clear();
+  fixture.principal = 'h5lly-yyaaa-aaac5-aadqq-cai';
+});
 const dev = { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
   canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } };
 describe('automatic DEV encryption scope', () => {
@@ -45,6 +50,22 @@ describe('automatic DEV encryption scope', () => {
     expect(retained?.refresh).toHaveBeenCalledTimes(2); // targeted poke never scans every other DM
     stop(); stop = undefined;
     expect(retained?.close).toHaveBeenCalledTimes(1); expect(fixture.poke).toBeUndefined();
+  });
+
+  it('discovers a new empty DM after a missed setup poke without anybody opening the thread', async () => {
+    vi.useFakeTimers();
+    fixture.rows = [];
+    stop = startAutomaticDevEncryption(fixture.principal);
+    await vi.advanceTimersByTimeAsync(0); // sign-in enrollment; no DM is open
+
+    fixture.empty.add('new-empty-dm');
+    fixture.rows = [{ kind: 'direct', conversation_id: 'new-empty-dm' }];
+    await vi.advanceTimersByTimeAsync(60_000); // missed-poke fallback discovery
+    await vi.advanceTimersByTimeAsync(0);
+
+    const discovered = fixture.instances.find(instance => instance.scope.conversationId === 'new-empty-dm');
+    expect(discovered?.advance).toHaveBeenCalledTimes(1);
+    expect(discovered?.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('refuses another account and does not reuse keys across messaging authorities', async () => {
