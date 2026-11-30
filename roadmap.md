@@ -1,3 +1,9 @@
+# Roadmap
+- Encrypted DMs on PROD for everyone (Paul overrode the untested-PROD rule):
+  1. Remove DEV-only binding: frontend scope/target check, OpenMLS worker environment, messaging_domain allowedTarget/pilot gate -> PROD-capable, environment-bound.
+  2. Phone apps: drop native refusal; device keys in Android Keystore / iOS Keychain; load worker/WASM in bundled app.
+  3. PROD messaging_domain upgrade (code only) + PROD enable switch for all accounts — needs Paul's go-ahead on the server upgrade.
+  4. Merge main -> prod, Codemagic Android/iOS builds.
 # Roadmap — launch the live (PROD) system
 
 ## DM picker saved names — 29 November
