@@ -196,7 +196,11 @@ export class DevBrowserChatSetup {
     const matching = () => registry.devices.find(d => d.device_id === record.scope.deviceId && d.revoked_at_ms.length === 0 &&
       sameBytes(d.signing_key, payload.signingKey) && sameBytes(d.key_package_digest, digest));
     if (!matching()) {
-      if (payload.registryRevision !== undefined || registry.devices.length > 0) throw new PrivateChatError('link');
+      if (payload.registryRevision !== undefined) throw new PrivateChatError('link');
+      // The account already enrolled a device in another browser/app/site
+      // origin (separate storage). Enrollment then needs that device's
+      // approval, which retrying here can never supply.
+      if (registry.devices.length > 0) throw new PrivateChatError('elsewhere');
       const request = { device_id: record.scope.deviceId, signing_key: payload.signingKey, key_package_digest: digest,
         approving_device_id: [] as [] };
       let challenge = registry.pending[0];
