@@ -25,12 +25,19 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
     let connection: AutomaticConnection | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     setState({ status: 'setting-up' });
+    let attempt = 0;
     const fail = (failure: unknown) => {
       if (retired) return;
-      connection?.discard();
+      // Release (never discard): a send still finishing on this shared
+      // connection must keep its ratchet. Retry with bounded backoff so a
+      // busy moment (e.g. a message still sending) never leaves the chat stuck.
+      connection?.release(); connection = undefined;
       setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Nothing was sent.' });
+      if (failure instanceof Error && /not ready in the phone app/.test(failure.message)) return;
+      const delay = Math.min(15000, 1500 * 2 ** attempt++);
+      timer = setTimeout(() => void start().catch(fail), delay);
     };
-    (async () => {
+    const start = async () => {
       connection = await acquireAutomaticDevSetup(userId, conversationId);
       if (retired) { connection?.release(); return; }
       const setup = connection?.setup;
@@ -44,11 +51,13 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
         if (retired) return;
         const next = await setup.advance();
         if (retired) return;
+        attempt = 0;
         if (next.kind === 'ready') setState({ status: 'ready', session: next.session });
         else { setState({ status: 'waiting' }); timer = setTimeout(() => void advance().catch(fail), 3000); }
       };
       await advance();
-    })().catch(fail);
+    };
+    start().catch(fail);
     return () => { retired = true; clearTimeout(timer); connection?.release(); };
   }, [enabled, userId, conversationId]);
   return state;
