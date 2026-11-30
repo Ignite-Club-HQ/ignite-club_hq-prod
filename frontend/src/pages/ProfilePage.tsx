@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isPast, parseISO } from "date-fns";
 import RewardRedemptionCard from "@/components/RewardRedemptionCard";
 import { ProfileTeamHistory } from "@/components/profile/ProfileTeamHistory";
+import { OwnNameSharingStatus } from "@/components/profile/OwnNameSharingStatus";
 import { PointsActivityFeed, type PointsActivityItem } from "@/components/profile/PointsActivityFeed";
 import { getSportEmoji } from "@/lib/sportEmojis";
 import { useClubTheme } from "@/hooks/useClubTheme";
@@ -598,6 +599,10 @@ export default function ProfilePage() {
           {!isIcpAuth && <p className="text-sm text-muted-foreground truncate">{user?.email}</p>}
         </button>
       </div>
+
+      {isIcpAuth && user?.id && !profileNamePending && (
+        <OwnNameSharingStatus principal={user.id} name={profile?.display_name} />
+      )}
 
       {/* Quick Actions */}
       <div className={`grid gap-2 ${isIcpAuth ? "grid-cols-2" : "grid-cols-3"}`}>
