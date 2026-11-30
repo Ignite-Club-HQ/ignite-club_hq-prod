@@ -7,12 +7,12 @@ const mocks = vi.hoisted(() => ({ authority: vi.fn(), get: vi.fn(), set: vi.fn()
 vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: mocks.clubActive }));
 vi.mock('./privateProfileEvidence', () => ({ readPrivateProfileEvidence: mocks.evidence }));
 vi.mock('./privateProfileAuthority', () => ({ createLivePrivateProfileAuthorityResolver: () => mocks.resolve }));
-vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true, connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { readSecureNameAuthority: mocks.authority, getProfile: mocks.get, setProfile: mocks.set, dispose: mocks.dispose } }) }));
+vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true, connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { readSecureNameAuthority: mocks.authority, getProfile: mocks.get, myRoles: vi.fn(async () => []), setProfile: mocks.set, dispose: mocks.dispose } }) }));
 vi.mock('./identityProfileCache', () => ({ cacheIcpIdentityProfile: mocks.cache, getCachedIcpIdentityProfile: () => null }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: mocks.rehearsal }));
 vi.mock('./privateProfileNames', () => ({ preparePrivateOwnProfileName: mocks.prepare, refreshPrivateOwnClubNames: mocks.refresh, readPrivateOwnProfileName: mocks.readOwn, schedulePrivateOwnClubNameBackfill: mocks.schedule, hydratePrivateProfileNames: mocks.hydrate, privateProfileNameReference: (authority: string, subject: string) => `pii-display-name:v1:${authority}:${subject}` }));
 vi.mock('./features/membership', () => ({ getLiveMyRoleGrants: mocks.grants }));
-import { saveIcpIdentityProfile } from './identityProfile';
+import { saveIcpIdentityProfile, fetchIcpIdentityProfile } from './identityProfile';
 import { retirePrivateProfileSession } from './privateProfileSession';
 
 const subject = Principal.fromUint8Array(Uint8Array.of(3, 1)).toText();
@@ -30,6 +30,17 @@ beforeEach(() => {
   mocks.refresh.mockImplementation(async (_ctx, _name, discover) => { await discover(); });
   mocks.set.mockImplementation(async name => ({ display_name: name, avatar_ref: [] }));
 });
+it('sign-in converts an older plaintext own-name and shares it with the club without manual re-saving', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.clubActive.mockReturnValue(true);
+  mocks.get.mockResolvedValue({ display_name: 'Before', avatar_ref: [] });
+  const result = await fetchIcpIdentityProfile(identity, subject, target);
+  expect(result.displayName).toBe('Before');
+  await vi.waitFor(() => expect(mocks.set).toHaveBeenCalledWith(reference, undefined));
+  expect(mocks.prepare).toHaveBeenCalledWith({ identity, target }, 'Before');
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+});
+
 it('shared converted-name saves maintain copies and never replace the reference with plaintext', async () => {
   const result = await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
   expect(mocks.prepare).toHaveBeenCalledOnce(); expect(mocks.refresh).toHaveBeenCalledOnce();

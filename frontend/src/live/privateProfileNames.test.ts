@@ -11,7 +11,7 @@ vi.mock('./features/membership', () => ({ getLiveMyRoleGrants: mocks.grants }));
 vi.mock('./crossGroupClubs', () => ({ grantClubId: (g: { club?: string[] }) => g.club?.[0] ?? null }));
 vi.mock("@icp-sdk/vetkeys", () => ({ IbeCiphertext: { deserialize: () => ({ decrypt: mocks.decrypt }) } }));
 
-import { hydratePrivateProfileNames, readPrivateOwnProfileName, preparePrivateOwnProfileName, privateProfileNameReference, refreshPrivateOwnClubNames, refreshPrivateOwnAdminName, schedulePrivateOwnClubNameBackfill, OWN_CLUB_NAME_RETRY_MS, OWN_CLUB_NAME_IN_PLACE_RETRY_MS, NAME_NOT_SHARED_YET } from "./privateProfileNames";
+import { hydratePrivateProfileNames, readPrivateOwnProfileName, preparePrivateOwnProfileName, privateProfileNameReference, refreshPrivateOwnClubNames, refreshPrivateOwnAdminName, schedulePrivateOwnClubNameBackfill, OWN_CLUB_NAME_RETRY_MS, OWN_CLUB_NAME_IN_PLACE_RETRY_MS } from "./privateProfileNames";
 import { retirePrivateProfileSession } from './privateProfileSession';
 
 const subject = "mbrvi-lvde7-gdspi-hamp3-nxj43-p4tt6-at6q5-jlbit-eehve-7xqwc-wqe";
@@ -388,7 +388,7 @@ describe("authorized name display", () => {
 
 
 afterEach(() => vi.unstubAllEnvs());
-describe('DEV shared-club-key adult names - no individual-key fallback', () => {
+describe('shared-club names with original-name fallback for missing copies', () => {
   const g2Club = 'yfwyv-nyaaa-aaaal-qxpyq-cai';
   const g1Original = 'iui5p-aaaaa-aaaal-qxllq-cai';
   const g1Reference = privateProfileNameReference(g1Original, subject);
@@ -411,17 +411,17 @@ describe('DEV shared-club-key adult names - no individual-key fallback', () => {
     expect(mocks.scopedRead).toHaveBeenCalledTimes(1); // one membership-checked read
     expect(mocks.decrypt).toHaveBeenCalledWith('one-club-key');
   });
-  it('refuses a missing club copy without calling person-specific paid vetKD', async () => {
+  it('shows the original encrypted name to a regular club member when its shared copy is missing', async () => {
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES','1');
     mocks.scopedRead.mockResolvedValue({Ok:[{
       pii_id:subject,field_id:'display_name',master_key_id:'vetkey-ibe-v1',ciphertext:[9],
     }]});
-    await expect(hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],
-      {audience:clubScope})).rejects.toThrow('Private-name audience is incomplete');
-    expect(mocks.keys).not.toHaveBeenCalled();
-    // The shared club key may be fetched early (once, then saved); it is never used without valid club copies.
-    expect(mocks.clubKey.mock.calls.length).toBeLessThanOrEqual(1);
-    expect(mocks.decrypt).not.toHaveBeenCalled();
+    const rows = await hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],{audience:clubScope});
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.keys).toHaveBeenCalledWith(expect.anything(), [subject], 'display_name', {
+      fresh: true, assertActive: expect.any(Function), audience: clubScope,
+    });
+    expect(mocks.decrypt).toHaveBeenCalled();
   });
   it('allows any enforced ICP club a 60s ciphertext deadline, not the legacy 6s limit', async () => {
     vi.useFakeTimers();
@@ -440,15 +440,18 @@ describe('DEV shared-club-key adult names - no individual-key fallback', () => {
       expect(mocks.keys).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
   });
-  it('refuses original individual ciphertext for a second independent club', async () => {
+  it('uses the original name only under the second club’s own exact authorization', async () => {
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES','1');
     const alternate={...clubScope,resource:'another-club'};
     mocks.scopedRead.mockResolvedValue({Ok:[{
       pii_id:subject,field_id:'display_name',master_key_id:'vetkey-ibe-v1',ciphertext:[9],
     }]});
-    await expect(hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],
-      {audience:alternate})).rejects.toThrow('Private-name audience is incomplete');
-    expect(mocks.keys).not.toHaveBeenCalled();
+    const rows = await hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],{audience:alternate});
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.scopedRead).toHaveBeenCalledWith([subject], alternate);
+    expect(mocks.keys).toHaveBeenCalledWith(expect.anything(), [subject], 'display_name', {
+      fresh: true, assertActive: expect.any(Function), audience: alternate,
+    });
   });
   it('refuses a team-individual key fallback under universal club-key enforcement', async () => {
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES','1');
@@ -460,23 +463,23 @@ describe('DEV shared-club-key adult names - no individual-key fallback', () => {
       .rejects.toThrow('owning club key');
     expect(mocks.keys).not.toHaveBeenCalled();
   });
-  it('pinned DEV never falls back to person keys, even with the build flag off', async () => {
+  it('pinned DEV and PROD can read a missing copy through the original name even with the build flag off', async () => {
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES','0');
     mocks.scopedRead.mockResolvedValue({Ok:[{
       pii_id:subject,field_id:'display_name',master_key_id:'vetkey-ibe-v1',ciphertext:[9],
     }]});
-    await expect(hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],{audience:clubScope}))
-      .rejects.toThrow('Private-name audience is incomplete');
-    expect(mocks.keys).not.toHaveBeenCalled();
+    const rows = await hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],{audience:clubScope});
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.keys).toHaveBeenCalledOnce();
   });
-  it('roster partial mode labels a member without a club copy instead of blanking everyone', async () => {
+  it('partial roster mode also resolves a member whose club copy is missing', async () => {
     mocks.scopedRead.mockResolvedValue({Ok:[{
       pii_id:subject,field_id:'display_name',master_key_id:'vetkey-ibe-v1',ciphertext:[9],
     }]});
     const rows = await hydratePrivateProfileNames(makeCtx(),[{display_name:g1Reference}],{audience:clubScope, partialNames:true});
-    expect(rows[0].display_name).toBeNull();
-    expect(rows[0].name_error).toBe(NAME_NOT_SHARED_YET);
-    expect(mocks.keys).not.toHaveBeenCalled();
+    expect(rows[0].display_name).toBe('Paul Cranwell');
+    expect(rows[0].name_error).toBeUndefined();
+    expect(mocks.keys).toHaveBeenCalledOnce();
   });
   it('roster partial mode reports a server refusal per member', async () => {
     mocks.scopedRead.mockResolvedValue({Err:'Configured private-name service required'});

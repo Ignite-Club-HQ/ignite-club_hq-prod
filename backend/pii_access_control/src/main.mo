@@ -855,9 +855,20 @@ persistent actor class Main(governorInit : Principal) = this {
         let selected = if (scope.kind == "club") {
           let replica = pii_records.find(func row = row.pii_id == id and row.field_id == clubNameField(scope.resource));
           if (sharedClubNameEnforcement or (devG2SharedClubNames and devG2SharedClubScope(scope))) {
-            let copy = replica ?? return #Err("Club-encrypted name copy missing");
-            if (copy.domain_owner.toText() != id or copy.master_key_id != clubNameScheme(scope.resource)) return #Err("Invalid club-encrypted name copy");
-            copy
+            switch (replica) {
+              case (?copy) {
+                if (copy.domain_owner.toText() != id or copy.master_key_id != clubNameScheme(scope.resource)) return #Err("Invalid club-encrypted name copy");
+                copy
+              };
+              // A member who has not opened the app since club copies were
+              // introduced still has their original encrypted display name.
+              // The exact club audience has already authorized this caller
+              // and subject, so ordinary members get the same name-only
+              // fallback that app admins already receive. No other field or
+              // audience is relaxed; owner backfill still adds the cheap
+              // shared copy for subsequent reads.
+              case null r
+            }
           } else replica ?? r
         } else if (scope.kind == "app_admin") {
           switch (pii_records.find(func row = row.pii_id == id and row.field_id == AppAdminNames.field())) {
@@ -878,13 +889,11 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   public shared ({ caller }) func get_private_profile_name_vetkeys_batch(ids : [Text], scope : PrivateNameScope, transport : Blob) : async { #Ok : [?Blob]; #Err : Text } {
     let releaseEpoch = private_name_release_epoch;
-    // A club's shared-name release must NEVER expose individually derived
-    // display-name keys to every club member. Only the separate, one-key-per-
-    // club relay may issue a key for this exact, opt-in DEV audience.
-    // Personal-key reads for other existing restricted audiences are unchanged.
-    if ((scope.kind == "club" and sharedClubNameEnforcement) or (devG2SharedClubNames and devG2SharedClubScope(scope))) {
-      return #Err("Shared club name audience requires club-key relay");
-    };
+    // Club copies use the separate shared-key relay. This endpoint remains
+    // available ONLY for an original display name whose club copy is absent;
+    // the per-record check below refuses unnecessary personal derivations
+    // when a shared copy exists. Exact club membership is still authorized
+    // before and after derivation, and the field is fixed to display_name.
     if (not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name release fenced or not configured");
     if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
     try {
@@ -894,6 +903,11 @@ persistent actor class Main(governorInit : Principal) = this {
       let first = await authorizePrivateNames(caller, ids, scope);
       var out : [?Blob] = [];
       for (id in ids.values()) {
+        if ((scope.kind == "club" and sharedClubNameEnforcement) or (devG2SharedClubNames and devG2SharedClubScope(scope))) {
+          if (pii_records.any(func row = row.pii_id == id and row.field_id == clubNameField(scope.resource))) {
+            return #Err("Existing club name copy requires shared-key relay");
+          };
+        };
         let key = await encryptionDeriveKey<system>(ibeIdentity(id, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport);
         if (epoch != mediaAuthEpoch or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
         out := out.concat([?key]);
