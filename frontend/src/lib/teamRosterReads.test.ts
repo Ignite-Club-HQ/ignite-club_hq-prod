@@ -73,6 +73,10 @@ describe('authorized team roster reads', () => {
     expect(teamRosterReadFailureCode(new Error('Some unknown canister-name ciphertext 1234 timed out.'))).toBe('TIMEOUT');
     expect(teamRosterReadFailureCode(new Error('Failed to fetch'))).toBe('TRANSPORT');
     expect(teamRosterReadFailureCode(new Error('Identity session changed'))).toBe('SESSION');
+    expect(teamRosterReadFailureCode(new Error('No active Internet Identity session. Sign in again to continue.'))).toBe('SESSION');
+    expect(teamRosterReadFailureCode(new Error('Configured identity authority required'))).not.toBe('SESSION');
+    expect(teamRosterReadFailureCode(new Error('Directory identity and exact source binding required'))).not.toBe('SESSION');
+    expect(teamRosterReadFailureCode(new Error('Club names require Internet Identity.'))).not.toBe('SESSION');
     expect(teamRosterReadFailureCode(new Error('Routing snapshot changed'))).toBe('ROUTING');
     expect(teamRosterReadFailureCode(new Error('unrecognised internal failure'))).toBe('OTHER');
   });
