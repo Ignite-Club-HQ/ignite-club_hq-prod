@@ -399,6 +399,7 @@ export default function ClubDetailPage() {
   // Full roles data - only fetched when the accordion is expanded
   const { data: rawClubMembers = [], isLoading: isMembersLoading, isFetching: isMembersFetching, isError: isMembersError, error: membersError, refetch: refetchClubMembers } = useQuery({
     queryKey: ["club-members-roles", id],
+    refetchOnMount: "always",
     queryFn: async () => {
       // ICP: build the list from each team's canister role grants plus
       // identity-access profiles (same source as the member count).
