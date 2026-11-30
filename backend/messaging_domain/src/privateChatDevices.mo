@@ -27,6 +27,8 @@ module {
   public type Registry = Map.Map<Principal, Account>;
   public type Result<T> = { #Ok : T; #Err : Text };
   public let MAX_DEVICES = 8;
+  // Revoked credentials stay retained (never revivable); bound their storage.
+  public let MAX_RETAINED = 64;
   public let MAX_ACCOUNTS = 4096;
   public let CHALLENGE_TTL_MS : Nat64 = 60_000;
   // Native/PROD rollout remains held. Endpoint composition has a separately
@@ -77,13 +79,16 @@ module {
     if (state.revision != expected) return #Err("Device registry changed");
     if (state.revision == Nat64.maxValue or now > Nat64.maxValue - CHALLENGE_TTL_MS)
       return #Err("Device registry revision exhausted");
-    if (state.devices.size() >= MAX_DEVICES or (registry.get(owner) == null and registry.size() >= MAX_ACCOUNTS))
+    let activeCount = state.devices.filter(func d = d.revoked_at_ms == null).size();
+    if (activeCount >= MAX_DEVICES or state.devices.size() >= MAX_RETAINED or (registry.get(owner) == null and registry.size() >= MAX_ACCOUNTS))
       return #Err("Device registry capacity reached");
     // Retain revoked IDs/keys; re-enrollment never revives a removed credential.
     if (state.devices.any(func d = d.device_id == request.device_id or d.signing_key == request.signing_key))
       return #Err("Device credential already used");
     switch (request.approving_device_id) {
-      case null { if (state.devices.size() != 0) return #Err("Existing device approval required") };
+      // Unapproved enrollment by the signed-in owner is a takeover: on commit
+      // every active device is revoked (owner-chosen policy 2026-11-30).
+      case null {};
       case (?id) { if (not validId(id) or active(state, id) == null) return #Err("Active approving device required") };
     };
     let challenge : Challenge = {
@@ -137,7 +142,7 @@ module {
     let payload = signingBytes(challenge);
     if (not verify(payload, signature, challenge.request.signing_key)) return #Err("Device proof invalid");
     switch (challenge.request.approving_device_id, approving_signature) {
-      case (null, null) { if (state.devices.size() != 0) return #Err("Existing device approval required") };
+      case (null, null) {}; // takeover: active devices are revoked below
       case (?id, ?proof) {
         let device = active(state, id) ?? return #Err("Approving device revoked");
         if (not verify(payload, proof, device.signing_key)) return #Err("Approving device proof invalid");
@@ -147,7 +152,11 @@ module {
     let device : Device = { device_id = challenge.request.device_id;
       signing_key = challenge.request.signing_key; key_package_digest = challenge.request.key_package_digest;
       enrolled_at_ms = now; revoked_at_ms = null };
-    registry.add(caller, { revision = state.revision + 1; devices = state.devices.concat([device]); pending = null });
+    let retained = switch (challenge.request.approving_device_id) {
+      case null state.devices.map(func d = if (d.revoked_at_ms == null) ({ d with revoked_at_ms = ?now }) else d);
+      case (?_) state.devices;
+    };
+    registry.add(caller, { revision = state.revision + 1; devices = retained.concat([device]); pending = null });
     #Ok(device)
   };
   public func revoke(registry : Registry, caller : Principal, device_id : Text,

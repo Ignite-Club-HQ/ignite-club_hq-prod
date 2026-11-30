@@ -37,7 +37,7 @@ describe('encryption inside the normal DM screen', () => {
   });
   it('says encryption lives on another device and stops retrying when this browser cannot join', async () => {
     f.acquire.mockReset();
-    f.acquire.mockRejectedValue(new PrivateChatError('elsewhere'));
+    f.acquire.mockRejectedValue(new PrivateChatError('replaced'));
     const { result, unmount } = renderHook(() => useEncryptedDm('user-a', 'dm-5', true));
     await waitFor(() => expect(result.current).toMatchObject({ status: 'setting-up', final: true }));
     await new Promise(r => setTimeout(r, 1800));

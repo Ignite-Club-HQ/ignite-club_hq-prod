@@ -26,11 +26,12 @@ export type PrivateChatScope = Readonly<{
 }>;
 
 export class PrivateChatError extends Error {
-  constructor(public readonly stage: 'scope' | 'link' | 'elsewhere' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker') {
+  constructor(public readonly stage: 'scope' | 'link' | 'replaced' | 'peerChanged' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker') {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
-      elsewhere: 'Encrypted chats for your account are set up in another browser or app, so this one can’t join them yet. Open Ignite where you first used encrypted chats. Nothing was sent.',
+      replaced: 'Your encrypted chats moved to a newer browser or phone, so this one no longer receives them. Use Ignite there for encrypted chats. Nothing was sent.',
+      peerChanged: 'Security notice: one of you moved encrypted chat to a new browser or phone, so this encrypted chat has ended. Start a new chat to keep talking securely. Nothing was sent.',
       storage: 'Your private chat could not be saved securely. Free some device space and try again.',
       conflict: 'This private chat changed on another tab. Reopen it before sending.',
       session: 'This private-chat session has ended. Sign in again before continuing.',

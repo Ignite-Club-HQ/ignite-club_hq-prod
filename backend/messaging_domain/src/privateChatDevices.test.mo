@@ -63,7 +63,6 @@ assert D.account(registry, owner).pending == null;
 denied(D.enroll(registry, owner, authority, challenge, proof, null, 1002));
 denied(D.issue(registry, owner, authority, request, nonce, 1002, 2));
 let secondRequest : D.Request = { request with device_id = "tablet"; signing_key = key2.publicKey.toBlob() };
-denied(D.issue(registry, owner, authority, secondRequest, nonce, 1002, 2));
 denied(D.issue(registry, owner, authority, { secondRequest with approving_device_id = ?"stranger" }, nonce, 1002, 2));
 let second = ok(D.issue(registry, owner, authority, { secondRequest with approving_device_id = ?"phone" }, nonce, 1002, 2));
 let secondProof = sign(second, key2.secretKey);
@@ -90,6 +89,19 @@ ignore ok(D.revoke(registry, owner, "tablet", 6, 1007));
 denied(D.enroll(registry, owner, authority, third, sign(third, key3.secretKey), ?sign(third, key2.secretKey), 1008));
 assert D.account(registry, owner).devices.size() == 2;
 assert D.account(registry, owner).pending == null;
+
+// Takeover: an unapproved new device revokes every active device on commit.
+let takeOwner = Principal.fromText("r7inp-6aaaa-aaaaa-aaabq-cai");
+let t1 = ok(D.issue(registry, takeOwner, authority, request, nonce, 2000, 0));
+ignore ok(D.enroll(registry, takeOwner, authority, t1, sign(t1, key1.secretKey), null, 2001));
+let t2 = ok(D.issue(registry, takeOwner, authority, secondRequest, nonce, 2002, 2));
+assert D.active(D.account(registry, takeOwner), "phone") != null; // issuing alone revokes nothing
+ignore ok(D.enroll(registry, takeOwner, authority, t2, sign(t2, key2.secretKey), null, 2003));
+assert D.active(D.account(registry, takeOwner), "phone") == null;
+assert D.active(D.account(registry, takeOwner), "tablet") != null;
+assert D.account(registry, takeOwner).devices.size() == 2;
+// The replaced credential can never come back.
+denied(D.issue(registry, takeOwner, authority, request, nonce, 2004, 4));
 
 // Reject malformed sizes, trivial low-order public keys and S >= group order.
 assert D.verify(D.signingBytes(challenge), proof, request.signing_key);
