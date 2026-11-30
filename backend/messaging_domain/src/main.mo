@@ -67,6 +67,8 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   var private_chat_packages : PrivateChatPackages.Registry;
+  var private_chat_spares : PrivateChatPackages.Spares;
+  var private_chat_claims : PrivateChatPackages.Claims;
   var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
   var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
@@ -1255,6 +1257,7 @@ persistent actor class Main(governorInit : Principal) = this {
         ignore private_chat_ciphertext.remove(conversation.id);
         for (participant in conversation.participants.values()) {
           ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
+          ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
         };
       };
     };
@@ -6870,7 +6873,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
     removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, encryptedMessageVisible);
   func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };

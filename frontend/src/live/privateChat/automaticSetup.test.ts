@@ -24,6 +24,7 @@ vi.mock('./browserSetup', () => ({ DevBrowserChatSetup: class {
   constructor(readonly scope: { principal: string; conversationId: string }) { fixture.instances.push(this); }
   binding() { return this.scope; }
   async initializeDevice() {}
+  async replenishSpares() { return 3; }
   async inspect() { return { empty: fixture.empty.has(this.scope.conversationId), session: fixture.empty.has(this.scope.conversationId) ? [] : [{}] }; }
 } }));
 let stop: (() => void) | undefined;

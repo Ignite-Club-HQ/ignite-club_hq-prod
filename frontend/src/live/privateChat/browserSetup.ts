@@ -24,7 +24,12 @@ export type PublicPackage = { owner: Principal; device_id: string; signing_key: 
 export type AutomaticSetupService = SetupService & {
   publish_private_chat_package(id: string, offer: PublicPackage): Promise<{ Ok: PublicPackage } | { Err: string }>;
   read_private_chat_packages(id: string): Promise<{ Ok: PublicPackage[] } | { Err: string }>;
+  claim_private_chat_package(id: string): Promise<{ Ok: PublicPackage } | { Err: string }>;
+  publish_private_chat_spares(offers: PublicPackage[]): Promise<{ Ok: bigint } | { Err: string }>;
+  read_private_chat_spare_count(): Promise<bigint>;
 };
+/** Spare packages kept on the server so others can start a DM while this app is closed. */
+export const SPARE_TARGET = 3;
 export type SetupProgress = Readonly<{ kind: 'setup'; code: string; waiting: boolean }> |
   Readonly<{ kind: 'ready'; session: EncryptedScreenSession }>;
 
@@ -150,7 +155,37 @@ export class DevBrowserChatSetup {
       await this.enroll(loaded.record, payload);
     } finally { payload?.snapshot.fill(0); this.running = false; }
   }
-  private async loadAutomaticDevice(): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
+  /** Keep a few spare packages published (bootstrap only; best-effort). */
+  async replenishSpares(): Promise<number> {
+    if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
+    const service = this.service as AutomaticSetupService;
+    return this.locked(this.base, async () => {
+      const have = Number(await this.call(() => service.read_private_chat_spare_count()));
+      if (have >= SPARE_TARGET) return have;
+      const loaded = await this.loadDevice();
+      let payload: SetupPayload | undefined = loaded.payload;
+      try {
+        const record = await this.enroll(loaded.record, payload);
+        const revision = payload.registryRevision;
+        if (!revision) throw new PrivateChatError('link');
+        const current = payload;
+        const out = await this.withWorker(current.snapshot, record.scope, async worker => {
+          const packages: Uint8Array[] = [];
+          for (let i = have; i < SPARE_TARGET; i++) packages.push(await worker.request({ kind: 'keyPackage' }, this.lifetime.signal));
+          return { packages, snapshot: await worker.request({ kind: 'snapshot' }, this.lifetime.signal) };
+        });
+        // Retain the private halves locally before anyone can claim them.
+        current.snapshot.fill(0); current.snapshot = out.snapshot;
+        await this.save(record, current);
+        const offers: PublicPackage[] = [];
+        for (const keyPackage of out.packages) offers.push({ owner: Principal.fromText(record.scope.principal), device_id: record.scope.deviceId,
+          signing_key: new Uint8Array(current.signingKey), registry_revision: decimal(revision), key_package: keyPackage,
+          key_package_digest: await packageDigest(keyPackage) });
+        return Number(ok(await this.call(() => service.publish_private_chat_spares(offers))));
+      } finally { payload?.snapshot.fill(0); payload = undefined; }
+    });
+  }
+  private async loadAutomaticDevice(claimedOwn?: () => Promise<PublicPackage | undefined>): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
     if (!this.vault) {
       const vault = await BrowserDeviceVault.open(this.base);
       if (this.lifetime.signal.aborted) { vault.close(); throw new PrivateChatError('session'); }
@@ -158,6 +193,9 @@ export class DevBrowserChatSetup {
     }
     const existing = await this.vault.read(); this.check();
     if (existing) return { record: existing, payload: await this.vault.unlock(existing) };
+    // Someone else started this DM while we were offline and reserved one of
+    // our spare packages; its private half lives in the bootstrap state.
+    const claimed = claimedOwn ? await claimedOwn() : undefined; this.check();
     const bootstrap = new DevBrowserChatSetup({ ...this.base, conversationId: 'device-bootstrap' }, this.service, this.workers);
     const cancel = () => bootstrap.close();
     this.lifetime.signal.addEventListener('abort', cancel, { once: true });
@@ -173,7 +211,9 @@ export class DevBrowserChatSetup {
       const scope = { ...this.base, deviceId: enrolled.scope.deviceId };
       const payload = await bootstrap.withWorker(source.snapshot, enrolled.scope, async worker => {
         await worker.request({ kind: 'forkConversation', scope }, this.lifetime.signal);
-        const keyPackage = await worker.request({ kind: 'keyPackage' }, this.lifetime.signal);
+        if (claimed && (claimed.device_id !== enrolled.scope.deviceId || !sameBytes(claimed.signing_key, source?.signingKey ?? []) ||
+          claimed.registry_revision.toString() !== source?.registryRevision)) throw new PrivateChatError('peerChanged');
+        const keyPackage = claimed ? new Uint8Array(claimed.key_package) : await worker.request({ kind: 'keyPackage' }, this.lifetime.signal);
         const snapshot = await worker.request({ kind: 'snapshot' }, this.lifetime.signal);
         return { version: 1 as const, stage: 'device' as const, signingKey: source?.signingKey ?? new Uint8Array(),
           keyPackage, snapshot, registryRevision: source?.registryRevision };
@@ -263,7 +303,10 @@ export class DevBrowserChatSetup {
       }
       const opening = await this.openingSetup();
       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
-      const loaded = this.automatic ? await this.loadAutomaticDevice() : await this.loadDevice();
+      const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 ? undefined : async () => {
+        const offers = ok(await this.call(() => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
+        return offers.find(o => o.owner.toText() === this.base.principal);
+      }) : await this.loadDevice();
       let record = loaded.record; payload = loaded.payload;
       // A committed chat reopens from its sealed ratchet/history. Never replay
       // package publication, consent, Welcome creation or device enrollment.
@@ -283,8 +326,14 @@ export class DevBrowserChatSetup {
         })));
         const offers = ok(await this.call(() => service.read_private_chat_packages(record.scope.conversationId)));
         if (offers.length > 2 || offers.filter(o => o.owner.toText() === own.principal).length !== 1) throw new PrivateChatError('scope');
-        const remote = offers.find(o => o.owner.toText() !== own.principal);
-        if (!remote) return { kind: 'setup', code: '', waiting: true };
+        let remote = offers.find(o => o.owner.toText() !== own.principal);
+        if (!remote) {
+          // The other person's app may be closed: reserve one of their spares.
+          const claim = await this.call(() => service.claim_private_chat_package(record.scope.conversationId));
+          if ('Err' in claim) return { kind: 'setup', code: '', waiting: true };
+          if (claim.Ok.owner.toText() === own.principal) throw new PrivateChatError('scope');
+          remote = claim.Ok;
+        }
         peerCode = encodeSetupOffer({ version: 1, conversation: conversationKey(record.scope), principal: remote.owner.toText(),
           deviceId: remote.device_id, registryRevision: remote.registry_revision.toString(), signingKey: Array.from(remote.signing_key),
           keyPackage: Array.from(remote.key_package), keyPackageDigest: Array.from(remote.key_package_digest) });

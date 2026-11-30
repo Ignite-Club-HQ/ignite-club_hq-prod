@@ -147,6 +147,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
         }
         finally { connection?.release(); connection = undefined; }
       }
+      if (!targeted && !lifetime.signal.aborted) await topUpSpares();
     } catch { failed = true; console.warn('[private-chat] background DEV setup is unavailable'); }
     finally {
       scanning = false;
@@ -154,12 +155,23 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       else if (!lifetime.signal.aborted) timer = setTimeout(wake, pending || failed ? 15_000 : 60_000);
     }
   };
+  // Others claim our spares to start DMs while we are offline; refill them.
+  const topUpSpares = async () => {
+    let spare: DevBrowserChatSetup | undefined;
+    try {
+      spare = await createAutomaticDevSetup(principal, 'device-bootstrap');
+      if (spare && !lifetime.signal.aborted) await spare.replenishSpares();
+    } catch { console.warn('[private-chat] spare packages unavailable'); }
+    finally { spare?.close(); }
+  };
   const bootstrap = async () => {
     try {
       active = await createAutomaticDevSetup(principal, 'device-bootstrap');
       if (lifetime.signal.aborted) { active?.close(); return; }
       if (!active) return;
-      await active.initializeDevice(); active.close(); active = undefined;
+      await active.initializeDevice();
+      await active.replenishSpares().catch(() => console.warn('[private-chat] spare packages unavailable'));
+      active.close(); active = undefined;
       if (!lifetime.signal.aborted) {
         armed = true; unsubscribe = subscribeChatPokes(onPoke);
         window.addEventListener('focus', wake); document.addEventListener('visibilitychange', wake);
