@@ -32,8 +32,13 @@ const threads = new Map<string, readonly ThreadMessage[]>();
 let threadOwner: string | undefined;
 export function rememberEncryptedThread(userId: string, conversationId: string, messages: readonly ThreadMessage[]): void {
   if (threadOwner !== userId) { threads.clear(); threadOwner = userId; }
-  if (messages.length) threads.set(conversationId, messages.slice(-200));
+  if (!messages.length) return;
+  threads.set(conversationId, messages.slice(-200));
+  for (const listener of threadListeners) { try { listener(conversationId); } catch { /* local */ } }
 }
+const threadListeners = new Set<(conversationId: string) => void>();
+/** Lets an open chat show a thread the background setup just decrypted. */
+export function subscribeEncryptedThreads(listener: (conversationId: string) => void): () => void { threadListeners.add(listener); return () => { threadListeners.delete(listener); }; }
 export function readEncryptedThread(conversationId: string | undefined): readonly ThreadMessage[] {
   return conversationId ? threads.get(conversationId) ?? [] : [];
 }
