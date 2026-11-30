@@ -1,6 +1,5 @@
-import { Capacitor } from '@capacitor/core';
 import { DevBrowserChatSetup } from './browserSetup';
-import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+import { PrivateChatError, releasedEnvironmentFor, scopeKey, type PrivateChatScope } from './scope';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 import { RetainedConnections } from './retainedConnections';
 import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
@@ -11,9 +10,7 @@ let accountGeneration = 0;
 
 export function isAutomaticDevTarget(target: { host: string; provider: string; networkKind?: string; canisterIds: Record<string, string | undefined> }): boolean {
   return target.provider === 'icp' && target.networkKind === 'cloud_engine' &&
-    target.host === 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net' &&
-    target.canisterIds.identity_access === 'h5lly-yyaaa-aaac5-aadqq-cai' &&
-    ['gzgek-byaaa-aaac5-aadwq-cai', 'f4s7b-4qaaa-aaac5-aad5a-cai'].includes(target.canisterIds.messaging_domain ?? '');
+    releasedEnvironmentFor(target.host, target.canisterIds.identity_access, target.canisterIds.messaging_domain) !== undefined;
 }
 
 export async function createAutomaticDevSetup(principal: string, conversationId: string): Promise<DevBrowserChatSetup | undefined> {
@@ -22,7 +19,8 @@ export async function createAutomaticDevSetup(principal: string, conversationId:
     supabase: async () => undefined,
     icp: async ctx => {
       if (!isAutomaticDevTarget(ctx.target)) return undefined;
-      const scope: PrivateChatScope = { environment: 'opencloud-dev', host: ctx.target.host,
+      const environment = releasedEnvironmentFor(ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.messaging_domain)!;
+      const scope: PrivateChatScope = { environment, host: ctx.target.host,
         identityCanister: ctx.target.canisterIds.identity_access ?? '', messagingCanister: ctx.target.canisterIds.messaging_domain ?? '',
         principal, deviceId: 'browser-setup-slot', conversationId };
       scopeKey(scope);
@@ -141,7 +139,6 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   };
   void (async () => {
     try {
-      if (Capacitor.isNativePlatform()) return;
       active = await createAutomaticDevSetup(principal, 'device-bootstrap');
       if (lifetime.signal.aborted) { active?.close(); return; }
       if (!active) return;

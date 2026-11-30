@@ -30,7 +30,11 @@ module {
 
   public func wireScope(authority : Principal, conversation_id : Text) : Text {
     // IDs are ASCII and cannot contain JSON escape characters.
-    "[\"ignite-private-conversation\",1,\"opencloud-dev\",\"https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net\",\"h5lly-yyaaa-aaac5-aadqq-cai\",\"" # authority.toText() # "\",\"" # conversation_id # "\"]"
+    let a = authority.toText();
+    let prod = a == "e4jpf-qqaaa-aaac5-aaegq-cai" or a == "hz5uo-nyaaa-aaac5-aaena-cai";
+    let env = if prod "opencloud-prod" else "opencloud-dev";
+    let identity = if prod "fyeax-jqaaa-aaac5-aaeaq-cai" else "h5lly-yyaaa-aaac5-aadqq-cai";
+    "[\"ignite-private-conversation\",1,\"" # env # "\",\"https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net\",\"" # identity # "\",\"" # a # "\",\"" # conversation_id # "\"]"
   };
   public func current(devices : Devices.Registry, member : Member) : Bool {
     let state = Devices.account(devices, member.owner);

@@ -1,7 +1,22 @@
 import { Principal } from '@icp-sdk/core/principal';
 
+/** Encrypted chats run only on these exact deployments; DEV and PROD never mix. */
+export const RELEASED_PRIVATE_CHAT_DEPLOYMENTS = {
+  'opencloud-dev': { host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net', identity: 'h5lly-yyaaa-aaac5-aadqq-cai',
+    messaging: ['gzgek-byaaa-aaac5-aadwq-cai', 'f4s7b-4qaaa-aaac5-aad5a-cai'] },
+  'opencloud-prod': { host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net', identity: 'fyeax-jqaaa-aaac5-aaeaq-cai',
+    messaging: ['e4jpf-qqaaa-aaac5-aaegq-cai', 'hz5uo-nyaaa-aaac5-aaena-cai'] },
+} as const;
+export type PrivateChatEnvironment = keyof typeof RELEASED_PRIVATE_CHAT_DEPLOYMENTS;
+export function releasedEnvironmentFor(host: string, identity: string | undefined, messaging: string | undefined): PrivateChatEnvironment | undefined {
+  for (const [env, d] of Object.entries(RELEASED_PRIVATE_CHAT_DEPLOYMENTS) as [PrivateChatEnvironment, (typeof RELEASED_PRIVATE_CHAT_DEPLOYMENTS)[PrivateChatEnvironment]][]) {
+    if (d.host === host && d.identity === identity && (d.messaging as readonly string[]).includes(messaging ?? '')) return env;
+  }
+  return undefined;
+}
+
 export type PrivateChatScope = Readonly<{
-  environment: 'opencloud-dev';
+  environment: PrivateChatEnvironment;
   host: string;
   identityCanister: string;
   messagingCanister: string;
@@ -49,9 +64,7 @@ export function boundedId(value: string): string {
 }
 
 export function scopeKey(scope: PrivateChatScope): string {
-  if (scope.environment !== 'opencloud-dev' || scope.host !== 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net' ||
-      scope.identityCanister !== 'h5lly-yyaaa-aaac5-aadqq-cai' ||
-      !['gzgek-byaaa-aaac5-aadwq-cai', 'f4s7b-4qaaa-aaac5-aad5a-cai'].includes(scope.messagingCanister)) {
+  if (releasedEnvironmentFor(scope.host, scope.identityCanister, scope.messagingCanister) !== scope.environment) {
     throw new PrivateChatError('scope');
   }
   return JSON.stringify(['ignite-private-chat', 1, scope.environment, scope.host, scope.identityCanister,

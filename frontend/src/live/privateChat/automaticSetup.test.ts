@@ -97,7 +97,12 @@ describe('automatic DEV encryption scope', () => {
     expect(isAutomaticDevTarget(dev)).toBe(true);
     expect(isAutomaticDevTarget({ ...dev, canisterIds: { ...dev.canisterIds, messaging_domain: 'f4s7b-4qaaa-aaac5-aad5a-cai' } })).toBe(true);
   });
-  it('never activates on PROD, mainnet, email or a partial target', () => {
+  it('activates on the exact PROD deployment, never on a DEV/PROD mix', () => {
+    const prod = { ...dev, canisterIds: { identity_access: 'fyeax-jqaaa-aaac5-aaeaq-cai', messaging_domain: 'e4jpf-qqaaa-aaac5-aaegq-cai' } };
+    expect(isAutomaticDevTarget(prod)).toBe(true);
+    expect(isAutomaticDevTarget({ ...prod, canisterIds: { ...prod.canisterIds, messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } })).toBe(false);
+  });
+  it('never activates on a mixed deployment, mainnet, email or a partial target', () => {
     for (const target of [
       { ...dev, canisterIds: { ...dev.canisterIds, identity_access: 'fyeax-jqaaa-aaac5-aaeaq-cai' } },
       { ...dev, host: 'https://icp-api.io' }, { ...dev, provider: 'supabase' },

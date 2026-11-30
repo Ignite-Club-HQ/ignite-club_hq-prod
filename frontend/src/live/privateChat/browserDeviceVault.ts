@@ -2,6 +2,7 @@ import { pack, unpack } from './mlsPayload';
 import { openState, sealState, type SealedState } from './sealedState';
 import { decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import { sameBytes, type SetupOffer } from './setupCode';
+import { loadDeviceKey, usesNativeKeyCustody } from './deviceKeyCustody';
 
 export type SetupPayload = { version: 1; stage: 'device' | 'group'; snapshot: Uint8Array;
   signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; welcome?: Uint8Array; chatInitialized?: boolean };
@@ -11,6 +12,7 @@ type Record = { scope: PrivateChatScope; key: CryptoKey; sealed: SealedState };
 // persisted by structured clone, never serialized/exported or sent to a server.
 // This is not a hardware vault and does not defend against same-origin XSS.
 export class BrowserDeviceVault {
+  get slotId(): string { return this.slot; }
   private closed = false;
   private readonly writes = new Set<IDBTransaction>();
   private constructor(private readonly db: IDBDatabase, private readonly slot: string) {}
@@ -50,6 +52,10 @@ export class BrowserDeviceVault {
           this.check();
           const result: Record | undefined = request.result;
           if (result) this.checkScope(result.scope);
+          if (result && (result as { nativeKey?: boolean }).nativeKey) {
+            loadDeviceKey(this.slot).then(key => { try { this.check(); resolve({ scope: result.scope, sealed: result.sealed, key }); } catch (e) { reject(e); } }, reject);
+            return;
+          }
           resolve(result);
         } catch (error) { reject(error instanceof PrivateChatError ? error : new PrivateChatError('storage')); }
       };
@@ -95,7 +101,8 @@ export class BrowserDeviceVault {
         if (this.closed || signal.aborted) { abort(); return; }
         const old: Record | undefined = read.result;
         if ((old?.sealed.revision ?? null) !== previous || (old && scopeKey(old.scope) !== scopeKey(scope))) { conflict = true; tx.abort(); return; }
-        store.put(next, this.slot);
+        // Phones keep the key in Keystore/Keychain; IndexedDB holds only the sealed state.
+        store.put(usesNativeKeyCustody() ? { scope: next.scope, sealed: next.sealed, nativeKey: true } : next, this.slot);
       };
       const clean = () => { signal.removeEventListener('abort', abort); this.writes.delete(tx); };
       tx.oncomplete = () => { clean(); resolve(); };

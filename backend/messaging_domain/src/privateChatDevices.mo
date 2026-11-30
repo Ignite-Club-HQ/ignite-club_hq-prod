@@ -33,9 +33,13 @@ module {
   // default-disabled all-admitted-DEV-accounts permission.
   public func released() : Bool { false };
   public func devAuthority(authority : Principal, identity : ?Principal) : Bool {
-    identity == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai") and
-    (authority == Principal.fromText("gzgek-byaaa-aaac5-aadwq-cai") or
-     authority == Principal.fromText("f4s7b-4qaaa-aaac5-aad5a-cai"))
+    // Exact DEV or PROD deployment pairs only; each identity authority admits its own messaging canisters.
+    (identity == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai") and
+      (authority == Principal.fromText("gzgek-byaaa-aaac5-aadwq-cai") or
+       authority == Principal.fromText("f4s7b-4qaaa-aaac5-aad5a-cai"))) or
+    (identity == ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai") and
+      (authority == Principal.fromText("e4jpf-qqaaa-aaac5-aaegq-cai") or
+       authority == Principal.fromText("hz5uo-nyaaa-aaac5-aaena-cai")))
   };
   public func validId(id : Text) : Bool {
     id.size() > 0 and id.size() <= 128 and id.chars().all(func c =

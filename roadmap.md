@@ -2,10 +2,10 @@
 - [x] Automatic encrypted chat backup (cloud ciphertext, recovery-key restore). DEV backend deploys on push; live signed-in test pending.
 - [x] Encrypted chat backup first (Settings → Encrypted chat backup: recovery key, save file, restore). Live two-account test still pending.
 - Encrypted DMs on PROD for everyone (Paul overrode the untested-PROD rule):
-  1. Remove DEV-only binding: frontend scope/target check, OpenMLS worker environment, messaging_domain allowedTarget/pilot gate -> PROD-capable, environment-bound.
-  2. Phone apps: drop native refusal; device keys in Android Keystore / iOS Keychain; load worker/WASM in bundled app.
-  3. PROD messaging_domain upgrade (code only) + PROD enable switch for all accounts — needs Paul's go-ahead on the server upgrade.
-  4. Merge main -> prod, Codemagic Android/iOS builds.
+  1. [x] DEV-only binding removed: exact DEV/PROD deployment pairs in app, OpenMLS engine (rebuilt) and messaging_domain.
+  2. [x] Phone apps: native refusal dropped; device keys in Android Keystore / iOS Keychain.
+  3. [x] Paul approved PROD messaging upgrade (30 Nov); prod-auto-upgrade sets both chat switches on PROD messaging before upgrading.
+  4. [ ] Paul merges main -> prod on GitHub (needs OPENCLOUD_PROD_AUTO_DEPLOY=true), then starts Codemagic android-workflow / ios-workflow (manual, no API access here).
 # Roadmap — launch the live (PROD) system
 
 ## DM picker saved names — 29 November

@@ -512,7 +512,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = '/wasm/ignite-dev-private-chat-948326ee25ba5f17.wasm';
+        module_or_path = '/wasm/ignite-private-chat-ed6c5cc9d684fbf0.wasm';
     }
     const imports = __wbg_get_imports();
 

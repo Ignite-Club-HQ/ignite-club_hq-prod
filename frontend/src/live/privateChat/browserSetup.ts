@@ -1,3 +1,4 @@
+import { createDeviceKey } from './deviceKeyCustody';
 import { Principal } from '@icp-sdk/core/principal';
 import type { _SERVICE } from '../../lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { BrowserDeviceVault, type SetupPayload } from './browserDeviceVault';
@@ -119,7 +120,7 @@ export class DevBrowserChatSetup {
     let record = await this.vault.read(); this.check();
     if (!record) {
       const scope = { ...this.base, deviceId: crypto.randomUUID() };
-      const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+      const key = await createDeviceKey(this.vault.slotId);
       const payload = await this.withWorker(undefined, scope, async worker => {
         const signingKey = await worker.request({ kind: 'signingKey' }, this.lifetime.signal);
         const keyPackage = await worker.request({ kind: 'keyPackage' }, this.lifetime.signal);

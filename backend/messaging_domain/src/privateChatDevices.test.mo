@@ -30,6 +30,8 @@ assert D.devAuthority(Principal.fromText("f4s7b-4qaaa-aaac5-aad5a-cai"), ?identi
 assert not D.devAuthority(Principal.fromText("f7fgd-eiaaa-aaac5-aaeaa-cai"), ?identity);
 assert not D.devAuthority(authority, ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai"));
 assert not D.devAuthority(authority, null);
+assert D.devAuthority(Principal.fromText("e4jpf-qqaaa-aaac5-aaegq-cai"), ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai"));
+assert not D.devAuthority(Principal.fromText("e4jpf-qqaaa-aaac5-aaegq-cai"), ?identity);
 
 denied(D.issue(registry, Principal.anonymous(), authority, request, nonce, 1000, 0));
 denied(D.issue(registry, owner, authority, { request with device_id = "bad:id" }, nonce, 1000, 0));

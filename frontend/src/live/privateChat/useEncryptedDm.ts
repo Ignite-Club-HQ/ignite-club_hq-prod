@@ -1,5 +1,4 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Capacitor } from '@capacitor/core';
 import { PrivateChatError } from './scope';
 import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
 import type { EncryptedScreenSession } from './screenSession';
@@ -46,7 +45,6 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
       if (retired) return;
       // Existing chats with ordinary history stay ordinary.
       if (!inspected.empty && inspected.session.length === 0) { connection.discard(); connection = undefined; setState({ status: 'off' }); return; }
-      if (Capacitor.isNativePlatform()) throw new Error('Encrypted chats are not ready in the phone app yet.');
       const advance = async () => {
         if (retired) return;
         const next = await setup.advance();

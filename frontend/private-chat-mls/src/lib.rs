@@ -44,9 +44,15 @@ struct Scope {
 }
 impl Scope {
     fn validate(&self) -> R<()> {
-        if self.environment != "opencloud-dev" || self.host != "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" ||
-            self.identity_canister != "h5lly-yyaaa-aaac5-aadqq-cai" ||
-            !["gzgek-byaaa-aaac5-aadwq-cai", "f4s7b-4qaaa-aaac5-aad5a-cai"].contains(&self.messaging_canister.as_str()) { return Err(error()); }
+        // Each environment is bound to its own identity and messaging canisters; DEV and PROD never mix.
+        let released = self.host == "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" && match self.environment.as_str() {
+            "opencloud-dev" => self.identity_canister == "h5lly-yyaaa-aaac5-aadqq-cai" &&
+                ["gzgek-byaaa-aaac5-aadwq-cai", "f4s7b-4qaaa-aaac5-aad5a-cai"].contains(&self.messaging_canister.as_str()),
+            "opencloud-prod" => self.identity_canister == "fyeax-jqaaa-aaac5-aaeaq-cai" &&
+                ["e4jpf-qqaaa-aaac5-aaegq-cai", "hz5uo-nyaaa-aaac5-aaena-cai"].contains(&self.messaging_canister.as_str()),
+            _ => false,
+        };
+        if !released { return Err(error()); }
         principal(&self.principal)?; id(&self.device_id)?; id(&self.conversation_id)
     }
     fn conversation(&self) -> R<Vec<u8>> {
