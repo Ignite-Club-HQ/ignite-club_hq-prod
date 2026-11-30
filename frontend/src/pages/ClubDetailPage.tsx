@@ -507,7 +507,8 @@ export default function ClubDetailPage() {
       const allRoles = [...(clubRoles || []), ...(teamRoles || [])];
       return allRoles;
     },
-    enabled: !!id && membersExpanded && !useIcpLab,
+    // ICP: load the roster up front so the badge count uses the same source as the list.
+    enabled: !!id && (membersExpanded || isIcpAccount) && !useIcpLab,
     refetchOnMount: true,
   });
 
@@ -517,7 +518,7 @@ export default function ClubDetailPage() {
   const icpListedMemberTotal = isIcpAccount && rawClubMembers.length
     ? new Set((rawClubMembers as any[]).map((m) => String(m.user_id ?? "").replace(/^principal:/, "")).filter(Boolean)).size
     : null;
-  const shownMemberCount = clubMemberCount && icpListedMemberTotal !== null && icpListedMemberTotal > (clubMemberCount.adults ?? 0)
+  const shownMemberCount = clubMemberCount && icpListedMemberTotal !== null
     ? { ...clubMemberCount, adults: icpListedMemberTotal, total: icpListedMemberTotal + (clubMemberCount.juniors ?? 0) }
     : clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
