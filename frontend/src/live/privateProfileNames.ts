@@ -268,16 +268,31 @@ export async function refreshPrivateOwnClubNames(
   const perClub = async (club: string, run: () => Promise<void>) => {
     try { await run(); } catch (error) { active(); failedClubs.set(club, error); }
   };
+  // A dropped connection or slow reply must not leave a club without the
+  // name until some later pass: retry the SAME request in place. Reads are
+  // side-effect free and the create-only write accepts identical bytes, so
+  // repeating it can never attach a different name.
+  const steady = async <T,>(op: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await op(); } catch (error) {
+        active();
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt >= OWN_CLUB_NAME_IN_PLACE_RETRY_MS.length || PERMANENT_CLUB_NAME_REFUSAL.test(message)) throw error;
+        await new Promise(resolve => setTimeout(resolve, OWN_CLUB_NAME_IN_PLACE_RETRY_MS[attempt]));
+        active();
+      }
+    }
+  };
   let cursor = 0;
   const checkCopy = async () => {
     while (cursor < clubs.length) {
       const club = clubs[cursor++];
       active();
       await perClub(club, async () => {
-        const result = await unwrapCandid(
+        const result = await steady(() => unwrapCandid(
           actor.read_private_club_name_lifecycle(identity.getPrincipal(), club, [originalBytes]),
           'Check own encrypted club-name copy',
-        );
+        ));
         active();
         if (result.length > 1) throw new Error('Unexpected club-name copy count.');
         const row = result[0];
@@ -318,10 +333,11 @@ export async function refreshPrivateOwnClubNames(
     await perClub(club, async () => {
       const ciphertext = await encryptPiiText(ctx, clubNamePiiId(club), FIELD, value);
       active();
-      // One create-only attempt per missing copy in this pass, original bytes
-      // pinned in the canister's synchronous commit. A later pass first
-      // re-reads the saved copy, so a lost reply is never blindly replayed.
-      await unwrapCandid(actor.refresh_private_club_name_lifecycle(identity.getPrincipal(), club, originalBytes, ciphertext), 'Refresh private club name');
+      // Create-only write with original bytes pinned in the canister's
+      // synchronous commit. Only these exact bytes are ever repeated (the
+      // canister answers Ok for an identical saved copy), so a lost reply is
+      // recovered in place without any chance of a conflicting copy.
+      await steady(() => unwrapCandid(actor.refresh_private_club_name_lifecycle(identity.getPrincipal(), club, originalBytes, ciphertext), 'Refresh private club name'));
       active();
       current.set(club, ciphertext);
     });
@@ -666,7 +682,13 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
   });
 }
 const ownAdminNameBackfills = new Set<string>();
-const ownClubNameBackfills = new Set<string>();
+/** In-flight passes; `rerun` records a request (e.g. a club join) that arrived
+ * after discovery began, so it is never dropped. */
+const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean }>();
+/** In-place repeats of one owner request when the network drops it. */
+export const OWN_CLUB_NAME_IN_PLACE_RETRY_MS = [750, 2500, 6000] as const;
+/** Server refusals that repeating the identical request cannot change. */
+const PERMANENT_CLUB_NAME_REFUSAL = /never overwrite|Original name changed|Name owner required|released name target|not released|moved|forbidden|denied|not a member|fenced|Bounded|binding changed|copy count|lifecycle lock|cancelled|changed\./i;
 
 /** Existing OpenCloud accounts need no manual name re-entry: after their own
  * original name unlocks, create the shared admin copy once in the background. */
@@ -682,12 +704,11 @@ function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string
   }, 1500);
 }
 
-/** Retry schedule for a failed owner copy pass (cheap when nothing is missing). */
+/** Last-resort schedule if a whole pass still fails after in-place repeats
+ * (for example the phone was offline). Cheap when nothing is missing. */
 export const OWN_CLUB_NAME_RETRY_MS = [30_000, 120_000, 600_000] as const;
 /** Returning to the app re-checks copies at most this often. */
 export const OWN_CLUB_NAME_RESUME_RECHECK_MS = 15 * 60_000;
-/** Membership changes re-check copies at most this often. */
-const OWN_CLUB_NAME_ROLE_RECHECK_MS = 20_000;
 let lastOwnClubBackfill: { ctx: FeatureBackendContext; caller: string; name: string; at: number } | undefined;
 const ownClubRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let ownClubHooksBound = false;
@@ -710,10 +731,12 @@ function bindOwnClubNameHooks(): void {
   // Joining a club (invite, join link, new club) must share the person's
   // name with that club without needing another sign-in.
   void import('./roleGrantsMemo').then(({ onRoleGrantsChanged }) => {
+    // Every change is honoured: a pass already running picks it up as a
+    // follow-up pass instead of being skipped.
     onRoleGrantsChanged(() => {
       const last = lastOwnClubBackfill;
-      if (!last || Date.now() - last.at < OWN_CLUB_NAME_ROLE_RECHECK_MS) return;
-      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 5000);
+      if (!last) return;
+      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 250);
     });
   }).catch(() => {});
   if (typeof document !== 'undefined') {
@@ -731,14 +754,17 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
   // include a newly joined club. Source-qualified identity prevents Group 1
   // and Group 2 sessions from suppressing one another.
   const slot = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control}|${caller}`;
-  if (ownClubNameBackfills.has(slot)) return;
+  lastOwnClubBackfill = { ctx, caller, name, at: Date.now() };
+  const inFlight = ownClubNameBackfills.get(slot);
+  if (inFlight) { if (inFlight.started) inFlight.rerun = true; return; }
   const pendingRetry = ownClubRetryTimers.get(slot);
   if (pendingRetry) { clearTimeout(pendingRetry); ownClubRetryTimers.delete(slot); }
-  ownClubNameBackfills.add(slot);
-  lastOwnClubBackfill = { ctx, caller, name, at: Date.now() };
+  const pass = { started: false, rerun: false };
+  ownClubNameBackfills.set(slot, pass);
   let sessionActive: () => void = () => {};
   try { sessionActive = capturePrivateProfileSession(); } catch { ownClubNameBackfills.delete(slot); return; }
   setTimeout(() => {
+    pass.started = true;
     void refreshPrivateOwnClubNames(ctx, name, async () => {
       const [{ getLiveMyRoleGrants }, { grantClubId }] = await Promise.all([
         import('./features/membership'), import('./crossGroupClubs'),
@@ -757,7 +783,13 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
         runOwnClubNameBackfill(ctx, caller, name, attempt + 1, 0);
       }, wait);
       ownClubRetryTimers.set(slot, timer);
-    }).finally(() => ownClubNameBackfills.delete(slot));
+    }).finally(() => {
+      ownClubNameBackfills.delete(slot);
+      if (!pass.rerun) return;
+      try { sessionActive(); } catch { return; }
+      const last = lastOwnClubBackfill;
+      if (last && last.caller === caller) runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 0);
+    });
   }, delayMs);
 }
 
@@ -767,5 +799,5 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
 export function schedulePrivateOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
   if (!ownClubNameBackfillEnabled(ctx)) return;
   bindOwnClubNameHooks();
-  runOwnClubNameBackfill(ctx, caller, name, 0, 3000);
+  runOwnClubNameBackfill(ctx, caller, name, 0, 500);
 }
