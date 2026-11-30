@@ -591,9 +591,16 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         return (actor as any).read_private_chat_activity(withoutText);
       });
+      const { readEncryptedPreview } = await import("@/live/privateChat/encryptedPreviewMemory");
       for (const a of activity ?? []) {
         const at = a?.last_message_at_ms?.[0];
         if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) continue;
+        // Text decrypted on this device (memory only) when it is the latest message.
+        const local = readEncryptedPreview(me, a.conversation_id);
+        if (local && local.sentAtMs >= Number(at) - 5_000) {
+          messages.set(a.conversation_id, { text: local.text, image_url: null, created_at: new Date(Math.max(local.sentAtMs, Number(at))).toISOString(), author_id: local.authorId });
+          continue;
+        }
         messages.set(a.conversation_id, { text: "🔒 Encrypted message", image_url: null, created_at: new Date(Number(at)).toISOString(), author_id: null });
       }
     } catch { /* older service or not released: keep the ordinary list */ }

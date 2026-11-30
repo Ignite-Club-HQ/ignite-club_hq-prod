@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { PrivateChatError } from './scope';
 import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
 import type { EncryptedScreenSession } from './screenSession';
+import { rememberEncryptedPreview } from './encryptedPreviewMemory';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
 /**
@@ -69,6 +70,11 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     const interval = window.setInterval(() => { if (!isChatWsHealthy()) refresh(); }, 15_000);
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); unsubscribe(); window.clearInterval(interval); };
   }, [session]);
+  useEffect(() => {
+    const last = snapshot.messages[snapshot.messages.length - 1];
+    const self = session?.scope.principal;
+    if (session && last && self) rememberEncryptedPreview(self, session.scope.conversationId, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author });
+  }, [session, snapshot]);
   return snapshot;
 }
 
