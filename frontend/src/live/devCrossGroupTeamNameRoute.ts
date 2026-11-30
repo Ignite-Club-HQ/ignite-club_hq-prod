@@ -72,8 +72,7 @@ export function devClubNameReleaseTarget(target: IcpTargetConfig): boolean {
     }
     return false;
   }
-  return target.provider === 'icp' && target.status !== 'disabled' &&
-    target.host === 'https://icp-api.io' &&
+  return target.host === 'https://icp-api.io' &&
     target.canisterIds.identity_access === DEV.identity &&
     Boolean(target.canisterIds.club_domain && target.canisterIds.pii_access_control);
 }

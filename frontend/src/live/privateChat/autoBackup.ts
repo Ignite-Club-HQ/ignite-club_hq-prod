@@ -25,9 +25,10 @@ async function cloud(): Promise<Cloud> {
   if (cloudOverride) return cloudOverride;
   const { withFeatureBackend } = await import('../featureRouter');
   const { connectLiveMessagingDomain } = await import('../domains');
-  const call = <T,>(run: (a: any) => Promise<T>) => withFeatureBackend<T>('messaging', {
+  type MessagingActor = Awaited<ReturnType<typeof connectLiveMessagingDomain>>['actor'];
+  const call = <T,>(run: (a: MessagingActor) => Promise<T>) => withFeatureBackend<T>('messaging', {
     supabase: async () => { throw new Error('Encrypted backup is only available with secure sign-in'); },
-    icp: async (scoped: any) => run((await connectLiveMessagingDomain(scoped.target, scoped.identity)).actor),
+    icp: async scoped => run((await connectLiveMessagingDomain(scoped.target, scoped.identity)).actor),
   }, { shared: 'person' });
   return {
     put: bytes => call(async a => { const r = await a.put_private_chat_backup(bytes); if ('Err' in r) throw new Error(r.Err); }),

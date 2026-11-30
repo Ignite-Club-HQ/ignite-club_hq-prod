@@ -17,6 +17,7 @@ import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { resolveInboxAuthorNames, toInboxPreviewMessage } from "./inboxPreviewHydration";
+import { isRememberedSupportPeer, rememberSupportPeer } from "@/lib/systemUser";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
 
@@ -511,14 +512,6 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
-const SUPPORT_PEER_KEY = (me: string) => `ignite_support_peer_${me}`;
-function rememberSupportPeer(me: string, peer: string) {
-  try { localStorage.setItem(SUPPORT_PEER_KEY(me), peer); } catch { /* memory-only device */ }
-}
-function isRememberedSupportPeer(me: string, peer: string) {
-  try { return localStorage.getItem(SUPPORT_PEER_KEY(me)) === peer; } catch { return false; }
-}
-
 export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
   const ctx = await getIcpFeatureBackendContext();
   const me = ctx.identity.getPrincipal().toText();

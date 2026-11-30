@@ -535,17 +535,27 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       try {
         await Promise.all(icpNameScopes.map(async ({ clubId, userIds }) => {
           const failed = new Map<string, TeamRosterFailureCode>();
-          const names = await withFeatureBackend("messaging", {
+          const readNames = (ids: string[]) => withFeatureBackend("messaging", {
             supabase: async () => new Map<string, string>(),
             icp: async (ctx) => (await import("@/live/clubScopedNames")).unlockClubScopedNames(
-              ctx, clubId, userIds, deadline.signal,
+              ctx, clubId, ids, deadline.signal,
               (id, error) => failed.set(id, teamRosterReadFailureCode(error)),
             ),
           }, { clubId }).catch((error) => {
             const code = teamRosterReadFailureCode(error);
-            userIds.forEach((id) => failed.set(id, code));
+            ids.forEach((id) => failed.set(id, code));
             return new Map<string, string>();
           });
+          const names = await readNames(userIds);
+          // A transient failure must not require a manual tap. Retry only
+          // unresolved transient failures, within the original time budget.
+          const retryIds = userIds.filter(id => !names.has(id) &&
+            /TIMEOUT|TRANSPORT/.test(failed.get(id) ?? ""));
+          if (retryIds.length && !deadline.signal.aborted) {
+            retryIds.forEach(id => failed.delete(id));
+            const recovered = await readNames(retryIds);
+            for (const [id, name] of recovered) names.set(id, name);
+          }
           for (const [id, name] of names) if (!merged.has(id)) merged.set(id, name);
           for (const id of userIds) {
             if (names.has(id)) continue;
@@ -553,7 +563,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
             // Prefer the most actionable reason when someone is in several clubs.
             if (!reasons.has(id) || reasons.get(id) === "TIMEOUT" || reasons.get(id) === "OTHER") reasons.set(id, code);
           }
-          if (user?.id && !deadline.signal.aborted) {
+          if (user?.id && !signal?.aborted && names.size > 0) {
             saveRosterNames(user.id, clubId, DM_NAME_SLOT, userIds.filter((id) => names.has(id))
               .map((id) => ({ account_id: id, display_name: names.get(id) ?? null })));
           }
@@ -566,6 +576,17 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       return { names: merged, reasons };
     },
   });
+  // A cold read may consume the entire deadline. Allow one automatic
+  // follow-up per result scope, without looping on persistent failures.
+  const [autoRetriedScope, setAutoRetriedScope] = useState("");
+  const nameScopeKey = JSON.stringify([user?.id, icpNameScopes]);
+  useEffect(() => {
+    if (!isIcpMessaging || loadingNames || !icpNameResult ||
+      autoRetriedScope === nameScopeKey) return;
+    if (![...icpNameResult.reasons.values()].some(code => /TIMEOUT|TRANSPORT/.test(code))) return;
+    setAutoRetriedScope(nameScopeKey);
+    void refetchNames();
+  }, [isIcpMessaging, loadingNames, icpNameResult, autoRetriedScope, nameScopeKey, refetchNames]);
   const icpNames = icpNameResult?.names;
   const nameReasons = icpNameResult?.reasons;
   const dmableUsers = useMemo(

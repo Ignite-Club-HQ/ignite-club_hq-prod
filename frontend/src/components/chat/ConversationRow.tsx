@@ -14,7 +14,7 @@ import {
 import { ConversationAvatar } from "@/components/chat/ConversationAvatar";
 import { formatTimeShort } from "@/lib/formatTimeShort";
 import { formatMessagePreview as stripMentionFormatting } from "@/lib/messagePreview";
-import { isIgniteSupportUser } from "@/lib/systemUser";
+import { isIgniteSupportPeer } from "@/lib/systemUser";
 import { useAuth } from "@/hooks/useAuth";
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -229,7 +229,7 @@ function ConversationRowImpl({
   if (item.type === 'dm') {
     const conv = item.dmData;
     const isOwn = conv?.last_message?.author_id === currentUserId;
-    const isSupport = isIgniteSupportUser(conv?.other_user?.id);
+    const isSupport = isIgniteSupportPeer(currentUserId, conv?.other_user?.id);
 
     const dmCard = (
       <Link to={item.link} onClick={handleOpen} onPointerDown={handleWarm}>
