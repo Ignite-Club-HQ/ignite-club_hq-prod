@@ -1,4 +1,5 @@
 # Roadmap
+- [ ] Add a confirmed Delete conversation action to DM rows and the existing chat menu, with participant-authorized server removal, encrypted/local cleanup and focused regression checks. Scope (only me vs both people) awaits Paul's answer.
 - [x] Automatic encrypted chat backup (cloud ciphertext, recovery-key restore). DEV backend deploys on push; live signed-in test pending.
 - [x] Encrypted chat backup first (Settings → Encrypted chat backup: recovery key, save file, restore). Live two-account test still pending.
 - Encrypted DMs on PROD for everyone (Paul overrode the untested-PROD rule):
