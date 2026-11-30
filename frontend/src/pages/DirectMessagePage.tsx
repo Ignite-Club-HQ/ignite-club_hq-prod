@@ -7,7 +7,7 @@ import {
 } from "@/features/messaging/inbox/pendingInboxPreview";
 import { dmBlockMessage, fetchDmBlockReason } from "@/lib/dmBlockReason";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
-import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
 import { resolveChatJumpTarget } from "@/lib/resolveChatJumpTarget";
 import { filterChatMessagesForSearch } from "@/features/messaging/thread/chatSearchPresentation";
@@ -32,6 +32,9 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
+import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
+import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
+import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
@@ -251,6 +254,10 @@ const mergeDirectMessages = (
 };
 
 export default function DirectMessagePage() {
+  return <LegacyDirectMessagePage />;
+}
+
+function LegacyDirectMessagePage() {
   // [chat-perf-diag] track mount/unmount lifetime
   React.useEffect(() => {
     const k = noteChatMount("DirectMessage", null);
@@ -259,6 +266,33 @@ export default function DirectMessagePage() {
   const { conversationId } = useParams<{ conversationId: string }>();
   const useIcpLab = isFeatureRoutedToIcp("messaging") || resolveAuthBackend() === "icp";
   const navigate = useNavigate();
+  const { user: encUser } = useAuth();
+  // Encryption is added to THIS screen (ICP only): sends encrypt, received messages decrypt.
+  const encryption = useEncryptedDm(encUser?.id, conversationId, useIcpLab);
+  const encSession = encryption.status === "ready" ? encryption.session : undefined;
+  const liveEncSnapshot = useEncryptedDmSnapshot(encSession);
+  // Until the session is secured, show this session's already-decrypted thread (memory only).
+  // Re-read when the background setup decrypts this chat while we are still securing it.
+  const [threadTick, setThreadTick] = useState(0);
+  useEffect(() => subscribeEncryptedThreads((id) => { if (id === conversationId) setThreadTick((t) => t + 1); }), [conversationId]);
+  const encSnapshotBase = useMemo(() => {
+    if (liveEncSnapshot.messages.length || liveEncSnapshot.phase !== "locked") return liveEncSnapshot;
+    const remembered = readEncryptedThread(conversationId);
+    return remembered.length ? { ...liveEncSnapshot, messages: remembered } : liveEncSnapshot;
+  }, [liveEncSnapshot, conversationId, threadTick]);
+  // History restored from the member's own encrypted backup sits under the live thread (memory only).
+  const restoredTick = useSyncExternalStore(subscribeRestoredThreads, () => readRestoredThread(encUser?.id, conversationId), () => readRestoredThread(encUser?.id, conversationId));
+  const encSnapshotWithRestored = useMemo(() => restoredTick.length
+    ? { ...encSnapshotBase, messages: mergeRestored(encSnapshotBase.messages, restoredTick, (m) => ({ ...m, delivery: "confirmed" as const }) as unknown as (typeof encSnapshotBase.messages)[number]) }
+    : encSnapshotBase, [encSnapshotBase, restoredTick]);
+  const encSnapshot = encSnapshotWithRestored;
+  const encryptedDm = encryption.status !== "off";
+  // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
+  const encOptimistic = useSyncExternalStore(
+    subscribePendingEncryptedSends,
+    () => readPendingEncryptedSends(encUser?.id, conversationId),
+    () => readPendingEncryptedSends(encUser?.id, conversationId),
+  );
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -442,20 +476,10 @@ export default function DirectMessagePage() {
         return withFeatureBackend("membership", {
           supabase: async () => null,
           icp: async (ctx) => {
-            const { listLiveClubs } = await import("@/live/features/club");
-            const { listLiveRoleGrants } = await import("@/live/features/membership");
-            const { normalizeAccountId } = await import("@/live/messagingCandidates");
-            const myId = normalizeAccountId(user.id);
-            const theirId = normalizeAccountId(otherUserId);
-            const clubs = await listLiveClubs(ctx);
-            for (const club of clubs) {
-              const grants = await listLiveRoleGrants(ctx, club.id);
-              const accountIds = new Set(grants.map((g: any) => normalizeAccountId(g.account_id)));
-              if (accountIds.has(myId) && accountIds.has(theirId)) return club.id;
-            }
-            return null;
+            const { findLiveSharedClubId } = await import("@/live/messagingCandidates");
+            return findLiveSharedClubId(ctx, otherUserId);
           },
-        }, { everyGroup: true, merge: (parts: (string | null)[]) => parts.find(Boolean) ?? null });
+        }, { shared: "person" });
       }
       const [mine, theirs] = await Promise.all([
         supabase.from("user_roles").select("club_id").eq("user_id", user.id).not("club_id", "is", null),
@@ -474,12 +498,43 @@ export default function DirectMessagePage() {
   const directNameIds = conversation ? [conversation.participant_1, conversation.participant_2] : [];
   const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, directNameIds, privateChatNames, 'direct', undefined, sharedClubId ?? undefined);
   const { data: legacyOtherUser, isLoading: legacyOtherUserLoading } = useQuery({
-    queryKey: ["dm-other-user", otherUserId, user?.id, privateChatNames],
+    queryKey: ["dm-other-user", otherUserId, user?.id, privateChatNames, sharedClubId ?? null],
     queryFn: async () => {
       const { data, error } = await selectCachedProfileById(otherUserId!);
       if (error) {
         console.error("[DM] Failed to fetch other user profile:", error.message);
         throw error;
+      }
+      // Internet Identity names are protected: unlock the other person's
+      // saved name through the club both people share (the same authorized
+      // path the New Message picker uses) instead of showing "Unknown User".
+      const savedName = data?.display_name && !data.display_name.startsWith("pii-display-name:") ? data.display_name : null;
+      if (!savedName && resolveAuthBackend() === "icp" && otherUserId && !sharedClubId && user?.id) {
+        // Platform welcome chat (recorded by the inbox from the server-authored welcome).
+        try {
+          if (localStorage.getItem(`ignite_support_peer_${user.id}`) === otherUserId) {
+            return { ...(data ?? {}), id: otherUserId, display_name: "Ignite Support", avatar_url: null } as any;
+          }
+        } catch { /* ignore */ }
+      }
+      if (!savedName && resolveAuthBackend() === "icp" && otherUserId) {
+        try {
+          const unlocked = await withFeatureBackend("membership", {
+            supabase: async () => new Map<string, string>(),
+            icp: async (ctx) => {
+              const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
+              if (sharedClubId) {
+                const named = await unlockClubScopedNames(ctx, sharedClubId, [otherUserId]);
+                if (named.get(otherUserId)) return named;
+              }
+              return unlockNamesThroughMyClubs(ctx, [otherUserId]);
+            },
+          }, { shared: "person" });
+          const name = unlocked.get(otherUserId);
+          if (name) return { ...(data ?? { id: otherUserId, avatar_url: null }), id: otherUserId, display_name: name };
+        } catch (unlockError) {
+          console.warn("[DM] Club-scoped name unlock unavailable", unlockError);
+        }
       }
       if (!data?.display_name) {
         console.warn("[DM] Profile returned without display_name for", otherUserId);
@@ -549,7 +604,16 @@ export default function DirectMessagePage() {
         },
         icp: async (ctx) => {
           try {
-            return await canLiveDmUser(ctx, Principal.fromText(otherUserId));
+            if (await canLiveDmUser(ctx, Principal.fromText(otherUserId))) return true;
+            // The messaging canister's club mirror can miss members added by
+            // an admin; club_domain is the membership authority.
+            const { findLiveSharedClubId } = await import("@/live/messagingCandidates");
+            const { liveListBlockedUsers } = await import("@/live/features/messaging");
+            const [shared, blocked] = await Promise.all([
+              findLiveSharedClubId(ctx, otherUserId),
+              liveListBlockedUsers(ctx).catch(() => [] as string[]),
+            ]);
+            return !!shared && !blocked.includes(otherUserId);
           } catch (error) {
             console.error("can_dm_user (icp) error:", error);
             // Fail open — same behavior as the Supabase branch on rpc failure.
@@ -811,9 +875,9 @@ export default function DirectMessagePage() {
     setLocalMessages,
   });
   const hasMeaningfulLocal = (localMessages?.length ?? 0) >= 2;
-  const showLoading =
+  const showLoading = !(encryptedDm && (encSnapshot.messages.length > 0 || encOptimistic.length > 0)) && (
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
-    (messagesLoading && !messagesData && !hasMeaningfulLocal);
+    (messagesLoading && !messagesData && !hasMeaningfulLocal));
 
   // Android resume escape hatch: abort zombie GETs + re-issue the gating
   // queries while the page is stuck on a skeleton.
@@ -858,7 +922,16 @@ export default function DirectMessagePage() {
     return [...new Set((localMessages || []).map(m => m.author_id).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const getBaseProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  // The header's club-unlocked name is the authorized source for the other
+  // person; reuse it for their message and reply labels too.
+  const getProfile = (id: string) => {
+    const base = getBaseProfile(id);
+    if (id && id === otherUserId && !base?.display_name && otherUser?.display_name) return otherUser as typeof base;
+    return base;
+  };
+  const replyAuthorName = (authorId: string | null | undefined, fallback: string | null | undefined) =>
+    (authorId ? getProfile(authorId)?.display_name : null) || fallback || null;
 
   // Read tracking for DMs
   const messageIds = useMemo(() => (localMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [localMessages]);
@@ -1408,6 +1481,33 @@ export default function DirectMessagePage() {
       return;
     }
     stopTyping();
+    if (encryptedDm) {
+      // Never fall back to an unencrypted send for an encrypted chat.
+      if (!encSession) { toast.message("Securing this chat… try again in a moment."); return; }
+      const submitted = message.trim();
+      setMessage("");
+      clearDraft?.();
+      // Show the message instantly; confirm quietly. An unclear delivery is
+      // checked by exact readback (never re-sent); only a definite miss fails.
+      const item: OptimisticEncryptedMessage = { id: `enc-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, body: submitted, sentAtMs: Date.now(), status: "sending" };
+      const owner = encUser?.id ?? "", chatId = conversationId ?? "";
+      addPendingEncryptedSend(owner, chatId, item);
+      const drop = () => dropPendingEncryptedSend(owner, chatId, item.id);
+      const settle = async () => {
+        for (let attempt = 0; attempt < 4; attempt++) {
+          await new Promise((r) => setTimeout(r, attempt === 0 ? 0 : 4000));
+          await encSession.refresh().catch(() => undefined);
+          const snap = encSession.getSnapshot();
+          if (isOptimisticSettled(item, snap.messages, undefined)) { drop(); return; }
+          if (snap.phase === "ready") break; // definitely not on the server
+        }
+        drop();
+        setMessage((cur) => cur || submitted);
+        toast.error("Message didn't send. It's back in the box — tap send to try again.");
+      };
+      void encSession.send(submitted).then((ok) => { if (ok) drop(); else void settle(); }, () => void settle());
+      return;
+    }
     const baseText = message.trim();
     const newsToken = pendingNewsId ? buildNewsShareToken(queryClient, pendingNewsId) : null;
     const finalText = newsToken
@@ -1623,8 +1723,15 @@ export default function DirectMessagePage() {
   });
 
   const filteredMessages = useMemo(
-    () => filterChatMessagesForSearch(localMessages, searchQuery),
-    [localMessages, searchQuery],
+    () => filterChatMessagesForSearch(encryptedDm
+      ? [...encSnapshot.messages, ...encOptimistic.filter((o) => !isOptimisticSettled(o, encSnapshot.messages, undefined))
+          .map((o) => ({ id: o.id, body: o.body, sentAtMs: o.sentAtMs, author: encUser?.id ?? "", delivery: "unconfirmed" as const }))].map((m) => ({
+          id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
+          author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
+          __encryptedPending: m.delivery === "unconfirmed",
+        }) as unknown as DirectMessage)
+      : localMessages, searchQuery),
+    [encryptedDm, encSnapshot, encOptimistic, encUser?.id, conversationId, localMessages, searchQuery],
   );
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
@@ -1722,7 +1829,7 @@ export default function DirectMessagePage() {
             ? "Ignite Support"
             : otherUser?.display_name || rememberedThreadLabel?.title || (otherUserLoading ? "…" : "Unknown User")
         }
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         showOnlineDot={!isIgniteSupportConversation && isOtherUserOnline}
         onOpenDetails={() => setDetailsOpen(true)}
@@ -1761,7 +1868,7 @@ export default function DirectMessagePage() {
         chatType={isIgniteSupportConversation ? "support" : "dm"}
         chatId={conversationId!}
         name={isIgniteSupportConversation ? "Ignite Support" : (otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User"))}
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         otherUserId={otherUserId || undefined}
       />
@@ -1829,6 +1936,8 @@ export default function DirectMessagePage() {
                     }`}
                   >
                     <ChatMessage
+                      actionsDisabled={encryptedDm}
+                      isPending={encryptedDm && !!(msg as any).__encryptedPending}
                       id={msg.id}
                       text={msg.text}
                       imageUrl={msg.image_url}
@@ -1851,7 +1960,7 @@ export default function DirectMessagePage() {
                       contextId={conversationId || ""}
                       replyToMessage={
                         msg.reply_to
-                          ? { text: msg.reply_to.text, authorName: privateChatNames ? getProfile(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id ?? '')?.display_name ?? null : msg.reply_to.author?.display_name || null }
+                          ? { text: msg.reply_to.text, authorName: privateChatNames ? getProfile(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id ?? '')?.display_name ?? null : replyAuthorName(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id, msg.reply_to.author?.display_name) }
                           : null
                       }
                       hasReply={!!msg.reply_to_id}
@@ -1879,11 +1988,11 @@ export default function DirectMessagePage() {
         searchOpen={searchOpen}
         nativeKbHeight={nativeKbHeight}
         isIgniteSupportConversation={isIgniteSupportConversation}
-        attachmentsDisabled={!!attachmentsDisabled}
+        attachmentsDisabled={!!attachmentsDisabled || encryptedDm}
         typingUsers={typingUsers}
         replyTo={
           replyTo
-            ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyTo.author?.display_name || null }
+            ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyAuthorName(replyTo.author_id, replyTo.author?.display_name) }
             : null
         }
         onCancelReply={() => setReplyTo(null)}

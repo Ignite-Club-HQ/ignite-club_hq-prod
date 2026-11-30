@@ -24,3 +24,23 @@ test('engine assistant declarations and sign-in callbacks contain only the 32-pa
     assert.ok(!readFileSync(join(wk, 'ii-auth-callbacks'), 'utf8').includes('igniteclubhq.app'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+test('only OpenCloud DEV permits WASM compilation, without JavaScript eval or foreign workers', () => {
+  const prod = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url), 'utf8'));
+  for (const target of [config, prod]) {
+    const dir = mkdtempSync(join(tmpdir(), 'opencloud-wasm-policy-'));
+    const src = join(dir, 'src'), out = join(dir, 'out');
+    mkdirSync(src); writeFileSync(join(src, 'index.html'), '<html></html>');
+    try {
+      execFileSync(process.execPath, [fileURLToPath(new URL('./prepare-canister-dist.mjs', import.meta.url))], {
+        env: { PATH: process.env.PATH, ...frontendEnv(target), IGNITE_CANISTER_SOURCE_DIR: src, IGNITE_CANISTER_OUTPUT_DIR: out }, stdio: 'pipe',
+      });
+      const headers = readFileSync(join(out, '_headers'), 'utf8');
+      const policy = headers.split('\n').find(line => line.includes('Content-Security-Policy:'));
+      assert.ok(policy);
+      const script = policy.split(';').find(directive => directive.includes('script-src'));
+      assert.equal(script?.trim(), target.environment === 'opencloud-dev' ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'");
+      assert.ok(!policy.includes("'unsafe-eval'"));
+      assert.ok(policy.includes("worker-src 'self'"));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+});

@@ -29,7 +29,7 @@ vi.mock("@/live/features/messaging", () => ({
 }));
 vi.mock("@/live/features/membership", () => ({}));
 vi.mock("@/live/features/identityAccessClient", () => ({}));
-vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: async () => [] }));
+vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: async () => [], fetchLiveMessagingCandidatesForMember: async () => [] }));
 vi.mock("@/lib/icpClubTeamLookup", () => ({ icpGetTeam: async () => ({ club_id: "club-1" }), icpCtx: async () => mocks.ctx }));
 vi.mock("@/lib/clubScopeLookup", () => ({ lookupRouteClubId: async () => "club-1" }));
 vi.mock("@/components/AddRoleToMemberDialog", () => ({ default: () => null }));

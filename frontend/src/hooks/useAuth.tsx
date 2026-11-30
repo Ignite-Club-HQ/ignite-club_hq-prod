@@ -1432,6 +1432,17 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   const principal = session?.principal ?? null;
   const [signingOut, setSigningOut] = useState(false);
   const signingOutRef = useRef(false);
+  useEffect(() => {
+    if (!principal || signingOut) return;
+    let retired = false;
+    let stop: (() => void) | undefined;
+    void import('@/live/privateChat/automaticSetup').then(module => {
+      if (!retired) stop = module.startAutomaticDevEncryption(principal);
+      // Warm the browser cache with the encryption engine so the first DM opens fast.
+      if (!retired) void import('@/live/privateChat/mlsWorkerClient').then(m => m.prewarmPrivateChatEngine()).catch(() => undefined);
+    }).catch(() => console.warn('[Auth] DEV encryption preparation is unavailable'));
+    return () => { retired = true; stop?.(); };
+  }, [principal, signingOut]);
   // Real identity profile resolved from the identity_access canister
   // (Stage B of the ICP-only cutover). Starts from the per-principal
   // localStorage cache for instant render, then refreshes from the canister.

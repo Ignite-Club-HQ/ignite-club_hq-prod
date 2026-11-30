@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Principal } from '@icp-sdk/core/principal';
+import inventory from '../../../deploy/opencloud/dev.json';
 import { GROUP_DOMAINS } from './groupRouting';
 import type { FeatureBackendContext } from './featureRouter';
 import type { AccountRegistrySnapshot } from './accountAuthorityRegistry';
@@ -41,6 +42,27 @@ function setup() {
 }
 afterEach(() => vi.unstubAllEnvs());
 describe('global ICP shared-club-name policy with DEV original-source gate', () => {
+  it('uses complete OpenCloud DEV pins for both groups without enabling PROD or mixed groups', () => {
+    const ids = { ...inventory.shared } as Record<string, string>;
+    for (const group of inventory.groups) {
+      for (const [name, id] of Object.entries(group.canisterIds)) ids[`${group.id}_${name}`] = String(id);
+    }
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_IDS_JSON', JSON.stringify(ids));
+    vi.stubEnv('IGNITE_LIVE_ICP_HOST', inventory.apiHost);
+    vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES', '0');
+    const target = { ...setup().ctx.target, host: inventory.apiHost, networkKind: 'cloud_engine' as const,
+      canisterIds: { identity_access: ids.identity_access, shard_router: ids.shard_router,
+        club_domain: ids.g1_club_domain, pii_access_control: ids.g1_pii_access_control } };
+    expect(clubNameDisplaysActive(target)).toBe(true);
+    expect(clubNameDisplaysActive({ ...target, canisterIds: { ...target.canisterIds,
+      club_domain: ids.g2_club_domain, pii_access_control: ids.g2_pii_access_control } })).toBe(true);
+    expect(clubNameDisplaysActive({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: ids.g2_pii_access_control } })).toBe(false);
+    expect(clubNameDisplaysActive({ ...target, host: 'https://foreign.invalid' })).toBe(false);
+    expect(clubNameDisplaysActive({ ...target, status: 'disabled' })).toBe(false);
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-prod');
+    expect(clubNameDisplaysActive(target)).toBe(false);
+  });
   it('activates on the pinned DEV Identity without a build flag, and requires every exact DEV target pin', () => {
     const f=setup();
     // DEV club-key names no longer depend on a per-build flag; the servers

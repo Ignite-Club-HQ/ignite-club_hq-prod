@@ -6,18 +6,15 @@ import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { setLiveClubMessagePrivacy } from "@/live/features/messaging";
+import { getLiveClubDmSettings, setLiveClubMessagePrivacy } from "@/live/features/messaging";
 
 interface Props {
   clubId: string;
 }
 
-export function ClubMessagePrivacySettings({ clubId }: Props) {
-  const queryClient = useQueryClient();
-
-  const { data: club, isLoading } = useQuery({
-    queryKey: ["club-message-privacy", clubId],
-    queryFn: async () => {
+export async function readClubMessagePrivacy(clubId: string) {
+  return withFeatureBackend("messaging", {
+    supabase: async () => {
       const { data, error } = await supabase
         .from("clubs")
         .select("id, force_disable_message_previews")
@@ -26,6 +23,22 @@ export function ClubMessagePrivacySettings({ clubId }: Props) {
       if (error) throw error;
       return data;
     },
+    icp: async (ctx) => {
+      const settings = await getLiveClubDmSettings(ctx, clubId);
+      return {
+        id: clubId,
+        force_disable_message_previews: settings.force_disable_previews,
+      };
+    },
+  }, { clubId });
+}
+
+export function ClubMessagePrivacySettings({ clubId }: Props) {
+  const queryClient = useQueryClient();
+
+  const { data: club, isLoading } = useQuery({
+    queryKey: ["club-message-privacy", clubId],
+    queryFn: () => readClubMessagePrivacy(clubId),
   });
 
   const updateMutation = useMutation({

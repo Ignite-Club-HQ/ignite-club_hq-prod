@@ -1,0 +1,2 @@
+- Encryption feasibility diagnostics use synthetic identities only and never enter the app import graph or access live services; why: permissive library test credentials and local timing cannot authorize production messaging.
+- The OpenMLS browser checkpoint is a standalone locked Cargo workspace with encrypted candidate-state commits and member-secret backups; why: prototype dependencies must not affect deployed builds, and failed persistence must not advance a live ratchet.

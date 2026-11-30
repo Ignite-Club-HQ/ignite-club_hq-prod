@@ -59,8 +59,24 @@ export function DesktopMessagesRail() {
       const identity = await getCurrentInternetIdentityConfirmed(3, 1000);
       if (!identity) return [];
       const ctx = { identity, target: getActiveIcpTarget() };
-      const conversations = await recentLiveConversations(ctx, identity.getPrincipal(), 12);
-      return (conversations as unknown as Array<{ conversation_id: string; kind: string; title: string; last_message_preview: string; last_activity_ms: bigint }>).map((c) => ({
+      // Direct messages: person-scoped list with the other person's real saved name.
+      const { fetchIcpDirectConversations } = await import("@/features/messaging/inbox/inboxPreviewSources");
+      const dms = await fetchIcpDirectConversations(user!.id, () => undefined).catch(() => [] as any[]);
+      const dmRows: RailItem[] = dms.slice(0, 12).map((c: any) => ({
+        id: c.id,
+        kind: "dm" as const,
+        title: c.other_user?.display_name || "Name unavailable",
+        avatarUrl: c.other_user?.avatar_url ?? null,
+        snippet: c.last_message
+          ? `${c.last_message.author_id === identity.getPrincipal().toText() ? "You" : c.other_user?.display_name || ""}: ${getMessagePreviewText(c.last_message.text, c.last_message.image_url) || "📷 Photo"}`
+          : "No messages yet",
+        activityAt: c.updated_at,
+        route: `/messages/dm/${c.id}`,
+      }));
+      const conversations = await recentLiveConversations(ctx, identity.getPrincipal(), 12).catch(() => [] as any[]);
+      return [...dmRows, ...(conversations as unknown as Array<{ conversation_id: string; kind: string; title: string; last_message_preview: string; last_activity_ms: bigint }>)
+        .filter((c) => c.kind !== "direct" && c.kind !== "dm")
+        .map((c) => ({
         id: c.conversation_id,
         kind: (c.kind === "dm" ? "dm" : c.kind === "team" ? "team" : c.kind === "club" ? "club" : "group") as RailItem["kind"],
         title: c.title || "Chat",
@@ -72,7 +88,7 @@ export function DesktopMessagesRail() {
           c.kind === "team" ? `/messages/${c.conversation_id}` :
           c.kind === "club" ? `/messages/club/${c.conversation_id}` :
           `/groups/${c.conversation_id}`,
-      }));
+      }))];
     },
   });
 

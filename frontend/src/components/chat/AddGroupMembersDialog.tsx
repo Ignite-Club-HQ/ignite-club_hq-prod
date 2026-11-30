@@ -7,7 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { addLiveGroupMembers } from "@/live/features/messaging";
-import { fetchLiveMessagingCandidates } from "@/live/messagingCandidates";
+import { fetchLiveNamedMessagingCandidates } from "@/live/messagingCandidates";
 import {
   ResponsiveDialog,
   ResponsiveDialogContent,
@@ -56,8 +56,8 @@ export function AddGroupMembersDialog({
   const [selected, setSelected] = useState<Candidate[]>([]);
 
   const { data: candidates = [], isLoading } = useQuery({
-    queryKey: ["add-group-members-candidates-v2", user?.id, groupId, existingMemberIds.length],
-    queryFn: async (): Promise<Candidate[]> => {
+    queryKey: ["add-group-members-candidates-v2", user?.id, groupId, activeClubFilter, [...existingMemberIds].sort(), isFeatureRoutedToIcp('messaging')],
+    queryFn: async ({ signal }): Promise<Candidate[]> => {
       if (!user) return [];
 
       if (isFeatureRoutedToIcp("messaging")) {
@@ -65,10 +65,11 @@ export function AddGroupMembersDialog({
           supabase: async () => [] as Candidate[],
           icp: async (ctx) => {
             if (!activeClubFilter) return [] as Candidate[];
-            const liveCandidates = await fetchLiveMessagingCandidates(
+            const liveCandidates = await fetchLiveNamedMessagingCandidates(
               ctx,
               [activeClubFilter],
               new Set(existingMemberIds),
+              signal,
             );
             return liveCandidates.map((c) => {
               const identity = computeMemberIdentity({
@@ -196,7 +197,7 @@ export function AddGroupMembersDialog({
         };
       });
     },
-    enabled: open && !!user,
+    enabled: !!user && (open || isFeatureRoutedToIcp('messaging')),
     staleTime: 60 * 1000,
   });
 

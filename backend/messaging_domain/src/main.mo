@@ -37,6 +37,13 @@ import DefaultChatPolicy "defaultChatPolicy";
 import PrivateDirectNames "privateDirectNames";
 import BroadcastReadPolicy "broadcastReadPolicy";
 import PrivateProfileAudience "../../shared/PrivateProfileAudience";
+import PrivateChatDevices "privateChatDevices";
+import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
+import PrivateChatCiphertext "privateChatCiphertext";
+import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
+import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
+import PrivateChatPilot "privateChatPilot";
+import PrivateChatPackages "privateChatPackages";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -56,6 +63,22 @@ persistent actor class Main(governorInit : Principal) = this {
   var removal_active : Map.Map<Principal, Nat>;
   transient let removalReceiver = RemovalReceiver.Gate(AccountProtection.removalEnabled(accountProtectionMode), accountAdmissionAuthority, removal_intents, removal_subjects, removal_active);
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
+  var private_chat_devices : PrivateChatDevices.Registry;
+  var private_chat_ciphertext : PrivateChatCiphertext.Registry;
+  var private_chat_packages : PrivateChatPackages.Registry;
+  var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
+  transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
+  transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
+  func privateChatTarget() : Bool {
+    PrivateChatPilot.configured(Principal.fromActor(this), accountAdmissionAuthority, accountAdmissionEnabled,
+      privateChatPilotEnabled, privateChatPilotAllAccounts)
+  };
+  func privateChatCaller(caller : Principal) : Bool {
+    PrivateChatPilot.caller(caller)
+  };
+  func privateChatPair(caller : Principal, id : Text) : Bool {
+    PrivateChatPilot.pair(caller, privateChatParticipants(id))
+  };
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
   transient let privateNameWriterGate = PrivateNameWriterWindow.Gate(Runtime.envVar<system>("IGNITE_PRIVATE_NAME_WRITER_REHEARSAL") == ?"1", accountAdmissionAuthority, private_name_writer_intents, 4096);
@@ -628,6 +651,21 @@ persistent actor class Main(governorInit : Principal) = this {
       throw Error.reject("Team chat membership revoked or team deleted");
   };
 
+  func liveTeamCanManage(subject : Principal, club : Text, team : Text) : async* Bool {
+    let configured = clubDomainCanister;
+    let cd = configured ?? throw Error.reject("Team chat authority unavailable");
+    let authority : actor {
+      read_account_read_competition_team_access : shared (Text, Principal) -> async {
+        club_id : ?Text; is_member : Bool; can_manage : Bool
+      }
+    } = actor(cd.toText());
+    let proof = try {
+      await (with timeout = 10) authority.read_account_read_competition_team_access(team, subject)
+    } catch (_) { throw Error.reject("Team chat authority unavailable; nothing was changed") };
+    if (configured != clubDomainCanister or isFenced(club) or removalReceiver.denied(subject)) throw Error.reject("Team chat authorization changed");
+    proof.club_id == ?club and proof.can_manage
+  };
+
   func requireChatAccess(subject : Principal, conversation_id : Text) : async* () {
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
     let captured = conversations.find(func(c) = c.id == conversation_id);
@@ -1088,6 +1126,7 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
+    if (private_chat_ciphertext.get(conv.id) != null or privateChatParticipants(conv.id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conv.id, p)) != null)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
       conversation_id = conv.id;
@@ -1612,6 +1651,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (private_chat_ciphertext.get(conversation_id) != null or privateChatParticipants(conversation_id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conversation_id, p)) != null)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -2460,19 +2500,11 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  // Group listing for club/team chat tabs — the canister counterpart of the
-  // Supabase `chat_groups` table select used by ChatGroupsList. Scoped to
-  // callers with some standing on the club/team (governor/app_admin, a role
-  // grant for that club/team, an explicit club membership record, or
-  // existing membership in one of the matching groups) so browsing a club's
-  // group list cannot be used to probe membership of clubs/teams the caller
-  // has no relationship with.
-  func canBrowseClubGroups(caller : Principal, club_id : Text) : Bool {
-    if (caller.equal(Principal.anonymous())) return false;
-    if (isGovernor(caller) or hasRole(caller, "app_admin", null, null) or hasRole(caller, "club_admin", ?club_id, null)) return true;
-    if (clubMemberships.any(func(m) = m.user.equal(caller) and m.club_id == club_id)) return true;
-    groupMetadata.any(func(m) = m.club_id == ?club_id and m.members.any(func(p) = p.equal(caller)))
-  };
+  // Club group listing (club chat tabs) is authorized by the live club
+  // authority: every club listing first runs requireChatClubMember(s), which
+  // asks club_domain about the caller and throws unless they currently belong
+  // to the club (governor excepted). The local clubMemberships mirror is never
+  // populated, so it must not gate browsing.
 
   func canBrowseTeamGroups(caller : Principal, club_id : Text, team_id : Text) : Bool {
     if (caller.equal(Principal.anonymous())) return false;
@@ -2552,7 +2584,6 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     let matches = groupMetadata.filter(func(m) = m.club_id == ?club_id and m.team_id == null and not m.deleted);
     #Ok(Array.map<Types.GroupMetadata, Types.GroupSummary>(matches, func(m) = toGroupSummary(caller, m)))
   
@@ -2572,7 +2603,9 @@ persistent actor class Main(governorInit : Principal) = this {
     var club_of_team = "";
     for (m in groupMetadata.values()) { if (m.team_id == ?team_id) { club_of_team := Option.get(m.club_id, "") } };
     await* requireChatClubMember(caller, club_of_team);
-    if (not canBrowseTeamGroups(caller, club_of_team, team_id)) return #Err("Team access forbidden");
+    // Local roles are governor-only mirrors; coaches/team admins are proven
+    // live through club_domain's team access (can_manage).
+    if (not canBrowseTeamGroups(caller, club_of_team, team_id) and not (await* liveTeamCanManage(caller, club_of_team, team_id))) return #Err("Team access forbidden");
     let matches = groupMetadata.filter(func(m) = m.team_id == ?team_id and not m.deleted);
     #Ok(Array.map<Types.GroupMetadata, Types.GroupSummary>(matches, func(m) = toGroupSummary(caller, m)))
   
@@ -3209,7 +3242,6 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     var out : [{ summary : Types.GroupSummary; join_policy : Text; category : ?Text; requested : Bool }] = [];
     for (m in groupMetadata.values()) {
       if (m.club_id == ?club_id and m.team_id == null and not m.deleted) {
@@ -3242,7 +3274,9 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?meta, ?ci) {
         if (meta.deleted) return #Err("Group deleted");
         let club = switch (meta.club_id) { case (?c) c; case null { return #Err("Not a club group") } };
-        if (not canBrowseClubGroups(caller, club)) return #Err("Club access forbidden");
+        // requireChatAccess above verified live club membership for the
+        // conversation's club; the group must belong to that same club.
+        if (conversations[ci].club_id != club or not requiresClubMembership(conversations[ci])) return #Err("Club access forbidden");
         if (not meta.members.any(func(p) = p.equal(caller))) {
           if (meta.members.size() >= GROUP_MEMBER_LIMIT) return #Err("Group is full");
           let updated : Types.GroupMetadata = { meta with members = meta.members.concat([caller]) };
@@ -3513,7 +3547,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     if (club_ids.size() > 200) return #Err("Too many ids");
     await* requireChatClubMembers(caller, club_ids);
-    let allowed = club_ids.filter(func(c) = valid(c) and canBrowseClubGroups(caller, c));
+    let allowed = club_ids.filter(func(c) = valid(c));
     let matches = groupMetadata.filter(func(m) =
       m.team_id == null and not m.deleted and (switch (m.club_id) { case (?c) allowed.any(func(a) = a == c); case null false })
     );
@@ -3978,6 +4012,67 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  // Club-admin bulk opt-in for an explicit member list. The app reads the
+  // roster from club_domain (the membership source of truth) and passes the
+  // principals; every one is re-verified here through read_has_club_membership
+  // before any write, so the list cannot reach people outside the club. The
+  // local clubMemberships mirror is never populated, which is why
+  // enable_ai_catch_up_for_all_members always reported 0.
+  public shared ({ caller }) func enable_ai_catch_up_for_members(club_id : Text, users : [Principal]) : async { #Ok : Nat32; #Err : Text } {
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+
+    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+    await admitAccount(caller);
+    if (not valid(club_id)) return #Err("Invalid club id");
+    if (users.size() > 200) return #Err("Too many members in one request");
+    if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
+    auth(caller);
+    let configured = clubDomainCanister;
+    switch (await requireClubAdminLive(caller, club_id)) { case (?e) return #Err(e); case null {} };
+    let ?cd = configured else return #Err("Club membership authority unavailable; nothing was changed");
+    var unique : [Principal] = [];
+    for (u in users.values()) {
+      if (not u.isAnonymous() and not unique.any(func(x) = x.equal(u))) unique := unique.concat([u]);
+    };
+    let authority : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(cd.toText());
+    let pending = List.empty<(Principal, async Bool)>();
+    for (u in unique.values()) { List.add(pending, (u, (with timeout = 10) authority.read_has_club_membership(u, club_id))) };
+    var verified : [Principal] = [];
+    var unavailable = false;
+    for ((u, call) in List.values(pending)) {
+      let member = try { await call } catch (_) { unavailable := true; false };
+      if (member) verified := verified.concat([u]);
+    };
+    if (unavailable) return #Err("Club membership authority unavailable; nothing was changed");
+    await admitAccount(caller);
+    if (configured != clubDomainCanister or isFenced(club_id) or removalReceiver.denied(caller)) return #Err("Club authorization changed");
+    var count : Nat32 = 0;
+    for (u in verified.values()) {
+      if (not removalReceiver.denied(u)) {
+        switch (userMessagingSettings.find(func(s) = s.user.equal(u))) {
+          case (?s) {
+            if (not s.ai_catchup_enabled) {
+              userMessagingSettings := userMessagingSettings.filter(func(x) = not x.user.equal(u));
+              userMessagingSettings := userMessagingSettings.concat([{ s with ai_catchup_enabled = true }]);
+              count += 1;
+            };
+          };
+          case null {
+            userMessagingSettings := userMessagingSettings.concat([{ user = u; hide_message_preview = false; ai_catchup_enabled = true }]);
+            count += 1;
+          };
+        };
+      };
+    };
+    #Ok(count)
+
+    } finally { removalReceiver.leave(caller) };
+
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
@@ -5161,22 +5256,22 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   // Governor-only: moves every stored reference of one user's sign-in ID (old) to a new one.
   // Any NEW stored principal / principal-text field added to this canister must be added here.
-  public shared ({ caller }) func rekey_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func rekey_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, false)
+    rekeyImpl(caller, old, new_principal, dry_run, false)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
   // Same as rekey_principal, but allowed when the new sign-in ID already has data:
   // both IDs' records end up under the new one (keyed duplicates keep the new row).
-  public shared ({ caller }) func merge_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func merge_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, true)
+    rekeyImpl(caller, old, new_principal, dry_run, true)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
@@ -5187,6 +5282,10 @@ persistent actor class Main(governorInit : Principal) = this {
     if (old.equal(Principal.anonymous()) or new.equal(Principal.anonymous())) return #err("Invalid principal");
     if (old.equal(new)) return #err("old and new must differ");
     if (old.equal(governor)) return #err("Cannot rekey the governor");
+    // Signed device credentials bind the original account. Never silently rewrite
+    // or merge them into another principal's authority, including dry runs.
+    if (private_chat_devices.get(old) != null or private_chat_devices.get(new) != null)
+      return #err("Private chat devices require reviewed account re-enrollment before rekey or merge");
 
     // Conflict guard: count NON-EPHEMERAL records that already reference `new`.
     // Ephemeral/excluded: presence (online pings), typingPings (typing indicators).
@@ -5950,7 +6049,6 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     await* requireChatClubMember(caller, club_id);
     if (not valid(club_id)) return #Err("Invalid club id");
-    if (not canBrowseClubGroups(caller, club_id)) return #Err("Club access forbidden");
     var out : [{ summary : Types.GroupSummary; join_policy : Text; category : ?Text; requested : Bool }] = [];
     for (m in groupMetadata.values()) {
       if (m.club_id == ?club_id and m.team_id == null and not m.deleted) {
@@ -6071,7 +6169,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     if (club_ids.size() > 200) return #Err("Too many ids");
     await* requireChatClubMembers(caller, club_ids);
-    let allowed = club_ids.filter(func(c) = valid(c) and canBrowseClubGroups(caller, c));
+    let allowed = club_ids.filter(func(c) = valid(c));
     let matches = groupMetadata.filter(func(m) =
       m.team_id == null and not m.deleted and (switch (m.club_id) { case (?c) allowed.any(func(a) = a == c); case null false })
     );
@@ -6638,4 +6736,48 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
+  include PrivateChatDeviceEndpoints(private_chat_devices, Principal.fromActor(this), privateChatTarget,
+    privateChatCaller, admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
+  func privateChatParticipants(id : Text) : [Principal] {
+    switch (conversations.find(func c = c.id == id)) {
+      case (?c) { if (c.club_id == "dm" and c.team_id == null) c.participants else [] };
+      case null [];
+    }
+  };
+  func privateChatEmpty(id : Text) : Bool {
+    switch (conversations.find(func c = c.id == id)) {
+      case (?c) { c.next_sequence == 1 and not messages.any(func m = m.conversation_id == id) };
+      case null false;
+    }
+  };
+  func authorizePrivateChat(caller : Principal, id : Text) : async () {
+    auth(caller);
+    let opening = conversations.find(func c = c.id == id) ?? throw Error.reject("Direct conversation not found");
+    if (opening.club_id != "dm" or opening.team_id != null or opening.participants.size() != 2 or
+      opening.participants[0] == opening.participants[1] or not opening.participants.any(func p = p == caller))
+      throw Error.reject("Exact participant-only DM required");
+    let peer = opening.participants.find(func p = p != caller) ?? throw Error.reject("Direct conversation peer required");
+    if (not removalReceiver.enter(peer)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await admitAccount(caller);
+      await admitAccount(peer);
+      if (conversations.find(func c = c.id == id) != ?opening or convFenced(id) or
+        removalReceiver.denied(caller) or removalReceiver.denied(peer) or isBlockedPair(caller, peer))
+        throw Error.reject("Direct conversation authorization changed");
+      switch (getGroupMetadataFor(id)) {
+        case (?m) { if (m.deleted or m.kind != "direct" or m.admin_only_posting) throw Error.reject("Exact active direct conversation required") };
+        case null {};
+      };
+    } finally { removalReceiver.leave(peer) }
+  };
+  func privateChatWsPoke(id : Text, sequence : Nat64, audience : [Principal]) : async () {
+    let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
+    for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
+  };
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
+    privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
+    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke);
+  func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
+  include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
+    removalReceiver.enter, removalReceiver.leave);
 }

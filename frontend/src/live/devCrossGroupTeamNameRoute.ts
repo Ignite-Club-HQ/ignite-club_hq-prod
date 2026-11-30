@@ -7,6 +7,7 @@ import {
   type AccountRegistryBinding, type AccountRegistrySnapshot,
 } from './accountAuthorityRegistry';
 import { Principal } from '@icp-sdk/core/principal';
+import { opencloudEnvironment, opencloudPinnedTarget, assertOpenCloudGroupCanister } from './opencloudEnvironment';
 
 /**
  * Original G1 -> any registered DEV team route. Browser routing is NOT
@@ -53,6 +54,24 @@ export function sharedClubNameEnforcementEnabled(target: IcpTargetConfig): boole
  * contract; the servers still enforce their own release switches and
  * viewer/subject membership. PROD Identity never matches. */
 export function devClubNameReleaseTarget(target: IcpTargetConfig): boolean {
+  if (target.provider !== 'icp' || target.status === 'disabled') return false;
+  // Isolated DEV builds use their complete engine inventory, never legacy
+  // mainnet IDs. This selects the audience only; servers still authorize it.
+  if (opencloudEnvironment() === 'opencloud-dev') {
+    const pinned = opencloudPinnedTarget();
+    if (!pinned || target.host !== pinned.host ||
+      target.canisterIds.identity_access !== pinned.canisterIds.identity_access ||
+      target.canisterIds.shard_router !== pinned.canisterIds.shard_router) return false;
+    for (const group of ['base', 'g2']) {
+      try {
+        for (const domain of ['club_domain', 'pii_access_control']) {
+          assertOpenCloudGroupCanister(group, domain, target.canisterIds[domain] ?? '');
+        }
+        return true;
+      } catch { /* Try the other complete pinned group, never a mixed pair. */ }
+    }
+    return false;
+  }
   return target.provider === 'icp' && target.status !== 'disabled' &&
     target.host === 'https://icp-api.io' &&
     target.canisterIds.identity_access === DEV.identity &&

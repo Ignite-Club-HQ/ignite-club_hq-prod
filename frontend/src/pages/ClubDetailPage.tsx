@@ -305,6 +305,15 @@ export default function ClubDetailPage() {
         );
         const users = new Set<string>();
         for (const list of grantLists) for (const g of list as any[]) users.add(g.account_id);
+        // Club-level grants (club admins, members added directly to the club)
+        // have no team; count them too so the badge matches the member list.
+        const { listLiveRoleGrants } = await import("@/live/features/membership");
+        const clubGrants = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
+        for (const g of clubGrants) {
+          if (Array.isArray(g.team) ? g.team[0] : g.team) continue;
+          const uid = g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
+          if (uid) users.add(uid);
+        }
         return { total: users.size, adults: users.size, juniors: 0, growth: 0, monthChange: 0 };
       }
 
@@ -407,26 +416,31 @@ export default function ClubDetailPage() {
         );
         const userOf = (g: any): string =>
           g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
-        const ids = Array.from(new Set(grantLists.flatMap((l) => l.grants.map(userOf)).filter(Boolean)));
-        const profiles = (await listLiveProfilesByIds(ctx, ids, { clubId: id! }).catch(() => [])) as any[];
-        const byId = new Map(profiles.map((p) => [p.account_id, p]));
         const { accountIdForPrincipal } = await import("@/live/features/identityAccessClient");
         const selfIds = new Set<string>([user?.id, user?.id ? `principal:${user.id}` : null, (myProfile as any)?.id].filter(Boolean) as string[]);
         if (user?.id) { const a = await accountIdForPrincipal(user.id); if (a) selfIds.add(a); }
-        for (const sid of selfIds) {
-          const cur = byId.get(sid);
-          if ((!cur || !cur.display_name) && myProfile?.display_name) byId.set(sid, { ...(cur ?? {}), account_id: sid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
-        }
-        // Club-level grants (e.g. club_admin for the creator) have no team.
+        // Club-level grants (e.g. club_admin for the creator, members added
+        // straight to the club) have no team. Read them BEFORE the name lookup
+        // so those members' names are requested too.
         // The full list is club-admin-only; fall back to the caller's own grants.
         const { listLiveRoleGrants, getLiveMyRoleGrants } = await import("@/live/features/membership");
         let clubGrants: any[] = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
         if (!clubGrants.length) {
           const mine = ((await getLiveMyRoleGrants(ctx).catch(() => [])) as any[]) ?? [];
-          const selfUid = Array.from(selfIds).find((s) => byId.has(s)) ?? user?.id ?? "";
+          const selfUid = Array.from(selfIds)[0] ?? user?.id ?? "";
           clubGrants = mine
             .filter((g) => (g.club?.[0] ?? null) === id)
             .map((g) => ({ ...g, account_id: g.account_id ?? selfUid }));
+        }
+        const ids = Array.from(new Set([
+          ...grantLists.flatMap((l) => l.grants.map(userOf)),
+          ...clubGrants.filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team)).map(userOf),
+        ].filter(Boolean)));
+        const profiles = (await listLiveProfilesByIds(ctx, ids, { clubId: id! }).catch(() => [])) as any[];
+        const byId = new Map(profiles.map((p) => [p.account_id, p]));
+        for (const sid of selfIds) {
+          const cur = byId.get(sid);
+          if ((!cur || !cur.display_name) && myProfile?.display_name) byId.set(sid, { ...(cur ?? {}), account_id: sid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
         }
         const clubLevel = clubGrants
           .filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team))
@@ -495,6 +509,14 @@ export default function ClubDetailPage() {
   });
 
   // Group roles by user - use user_id as fallback if profiles.id is missing
+  // ICP: once the member list has loaded it is the authority for the badge,
+  // so the count always matches the people listed below it.
+  const icpListedMemberTotal = isIcpAccount && rawClubMembers.length
+    ? new Set((rawClubMembers as any[]).map((m) => String(m.user_id ?? "").replace(/^principal:/, "")).filter(Boolean)).size
+    : null;
+  const shownMemberCount = clubMemberCount && icpListedMemberTotal !== null && icpListedMemberTotal > (clubMemberCount.adults ?? 0)
+    ? { ...clubMemberCount, adults: icpListedMemberTotal, total: icpListedMemberTotal + (clubMemberCount.juniors ?? 0) }
+    : clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
     const userId = role.profiles?.id || role.user_id;
     if (!userId) return acc;
@@ -2135,7 +2157,7 @@ export default function ClubDetailPage() {
                 <div className="flex flex-col items-start">
                   <div className="flex items-center gap-2">
                     <span className="text-lg font-bold">
-                      👥 {clubMemberCount?.total ?? "—"} Members
+                      👥 {shownMemberCount?.total ?? "—"} Members
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground font-normal">
@@ -2143,7 +2165,7 @@ export default function ClubDetailPage() {
                       <span>Member numbers unavailable — pull to refresh</span>
                     ) : (
                       <>
-                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : clubMemberCount?.adults ?? 0} Adults</span>
+                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : shownMemberCount?.adults ?? 0} Adults</span>
                         <span>•</span>
                         <span>{isMemberCountLoading && !clubMemberCount ? "—" : clubMemberCount?.juniors ?? 0} Juniors</span>
                       </>

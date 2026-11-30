@@ -1,7 +1,8 @@
 import { Principal } from "@icp-sdk/core/principal";
 import type { FeatureBackendContext } from "./featureRouter";
-import { listLiveRoleGrants } from "./features/membership";
+import { getLiveMyRoleGrants, listLiveRoleGrants } from "./features/membership";
 import { getCachedIcpIdentityProfile } from "./identityProfileCache";
+import { readMembershipInScope } from "./membershipRouting";
 import { withReadDeadline } from "./readDeadline";
 
 /**
@@ -14,8 +15,8 @@ import { withReadDeadline } from "./readDeadline";
  *
  * Display names come from the identity_access profile cache when available
  * (populated after sign-in / profile completion); accounts with no cached
- * profile fall back to a short, readable form of their principal text so the
- * picker never shows a blank row.
+ * profile stay unnamed until the picker unlocks their club-scoped name;
+ * principal identifiers must never masquerade as people's names.
  */
 
 export interface LiveMessagingCandidateRole {
@@ -58,13 +59,34 @@ function rememberedRoleGrants(ctx: FeatureBackendContext, caller: string, clubId
     Object.entries(ctx.target.canisterIds).sort(([a], [b]) => a.localeCompare(b)), clubId]);
   const hit = rosterMemo.get(key);
   if (hit && Date.now() - hit.at < ROSTER_TTL_MS) return hit.read;
-  const read = withReadDeadline(listLiveRoleGrants(ctx, clubId), "Club members", 20_000);
+  const read = withReadDeadline(
+    readMembershipInScope(ctx, { clubId }, scoped => listLiveRoleGrants(scoped, clubId)),
+    "Club members",
+    20_000,
+  );
   rosterMemo.set(key, { at: Date.now(), read });
   read.catch(() => { if (rosterMemo.get(key)?.read === read) rosterMemo.delete(key); });
   if (rosterMemo.size > 50) rosterMemo.delete(rosterMemo.keys().next().value as string);
   return read;
 }
 export function __resetMessagingRosterMemo() { rosterMemo.clear(); }
+
+/** Person selectors unlock through shared clubs; background membership
+ * provisioning deliberately retains the roster-only helper below. */
+export async function fetchLiveNamedMessagingCandidates(
+  ctx: FeatureBackendContext, clubIds: string[], excludeIds: Set<string> = new Set(), signal?: AbortSignal,
+): Promise<LiveMessagingCandidate[]> {
+  const candidates = await fetchLiveMessagingCandidates(ctx, clubIds, excludeIds);
+  const { unlockClubScopedNames } = await import('./clubScopedNames');
+  const names = new Map<string, string>();
+  await Promise.all([...new Set(clubIds.filter(Boolean))].map(async clubId => {
+    const ids = candidates.filter(candidate => candidate.roles.some(role => role.clubId === clubId)).map(candidate => candidate.id);
+    const part = await unlockClubScopedNames(ctx, clubId, ids, signal);
+    for (const [id, name] of part) if (!names.has(id)) names.set(id, name);
+  }));
+  if (signal?.aborted) return [];
+  return candidates.map(candidate => ({ ...candidate, display_name: names.get(candidate.id) ?? candidate.display_name }));
+}
 
 export async function fetchLiveMessagingCandidates(
   ctx: FeatureBackendContext,
@@ -109,10 +131,56 @@ export async function fetchLiveMessagingCandidates(
     candidates.push({
       id: accountId,
       principal,
-      display_name: cachedProfile?.displayName || shortPrincipalLabel(accountId),
+      display_name: cachedProfile?.displayName && !cachedProfile.displayName.startsWith('pii-display-name:')
+        ? cachedProfile.displayName : 'Name unavailable',
       avatar_url: cachedProfile?.avatarRef ?? null,
       roles,
     });
   }
   return candidates;
+}
+
+/**
+ * Load contacts for the global New Message picker as well as a club-scoped one.
+ * With no selected club, discover the caller's memberships first instead of
+ * treating "all clubs" as an empty roster. Each roster is still read from its
+ * owning group by fetchLiveMessagingCandidates.
+ */
+export async function fetchLiveMessagingCandidatesForMember(
+  ctx: FeatureBackendContext,
+  activeClubId?: string | null,
+): Promise<LiveMessagingCandidate[]> {
+  const clubIds = activeClubId
+    ? [activeClubId]
+    : [...new Set((await getLiveMyRoleGrants(ctx))
+      .map(grant => grant.club[0])
+      .filter((clubId): clubId is string => !!clubId))];
+  return fetchLiveMessagingCandidates(ctx, clubIds);
+}
+
+/**
+ * First club the caller shares with `otherId`, read from club_domain (the
+ * membership authority) with each roster read in its owning group's scope.
+ * The messaging canister's own membership mirror can lag behind club_domain
+ * (members added by an admin never reach it), so DM eligibility and the DM
+ * name locator use this instead. Returns null when no shared club is found.
+ */
+export async function findLiveSharedClubId(
+  ctx: FeatureBackendContext,
+  otherId: string,
+): Promise<string | null> {
+  const theirId = normalizeAccountId(otherId);
+  const clubIds = [...new Set((await getLiveMyRoleGrants(ctx))
+    .map(grant => grant.club[0])
+    .filter((clubId): clubId is string => !!clubId))];
+  const selfText = ctx.identity.getPrincipal().toText();
+  const results = await Promise.all(clubIds.map(async clubId => {
+    try {
+      const grants = await rememberedRoleGrants(ctx, selfText, clubId);
+      return grants.some(g => normalizeAccountId(g.account_id) === theirId) ? clubId : null;
+    } catch {
+      return null;
+    }
+  }));
+  return results.find(Boolean) ?? null;
 }

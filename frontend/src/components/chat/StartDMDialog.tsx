@@ -23,7 +23,10 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { withReadDeadline } from "@/live/readDeadline";
 import { getOrCreateLiveDm } from "@/live/features/messaging";
-import { fetchLiveMessagingCandidates } from "@/live/messagingCandidates";
+import { fetchLiveMessagingCandidatesForMember } from "@/live/messagingCandidates";
+import { loadSavedRosterNames, saveRosterNames } from "@/lib/savedRosterNames";
+import { teamRosterReadFailureCode, type TeamRosterFailureCode } from "@/lib/teamRosterReads";
+import { dmNameIssueText, dmNameRowText, DM_NAME_DEADLINE_MS, DM_NAME_SLOT } from "@/lib/dmNameIssues";
 import { Principal } from "@icp-sdk/core/principal";
 import {
   Select,
@@ -303,8 +306,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
         return withReadDeadline(withFeatureBackend("messaging", {
           supabase: async () => ({ users: [] as DMableUser[], clubs: [] as ClubInfo[], teams: [] as TeamInfo[] }),
           icp: async (ctx) => {
-            if (!activeClubFilter) return { users: [] as DMableUser[], clubs: [] as ClubInfo[], teams: [] as TeamInfo[] };
-            const candidates = await fetchLiveMessagingCandidates(ctx, [activeClubFilter]);
+            const candidates = await fetchLiveMessagingCandidatesForMember(ctx, activeClubFilter);
             const users: DMableUser[] = candidates.map((c) => ({
               id: c.id,
               display_name: c.display_name,
@@ -319,7 +321,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
             }));
             return { users, clubs: [] as ClubInfo[], teams: [] as TeamInfo[] };
           },
-        }, { clubId: activeClubFilter ?? "" }), "Club members", 20_000, signal);
+        }, activeClubFilter ? { clubId: activeClubFilter } : { shared: "app" }), "Club members", 20_000, signal);
       }
       // Get Pro clubs user is a member of
       const { data: userRoles } = await supabase
@@ -488,25 +490,100 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     staleTime: 2 * 60 * 1000,
   });
 
-  // Show members straight away, then fill in their protected names for this club.
-  const icpNameIds = useMemo(
-    () => (isIcpMessaging ? (dmData?.users ?? []).map((u) => u.id) : []),
-    [dmData?.users, isIcpMessaging],
-  );
-  const { data: icpNames } = useQuery({
-    queryKey: ["dm-candidate-names", user?.id, activeClubFilter, icpNameIds.join(",")],
-    enabled: isIcpMessaging && !!activeClubFilter && icpNameIds.length > 0,
+  // The mounted picker already loads contacts while closed. Unlock names at
+  // that same point, not on the New Message tap; each club authorizes its own.
+  const icpNameScopes = useMemo(() => {
+    if (!isIcpMessaging) return [] as Array<{ clubId: string; userIds: string[] }>;
+    const byClub = new Map<string, Set<string>>();
+    for (const candidate of dmData?.users ?? []) {
+      for (const clubId of candidate.club_ids) {
+        const ids = byClub.get(clubId) ?? new Set<string>();
+        ids.add(candidate.id);
+        byClub.set(clubId, ids);
+      }
+    }
+    return [...byClub.entries()]
+      .map(([clubId, ids]) => ({ clubId, userIds: [...ids].sort() }))
+      .sort((a, b) => a.clubId.localeCompare(b.clubId));
+  }, [dmData?.users, isIcpMessaging]);
+  // Names this account already unlocked on this device show instantly while
+  // the authorized read refreshes them (same device copy as team rosters).
+  const savedNames = useMemo(() => {
+    const merged = new Map<string, string>();
+    if (!user?.id) return merged;
+    for (const { clubId } of icpNameScopes) {
+      for (const row of loadSavedRosterNames(user.id, clubId, DM_NAME_SLOT) ?? []) {
+        if (!merged.has(row.account_id)) merged.set(row.account_id, row.display_name);
+      }
+    }
+    return merged;
+  }, [icpNameScopes, user?.id]);
+  const { data: icpNameResult, isFetching: loadingNames, refetch: refetchNames } = useQuery({
+    queryKey: ["dm-candidate-names", user?.id, isIcpMessaging, icpNameScopes],
+    enabled: !!user && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
-    queryFn: ({ signal }) => withFeatureBackend("messaging", {
-      supabase: async () => new Map<string, string>(),
-      icp: async (ctx) => (await import("@/live/clubScopedNames")).unlockClubScopedNames(ctx, activeClubFilter!, icpNameIds, signal),
-    }, { clubId: activeClubFilter! }),
+    queryFn: async ({ signal }) => {
+      const merged = new Map<string, string>();
+      const reasons = new Map<string, TeamRosterFailureCode>();
+      // Never leave the picker spinning: stop waiting after a bounded time
+      // and say so per person instead of an endless "Loading".
+      const deadline = new AbortController();
+      const timer = setTimeout(() => deadline.abort(), DM_NAME_DEADLINE_MS);
+      const onAbort = () => deadline.abort();
+      signal?.addEventListener("abort", onAbort);
+      try {
+        await Promise.all(icpNameScopes.map(async ({ clubId, userIds }) => {
+          const failed = new Map<string, TeamRosterFailureCode>();
+          const names = await withFeatureBackend("messaging", {
+            supabase: async () => new Map<string, string>(),
+            icp: async (ctx) => (await import("@/live/clubScopedNames")).unlockClubScopedNames(
+              ctx, clubId, userIds, deadline.signal,
+              (id, error) => failed.set(id, teamRosterReadFailureCode(error)),
+            ),
+          }, { clubId }).catch((error) => {
+            const code = teamRosterReadFailureCode(error);
+            userIds.forEach((id) => failed.set(id, code));
+            return new Map<string, string>();
+          });
+          for (const [id, name] of names) if (!merged.has(id)) merged.set(id, name);
+          for (const id of userIds) {
+            if (names.has(id)) continue;
+            const code = failed.get(id) ?? (deadline.signal.aborted ? "TIMEOUT" : "OTHER");
+            // Prefer the most actionable reason when someone is in several clubs.
+            if (!reasons.has(id) || reasons.get(id) === "TIMEOUT" || reasons.get(id) === "OTHER") reasons.set(id, code);
+          }
+          if (user?.id && !deadline.signal.aborted) {
+            saveRosterNames(user.id, clubId, DM_NAME_SLOT, userIds.filter((id) => names.has(id))
+              .map((id) => ({ account_id: id, display_name: names.get(id) ?? null })));
+          }
+        }));
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      }
+      for (const id of merged.keys()) reasons.delete(id);
+      return { names: merged, reasons };
+    },
   });
+  const icpNames = icpNameResult?.names;
+  const nameReasons = icpNameResult?.reasons;
   const dmableUsers = useMemo(
-    () => (dmData?.users || []).map((u) => (icpNames?.get(u.id) ? { ...u, display_name: icpNames.get(u.id)! } : u)),
-    [dmData?.users, icpNames],
+    () => (dmData?.users || []).map((u) => {
+      const name = icpNames?.get(u.id) ?? savedNames.get(u.id);
+      return name ? { ...u, display_name: name } : u;
+    }),
+    [dmData?.users, icpNames, savedNames],
   );
+  const nameIssueSummary = useMemo(() => {
+    const counts = new Map<TeamRosterFailureCode, number>();
+    for (const u of dmableUsers) {
+      if (u.display_name !== "Name unavailable") continue;
+      const code = nameReasons?.get(u.id);
+      if (code) counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return [...counts];
+  }, [dmableUsers, nameReasons]);
   const availableClubs = dmData?.clubs || [];
   const availableTeams = dmData?.teams || [];
 
@@ -1132,6 +1209,16 @@ undefined
 
               {!(isCustomGroup && groupStep === 2) && (
               <div>
+                {isIcpMessaging && dmableUsers.some(u => u.display_name === 'Name unavailable') && (
+                  <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground" role="status">
+                    {loadingNames ? <><Loader2 className="h-4 w-4 shrink-0 animate-spin" />Loading member names…</> : <>
+                      <span>{nameIssueSummary.length
+                        ? nameIssueSummary.map(([code, count]) => `${count} ${count === 1 ? "name" : "names"} ${dmNameIssueText(code)}`).join(" ")
+                        : "Some names couldn't be shown."}</span>
+                      <Button size="sm" variant="outline" onClick={() => void refetchNames()}>Try again</Button>
+                    </>}
+                  </div>
+                )}
                 <div className="space-y-1">
                   {loadingUsers && filteredUsers.length === 0 ? (
                     <div className="flex justify-center py-8">
@@ -1146,7 +1233,7 @@ undefined
                     <div className="py-8 text-center text-muted-foreground">
                       {searchQuery || selectedClubId !== "all" || selectedTeamId !== "all" 
                         ? "No members found" 
-                        : "No members available to message"}
+                        : "No other members found in your clubs. Both accounts need to belong to the same club before you can send a direct message."}
                     </div>
                   ) : (
                     filteredUsers.map((dmUser) => {
@@ -1208,7 +1295,7 @@ undefined
                           </Avatar>
                           <div className="flex-1 min-w-0">
                             <p className="font-medium truncate text-sm leading-tight flex items-center gap-1.5">
-                              <span className="truncate">{dmUser.display_name || "Unknown User"}</span>
+                              <span className="truncate">{loadingNames && dmUser.display_name === 'Name unavailable' ? 'Loading name…' : dmUser.display_name || "Name unavailable"}</span>
                               {idSuffix && (
                                 <span className="text-[10px] font-mono font-normal text-muted-foreground shrink-0">
                                   {idSuffix}
@@ -1222,7 +1309,11 @@ undefined
                               )}
                             </p>
                             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                              {secondaryLine && (
+                              {dmUser.display_name === "Name unavailable" && !loadingNames && nameReasons?.get(dmUser.id) ? (
+                                <span className="text-[11px] text-muted-foreground truncate">
+                                  {dmNameRowText(nameReasons.get(dmUser.id)!)}
+                                </span>
+                              ) : secondaryLine && (
                                 <span className="text-[11px] text-muted-foreground truncate">
                                   {secondaryLine}
                                 </span>

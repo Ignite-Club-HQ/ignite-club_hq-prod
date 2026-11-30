@@ -65,8 +65,9 @@ export async function readRelationshipProfiles(
       // display flag to request this exact team authorization. A missing or
       // foreign DEV route still fails closed; this grants no private name.
       const releasedTeam = Boolean(devTeamResolver) && relationship.kind === 'team';
+      const { fillUnnamedRowsAsAppAdmin } = await import('./adminNameFallback');
       if (!rehearsal && !releasedClub && !releasedTeam) {
-        const rows = await listLiveProfilesByIds(shared, ids);
+        const rows = await fillUnnamedRowsAsAppAdmin(shared, await listLiveProfilesByIds(shared, ids), signal);
         active();
         return rows;
       }
@@ -99,7 +100,11 @@ export async function readRelationshipProfiles(
         } } : {}),
       });
       active();
-      return rows;
+      // People whose club copy doesn't exist yet stay unnamed for members;
+      // app admins (server-checked) read them through the admin name store.
+      const named = await fillUnnamedRowsAsAppAdmin(shared, rows, signal);
+      active();
+      return named;
     },
   }, { shared: 'person' });
 }

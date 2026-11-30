@@ -57,10 +57,26 @@ for(const t of nameTargets){
  }
 }
 
+// Owner-approved (Paul, 30 Nov 2026): encrypted DMs open to all admitted PROD accounts.
+// Both PROD messaging services get the two chat switches before their code upgrade reloads them.
+const chatTargets=rows.filter(r=>r.service==='messaging_domain');
+if(chatTargets.length!==2)throw Error('Exact PROD messaging pair required');
+for(const t of chatTargets){
+ const live=await status(t.id);verifyControllers(live);
+ const vars=new Map(live.settings.environment_variables.map(v=>[v.name,v.value]));
+ if(vars.get('IGNITE_ACCOUNT_ADMISSION_RELEASE')!=='1'||vars.get('IGNITE_ACCOUNT_SERVICE_IDENTITY')!==config.shared.identity_access)throw Error('Encrypted chats need admission on '+t.name);
+ const desired={IGNITE_DEV_PRIVATE_CHAT_PILOT:'1',IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS:'1'};
+ for(const [key,value] of Object.entries(desired)){
+  const state=!vars.has(key)?'missing':vars.get(key)===value?'correct':'different';
+  console.log('Encrypted-chat settings '+t.name+' '+key+': '+state);
+  if(state!=='correct')repairs.set(t.id,desired);
+ }
+}
+
 if(!/^[a-f0-9]{40}$/.test(beforeRef)||! /^[a-f0-9]{40}$/.test(afterRef)||/^0+$/.test(beforeRef)||afterRef!==process.env.GITHUB_SHA)throw Error('Explicit commit range required');
 const diff=spawnSync('git',['diff','--name-only',beforeRef,afterRef],{encoding:'utf8'});if(diff.status!==0)throw Error('Cannot determine changes');
 const planned=plan(rows,diff.stdout.split('\n').filter(Boolean)).targets;
-for(const t of nameTargets)if(repairs.has(t.id)&&!planned.some(x=>x.id===t.id))planned.push(t);
+for(const t of [...nameTargets,...chatTargets])if(repairs.has(t.id)&&!planned.some(x=>x.id===t.id))planned.push(t);
 const targets=planned.sort((a,b)=>Number(a.service==='identity_access')-Number(b.service==='identity_access')).map(t=>{
  const r=rows.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service&&x.scope===t.scope);
  const a=m.canisters.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service);
@@ -87,7 +103,7 @@ for(const t of targets){
   const live=await status(t.id);verifyControllers(live);
   if(settings(live)!==settings(old)||moduleHash(live)!==moduleHash(old))throw Error('Concurrent settings change '+t.name);
   const vars=new Map(live.settings.environment_variables.map(v=>[v.name,v.value]));
-  for(const [k,v] of Object.entries(repair)){if(vars.has(k)&&vars.get(k)!==v)throw Error('Conflicting secure-name setting');vars.set(k,v);}
+  for(const [k,v] of Object.entries(repair)){if(vars.has(k)&&vars.get(k)!==v&&!(k.startsWith('IGNITE_DEV_PRIVATE_CHAT_')&&vars.get(k)==='0'))throw Error('Conflicting secure-name setting');vars.set(k,v);}
   const env=[...vars].map(([name,value])=>({name,value}));
   await call('update_settings',I.Record({canister_id:P,settings:I.Record({environment_variables:I.Opt(E)})}),{canister_id:pid(t.id),settings:{environment_variables:[env]}});
   const after=await status(t.id);verifyControllers(after);

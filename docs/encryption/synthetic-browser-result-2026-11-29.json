@@ -1,0 +1,17 @@
+{
+  "library": "ts-mls@1.6.4",
+  "productionApproved": false,
+  "syntheticOnly": true,
+  "messages": 60,
+  "setupMs": 35.5999999998603,
+  "p50RoundtripCryptoMs": 0.6000000000931323,
+  "p95RoundtripCryptoMs": 1.3000000000465661,
+  "meanWireBytes": 657.8333333333334,
+  "outsiderDenied": true,
+  "replayDenied": true,
+  "tamperDenied": true,
+  "vetKeyCalls": 0,
+  "browser": "147.0.7727.15",
+  "blockedRequests": [],
+  "pageErrors": []
+}

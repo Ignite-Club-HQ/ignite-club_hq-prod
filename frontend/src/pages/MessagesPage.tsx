@@ -649,7 +649,7 @@ export default function MessagesPage() {
     // render time. Previously this waited on hasAnyProAccess (3 serial
     // queries) before even starting, adding 2-5s to cold loads. RLS still
     // enforces who can read each conversation.
-    enabled: !!user && initialized && !useIcpLab,
+    enabled: !!user && initialized,
     staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
@@ -668,6 +668,48 @@ export default function MessagesPage() {
       })) as any;
     },
   });
+
+  // Encrypted DMs: patch the listed row as soon as this device decrypts a
+  // newer last message (memory only), instead of waiting for the next refetch.
+  useEffect(() => {
+    if (!user?.id) return;
+    let off: (() => void) | undefined;
+    let gone = false;
+    void import("@/live/privateChat/encryptedPreviewMemory").then(({ subscribeEncryptedPreviews, readEncryptedPreview, subscribePendingEncryptedSends, readPendingEncryptedSends }) => {
+      if (gone) return;
+      const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string }) => {
+        queryClient.setQueryData<any[]>(["dm-conversations", user.id], (rows) => {
+          if (!rows?.some((r) => r.id === conversationId)) return rows;
+          return rows.map((r) => {
+            if (r.id !== conversationId) return r;
+            const current = Date.parse(r.last_message?.created_at ?? "") || 0;
+            const locked = r.last_message?.text === "🔒 Encrypted message";
+            if (!locked && current > p.sentAtMs) return r;
+            const at = new Date(Math.max(p.sentAtMs, locked ? current : 0)).toISOString();
+            return { ...r, updated_at: at, last_message: { text: p.text, image_url: null, created_at: at, author_id: p.authorId } };
+          });
+        });
+      };
+      (queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []).forEach((r) => {
+        if (r.last_message?.text !== "🔒 Encrypted message") return;
+        const p = readEncryptedPreview(user.id, r.id);
+        if (p) patch(r.id, p);
+      });
+      const offPreview = subscribeEncryptedPreviews((uid, id, p) => { if (uid === user.id) patch(id, p); });
+      // A message still sending shows as the latest preview straight away, like ordinary chats.
+      const showPending = () => {
+        for (const r of queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []) {
+          const pending = readPendingEncryptedSends(user.id, r.id);
+          const last = pending[pending.length - 1];
+          if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id });
+        }
+      };
+      showPending();
+      const offPending = subscribePendingEncryptedSends(showPending);
+      off = () => { offPreview(); offPending(); };
+    }).catch(() => undefined);
+    return () => { gone = true; off?.(); };
+  }, [user?.id, queryClient, dmConversations]);
 
   // ICP: quietly preload the newest club chats, group chats and DMs (the
   // slowest cold opens) so tapping one shows messages straight away.
@@ -790,6 +832,41 @@ export default function MessagesPage() {
       latestGroupMessages: toLatest(latestGroupMessages),
     });
   }, [user?.id, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
+
+  // Persist the DM list so the DMs tab shows instantly on the next visit.
+  // Decrypted (or still-sending) encrypted-DM text stays memory-only: those
+  // rows are stored with the lock label and re-patched from memory.
+  useEffect(() => {
+    if (!user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
+    const userId = user.id;
+    const rows = dmConversations as any[];
+    let gone = false;
+    void import("@/live/privateChat/encryptedPreviewMemory").then(({ readEncryptedPreview, readPendingEncryptedSends }) => {
+      if (gone) return;
+      const latestDMMessages: Record<string, any> = {};
+      for (const r of rows) {
+        const m = r?.last_message;
+        if (!m) continue;
+        const secret = !!readEncryptedPreview(userId, r.id) || readPendingEncryptedSends(userId, r.id).length > 0;
+        latestDMMessages[r.id] = {
+          text: secret ? "🔒 Encrypted message" : (typeof m.text === "string" ? m.text : ""),
+          author: m.author_id === userId ? "You" : "",
+          created_at: typeof m.created_at === "string" ? m.created_at : "",
+          image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
+        };
+      }
+      cacheMessagesPageData(userId, {
+        dmConversations: rows.map((r) => ({
+          id: r.id, participant_1: r.participant_1, participant_2: r.participant_2,
+          updated_at: r.updated_at, created_at: r.created_at, created_by: r.created_by ?? null,
+          shared_club_ids: r.shared_club_ids,
+          other_user: r.other_user ? { id: r.other_user.id, display_name: r.other_user.display_name ?? null, avatar_url: r.other_user.avatar_url ?? null } : null,
+        })) as any,
+        latestDMMessages,
+      });
+    }).catch(() => undefined);
+    return () => { gone = true; };
+  }, [user?.id, dmConversations, dmFetched, dmError]);
 
   // Prefetch is kept separate from inbox composition so native can suppress
   // speculative work without changing cached conversation/read-model state.
@@ -1817,7 +1894,13 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     // rows of the previous club render for a beat before the scope data lands
     // and filters them out. (`clubScopeFilterData` is keyed by the filter, so
     // undefined here means "not yet known for this club".)
-    if (effectiveClubFilter && !clubScopeFilterData && dmOtherUserIds.length > 0 && isOnline) {
+    // Secure sign-in: each DM row carries the clubs its peer shares with me.
+    const icpUsersInClub = useIcpLab && effectiveClubFilter
+      ? new Set(effectiveDMConversations
+        .filter((c: any) => Array.isArray(c.shared_club_ids) && c.shared_club_ids.includes(effectiveClubFilter))
+        .map((c: any) => c.other_user?.id).filter(Boolean))
+      : null;
+    if (!useIcpLab && effectiveClubFilter && !clubScopeFilterData && dmOtherUserIds.length > 0 && isOnline) {
       return [];
     }
     return filterInboxDirectMessages({
@@ -1826,11 +1909,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       drafts: allDrafts,
       hiddenMap: hiddenDMMap,
       effectiveClubId: effectiveClubFilter,
-      usersInClub: clubScopedUsersInClub,
+      usersInClub: icpUsersInClub ?? clubScopedUsersInClub,
       // Preserve the page's previous club-scope behavior for all DM peers.
       isSupportUser: () => false,
     });
-  }, [effectiveDMConversations, hiddenDMMap, query, allDrafts, effectiveClubFilter, clubScopedUsersInClub, clubScopeFilterData, dmOtherUserIds.length, isOnline]);
+  }, [effectiveDMConversations, hiddenDMMap, query, allDrafts, effectiveClubFilter, clubScopedUsersInClub, clubScopeFilterData, dmOtherUserIds.length, isOnline, useIcpLab]);
 
 
 

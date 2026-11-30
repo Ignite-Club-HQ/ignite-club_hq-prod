@@ -1,5 +1,9 @@
 import { withFeatureBackend, type FeatureBackendContext } from './featureRouter';
 import { onPrivateProfileSessionRetired } from './privateProfileSession';
+import { capturePrivateProfileSession } from './privateProfileSession';
+import { readRelationshipProfiles } from './relationshipProfileRead';
+import { privateClubNameDisplaysEnabled } from './privateClubNameDisplayMode';
+import { clubNameDisplaysActive } from './devCrossGroupTeamNameRoute';
 
 const PRIVATE_PREFIX = 'pii-display-name:';
 const BATCH = 25;
@@ -9,7 +13,22 @@ const MAX_ENTRIES = 1000;
 /** Memory-only, club-scoped unlocked names. Never enters the shared,
  * audience-agnostic profile cache; dropped when the private session retires. */
 const remembered = new Map<string, { name: string; at: number }>();
-onPrivateProfileSessionRetired(() => remembered.clear());
+const inFlight = new Map<string, ReturnType<typeof readClubProfiles>>();
+onPrivateProfileSessionRetired(() => { remembered.clear(); inFlight.clear(); });
+
+async function readClubProfiles(ctx: FeatureBackendContext, clubId: string, ids: string[]) {
+  const sessionActive = capturePrivateProfileSession();
+  const identity = ctx.identity;
+  const rows = await withFeatureBackend('membership', {
+    supabase: async () => { throw new Error('Club names require Internet Identity.'); },
+    icp: async owner => {
+      if (owner.identity !== identity) throw new Error('Club name reader identity changed.');
+      return readRelationshipProfiles(owner, ids, { kind: 'club', resource: clubId });
+    },
+  }, { clubId });
+  sessionActive();
+  return rows;
+}
 
 const key = (caller: string, clubId: string, id: string) => `${caller}|${clubId}|${id}`;
 
@@ -40,52 +59,88 @@ export function isPrivateNameReference(value: string | null | undefined): boolea
  */
 export async function unlockClubScopedNames(
   ctx: FeatureBackendContext, clubId: string, ids: readonly string[], signal?: AbortSignal,
+  onUnavailable?: (id: string, error: unknown) => void,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const caller = ctx.identity.getPrincipal().toText();
+  if (signal?.aborted) return out;
+  const activeSession = capturePrivateProfileSession();
+  const caller = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target]);
   const wanted: string[] = [];
   for (const id of new Set(ids)) {
     const hit = recall(caller, clubId, id);
     if (hit) out.set(id, hit); else wanted.push(id);
   }
   if (!wanted.length || !clubId) return out;
-  const { privateClubNameDisplaysEnabled } = await import('./privateClubNameDisplayMode');
-  if (!privateClubNameDisplaysEnabled()) return out;
-  const { readRelationshipProfiles } = await import('./relationshipProfileRead');
-  const identity = ctx.identity;
-
+  // Hold per-person refusals until the app-admin fallback has had its turn,
+  // so a name it resolves never shows a stale "unavailable" reason.
+  const unavailable = new Map<string, unknown>();
+  const report = (id: string, error: unknown) => { unavailable.set(id, error); };
+  const clubNamesOn = privateClubNameDisplaysEnabled() || clubNameDisplaysActive(ctx.target);
   const readChunk = async (chunk: string[], depth: number): Promise<void> => {
     if (!chunk.length || signal?.aborted) return;
     try {
-      const rows = await withFeatureBackend('membership', {
-        supabase: async () => [],
-        icp: async owner => {
-          if (owner.identity !== identity) throw new Error('Club name reader identity changed.');
-          return readRelationshipProfiles(owner, chunk, { kind: 'club', resource: clubId }, signal);
-        },
-      }, { clubId });
+      const slot = JSON.stringify([caller, clubId, [...chunk].sort()]);
+      let pending = inFlight.get(slot);
+      if (!pending) {
+        // Share only overlapping authorized reads. A cancelled picker cannot
+        // cancel another screen's warm-up or publish a late result itself.
+        pending = readClubProfiles(ctx, clubId, chunk);
+        inFlight.set(slot, pending);
+        const release = () => { if (inFlight.get(slot) === pending) inFlight.delete(slot); };
+        void pending.then(release, release);
+      }
+      const rows = await pending;
+      activeSession();
+      if (signal?.aborted) return;
       for (const row of rows) {
         const name = row.display_name;
         if (name && !isPrivateNameReference(name) && chunk.includes(row.account_id)) {
           out.set(row.account_id, name);
           remember(caller, clubId, row.account_id, name);
+        } else if (chunk.includes(row.account_id)) {
+          const error = 'name_error' in row ? row.name_error : 'No name saved on profile.';
+          console.warn('Club-scoped name read unavailable', error);
+          report(row.account_id, error);
         }
       }
-    } catch {
+      for (const id of chunk) {
+        if (!rows.some(row => row.account_id === id)) report(id, 'No sign-in profile found.');
+      }
+    } catch (error) {
+      if (signal?.aborted) return;
       // One person outside this club refuses the whole batch; isolate them.
-      if (chunk.length === 1 || depth > 6) return;
+      if (chunk.length === 1 || depth > 6) {
+        console.warn('Club-scoped name read unavailable', error);
+        chunk.forEach(id => report(id, error));
+        return;
+      }
       const mid = Math.ceil(chunk.length / 2);
-      await readChunk(chunk.slice(0, mid), depth + 1);
-      await readChunk(chunk.slice(mid), depth + 1);
+      await Promise.all([readChunk(chunk.slice(0, mid), depth + 1), readChunk(chunk.slice(mid), depth + 1)]);
     }
   };
 
-  for (let i = 0; i < wanted.length; i += BATCH) await readChunk(wanted.slice(i, i + BATCH), 0);
+  if (clubNamesOn) for (let i = 0; i < wanted.length; i += BATCH) await readChunk(wanted.slice(i, i + BATCH), 0);
+  const missing = wanted.filter(id => !out.has(id));
+  if (missing.length && !signal?.aborted) {
+    try {
+      const { unlockNamesAsAppAdmin } = await import('./adminNameFallback');
+      const admin = await unlockNamesAsAppAdmin(ctx, missing, signal, (id, error) => { if (!unavailable.has(id)) report(id, error); });
+      activeSession();
+      for (const [id, name] of admin) {
+        out.set(id, name);
+        unavailable.delete(id);
+        remember(caller, clubId, id, name);
+      }
+    } catch (error) {
+      if (!signal?.aborted) console.warn('App-admin name fallback unavailable', error);
+    }
+  }
+  if (!signal?.aborted) for (const [id, error] of unavailable) if (!out.has(id)) onUnavailable?.(id, error);
   return out;
 }
 
 /** Test-only reset. */
-export function __resetClubScopedNames() { remembered.clear(); myClubs.clear(); }
+export function __resetClubScopedNames() { remembered.clear(); inFlight.clear(); myClubs.clear(); }
 
 const MAX_FALLBACK_CLUBS = 12;
 const myClubs = new Map<string, { ids: string[]; at: number }>();

@@ -168,7 +168,10 @@ const supabaseWs = supabaseOrigin.replace(/^https:/, "wss:");
 
 const csp = [
   "default-src 'none'",
-  "script-src 'self'",
+  // Permit reviewed WASM compilation only in the DEV encryption pilot.
+  // This does not allow JavaScript eval or enable native/PROD encryption.
+  process.env.IGNITE_LIVE_OPENCLOUD_ENV === 'opencloud-dev'
+    ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self'",
