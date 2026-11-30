@@ -49,15 +49,18 @@ export function sharedClubNameEnforcementEnabled(target: IcpTargetConfig): boole
     Boolean(target.canisterIds.club_domain && target.canisterIds.pii_access_control);
 }
 
-/** DEV-only: the pinned DEV Identity on the public network. Every build that
- * talks to it (Lovable hosting, preview, DEV canister) uses the club-key name
- * contract; the servers still enforce their own release switches and
- * viewer/subject membership. PROD Identity never matches. */
+/** The pinned DEV Identity on the public network, or an OpenCloud build's own
+ * complete pinned inventory (DEV or PROD). Every matching build uses the
+ * club-key name contract; the servers still enforce their own release
+ * switches and viewer/subject membership. Foreign or mixed IDs never match. */
 export function devClubNameReleaseTarget(target: IcpTargetConfig): boolean {
   if (target.provider !== 'icp' || target.status === 'disabled') return false;
-  // Isolated DEV builds use their complete engine inventory, never legacy
-  // mainnet IDs. This selects the audience only; servers still authorize it.
-  if (opencloudEnvironment() === 'opencloud-dev') {
+  // Isolated OpenCloud builds (DEV and PROD) use their own complete engine
+  // inventory, never legacy mainnet IDs. Both engines are commissioned with
+  // the club-key name release and shared-club enforcement on every PII/Club,
+  // so the per-person key is refused there and only club copies can display.
+  // This selects the audience only; servers still authorize every read.
+  if (opencloudEnvironment()) {
     const pinned = opencloudPinnedTarget();
     if (!pinned || target.host !== pinned.host ||
       target.canisterIds.identity_access !== pinned.canisterIds.identity_access ||
