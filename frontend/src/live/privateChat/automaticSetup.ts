@@ -165,10 +165,12 @@ export function startAutomaticDevEncryption(principal: string): () => void {
         window.addEventListener('focus', wake); document.addEventListener('visibilitychange', wake);
         await scan();
       }
-    } catch {
+    } catch (error) {
       console.warn('[private-chat] automatic device registration is unavailable');
       active?.close(); active = undefined;
-      if (!lifetime.signal.aborted && ++bootstrapAttempts < 5) {
+      // Set up on another device: only that device's approval can fix it.
+      const elsewhere = error instanceof PrivateChatError && error.stage === 'elsewhere';
+      if (!elsewhere && !lifetime.signal.aborted && ++bootstrapAttempts < 5) {
         timer = setTimeout(() => { void bootstrap(); }, Math.min(30_000, 2_000 * 2 ** (bootstrapAttempts - 1)));
       }
     }
