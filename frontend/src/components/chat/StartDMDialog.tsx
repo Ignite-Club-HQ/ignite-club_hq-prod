@@ -41,6 +41,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useKeyboardOpen } from "@/hooks/useKeyboardOpen";
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 
 interface DMableUser {
@@ -523,6 +524,9 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     enabled: !!user && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
+    // A member's name appears once their own device shares it with the club;
+    // keep checking quietly while the picker is open instead of needing a tap.
+    refetchInterval: (query) => (query.state.data?.reasons?.size ? MISSING_NAME_RECHECK_MS : false),
     queryFn: async ({ signal }) => {
       const merged = new Map<string, string>();
       const reasons = new Map<string, TeamRosterFailureCode>();

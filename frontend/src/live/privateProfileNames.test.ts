@@ -2,13 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Principal } from "@icp-sdk/core/principal";
 import type { FeatureBackendContext } from "./featureRouter";
 
-const mocks = vi.hoisted(() => ({ register: vi.fn(), read: vi.fn(), scopedRead: vi.fn(), keys: vi.fn(), clubKey: vi.fn(), adminKey: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(), rehearsal: vi.fn(), refresh: vi.fn(), lifecycleRead: vi.fn(), adminRead: vi.fn(), adminRefresh: vi.fn() }));
+const mocks = vi.hoisted(() => ({ register: vi.fn(), read: vi.fn(), scopedRead: vi.fn(), keys: vi.fn(), clubKey: vi.fn(), adminKey: vi.fn(), encrypt: vi.fn(), decrypt: vi.fn(), rehearsal: vi.fn(), displays: vi.fn(), grants: vi.fn(), refresh: vi.fn(), lifecycleRead: vi.fn(), adminRead: vi.fn(), adminRefresh: vi.fn() }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: mocks.rehearsal }));
 vi.mock("./domains", () => ({ connectLivePiiAccessControl: vi.fn(async () => ({ actor: { register_pii: mocks.register, get_encrypted_pii_batch: mocks.read, get_private_profile_names_batch: mocks.scopedRead, refresh_private_club_name_lifecycle: mocks.refresh, read_private_club_name_lifecycle: mocks.lifecycleRead, read_private_app_admin_name_lifecycle: mocks.adminRead, refresh_private_app_admin_name_lifecycle: mocks.adminRefresh } })) }));
 vi.mock("./piiVetKeys", () => ({ encryptPiiText: mocks.encrypt, fetchPiiVetKeys: mocks.keys, fetchClubNameVetKey: mocks.clubKey, fetchAppAdminNameVetKey: mocks.adminKey, prewarmPiiVerificationKey: vi.fn(), clubNamePiiId: (id: string) => `clubnames:${id}`, appAdminNamePiiId: (generation: bigint) => `appadminnames:${generation}`, appAdminNameGeneration: (scheme: string) => scheme.startsWith('vetkey-app-admin-names-v1:') ? BigInt(scheme.slice('vetkey-app-admin-names-v1:'.length)) : null, CLUB_NAME_SCHEME_PREFIX: 'vetkey-club-names-v1:', APP_ADMIN_NAME_SCHEME_PREFIX: 'vetkey-app-admin-names-v1:' }));
+vi.mock('./privateClubNameDisplayMode', () => ({ privateClubNameDisplaysEnabled: () => !!(mocks.displays() || mocks.rehearsal()) }));
+vi.mock('./features/membership', () => ({ getLiveMyRoleGrants: mocks.grants }));
+vi.mock('./crossGroupClubs', () => ({ grantClubId: (g: { club?: string[] }) => g.club?.[0] ?? null }));
 vi.mock("@icp-sdk/vetkeys", () => ({ IbeCiphertext: { deserialize: () => ({ decrypt: mocks.decrypt }) } }));
 
-import { hydratePrivateProfileNames, readPrivateOwnProfileName, preparePrivateOwnProfileName, privateProfileNameReference, refreshPrivateOwnClubNames, refreshPrivateOwnAdminName, NAME_NOT_SHARED_YET } from "./privateProfileNames";
+import { hydratePrivateProfileNames, readPrivateOwnProfileName, preparePrivateOwnProfileName, privateProfileNameReference, refreshPrivateOwnClubNames, refreshPrivateOwnAdminName, schedulePrivateOwnClubNameBackfill, OWN_CLUB_NAME_RETRY_MS, NAME_NOT_SHARED_YET } from "./privateProfileNames";
 import { retirePrivateProfileSession } from './privateProfileSession';
 
 const subject = "mbrvi-lvde7-gdspi-hamp3-nxj43-p4tt6-at6q5-jlbit-eehve-7xqwc-wqe";
@@ -148,8 +151,16 @@ describe('essential own-name copy maintenance', () => {
   it('stops on session retirement during discovery', async () => {
     enable();await expect(refreshPrivateOwnClubNames(ctx, 'Paul Cranwell', async () => { retirePrivateProfileSession();return ['club-1']; })).rejects.toThrow('session retired');expect(mocks.refresh).not.toHaveBeenCalled();
   });
-  it.each(['Unknown commit', 'Original name changed', 'Names not released'])('does not replay or continue after %s', async message => {
-    enable();mocks.refresh.mockRejectedValueOnce(Error(message));await expect(refreshPrivateOwnClubNames(ctx, 'Paul Cranwell', discover)).rejects.toThrow(message);expect(mocks.refresh).toHaveBeenCalledOnce();expect(mocks.lifecycleRead).toHaveBeenCalledTimes(2);
+  it.each(['Unknown commit', 'Original name changed', 'Names not released'])('does not replay a club after %s but still shares the name with the other clubs', async message => {
+    enable();mocks.refresh.mockRejectedValueOnce(Error(message));await expect(refreshPrivateOwnClubNames(ctx, 'Paul Cranwell', discover)).rejects.toThrow(message);
+    expect(mocks.refresh.mock.calls.map(call => call[1])).toEqual(['club-1', 'club-2']);
+    expect(mocks.lifecycleRead).toHaveBeenCalledTimes(3); // two checks, closing readback for club-2 only
+  });
+  it('one club refusing never stops the name reaching the person\'s other clubs', async () => {
+    enable();
+    mocks.lifecycleRead.mockImplementation(async (_, club) => club === 'club-1' ? { Err: 'Club moved' } : { Ok: mocks.refresh.mock.calls.some(call => call[1] === club) ? [{ pii_id: subject, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: [9, 8] }] : [] });
+    await expect(refreshPrivateOwnClubNames(ctx, 'Paul Cranwell', discover)).rejects.toThrow('1 of 2 club');
+    expect(mocks.refresh.mock.calls.map(call => call[1])).toEqual(['club-2']);
   });
   it('refuses missing or changed closing readback after writes', async () => {
     enable();mocks.lifecycleRead.mockImplementation(async (_, club) => ({
@@ -866,5 +877,40 @@ describe('shared app-admin encrypted name copies', () => {
     mocks.scopedRead.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', master_key_id: 'vetkey-app-admin-names-v1:1', ciphertext: [9] }] });
     await expect(hydratePrivateProfileNames(ctx, [{ display_name: reference }], { audience: { ...adminScope, kind: 'club', resource: 'club-1' } })).rejects.toThrow('key scope');
     expect(mocks.adminKey).not.toHaveBeenCalled();
+  });
+});
+
+describe('automatic owner name sharing', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  it('retries a failed pass by itself so members never need to sign in again', async () => {
+    vi.useFakeTimers();
+    mocks.rehearsal.mockReturnValue(true);
+    mocks.displays.mockReturnValue(true);
+    mocks.read.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', ciphertext: [9, 8], master_key_id: 'vetkey-ibe-v1' }] });
+    mocks.grants.mockResolvedValue([{ club: ['club-9'] }]);
+    const saved = new Map<string, number[]>();
+    let failNext = true;
+    mocks.refresh.mockImplementation(async (_owner, club, _original, bytes) => {
+      if (failNext) { failNext = false; throw Error('Transient network'); }
+      saved.set(club, Array.from(bytes));
+      return { Ok: null };
+    });
+    mocks.lifecycleRead.mockImplementation(async (_owner, club) => {
+      const bytes = saved.get(club);
+      return { Ok: bytes ? [{ pii_id: subject, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: bytes }] : [] };
+    });
+    // @ts-expect-error -- test fixture intentionally narrower than the generated service type
+    const local = { identity: { getPrincipal: () => Principal.fromText(subject) }, target: { host: 'http://127.0.0.1:4943', canisterIds: { pii_access_control: authority } } } as FeatureBackendContext;
+    schedulePrivateOwnClubNameBackfill(local, subject, 'Paul Cranwell');
+    await vi.advanceTimersByTimeAsync(3000);
+    await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0)); // retry queued
+    await vi.advanceTimersByTimeAsync(OWN_CLUB_NAME_RETRY_MS[0]);
+    await vi.waitFor(() => expect(saved.has('club-9')).toBe(true));
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+    expect(saved.has('club-9')).toBe(true);
+    // Once saved, no further retries are scheduled.
+    await vi.advanceTimersByTimeAsync(OWN_CLUB_NAME_RETRY_MS[1] + OWN_CLUB_NAME_RETRY_MS[2]);
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
   });
 });

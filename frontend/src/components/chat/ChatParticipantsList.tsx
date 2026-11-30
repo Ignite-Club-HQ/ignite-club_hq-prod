@@ -1,3 +1,4 @@
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 import { writeOnce } from "@/live/clubScope";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
@@ -579,6 +580,10 @@ export function ChatParticipantsList({
     enabled: enabled && useIcpLab && icpProfileIds.length > 0 && (!effectiveTeamId || !!clubId || resolvedClubId !== undefined),
     staleTime: 10 * 60_000,
     placeholderData: (prev) => prev,
+    refetchInterval: (query) => {
+      const found = query.state.data;
+      return found && icpProfileIds.some((pid) => !found.get(pid)?.display_name) ? MISSING_NAME_RECHECK_MS : false;
+    },
   });
   const members = useMemo(() => {
     if (!useIcpLab || !rawMembers) return rawMembers;
