@@ -89,6 +89,11 @@ export function readRestoredThread(account: string | undefined, conversationId: 
 }
 export function readAllRestored(account: string): BackupThreads { return account === restoredOwner ? Object.fromEntries(restored) : {}; }
 export function subscribeRestoredThreads(l: () => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; }
+export function clearRestoredThread(account: string, conversationId: string): void {
+  if (restoredOwner !== account) return;
+  restored.delete(conversationId);
+  for (const l of listeners) { try { l(); } catch { /* local */ } }
+}
 export function clearRestoredThreads(): void { restored.clear(); restoredOwner = undefined; }
 
 /** Merge restored history under live messages, dropping duplicates (same id, or same author/text/time). */

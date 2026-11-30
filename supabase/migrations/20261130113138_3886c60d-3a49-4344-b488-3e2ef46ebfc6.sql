@@ -1,0 +1,1 @@
+GRANT DELETE ON public.direct_conversations TO authenticated;

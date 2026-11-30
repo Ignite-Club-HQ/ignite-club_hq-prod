@@ -9,7 +9,8 @@ export type MlsMutation =
   | { kind: 'send'; envelope: MlsCiphertext; roster: MlsRoster; body: string; sentAtMs: number }
   | { kind: 'receive'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number }
   | { kind: 'deliver'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number; sequence: string }
-  | { kind: 'acknowledge'; messageId: string };
+  | { kind: 'acknowledge'; messageId: string }
+  | { kind: 'prune'; beforeMs: number };
 
 export function pack(value: unknown): Uint8Array {
   const result = new TextEncoder().encode(JSON.stringify(value, (_key, v) =>

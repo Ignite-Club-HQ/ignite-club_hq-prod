@@ -1113,6 +1113,16 @@ export async function getLiveMutePreference(ctx: FeatureBackendContext, conversa
 // Direct messages and message forwarding.
 // ---------------------------------------------------------------------------
 
+export async function deleteLiveDirectConversationForMe(ctx: FeatureBackendContext, conversationId: string): Promise<bigint> {
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.delete_direct_conversation_for_me(conversationId), "Delete DM for me");
+}
+
+export async function deleteLiveDirectConversationForEveryone(ctx: FeatureBackendContext, conversationId: string): Promise<bigint> {
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.delete_direct_conversation_for_everyone(conversationId), "Delete DM for everyone");
+}
+
 export async function getOrCreateLiveDm(ctx: FeatureBackendContext, other: Principal) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   return unwrapCandid(actor.get_or_create_dm(other), "Get or create DM");

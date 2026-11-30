@@ -100,6 +100,11 @@ export function useChatDraft(
   return [message, setMessage, clearDraft];
 }
 
+export function clearStoredChatDraft(chatId: string): void {
+  writeDraft(`${DRAFT_PREFIX}${chatId}`, "");
+  try { sessionStorage.removeItem(`${REPLY_PREFIX}${chatId}`); } catch { /* unavailable */ }
+}
+
 const REPLY_PREFIX = "chat_draft_reply_";
 
 function readReplyDraft<T>(key: string): T | null {

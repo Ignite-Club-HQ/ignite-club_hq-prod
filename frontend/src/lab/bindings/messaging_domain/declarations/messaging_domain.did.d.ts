@@ -270,6 +270,16 @@ export interface Main {
     { 'Ok' : number } |
       { 'Err' : string }
   >,
+  'delete_direct_conversation_for_everyone' : ActorMethod<
+    [string],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
+  'delete_direct_conversation_for_me' : ActorMethod<
+    [string],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
   'delete_message' : ActorMethod<
     [string],
     { 'Ok' : Message } |

@@ -1,5 +1,5 @@
 # Roadmap
-- [ ] Add a confirmed Delete conversation action to DM rows and the existing chat menu, with participant-authorized server removal, encrypted/local cleanup and focused regression checks. Scope (only me vs both people) awaits Paul's answer.
+- [x] Add DM deletion to rows and the existing chat menu: regular members delete only for themselves; a separately confirmed app-admin action deletes for everyone. Both backends enforce participant/admin authorization and per-member read cutoffs; secure sealed history, previews, outbox records, drafts and caches are cleaned. Database rehearsal, backend assertions, 35 focused encrypted-chat tests, scoped lint and preview build pass. Live signed-in two-account acceptance remains pending after release.
 - [x] Automatic encrypted chat backup (cloud ciphertext, recovery-key restore). DEV backend deploys on push; live signed-in test pending.
 - [x] Encrypted chat backup first (Settings → Encrypted chat backup: recovery key, save file, restore). Live two-account test still pending.
 - Encrypted DMs on PROD for everyone (Paul overrode the untested-PROD rule):

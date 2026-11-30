@@ -1853,6 +1853,15 @@ function LegacyDirectMessagePage() {
               onScheduleMessage={scheduleTarget ? () => setScheduleDialogOpen(true) : undefined}
               scheduleMessageLocked={!scheduleProLoading && !hasSchedulePro}
               onSummarizeMessages={(!scheduleProLoading && hasSchedulePro && !aiCatchUpDisabled) ? () => summarizeTriggerRef.current?.() : undefined}
+              dmDeletion={conversationId ? {
+                conversationId,
+                displayName: isIgniteSupportConversation ? "Ignite Support" : otherUser?.display_name || rememberedThreadLabel?.title || "this member",
+                onDeleted: () => {
+                  void queryClient.invalidateQueries({ queryKey: ["dm-conversations", user?.id] });
+                  void queryClient.removeQueries({ queryKey: dmQueryKey });
+                  navigate("/messages");
+                },
+              } : undefined}
             />
           </>
         }

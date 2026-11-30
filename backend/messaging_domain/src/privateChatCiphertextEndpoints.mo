@@ -18,7 +18,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
-  notify : (Text, Nat64, [Principal]) -> async ()) {
+  notify : (Text, Nat64, [Principal]) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
   func requireCipherPilot(caller : Principal) {
     if (caller.isAnonymous() or not allowedTarget())
       Runtime.trap("DEV private-chat ciphertext delivery is not released");
@@ -169,9 +169,10 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
           switch (registry.get(id)) {
             case (?session) {
               if (session.members.any(func(m : Cipher.Member) : Bool = m.owner == caller)) {
-                let n = session.records.size();
-                out := out.concat([{ conversation_id = id; message_count = n;
-                  last_message_at_ms = if (n == 0) null else ?session.records[n - 1].created_at_ms }]);
+                let records = session.records.filter(func r = visible(caller, id, r.created_at_ms));
+                let n = records.size();
+                if (n > 0) out := out.concat([{ conversation_id = id; message_count = n;
+                  last_message_at_ms = ?records[n - 1].created_at_ms }]);
               };
             };
             case null {};
@@ -236,7 +237,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         case (#Err(reason)) #Err(reason);
         case (#Ok(session)) {
           if (not Cipher.ready(session) or not Devices.validId(message_id)) return #Err("Encrypted conversation is not ready");
-          #Ok(session.records.find(func r = r.envelope.header.message_id == message_id))
+          #Ok(session.records.find(func r = r.envelope.header.message_id == message_id and visible(caller, conversation_id, r.created_at_ms)))
         };
       }
     } finally { leave(caller) }
@@ -256,7 +257,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         case (#Err(reason)) #Err(reason);
         case (#Ok(session)) {
           if (not Cipher.ready(session)) return #Err("Encrypted conversation is not ready");
-          Cipher.page(session, after, limit)
+          Cipher.page({ session with records = session.records.filter(func r = visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
         };
       }
     } finally { leave(caller) }

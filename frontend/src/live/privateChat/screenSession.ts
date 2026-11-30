@@ -1,5 +1,6 @@
 import type { DevEncryptedChat, PrivateChatViewMessage } from './devEncryptedChat';
 import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+import { readDmDeletionCutoff } from './deletionCutoffs';
 
 export type ScreenSnapshot = Readonly<{
   phase: 'locked' | 'loading' | 'ready' | 'sending' | 'unconfirmed' | 'error' | 'closed';
@@ -45,6 +46,19 @@ export class EncryptedScreenSession {
       ? error.message : new PrivateChatError('delivery').message });
   }
 
+  private async visibleView(): Promise<readonly PrivateChatViewMessage[]> {
+    const cutoff = readDmDeletionCutoff(this.scope.principal, this.scope.conversationId);
+    return (await this.chat.view()).filter(message => cutoff === undefined || message.sentAtMs > cutoff);
+  }
+
+  pruneHistory(beforeMs: number): Promise<void> {
+    this.check();
+    return this.chat.pruneHistory(beforeMs).then(async () => {
+      this.check();
+      this.publish({ phase: 'ready', messages: await this.visibleView() });
+    });
+  }
+
   private async read(): Promise<void> {
     // At most the service's 256 retained records, 32 at a time; no endless poll.
     for (let page = 0; page < 8; page++) {
@@ -52,14 +66,14 @@ export class EncryptedScreenSession {
       if (await this.chat.sync() < 32) break;
     }
     this.check();
-    const before = await this.chat.view();
+    const before = await this.visibleView();
     let reconciled = false;
     for (const message of before) {
       this.check();
       if (message.delivery === 'unconfirmed') { await this.chat.reconcile(message.id); reconciled = true; }
     }
     this.check();
-    const messages = reconciled ? await this.chat.view() : before;
+    const messages = reconciled ? await this.visibleView() : before;
     this.check();
     this.publish({ phase: messages.some(message => message.delivery === 'unconfirmed') ? 'unconfirmed' : 'ready', messages,
       confirmedSendId: messages.find(message => message.id === this.attemptId && message.delivery === 'confirmed')?.id });
@@ -75,7 +89,7 @@ export class EncryptedScreenSession {
     try {
       // Reads the existing AES-GCM sealed history, without starting WASM or
       // waiting for the ciphertext page. view() still checks current authority.
-      const messages = await this.chat.view();
+      const messages = await this.visibleView();
       this.check();
       this.publish({ phase: 'loading', messages });
     } catch (error) { this.fail(error); throw error; }
@@ -98,7 +112,7 @@ export class EncryptedScreenSession {
     try {
       // Refresh authorization before retaining visible history. Refusals erase
       // it; success reveals saved rows before network delivery/decryption.
-      const messages = await this.chat.view(); this.check();
+      const messages = await this.visibleView(); this.check();
       this.publish({ phase: 'loading', messages });
       await this.read();
     }
