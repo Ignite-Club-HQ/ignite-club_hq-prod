@@ -6,8 +6,9 @@
   2. [x] Phone apps: native refusal dropped; device keys in Android Keystore / iOS Keychain.
   3. [x] Paul approved PROD messaging upgrade (30 Nov); prod-auto-upgrade sets both chat switches on PROD messaging before upgrading.
   4. [ ] Paul merges main -> prod on GitHub (needs OPENCLOUD_PROD_AUTO_DEPLOY=true), then starts Codemagic android-workflow / ios-workflow (manual, no API access here).
-  5. [ ] Diagnose PROD web DM stuck on "Securing chat…" despite successful PROD deployment and working DEV. Both PROD messaging services accept the gated setup path and the deployed WASM matches exactly; the UI now distinguishes waiting for the other account from setup errors. Live member acceptance waits on Paul's answer about the other account opening the same DM.
+  5. [ ] Diagnose PROD web DM stuck on "Securing chat…" despite successful PROD deployment and working DEV. Both PROD messaging services accept the gated setup path and the deployed WASM matches exactly; the UI now distinguishes waiting for the other account from setup errors. Paul confirmed the other account logged in but has not confirmed opening the exact DM; logging in alone does not publish that conversation's setup package. Both accounts must open the same new empty DM; signed-in acceptance remains unverified.
   6. [x] Resolve the contradictory read-only Ignite Support welcome: corrected the default, normalize the exact already-sent legacy default at display time in both support screens, and warn admins not to invite replies. No stored messages or settings mutated.
+  7. [ ] On the second PROD account, the club roster shows roles but "Unknown User" for Paul Cranwell Admin. Code inspection confirms the roster, DM header and picker all require the owner's authorized club-encrypted name copy; the second account is not using the app-admin-only fallback. The admin owner should open Edit Profile and save the existing name once to rerun the owner-side club-copy refresh, then the other account should reload the club/DM. No live signed-in readback is available; do not invent or publish plaintext names.
 # Roadmap — launch the live (PROD) system
 
 ## DM picker saved names — 29 November
