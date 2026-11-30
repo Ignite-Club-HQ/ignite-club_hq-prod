@@ -1,6 +1,7 @@
 name: "[REPO] Source checks (CI)"
 
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main, "migration/**"]
