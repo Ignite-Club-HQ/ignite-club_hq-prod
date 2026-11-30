@@ -153,7 +153,7 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
     assert.deepEqual(report.apply, SIX);
     assert.deepEqual(report.applied, SIX);
     assert.deepEqual(report.alreadyApplied, []);
-    assert.equal(report.held.length, 44);
+    assert.equal(report.held.length, 48);
     assert.equal(report.dataCopy, false);
     const input = readSafeInputs(process.cwd());
     const written = readFileSync(log, 'utf8').split('\n=== WRITE ===\n').slice(1);
@@ -180,7 +180,7 @@ for (const file of [
   test(`DEV migration remains fingerprinted and held, even with an attempted approval: ${file}`, () => {
     const input = readSafeInputs(process.cwd());
     const stage = planSafeStaging(input.manifest, input.files, { migrations: [] }, []);
-    assert.equal(stage.sourceInventory.length, 60);
+    assert.equal(stage.sourceInventory.length, 64);
     assert.equal(stage.candidates.length, 16);
     assert.equal(stage.held.find(entry => entry.file === file)?.sha256, digest(input.files[file]));
     assert.equal(stage.deploymentAuthorized, false);
