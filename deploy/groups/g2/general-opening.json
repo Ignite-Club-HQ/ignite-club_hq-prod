@@ -29,7 +29,7 @@
       "name": "messaging_domain",
       "canisterId": "yluv5-wiaaa-aaaal-qxpzq-cai",
       "subnetId": "e66qm-3cydn-nkf4i-ml4rb-4ro6o-srm5s-x5hwq-hnprz-3meqp-s7vks-5qe",
-      "moduleHash": "999dd656e40a6e44404ecb3d2435b3759c28f95c829cb69f93e550375928cd19"
+      "moduleHash": "758d097811af623ad37bf6ada0cf97514ddb8afa74a6918ad2cb0a737e7f4288"
     },
     {
       "name": "vault_domain",
