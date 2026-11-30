@@ -24,7 +24,7 @@ export function readEncryptedPreview(userId: string, conversationId: string): En
   return owner === userId ? previews.get(conversationId) : undefined;
 }
 
-export function clearEncryptedPreviews(): void { previews.clear(); owner = undefined; threads.clear(); threadOwner = undefined; }
+export function clearEncryptedPreviews(): void { previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
 
 /** Last decrypted thread seen this session (memory only), shown while the chat re-secures. */
 type ThreadMessage = Readonly<{ id: string; body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }>;
@@ -41,4 +41,26 @@ const threadListeners = new Set<(conversationId: string) => void>();
 export function subscribeEncryptedThreads(listener: (conversationId: string) => void): () => void { threadListeners.add(listener); return () => { threadListeners.delete(listener); }; }
 export function readEncryptedThread(conversationId: string | undefined): readonly ThreadMessage[] {
   return conversationId ? threads.get(conversationId) ?? [] : [];
+}
+
+/** Encrypted sends still in flight (memory only), so leaving and reopening a chat keeps showing them as sending. */
+export type PendingEncryptedSend = Readonly<{ id: string; body: string; sentAtMs: number; status: 'sending' | 'failed' }>;
+const EMPTY_PENDING: readonly PendingEncryptedSend[] = Object.freeze([]);
+const pendingSends = new Map<string, readonly PendingEncryptedSend[]>();
+const pendingListeners = new Set<() => void>();
+const pendingNotify = () => { for (const l of pendingListeners) { try { l(); } catch { /* local */ } } };
+const pendingKey = (userId: string | undefined, conversationId: string | undefined) => `${userId ?? ''}\u001f${conversationId ?? ''}`;
+export function subscribePendingEncryptedSends(listener: () => void): () => void { pendingListeners.add(listener); return () => { pendingListeners.delete(listener); }; }
+export function readPendingEncryptedSends(userId: string | undefined, conversationId: string | undefined): readonly PendingEncryptedSend[] {
+  return pendingSends.get(pendingKey(userId, conversationId)) ?? EMPTY_PENDING;
+}
+export function addPendingEncryptedSend(userId: string, conversationId: string, item: PendingEncryptedSend): void {
+  const k = pendingKey(userId, conversationId);
+  pendingSends.set(k, [...(pendingSends.get(k) ?? []), item]); pendingNotify();
+}
+export function dropPendingEncryptedSend(userId: string, conversationId: string, id: string): void {
+  const k = pendingKey(userId, conversationId);
+  const next = (pendingSends.get(k) ?? []).filter(x => x.id !== id);
+  if (next.length) pendingSends.set(k, next); else pendingSends.delete(k);
+  pendingNotify();
 }

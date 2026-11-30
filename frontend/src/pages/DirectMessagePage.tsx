@@ -7,7 +7,7 @@ import {
 } from "@/features/messaging/inbox/pendingInboxPreview";
 import { dmBlockMessage, fetchDmBlockReason } from "@/lib/dmBlockReason";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
-import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
 import { resolveChatJumpTarget } from "@/lib/resolveChatJumpTarget";
 import { filterChatMessagesForSearch } from "@/features/messaging/thread/chatSearchPresentation";
@@ -32,7 +32,7 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
-import { readEncryptedThread, subscribeEncryptedThreads } from "@/live/privateChat/encryptedPreviewMemory";
+import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -280,7 +280,12 @@ function LegacyDirectMessagePage() {
     return remembered.length ? { ...liveEncSnapshot, messages: remembered } : liveEncSnapshot;
   }, [liveEncSnapshot, conversationId, threadTick]);
   const encryptedDm = encryption.status !== "off";
-  const [encOptimistic, setEncOptimistic] = useState<OptimisticEncryptedMessage[]>([]);
+  // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
+  const encOptimistic = useSyncExternalStore(
+    subscribePendingEncryptedSends,
+    () => readPendingEncryptedSends(encUser?.id, conversationId),
+    () => readPendingEncryptedSends(encUser?.id, conversationId),
+  );
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -863,7 +868,7 @@ function LegacyDirectMessagePage() {
     setLocalMessages,
   });
   const hasMeaningfulLocal = (localMessages?.length ?? 0) >= 2;
-  const showLoading = !(encryptedDm && encSnapshot.messages.length > 0) && (
+  const showLoading = !(encryptedDm && (encSnapshot.messages.length > 0 || encOptimistic.length > 0)) && (
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
     (messagesLoading && !messagesData && !hasMeaningfulLocal));
 
@@ -1478,8 +1483,9 @@ function LegacyDirectMessagePage() {
       // Show the message instantly; confirm quietly. An unclear delivery is
       // checked by exact readback (never re-sent); only a definite miss fails.
       const item: OptimisticEncryptedMessage = { id: `enc-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, body: submitted, sentAtMs: Date.now(), status: "sending" };
-      setEncOptimistic((cur) => [...cur, item]);
-      const drop = () => setEncOptimistic((cur) => cur.filter((x) => x.id !== item.id));
+      const owner = encUser?.id ?? "", chatId = conversationId ?? "";
+      addPendingEncryptedSend(owner, chatId, item);
+      const drop = () => dropPendingEncryptedSend(owner, chatId, item.id);
       const settle = async () => {
         for (let attempt = 0; attempt < 4; attempt++) {
           await new Promise((r) => setTimeout(r, attempt === 0 ? 0 : 4000));
