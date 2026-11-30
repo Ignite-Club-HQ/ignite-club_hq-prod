@@ -63,6 +63,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   let active: DevBrowserChatSetup | undefined;
   let connection: AutomaticConnection | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let bootstrapAttempts = 0;
   let scanning = false;
   let armed = false;
   let queued = false;
@@ -137,7 +138,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       else if (!lifetime.signal.aborted && (pending || !isChatWsHealthy())) timer = setTimeout(wake, pending ? 15_000 : 60_000);
     }
   };
-  void (async () => {
+  const bootstrap = async () => {
     try {
       active = await createAutomaticDevSetup(principal, 'device-bootstrap');
       if (lifetime.signal.aborted) { active?.close(); return; }
@@ -148,7 +149,14 @@ export function startAutomaticDevEncryption(principal: string): () => void {
         window.addEventListener('focus', wake); document.addEventListener('visibilitychange', wake);
         await scan();
       }
-    } catch { console.warn('[private-chat] automatic DEV device registration is unavailable'); active?.close(); active = undefined; }
-  })();
+    } catch {
+      console.warn('[private-chat] automatic device registration is unavailable');
+      active?.close(); active = undefined;
+      if (!lifetime.signal.aborted && ++bootstrapAttempts < 5) {
+        timer = setTimeout(() => { void bootstrap(); }, Math.min(30_000, 2_000 * 2 ** (bootstrapAttempts - 1)));
+      }
+    }
+  };
+  void bootstrap();
   return stop;
 }
