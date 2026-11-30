@@ -1,3 +1,4 @@
+import { clearRestoredThreads } from './chatBackup';
 /**
  * Memory-only last-message previews for encrypted DMs, decrypted on this device.
  * Never written to disk (no plaintext cache); scoped to the signed-in account and
@@ -24,7 +25,7 @@ export function readEncryptedPreview(userId: string, conversationId: string): En
   return owner === userId ? previews.get(conversationId) : undefined;
 }
 
-export function clearEncryptedPreviews(): void { previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
+export function clearEncryptedPreviews(): void { clearRestoredThreads(); previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
 
 /** Last decrypted thread seen this session (memory only), shown while the chat re-secures. */
 type ThreadMessage = Readonly<{ id: string; body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }>;
@@ -41,6 +42,11 @@ const threadListeners = new Set<(conversationId: string) => void>();
 export function subscribeEncryptedThreads(listener: (conversationId: string) => void): () => void { threadListeners.add(listener); return () => { threadListeners.delete(listener); }; }
 export function readEncryptedThread(conversationId: string | undefined): readonly ThreadMessage[] {
   return conversationId ? threads.get(conversationId) ?? [] : [];
+}
+
+/** Every decrypted thread this session, for the encrypted backup. */
+export function listEncryptedThreads(userId: string): Readonly<Record<string, readonly ThreadMessage[]>> {
+  return threadOwner === userId ? Object.fromEntries(threads) : {};
 }
 
 /** Encrypted sends still in flight (memory only), so leaving and reopening a chat keeps showing them as sending. */

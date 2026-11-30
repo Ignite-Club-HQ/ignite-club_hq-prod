@@ -33,6 +33,7 @@ import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimi
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
 import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
+import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -274,11 +275,17 @@ function LegacyDirectMessagePage() {
   // Re-read when the background setup decrypts this chat while we are still securing it.
   const [threadTick, setThreadTick] = useState(0);
   useEffect(() => subscribeEncryptedThreads((id) => { if (id === conversationId) setThreadTick((t) => t + 1); }), [conversationId]);
-  const encSnapshot = useMemo(() => {
+  const encSnapshotBase = useMemo(() => {
     if (liveEncSnapshot.messages.length || liveEncSnapshot.phase !== "locked") return liveEncSnapshot;
     const remembered = readEncryptedThread(conversationId);
     return remembered.length ? { ...liveEncSnapshot, messages: remembered } : liveEncSnapshot;
   }, [liveEncSnapshot, conversationId, threadTick]);
+  // History restored from the member's own encrypted backup sits under the live thread (memory only).
+  const restoredTick = useSyncExternalStore(subscribeRestoredThreads, () => readRestoredThread(encUser?.id, conversationId), () => readRestoredThread(encUser?.id, conversationId));
+  const encSnapshotWithRestored = useMemo(() => restoredTick.length
+    ? { ...encSnapshotBase, messages: mergeRestored(encSnapshotBase.messages, restoredTick, (m) => ({ ...m, delivery: "confirmed" as const }) as unknown as (typeof encSnapshotBase.messages)[number]) }
+    : encSnapshotBase, [encSnapshotBase, restoredTick]);
+  const encSnapshot = encSnapshotWithRestored;
   const encryptedDm = encryption.status !== "off";
   // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
   const encOptimistic = useSyncExternalStore(
