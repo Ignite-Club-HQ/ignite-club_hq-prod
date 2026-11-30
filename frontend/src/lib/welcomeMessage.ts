@@ -5,12 +5,18 @@ export const WELCOME_DM_SETTING_KEY = "welcome_dm_message";
 export const LEGACY_DEFAULT_WELCOME_DM_MESSAGE =
   "Welcome to Ignite! I'm here if you need a hand getting your club set up — just reply to this message any time.";
 
+/** Same welcome text email-mode members receive (system_messages "welcome"). */
 export const DEFAULT_WELCOME_DM_MESSAGE =
-  "Welcome to Ignite! Explore the app to get your club set up and connect with your members.";
+  "Welcome to Ignite Club HQ! 🔥\n\nManage your club, teams, schedules, messaging, media and more — all in one place.\n\nTo learn more and see tips on using Ignite, visit:\nhttps://igniteclubhq.com\n\nFor the latest updates, follow us on our [Facebook page](https://www.facebook.com/profile.php?id=61585375267816).";
 
-/** Support conversations are read-only; never display the old invitation to reply. */
+const RETIRED_WELCOME_DM_MESSAGES = new Set([
+  LEGACY_DEFAULT_WELCOME_DM_MESSAGE,
+  "Welcome to Ignite! Explore the app to get your club set up and connect with your members.",
+]);
+
+/** Old built-in welcome texts always display as the current email-mode welcome. */
 export function welcomeMessageForDisplay(text: string): string {
-  return text.trim() === LEGACY_DEFAULT_WELCOME_DM_MESSAGE ? DEFAULT_WELCOME_DM_MESSAGE : text;
+  return RETIRED_WELCOME_DM_MESSAGES.has(text.trim()) ? DEFAULT_WELCOME_DM_MESSAGE : text;
 }
 
 /**
