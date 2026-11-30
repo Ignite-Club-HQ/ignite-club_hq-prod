@@ -522,9 +522,12 @@ function isRememberedSupportPeer(me: string, peer: string) {
 export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
   const ctx = await getIcpFeatureBackendContext();
   const me = ctx.identity.getPrincipal().toText();
-  const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
-  const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
-  const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
+  // Started now, awaited only by the name stage, so it overlaps DM discovery.
+  const clubIdsPromise = (getLiveMyRoleGrants(ctx) as Promise<any[]>).then((roleGrants) => {
+    const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
+    return [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
+  });
+  clubIdsPromise.catch(() => undefined);
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
   const { withFeatureBackend } = await import("@/live/featureRouter");
   const personal = <T,>(run: (scoped: FeatureBackendContext) => Promise<T>) =>
@@ -540,6 +543,13 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     } catch { /* not a two-person DM for this caller */ }
   }));
   if (!found.size) return [];
+  const previousNames = new Map<string, any>();
+  getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
+  const names = new Map<string, string>();
+  const welcomeFrom = new Set<string>();
+  // Names stage (rosters → name unlock) runs alongside the message stage below.
+  const nameStage = (async () => {
+  const clubIds = await clubIdsPromise.catch(() => [] as string[]);
   // Which of my clubs each peer shares (drives the club filter and name unlock).
   const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
   await Promise.all(clubIds.map(async (clubId) => {
@@ -548,17 +558,20 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       for (const v of found.values()) if (members.has(v.other)) { v.sharedClubs.push(clubId); v.clubId ??= clubId; }
     } catch { /* one unreadable roster must not hide DMs */ }
   }));
-  const previousNames = new Map<string, any>();
-  getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
-  const names = new Map<string, string>();
   const byClub = new Map<string, string[]>();
   for (const v of found.values()) if (v.clubId) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
+  await Promise.all([...byClub].map(async ([clubId, ids]) => {
+    try { (await unlockClubScopedNames(ctx, clubId, ids)).forEach((n, id) => names.set(id, n)); } catch { /* fallback below */ }
+  }));
+  const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
+  if (missing.length) {
+    try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
+  }
+  })();
   const messages = new Map<string, any>();
+  const messageStage = (async () => {
   await Promise.all([
-    ...[...byClub].map(async ([clubId, ids]) => {
-      try { (await unlockClubScopedNames(ctx, clubId, ids)).forEach((n, id) => names.set(id, n)); } catch { /* fallback below */ }
-    }),
     ...[...found].map(async ([id, v]) => {
       try {
         const page: any = await personal((scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
@@ -567,9 +580,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const att = m.attachment?.[0] ?? null;
         // Server-authored welcome: only send_welcome_message posts this key, as
         // the platform account, to a peer who shares no club with me.
-        if (m.idempotency_key === `welcome:${me}` && (m.sender?.toText?.() ?? "") === v.other && !v.sharedClubs.length) {
-          rememberSupportPeer(me, v.other);
-        }
+        if (m.idempotency_key === `welcome:${me}` && (m.sender?.toText?.() ?? "") === v.other) welcomeFrom.add(v.other);
         messages.set(id, {
           text: (m.body ?? "").trim(),
           image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
@@ -605,10 +616,9 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       }
     } catch { /* older service or not released: keep the ordinary list */ }
   }
-  const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
-  if (missing.length) {
-    try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
-  }
+  })();
+  await Promise.all([nameStage, messageStage]);
+  for (const v of found.values()) if (welcomeFrom.has(v.other) && !v.sharedClubs.length) rememberSupportPeer(me, v.other);
   const result = [...found].map(([id, v]) => {
     const last = messages.get(id) ?? null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
