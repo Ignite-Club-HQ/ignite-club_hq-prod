@@ -34,7 +34,8 @@ import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
 import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
 import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
-import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, encryptedDmSendHoldMessage, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
@@ -1483,7 +1484,7 @@ function LegacyDirectMessagePage() {
     stopTyping();
     if (encryptedDm) {
       // Never fall back to an unencrypted send for an encrypted chat.
-      if (!encSession) { toast.message("Securing this chat… try again in a moment."); return; }
+      if (!encSession) { toast.message(encryptedDmSendHoldMessage(encryption, otherUser?.display_name)); return; }
       const submitted = message.trim();
       setMessage("");
       clearDraft?.();
@@ -1829,7 +1830,7 @@ function LegacyDirectMessagePage() {
             ? "Ignite Support"
             : otherUser?.display_name || rememberedThreadLabel?.title || (otherUserLoading ? "…" : "Unknown User")
         }
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption, otherUser?.display_name)}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         showOnlineDot={!isIgniteSupportConversation && isOtherUserOnline}
         onOpenDetails={() => setDetailsOpen(true)}
@@ -1852,6 +1853,12 @@ function LegacyDirectMessagePage() {
         }
       />
 
+      {encryption.status === "setting-up" && encryption.error && (
+        <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
+          {encryption.error} We’ll keep trying. Nothing will be sent unencrypted.
+        </div>
+      )}
+
       <ChatCatchUp
         scope_type="direct"
         scope_id={conversationId}
@@ -1868,7 +1875,7 @@ function LegacyDirectMessagePage() {
         chatType={isIgniteSupportConversation ? "support" : "dm"}
         chatId={conversationId!}
         name={isIgniteSupportConversation ? "Ignite Support" : (otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User"))}
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encSession ? "End-to-end encrypted" : encryptedDm ? "Securing chat…" : undefined}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption, otherUser?.display_name)}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         otherUserId={otherUserId || undefined}
       />
@@ -1939,7 +1946,7 @@ function LegacyDirectMessagePage() {
                       actionsDisabled={encryptedDm}
                       isPending={encryptedDm && !!(msg as any).__encryptedPending}
                       id={msg.id}
-                      text={msg.text}
+                      text={isIgniteSupportConversation ? welcomeMessageForDisplay(msg.text) : msg.text}
                       imageUrl={msg.image_url}
                       authorId={msg.author_id}
                       authorName={isIgniteSupportPeer(user?.id, msg.author_id) ? "Ignite Support" : (getProfile(msg.author_id)?.display_name || (privateChatNames ? null : msg.author?.display_name) || null)}

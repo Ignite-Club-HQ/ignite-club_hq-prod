@@ -576,7 +576,7 @@ function SupabaseAppSettingsPage() {
               Welcome message
             </CardTitle>
             <CardDescription>
-              The direct message new members receive from Ignite Support right after they finish setting up their profile. Applies to both sign-in methods. Leave as-is to keep the default.
+              The direct message new members receive from Ignite Support right after they finish setting up their profile. Applies to both sign-in methods. Replies are disabled, so do not invite members to reply. Leave as-is to keep the default.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -915,7 +915,7 @@ function IcpAppSettingsPage() {
               Welcome message
             </CardTitle>
             <CardDescription>
-              Sent from Ignite Support when a new member completes their profile.
+              Sent from Ignite Support when a new member completes their profile. Replies are disabled, so do not invite members to reply.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">

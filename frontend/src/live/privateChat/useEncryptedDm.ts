@@ -16,6 +16,19 @@ export type EncryptedDmState =
   | { status: 'setting-up' | 'waiting'; error?: string }
   | { status: 'ready'; session: EncryptedScreenSession };
 
+export function encryptedDmStatusLabel(state: EncryptedDmState, otherName?: string): string | undefined {
+  if (state.status === 'off') return undefined;
+  if (state.status === 'ready') return 'End-to-end encrypted';
+  if (state.status === 'waiting') return `Waiting for ${otherName || 'the other person'}’s device to finish automatic setup`;
+  return state.error ? 'Encryption could not start — retrying' : 'Securing chat…';
+}
+
+export function encryptedDmSendHoldMessage(state: EncryptedDmState, otherName?: string): string {
+  if (state.status === 'waiting') return `${otherName || 'The other person'}’s device will finish encryption setup automatically while they are online. Neither of you needs to keep this chat open.`;
+  if (state.status === 'setting-up' && state.error) return state.error;
+  return 'Securing this chat… try again in a moment.';
+}
+
 export function useEncryptedDm(userId: string | undefined, conversationId: string | undefined, enabled: boolean): EncryptedDmState {
   const [state, setState] = useState<EncryptedDmState>(() => enabled && userId && conversationId ? { status: 'setting-up' } : { status: 'off' });
   useEffect(() => {

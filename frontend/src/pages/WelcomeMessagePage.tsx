@@ -12,6 +12,7 @@ import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { getLocalLabWelcomeMessage } from "@/lab/fixtureDataLayer";
 import { resolveAuthBackend } from "@/live/authBackendMode";
+import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 
 // Helper to convert URLs and markdown-style links in text to clickable links
 function renderTextWithLinks(text: string) {
@@ -74,7 +75,7 @@ export default function WelcomeMessagePage() {
       <div className="container max-w-2xl mx-auto px-4 py-10 text-center space-y-4">
         <Flame className="h-10 w-10 mx-auto text-primary" />
         <h1 className="text-lg font-semibold">Welcome</h1>
-        <p className="text-sm text-muted-foreground">{welcome.message}</p>
+        <p className="text-sm text-muted-foreground">{welcomeMessageForDisplay(welcome.message)}</p>
         <Button variant="outline" onClick={() => navigate(-1)}>
           <ArrowLeft className="mr-2 h-4 w-4" /> Go back
         </Button>
@@ -149,7 +150,7 @@ function SupabaseWelcomeMessagePage() {
                 </span>
               </div>
               <div className="bg-muted rounded-lg rounded-tl-none p-3 max-w-[85%]">
-                <p className="text-sm whitespace-pre-wrap">{renderTextWithLinks(systemMessage.text)}</p>
+                <p className="text-sm whitespace-pre-wrap">{renderTextWithLinks(welcomeMessageForDisplay(systemMessage.text))}</p>
               </div>
             </div>
           </div>

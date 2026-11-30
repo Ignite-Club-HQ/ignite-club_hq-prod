@@ -68,6 +68,10 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   let armed = false;
   let queued = false;
   const pokedConversations = new Set<string>();
+  // A healthy socket normally delivers the package-only poke immediately.
+  // Remember completed chats so the slower missed-poke discovery pass only
+  // sets up new/unresolved DMs instead of re-reading every ready ratchet.
+  const preparedConversations = new Set<string>();
   let unsubscribe: (() => void) | undefined;
   const wake = () => {
     if (!armed || lifetime.signal.aborted || document.visibilityState === 'hidden') return;
@@ -80,6 +84,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   };
   const stop = () => {
     lifetime.abort(); clearTimeout(timer); active?.close(); connection?.release(); unsubscribe?.();
+    preparedConversations.clear(); pokedConversations.clear();
     runtime.connections.close();
     if (accountRuntime === runtime) { accountRuntime = undefined; accountGeneration++; }
     window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake);
@@ -88,10 +93,12 @@ export function startAutomaticDevEncryption(principal: string): () => void {
     if (scanning || lifetime.signal.aborted) return;
     scanning = true;
     let pending = false;
+    let failed = false;
+    const targeted = pokedConversations.size > 0;
     try {
       if (lifetime.signal.aborted || document.visibilityState === 'hidden') return;
       let rows: { kind: string; conversation_id: string }[];
-      if (pokedConversations.size > 0) {
+      if (targeted) {
         // A socket poke is only a hint: acquire/inspect/view still authorize the
         // exact conversation. Do not rescan every chat for one incoming message.
         rows = [...pokedConversations].map(conversation_id => ({ kind: 'direct', conversation_id }));
@@ -104,7 +111,12 @@ export function startAutomaticDevEncryption(principal: string): () => void {
           return readMyRecentLiveConversations(ctx, 20);
         } }, { shared: 'person' });
       }
-      for (const row of rows.filter(r => r.kind === 'direct').slice(0, 10)) {
+      const candidates = rows.filter(r => r.kind === 'direct').slice(0, 10);
+      for (const row of candidates) {
+        // New empty DMs are discovered even if their package-only socket poke
+        // was lost. Ready chats still refresh on pokes and unhealthy-socket
+        // fallback scans, but do not pay another setup read every minute.
+        if (!targeted && isChatWsHealthy() && preparedConversations.has(row.conversation_id)) continue;
         if (lifetime.signal.aborted) return;
         try {
           connection = await acquireAutomaticDevSetup(principal, row.conversation_id);
@@ -116,26 +128,30 @@ export function startAutomaticDevEncryption(principal: string): () => void {
               if (progress.kind === 'ready') {
                 await progress.session.refresh();
                 const snap = progress.session.getSnapshot();
-                if (snap.phase === 'error') connection.discard();
+                if (snap.phase === 'error') { preparedConversations.delete(row.conversation_id); connection.discard(); }
                 else {
+                  preparedConversations.add(row.conversation_id);
                   // Memory-only previews so Messages shows real text, not a lock label.
                   const last = snap.messages[snap.messages.length - 1];
                   if (snap.phase !== 'locked') rememberEncryptedThread(principal, row.conversation_id, snap.messages);
                   if (last) rememberEncryptedPreview(principal, row.conversation_id, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: snap.messages.length });
                 }
               }
-              else pending = true;
+              else { preparedConversations.delete(row.conversation_id); pending = true; }
             }
           }
-        } catch { /* refused/unknown setup stays locked; release only, so an open chat mid-send keeps its connection */ }
+        } catch {
+          // A lost package poke or temporary service failure must not disable
+          // discovery until somebody manually opens the conversation.
+          preparedConversations.delete(row.conversation_id); failed = true;
+        }
         finally { connection?.release(); connection = undefined; }
       }
-    } catch { console.warn('[private-chat] background DEV setup is unavailable'); }
+    } catch { failed = true; console.warn('[private-chat] background DEV setup is unavailable'); }
     finally {
       scanning = false;
-      // No endless per-DM scans when the socket is healthy and setup is done.
       if (!lifetime.signal.aborted && queued) { queued = false; timer = setTimeout(wake, 0); }
-      else if (!lifetime.signal.aborted && (pending || !isChatWsHealthy())) timer = setTimeout(wake, pending ? 15_000 : 60_000);
+      else if (!lifetime.signal.aborted) timer = setTimeout(wake, pending || failed ? 15_000 : 60_000);
     }
   };
   const bootstrap = async () => {

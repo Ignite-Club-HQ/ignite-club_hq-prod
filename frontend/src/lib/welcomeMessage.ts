@@ -2,8 +2,16 @@ import { supabase } from "@/integrations/supabase/client";
 
 export const WELCOME_DM_SETTING_KEY = "welcome_dm_message";
 
-export const DEFAULT_WELCOME_DM_MESSAGE =
+export const LEGACY_DEFAULT_WELCOME_DM_MESSAGE =
   "Welcome to Ignite! I'm here if you need a hand getting your club set up — just reply to this message any time.";
+
+export const DEFAULT_WELCOME_DM_MESSAGE =
+  "Welcome to Ignite! Explore the app to get your club set up and connect with your members.";
+
+/** Support conversations are read-only; never display the old invitation to reply. */
+export function welcomeMessageForDisplay(text: string): string {
+  return text.trim() === LEGACY_DEFAULT_WELCOME_DM_MESSAGE ? DEFAULT_WELCOME_DM_MESSAGE : text;
+}
 
 /**
  * Reads the app-admin-configurable welcome DM text from the global
@@ -27,7 +35,7 @@ export async function fetchWelcomeDmMessage(): Promise<string> {
           const parsed: unknown = JSON.parse(raw);
           const text = typeof parsed === "string" ? parsed : String(parsed);
           const trimmed = text.trim();
-          if (trimmed.length > 0) return trimmed;
+          if (trimmed.length > 0) return welcomeMessageForDisplay(trimmed);
         } catch {
           /* fall through to default */
         }
@@ -43,7 +51,7 @@ export async function fetchWelcomeDmMessage(): Promise<string> {
     const text =
       typeof raw === "string" ? raw : raw == null ? "" : String(raw);
     const trimmed = text.trim();
-    return trimmed.length > 0 ? trimmed : DEFAULT_WELCOME_DM_MESSAGE;
+    return trimmed.length > 0 ? welcomeMessageForDisplay(trimmed) : DEFAULT_WELCOME_DM_MESSAGE;
   } catch {
     return DEFAULT_WELCOME_DM_MESSAGE;
   }

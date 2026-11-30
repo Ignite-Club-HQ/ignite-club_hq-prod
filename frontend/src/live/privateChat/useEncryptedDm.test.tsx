@@ -28,6 +28,12 @@ describe('encryption inside the normal DM screen', () => {
     expect(result.current.status).toBe('setting-up');
     await waitFor(() => expect(result.current.status).toBe('ready'));
   });
+  it('keeps sending held while the other device completes automatic background setup', async () => {
+    f.acquire.mockResolvedValue({ setup: { inspect: async () => ({ empty: true, session: [] }), advance: async () => ({ kind: 'setup', code: '', waiting: true }) }, release: vi.fn(), discard: vi.fn() });
+    const { result, unmount } = renderHook(() => useEncryptedDm('user-a', 'dm-4', true));
+    await waitFor(() => expect(result.current.status).toBe('waiting'));
+    unmount();
+  });
 });
 
 describe('isOptimisticSettled', () => {
