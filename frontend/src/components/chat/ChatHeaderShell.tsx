@@ -118,6 +118,7 @@ export function ChatHeaderShell({
               style={{ color: "hsl(var(--success))" }}
             >
               Online
+              {sublabel ? <span className="text-muted-foreground"> · {sublabel}</span> : null}
             </p>
           ) : sublabel ? (
             <p className="text-[12px] leading-tight text-muted-foreground truncate mt-0.5">
