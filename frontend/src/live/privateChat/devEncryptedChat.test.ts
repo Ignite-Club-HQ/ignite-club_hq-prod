@@ -298,6 +298,15 @@ describe('held DEV worker-to-ciphertext delivery coordinator', () => {
     expect(f.calls).toHaveLength(0);
   });
 
+  it('delete for me prunes old sealed history and retains genuinely later messages', async () => {
+    const f = await fixture();
+    await f.chat.send('old', 'sent-old', 123);
+    await f.chat.pruneHistory(200);
+    expect(await f.chat.history()).toEqual([]);
+    await f.chat.send('new', 'sent-new', 201);
+    expect((await f.chat.history()).map(m => m.body)).toEqual(['new']);
+  });
+
   it('serialized rapid sends each use a fresh committed snapshot and one exact ciphertext', async () => {
     const f = await fixture();
     await Promise.all([f.chat.send('first', 'sent-1', 123), f.chat.send('second', 'sent-2', 124)]);

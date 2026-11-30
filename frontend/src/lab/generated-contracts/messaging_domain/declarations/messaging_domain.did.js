@@ -578,6 +578,16 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Nat32, 'Err' : IDL.Text })],
         [],
       ),
+    'delete_direct_conversation_for_everyone' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],
+        [],
+      ),
+    'delete_direct_conversation_for_me' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],
+        [],
+      ),
     'delete_message' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],

@@ -415,6 +415,16 @@ type Main =
                                            Err: text;
                                            Ok: nat32;
                                          });
+   delete_direct_conversation_for_everyone: (conversation_id: text) ->
+    (variant {
+       Err: text;
+       Ok: nat64;
+     });
+   delete_direct_conversation_for_me: (conversation_id: text) ->
+    (variant {
+       Err: text;
+       Ok: nat64;
+     });
    delete_message: (message_id: text) -> (variant {
                                             Err: text;
                                             Ok: Message;

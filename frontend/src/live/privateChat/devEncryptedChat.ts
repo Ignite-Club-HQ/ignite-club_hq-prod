@@ -204,6 +204,15 @@ export class DevEncryptedChat {
     });
   }
 
+  pruneHistory(beforeMs: number): Promise<void> {
+    return this.serial(async () => {
+      const current = await this.current();
+      const operation = pack({ kind: 'prune', beforeMs });
+      try { await this.session.commit(operation, this.bound(current), this.lifetime.signal); }
+      finally { operation.fill(0); }
+    });
+  }
+
   history(): Promise<readonly RetainedMessage[]> {
     return this.serial(async () => {
       const current = await this.current();

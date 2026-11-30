@@ -205,6 +205,46 @@ export async function saveIcpIdentityProfile(
   }
 }
 
+const legacyNameConversions = new Map<string, Promise<void>>();
+
+/** Existing plaintext profiles predate secure-name saving. App admins can
+ * still read those directly, but ordinary club readers correctly require an
+ * encrypted club copy. Convert the caller's OWN unchanged name through the
+ * normal verified save path after sign-in; never convert another person or
+ * publish plaintext. The profile reference is published only after the
+ * original ciphertext readback and club-copy maintenance have completed. */
+function scheduleLegacyPlaintextNameConversion(
+  identity: Identity,
+  principal: string,
+  displayName: string,
+  avatarRef: string | null,
+  target: IcpTargetConfig,
+): void {
+  const name = displayName.trim();
+  if (!name || name.startsWith('pii-display-name:') || privateProfileSearchRehearsalEnabled()) return;
+  const slot = `${target.host}|${principal}`;
+  if (legacyNameConversions.has(slot)) return;
+  const sessionActive = capturePrivateProfileSession();
+  const pending = (async () => {
+    const { clubNameDisplaysActive } = await import('./devCrossGroupTeamNameRoute');
+    if (!clubNameDisplaysActive(target)) return;
+    // Check the release before calling the general save helper: on legacy
+    // targets its exact "not released" fallback is a plaintext save, which
+    // would be a pointless write rather than the required conversion.
+    const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
+    try {
+      const authority = await client.readSecureNameAuthority();
+      sessionActive();
+      if (authority.toText() !== target.canisterIds.pii_access_control || identity.getPrincipal().toText() !== principal) return;
+    } finally { client.dispose(); }
+    sessionActive();
+    await saveIcpIdentityProfile(identity, principal, { displayName: name, avatarRef }, target);
+  })().catch(error => {
+    console.warn('[profile] legacy secure-name conversion deferred', error);
+  }).finally(() => { legacyNameConversions.delete(slot); });
+  legacyNameConversions.set(slot, pending);
+}
+
 export async function fetchIcpIdentityProfile(
   identity: Identity,
   principal: string,
@@ -261,6 +301,9 @@ export async function fetchIcpIdentityProfile(
     // Cache the unlocked own name on this device (per account, wiped on
     // sign-out) so returning to the app shows the name immediately.
     cacheIcpIdentityProfile(principal, resolved);
+    if (canisterProfile && displayName && !savedRef) {
+      scheduleLegacyPlaintextNameConversion(identity, principal, displayName, resolved.avatarRef, target);
+    }
     return resolved;
   } finally {
     client.dispose();

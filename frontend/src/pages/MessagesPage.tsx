@@ -753,25 +753,6 @@ export default function MessagesPage() {
     enabled: !!user && !useIcpLab,
   });
 
-  // Mutation: hide a DM conversation
-  const hideDMMutation = useMutation({
-    mutationFn: async (conversationId: string) => {
-      if (isFeatureRoutedToIcp("messaging")) throw new Error("Hiding chats is not available with Internet Identity yet.");
-      const { error } = await supabase
-        .from("hidden_dm_conversations")
-        .upsert(
-          { user_id: user!.id, conversation_id: conversationId, hidden_at: new Date().toISOString() },
-          { onConflict: "user_id,conversation_id" }
-        );
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["hidden-dm-conversations", user?.id] });
-      toast({ title: "Conversation hidden", description: "It will reappear when you receive a new message." });
-    },
-    onError: (e: any) => toast({ title: "Could not hide", description: e?.message || "Try again", variant: "destructive" }),
-  });
-
   // Mutation: hide a custom group chat
   const hideGroupMutation = useMutation({
     mutationFn: async (groupId: string) => {
@@ -2102,11 +2083,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   };
 
   // Stable hide-callbacks so memoized rows don't invalidate on parent re-renders.
-  const hideDMRef = useRef(hideDMMutation);
-  hideDMRef.current = hideDMMutation;
   const hideGroupRef = useRef(hideGroupMutation);
   hideGroupRef.current = hideGroupMutation;
-  const onHideDM = useMemo(() => (id: string) => hideDMRef.current.mutate(id), []);
   const onHideGroup = useMemo(() => (id: string) => hideGroupRef.current.mutate(id), []);
 
   // Render a unified conversation card — thin wrapper around the memoized
@@ -2126,7 +2104,6 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         eventTitleMap={eventTitleMap}
         vaultFolderNameMap={vaultFolderNameMap}
         vaultFileNameMap={vaultFileNameMap}
-        onHideDM={useIcpLab ? undefined : onHideDM}
         onHideGroup={useIcpLab ? undefined : onHideGroup}
       />
       </div>

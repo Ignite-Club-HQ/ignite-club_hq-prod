@@ -13,7 +13,7 @@ export type ChatProfile = { id: string; display_name: string | null; avatar_url:
 /** Real two-person DMs only; read exact participants before and after names.
  * The identity service separately delegates to the owning messaging authority. */
 export async function readDirectChatProfiles(owner: FeatureBackendContext, conversationId: string, ids: readonly string[], signal?: AbortSignal, clubId?: string): Promise<Map<string, ChatProfile>> {
-  if (!privateProfileSearchRehearsalEnabled() && !(clubId && privateClubNameDisplaysEnabled())) return (await import('@/lib/profileCache')).fetchProfilesWithCache([...ids]);
+  if (!privateProfileSearchRehearsalEnabled() && !(clubId && privateClubNameDisplaysEnabled(owner.target))) return (await import('@/lib/profileCache')).fetchProfilesWithCache([...ids]);
   ids = [...new Set(ids)];
   if (ids.length > 2) throw new Error('Direct names require at most two participants.');
   if (!ids.length) return new Map();
@@ -61,7 +61,7 @@ export async function readDirectChatProfiles(owner: FeatureBackendContext, conve
 export async function readChatRelationshipProfiles(
   owner: FeatureBackendContext, conversationId: string, ids: readonly string[], signal?: AbortSignal, broadcastMessageId?: string,
 ): Promise<Map<string, ChatProfile>> {
-  if (!privateClubNameDisplaysEnabled()) {
+  if (!privateClubNameDisplaysEnabled(owner.target)) {
     return (await import('@/lib/profileCache')).fetchProfilesWithCache([...ids]);
   }
   ids = [...new Set(ids)];

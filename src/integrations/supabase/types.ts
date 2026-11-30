@@ -3509,6 +3509,32 @@ export type Database = {
           },
         ]
       }
+      direct_conversation_deletions: {
+        Row: {
+          conversation_id: string
+          deleted_at: string
+          user_id: string
+        }
+        Insert: {
+          conversation_id: string
+          deleted_at?: string
+          user_id: string
+        }
+        Update: {
+          conversation_id?: string
+          deleted_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "direct_conversation_deletions_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "direct_conversations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       direct_conversations: {
         Row: {
           created_at: string
@@ -12011,6 +12037,14 @@ export type Database = {
         Args: { encrypted_data: string }
         Returns: string
       }
+      delete_dm_for_everyone: {
+        Args: { p_conversation_id: string }
+        Returns: boolean
+      }
+      delete_dm_for_me: {
+        Args: { p_conversation_id: string }
+        Returns: boolean
+      }
       delete_media_photo: {
         Args: { _mode: string; _photo_id: string }
         Returns: {
@@ -12391,17 +12425,30 @@ export type Database = {
           text: string
         }[]
       }
-      get_inbox_latest_dm_messages: {
-        Args: { _conversation_ids: string[] }
-        Returns: {
-          author_id: string
-          conversation_id: string
-          created_at: string
-          image_url: string
-          message_id: string
-          text: string
-        }[]
-      }
+      get_inbox_latest_dm_messages:
+        | {
+            Args: { _conversation_ids: string[] }
+            Returns: {
+              author_id: string
+              conversation_id: string
+              created_at: string
+              image_url: string
+              message_id: string
+              text: string
+            }[]
+          }
+        | {
+            Args: { p_user_id: string }
+            Returns: {
+              author_id: string
+              conversation_id: string
+              created_at: string
+              id: string
+              image_url: string
+              is_system_message: boolean
+              text: string
+            }[]
+          }
       get_inbox_latest_group_messages: {
         Args: { _group_ids: string[] }
         Returns: {

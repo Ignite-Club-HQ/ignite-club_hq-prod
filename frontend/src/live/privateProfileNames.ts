@@ -398,17 +398,17 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   if (audience?.kind === 'app_admin') console.info('[admin-names] authorized name batch', {
     sharedCopies: adminRows.length, personalFallbacks: individualRows.length,
   });
-  const strictSharedClub = clubNameDisplaysActive(ctx.target) && audience?.kind === 'club';
   // A team has no independently derived member-name key after cutover.
   if (clubNameDisplaysActive(ctx.target) && audience?.kind === 'team') {
     throw new Error('Team member names must be read under their owning club key.');
   }
-  // Never obtain paid person-specific keys when the selected reader promises
-  // a shared club key. A member without an encrypted club copy stays unnamed
-  // (reported as not yet shared) until they open the app and their own
-  // session saves the club copy; this never decrypts originals.
-  if (strictSharedClub && !clubRows.length) return new Map();
-  if ((individualRows.length && !strictSharedClub) || clubRows.length || adminRows.length) phase('vetkey');
+  // Prefer one shared key per club. If an existing member has not yet
+  // received a club copy, the server may return their original display-name
+  // ciphertext after the SAME exact club authorization; unlock that name
+  // with its original display-name key instead of showing Unknown User.
+  // Team audiences still require their owning club, and no other field or
+  // relationship receives this fallback.
+  if (individualRows.length || clubRows.length || adminRows.length) phase('vetkey');
   const partialAdmin = audience?.kind === 'app_admin' && !!onNameError;
   const keyRead = async <T>(ids: string[], label: string, read: (guard: () => void) => Promise<T>, timeoutMs: number): Promise<T | undefined> => {
     if (!partialAdmin) return read(active);
@@ -430,7 +430,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // Independent shared and personal requests overlap; a refused fallback
   // never discards an already authorized shared copy in partial admin mode.
   const [individualKeys, clubKey, adminKey] = await Promise.all([
-    individualRows.length && !strictSharedClub
+    individualRows.length
       ? keyRead(individualRows.map(row => row.pii_id), 'Personal-name fallback', guard => fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: guard, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }), 20_000)
       : Promise.resolve(new Map<string, import('@icp-sdk/vetkeys').VetKey>()),
     clubRows.length && audience
@@ -441,7 +441,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
       : undefined,
   ]);
   const keys = individualKeys ?? new Map();
-  if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== (strictSharedClub ? clubRows.length : validRows.length)) throw new Error('Private-name keys were not authorized.');
+  if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== validRows.length) throw new Error('Private-name keys were not authorized.');
   active();
   phase('decrypt');
   const out = new Map<string, string>();

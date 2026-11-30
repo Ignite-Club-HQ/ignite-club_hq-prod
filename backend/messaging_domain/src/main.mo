@@ -44,6 +44,7 @@ import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
 import PrivateChatPackages "privateChatPackages";
+import DirectConversationDeletion "directConversationDeletion";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -67,6 +68,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   var private_chat_packages : PrivateChatPackages.Registry;
   var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
+  var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
   transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
   func privateChatTarget() : Bool {
@@ -562,6 +564,33 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     false
+  };
+
+  func messageVisible(caller : Principal, message : Types.Message) : Bool {
+    DirectConversationDeletion.messageVisible(direct_conversation_deletions, caller, message)
+  };
+  func encryptedMessageVisible(caller : Principal, conversation_id : Text, created_at_ms : Nat64) : Bool {
+    switch (DirectConversationDeletion.cutoff(direct_conversation_deletions, caller, conversation_id)) {
+      case (?at) created_at_ms > at;
+      case null true;
+    };
+  };
+  func conversationVisible(caller : Principal, conversation : Types.Conversation) : Bool {
+    DirectConversationDeletion.conversationVisible(direct_conversation_deletions, caller, conversation, messages) or
+    (switch (private_chat_ciphertext.get(conversation.id)) {
+      case (?session) session.records.any(func r = encryptedMessageVisible(caller, conversation.id, r.created_at_ms));
+      case null false;
+    })
+  };
+  func latestVisibleSequence(caller : Principal, conversation_id : Text) : Nat64 {
+    var latest : Nat64 = 0;
+    for (m in messages.values()) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m) and m.sequence > latest) latest := m.sequence;
+    };
+    latest
+  };
+  func visiblePins(caller : Principal, conversation_id : Text) : [Types.PinnedMessage] {
+    pinnedMessages.filter(func p = p.conversation_id == conversation_id and messages.any(func m = m.id == p.message_id and messageVisible(caller, m)))
   };
 
   func canReadTeamMessages(caller : Principal, conversation_id : Text) : Bool {
@@ -1221,8 +1250,17 @@ persistent actor class Main(governorInit : Principal) = this {
     func isDoomedMessage(messageId : Text) : Bool { doomedMessageIds.any(func(d) = d == messageId) };
     let doomedPollIds = polls.filter(func(p) = inDoomed(p.conversation_id)).map(func(p) = p.id);
     func isDoomedPoll(pollId : Text) : Bool { doomedPollIds.any(func(d) = d == pollId) };
+    for (conversation in conversations.values()) {
+      if (inDoomed(conversation.id)) {
+        ignore private_chat_ciphertext.remove(conversation.id);
+        for (participant in conversation.participants.values()) {
+          ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
+        };
+      };
+    };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
+    direct_conversation_deletions := direct_conversation_deletions.filter(func(d) = not inDoomed(d.conversation_id));
     privateAdminThreads := privateAdminThreads.filter(func t = not inDoomed(t.conversation));
     mediaEvidenceRevision += 1;
     messages := messages.filter(func(m) = not inDoomed(m.conversation_id));
@@ -1839,7 +1877,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
     var target_msg : ?Types.Message = null;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and m.id == message_id) { target_msg := ?m };
+      if (m.conversation_id == conversation_id and m.id == message_id and messageVisible(caller, m)) { target_msg := ?m };
     };
     switch (target_msg) {
       case null { #Err("Message not found") };
@@ -1877,7 +1915,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canReadTeamMessages(caller, conversation_id)) throw Error.reject("Conversation access forbidden");
     var filtered : [Types.Message] = [];
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         let keep = switch (after) {
           case (?seq) { m.sequence > seq };
           case null { true };
@@ -1902,14 +1940,14 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     switch (after) {
       case (?cursor) { if (cursor > latest) return #Err("Stale cursor") };
       case null {};
     };
     var page_messages : [Types.Message] = [];
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         let keep = switch (after) { case (?seq) { m.sequence > seq }; case null { true } };
         if (keep and page_messages.size() < Nat16.toNat(limit)) { page_messages := page_messages.concat([m]) };
       };
@@ -1943,7 +1981,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     switch (before) {
       case (?cursor) { if (cursor > latest) return #Err("Stale cursor") };
       case null {};
@@ -1953,7 +1991,7 @@ persistent actor class Main(governorInit : Principal) = this {
     // conversation: count the matching rows, then drop the surplus oldest.
     var matching : Nat = 0;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and m.sequence < cap) { matching += 1 };
+      if (m.conversation_id == conversation_id and m.sequence < cap and messageVisible(caller, m)) { matching += 1 };
     };
     let limit_n = Nat16.toNat(limit);
     let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
@@ -1962,7 +2000,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var oldest_in_page : Nat64 = 0;
     var oldest_set = false;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and m.sequence < cap) {
+      if (m.conversation_id == conversation_id and m.sequence < cap and messageVisible(caller, m)) {
         if (seen >= skip) {
           page_messages := page_messages.concat([m]);
           if (not oldest_set or m.sequence < oldest_in_page) {
@@ -2001,7 +2039,7 @@ persistent actor class Main(governorInit : Principal) = this {
     while (i > 0 and matches.size() < Nat16.toNat(limit)) {
       i -= 1;
       let m = messages[i];
-      if (m.conversation_id == conversation_id and Text.contains(Text.toLower(m.body), #text lower_needle)) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
         matches := matches.concat([m]);
       };
     };
@@ -2057,10 +2095,10 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     var matching : Nat = 0;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) { matching += 1 };
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) { matching += 1 };
     };
     let limit_n = Nat16.toNat(limit);
     let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
@@ -2069,7 +2107,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var oldest_in_page : Nat64 = 0;
     var oldest_set = false;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         if (seen >= skip) {
           page_messages := page_messages.concat([m]);
           if (not oldest_set or m.sequence < oldest_in_page) {
@@ -2089,7 +2127,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let pins : ?[Types.PinnedMessage] = if (caller.equal(Principal.anonymous()) or not canAccessConversation(caller, conversation_id)) {
       null
     } else {
-      ?pinnedMessages.filter(func(p) = p.conversation_id == conversation_id)
+      ?visiblePins(caller, conversation_id)
     };
     // Polls referenced by this page's messages, bounded to 6. The single
     // conversation access check above covers them (polls inherit their
@@ -2153,9 +2191,9 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     var matching : Nat = 0;
-    for (m in messages.values()) { if (m.conversation_id == conversation_id) { matching += 1 } };
+    for (m in messages.values()) { if (m.conversation_id == conversation_id and messageVisible(caller, m)) { matching += 1 } };
     let limit_n = Nat16.toNat(limit);
     let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
     var page_messages : [Types.Message] = [];
@@ -2163,7 +2201,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var oldest_in_page : Nat64 = 0;
     var oldest_set = false;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         if (seen >= skip) {
           page_messages := page_messages.concat([m]);
           if (not oldest_set or m.sequence < oldest_in_page) { oldest_in_page := m.sequence; oldest_set := true };
@@ -2178,7 +2216,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     let pins : ?[Types.PinnedMessage] = if (not canAccessConversation(caller, conversation_id)) null
-      else ?pinnedMessages.filter(func(p) = p.conversation_id == conversation_id);
+      else ?visiblePins(caller, conversation_id);
     let next_seq : ?Nat64 = if (skip > 0 and oldest_set) ?oldest_in_page else null;
     #Ok({
       page = { messages = page_messages; next_sequence = next_seq; latest_sequence = latest };
@@ -2629,7 +2667,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id) and not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
-    #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id))
+    #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id and messages.any(func(m) = m.id == r.message_id and messageVisible(caller, m))))
   
     } finally { removalReceiver.leave(caller) };
   
@@ -3778,6 +3816,7 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (messages.find(func(m) = m.id == message_id)) {
       case null return #Err("Message not found");
       case (?m) {
+        if (not messageVisible(caller, m)) return #Err("Message not found");
         if (not canReadTeamMessages(caller, m.conversation_id) and not canAccessConversation(caller, m.conversation_id)) return #Err("Conversation access forbidden");
       };
     };
@@ -4188,8 +4227,8 @@ persistent actor class Main(governorInit : Principal) = this {
     var entries : [Types.RecentConversation] = [];
     for (conversation in conversations.values()) {
       let visible = try { await* requireChatAccess(principal, conversation.id); true } catch (_) { false };
-      if (visible and conversation.participants.any(func(p) = p.equal(principal)) and not isGroupDeleted(conversation.id)) {
-        let lastSeq : Nat64 = if (conversation.next_sequence == 0) 0 else conversation.next_sequence - 1;
+      if (visible and conversationVisible(principal, conversation) and conversation.participants.any(func(p) = p.equal(principal)) and not isGroupDeleted(conversation.id)) {
+        let lastSeq : Nat64 = latestVisibleSequence(principal, conversation.id);
         entries := entries.concat([{ conversation_id = conversation.id; kind = inferConversationKind(conversation); last_message_sequence = lastSeq; last_message_at_ms = null }]);
       };
     };
@@ -4853,6 +4892,56 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  // Delete only the caller's view. The other participant retains the complete
+  // thread; messages strictly newer than this cutoff become visible normally.
+  public shared ({ caller }) func delete_direct_conversation_for_me(conversation_id : Text) : async { #Ok : Nat64; #Err : Text } {
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        await* requireChatAccess(caller, conversation_id);
+        auth(caller);
+        if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
+        let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
+        let deletedAt = nowMs();
+        switch (DirectConversationDeletion.mark(direct_conversation_deletions, caller, conversation, deletedAt)) {
+          case (#Err(reason)) #Err(reason);
+          case (#Ok(next)) {
+            direct_conversation_deletions := next;
+            receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller));
+            unread := unread.filter(func u = not (u.conversation_id == conversation_id and u.user == caller));
+            mutePreferences := mutePreferences.filter(func m = not (m.conversation_id == conversation_id and m.user == caller));
+            typingPings := typingPings.filter(func t = not (t.conversation_id == conversation_id and t.user == caller));
+            scheduledMessages := scheduledMessages.filter(func s = not (s.conversation_id == conversation_id and s.sender == caller));
+            #Ok(deletedAt)
+          };
+        }
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  // App-admin deletion is deliberately separate and permanent for both members.
+  public shared ({ caller }) func delete_direct_conversation_for_everyone(conversation_id : Text) : async { #Ok : Nat64; #Err : Text } {
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        await* requireChatAccess(caller, conversation_id);
+        auth(caller);
+        if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
+        let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
+        if (not DirectConversationDeletion.canDeleteEveryone(caller, conversation,
+          isGovernor(caller) or hasRole(caller, "app_admin", null, null))) return #Err("Participant app admin required");
+        let deletedAt = nowMs();
+        let removed = purgeConversations(func c = c.id == conversation_id, null);
+        if (removed != 1) return #Err("Direct conversation not found");
+        #Ok(deletedAt)
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
   // Both the displayed message and recorded frontier must still exist in the
   // exact broadcast conversation. IDs/timestamps from a browser prove nothing.
   func broadcastReceiptCovers(receipt : Types.Receipt, target : Types.Message) : Bool {
@@ -4962,12 +5051,12 @@ persistent actor class Main(governorInit : Principal) = this {
       await admitAccount(caller);
       await* requireChatAccess(caller, conversation_id);
       if (not canReadTeamMessages(caller, conversation_id) or convFenced(conversation_id)) return #Err("Conversation access forbidden");
-      switch (messages.find(func(m) = m.conversation_id == conversation_id and m.id == message_id)) {
+      switch (messages.find(func(m) = m.conversation_id == conversation_id and m.id == message_id and messageVisible(caller, m))) {
         case null #Err("Message not found");
         case (?target) {
           let lower : Nat64 = if (target.sequence > 12) target.sequence - 12 else 0;
-          let rows = messages.filter(func(m) = m.conversation_id == conversation_id and m.sequence >= lower and m.sequence <= target.sequence + 24);
-          #Ok({ messages = rows; next_sequence = if (lower > 1) ?lower else null; latest_sequence = conversationLatestSequence(conversation_id) })
+          let rows = messages.filter(func(m) = m.conversation_id == conversation_id and m.sequence >= lower and m.sequence <= target.sequence + 24 and messageVisible(caller, m));
+          #Ok({ messages = rows; next_sequence = if (lower > 1) ?lower else null; latest_sequence = latestVisibleSequence(caller, conversation_id) })
         };
       }
     } finally { removalReceiver.leave(caller) };
@@ -5064,11 +5153,11 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (not messages.any(func(m) = m.id == message_id and m.conversation_id == conversation_id)) return #Err("Message not found");
+    if (not messages.any(func(m) = m.id == message_id and m.conversation_id == conversation_id and messageVisible(caller, m))) return #Err("Message not found");
     if (pinnedMessages.any(func(p) = p.conversation_id == conversation_id and p.message_id == message_id)) {
       return #Err("Message already pinned");
     };
-    if (pinnedMessages.filter(func(p) = p.conversation_id == conversation_id).size() >= PIN_LIMIT) {
+    if (visiblePins(caller, conversation_id).size() >= PIN_LIMIT) {
       return #Err("Pin limit reached: at most 3 pinned messages per conversation");
     };
     let pin : Types.PinnedMessage = {
@@ -5115,7 +5204,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (caller.equal(Principal.anonymous())) return #Err("Authenticated caller required");
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    #Ok(pinnedMessages.filter(func(p) = p.conversation_id == conversation_id))
+    #Ok(visiblePins(caller, conversation_id))
   
     } finally { removalReceiver.leave(caller) };
   
@@ -5480,7 +5569,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canReadTeamMessages(caller, conversation_id)) throw Error.reject("Conversation access forbidden");
     var filtered : [Types.Message] = [];
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         let keep = switch (after) {
           case (?seq) { m.sequence > seq };
           case null { true };
@@ -5505,14 +5594,14 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     switch (after) {
       case (?cursor) { if (cursor > latest) return #Err("Stale cursor") };
       case null {};
     };
     var page_messages : [Types.Message] = [];
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         let keep = switch (after) { case (?seq) { m.sequence > seq }; case null { true } };
         if (keep and page_messages.size() < Nat16.toNat(limit)) { page_messages := page_messages.concat([m]) };
       };
@@ -5540,7 +5629,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireBatchedReadChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     switch (before) {
       case (?cursor) { if (cursor > latest) return #Err("Stale cursor") };
       case null {};
@@ -5556,7 +5645,7 @@ persistent actor class Main(governorInit : Principal) = this {
     while (index > 0 and newest.size() <= limit_n) {
       index -= 1;
       let m = messages[index];
-      if (m.conversation_id == conversation_id and m.sequence < cap) {
+      if (m.conversation_id == conversation_id and m.sequence < cap and messageVisible(caller, m)) {
         newest := newest.concat([m]);
       };
     };
@@ -5587,7 +5676,7 @@ persistent actor class Main(governorInit : Principal) = this {
     while (i > 0 and matches.size() < Nat16.toNat(limit)) {
       i -= 1;
       let m = messages[i];
-      if (m.conversation_id == conversation_id and Text.contains(Text.toLower(m.body), #text lower_needle)) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
         matches := matches.concat([m]);
       };
     };
@@ -5633,10 +5722,10 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireBatchedReadChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = conversationLatestSequence(conversation_id);
+    let latest = latestVisibleSequence(caller, conversation_id);
     var matching : Nat = 0;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) { matching += 1 };
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) { matching += 1 };
     };
     let limit_n = Nat16.toNat(limit);
     let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
@@ -5645,7 +5734,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var oldest_in_page : Nat64 = 0;
     var oldest_set = false;
     for (m in messages.values()) {
-      if (m.conversation_id == conversation_id) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
         if (seen >= skip) {
           page_messages := page_messages.concat([m]);
           if (not oldest_set or m.sequence < oldest_in_page) {
@@ -5665,7 +5754,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let pins : ?[Types.PinnedMessage] = if (caller.equal(Principal.anonymous()) or not canAccessConversation(caller, conversation_id)) {
       null
     } else {
-      ?pinnedMessages.filter(func(p) = p.conversation_id == conversation_id)
+      ?visiblePins(caller, conversation_id)
     };
     let next_seq : ?Nat64 = if (skip > 0 and oldest_set) ?oldest_in_page else null;
     #Ok({
@@ -5893,7 +5982,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id) and not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
-    #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id))
+    #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id and messages.any(func(m) = m.id == r.message_id and messageVisible(caller, m))))
   
     } finally { removalReceiver.leave(caller) };
   
@@ -6419,7 +6508,7 @@ persistent actor class Main(governorInit : Principal) = this {
     // Participants and non-deleted group state are local prefilters, never
     // authority grants. Collect every distinct exact club/team scope first.
     let candidates = conversations.filter(func(c) =
-      c.participants.any(func(p) = p.equal(principal)) and not isGroupDeleted(c.id)
+      c.participants.any(func(p) = p.equal(principal)) and not isGroupDeleted(c.id) and conversationVisible(principal, c)
     );
     var clubs : [Text] = [];
     var teams : [(Text, Text)] = [];
@@ -6469,11 +6558,12 @@ persistent actor class Main(governorInit : Principal) = this {
         case (?current) {
           if (recentChatScopeAllowed(principal, candidate, freshProofs)
             and current.participants.any(func(p) = p.equal(principal))
+            and conversationVisible(principal, current)
             and not isGroupDeleted(candidate.id)
             and current.club_id == candidate.club_id
             and current.team_id == candidate.team_id
             and requiresClubMembership(current) == requiresClubMembership(candidate)) {
-            let lastSeq : Nat64 = if (current.next_sequence == 0) 0 else current.next_sequence - 1;
+            let lastSeq : Nat64 = latestVisibleSequence(principal, current.id);
             authorized := authorized.concat([{
               conversation_id = current.id;
               kind = inferConversationKind(current);
@@ -6581,7 +6671,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatAccess(caller, conversation_id);
     if (caller.equal(Principal.anonymous())) return #Err("Authenticated caller required");
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    #Ok(pinnedMessages.filter(func(p) = p.conversation_id == conversation_id))
+    #Ok(visiblePins(caller, conversation_id))
   
     } finally { removalReceiver.leave(caller) };
   
@@ -6776,7 +6866,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
-    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke);
+    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, encryptedMessageVisible);
   func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
   include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
     removalReceiver.enter, removalReceiver.leave);

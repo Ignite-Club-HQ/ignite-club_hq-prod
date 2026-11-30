@@ -22,6 +22,12 @@ export class MlsCandidateFactory implements CandidateFactory {
       mutate: async (bytes, mutationSignal) => {
         if (disposed || mutationSignal.aborted) throw new PrivateChatError('session');
         const op = unpack<MlsMutation>(bytes);
+        if (op.kind === 'prune') {
+          if (!Number.isSafeInteger(op.beforeMs) || op.beforeMs < 0) throw new PrivateChatError('scope');
+          state.history = state.history.filter(message => message.sentAtMs > op.beforeMs);
+          state.outbox = state.outbox.filter(item => state.history.some(message => message.id === item.envelope.header.messageId));
+          return;
+        }
         if (op.kind === 'acknowledge') {
           const item = state.outbox.find(item => item.envelope.header.messageId === op.messageId);
           if (!item) throw new PrivateChatError('conflict');

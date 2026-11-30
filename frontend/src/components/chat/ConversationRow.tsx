@@ -21,6 +21,7 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 
 // Lazy import to avoid cycle if MessagePreview imports something heavy.
 import { MessagePreview } from "@/components/chat/MessagePreview";
+import { DmDeletionActions } from "@/components/chat/DmDeletionActions";
 
 
 export interface UnifiedConversationLike {
@@ -51,7 +52,6 @@ interface Props {
   eventTitleMap: Map<string, string> | Record<string, string>;
   vaultFolderNameMap: Map<string, string> | Record<string, string>;
   vaultFileNameMap: Map<string, string> | Record<string, string>;
-  onHideDM?: (id: string) => void;
   onHideGroup?: (id: string) => void;
 }
 
@@ -64,7 +64,6 @@ function ConversationRowImpl({
   eventTitleMap,
   vaultFolderNameMap,
   vaultFileNameMap,
-  onHideDM,
   onHideGroup,
 }: Props) {
   const navigate = useNavigate();
@@ -288,15 +287,19 @@ function ConversationRowImpl({
       </Link>
     );
 
-    if (!item.canHide || !onHideDM) return dmCard;
+    if (!item.canHide) return dmCard;
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>{dmCard}</ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onSelect={() => onHideDM(item.id)}>
-            <EyeOff className="h-4 w-4 mr-2" />
-            Hide conversation
-          </ContextMenuItem>
+          <DmDeletionActions variant="context" conversationId={item.id} displayName={item.name} onDeleted={() => {
+            if (user?.id) {
+              queryClient.setQueryData(["dm-conversations", user.id], (old: { id: string }[] | undefined) =>
+                Array.isArray(old) ? old.filter(conversation => conversation.id !== item.id) : old);
+              void queryClient.invalidateQueries({ queryKey: ["dm-conversations", user.id] });
+            }
+            void refreshUnreadCount();
+          }} />
         </ContextMenuContent>
       </ContextMenu>
     );
@@ -503,7 +506,6 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
   if (a.vaultFileNameMap !== b.vaultFileNameMap) return false;
   if (a.currentUserId !== b.currentUserId) return false;
   if (a.typeLabel !== b.typeLabel) return false;
-  if (a.onHideDM !== b.onHideDM) return false;
   if (a.onHideGroup !== b.onHideGroup) return false;
   // Style objects are recreated each render in the parent — compare by value.
   const styleEq = (x?: React.CSSProperties, y?: React.CSSProperties) => {
