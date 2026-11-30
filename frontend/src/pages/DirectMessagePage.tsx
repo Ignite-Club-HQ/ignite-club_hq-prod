@@ -295,6 +295,11 @@ function LegacyDirectMessagePage() {
     () => readPendingEncryptedSends(encUser?.id, conversationId),
     () => readPendingEncryptedSends(encUser?.id, conversationId),
   );
+  // A send left behind by an earlier visit settles once this visit's history shows it.
+  useEffect(() => {
+    if (!encUser?.id || !conversationId) return;
+    for (const o of encOptimistic) if (isOptimisticSettled(o, encSnapshot.messages, undefined)) dropPendingEncryptedSend(encUser.id, conversationId, o.id);
+  }, [encOptimistic, encSnapshot.messages, encUser?.id, conversationId]);
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -1505,6 +1510,9 @@ function LegacyDirectMessagePage() {
           await encSession.refresh().catch(() => undefined);
           const snap = encSession.getSnapshot();
           if (isOptimisticSettled(item, snap.messages, undefined)) { drop(); return; }
+          // Chat left/reopened mid-send: keep the bubble; the reopened chat's
+          // history (sealed outbox, exact readback) settles it.
+          if (snap.phase === "closed") return;
           if (snap.phase === "ready") break; // definitely not on the server
         }
         drop();
