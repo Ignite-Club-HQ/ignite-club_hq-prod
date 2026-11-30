@@ -576,6 +576,17 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       return { names: merged, reasons };
     },
   });
+  // A cold read may consume the entire deadline. Allow one automatic
+  // follow-up per result scope, without looping on persistent failures.
+  const [autoRetriedScope, setAutoRetriedScope] = useState("");
+  const nameScopeKey = JSON.stringify([user?.id, icpNameScopes]);
+  useEffect(() => {
+    if (!isIcpMessaging || loadingNames || !icpNameResult ||
+      autoRetriedScope === nameScopeKey) return;
+    if (![...icpNameResult.reasons.values()].some(code => /TIMEOUT|TRANSPORT/.test(code))) return;
+    setAutoRetriedScope(nameScopeKey);
+    void refetchNames();
+  }, [isIcpMessaging, loadingNames, icpNameResult, autoRetriedScope, nameScopeKey, refetchNames]);
   const icpNames = icpNameResult?.names;
   const nameReasons = icpNameResult?.reasons;
   const dmableUsers = useMemo(
