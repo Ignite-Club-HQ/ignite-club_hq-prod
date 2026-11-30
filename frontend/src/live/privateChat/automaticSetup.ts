@@ -120,7 +120,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
               else pending = true;
             }
           }
-        } catch { connection?.discard(); /* refused/unknown setup stays locked */ }
+        } catch { /* refused/unknown setup stays locked; release only, so an open chat mid-send keeps its connection */ }
         finally { connection?.release(); connection = undefined; }
       }
     } catch { console.warn('[private-chat] background DEV setup is unavailable'); }
