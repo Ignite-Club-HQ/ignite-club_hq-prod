@@ -109,6 +109,7 @@ import { getLiveDirectConversation, sendLiveMessage, updateLiveMessage, canLiveD
 import { useIcpConversationPresence } from "@/hooks/useIcpConversationPresence";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { Principal } from "@icp-sdk/core/principal";
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 
 const MESSAGES_PER_PAGE = ICP_DM_FIRST_PAGE_SIZE;
@@ -545,6 +546,9 @@ function LegacyDirectMessagePage() {
     enabled: !!otherUserId && authReady && !privateChatNames,
     staleTime: 5 * 60 * 1000,
     refetchOnMount: "always",
+    // Keep checking while the chat is open until the other person's own
+    // device has shared their name with the club.
+    refetchInterval: (query) => (query.state.status === "success" && !query.state.data?.display_name ? MISSING_NAME_RECHECK_MS : false),
     retry: 3,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 5000),
   });

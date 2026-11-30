@@ -122,6 +122,7 @@ import {
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 import * as fixtureData from "@/lab/fixtureDataLayer";
 import { getCachedClub, cacheClub, cacheTeams } from "@/lib/clubTeamCache";
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 
 type ClubRole = "club_admin";
@@ -400,6 +401,7 @@ export default function ClubDetailPage() {
   const { data: rawClubMembers = [], isLoading: isMembersLoading, isFetching: isMembersFetching, isError: isMembersError, error: membersError, refetch: refetchClubMembers } = useQuery({
     queryKey: ["club-members-roles", id],
     refetchOnMount: "always",
+    refetchInterval: (query) => (isIcpAccount && (query.state.data as Array<{ profiles?: { display_name?: string | null } | null }> | undefined)?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
     queryFn: async () => {
       // ICP: build the list from each team's canister role grants plus
       // identity-access profiles (same source as the member count).
