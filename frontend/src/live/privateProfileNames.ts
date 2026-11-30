@@ -106,7 +106,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     if (ref.subject === caller) {
       (await import('./ownPrivateName')).rememberOwnPrivateName(caller, name);
       if (options.scheduleBackfill !== false) {
-        scheduleOwnClubNameBackfill(ctx, caller, name);
+        schedulePrivateOwnClubNameBackfill(ctx, caller, name);
         scheduleOwnAdminNameBackfill(ctx, caller, name);
       }
     }
@@ -662,7 +662,7 @@ function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string
 
 /** Best-effort, once per session per account: copy the caller's own unlocked
  * name to every club they belong to. Never blocks or throws. */
-function scheduleOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
+export function schedulePrivateOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
   if (!privateClubNameDisplaysEnabled() && !devClubNameReleaseTarget(ctx.target) &&
       !(import.meta.env.IGNITE_LIVE_SHARED_CLUB_NAMES === '1' && ctx.target.provider === 'icp')) return;
   // In-flight rather than permanent account suppression: a later sign-in may
