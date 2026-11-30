@@ -7,11 +7,20 @@ export const LEGACY_DEFAULT_WELCOME_DM_MESSAGE =
 
 /** Same welcome text email-mode members receive (system_messages "welcome"). */
 export const DEFAULT_WELCOME_DM_MESSAGE =
+  "Welcome to Ignite Club HQ! 🔥\n\nManage your club, teams, schedules, messaging, media and more — all in one place.\n\nTo learn more and see tips on using Ignite, visit:\nhttps://igniteclubhq.com\n\nFor the latest updates, follow us on our [Facebook page](https://www.facebook.com/profile.php?id=61585375267816) and our [X page](https://x.com/IgniteClubHQ).";
+
+/**
+ * The welcome text before the X page was added. Kept so members and clubs that
+ * already received/saved it still display the current text (see
+ * `welcomeMessageForDisplay`).
+ */
+const PREVIOUS_DEFAULT_WELCOME_DM_MESSAGE =
   "Welcome to Ignite Club HQ! 🔥\n\nManage your club, teams, schedules, messaging, media and more — all in one place.\n\nTo learn more and see tips on using Ignite, visit:\nhttps://igniteclubhq.com\n\nFor the latest updates, follow us on our [Facebook page](https://www.facebook.com/profile.php?id=61585375267816).";
 
 const RETIRED_WELCOME_DM_MESSAGES = new Set([
   LEGACY_DEFAULT_WELCOME_DM_MESSAGE,
   "Welcome to Ignite! Explore the app to get your club set up and connect with your members.",
+  PREVIOUS_DEFAULT_WELCOME_DM_MESSAGE,
 ]);
 
 /** Old built-in welcome texts always display as the current email-mode welcome. */

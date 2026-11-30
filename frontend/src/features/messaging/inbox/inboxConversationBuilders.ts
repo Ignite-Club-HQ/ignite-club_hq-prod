@@ -3,6 +3,7 @@ import {
   type InboxConversation,
   type InboxPreviewMessage,
 } from "./inboxReadModel";
+import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 
 interface NamedInboxSource {
   id: string;
@@ -160,7 +161,9 @@ export function buildDirectMessageInboxConversation<T extends DirectMessageSourc
     lastActivity: conversation.last_message?.created_at || conversation.updated_at || "",
     lastMessage: conversation.last_message
       ? {
-          text: conversation.last_message.text,
+          text: options.isSupport
+            ? welcomeMessageForDisplay(conversation.last_message.text)
+            : conversation.last_message.text,
           author:
             conversation.last_message.author_id === options.currentUserId
               ? "You"
@@ -213,7 +216,7 @@ export function buildSupportInboxConversation(
     name: "Ignite Support",
     lastActivity: message.created_at || "",
     lastMessage: {
-      text: `${message.text.substring(0, 60)}...`,
+      text: `${welcomeMessageForDisplay(message.text).substring(0, 60)}...`,
       author: "",
       created_at: message.created_at,
     },
