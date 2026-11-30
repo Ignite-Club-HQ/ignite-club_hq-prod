@@ -83,7 +83,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     const last = snapshot.messages[snapshot.messages.length - 1];
     const self = session?.scope.principal;
     if (session && self && snapshot.phase !== 'locked') rememberEncryptedThread(self, session.scope.conversationId, snapshot.messages);
-    if (session && last && self) rememberEncryptedPreview(self, session.scope.conversationId, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author });
+    if (session && last && self) rememberEncryptedPreview(self, session.scope.conversationId, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: snapshot.messages.length });
   }, [session, snapshot]);
   return snapshot;
 }

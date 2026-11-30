@@ -669,6 +669,37 @@ export default function MessagesPage() {
     },
   });
 
+  // Encrypted DMs: patch the listed row as soon as this device decrypts a
+  // newer last message (memory only), instead of waiting for the next refetch.
+  useEffect(() => {
+    if (!user?.id) return;
+    let off: (() => void) | undefined;
+    let gone = false;
+    void import("@/live/privateChat/encryptedPreviewMemory").then(({ subscribeEncryptedPreviews, readEncryptedPreview }) => {
+      if (gone) return;
+      const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string }) => {
+        queryClient.setQueryData<any[]>(["dm-conversations", user.id], (rows) => {
+          if (!rows?.some((r) => r.id === conversationId)) return rows;
+          return rows.map((r) => {
+            if (r.id !== conversationId) return r;
+            const current = Date.parse(r.last_message?.created_at ?? "") || 0;
+            const locked = r.last_message?.text === "🔒 Encrypted message";
+            if (!locked && current > p.sentAtMs) return r;
+            const at = new Date(Math.max(p.sentAtMs, locked ? current : 0)).toISOString();
+            return { ...r, updated_at: at, last_message: { text: p.text, image_url: null, created_at: at, author_id: p.authorId } };
+          });
+        });
+      };
+      (queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []).forEach((r) => {
+        if (r.last_message?.text !== "🔒 Encrypted message") return;
+        const p = readEncryptedPreview(user.id, r.id);
+        if (p) patch(r.id, p);
+      });
+      off = subscribeEncryptedPreviews((uid, id, p) => { if (uid === user.id) patch(id, p); });
+    }).catch(() => undefined);
+    return () => { gone = true; off?.(); };
+  }, [user?.id, queryClient, dmConversations]);
+
   // ICP: quietly preload the newest club chats, group chats and DMs (the
   // slowest cold opens) so tapping one shows messages straight away.
   const conversationWarmIds = useMemo(() => {

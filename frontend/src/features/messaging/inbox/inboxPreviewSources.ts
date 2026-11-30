@@ -597,7 +597,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) continue;
         // Text decrypted on this device (memory only) when it is the latest message.
         const local = readEncryptedPreview(me, a.conversation_id);
-        if (local && local.sentAtMs >= Number(at) - 5_000) {
+        if (local && (local.sentAtMs >= Number(at) - 5_000 || (local.count !== undefined && local.count >= Number(a.message_count ?? 0)))) {
           messages.set(a.conversation_id, { text: local.text, image_url: null, created_at: new Date(Math.max(local.sentAtMs, Number(at))).toISOString(), author_id: local.authorId });
           continue;
         }
