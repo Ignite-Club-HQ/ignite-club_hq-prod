@@ -1,4 +1,5 @@
 # Roadmap
+- [x] Automatic encrypted chat backup (cloud ciphertext, recovery-key restore). DEV backend deploys on push; live signed-in test pending.
 - [x] Encrypted chat backup first (Settings → Encrypted chat backup: recovery key, save file, restore). Live two-account test still pending.
 - Encrypted DMs on PROD for everyone (Paul overrode the untested-PROD rule):
   1. Remove DEV-only binding: frontend scope/target check, OpenMLS worker environment, messaging_domain allowedTarget/pilot gate -> PROD-capable, environment-bound.

@@ -25,7 +25,7 @@ export function readEncryptedPreview(userId: string, conversationId: string): En
   return owner === userId ? previews.get(conversationId) : undefined;
 }
 
-export function clearEncryptedPreviews(): void { clearRestoredThreads(); previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
+export function clearEncryptedPreviews(): void { clearRestoredThreads(); void import('./autoBackup').then(m => m.resetAutoBackup()).catch(() => undefined); previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
 
 /** Last decrypted thread seen this session (memory only), shown while the chat re-secures. */
 type ThreadMessage = Readonly<{ id: string; body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }>;
@@ -35,6 +35,7 @@ export function rememberEncryptedThread(userId: string, conversationId: string, 
   if (threadOwner !== userId) { threads.clear(); threadOwner = userId; }
   if (!messages.length) return;
   threads.set(conversationId, messages.slice(-200));
+  void import('./autoBackup').then(m => m.noteThreadChanged(userId)).catch(() => undefined);
   for (const listener of threadListeners) { try { listener(conversationId); } catch { /* local */ } }
 }
 const threadListeners = new Set<(conversationId: string) => void>();

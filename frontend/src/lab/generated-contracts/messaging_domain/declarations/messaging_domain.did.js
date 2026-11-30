@@ -1034,6 +1034,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Nat32, 'Err' : IDL.Text })],
         [],
       ),
+    'put_private_chat_backup' : IDL.Func(
+        [IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],
+        [],
+      ),
     'read_account_can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], []),
     'read_account_can_read_digest' : IDL.Func(
         [IDL.Principal, IDL.Text],
@@ -1300,6 +1305,21 @@ export const idlFactory = ({ IDL }) => {
               'last_message_at_ms' : IDL.Opt(IDL.Nat64),
             })
           ),
+        ],
+        [],
+      ),
+    'read_private_chat_backup' : IDL.Func(
+        [],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Opt(
+              IDL.Record({
+                'updated_ms' : IDL.Nat64,
+                'ciphertext' : IDL.Vec(IDL.Nat8),
+              })
+            ),
+            'Err' : IDL.Text,
+          }),
         ],
         [],
       ),

@@ -638,6 +638,11 @@ export interface Main {
   >,
   'purge_group' : ActorMethod<[string], { 'Ok' : null } | { 'Err' : string }>,
   'purge_my_data' : ActorMethod<[], { 'Ok' : number } | { 'Err' : string }>,
+  'put_private_chat_backup' : ActorMethod<
+    [Uint8Array],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
   'read_account_can_dm_user' : ActorMethod<[Principal], boolean>,
   'read_account_can_read_digest' : ActorMethod<[Principal, string], boolean>,
   'read_account_dm_attachments_disabled' : ActorMethod<[Principal], boolean>,
@@ -859,6 +864,11 @@ export interface Main {
         'last_message_at_ms' : [] | [bigint],
       }
     >
+  >,
+  'read_private_chat_backup' : ActorMethod<
+    [],
+    { 'Ok' : [] | [{ 'updated_ms' : bigint, 'ciphertext' : Uint8Array }] } |
+      { 'Err' : string }
   >,
   'read_private_chat_ciphertext' : ActorMethod<
     [string, string, string],

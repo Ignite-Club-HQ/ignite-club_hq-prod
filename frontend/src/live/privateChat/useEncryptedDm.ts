@@ -57,6 +57,7 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
       };
       await advance();
     };
+    void import('./autoBackup').then(m => m.loadCloudBackup(userId)).catch(() => undefined);
     start().catch(fail);
     return () => { retired = true; clearTimeout(timer); connection?.release(); };
   }, [enabled, userId, conversationId]);

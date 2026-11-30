@@ -87,6 +87,7 @@ export function setRestoredThreads(account: string, threads: BackupThreads): num
 export function readRestoredThread(account: string | undefined, conversationId: string | undefined): readonly RetainedMessage[] {
   return account && account === restoredOwner && conversationId ? restored.get(conversationId) ?? NONE : NONE;
 }
+export function readAllRestored(account: string): BackupThreads { return account === restoredOwner ? Object.fromEntries(restored) : {}; }
 export function subscribeRestoredThreads(l: () => void): () => void { listeners.add(l); return () => { listeners.delete(l); }; }
 export function clearRestoredThreads(): void { restored.clear(); restoredOwner = undefined; }
 

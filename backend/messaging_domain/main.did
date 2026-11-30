@@ -64,7 +64,7 @@ type State =
    pollVotes: vec PollVote;
    polls: vec Poll;
    reactions: vec Reaction;
-   receipts: vec Receipt__2;
+   receipts: vec Receipt__3;
    roles: vec RoleGrant;
    scheduledMessages: vec ScheduledMessage;
    schema: nat32;
@@ -78,6 +78,17 @@ type Settings =
    enabled: bool;
    window_end_hours: nat32;
    window_start_hours: nat32;
+ };
+type Session = 
+ record {
+   accepted: vec principal;
+   conversation_id: text;
+   epoch: nat64;
+   members: vec Member;
+   next_sequence: nat64;
+   records: vec Receipt;
+   revision: nat64;
+   welcome: opt blob;
  };
 type ScheduledMessage = 
  record {
@@ -95,6 +106,78 @@ type RoleGrant =
    role: text;
    team_id: opt text;
    user: principal;
+ };
+type Result__1_2 = 
+ variant {
+   Err: text;
+   Ok: record {
+         challenge: Challenge;
+         signing_bytes: blob;
+       };
+ };
+type Result__1_1 = 
+ variant {
+   Err: text;
+   Ok: Device;
+ };
+type Result__1 = 
+ variant {
+   Err: text;
+   Ok: Account;
+ };
+type Result_6 = 
+ variant {
+   Err: text;
+   Ok: Offer;
+ };
+type Result_5 = 
+ variant {
+   Err: text;
+   Ok: opt Receipt;
+ };
+type Result_4 = 
+ variant {
+   Err: text;
+   Ok: Page;
+ };
+type Result_3 = 
+ variant {
+   Err: text;
+   Ok: vec Offer;
+ };
+type Result_2 = 
+ variant {
+   Err: text;
+   Ok:
+    record {
+      "empty": bool;
+      enabled: bool;
+      packages:
+       vec
+        record {
+          device_id: text;
+          key_package_digest: blob;
+          owner: principal;
+        };
+      session: opt Session;
+    };
+ };
+type Result_1 = 
+ variant {
+   Err: text;
+   Ok: Session;
+ };
+type Result = 
+ variant {
+   Err: text;
+   Ok: Receipt;
+ };
+type Request__2 = 
+ record {
+   approving_device_id: opt text;
+   device_id: text;
+   key_package_digest: blob;
+   signing_key: blob;
  };
 type Request__1 = 
  record {
@@ -124,14 +207,14 @@ type RecentConversation =
    last_message_at_ms: opt nat64;
    last_message_sequence: nat64;
  };
-type Receipt__2 = 
+type Receipt__3 = 
  record {
    conversation_id: text;
    message_id: text;
    read: bool;
    user: principal;
  };
-type Receipt__1 = 
+type Receipt__2 = 
  record {
    active: nat;
    closing: bool;
@@ -139,11 +222,17 @@ type Receipt__1 =
    request: Request;
    sealed: bool;
  };
-type Receipt = 
+type Receipt__1 = 
  record {
    outstanding: nat;
    receiver: principal;
    request: Request__1;
+ };
+type Receipt = 
+ record {
+   created_at_ms: nat64;
+   envelope: Envelope;
+   sequence: nat64;
  };
 type RecapConfig = 
  record {
@@ -194,18 +283,32 @@ type PinnedMessage =
    message_id: text;
    pinned_by: principal;
  };
-type Page = 
+type Page__1 = 
  record {
    next: opt nat;
    references: vec Reference;
    revision: nat;
    scanned: nat;
  };
+type Page = 
+ record {
+   next_sequence: opt nat64;
+   records: vec Receipt;
+ };
 type OnlineUser = 
  record {
    last_seen_ms: nat64;
    platform: opt text;
    user: principal;
+ };
+type Offer = 
+ record {
+   device_id: text;
+   key_package: blob;
+   key_package_digest: blob;
+   owner: principal;
+   registry_revision: nat64;
+   signing_key: blob;
  };
 type MutePreference = 
  record {
@@ -237,8 +340,17 @@ type Message =
    sender: principal;
    sequence: nat64;
  };
+type Member = 
+ record {
+   device_id: text;
+   owner: principal;
+   registry_revision: nat64;
+   signing_key: blob;
+ };
 type Main = 
  service {
+   accept_private_chat: (conversation_id: text, device_id: text, expected:
+    nat64) -> (Result_1);
    activate_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
@@ -259,6 +371,8 @@ type Main =
        Err: text;
        Ok;
      });
+   begin_private_chat_device_enrollment: (request: Request__2, expected:
+    nat64) -> (Result__1_2);
    block_user: (user: principal) -> (variant {
                                        Err: text;
                                        Ok;
@@ -274,6 +388,8 @@ type Main =
                                      Err: text;
                                      Ok: Poll;
                                    });
+   complete_private_chat_device_enrollment: (challenge: Challenge, signature:
+    blob, approving_signature: opt blob) -> (Result__1_1);
    create_conversation: (club_id: text, team_id: opt text, participants:
     vec principal) -> (variant {
                          Err: text;
@@ -499,7 +615,7 @@ type Main =
    list_broadcast_message_readers: (message_ids: vec text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__2;
+       Ok: vec Receipt__3;
      });
    list_club_admin_threads: (club_id: text) ->
     (vec record {
@@ -592,7 +708,7 @@ type Main =
    list_read_receipts: (conversation_id: text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__2;
+       Ok: vec Receipt__3;
      });
    list_typing: (conversation_id: text) ->
     (variant {
@@ -602,7 +718,7 @@ type Main =
    mark_read: (conversation_id: text, message_id: text) ->
     (variant {
        Err: text;
-       Ok: Receipt__2;
+       Ok: Receipt__3;
      });
    memory_stats: () ->
     (record {
@@ -610,11 +726,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    messages_since: (conversation_id: text, since_ms: nat64) ->
     (variant {
        Err: text;
@@ -636,6 +752,17 @@ type Main =
           reactions: vec Reaction;
         };
      });
+   open_conversation_query: (conversation_id: text, limit: nat16) ->
+    (variant {
+       Err: text;
+       Ok:
+        record {
+          page: MessagePage;
+          pins: opt vec PinnedMessage;
+          polls: vec PollResults;
+          reactions: vec Reaction;
+        };
+     }) composite_query;
    open_private_name_writer_window: (request: Request) ->
     (variant {
        Err: text;
@@ -651,10 +778,16 @@ type Main =
        Err: text;
        Ok;
      });
+   prepare_private_chat: (conversation_id: text, members: vec Member) ->
+    (Result_1);
    presence_heartbeat: (platform: opt text) -> (variant {
                                                   Err: text;
                                                   Ok;
                                                 });
+   publish_private_chat_package: (conversation_id: text, offer: Offer) ->
+    (Result_6);
+   publish_private_chat_welcome: (conversation_id: text, device_id: text,
+    expected: nat64, ciphertext: blob) -> (Result_1);
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
@@ -667,6 +800,11 @@ type Main =
                            Err: text;
                            Ok: nat32;
                          });
+   put_private_chat_backup: (ciphertext: blob) ->
+    (variant {
+       Err: text;
+       Ok: nat64;
+     });
    read_account_can_dm_user: (other: principal) -> (bool);
    read_account_can_read_digest: (subject: principal, conversation_id:
     text) -> (bool);
@@ -795,7 +933,7 @@ type Main =
    read_account_list_read_receipts: (conversation_id: text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__2;
+       Ok: vec Receipt__3;
      });
    read_account_list_typing: (conversation_id: text) ->
     (variant {
@@ -824,6 +962,11 @@ type Main =
           reactions: vec Reaction;
         };
      });
+   read_account_protection_configuration: () ->
+    (variant {
+       Err: text;
+       Ok: Configuration;
+     });
    read_account_read_conversation_club: (conversation_id: text) ->
     (variant {
        Err: text;
@@ -837,7 +980,7 @@ type Main =
    read_account_removal_drain: (request: Request__1) ->
     (variant {
        Err: text;
-       Ok: Receipt;
+       Ok: Receipt__1;
      });
    read_account_search_messages: (conversation_id: text, needle: text, limit:
     nat16) -> (variant {
@@ -857,7 +1000,7 @@ type Main =
    read_club_media_references: (club: text, offset: nat, expected:
     opt nat) -> (variant {
                    Err: text;
-                   Ok: Page;
+                   Ok: Page__1;
                  });
    /// Location-only lookup for group routing: which club owns this chat, if
    /// it lives in this canister. Participants only; null when not held here.
@@ -870,15 +1013,41 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_native_push_access: (subject: principal, conversation_id: text) ->
+    (bool);
+   read_private_chat_activity: (conversation_ids: vec text) ->
+    (vec
+      record {
+        conversation_id: text;
+        last_message_at_ms: opt nat64;
+        message_count: nat;
+      });
+   read_private_chat_backup: () ->
+    (variant {
+       Err: text;
+       Ok: opt record {
+                 ciphertext: blob;
+                 updated_ms: nat64;
+               };
+     });
+   read_private_chat_ciphertext: (conversation_id: text, device_id: text,
+    message_id: text) -> (Result_5);
+   read_private_chat_ciphertext_page: (conversation_id: text, device_id:
+    text, after: nat64, limit: nat) -> (Result_4);
+   read_private_chat_devices: () -> (Result__1);
+   read_private_chat_packages: (conversation_id: text) -> (Result_3);
+   read_private_chat_setup: (conversation_id: text) -> (Result_2);
+   read_private_chat_state: (conversation_id: text, device_id: text) ->
+    (Result_1);
    read_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
-       Ok: Receipt__1;
+       Ok: Receipt__2;
      });
    read_private_name_writer_window: (request: Request) ->
     (variant {
        Err: text;
-       Ok: Receipt__1;
+       Ok: Receipt__2;
      });
    read_profile_broadcast_batch: (requester: principal, message_id: text,
     subjects: vec principal, expected: opt nat) ->
@@ -933,11 +1102,11 @@ type Main =
        Err: text;
        Ok;
      });
-   rekey_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    removeBulkAccessPrincipal: ("principal": principal) ->
     (variant {
        Err: text;
@@ -966,13 +1135,15 @@ type Main =
                                                 Err: text;
                                                 Ok;
                                               });
+   revoke_private_chat_device: (device_id: text, expected: nat64) ->
+    (Result__1);
    run_chat_photo_gallery_reminders: (now_ms: nat64, window_start_hours:
     nat32, window_end_hours: nat32, cooldown_days: nat32) ->
     (ChatPhotoReminderResult);
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
-       Ok: Receipt;
+       Ok: Receipt__1;
      });
    seal_private_name_writer_window: (request: Request) ->
     (variant {
@@ -990,6 +1161,8 @@ type Main =
        Err: text;
        Ok: Message;
      });
+   send_private_chat_ciphertext: (conversation_id: text, envelope:
+    Envelope) -> (Result);
    send_system_message: (to_user: principal, body: text, idempotency_key:
     text) -> (variant {
                 Err: text;
@@ -1193,6 +1366,15 @@ type HttpHeader =
    name: text;
    value: text;
  };
+type Header = 
+ record {
+   conversation: text;
+   epoch: nat64;
+   message_id: text;
+   revision: nat64;
+   sender: principal;
+   sender_device_id: text;
+ };
 type GroupSummary = 
  record {
    avatar: opt text;
@@ -1236,11 +1418,24 @@ type ForwardRecord =
    original_sender: principal;
    to_conversation_id: text;
  };
+type Envelope = 
+ record {
+   ciphertext: blob;
+   header: Header;
+ };
 type DmLink = 
  record {
    a: principal;
    b: principal;
    conversation_id: text;
+ };
+type Device = 
+ record {
+   device_id: text;
+   enrolled_at_ms: nat64;
+   key_package_digest: blob;
+   revoked_at_ms: opt nat64;
+   signing_key: blob;
  };
 type Conversation = 
  record {
@@ -1261,6 +1456,15 @@ type ContentReport =
    status: text;
    subject_id: text;
    subject_kind: text;
+ };
+type Configuration = 
+ record {
+   admission_required: bool;
+   authority: opt principal;
+   protocol: nat32;
+   receiver: principal;
+   rehearsal: bool;
+   removal_enabled: bool;
  };
 type CompetitionAdmin = 
  record {
@@ -1302,6 +1506,15 @@ type ChatPhotoReminderResult =
  variant {
    Err: text;
    Ok: ChatPhotoReminderRunResult;
+ };
+type Challenge = 
+ record {
+   authority: principal;
+   expires_at_ms: nat64;
+   nonce: blob;
+   owner: principal;
+   request: Request__2;
+   revision: nat64;
  };
 type CanisterWsOpenResult = 
  variant {
@@ -1374,5 +1587,11 @@ type Attachment =
    kind: text;
    ref_id: text;
    url: opt text;
+ };
+type Account = 
+ record {
+   devices: vec Device;
+   pending: opt Challenge;
+   revision: nat64;
  };
 service : (governorInit: principal) -> Main

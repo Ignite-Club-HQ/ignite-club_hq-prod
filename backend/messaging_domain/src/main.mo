@@ -41,6 +41,7 @@ import PrivateChatDevices "privateChatDevices";
 import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 import PrivateChatCiphertext "privateChatCiphertext";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
+import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
 import PrivateChatPackages "privateChatPackages";
 
@@ -65,6 +66,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   var private_chat_packages : PrivateChatPackages.Registry;
+  var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
   transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
   func privateChatTarget() : Bool {
@@ -6775,4 +6777,7 @@ persistent actor class Main(governorInit : Principal) = this {
   include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
     removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke);
+  func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
+  include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
+    removalReceiver.enter, removalReceiver.leave);
 }
