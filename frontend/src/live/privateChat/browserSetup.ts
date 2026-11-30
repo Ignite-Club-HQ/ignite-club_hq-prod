@@ -294,21 +294,21 @@ export class DevBrowserChatSetup {
       const members = [own, peer].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
         owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
       }));
-      // Package check reads run alongside prepare (independent server reads).
-      const setupRead = this.inspect();
-      setupRead.catch(() => undefined);
       let session = ok(await this.call(() => this.service.prepare_private_chat(record.scope.conversationId, members)));
       let roster = this.validateSession(session, own, peer);
       if (!session.accepted.some(p => p.toText() === own.principal)) {
         session = ok(await this.call(() => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
         roster = this.validateSession(session, own, peer);
       }
-      const setup = await setupRead;
+      // The first participant creates the session with only one acceptance.
+      // Wait for both consents before requiring the session's package metadata;
+      // a read started before prepare can legitimately predate that session.
+      if (session.accepted.length !== 2) return { kind: 'setup', code, waiting: true };
+      const setup = await this.inspect();
       for (const offer of [own, peer]) {
         const pkg = setup.packages.find(p => p.owner.toText() === offer.principal && p.device_id === offer.deviceId);
         if (!pkg || !sameBytes(pkg.key_package_digest, offer.keyPackageDigest)) throw new PrivateChatError('link');
       }
-      if (session.accepted.length !== 2) return { kind: 'setup', code, waiting: true };
       const initiator = session.accepted[0].toText() === own.principal;
       if (payload.stage === 'device') {
         if (!initiator && session.welcome.length === 0) return { kind: 'setup', code, waiting: true };
