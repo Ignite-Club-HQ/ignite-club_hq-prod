@@ -675,7 +675,7 @@ export default function MessagesPage() {
     if (!user?.id) return;
     let off: (() => void) | undefined;
     let gone = false;
-    void import("@/live/privateChat/encryptedPreviewMemory").then(({ subscribeEncryptedPreviews, readEncryptedPreview }) => {
+    void import("@/live/privateChat/encryptedPreviewMemory").then(({ subscribeEncryptedPreviews, readEncryptedPreview, subscribePendingEncryptedSends, readPendingEncryptedSends }) => {
       if (gone) return;
       const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string }) => {
         queryClient.setQueryData<any[]>(["dm-conversations", user.id], (rows) => {
@@ -695,7 +695,18 @@ export default function MessagesPage() {
         const p = readEncryptedPreview(user.id, r.id);
         if (p) patch(r.id, p);
       });
-      off = subscribeEncryptedPreviews((uid, id, p) => { if (uid === user.id) patch(id, p); });
+      const offPreview = subscribeEncryptedPreviews((uid, id, p) => { if (uid === user.id) patch(id, p); });
+      // A message still sending shows as the latest preview straight away, like ordinary chats.
+      const showPending = () => {
+        for (const r of queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []) {
+          const pending = readPendingEncryptedSends(user.id, r.id);
+          const last = pending[pending.length - 1];
+          if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id });
+        }
+      };
+      showPending();
+      const offPending = subscribePendingEncryptedSends(showPending);
+      off = () => { offPreview(); offPending(); };
     }).catch(() => undefined);
     return () => { gone = true; off?.(); };
   }, [user?.id, queryClient, dmConversations]);
