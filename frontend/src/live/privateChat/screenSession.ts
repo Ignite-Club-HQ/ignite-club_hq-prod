@@ -81,10 +81,9 @@ export class EncryptedScreenSession {
 
   async loadSavedHistory(): Promise<void> {
     this.check();
-    if (this.running) {
-      await new Promise<void>(resolve => this.idleListeners.add(resolve));
-      this.check(); return this.loadSavedHistory();
-    }
+    // A send/refresh already in flight has published the current view; the
+    // reopened screen is usable now and must not wait for that delivery.
+    if (this.running) return;
     this.running = true;
     try {
       // Reads the existing AES-GCM sealed history, without starting WASM or
