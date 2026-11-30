@@ -22,7 +22,7 @@ export function newRecoveryKey(): string {
 
 export function parseRecoveryKey(text: string): Uint8Array {
   const hex = text.toLowerCase().replace(/[\s-]/g, '');
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new PrivateChatError('That recovery key is not valid. It has 64 letters and numbers.');
+  if (!/^[0-9a-f]{64}$/.test(hex)) throw new PrivateChatError('recovery');
   return Uint8Array.from(hex.match(/.{2}/g)!, h => parseInt(h, 16));
 }
 
@@ -49,7 +49,7 @@ function checkThreads(value: unknown): BackupThreads {
 export async function sealChatBackup(account: string, threads: BackupThreads, recoveryKey: string, now = Date.now()): Promise<string> {
   const secret = parseRecoveryKey(recoveryKey);
   const plain = te.encode(JSON.stringify(checkThreads(threads)));
-  if (plain.length > MAX_BYTES) throw new PrivateChatError('Your chats are too large to back up in one file.');
+  if (plain.length > MAX_BYTES) throw new PrivateChatError('recovery');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   try {
@@ -62,7 +62,7 @@ export async function sealChatBackup(account: string, threads: BackupThreads, re
 /** Opens a backup for this account. Wrong key, wrong account or a changed file all fail the same way. */
 export async function openChatBackup(account: string, fileText: string, recoveryKey: string): Promise<BackupThreads> {
   const secret = parseRecoveryKey(recoveryKey);
-  const fail = () => new PrivateChatError('This backup could not be opened. Check the recovery key and that you are signed in to the account that made it.');
+  const fail = () => new PrivateChatError('recovery');
   try {
     const f = JSON.parse(fileText);
     if (f?.format !== FORMAT || f.version !== 1 || f.account !== account) throw fail();
