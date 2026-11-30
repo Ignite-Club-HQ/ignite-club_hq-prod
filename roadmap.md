@@ -6,6 +6,8 @@
   2. [x] Phone apps: native refusal dropped; device keys in Android Keystore / iOS Keychain.
   3. [x] Paul approved PROD messaging upgrade (30 Nov); prod-auto-upgrade sets both chat switches on PROD messaging before upgrading.
   4. [ ] Paul merges main -> prod on GitHub (needs OPENCLOUD_PROD_AUTO_DEPLOY=true), then starts Codemagic android-workflow / ios-workflow (manual, no API access here).
+  5. [ ] Diagnose PROD web DM stuck on "Securing chat…" despite successful PROD deployment and working DEV. Both PROD messaging services accept the gated setup path and the deployed WASM matches exactly; the UI now distinguishes waiting for the other account from setup errors. Live member acceptance waits on Paul's answer about the other account opening the same DM.
+  6. [x] Resolve the contradictory read-only Ignite Support welcome: corrected the default, normalize the exact already-sent legacy default at display time in both support screens, and warn admins not to invite replies. No stored messages or settings mutated.
 # Roadmap — launch the live (PROD) system
 
 ## DM picker saved names — 29 November
