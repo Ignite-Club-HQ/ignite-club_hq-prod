@@ -133,7 +133,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var roles : [Types.RoleGrant];
   var conversations : [Types.Conversation];
   // Persistent across upgrades and deletions; distinct from legacy numeric DM IDs.
-  var nextDirectConversationId : Nat = 0;
+  var nextDirectConversationId : Nat;
   var messages : [Types.Message];
   var receipts : [Types.Receipt];
   var unread : [Types.Unread];
