@@ -419,7 +419,7 @@ export default function ClubDetailPage() {
           const { actor } = await connectLiveClubDomain(clubCtx.target, clubCtx.identity);
           // One authorized roster includes both club and team roles. Never turn
           // a failed team read into an empty list that leaves only "member".
-          const grants = unwrapCandid(await actor.read_account_list_role_grants(clubId), "Read club member roles")
+          const grants = (await unwrapCandid(actor.read_account_list_role_grants(clubId), "Read club member roles"))
             .filter((grant) => grant.club[0] === clubId);
           const ids = Array.from(new Set(grants.map((grant) => grant.account_id)));
           const profiles = await listLiveProfilesByIds(clubCtx, ids, { clubId });

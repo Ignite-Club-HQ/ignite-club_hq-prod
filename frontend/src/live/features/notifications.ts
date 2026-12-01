@@ -4,6 +4,7 @@ import type { FeatureBackendContext } from "../featureRouter";
 import { unwrapCandid, unwrapCandidOpt } from "./candid";
 import { notificationRecipients } from '../notificationRecipients';
 import { hydrateNotificationNames } from '../notificationNames';
+import { icpNotificationNotice } from '../notificationText';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -83,9 +84,10 @@ export async function getLiveNotification(ctx: FeatureBackendContext, notificati
   return named ? readableNotification(named) : row;
 }
 
-/** Named alerts are stored as "Title<U+001F>text"; show them as "Title: text". */
-export function readableNotification<T extends { body: string }>(row: T): T {
-  return row.body.includes("\u001f") ? { ...row, body: row.body.replace("\u001f", ": ") } : row;
+/** Turn queue payloads into email-mode-style notices, not message previews. */
+export function readableNotification<T extends { body: string; kind?: string; club?: string }>(row: T): T {
+  const body = icpNotificationNotice(row);
+  return body === row.body ? row : { ...row, body };
 }
 
 /**
