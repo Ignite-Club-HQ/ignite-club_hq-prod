@@ -54,6 +54,9 @@ type PiiDeleteResult =
  };
 type Main =
  service {
+   get_dm_vetkey_public_key: () -> (variant { Ok: blob; Err: text });
+   get_dm_vetkey: (principal, text, blob) -> (variant { Ok: blob; Err: text });
+
    activate_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
