@@ -260,8 +260,12 @@ export class DevBrowserChatSetup {
         const own = registry.devices.find(d => d.device_id === record.scope.deviceId);
         throw new PrivateChatError(own && own.revoked_at_ms.length > 0 ? 'replaced' : 'link');
       }
-      // First use here while another device is enrolled: enrolling without an
-      // approver takes over; the server revokes the older devices on commit.
+      // Automatic enrollment must not silently revoke a working device on
+      // another browser origin. Explicit device transfer is a separate action.
+      if (this.automatic && registry.devices.some(d => d.revoked_at_ms.length === 0)) {
+        throw new PrivateChatError('replaced');
+      }
+      // Explicit enrollment retains the existing server takeover policy.
       const request = { device_id: record.scope.deviceId, signing_key: payload.signingKey, key_package_digest: digest,
         approving_device_id: [] as [] };
       let challenge = registry.pending[0];
