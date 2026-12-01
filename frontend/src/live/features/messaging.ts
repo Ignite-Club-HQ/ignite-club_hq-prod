@@ -917,20 +917,22 @@ export async function sendLiveSystemMessage(
   body: string,
   idempotencyKey: string,
 ): Promise<void> {
+  const { isAutomaticDevTarget } = await import("../privateChat/automaticSetup");
+  if (isAutomaticDevTarget(ctx.target)) throw new Error("System alerts use the notification queue");
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_system_message(toUser, body, idempotencyKey)), "Send system message");
 }
 
 /**
- * Post-signup welcome DM. Any authenticated caller may trigger it for
- * themselves; the canister posts it from the governor (the support
- * identity) and derives the idempotency key from the caller, so repeated
- * calls are safe no-ops. Fire-and-forget from the caller's perspective.
+ * Legacy welcome for targets outside the OpenCloud DEV cutover. Encrypted
+ * DMs cannot be posted on behalf of a different principal.
  */
 export async function sendLiveWelcomeMessage(
   ctx: FeatureBackendContext,
   body: string,
 ): Promise<void> {
+  const { isAutomaticDevTarget } = await import("../privateChat/automaticSetup");
+  if (isAutomaticDevTarget(ctx.target)) return;
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_welcome_message(body)), "Send welcome message");
 }
