@@ -71,6 +71,10 @@ module {
   };
   public func issue(registry : Registry, owner : Principal, authority : Principal,
     request : Request, nonce : Blob, now : Nat64, expected : Nat64) : Result<Challenge> {
+    issueConfirmed(registry, owner, authority, request, nonce, now, expected, false)
+  };
+  public func issueConfirmed(registry : Registry, owner : Principal, authority : Principal,
+    request : Request, nonce : Blob, now : Nat64, expected : Nat64, replacement : Bool) : Result<Challenge> {
     if (owner.isAnonymous() or owner == Principal.fromText("aaaaa-aa")) return #Err("Authenticated account required");
     if (not validId(request.device_id) or not validPoint(request.signing_key) or
         request.key_package_digest.size() != 32 or nonce.size() != 32)
@@ -86,9 +90,7 @@ module {
     if (state.devices.any(func d = d.device_id == request.device_id or d.signing_key == request.signing_key))
       return #Err("Device credential already used");
     switch (request.approving_device_id) {
-      // Unapproved enrollment by the signed-in owner is a takeover: on commit
-      // every active device is revoked (owner-chosen policy 2026-11-30).
-      case null {};
+      case null { if (activeCount > 0 and not replacement) return #Err("Explicit device replacement confirmation required") };
       case (?id) { if (not validId(id) or active(state, id) == null) return #Err("Active approving device required") };
     };
     let challenge : Challenge = {
@@ -131,6 +133,10 @@ module {
   };
   public func enroll(registry : Registry, caller : Principal, authority : Principal,
     challenge : Challenge, signature : Blob, approving_signature : ?Blob, now : Nat64) : Result<Device> {
+    enrollConfirmed(registry, caller, authority, challenge, signature, approving_signature, now, false)
+  };
+  public func enrollConfirmed(registry : Registry, caller : Principal, authority : Principal,
+    challenge : Challenge, signature : Blob, approving_signature : ?Blob, now : Nat64, replacement : Bool) : Result<Device> {
     if (caller.isAnonymous() or caller != challenge.owner or authority != challenge.authority)
       return #Err("Device enrollment owner required");
     let state = account(registry, caller);
@@ -142,7 +148,7 @@ module {
     let payload = signingBytes(challenge);
     if (not verify(payload, signature, challenge.request.signing_key)) return #Err("Device proof invalid");
     switch (challenge.request.approving_device_id, approving_signature) {
-      case (null, null) {}; // takeover: active devices are revoked below
+      case (null, null) { if (state.devices.any(func d = d.revoked_at_ms == null) and not replacement) return #Err("Explicit device replacement confirmation required") };
       case (?id, ?proof) {
         let device = active(state, id) ?? return #Err("Approving device revoked");
         if (not verify(payload, proof, device.signing_key)) return #Err("Approving device proof invalid");

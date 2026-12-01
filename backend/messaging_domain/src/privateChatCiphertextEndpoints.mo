@@ -15,7 +15,7 @@ import Packages "privateChatPackages";
 import Sha256 "mo:sha2/Sha256";
 
 // Every read is consensus and checks the original human and both current devices.
-mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, spareRegistry : Packages.Spares, claimRegistry : Packages.Claims, authority : Principal,
+mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, spareRegistry : Packages.Spares, claimRegistry : Packages.Claims, authority : Principal,
   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
@@ -72,7 +72,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
         let peer = participants(conversation_id).find(func p = p != caller) ?? return #Err("Exact participant-only DM required");
         switch (packagesRegistry.get(Packages.key(conversation_id, peer))) { case (?existing) return #Ok(existing); case null {} };
-        if (registry.get(conversation_id) != null or not empty(conversation_id)) return #Err("Only an empty new DM may enable encryption");
+        if (switch (registry.get(conversation_id)) { case (?s) s.members.size() != 0; case null not empty(conversation_id) }) return #Err("Only a new DM or pending renewal may claim a package");
         let result = Packages.claim(spareRegistry, claimRegistry, packagesRegistry, devices, conversation_id, peer, nowMs());
         switch result { case (#Ok(_)) { ignore notify(conversation_id, 0, participants(conversation_id)) }; case (#Err(_)) {} };
         result
@@ -94,7 +94,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
   };
   // Authorized mode discovery returns no history and grants no write permission.
   public shared ({ caller }) func read_private_chat_setup(conversation_id : Text) : async Cipher.Result<{
-    enabled : Bool; empty : Bool; session : ?Cipher.Session;
+    enabled : Bool; empty : Bool; renewal_required : Bool; generation_start_sequence : Nat64; session : ?Cipher.Session;
     packages : [{ owner : Principal; device_id : Text; key_package_digest : Blob }]
   }> {
     if (caller.isAnonymous()) Runtime.trap("Authenticated account required");
@@ -104,7 +104,8 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
       requireCurrentAudience(conversation_id);
       let enabled = allowedTarget() and allowedPair(caller, conversation_id);
       let session = registry.get(conversation_id);
-      let packages = switch (session) {
+      let renewal_required = switch session { case (?s) s.members.size() == 2 and not s.members.all(func m = Cipher.current(devices, m)); case null false };
+      let packages = switch (if (renewal_required) null else session) {
         case null [];
         case (?s) {
           if (not s.members.all(func m = Cipher.current(devices, m))) Runtime.trap("Encrypted conversation device revoked or changed");
@@ -117,7 +118,64 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
           })
         };
       };
-      #Ok({ enabled; empty = empty(conversation_id); session = session.map(Cipher.metadata); packages })
+      let generation_start_sequence : Nat64 = switch session {
+        case (?s) { if (s.revision == 1) 0 else switch (archives.get(conversation_id # ":" # (s.revision - 1).toText())) { case (?old) old.next_sequence - 1; case null Runtime.trap("Encrypted generation history missing") } };
+        case null 0;
+      };
+      #Ok({ enabled; renewal_required; generation_start_sequence; empty = empty(conversation_id); session = session.map(Cipher.metadata); packages })
+    } finally { leave(caller) }
+  };
+  public shared ({ caller }) func renew_private_chat(conversation_id : Text, device_id : Text, expected : Nat64) : async Cipher.Result<Cipher.Session> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await authorize(caller, conversation_id);
+        requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
+        let result = Cipher.renew(registry, archives, devices, caller, conversation_id, participants(conversation_id), device_id, expected);
+        switch result {
+          case (#Ok(_)) {
+            for (owner in participants(conversation_id).values()) {
+              let slot = Packages.key(conversation_id, owner);
+              switch (packagesRegistry.get(slot)) {
+                case (?old) { packagesRegistry.add(slot # ":retired:" # expected.toText(), old); ignore packagesRegistry.remove(slot) };
+                case null {};
+              };
+              ignore claimRegistry.remove(slot);
+            };
+            ignore notify(conversation_id, 0, participants(conversation_id));
+          };
+          case (#Err(_)) {};
+        };
+        metadata(result)
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
+  // Historical ciphertext remains participant-only. The requested generation
+  // must bind this exact immutable device; callers cannot nominate other keys.
+  public shared ({ caller }) func read_private_chat_history_state(conversation_id : Text, device_id : Text, generation : Nat64) : async Cipher.Result<Cipher.Session> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller, conversation_id); requireCipherPilot(caller); requirePair(caller, conversation_id);
+      let current = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+      let session = if (current.revision == generation) current else (archives.get(conversation_id # ":" # generation.toText()) ?? return #Err("Encrypted generation not found"));
+      let member = session.members.find(func m = m.owner == caller and m.device_id == device_id) ?? return #Err("Exact historical participant device required");
+      let retained = Devices.account(devices, caller).devices.find(func d = d.device_id == device_id and d.signing_key == member.signing_key) ?? return #Err("Historical device not found");
+      #Ok(Cipher.metadata(session))
+    } finally { leave(caller) }
+  };
+  public shared ({ caller }) func read_private_chat_history_page(conversation_id : Text, device_id : Text, generation : Nat64, after : Nat64, limit : Nat) : async Cipher.Result<Cipher.Page> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await authorize(caller, conversation_id); requireCipherPilot(caller); requirePair(caller, conversation_id);
+      let current = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+      let session = if (current.revision == generation) current else (archives.get(conversation_id # ":" # generation.toText()) ?? return #Err("Encrypted generation not found"));
+      let member = session.members.find(func m = m.owner == caller and m.device_id == device_id) ?? return #Err("Exact historical participant device required");
+      if (not Devices.account(devices, caller).devices.any(func d = d.device_id == device_id and d.signing_key == member.signing_key)) return #Err("Historical device not found");
+      Cipher.page({ session with records = current.records.filter(func r = r.envelope.header.revision == generation and visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
     } finally { leave(caller) }
   };
   func owned(conversation_id : Text, caller : Principal, device_id : Text) : Cipher.Result<Cipher.Session> {
@@ -283,7 +341,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         case (#Err(reason)) #Err(reason);
         case (#Ok(session)) {
           if (not Cipher.ready(session) or not Devices.validId(message_id)) return #Err("Encrypted conversation is not ready");
-          #Ok(session.records.find(func r = r.envelope.header.message_id == message_id and visible(caller, conversation_id, r.created_at_ms)))
+          #Ok(session.records.find(func r = r.envelope.header.revision == session.revision and r.envelope.header.message_id == message_id and visible(caller, conversation_id, r.created_at_ms)))
         };
       }
     } finally { leave(caller) }
@@ -303,7 +361,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         case (#Err(reason)) #Err(reason);
         case (#Ok(session)) {
           if (not Cipher.ready(session)) return #Err("Encrypted conversation is not ready");
-          Cipher.page({ session with records = session.records.filter(func r = visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
+          Cipher.page({ session with records = session.records.filter(func r = r.envelope.header.revision == session.revision and visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
         };
       }
     } finally { leave(caller) }

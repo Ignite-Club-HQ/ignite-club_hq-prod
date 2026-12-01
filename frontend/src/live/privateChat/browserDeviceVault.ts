@@ -6,7 +6,7 @@ import { loadDeviceKey, usesNativeKeyCustody } from './deviceKeyCustody';
 
 export type SetupPayload = { version: 1; stage: 'device' | 'group'; snapshot: Uint8Array;
   signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; welcome?: Uint8Array; chatInitialized?: boolean };
-type Record = { scope: PrivateChatScope; key: CryptoKey; sealed: SealedState };
+type Record = { scope: PrivateChatScope; key: CryptoKey; sealed: SealedState; nativeKeySlot?: string };
 
 // Browser-only device custody. Nonextractable origin-scoped CryptoKeys are
 // persisted by structured clone, never serialized/exported or sent to a server.
@@ -53,7 +53,10 @@ export class BrowserDeviceVault {
           const result: Record | undefined = request.result;
           if (result) this.checkScope(result.scope);
           if (result && (result as { nativeKey?: boolean }).nativeKey) {
-            loadDeviceKey(this.slot).then(key => { try { this.check(); resolve({ scope: result.scope, sealed: result.sealed, key }); } catch (e) { reject(e); } }, reject);
+            const nativeKeySlot = result.nativeKeySlot ?? this.slot;
+            const bootstrap = scopeKey({ ...result.scope, deviceId: 'browser-setup-slot', conversationId: 'device-bootstrap', generation: undefined });
+            if (nativeKeySlot !== this.slot && nativeKeySlot !== bootstrap) throw new PrivateChatError('scope');
+            loadDeviceKey(nativeKeySlot).then(key => { try { this.check(); resolve({ scope: result.scope, sealed: result.sealed, key, nativeKeySlot }); } catch (e) { reject(e); } }, reject);
             return;
           }
           resolve(result);
@@ -75,7 +78,7 @@ export class BrowserDeviceVault {
       return value;
     } finally { raw.fill(0); }
   }
-  async save(scope: PrivateChatScope, key: CryptoKey, previous: string | null, payload: SetupPayload, signal: AbortSignal): Promise<Record> {
+  async save(scope: PrivateChatScope, key: CryptoKey, previous: string | null, payload: SetupPayload, signal: AbortSignal, nativeKeySlot?: string): Promise<Record> {
     this.check(signal); this.checkScope(scope);
     if (previous !== null) {
       const current = await this.read(); this.check(signal);
@@ -90,7 +93,7 @@ export class BrowserDeviceVault {
     try { sealed = await sealState(scope, previous === null ? '0' : (decimal(previous) + 1n).toString(), key, raw); }
     finally { raw.fill(0); }
     this.check(signal); // Cancellation during WebCrypto must precede any write.
-    const next = { scope: Object.freeze({ ...scope }), key, sealed };
+    const next = { scope: Object.freeze({ ...scope }), key, sealed, nativeKeySlot };
     await new Promise<void>((resolve, reject) => {
       const tx = this.db.transaction('devices', 'readwrite'); const store = tx.objectStore('devices');
       this.writes.add(tx);
@@ -102,7 +105,7 @@ export class BrowserDeviceVault {
         const old: Record | undefined = read.result;
         if ((old?.sealed.revision ?? null) !== previous || (old && scopeKey(old.scope) !== scopeKey(scope))) { conflict = true; tx.abort(); return; }
         // Phones keep the key in Keystore/Keychain; IndexedDB holds only the sealed state.
-        store.put(usesNativeKeyCustody() ? { scope: next.scope, sealed: next.sealed, nativeKey: true } : next, this.slot);
+        store.put(usesNativeKeyCustody() ? { scope: next.scope, sealed: next.sealed, nativeKey: true, nativeKeySlot: nativeKeySlot ?? old?.nativeKeySlot ?? this.slot } : next, this.slot);
       };
       const clean = () => { signal.removeEventListener('abort', abort); this.writes.delete(tx); };
       tx.oncomplete = () => { clean(); resolve(); };
@@ -117,4 +120,38 @@ export class BrowserDeviceVault {
     const checked = await this.unlock(saved); checked.snapshot.fill(0); this.check(signal);
     return saved;
   }
+  // Called only by the explicit replacement action. Journal the old sealed
+  // signer under its immutable device scope; never discard historical keys.
+  async replace(record: Record, scope: PrivateChatScope, payload: SetupPayload, signal: AbortSignal): Promise<Record> {
+    this.check(signal); this.checkScope(scope);
+    const original = await this.unlock(record); original.snapshot.fill(0);
+    const raw = pack(payload);
+    let sealed: SealedState;
+    try { sealed = await sealState(scope, (decimal(record.sealed.revision) + 1n).toString(), record.key, raw); }
+    finally { raw.fill(0); }
+    this.check(signal);
+    const next = { scope: Object.freeze({ ...scope }), key: record.key, sealed, nativeKeySlot: record.nativeKeySlot };
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db.transaction('devices', 'readwrite'); const store = tx.objectStore('devices');
+      this.writes.add(tx);
+      const abort = () => { try { tx.abort(); } catch { /* already finished */ } };
+      signal.addEventListener('abort', abort, { once: true });
+      const read = store.get(this.slot); let conflict = false;
+      read.onsuccess = () => {
+        if (this.closed || signal.aborted) { abort(); return; }
+        const old: Record | undefined = read.result;
+        if (!old || old.sealed.revision !== record.sealed.revision || scopeKey(old.scope) !== scopeKey(record.scope)) { conflict = true; abort(); return; }
+        store.put(old, this.slot + ':retained:' + record.scope.deviceId);
+        store.put(usesNativeKeyCustody() ? { scope: next.scope, sealed, nativeKey: true, nativeKeySlot: record.nativeKeySlot ?? this.slot } : next, this.slot);
+      };
+      const clean = () => { this.writes.delete(tx); signal.removeEventListener('abort', abort); };
+      tx.oncomplete = () => { clean(); resolve(); };
+      tx.onabort = tx.onerror = () => { clean(); reject(new PrivateChatError(conflict ? 'conflict' : 'storage')); };
+    });
+    const saved = await this.read(); this.check(signal);
+    if (!saved || scopeKey(saved.scope) !== scopeKey(scope) || !sameBytes(saved.sealed.ciphertext, sealed.ciphertext)) throw new PrivateChatError('storage');
+    const checked = await this.unlock(saved); checked.snapshot.fill(0);
+    return saved;
+  }
+
 }

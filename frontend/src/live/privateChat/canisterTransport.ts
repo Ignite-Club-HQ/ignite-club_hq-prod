@@ -8,7 +8,7 @@ import type { MlsCiphertext } from './workerProtocol';
 
 type TransportMethod = 'read_private_chat_state' | 'send_private_chat_ciphertext' |
   'read_private_chat_ciphertext' | 'read_private_chat_ciphertext_page';
-type Service = {
+type Service = Partial<Pick<_SERVICE, 'read_private_chat_history_state' | 'read_private_chat_history_page'>> & {
   [Method in TransportMethod]: (...args: Parameters<_SERVICE[Method]>) => ReturnType<_SERVICE[Method]>;
 };
 type Session = Extract<Awaited<ReturnType<Service['read_private_chat_state']>>, { Ok: unknown }>['Ok'];
@@ -34,7 +34,7 @@ function blob(value: Uint8Array | number[]): Uint8Array {
 // ordinary messaging; the server's immutable hold still refuses live traffic.
 export class CanisterCiphertextTransport implements DevCiphertextTransport {
   private readonly scope: PrivateChatScope;
-  constructor(scope: PrivateChatScope, private readonly service: Service, private readonly timeoutMs = 30_000) {
+  constructor(scope: PrivateChatScope, private readonly service: Service, private readonly timeoutMs = 30_000, private readonly historical = false) {
     this.scope = Object.freeze({ ...scope }); scopeKey(this.scope);
   }
   private async call<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -65,10 +65,17 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
     });
     if (members[0].principal === members[1].principal || JSON.stringify(members[0].signingKey) === JSON.stringify(members[1].signingKey) ||
         !members.some(m => m.principal === this.scope.principal && m.deviceId === this.scope.deviceId)) throw new PrivateChatError('scope');
+    if (this.scope.generation !== undefined && unsigned(state.revision) !== this.scope.generation) throw new PrivateChatError('peerChanged');
     return { scope: scopeKey(this.scope), epoch: unsigned(state.epoch), roster: { revision: unsigned(state.revision), members } };
   }
   authorize(signal: AbortSignal): Promise<CurrentPrivateChat> {
-    return this.call(async () => this.validateState(ok(await this.service.read_private_chat_state(this.scope.conversationId, this.scope.deviceId))), signal);
+    return this.call(async () => {
+      const method = this.service.read_private_chat_history_state;
+      if (this.historical && !method) throw new PrivateChatError('held');
+      const result = this.historical && method ? await method(this.scope.conversationId, this.scope.deviceId, decimal(this.scope.generation ?? '1'))
+        : await this.service.read_private_chat_state(this.scope.conversationId, this.scope.deviceId);
+      return this.validateState(ok(result));
+    }, signal);
   }
   private toWire(envelope: MlsCiphertext): Envelope {
     const h = envelope.header;
@@ -90,11 +97,13 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
       sequence: unsigned(record.sequence), sentAtMs: Number(record.created_at_ms) };
   }
   async send(envelope: MlsCiphertext, signal: AbortSignal): Promise<CiphertextReceipt> {
+    if (this.historical) throw new PrivateChatError('held');
     const wire = this.toWire(envelope);
     return this.call(async () => this.fromWire(ok(await this.service.send_private_chat_ciphertext(this.scope.conversationId, wire))), signal);
   }
   async readExact(messageId: string, signal: AbortSignal): Promise<CiphertextReceipt | undefined> {
     boundedId(messageId);
+    if (this.historical) return undefined; // historical sync still checks exact own echoes
     return this.call(async () => {
       const record = ok(await this.service.read_private_chat_ciphertext(this.scope.conversationId, this.scope.deviceId, messageId));
       if (record.length === 0) return undefined;
@@ -108,7 +117,11 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
     const after = decimal(afterSequence);
     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) throw new PrivateChatError('scope');
     return this.call(async () => {
-      const page = ok(await this.service.read_private_chat_ciphertext_page(this.scope.conversationId, this.scope.deviceId, after, BigInt(limit)));
+      const method = this.service.read_private_chat_history_page;
+      if (this.historical && !method) throw new PrivateChatError('held');
+      const page = ok(this.historical && method
+        ? await method(this.scope.conversationId, this.scope.deviceId, decimal(this.scope.generation ?? '1'), after, BigInt(limit))
+        : await this.service.read_private_chat_ciphertext_page(this.scope.conversationId, this.scope.deviceId, after, BigInt(limit)));
       if (page.records.length > limit || page.next_sequence.length > 1) throw new PrivateChatError('scope');
       const records = page.records.map(r => this.fromWire(r));
       let previous = after;

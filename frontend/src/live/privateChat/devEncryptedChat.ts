@@ -101,13 +101,13 @@ export class DevEncryptedChat {
     return next;
   }
 
-  initialize(snapshot: Uint8Array): Promise<void> {
+  initialize(snapshot: Uint8Array, history: readonly RetainedMessage[] = [], deliverySequence = '0'): Promise<void> {
     const copy = snapshot.slice();
     return this.serial(async () => {
       let payload: Uint8Array | undefined;
       try {
         await this.current();
-        payload = pack({ version: 1, snapshot: copy, history: [], outbox: [] } satisfies MlsPayload);
+        payload = pack({ version: 1, snapshot: copy, history: history.map(m => ({ ...m })), outbox: [], ...(deliverySequence === '0' ? {} : { deliverySequence }) } satisfies MlsPayload);
         await this.session.initialize(payload);
       } finally { copy.fill(0); payload?.fill(0); }
     });

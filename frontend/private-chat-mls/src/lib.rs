@@ -41,6 +41,8 @@ fn decimal(value: &str) -> R<u64> {
 struct Scope {
     environment: String, host: String, identity_canister: String, messaging_canister: String,
     principal: String, device_id: String, conversation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generation: Option<String>,
 }
 impl Scope {
     fn validate(&self) -> R<()> {
@@ -52,13 +54,17 @@ impl Scope {
                 ["e4jpf-qqaaa-aaac5-aaegq-cai", "hz5uo-nyaaa-aaac5-aaena-cai"].contains(&self.messaging_canister.as_str()),
             _ => false,
         };
-        if !released { return Err(error()); }
+        if !released || self.generation.as_ref().is_some_and(|g| decimal(g).map_or(true, |n| !(2..=32).contains(&n))) { return Err(error()); }
         principal(&self.principal)?; id(&self.device_id)?; id(&self.conversation_id)
     }
     fn conversation(&self) -> R<Vec<u8>> {
         self.validate()?;
-        json(&("ignite-private-conversation", 1, &self.environment, &self.host,
-            &self.identity_canister, &self.messaging_canister, &self.conversation_id))
+        match &self.generation {
+            Some(g) => json(&("ignite-private-conversation", 1, &self.environment, &self.host,
+                &self.identity_canister, &self.messaging_canister, &self.conversation_id, g)),
+            None => json(&("ignite-private-conversation", 1, &self.environment, &self.host,
+                &self.identity_canister, &self.messaging_canister, &self.conversation_id)),
+        }
     }
     fn credential(&self, owner: &str, device: &str) -> R<Vec<u8>> {
         principal(owner)?; id(device)?;
@@ -130,6 +136,7 @@ impl Device {
         scope.validate()?;
         let mut expected = self.scope.clone();
         expected.conversation_id = scope.conversation_id.clone();
+        expected.generation = scope.generation.clone();
         // Only the retained sign-in bootstrap may mint a fresh DM candidate.
         // Never rebind a live group, another account/device or deployment.
         if self.group.is_some() || self.scope.conversation_id != "device-bootstrap" || scope != expected ||

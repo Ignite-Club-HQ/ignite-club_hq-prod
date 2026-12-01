@@ -157,6 +157,7 @@ type Result_2 =
     record {
       "empty": bool;
       enabled: bool;
+      generation_start_sequence: nat64;
       packages:
        vec
         record {
@@ -164,6 +165,7 @@ type Result_2 =
           key_package_digest: blob;
           owner: principal;
         };
+      renewal_required: bool;
       session: opt Session;
     };
  };
@@ -377,6 +379,8 @@ type Main =
        Ok;
      });
    begin_private_chat_device_enrollment: (request: Request__2, expected:
+    nat64) -> (Result__1_2);
+   begin_private_chat_device_replacement: (request: Request__2, expected:
     nat64) -> (Result__1_2);
    block_user: (user: principal) -> (variant {
                                        Err: text;
@@ -1052,6 +1056,10 @@ type Main =
    read_private_chat_ciphertext_page: (conversation_id: text, device_id:
     text, after: nat64, limit: nat) -> (Result_4);
    read_private_chat_devices: () -> (Result__1);
+   read_private_chat_history_page: (conversation_id: text, device_id: 
+    text, generation: nat64, after: nat64, limit: nat) -> (Result_4);
+   read_private_chat_history_state: (conversation_id: text, device_id: 
+    text, generation: nat64) -> (Result_1);
    read_private_chat_packages: (conversation_id: text) -> (Result_3);
    read_private_chat_setup: (conversation_id: text) -> (Result_2);
    read_private_chat_spare_count: () -> (nat) query;
@@ -1135,6 +1143,8 @@ type Main =
        Err: text;
        Ok: GroupMetadata;
      });
+   renew_private_chat: (conversation_id: text, device_id: text, expected:
+    nat64) -> (Result_1);
    replay_scheduled_message: (id: text) ->
     (variant {
        Err: text;

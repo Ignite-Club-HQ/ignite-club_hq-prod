@@ -20,7 +20,8 @@ export async function createAutomaticDevSetup(principal: string, conversationId:
     supabase: async () => undefined,
     icp: async ctx => {
       if (!isAutomaticDevTarget(ctx.target)) return undefined;
-      const environment = releasedEnvironmentFor(ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.messaging_domain)!;
+      const environment = releasedEnvironmentFor(ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.messaging_domain);
+      if (!environment) throw new PrivateChatError('scope');
       const scope: PrivateChatScope = { environment, host: ctx.target.host,
         identityCanister: ctx.target.canisterIds.identity_access ?? '', messagingCanister: ctx.target.canisterIds.messaging_domain ?? '',
         principal, deviceId: 'browser-setup-slot', conversationId };
@@ -144,7 +145,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
             }
           }
         } catch (error) {
-          if (error instanceof PrivateChatError && (error.stage === 'peerChanged' || error.stage === 'replaced')) {
+          if (error instanceof PrivateChatError && (error.stage === 'replaced' || error.stage === 'replacement')) {
             endedConversations.add(row.conversation_id);
             preparedConversations.delete(row.conversation_id);
             continue;
@@ -189,7 +190,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       console.warn('[private-chat] automatic device registration is unavailable');
       active?.close(); active = undefined;
       // A newer device took over this account: never retry or take it back.
-      const elsewhere = error instanceof PrivateChatError && error.stage === 'replaced';
+      const elsewhere = error instanceof PrivateChatError && (error.stage === 'replaced' || error.stage === 'replacement');
       if (!elsewhere && !lifetime.signal.aborted && ++bootstrapAttempts < 5) {
         timer = setTimeout(() => { void bootstrap(); }, Math.min(30_000, 2_000 * 2 ** (bootstrapAttempts - 1)));
       }

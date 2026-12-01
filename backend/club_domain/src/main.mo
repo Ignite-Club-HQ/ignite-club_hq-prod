@@ -88,7 +88,7 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let privateNameWriterGate = PrivateNameWriterWindow.Gate(Runtime.envVar<system>("IGNITE_PRIVATE_NAME_WRITER_REHEARSAL") == ?"1", accountAdmissionAuthority, private_name_writer_intents, 4096);
   include PrivateNameWriterEndpoints(privateNameWriterGate, Principal.fromActor(this));
 
-  func admitAccount(subject : Principal) : async () {
+  func admitAccountCurrent(subject : Principal) : async* () {
     if (not AccountProtection.valid(accountProtectionMode)) throw Error.reject("Conflicting account protection configuration");
     if (nameCleanup.locked()) throw Error.reject("Name cleanup pending; membership changes remain locked");
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
@@ -119,6 +119,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
   };
+  func admitAccount(subject : Principal) : async () { await* admitAccountCurrent(subject) };
   // Read-only DEV first-content fast path: the existing trusted Identity
   // read_service_account gives the same subject-bound active account plus
   // freshly filtered aliases. It is stronger than eligibility alone, so a
@@ -9781,7 +9782,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(user)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
-    await admitAccount(user);
+    await* admitAccountCurrent(user);
     if (user.equal(Principal.anonymous())) return false;
     acl.roles.any(func(grant) = ownsMembershipPrincipal(user, grant.user) and RoleGrantPolicy.platform(grant.role, grant.club, grant.team))
   

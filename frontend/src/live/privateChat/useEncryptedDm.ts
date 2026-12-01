@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { PrivateChatError } from './scope';
-import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
+import { acquireAutomaticDevSetup, createAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
 import type { EncryptedScreenSession } from './screenSession';
 import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
 import { lastConfirmedEncryptedPreview } from './latestInboxPreview';
@@ -14,7 +14,7 @@ import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
  */
 export type EncryptedDmState =
   | { status: 'off' }
-  | { status: 'setting-up' | 'waiting'; error?: string; final?: boolean }
+  | { status: 'setting-up' | 'waiting'; error?: string; final?: boolean; reconnect?: () => void; replaceDevice?: () => Promise<void> }
   | { status: 'ready'; session: EncryptedScreenSession };
 
 export function encryptedDmStatusLabel(state: EncryptedDmState, otherName?: string): string | undefined {
@@ -40,15 +40,31 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
     let timer: ReturnType<typeof setTimeout> | undefined;
     setState({ status: 'setting-up' });
     let attempt = 0;
+    let unsubscribeScreen: (() => void) | undefined;
     const fail = (failure: unknown) => {
       if (retired) return;
       // Release (never discard): a send still finishing on this shared
       // connection must keep its ratchet. Retry with bounded backoff so a
       // busy moment (e.g. a message still sending) never leaves the chat stuck.
-      connection?.release(); connection = undefined;
-      const final = failure instanceof PrivateChatError && (failure.stage === 'replaced' || failure.stage === 'peerChanged');
-      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? `${failure.message} (Code: ${failure.stage}${failure.operation ? `/${failure.operation}` : ''})` : 'Encryption could not connect. Nothing was sent. (Code: setup/unexpected)', ...(final ? { final } : {}) });
-      if (final) return; // device moved: retrying can never fix this chat
+      if (failure instanceof PrivateChatError && ['peerChanged', 'replaced', 'replacement', 'session'].includes(failure.stage)) connection?.discard();
+      else connection?.release();
+      connection = undefined;
+      const replace = failure instanceof PrivateChatError && (failure.stage === 'replaced' || failure.stage === 'replacement');
+      const final = replace || attempt >= 5;
+      const reconnect = () => { if (!retired) { attempt = 0; clearTimeout(timer); setState({ status: 'setting-up' }); void start().catch(fail); } };
+      const replaceDevice = async () => {
+        const bootstrap = await createAutomaticDevSetup(userId, 'device-bootstrap');
+        if (!bootstrap || retired) { bootstrap?.close(); return; }
+        try {
+          await bootstrap.replaceDevice();
+          await bootstrap.replenishSpares();
+          reconnect();
+        } catch (error) { fail(error); }
+        finally { bootstrap.close(); }
+      };
+      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Reconnect to try again. Nothing was sent.',
+        ...(final ? { final: true, reconnect } : {}), ...(replace ? { replaceDevice } : {}) });
+      if (final) return;
       if (failure instanceof Error && /not ready in the phone app/.test(failure.message)) return;
       const delay = Math.min(15000, 1500 * 2 ** attempt++);
       timer = setTimeout(() => void start().catch(fail), delay);
@@ -66,15 +82,23 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
         if (retired) return;
         const next = await setup.advance();
         if (retired) return;
-        attempt = 0;
-        if (next.kind === 'ready') setState({ status: 'ready', session: next.session });
+        if (next.kind === 'ready') {
+          attempt = 0; setState({ status: 'ready', session: next.session });
+          unsubscribeScreen?.();
+          unsubscribeScreen = next.session.subscribe?.(() => {
+            if (!retired && next.session.getSnapshot().phase === 'error') {
+              unsubscribeScreen?.(); unsubscribeScreen = undefined;
+              fail(new PrivateChatError('peerChanged'));
+            }
+          });
+        }
         else { setState({ status: 'waiting' }); timer = setTimeout(() => void advance().catch(fail), 3000); }
       };
       await advance();
     };
     void import('./autoBackup').then(m => m.loadCloudBackup(userId)).catch(() => undefined);
     start().catch(fail);
-    return () => { retired = true; clearTimeout(timer); connection?.release(); };
+    return () => { retired = true; clearTimeout(timer); unsubscribeScreen?.(); connection?.release(); };
   }, [enabled, userId, conversationId]);
   return state;
 }

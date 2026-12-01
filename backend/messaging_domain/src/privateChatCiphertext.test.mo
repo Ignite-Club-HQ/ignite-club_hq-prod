@@ -38,7 +38,7 @@ denied(C.create(sessions, devices, Principal.anonymous(), "dm-1", participants, 
 denied(C.create(sessions, devices, a, "dm-1", participants, members, false));
 denied(C.create(sessions, devices, a, "bad\"id", participants, members, true));
 denied(C.create(sessions, devices, a, "dm-1", participants, [ma, ma], true));
-denied(C.create(sessions, devices, a, "dm-1", participants, [ma, { mb with registry_revision = 1 }], true));
+denied(C.create(sessions, devices, a, "dm-1", participants, [ma, { mb with registry_revision = 3 }], true));
 assert sessions.size() == 0;
 let prepared = ok(C.create(sessions, devices, a, "dm-1", participants, members, true));
 assert prepared.accepted == [a];
@@ -96,6 +96,13 @@ assert page2.records[0].envelope == peerEnvelope;
 assert page2.next_sequence == null;
 denied(C.page(state, 0, 0));
 denied(C.page(state, 0, 33));
+// An abandoned challenge increments CAS but cannot invalidate immutable devices.
+let pendingKey = Nacl.SIGN.KEYPAIR.fromSeed(Array.repeat<Nat8>(12, 32));
+ignore ok(D.issue(devices, a, authority, { device_id = "unused-tablet"; signing_key = pendingKey.publicKey.toBlob();
+ key_package_digest = Array.repeat<Nat8>(12, 32).toBlob(); approving_device_id = ?"device-a" }, Array.repeat<Nat8>(9, 32).toBlob(), 4000, 2));
+assert D.account(devices, a).revision == 3;
+assert C.permitted(state, devices, a, "device-a");
+assert C.current(devices, ma);
 // Fill exactly the bounded pilot capacity; exact retries still read back.
 for (n in Nat.range(3, 257)) {
   ignore ok(C.append(sessions, devices, authority, a, "dm-1", { envelope with header = { header with message_id = "message-" # n.toText() } }, 4000));

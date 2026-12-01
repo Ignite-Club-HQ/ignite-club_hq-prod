@@ -18,7 +18,7 @@ self.onmessage = async ({ data }) => {
     // Reuse the app's already-compiled pinned module when supplied (same origin
     // structured clone); otherwise fetch the reviewed public binary.
     ready ??= init({ module_or_path: data.module instanceof WebAssembly.Module ? data.module
-      : fetch('/wasm/ignite-private-chat-ed6c5cc9d684fbf0.wasm') });
+      : fetch('/wasm/ignite-private-chat-422c25570035684e.wasm') });
     await ready;
     let result;
     if (!operation || typeof operation.kind !== 'string') throw new Error();

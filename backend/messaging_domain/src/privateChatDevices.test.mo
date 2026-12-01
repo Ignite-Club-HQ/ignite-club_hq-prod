@@ -94,9 +94,12 @@ assert D.account(registry, owner).pending == null;
 let takeOwner = Principal.fromText("r7inp-6aaaa-aaaaa-aaabq-cai");
 let t1 = ok(D.issue(registry, takeOwner, authority, request, nonce, 2000, 0));
 ignore ok(D.enroll(registry, takeOwner, authority, t1, sign(t1, key1.secretKey), null, 2001));
-let t2 = ok(D.issue(registry, takeOwner, authority, secondRequest, nonce, 2002, 2));
+denied(D.issue(registry, takeOwner, authority, secondRequest, nonce, 2002, 2));
+let t2 = ok(D.issueConfirmed(registry, takeOwner, authority, secondRequest, nonce, 2002, 2, true));
 assert D.active(D.account(registry, takeOwner), "phone") != null; // issuing alone revokes nothing
-ignore ok(D.enroll(registry, takeOwner, authority, t2, sign(t2, key2.secretKey), null, 2003));
+denied(D.enroll(registry, takeOwner, authority, t2, sign(t2, key2.secretKey), null, 2003));
+assert D.active(D.account(registry, takeOwner), "phone") != null;
+ignore ok(D.enrollConfirmed(registry, takeOwner, authority, t2, sign(t2, key2.secretKey), null, 2003, true));
 assert D.active(D.account(registry, takeOwner), "phone") == null;
 assert D.active(D.account(registry, takeOwner), "tablet") != null;
 assert D.account(registry, takeOwner).devices.size() == 2;

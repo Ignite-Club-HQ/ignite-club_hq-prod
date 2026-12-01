@@ -39,6 +39,7 @@ import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
@@ -273,6 +274,8 @@ function LegacyDirectMessagePage() {
   const { user: encUser } = useAuth();
   // Encryption is added to THIS screen (ICP only): sends encrypt, received messages decrypt.
   const encryption = useEncryptedDm(encUser?.id, conversationId, useIcpLab);
+  const [replaceDeviceOpen, setReplaceDeviceOpen] = useState(false);
+  const [replacingDevice, setReplacingDevice] = useState(false);
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
   const liveEncSnapshot = useEncryptedDmSnapshot(encSession);
   // Until the session is secured, show this session's already-decrypted thread (memory only).
@@ -1888,9 +1891,28 @@ function LegacyDirectMessagePage() {
 
       {encryption.status === "setting-up" && encryption.error && (
         <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
-          {encryption.error}{"final" in encryption && encryption.final ? "" : " We’ll keep trying. Nothing will be sent unencrypted."}
+          {encryption.error}{encryption.final ? "" : " We’ll keep trying. Nothing will be sent unencrypted."}
+          {encryption.replaceDevice ? <Button variant="outline" size="sm" className="ml-2" disabled={replacingDevice} onClick={() => setReplaceDeviceOpen(true)}>Move encrypted chats here</Button>
+            : encryption.reconnect ? <Button variant="outline" size="sm" className="ml-2" onClick={encryption.reconnect}>Reconnect encryption</Button> : null}
         </div>
       )}
+
+      <AlertDialog open={replaceDeviceOpen} onOpenChange={setReplaceDeviceOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Move encrypted chats to this device?</AlertDialogTitle>
+            <AlertDialogDescription>Your other registered browser or phone will stop receiving new encrypted messages. Existing conversations and saved history are kept. Earlier messages can only be restored with keys already on this device or your personal backup recovery key.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep my existing device</AlertDialogCancel>
+            <AlertDialogAction disabled={replacingDevice} onClick={() => {
+              if (encryption.status !== 'setting-up' || !encryption.replaceDevice) return;
+              setReplacingDevice(true);
+              void encryption.replaceDevice().finally(() => setReplacingDevice(false));
+            }}>Confirm move</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <ChatCatchUp
         scope_type="direct"

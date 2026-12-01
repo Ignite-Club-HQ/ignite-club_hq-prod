@@ -234,6 +234,10 @@ export interface Main {
     [Request__2, bigint],
     Result__1_2
   >,
+  'begin_private_chat_device_replacement' : ActorMethod<
+    [Request__2, bigint],
+    Result__1_2
+  >,
   'block_user' : ActorMethod<[Principal], { 'Ok' : null } | { 'Err' : string }>,
   'broadcast_announcement' : ActorMethod<
     [string, Array<string>, boolean, string, string],
@@ -891,6 +895,14 @@ export interface Main {
     Result_4
   >,
   'read_private_chat_devices' : ActorMethod<[], Result__1>,
+  'read_private_chat_history_page' : ActorMethod<
+    [string, string, bigint, bigint, bigint],
+    Result_4
+  >,
+  'read_private_chat_history_state' : ActorMethod<
+    [string, string, bigint],
+    Result_1
+  >,
   'read_private_chat_packages' : ActorMethod<[string], Result_3>,
   'read_private_chat_setup' : ActorMethod<[string], Result_2>,
   'read_private_chat_spare_count' : ActorMethod<[], bigint>,
@@ -970,6 +982,7 @@ export interface Main {
     { 'Ok' : GroupMetadata } |
       { 'Err' : string }
   >,
+  'renew_private_chat' : ActorMethod<[string, string, bigint], Result_1>,
   'replay_scheduled_message' : ActorMethod<
     [string],
     { 'Ok' : ScheduledMessage } |
@@ -1353,6 +1366,7 @@ export type Result_1 = { 'Ok' : Session } |
   { 'Err' : string };
 export type Result_2 = {
     'Ok' : {
+      'renewal_required' : boolean,
       'packages' : Array<
         {
           'key_package_digest' : Uint8Array,
@@ -1363,6 +1377,7 @@ export type Result_2 = {
       'empty' : boolean,
       'enabled' : boolean,
       'session' : [] | [Session],
+      'generation_start_sequence' : bigint,
     }
   } |
   { 'Err' : string };

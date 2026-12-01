@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 
 const f = vi.hoisted(() => ({ acquire: vi.fn() }));
-vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire }));
+vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire, createAutomaticDevSetup: vi.fn() }));
 vi.mock('../wsRealtime', () => ({ subscribeChatPokes: () => () => undefined, isChatWsHealthy: () => true }));
 
 import { useEncryptedDm, isOptimisticSettled } from './useEncryptedDm';
@@ -42,6 +42,7 @@ describe('encryption inside the normal DM screen', () => {
     await waitFor(() => expect(result.current).toMatchObject({ status: 'setting-up', final: true }));
     await new Promise(r => setTimeout(r, 1800));
     expect(f.acquire).toHaveBeenCalledTimes(1);
+    expect(result.current).toHaveProperty('replaceDevice');
     unmount();
   });
 });

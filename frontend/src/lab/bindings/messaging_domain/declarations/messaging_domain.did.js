@@ -399,6 +399,7 @@ export const idlFactory = ({ IDL }) => {
   const Result_3 = IDL.Variant({ 'Ok' : IDL.Vec(Offer), 'Err' : IDL.Text });
   const Result_2 = IDL.Variant({
     'Ok' : IDL.Record({
+      'renewal_required' : IDL.Bool,
       'packages' : IDL.Vec(
         IDL.Record({
           'key_package_digest' : IDL.Vec(IDL.Nat8),
@@ -409,6 +410,7 @@ export const idlFactory = ({ IDL }) => {
       'empty' : IDL.Bool,
       'enabled' : IDL.Bool,
       'session' : IDL.Opt(Session),
+      'generation_start_sequence' : IDL.Nat64,
     }),
     'Err' : IDL.Text,
   });
@@ -527,6 +529,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'begin_private_chat_device_enrollment' : IDL.Func(
+        [Request__2, IDL.Nat64],
+        [Result__1_2],
+        [],
+      ),
+    'begin_private_chat_device_replacement' : IDL.Func(
         [Request__2, IDL.Nat64],
         [Result__1_2],
         [],
@@ -1347,6 +1354,16 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'read_private_chat_devices' : IDL.Func([], [Result__1], []),
+    'read_private_chat_history_page' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64, IDL.Nat64, IDL.Nat],
+        [Result_4],
+        [],
+      ),
+    'read_private_chat_history_state' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64],
+        [Result_1],
+        [],
+      ),
     'read_private_chat_packages' : IDL.Func([IDL.Text], [Result_3], []),
     'read_private_chat_setup' : IDL.Func([IDL.Text], [Result_2], []),
     'read_private_chat_spare_count' : IDL.Func([], [IDL.Nat], ['query']),
@@ -1440,6 +1457,11 @@ export const idlFactory = ({ IDL }) => {
     'remove_group_member' : IDL.Func(
         [IDL.Text, IDL.Principal],
         [IDL.Variant({ 'Ok' : GroupMetadata, 'Err' : IDL.Text })],
+        [],
+      ),
+    'renew_private_chat' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64],
+        [Result_1],
         [],
       ),
     'replay_scheduled_message' : IDL.Func(

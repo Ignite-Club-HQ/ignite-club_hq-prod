@@ -36,11 +36,17 @@ module {
     let identity = if prod "fyeax-jqaaa-aaac5-aaeaq-cai" else "h5lly-yyaaa-aaac5-aadqq-cai";
     "[\"ignite-private-conversation\",1,\"" # env # "\",\"https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net\",\"" # identity # "\",\"" # a # "\",\"" # conversation_id # "\"]"
   };
+  public func generationWireScope(authority : Principal, conversation_id : Text, revision : Nat64) : Text {
+    let original = wireScope(authority, conversation_id);
+    if (revision == 1) original else Text.trimEnd(original, #text("]")) # ",\"" # revision.toText() # "\"]"
+  };
   public func current(devices : Devices.Registry, member : Member) : Bool {
     let state = Devices.account(devices, member.owner);
     switch (Devices.active(state, member.device_id)) {
       case null false;
-      case (?d) state.revision == member.registry_revision and d.signing_key == member.signing_key;
+      // IDs and signing keys can never be reused. A pending challenge or
+      // additive enrollment must not revoke an immutable live credential.
+      case (?d) member.registry_revision > 0 and member.registry_revision <= state.revision and d.signing_key == member.signing_key;
     }
   };
   public func permitted(session : Session, devices : Devices.Registry, caller : Principal, device_id : Text) : Bool {
@@ -64,6 +70,10 @@ module {
       return #Err("Current enrolled devices required");
     switch (registry.get(conversation_id)) {
       case (?existing) {
+        if (existing.members.size() == 0 and existing.revision > 1) {
+          let updated = { existing with members; accepted = [caller] };
+          registry.add(conversation_id, updated); return #Ok(updated)
+        };
         if (existing.members == members and permitted(existing, devices, caller,
           (members.find(func m = m.owner == caller) ?? members[0]).device_id)) return #Ok(existing);
         return #Err("Encrypted conversation already bound");
@@ -76,6 +86,20 @@ module {
       accepted = [caller]; welcome = null; records = []; next_sequence = 1 };
     registry.add(conversation_id, session);
     #Ok(session)
+  };
+  // A generation transition is possible only after actual credential revocation.
+  // Preserve every historical receipt and global sequence; never reset the DM.
+  public func renew(registry : Registry, archives : Registry, devices : Devices.Registry,
+    caller : Principal, id : Text, participants : [Principal], device_id : Text, expected : Nat64) : Result<Session> {
+    let existing = registry.get(id) ?? return #Err("Encrypted conversation not found");
+    if (not sameAudience(existing, participants) or not participants.any(func p = p == caller) or
+      Devices.active(Devices.account(devices, caller), device_id) == null) return #Err("Current participant device required");
+    if (existing.revision != expected) return #Err("Encrypted generation changed; read setup again");
+    if (existing.members.size() != 2 or existing.members.all(func m = current(devices, m))) return #Err("Encrypted session renewal not required");
+    if (existing.revision >= 32) return #Err("Encrypted session renewal capacity reached");
+    archives.add(id # ":" # existing.revision.toText(), metadata(existing));
+    let updated = { existing with revision = existing.revision + 1; members = []; accepted = []; welcome = null };
+    registry.add(id, updated); #Ok(updated)
   };
   public func accept(registry : Registry, devices : Devices.Registry, caller : Principal,
     conversation_id : Text, device_id : Text, expected : Nat64) : Result<Session> {
@@ -116,7 +140,7 @@ module {
     let h = envelope.header;
     if (h.sender != caller or not permitted(session, devices, caller, h.sender_device_id) or not ready(session))
       return #Err("Encrypted message access denied");
-    if (h.conversation != wireScope(authority, conversation_id) or h.revision != session.revision or h.epoch != session.epoch or
+    if (h.conversation != generationWireScope(authority, conversation_id, session.revision) or h.revision != session.revision or h.epoch != session.epoch or
       not Devices.validId(h.message_id) or envelope.ciphertext.size() == 0 or envelope.ciphertext.size() > MAX_CIPHERTEXT_BYTES)
       return #Err("Invalid encrypted message scope or size");
     switch (session.records.find(func r = r.envelope.header.message_id == h.message_id)) {

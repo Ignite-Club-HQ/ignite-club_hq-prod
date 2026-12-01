@@ -67,6 +67,8 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let removalReceiver = RemovalReceiver.Gate(AccountProtection.removalEnabled(accountProtectionMode), accountAdmissionAuthority, removal_intents, removal_subjects, removal_active);
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
   var private_chat_devices : PrivateChatDevices.Registry;
+  var private_chat_replacement_confirmations : Map.Map<Principal, PrivateChatDevices.Challenge>;
+  var private_chat_archives : PrivateChatCiphertext.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   var private_chat_packages : PrivateChatPackages.Registry;
   var private_chat_spares : PrivateChatPackages.Spares;
@@ -1267,9 +1269,11 @@ persistent actor class Main(governorInit : Principal) = this {
     for (conversation in conversations.values()) {
       if (inDoomed(conversation.id)) {
         ignore private_chat_ciphertext.remove(conversation.id);
+        for (generation in Nat.range(1, 33)) { ignore private_chat_archives.remove(conversation.id # ":" # generation.toText()) };
         for (participant in conversation.participants.values()) {
           ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
           ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
+          for (generation in Nat.range(1, 33)) { ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant) # ":retired:" # generation.toText()) };
         };
       };
     };
@@ -4962,10 +4966,13 @@ persistent actor class Main(governorInit : Principal) = this {
         let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
         // App-admin status lives on club_domain; the local roles mirror is
         // empty for secure-sign-in accounts and must not decide this.
-        let appAdmin = isGovernor(caller) or hasRole(caller, "app_admin", null, null) or (switch (await clubDomainRef()) {
-          case null false;
-          case (?cd) { try { if (accountAdmissionEnabled) await cd.read_account_is_app_admin(caller) else await cd.is_app_admin(caller) } catch (_) { false } };
-        });
+        if (conversation.club_id != "dm" or conversation.team_id != null or not conversation.participants.any(func p = p == caller)) return #Err("Exact participant-only DM required");
+        // The live authority is mandatory: stale local mirrors/governor status
+        // are not a substitute for a participant's current global admin grant.
+        let cd = (await clubDomainRef()) ?? return #Err("App-admin authority unavailable; nothing was changed");
+        let appAdmin = try { if (accountAdmissionEnabled) await cd.read_account_is_app_admin(caller) else await cd.is_app_admin(caller) }
+          catch (_) { return #Err("App-admin authority unavailable; nothing was changed") };
+        if (removalReceiver.denied(caller) or convFenced(conversation_id)) return #Err("Conversation authorization changed; nothing was changed");
         let ?current = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
         if (not DirectConversationDeletion.canDeleteEveryone(caller, current, appAdmin)) return #Err("Participant app admin required");
         let deletedAt = nowMs();
@@ -6860,7 +6867,7 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
-  include PrivateChatDeviceEndpoints(private_chat_devices, Principal.fromActor(this), privateChatTarget,
+  include PrivateChatDeviceEndpoints(private_chat_devices, private_chat_replacement_confirmations, Principal.fromActor(this), privateChatTarget,
     privateChatCaller, admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
   func privateChatParticipants(id : Text) : [Principal] {
     switch (conversations.find(func c = c.id == id)) {
@@ -6919,7 +6926,7 @@ persistent actor class Main(governorInit : Principal) = this {
       } catch (_) {};
     } finally { removalReceiver.leave(sender) }
   };
-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_archives, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
     removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, privateChatMessageCommitted, encryptedMessageVisible);
   func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };

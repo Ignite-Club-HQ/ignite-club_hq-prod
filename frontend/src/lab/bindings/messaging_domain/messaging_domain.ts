@@ -69,6 +69,7 @@ export interface WebsocketMessage {
 export type Result_2 = {
     __kind__: "Ok";
     Ok: {
+        renewal_required: boolean;
         packages: Array<{
             key_package_digest: Uint8Array;
             owner: Principal;
@@ -77,6 +78,7 @@ export type Result_2 = {
         empty: boolean;
         enabled: boolean;
         session?: Session;
+        generation_start_sequence: bigint;
     };
 } | {
     __kind__: "Err";
@@ -310,6 +312,7 @@ export interface MainInterface {
         Err: string;
     }>;
     begin_private_chat_device_enrollment(request: Request__2, expected: bigint): Promise<Result__1_2>;
+    begin_private_chat_device_replacement(request: Request__2, expected: bigint): Promise<Result__1_2>;
     block_user(user: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1180,6 +1183,8 @@ export interface MainInterface {
     read_private_chat_ciphertext(conversation_id: string, device_id: string, message_id: string): Promise<Result_5>;
     read_private_chat_ciphertext_page(conversation_id: string, device_id: string, after: bigint, limit: bigint): Promise<Result_4>;
     read_private_chat_devices(): Promise<Result__1>;
+    read_private_chat_history_page(conversation_id: string, device_id: string, generation: bigint, after: bigint, limit: bigint): Promise<Result_4>;
+    read_private_chat_history_state(conversation_id: string, device_id: string, generation: bigint): Promise<Result_1>;
     read_private_chat_packages(conversation_id: string): Promise<Result_3>;
     read_private_chat_setup(conversation_id: string): Promise<Result_2>;
     read_private_chat_spare_count(): Promise<bigint>;
@@ -1283,6 +1288,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    renew_private_chat(conversation_id: string, device_id: string, expected: bigint): Promise<Result_1>;
     replay_scheduled_message(id: string): Promise<{
         __kind__: "Ok";
         Ok: ScheduledMessage;
@@ -1987,6 +1993,10 @@ export class Messaging_domain implements messaging_domainInterface {
     }
     async begin_private_chat_device_enrollment(arg0: Request__2, arg1: bigint): Promise<Result__1_2> {
         const result = await this.actor.begin_private_chat_device_enrollment(to_candid_Request__2_n13(arg0), arg1);
+        return from_candid_Result__1_2_n15(result);
+    }
+    async begin_private_chat_device_replacement(arg0: Request__2, arg1: bigint): Promise<Result__1_2> {
+        const result = await this.actor.begin_private_chat_device_replacement(to_candid_Request__2_n13(arg0), arg1);
         return from_candid_Result__1_2_n15(result);
     }
     async block_user(arg0: Principal): Promise<{
@@ -3299,6 +3309,14 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.read_private_chat_devices();
         return from_candid_Result__1_n153(result);
     }
+    async read_private_chat_history_page(arg0: string, arg1: string, arg2: bigint, arg3: bigint, arg4: bigint): Promise<Result_4> {
+        const result = await this.actor.read_private_chat_history_page(arg0, arg1, arg2, arg3, arg4);
+        return from_candid_Result_4_n149(result);
+    }
+    async read_private_chat_history_state(arg0: string, arg1: string, arg2: bigint): Promise<Result_1> {
+        const result = await this.actor.read_private_chat_history_state(arg0, arg1, arg2);
+        return from_candid_Result_1_n1(result);
+    }
     async read_private_chat_packages(arg0: string): Promise<Result_3> {
         const result = await this.actor.read_private_chat_packages(arg0);
         return from_candid_Result_3_n159(result);
@@ -3455,6 +3473,10 @@ export class Messaging_domain implements messaging_domainInterface {
     }> {
         const result = await this.actor.remove_group_member(arg0, arg1);
         return from_candid_variant_n7(result);
+    }
+    async renew_private_chat(arg0: string, arg1: string, arg2: bigint): Promise<Result_1> {
+        const result = await this.actor.renew_private_chat(arg0, arg1, arg2);
+        return from_candid_Result_1_n1(result);
     }
     async replay_scheduled_message(arg0: string): Promise<{
         __kind__: "Ok";
@@ -4246,6 +4268,7 @@ function from_candid_record_n156(value: {
     };
 }
 function from_candid_record_n163(value: {
+    renewal_required: boolean;
     packages: Array<{
         key_package_digest: Uint8Array;
         owner: Principal;
@@ -4254,7 +4277,9 @@ function from_candid_record_n163(value: {
     empty: boolean;
     enabled: boolean;
     session: [] | [_Session];
+    generation_start_sequence: bigint;
 }): {
+    renewal_required: boolean;
     packages: Array<{
         key_package_digest: Uint8Array;
         owner: Principal;
@@ -4263,12 +4288,15 @@ function from_candid_record_n163(value: {
     empty: boolean;
     enabled: boolean;
     session?: Session;
+    generation_start_sequence: bigint;
 } {
     return {
+        renewal_required: value.renewal_required,
         packages: value.packages,
         empty: value.empty,
         enabled: value.enabled,
-        session: record_opt_to_undefined(from_candid_opt_n164(value.session))
+        session: record_opt_to_undefined(from_candid_opt_n164(value.session)),
+        generation_start_sequence: value.generation_start_sequence
     };
 }
 function from_candid_record_n168(value: {
@@ -5372,6 +5400,7 @@ function from_candid_variant_n160(value: {
 }
 function from_candid_variant_n162(value: {
     Ok: {
+        renewal_required: boolean;
         packages: Array<{
             key_package_digest: Uint8Array;
             owner: Principal;
@@ -5380,12 +5409,14 @@ function from_candid_variant_n162(value: {
         empty: boolean;
         enabled: boolean;
         session: [] | [_Session];
+        generation_start_sequence: bigint;
     };
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
     Ok: {
+        renewal_required: boolean;
         packages: Array<{
             key_package_digest: Uint8Array;
             owner: Principal;
@@ -5394,6 +5425,7 @@ function from_candid_variant_n162(value: {
         empty: boolean;
         enabled: boolean;
         session?: Session;
+        generation_start_sequence: bigint;
     };
 } | {
     __kind__: "Err";

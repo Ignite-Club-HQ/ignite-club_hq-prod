@@ -23,15 +23,17 @@ export type PrivateChatScope = Readonly<{
   principal: string;
   deviceId: string;
   conversationId: string;
+  generation?: string;
 }>;
 
 export class PrivateChatError extends Error {
-  constructor(public readonly stage: 'scope' | 'link' | 'replaced' | 'peerChanged' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker', public readonly operation?: string) {
+  constructor(public readonly stage: 'scope' | 'link' | 'replaced' | 'replacement' | 'peerChanged' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker', public readonly operation?: string) {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
       replaced: 'Your encrypted chats moved to a newer browser or phone, so this one no longer receives them. Use Ignite there for encrypted chats. Nothing was sent.',
-      peerChanged: 'Security notice: one of you moved encrypted chat to a new browser or phone, so this encrypted chat has ended. Start a new chat to keep talking securely. Nothing was sent.',
+      replacement: 'Encrypted chats are registered on another browser or phone. Confirm moving them here, or continue on that device. Nothing was sent.',
+      peerChanged: 'One of you changed devices. Reconnect encryption to continue in this conversation. Your saved history is kept. Nothing was sent.',
       storage: 'Your private chat could not be saved securely. Free some device space and try again.',
       conflict: 'This private chat changed on another tab. Reopen it before sending.',
       session: 'This private-chat session has ended. Sign in again before continuing.',
@@ -69,8 +71,10 @@ export function scopeKey(scope: PrivateChatScope): string {
   if (releasedEnvironmentFor(scope.host, scope.identityCanister, scope.messagingCanister) !== scope.environment) {
     throw new PrivateChatError('scope');
   }
+  const generation = scope.generation ?? '1';
+  if (decimal(generation) < 1n || decimal(generation) > 32n) throw new PrivateChatError('scope');
   return JSON.stringify(['ignite-private-chat', 1, scope.environment, scope.host, scope.identityCanister,
-    scope.messagingCanister, canonicalPrincipal(scope.principal), boundedId(scope.deviceId), boundedId(scope.conversationId)]);
+    scope.messagingCanister, canonicalPrincipal(scope.principal), boundedId(scope.deviceId), boundedId(scope.conversationId), ...(generation === '1' ? [] : [generation])]);
 }
 
 export function bytes(value: Uint8Array): ArrayBuffer {
@@ -82,7 +86,7 @@ export function bytes(value: Uint8Array): ArrayBuffer {
 export function conversationKey(scope: PrivateChatScope): string {
   scopeKey(scope);
   return JSON.stringify(['ignite-private-conversation', 1, scope.environment, scope.host,
-    scope.identityCanister, scope.messagingCanister, scope.conversationId]);
+    scope.identityCanister, scope.messagingCanister, scope.conversationId, ...((scope.generation ?? '1') === '1' ? [] : [scope.generation])]);
 }
 
 // A compile-time hold, deliberately not configurable via URL, localStorage or env.
