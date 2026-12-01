@@ -681,12 +681,15 @@ export default function MessagesPage() {
       unsubscribe = ws.subscribeChatPokes(poke => {
         const key = ["dm-conversations", account];
         const current = queryClient.getQueryData<any[]>(key);
-        if (poke.sequence === 0n && current?.some(row => row.id === poke.conversation_id)) {
+        const known = current?.some(row => row.id === poke.conversation_id);
+        if (poke.sequence === 0n && known) {
           dm.invalidateDmConversation(account, poke.conversation_id);
           queryClient.setQueryData<any[]>(key, rows => rows?.map(row =>
             row.id === poke.conversation_id ? { ...row, last_message: null } : row));
         }
-        if (current?.some(row => row.id === poke.conversation_id)) void queryClient.invalidateQueries({ queryKey: key });
+        if (known || poke.conversation_id.startsWith("dm-")) {
+          queueChatInvalidation(queryClient, [key, notificationKeys.messageUnreadFor(account)]);
+        }
       });
     }).catch(() => undefined);
     return () => { retired = true; unsubscribe?.(); };

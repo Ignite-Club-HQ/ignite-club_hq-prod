@@ -1,4 +1,5 @@
 import type { FeatureBackendContext } from "../featureRouter";
+import { capturePrivateProfileSession } from "../privateProfileSession";
 import { readEncryptedPreview, rememberEncryptedPreview, type EncryptedPreview } from './encryptedPreviewMemory';
 
 /** Confirmed history only; an in-flight outgoing message is not a saved preview. */
@@ -36,8 +37,11 @@ export async function latestEncryptedInboxPreview(ctx: FeatureBackendContext, us
 }
 
 async function refreshEncryptedInboxPreview(ctx: FeatureBackendContext, userId: string, conversationId: string, count: number): Promise<EncryptedPreview | undefined> {
+  const requireCurrentSession = capturePrivateProfileSession();
   const { readEncryptedDmPreview } = await import("./automaticSetup");
+  requireCurrentSession();
   const latest = await readEncryptedDmPreview(ctx, userId, conversationId);
+  requireCurrentSession();
   if (!latest) return undefined;
   const preview = { text: latest.body, sentAtMs: latest.sentAtMs, authorId: latest.author, count };
   rememberEncryptedPreview(userId, conversationId, preview);

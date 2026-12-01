@@ -844,6 +844,20 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_my_vetkeys_dm_inbox' : ActorMethod<
+    [number],
+    {
+        'Ok' : Array<
+          {
+            'conversation_id' : string,
+            'peer' : Principal,
+            'message_count' : bigint,
+            'last_message_at_ms' : bigint,
+          }
+        >
+      } |
+      { 'Err' : string }
+  >,
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_name_preparation' : ActorMethod<
     [Request],

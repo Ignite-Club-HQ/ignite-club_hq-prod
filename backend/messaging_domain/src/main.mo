@@ -6834,6 +6834,13 @@ persistent actor class Main(governorInit : Principal) = this {
     if (configured != ?caller) return false;
     if (not removalReceiver.enter(subject)) return false;
     try {
+      if (dmConfigured and (Text.startsWith(conversation_id, #text "dm-v2-") or vetkeys_dm_threads.containsKey(conversation_id))) {
+        try { ignore await* authorizeVetKeysDm(subject, conversation_id) } catch (_) { return false };
+        let ?thread = vetkeys_dm_threads.get(conversation_id) else return false;
+        let ?latest = VetKeysDmStore.latest(thread) else return false;
+        return configured == notificationQueueCanister and encryptedMessageVisible(subject, conversation_id, latest.created_at_ms) and
+          not mutePreferences.any(func m = m.user == subject and m.conversation_id == conversation_id and m.muted);
+      };
       await admitAccount(subject);
       try { await* requireChatAccess(subject, conversation_id) } catch (_) { return false };
       configured == notificationQueueCanister and not removalReceiver.denied(subject) and not convFenced(conversation_id) and
@@ -7067,6 +7074,38 @@ persistent actor class Main(governorInit : Principal) = this {
       let ?row = VetKeysDmStore.byId(thread, message_id) else return #Ok(null);
       #Ok(if (encryptedMessageVisible(caller, id, row.created_at_ms)) ?row else null)
     } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  // Personal DMs have their own newest-first inventory. A new one-message
+  // thread must not compete with the sequence numbers of club and team chats.
+  public shared ({ caller }) func read_my_vetkeys_dm_inbox(limit : Nat16) : async {
+    #Ok : [{ conversation_id : Text; peer : Principal; message_count : Nat; last_message_at_ms : Nat64 }]; #Err : Text
+  } {
+    if (not dmConfigured or not dm_legacy_retired or caller.isAnonymous()) return #Err("Encrypted DM is unavailable");
+    if (limit == 0 or limit > 100) return #Err("Invalid DM inbox size");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let rows = List.empty<{ conversation_id : Text; peer : Principal; message_count : Nat; last_message_at_ms : Nat64 }>();
+      for (conversation in conversations.values()) {
+        if (conversation.participants.any(func p = p == caller)) {
+          let id = conversation.id;
+          let ?thread = vetkeys_dm_threads.get(id) else continue;
+          let ?latest = VetKeysDmStore.latest(thread) else continue;
+          let cutoff = dmCutoff(caller, id);
+          if (not encryptedMessageVisible(caller, id, latest.created_at_ms) or dmPair(caller, id) == null) continue;
+          let ?peer = conversation.participants.find(func p = p != caller) else continue;
+          rows.add({ conversation_id = id; peer; message_count = VetKeysDmStore.visibleCount(thread, cutoff); last_message_at_ms = latest.created_at_ms });
+        };
+      };
+      let sorted = rows.toArray().sort(func(a, b) {
+        switch (Nat64.compare(b.last_message_at_ms, a.last_message_at_ms)) {
+          case (#equal) Text.compare(a.conversation_id, b.conversation_id);
+          case (order) order;
+        }
+      });
+      #Ok(sorted.sliceToArray(0, Nat.min(sorted.size(), Nat16.toNat(limit))))
+    } catch (_) { #Err("DM inbox unavailable") } finally { removalReceiver.leave(caller) }
   };
 
   public shared ({ caller }) func read_dm_vetkeys_activity(ids : [Text]) : async [{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }] {

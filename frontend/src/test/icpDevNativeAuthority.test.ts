@@ -8,6 +8,13 @@ describe('ICP native reservation adapter', () => {
     expect(result?.device.user).toBe('user-1'); expect(result?.device.token).toBe('fake-token');
     expect(result?.payload.data.url).toBe('/messages?conversation=chat-1&message=message-1');
   });
+  it('opens the encrypted conversation with the message ID and a generic preview', async () => {
+    const actor = { reserve_native_push: vi.fn().mockResolvedValue({ Ok: [{ ...row, scope: 'dm-v2-42',
+      related_id: ['dm-v2-42'], key: 'encrypted-dm-v2-42-message-1', body: ['New encrypted message'] }] }), settle_native_push: vi.fn() };
+    const result = await createNativeQueueAuthority(actor).reserveNext();
+    expect(result?.payload.data.url).toBe('/messages/dm/dm-v2-42?message=message-1');
+    expect(result?.payload.notification.body).toBe('New encrypted message');
+  });
   it('fails closed on older or refusing canisters', async () => {
     const actor = { reserve_native_push: vi.fn().mockResolvedValue({ Err: 'refused' }), settle_native_push: vi.fn() };
     await expect(createNativeQueueAuthority(actor).reserveNext()).rejects.toThrow();

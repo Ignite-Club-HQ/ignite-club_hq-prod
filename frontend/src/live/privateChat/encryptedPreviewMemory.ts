@@ -31,8 +31,12 @@ export function clearEncryptedPreviews(): void {
   pendingNotify();
 }
 
-export function clearEncryptedThread(userId: string, conversationId: string): void {
+export function clearEncryptedPreview(userId: string, conversationId: string): void {
   if (owner === userId) previews.delete(conversationId);
+}
+
+export function clearEncryptedThread(userId: string, conversationId: string): void {
+  clearEncryptedPreview(userId, conversationId);
   pendingSends.delete(pendingKey(userId, conversationId));
   pendingNotify();
 }

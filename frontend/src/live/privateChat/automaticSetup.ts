@@ -3,7 +3,7 @@ import type { IcpTargetConfig } from "../targetRegistry";
 import { EncryptedScreenSession } from "./screenSession";
 import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
-import { clearEncryptedPreviews, clearEncryptedThread } from "./encryptedPreviewMemory";
+import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread } from "./encryptedPreviewMemory";
 
 const devPiiByMessaging: Readonly<Record<string, string>> = {
   "gzgek-byaaa-aaac5-aadwq-cai": "ekzhk-jaaaa-aaac5-aadya-cai",
@@ -84,7 +84,7 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
   const transport = await connection(userId, conversationId);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const session = new EncryptedScreenSession({ principal: userId, conversationId }, transport,
-    () => clearEncryptedThread(userId, conversationId));
+    () => clearEncryptedPreview(userId, conversationId));
   active.add(session);
   return { session, close: () => { active.delete(session); session.close(); } };
 }
@@ -95,7 +95,7 @@ export async function readEncryptedDmPreview(ctx: FeatureBackendContext, userId:
     return (await transport.readPage({ latest: null }, 1)).messages[0];
   } catch (error) {
     transport.invalidate();
-    clearEncryptedThread(userId, conversationId);
+    clearEncryptedPreview(userId, conversationId);
     throw error;
   }
 }

@@ -26,7 +26,8 @@ export interface InboxClubFilterRow {
 
 export interface InboxDirectMessageFilterRow {
   id: string;
-  last_message?: { created_at?: string | null } | null;
+  updated_at?: string | null;
+  last_message?: { created_at?: string | null; encrypted_message_count?: number } | null;
   other_user?: { id?: string | null; display_name?: string | null } | null;
 }
 
@@ -180,7 +181,9 @@ export function filterInboxDirectMessages<TConversation extends InboxDirectMessa
   return options.conversations.filter((conversation) => {
     if (!isHiddenConversationVisible({
       hiddenAt: hiddenMap?.get(conversation.id),
-      lastMessageAt: conversation.last_message?.created_at,
+      lastMessageAt: conversation.last_message?.encrypted_message_count
+        ? conversation.updated_at ?? conversation.last_message.created_at
+        : conversation.last_message?.created_at,
       hasSearchQuery: !!query,
     })) return false;
 

@@ -5,6 +5,7 @@ import BroadcastErasure "../../shared/BroadcastErasure";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Map "mo:core/Map";
+import List "mo:core/List";
 import Error "mo:core/Error";
 import Iter "mo:core/Iter";
 import PrimMem "mo:⛔";
@@ -527,6 +528,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
+    if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
@@ -566,7 +568,7 @@ persistent actor class Main(governorInit : Principal) = this {
           created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
         };
         items := items.concat([notification]);
-        wakeNativeSender<system>();
+        if (not openCloudDevNativeQueue) wakeNativeSender<system>();
         #Ok(notification)
       };
     }
@@ -591,6 +593,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
+    if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
@@ -666,7 +669,7 @@ persistent actor class Main(governorInit : Principal) = this {
             };
             items := items.concat([notification]);
             created += 1;
-            wakeNativeSender<system>();
+            if (not openCloudDevNativeQueue) wakeNativeSender<system>();
           };
         };
       };
@@ -793,14 +796,14 @@ persistent actor class Main(governorInit : Principal) = this {
     authenticated(caller);
     if (limit == 0 or limit > 500) { return #Err("Invalid page size") };
     if (not (do { let removalReply = await ownsInbox(caller, user); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply })) return #Err("Not your inbox or account unavailable");
-    var res : [Types.Notification] = [];
-    for (item in items.values()) {
-      let clubOk = switch (club) { case (?c) { item.club == c }; case null { true } };
-      if (res.size() < Nat16.toNat(limit) and item.user == user and clubOk) {
-        res := res.concat([item]);
-      };
+    let res = List.empty<Types.Notification>();
+    var remaining = items.size();
+    while (remaining > 0 and res.size() < Nat16.toNat(limit)) {
+      remaining -= 1;
+      let item = items[remaining];
+      if (item.user == user and (club == null or club == ?item.club)) res.add(item);
     };
-    #Ok(res)
+    #Ok(res.toArray())
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1678,6 +1681,9 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?md) { md.equal(caller) };
       case null { false };
     };
+    if (openCloudDevNativeQueue and not fromMessagingDomain and Text.startsWith(message_id, #text "encrypted-")) {
+      return #Err("Encrypted DM notices require the messaging authority");
+    };
     if (not fromMessagingDomain and Principal.toText(caller) != sender) {
       return #Err("Sender must match caller");
     };
@@ -1721,7 +1727,7 @@ persistent actor class Main(governorInit : Principal) = this {
             };
             items := items.concat([notification]);
             created += 1;
-            wakeNativeSender<system>();
+            if (nativeNotificationKindAllowed(notification)) wakeNativeSender<system>();
           };
         };
       };
@@ -1787,15 +1793,30 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let liveGroupNativeQueues = ["zu4gk-vqaaa-aaaal-qxp5a-cai"];
   func isLiveNativeQueue(me : Text) : Bool { me == liveNativeQueue or liveGroupNativeQueues.find(func q = q == me) != null };
   transient let liveNativeRecipients = ["uuq6o-np4vy-sv6o7-ongim-26u3l-uje3n-abouz-7fi33-fwbkk-np27z-rae"];
+  transient let openCloudDevNativeQueue =
+    accountAdmissionAuthority == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai") and
+    (Principal.fromActor(this).toText() == "gxejc-2iaaa-aaac5-aadxq-cai" or
+     Principal.fromActor(this).toText() == "fouiy-qaaaa-aaac5-aad6a-cai");
+  func restrictedDevPushFields(id : Text, key : Text, kind : Text) : Bool {
+    kind == "native_test" or Text.startsWith(id, #text "chat-encrypted-") or Text.startsWith(key, #text "encrypted-")
+  };
+  func nativeNotificationKindAllowed(item : Types.Notification) : Bool {
+    if (not openCloudDevNativeQueue) return true;
+    if (item.kind == "native_test") {
+      return item.id == item.idempotency_key and Text.startsWith(item.id, #text ("native-test-" # item.user # "-"))
+    };
+    item.kind == "message_chat" and Text.startsWith(item.idempotency_key, #text "encrypted-") and
+      item.id == "chat-" # item.idempotency_key # "-" # item.user
+  };
   func nativeSenderUrl() : ?Text {
     let me = Principal.fromActor(this).toText();
-    if (me == "jfcdq-yiaaa-aaaal-qxloa-cai") return ?"https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/icp-dev-push-sender";
+    if (me == "jfcdq-yiaaa-aaaal-qxloa-cai" or openCloudDevNativeQueue) return ?"https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/icp-dev-push-sender";
     if (isLiveNativeQueue(me)) return ?"https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/icp-dev-push-sender";
     null
   };
   func nativeRecipientAllowed(user : Text) : Bool {
-    NativeRolloutPolicy.allowed(isLiveNativeQueue(Principal.fromActor(this).toText()),
-      liveNativeRecipients.find(func r = r == user) != null, nativePushRollout)
+    NativeRolloutPolicy.allowed(openCloudDevNativeQueue or isLiveNativeQueue(Principal.fromActor(this).toText()),
+      not openCloudDevNativeQueue and liveNativeRecipients.find(func r = r == user) != null, nativePushRollout)
   };
   // Separate governor action; code upgrades leave the pilot restriction intact.
   public shared ({ caller }) func configure_native_push_rollout(enabled : Bool, expected_worker : Principal) : async { #Ok : Nat64; #Err : Text } {
@@ -1934,6 +1955,7 @@ persistent actor class Main(governorInit : Principal) = this {
       rehearsalClaimCursor := (rehearsalClaimCursor + 1) % count;
       scanned += 1;
       if (captured.status != #Pending or isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user)) continue;
+      if (not nativeNotificationKindAllowed(captured)) continue;
       let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
       if (not NativeRolloutPolicy.eligible(nativePushRollout, captured.created_at_ms, stamp)) {
         let oldIndex = findIndex(captured.id) ?? continue;
@@ -2543,7 +2565,8 @@ persistent actor class Main(governorInit : Principal) = this {
       let item = items[nativeBackupCursor % count];
       nativeBackupCursor += 1;
       scanned += 1;
-      if (NativeWakePolicy.waiting(item.status == #Pending, nativeRecipientAllowed(item.user), recipientFenced(item.user))) {
+      if (nativeNotificationKindAllowed(item) and
+        NativeWakePolicy.waiting(item.status == #Pending, nativeRecipientAllowed(item.user), recipientFenced(item.user))) {
         wakeNativeSender<system>();
         return
       }
