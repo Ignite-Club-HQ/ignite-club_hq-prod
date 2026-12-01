@@ -407,75 +407,46 @@ export default function ClubDetailPage() {
       // identity-access profiles (same source as the member count).
       if (isIcpAccount) {
         const { icpCtx, icpListTeams } = await import("@/lib/icpClubTeamLookup");
-        const { listLiveTeamRoleGrants } = await import("@/live/features/membership");
         const { listLiveProfilesByIds } = await import("@/live/features/identityAccessClient");
+        const { readMembershipInScope } = await import("@/live/membershipRouting");
+        const { connectLiveClubDomain } = await import("@/live/domains");
+        const { unwrapCandid } = await import("@/live/features/candid");
+        if (!id) return [];
+        const clubId = id;
         const ctx = await icpCtx();
-        const teamList = await icpListTeams(id!);
-        const grantLists = await Promise.all(
-          teamList.map(async (t: any) => ({
-            team: t,
-            grants: (await listLiveTeamRoleGrants(ctx, t.id).catch(() => [])) as any[],
-          })),
-        );
-        const userOf = (g: any): string =>
-          g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
-        const { accountIdForPrincipal } = await import("@/live/features/identityAccessClient");
-        const selfIds = new Set<string>([user?.id, user?.id ? `principal:${user.id}` : null, (myProfile as any)?.id].filter(Boolean) as string[]);
-        if (user?.id) { const a = await accountIdForPrincipal(user.id); if (a) selfIds.add(a); }
-        // Club-level grants (e.g. club_admin for the creator, members added
-        // straight to the club) have no team. Read them BEFORE the name lookup
-        // so those members' names are requested too.
-        // The full list is club-admin-only; fall back to the caller's own grants.
-        const { listLiveRoleGrants, getLiveMyRoleGrants } = await import("@/live/features/membership");
-        let clubGrants: any[] = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
-        if (!clubGrants.length) {
-          const mine = ((await getLiveMyRoleGrants(ctx).catch(() => [])) as any[]) ?? [];
-          const selfUid = Array.from(selfIds)[0] ?? user?.id ?? "";
-          clubGrants = mine
-            .filter((g) => (g.club?.[0] ?? null) === id)
-            .map((g) => ({ ...g, account_id: g.account_id ?? selfUid }));
-        }
-        const ids = Array.from(new Set([
-          ...grantLists.flatMap((l) => l.grants.map(userOf)),
-          ...clubGrants.filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team)).map(userOf),
-        ].filter(Boolean)));
-        const profiles = (await listLiveProfilesByIds(ctx, ids, { clubId: id! }).catch(() => [])) as any[];
-        const byId = new Map(profiles.map((p) => [p.account_id, p]));
-        for (const sid of selfIds) {
-          const cur = byId.get(sid);
-          if ((!cur || !cur.display_name) && myProfile?.display_name) byId.set(sid, { ...(cur ?? {}), account_id: sid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
-        }
-        const clubLevel = clubGrants
-          .filter((g) => !(Array.isArray(g.team) ? g.team[0] : g.team))
-          .map((g) => {
-            const uid = userOf(g);
-            if (!byId.has(uid) && selfIds.has(uid) && myProfile?.display_name) byId.set(uid, { account_id: uid, display_name: myProfile.display_name, avatar_url: (myProfile as any).avatar_url ?? null });
-            const p = byId.get(uid);
+        const teamList = await icpListTeams(clubId);
+        return readMembershipInScope(ctx, { clubId }, async (clubCtx) => {
+          const { actor } = await connectLiveClubDomain(clubCtx.target, clubCtx.identity);
+          // One authorized roster includes both club and team roles. Never turn
+          // a failed team read into an empty list that leaves only "member".
+          const grants = unwrapCandid(await actor.read_account_list_role_grants(clubId), "Read club member roles")
+            .filter((grant) => grant.club[0] === clubId);
+          const ids = Array.from(new Set(grants.map((grant) => grant.account_id)));
+          const profiles = await listLiveProfilesByIds(clubCtx, ids, { clubId });
+          const byId = new Map(profiles.map((profile) => [profile.account_id, profile]));
+          const teamsById = new Map(teamList.map((team) => [team.id, team]));
+          return grants.map((grant) => {
+            const uid = grant.account_id;
+            const profile = byId.get(uid);
+            const teamId = grant.team[0] ?? null;
+            const team = teamId ? teamsById.get(teamId) : null;
+            const isSelf = uid === user?.id || uid === `principal:${user?.id}` || uid === myProfile?.id;
             return {
-              id: `club:${uid}:${g.role}`,
+              id: `${teamId ?? "club"}:${uid}:${grant.role}`,
               user_id: uid,
-              role: g.role,
-              team_id: null,
-              club_id: id!,
-              profiles: { id: uid, display_name: p?.display_name ?? null, avatar_url: p?.avatar_ref?.[0] ?? p?.avatar_url ?? null, ignite_points: 0 },
-              teams: null,
+              role: grant.role,
+              team_id: teamId,
+              club_id: clubId,
+              profiles: {
+                id: uid,
+                display_name: profile?.display_name || (isSelf ? myProfile?.display_name : null) || null,
+                avatar_url: profile?.avatar_ref?.[0] ?? null,
+                ignite_points: 0,
+              },
+              teams: team ? { id: team.id, name: team.name } : null,
             };
           });
-        return [...clubLevel, ...grantLists.flatMap(({ team, grants }) =>
-          grants.map((g) => {
-            const uid = userOf(g);
-            const p = byId.get(uid);
-            return {
-              id: `${team.id}:${uid}:${g.role}`,
-              user_id: uid,
-              role: g.role,
-              team_id: team.id,
-              club_id: id!,
-              profiles: { id: uid, display_name: p?.display_name ?? null, avatar_url: p?.avatar_ref?.[0] ?? p?.avatar_url ?? null, ignite_points: 0 },
-              teams: { id: team.id, name: team.name },
-            };
-          }),
-        )] as any[];
+        });
       }
       // First get team IDs for this club
       const { data: teamsData } = await supabase

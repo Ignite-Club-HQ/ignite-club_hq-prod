@@ -10,6 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import PendingInviteCard from "@/components/PendingInviteCard";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { friendlyQueryErrorMessage } from "@/lib/friendlyQueryError";
+import { assignedMemberRoles } from "./assignedMemberRoles";
 
 const AddClubAdminSheet = lazyWithRetry(() => import("@/components/AddClubAdminSheet"));
 
@@ -72,7 +73,7 @@ function filterEntries(
   return entries.filter(([, member]) => {
     const name = member.profile?.display_name?.toLowerCase() || "";
     if (name.includes(q)) return true;
-    return member.roles?.some((roleItem) => {
+    return assignedMemberRoles(member.roles ?? []).some((roleItem) => {
       const role = roleItem.role?.replace(/_/g, " ").toLowerCase() || "";
       const scope = roleItem.scopeName?.toLowerCase() || "";
       const team = roleItem.teamName?.toLowerCase() || "";
@@ -81,7 +82,8 @@ function filterEntries(
   });
 }
 
-function MemberCard({ userId, member }: { userId: string; member: ClubMemberEntry }) {
+function MemberCard({ member }: { userId: string; member: ClubMemberEntry }) {
+  const roles = assignedMemberRoles(member.roles ?? []);
   return (
     <Card>
       <CardContent className="p-3 flex items-center gap-3">
@@ -94,7 +96,7 @@ function MemberCard({ userId, member }: { userId: string; member: ClubMemberEntr
         <div className="flex-1 min-w-0">
           <p className="font-medium text-sm">{member.profile?.display_name || "Unknown User"}</p>
           <div className="flex flex-wrap gap-1 mt-1">
-            {member.roles?.map((roleItem) => {
+            {roles.map((roleItem) => {
               const colorClass = ROLE_COLORS[roleItem.role] || ROLE_COLORS.basic_user;
               return (
                 <Badge
@@ -102,11 +104,12 @@ function MemberCard({ userId, member }: { userId: string; member: ClubMemberEntr
                   variant="outline"
                   className={`text-[10px] rounded-md border px-1.5 py-0.5 ${colorClass}`}
                 >
-                  {roleItem.role?.replace(/_/g, " ") || "Member"}
+                  {roleItem.role.replace(/_/g, " ")}
                   {roleItem.scopeName && ` • ${roleItem.scopeName}`}
                 </Badge>
               );
             })}
+            {roles.length === 0 && <p className="text-xs text-muted-foreground">No role assigned</p>}
           </div>
         </div>
       </CardContent>
