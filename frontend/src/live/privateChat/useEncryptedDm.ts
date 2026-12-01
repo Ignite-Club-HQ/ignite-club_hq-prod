@@ -21,7 +21,7 @@ export function encryptedDmStatusLabel(state: EncryptedDmState, otherName?: stri
   if (state.status === 'off') return undefined;
   if (state.status === 'ready') return 'End-to-end encrypted';
   if (state.status === 'waiting') return `Waiting for ${otherName || 'the other person'}’s device to finish automatic setup`;
-  if (state.status === 'setting-up' && state.final) return 'Encryption is set up on another device';
+  if (state.status === 'setting-up' && state.final) return 'Encryption device changed';
   return state.error ? 'Encryption could not start — retrying' : 'Securing chat…';
 }
 
