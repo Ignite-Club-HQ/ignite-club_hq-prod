@@ -6883,6 +6883,17 @@ persistent actor class Main(governorInit : Principal) = this {
       case null false;
     }
   };
+  // Only the configured key service may request participant evidence.
+  public shared ({ caller }) func authorize_dm_vetkey(subject : Principal, id : Text) : async Bool {
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1" or caller.isAnonymous() or subject.isAnonymous()) return false;
+    let configured = Runtime.envVar<system>("IGNITE_DM_PII_AUTHORITY");
+    if (configured != ?Principal.toText(caller)) return false;
+    if (not removalReceiver.enter(subject)) return false;
+    try {
+      await authorizePrivateChat(subject, id);
+      not removalReceiver.denied(subject)
+    } catch (_) { false } finally { removalReceiver.leave(subject) }
+  };
   func authorizePrivateChat(caller : Principal, id : Text) : async () {
     auth(caller);
     let opening = conversations.find(func c = c.id == id) ?? throw Error.reject("Direct conversation not found");
