@@ -26,35 +26,25 @@ export async function searchClubMembersByName(
     }
   };
   active();
-  const [{ listLiveRoleGrants }, { readRelationshipProfiles }] = await Promise.all([
-    import('@/live/features/membership'), import('@/live/relationshipProfileRead'),
+  const [{ listLiveRoleGrants }, { listLiveProfilesByIds }] = await Promise.all([
+    import('@/live/features/membership'), import('@/live/features/identityAccessClient'),
   ]);
   const grants = await listLiveRoleGrants(ctx, clubId);
   active();
-  const ids = [...new Set(grants.map(grant => grant.account_id))].sort();
+  const ids = [...new Set(grants.filter(grant => !grant.club?.length || grant.club[0] === clubId).map(grant => grant.account_id))];
   if (ids.length > 2500) throw new Error('Club member search is too large.');
-  const matches: Array<{ id: string; account_id: string; display_name: string; avatar_url: string | null; masked_email: null }> = [];
-  let namesUnavailable = false;
-  // Bound name work; do not store decrypted search names on disk.
-  for (let start = 0; start < ids.length; start += 25) {
-    const requested = ids.slice(start, start + 25);
-    const profiles = await readRelationshipProfiles(ctx, requested, { kind: 'club', resource: clubId }, signal);
-    active();
-    if (profiles.some(profile => !requested.includes(profile.account_id))) throw new Error('Member search returned an unexpected person.');
-    if (requested.some(id => !profiles.some(profile => profile.account_id === id))) namesUnavailable = true;
-    for (const profile of profiles) {
-      const name = profile.display_name;
-      if (!name || name.startsWith('pii-')) namesUnavailable = true;
-      if (name && !name.startsWith('pii-') && name.toLocaleLowerCase().includes(needle)) {
-        matches.push({ id: profile.principal.toText(), account_id: profile.account_id, display_name: name, avatar_url: null, masked_email: null });
-      }
-    }
-  }
-  const confirmed = await listLiveRoleGrants(ctx, clubId);
+  // Same club-scoped name reader as the member list, so every listed name is searchable.
+  const profiles = await listLiveProfilesByIds(ctx, ids, { clubId, signal });
   active();
-  if (JSON.stringify([...new Set(confirmed.map(grant => grant.account_id))].sort()) !== JSON.stringify(ids)) {
-    throw new Error('Club membership changed during search.');
-  }
-  if (!matches.length && namesUnavailable) throw new Error('Saved member names could not be loaded.');
+  const allowed = new Set(ids);
+  const matches = profiles
+    .filter(profile => allowed.has(profile.account_id))
+    .flatMap(profile => {
+      const name = profile.display_name;
+      if (!name || name.startsWith('pii-') || !name.toLocaleLowerCase().includes(needle)) return [];
+      const principal = (profile as { principal?: { toText(): string } }).principal?.toText();
+      const id = profile.account_id.replace(/^principal:/, '') || principal || profile.account_id;
+      return [{ id, account_id: profile.account_id, display_name: name, avatar_url: null as string | null, masked_email: null }];
+    });
   return [...new Map(matches.map(row => [row.id, row])).values()].slice(0, limit);
 }
