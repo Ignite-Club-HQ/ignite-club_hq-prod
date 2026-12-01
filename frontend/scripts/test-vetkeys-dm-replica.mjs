@@ -3,7 +3,8 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { PocketIc, PocketIcServer } from "@dfinity/pic";
+import { PocketIc } from "@dfinity/pic";
+import { finishRemovalLocalTest, startRemovalLocalServer } from "./removal-local-supervisor.mjs";
 import { IDL } from "@icp-sdk/core/candid";
 import { Principal } from "@icp-sdk/core/principal";
 import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/vetkeys";
@@ -25,10 +26,13 @@ const ok = reply => {
 const denied = reply => assert.ok("Err" in reply, "Expected access denial");
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const server = await PocketIcServer.start({ ttlSeconds: 600, hardTtlSeconds: 600 });
+const binary = join(root, "frontend/node_modules/@dfinity/pic/pocket-ic");
+let server;
 let replica;
+let primaryError;
 try {
-  replica = await PocketIc.create(server.getUrl(), { fiduciary: { state: { type: "new" } }, processingTimeoutMs: 90_000 });
+  server = await startRemovalLocalServer({ binary, hardTtlSeconds: 600 });
+  replica = await PocketIc.create(server.url, { fiduciary: { state: { type: "new" } }, processingTimeoutMs: 90_000 });
   const owner = { sender: governor, controllers: [governor] };
   const [identityId, messagingId, piiId, unknownId] = await Promise.all(
     Array.from({ length: 4 }, () => replica.createCanister(owner)),
@@ -198,8 +202,11 @@ try {
   denied(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 32n));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
   console.log("PASS: disposable canister DM vetKeys, separate devices, authenticated send and access, block, delete, and removal denial");
+} catch (error) {
+  primaryError = error;
 } finally {
-  await replica?.tearDown();
-  await server.stop();
-  rmSync(work, { recursive: true, force: true });
+  await finishRemovalLocalTest({
+    pic: replica, server, primaryError, report: {},
+    writeReport: () => rmSync(work, { recursive: true, force: true }),
+  });
 }

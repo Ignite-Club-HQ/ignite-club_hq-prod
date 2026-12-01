@@ -37,6 +37,15 @@ describe("native DM screen session", () => {
     expect(session.getSnapshot().messages).toEqual([message(1n)]);
   });
 
+  it("checks the same ID before repeating a manually retried send", async () => {
+    const { session, wire } = thread();
+    wire.find.mockResolvedValueOnce(message(1n));
+    expect(await session.send("1", "Message", true)).toBe(true);
+    expect(wire.find).toHaveBeenCalledWith("1");
+    expect(wire.prepare).not.toHaveBeenCalled();
+    expect(wire.send).not.toHaveBeenCalled();
+  });
+
   it("clears decrypted rows and invalidates the key on access denial", async () => {
     const { session, wire, refused } = thread();
     wire.readPage.mockResolvedValueOnce({ messages: [message(1n)] }).mockRejectedValueOnce(new DmAccessError());
