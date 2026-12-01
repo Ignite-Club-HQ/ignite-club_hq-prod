@@ -570,6 +570,8 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const page: any = await personal((scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
         const m = page.messages?.[0];
         if (!m) return;
+        // Legacy placeholder bodies are not message content; let the encrypted read supply the last confirmed message.
+        if (/^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu.test(String(m.body ?? ""))) return;
         const att = m.attachment?.[0] ?? null;
         // Server-authored welcome: only send_welcome_message posts this key, as
         // the platform account, to a peer who shares no club with me.
