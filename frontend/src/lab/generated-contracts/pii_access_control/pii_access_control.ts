@@ -134,6 +134,20 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    get_dm_vetkey(authority: Principal, conversation: string, transport: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    get_dm_vetkey_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     get_encrypted_pii_batch(pii_ids: Array<string>, field_id: string, operation: string, purpose: string): Promise<{
         __kind__: "Ok";
         Ok: Array<EncryptedPii>;
@@ -216,7 +230,7 @@ export interface MainInterface {
         stable_bytes: bigint;
         heap_bytes: bigint;
     }>;
-    merge_principal(old: Principal, newPrincipal: Principal, dry_run: boolean): Promise<{
+    merge_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -410,7 +424,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    rekey_principal(old: Principal, newPrincipal: Principal, dry_run: boolean): Promise<{
+    rekey_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -725,6 +739,26 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.get_club_media_vetkey(arg0, arg1);
+        return from_candid_variant_n7(result);
+    }
+    async get_dm_vetkey(arg0: Principal, arg1: string, arg2: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dm_vetkey(arg0, arg1, arg2);
+        return from_candid_variant_n7(result);
+    }
+    async get_dm_vetkey_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dm_vetkey_public_key();
         return from_candid_variant_n7(result);
     }
     async get_encrypted_pii_batch(arg0: Array<string>, arg1: string, arg2: string, arg3: string): Promise<{

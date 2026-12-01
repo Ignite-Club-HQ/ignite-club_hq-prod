@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { guard, activation, MANAGEMENT_PROXY } from './dev-auto.mjs';
+import { dmCutoverSettings } from './dev-dm-cutover-policy.mjs';
 const [planFile, work] = process.argv.slice(2);
 
 const config = JSON.parse(fs.readFileSync('deploy/opencloud/dev.json'));
@@ -54,10 +55,41 @@ const moduleHash=s=>Buffer.from(s.module_hash[0]??[]).toString('hex');
 const settings=s=>JSON.stringify({controllers:s.settings.controllers.map(p=>p.toText()).sort(),env:s.settings.environment_variables.map(v=>[v.name,v.value]).sort(),limit:String(s.settings.wasm_memory_limit)});
 const before=new Map();
 for(const t of targets){const s=await status(t.id);verifyControllers(s);if(!moduleHash(s))throw Error('Empty target '+t.name);before.set(t.id,s);}
+const dm = dmCutoverSettings(config);
+if ([...dm.keys()].some(id => !targets.some(target => target.id === id))) throw Error('DEV DM cutover needs both complete canister pairs');
+const EnvUpdate = I.Record({ canister_id: P, settings: I.Record({ environment_variables: I.Opt(E) }) });
 const Upgrade=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
 for(const t of targets){
- const old=before.get(t.id);
- if(moduleHash(old)===t.moduleSha256){console.log('Unchanged '+t.name);continue;}
+ let old=before.get(t.id);
+ const desired = dm.get(t.id);
+ let settingsChanged = false;
+ if (desired) {
+  const live = await status(t.id);
+  verifyControllers(live);
+  if (settings(live) !== settings(old) || moduleHash(live) !== moduleHash(old)) throw Error('Concurrent DEV DM settings change ' + t.name);
+  const env = new Map(live.settings.environment_variables.map(v => [v.name, v.value]));
+  if (env.get('IGNITE_ACCOUNT_ADMISSION_RELEASE') !== '1' || env.get('IGNITE_ACCOUNT_SERVICE_IDENTITY') !== config.shared.identity_access) {
+    throw Error('DEV DM requires the existing admission authority ' + t.name);
+  }
+  for (const [name, value] of Object.entries(desired)) {
+    if (env.has(name) && env.get(name) !== value) throw Error('Conflicting DEV DM authority ' + t.name);
+    if (!env.has(name)) { env.set(name, value); settingsChanged = true; }
+  }
+  for (const name of ['IGNITE_DEV_PRIVATE_CHAT_PILOT', 'IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS']) {
+    settingsChanged = env.delete(name) || settingsChanged;
+  }
+  if (settingsChanged) {
+    const environment = Array.from(env, ([name, value]) => ({ name, value }));
+    await call('update_settings', EnvUpdate, { canister_id: pid(t.id), settings: { environment_variables: [environment] } });
+    const after = await status(t.id);
+    verifyControllers(after);
+    const actual = new Map(after.settings.environment_variables.map(v => [v.name, v.value]));
+    if (moduleHash(after) !== moduleHash(live) || after.settings.wasm_memory_limit !== live.settings.wasm_memory_limit ||
+      actual.size !== env.size || environment.some(v => actual.get(v.name) !== v.value)) throw Error('DEV DM settings readback mismatch');
+    old = after;
+  }
+ }
+ if(!settingsChanged && moduleHash(old)===t.moduleSha256){console.log('Unchanged '+t.name);continue;}
  const check=async()=>{const s=await status(t.id);verifyControllers(s);if(settings(s)!==settings(old))throw Error('Settings changed '+t.name);return s;};
  if(moduleHash(await check())!==moduleHash(old))throw Error('Concurrent module change');
  const chunks=[];await call('clear_chunk_store',Target,{canister_id:pid(t.id)});
@@ -66,4 +98,15 @@ for(const t of targets){
  await call('install_chunked_code',I.Record({mode:I.Variant({upgrade:I.Opt(Upgrade)}),target_canister:P,store_canister:I.Opt(P),chunk_hashes_list:I.Vec(I.Record({hash:B})),wasm_module_hash:B,arg:B,sender_canister_version:I.Opt(I.Nat64)}),{mode:{upgrade:[{skip_pre_upgrade:[false],wasm_memory_persistence:t.upgradePersistence==='keep'?[{keep:null}]:[]}]},target_canister:pid(t.id),store_canister:[],chunk_hashes_list:chunks,wasm_module_hash:Buffer.from(t.moduleSha256,'hex'),arg:new Uint8Array(t.arg),sender_canister_version:[]});
  if(moduleHash(await check())!==t.moduleSha256)throw Error('Upgrade hash mismatch '+t.name);
  console.log('Upgraded and verified '+t.name);
+}
+
+const { idlFactory: messagingIdl } = await import('../../frontend/src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js');
+for (const target of targets.filter(row => row.service === 'messaging_domain' && dm.has(row.id))) {
+  const installed = await status(target.id);
+  verifyControllers(installed);
+  if (moduleHash(installed) !== target.moduleSha256) throw Error('DEV DM retirement requires the verified release module');
+  const actor = Actor.createActor(messagingIdl, { agent, canisterId: pid(target.id) });
+  const result = await actor.retire_dev_dm_mls();
+  if (!('Ok' in result)) throw Error('DEV DM retirement was refused ' + target.name);
+  console.log('DEV DM retirement confirmed ' + target.name);
 }

@@ -1,3 +1,5 @@
+import VetKeysDmScope "VetKeysDmScope";
+import DevDmAuthorities "../../shared/DevDmAuthorities";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -1431,6 +1433,39 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
 
+  transient let dmMessagingAuthority : ?Principal = switch (DevDmAuthorities.messagingFor(Principal.fromActor(this))) {
+    case (?authority) {
+      if (accountAdmissionEnabled and accountAdmissionAuthority == ?DevDmAuthorities.identity()
+        and Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1"
+        and Runtime.envVar<system>("IGNITE_DM_MESSAGING_AUTHORITY") == ?authority.toText()) ?authority else null
+    };
+    case null null;
+  };
+
+  public shared ({ caller }) func get_dm_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
+    if (dmMessagingAuthority == null or caller.isAnonymous()) return #Err("DM vetKeys disabled");
+    try {
+      await admitAccount(caller);
+      #Ok(await encryptionPublicKey<system>(null, VetKeysDmScope.context(), vetkdKeyId<system>()))
+    } catch (_) { #Err("DM verification key unavailable") }
+  };
+
+  // Only the paired DEV messaging service can authorize a conversation key.
+  public shared ({ caller }) func get_dm_vetkey(authority : Principal, conversation : Text, transport : Blob) : async { #Ok : Blob; #Err : Text } {
+    if (dmMessagingAuthority != ?authority or caller.isAnonymous() or transport.size() != 48) return #Err("DM key access denied");
+    let ?input = VetKeysDmScope.input(authority, conversation) else return #Err("Invalid DM scope");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      let messaging : actor { authorize_dm_vetkey : shared (Principal, Text) -> async Bool } = actor(Principal.toText(authority));
+      await admitAccount(caller);
+      if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation))) return #Err("DM key access denied");
+      let encrypted = await encryptionDeriveKey<system>(input, VetKeysDmScope.context(), vetkdKeyId<system>(), transport);
+      await admitAccount(caller);
+      if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation)) or removalReceiver.denied(caller)) return #Err("DM key access changed");
+      #Ok(encrypted)
+    } catch (_) { #Err("DM key service unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
   // ==================== Public Methods ====================
 
   public shared ({ caller }) func transfer_governorship(new_governor : Principal) : async { #Ok; #Err : Text } {
@@ -2028,11 +2063,11 @@ persistent actor class Main(governorInit : Principal) = this {
   // Not touched: governor (governor variable itself), club_domain_canister
   // (canister wiring), ClubReadGrant.club_id / PiiRecord.pii_id / field_id /
   // GuardianRelationship.children (content/club ids, not user identities).
-  public shared ({ caller }) func rekey_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func rekey_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, false)
+    rekeyImpl(caller, old, new_principal, dry_run, false)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
@@ -2060,11 +2095,11 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Same as rekey_principal, but allowed when the new sign-in ID already has data:
   // both IDs' records end up under the new one (keyed duplicates keep the new row).
-  public shared ({ caller }) func merge_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+  public shared ({ caller }) func merge_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    rekeyImpl(caller, old, new, dry_run, true)
+    rekeyImpl(caller, old, new_principal, dry_run, true)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };

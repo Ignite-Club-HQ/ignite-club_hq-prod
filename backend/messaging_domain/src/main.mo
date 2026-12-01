@@ -37,15 +37,12 @@ import DefaultChatPolicy "defaultChatPolicy";
 import PrivateDirectNames "privateDirectNames";
 import BroadcastReadPolicy "broadcastReadPolicy";
 import PrivateProfileAudience "../../shared/PrivateProfileAudience";
-import PrivateChatDevices "privateChatDevices";
-import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
-import PrivateChatCiphertext "privateChatCiphertext";
-import PrivateChatActivity "privateChatActivity";
 import ConversationKind "conversationKind";
-import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
-import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
-import PrivateChatPilot "privateChatPilot";
-import PrivateChatPackages "privateChatPackages";
+import VetKeysDmPolicy "VetKeysDmPolicy";
+import VetKeysDmEnvelope "VetKeysDmEnvelope";
+import VetKeysDmStore "VetKeysDmStore";
+import RetiredDmState "RetiredDmState";
+import DevDmAuthorities "../../shared/DevDmAuthorities";
 import DirectConversationDeletion "directConversationDeletion";
 
 persistent actor class Main(governorInit : Principal) = this {
@@ -66,27 +63,26 @@ persistent actor class Main(governorInit : Principal) = this {
   var removal_active : Map.Map<Principal, Nat>;
   transient let removalReceiver = RemovalReceiver.Gate(AccountProtection.removalEnabled(accountProtectionMode), accountAdmissionAuthority, removal_intents, removal_subjects, removal_active);
   transient let accountAdmission = AccountAdmission.Gate(AccountProtection.admissionRequired(accountProtectionMode), accountAdmissionAuthority);
-  var private_chat_devices : PrivateChatDevices.Registry;
-  var private_chat_replacement_confirmations : Map.Map<Principal, PrivateChatDevices.Challenge>;
-  var private_chat_archives : PrivateChatCiphertext.Registry;
-  var private_chat_ciphertext : PrivateChatCiphertext.Registry;
-  var private_chat_packages : PrivateChatPackages.Registry;
-  var private_chat_spares : PrivateChatPackages.Spares;
-  var private_chat_claims : PrivateChatPackages.Claims;
+  var private_chat_devices : Map.Map<Principal, RetiredDmState.Account>;
+  var private_chat_replacement_confirmations : Map.Map<Principal, RetiredDmState.Challenge>;
+  var private_chat_archives : Map.Map<Text, RetiredDmState.Session>;
+  var private_chat_ciphertext : Map.Map<Text, RetiredDmState.Session>;
+  var private_chat_packages : Map.Map<Text, RetiredDmState.Offer>;
+  var private_chat_spares : Map.Map<Principal, [RetiredDmState.Offer]>;
+  var private_chat_claims : Map.Map<Text, Nat64>;
   var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
   var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
-  transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
-  transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
-  func privateChatTarget() : Bool {
-    PrivateChatPilot.configured(Principal.fromActor(this), accountAdmissionAuthority, accountAdmissionEnabled,
-      privateChatPilotEnabled, privateChatPilotAllAccounts)
+  var vetkeys_dm_threads : Map.Map<Text, VetKeysDmStore.Thread>;
+  var vetkeys_dm_audiences : Map.Map<Text, [Principal]>;
+  var dm_legacy_retired : Bool;
+  transient let dmPiiAuthority = DevDmAuthorities.piiFor(Principal.fromActor(this));
+  transient let dmConfigured = switch (dmPiiAuthority) {
+    case (?authority) accountAdmissionEnabled and accountAdmissionAuthority == ?DevDmAuthorities.identity()
+      and Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1"
+      and Runtime.envVar<system>("IGNITE_DM_PII_AUTHORITY") == ?authority.toText();
+    case null false;
   };
-  func privateChatCaller(caller : Principal) : Bool {
-    PrivateChatPilot.caller(caller)
-  };
-  func privateChatPair(caller : Principal, id : Text) : Bool {
-    PrivateChatPilot.pair(caller, privateChatParticipants(id))
-  };
+
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
   transient let privateNameWriterGate = PrivateNameWriterWindow.Gate(Runtime.envVar<system>("IGNITE_PRIVATE_NAME_WRITER_REHEARSAL") == ?"1", accountAdmissionAuthority, private_name_writer_intents, 4096);
@@ -578,20 +574,35 @@ persistent actor class Main(governorInit : Principal) = this {
   func messageVisible(caller : Principal, message : Types.Message) : Bool {
     DirectConversationDeletion.messageVisible(direct_conversation_deletions, caller, message)
   };
-  func encryptedMessageVisible(caller : Principal, conversation_id : Text, created_at_ms : Nat64) : Bool {
-    switch (DirectConversationDeletion.cutoff(direct_conversation_deletions, caller, conversation_id)) {
-      case (?at) created_at_ms > at;
+  func dmCutoff(caller : Principal, id : Text) : ?Nat64 {
+    DirectConversationDeletion.cutoff(direct_conversation_deletions, caller, id)
+  };
+  func encryptedMessageVisible(caller : Principal, id : Text, at : Nat64) : Bool {
+    switch (dmCutoff(caller, id)) {
+      case (?cutoff) at > cutoff;
       case null true;
     };
   };
   func conversationVisible(caller : Principal, conversation : Types.Conversation) : Bool {
-    DirectConversationDeletion.conversationVisible(direct_conversation_deletions, caller, conversation, messages) or
-    (switch (private_chat_ciphertext.get(conversation.id)) {
-      case (?session) session.records.any(func r = encryptedMessageVisible(caller, conversation.id, r.created_at_ms));
-      case null false;
-    })
+    switch (vetkeys_dm_threads.get(conversation.id)) {
+      case (?thread) {
+        switch (VetKeysDmStore.latest(thread)) {
+          case (?latest) { if (encryptedMessageVisible(caller, conversation.id, latest.created_at_ms)) return true };
+          case null {};
+        };
+      };
+      case null {};
+    };
+    DirectConversationDeletion.conversationVisible(direct_conversation_deletions, caller, conversation, messages)
   };
   func latestVisibleSequence(caller : Principal, conversation_id : Text) : Nat64 {
+    switch (vetkeys_dm_threads.get(conversation_id)) {
+      case (?thread) {
+        let ?latest = VetKeysDmStore.latest(thread) else return 0;
+        return if (encryptedMessageVisible(caller, conversation_id, latest.created_at_ms)) latest.sequence else 0;
+      };
+      case null {};
+    };
     var latest : Nat64 = 0;
     for (m in messages.values()) {
       if (m.conversation_id == conversation_id and messageVisible(caller, m) and m.sequence > latest) latest := m.sequence;
@@ -759,13 +770,14 @@ persistent actor class Main(governorInit : Principal) = this {
         stored := item;
       };
     };
-    switch (private_chat_ciphertext.get(conversation_id)) {
-      case (?session) {
-        let records = session.records.filter(func r = encryptedMessageVisible(user, conversation_id, r.created_at_ms));
-        { stored with count = PrivateChatActivity.unread(records, user, stored.last_read_sequence) }
+    switch (vetkeys_dm_threads.get(conversation_id)) {
+      case (?thread) {
+        let count : Nat64 = if (dmPair(user, conversation_id) == null) 0
+          else VetKeysDmStore.unread(thread, user, stored.last_read_sequence, dmCutoff(user, conversation_id));
+        { stored with count }
       };
       case null stored;
-    }
+    };
   };
 
   public shared ({ caller }) func create_conversation(club_id : Text, team_id : ?Text, participants : [Principal]) : async { #Ok : Types.Conversation; #Err : Text } {
@@ -775,6 +787,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     await admitAccount(caller);
+    if (dmPiiAuthority != null and club_id == "dm") return #Err("Use get_or_create_dm");
     if (club_id != "dm") { await* requireChatClubMember(caller, club_id) };
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
@@ -808,6 +821,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
+    if (dmPiiAuthority != null and club_id == "dm") return #Err("Use get_or_create_dm");
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not isGovernor(caller)) {
@@ -1171,7 +1185,9 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
-    if (private_chat_ciphertext.get(conv.id) != null or PrivateChatPackages.reserved(private_chat_packages, conv.id)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
+    // Enforce the DEV cutover at the common persistence boundary as well as sendAs.
+    // Other callers (including scheduled or forwarded messages) must not bypass it.
+    if (dmPiiAuthority != null and conv.club_id == "dm" and conv.team_id == null) Runtime.trap("DM requires vetKeys ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
       conversation_id = conv.id;
@@ -1266,18 +1282,7 @@ persistent actor class Main(governorInit : Principal) = this {
     func isDoomedMessage(messageId : Text) : Bool { doomedMessageIds.any(func(d) = d == messageId) };
     let doomedPollIds = polls.filter(func(p) = inDoomed(p.conversation_id)).map(func(p) = p.id);
     func isDoomedPoll(pollId : Text) : Bool { doomedPollIds.any(func(d) = d == pollId) };
-    for (conversation in conversations.values()) {
-      if (inDoomed(conversation.id)) {
-        ignore private_chat_ciphertext.remove(conversation.id);
-        for (generation in Nat.range(1, 33)) { ignore private_chat_archives.remove(conversation.id # ":" # generation.toText()) };
-        PrivateChatPackages.purge(private_chat_packages, conversation.id);
-        for (participant in conversation.participants.values()) {
-          ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
-          ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
-          for (generation in Nat.range(1, 33)) { ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant) # ":retired:" # generation.toText()) };
-        };
-      };
-    };
+    for (id in doomedIds.values()) { vetkeys_dm_threads.remove(id) };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
     direct_conversation_deletions := direct_conversation_deletions.filter(func(d) = not inDoomed(d.conversation_id));
@@ -1709,7 +1714,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (private_chat_ciphertext.get(conversation_id) != null or PrivateChatPackages.reserved(private_chat_packages, conversation_id)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
+    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null)) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -1850,6 +1855,10 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireMessageChatAccess(caller, message_id);
     if (msgFenced(message_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
+    if (dmPiiAuthority != null and messages.any(func m = m.id == message_id and
+      conversations.any(func c = c.id == m.conversation_id and c.club_id == "dm" and c.team_id == null))) {
+      return #Err("Encrypted DMs cannot be edited through this endpoint");
+    };
     if (not validBody(body)) return #Err("Invalid message");
     var found_idx : ?Nat = null;
     var idx = 0;
@@ -1895,17 +1904,19 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (private_chat_ciphertext.get(conversation_id) != null) {
-      await authorizePrivateChat(caller, conversation_id);
-      let session = private_chat_ciphertext.get(conversation_id) ?? return #Err("Encrypted conversation not found");
-      if (not session.members.all(func m = PrivateChatCiphertext.current(private_chat_devices, m))) return #Err("Encrypted conversation device changed");
-      let records = session.records.filter(func r = encryptedMessageVisible(caller, conversation_id, r.created_at_ms));
+    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null)) {
+      try { ignore await* authorizeVetKeysDm(caller, conversation_id) } catch (_) { return #Err("DM access denied") };
+      let thread = vetkeys_dm_threads.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+      let target = VetKeysDmStore.byId(thread, message_id) ?? return #Err("Message not found");
+      if (not encryptedMessageVisible(caller, conversation_id, target.created_at_ms)) return #Err("Message not found");
       let previous = unreadFor(caller, conversation_id);
-      let frontier = PrivateChatActivity.frontier(records, message_id, previous.last_read_sequence) ?? return #Err("Message not found");
-      let updated : Types.Unread = { previous with last_read_sequence = frontier; count = PrivateChatActivity.unread(records, caller, frontier) };
-      unread := unread.filter(func u = not (u.user == caller and u.conversation_id == conversation_id)).concat([updated]);
+      let frontier = Nat64.max(previous.last_read_sequence, target.sequence);
       let receipt : Types.Receipt = { conversation_id; user = caller; message_id; read = true };
-      receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller)).concat([receipt]);
+      if (frontier == target.sequence) {
+        let count = VetKeysDmStore.unread(thread, caller, frontier, dmCutoff(caller, conversation_id));
+        unread := unread.filter(func u = not (u.user == caller and u.conversation_id == conversation_id)).concat([{ previous with last_read_sequence = frontier; count }]);
+        receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller)).concat([receipt]);
+      };
       return #Ok(receipt);
     };
     var target_msg : ?Types.Message = null;
@@ -2364,6 +2375,15 @@ persistent actor class Main(governorInit : Principal) = this {
 
     auth(caller);
     var removed : Nat = 0;
+    for (conversation in conversations.values()) {
+      if (conversation.club_id == "dm" and conversation.team_id == null and conversation.participants.any(func p = p == caller)) {
+        switch (vetkeys_dm_threads.get(conversation.id)) {
+          case (?thread) { removed += thread.rows.size(); vetkeys_dm_threads.remove(conversation.id) };
+          case null {};
+        };
+        if (dmPiiAuthority != null) ignore privateChatWsPoke(conversation.id, 0, conversation.participants);
+      };
+    };
     let keepMessages = messages.filter(func(m) = not m.sender.equal(caller));
     mediaEvidenceRevision += 1;
     removed += messages.size() - keepMessages.size(); messages := keepMessages;
@@ -2700,6 +2720,17 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id) and not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
+    switch (vetkeys_dm_threads.get(conversation_id)) {
+      case (?thread) {
+        if (dmPair(caller, conversation_id) == null) return #Err("DM access denied");
+        return #Ok(receipts.filter(func r = r.conversation_id == conversation_id and
+          (switch (VetKeysDmStore.byId(thread, r.message_id)) {
+            case (?message) encryptedMessageVisible(caller, conversation_id, message.created_at_ms);
+            case null false;
+          })));
+      };
+      case null {};
+    };
     #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id and messages.any(func(m) = m.id == r.message_id and messageVisible(caller, m))))
   
     } finally { removalReceiver.leave(caller) };
@@ -3659,6 +3690,10 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     auth(caller);
     if (other.equal(Principal.anonymous()) or other.equal(caller)) return #Err("Invalid DM target");
+    if (dmPiiAuthority != null) {
+      await admitAccount(other);
+      if (removalReceiver.denied(caller) or removalReceiver.denied(other)) return #Err("Account access changed");
+    };
     if (isBlockedPair(caller, other)) return #Err("Direct message blocked");
     let aText = Principal.toText(caller);
     let bText = Principal.toText(other);
@@ -3742,6 +3777,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null))
+      return #Err("Encrypted DMs cannot be scheduled");
     if (not validBody(body)) return #Err("Invalid message body");
     if (scheduledMessages.filter(func(r) = r.conversation_id == conversation_id).size() >= SCHEDULED_MESSAGE_LIMIT_PER_CONVERSATION) {
       return #Err("Scheduled message limit reached: at most " # Nat.toText(SCHEDULED_MESSAGE_LIMIT_PER_CONVERSATION) # " per conversation");
@@ -4522,6 +4559,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    if (dmPiiAuthority != null) return #Err("System notifications must use the notification queue");
     await admitAccount(caller);
     auth(caller);
     if (not isGovernor(caller)) return #Err("Governor required");
@@ -4583,6 +4621,7 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (caller.equal(governor)) return #Err("Governor cannot welcome themselves");
     if (body == "" or body.size() > 4000) return #Err("Invalid message body");
+    if (dmPiiAuthority != null) return #Err("Welcome messages are displayed by the client");
     let idempotency_key = "welcome:" # Principal.toText(caller);
     for (m in messages.values()) {
       if (m.idempotency_key == idempotency_key) {
@@ -4937,7 +4976,15 @@ persistent actor class Main(governorInit : Principal) = this {
         auth(caller);
         if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
         let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
-        let deletedAt = nowMs();
+        let deletedAt = switch (vetkeys_dm_threads.get(conversation_id)) {
+          case (?thread) {
+            switch (VetKeysDmStore.latest(thread)) {
+              case (?latest) Nat64.max(nowMs(), latest.created_at_ms);
+              case null nowMs();
+            }
+          };
+          case null nowMs();
+        };
         switch (DirectConversationDeletion.mark(direct_conversation_deletions, caller, conversation, deletedAt)) {
           case (#Err(reason)) #Err(reason);
           case (#Ok(next)) {
@@ -4947,6 +4994,7 @@ persistent actor class Main(governorInit : Principal) = this {
             mutePreferences := mutePreferences.filter(func m = not (m.conversation_id == conversation_id and m.user == caller));
             typingPings := typingPings.filter(func t = not (t.conversation_id == conversation_id and t.user == caller));
             scheduledMessages := scheduledMessages.filter(func s = not (s.conversation_id == conversation_id and s.sender == caller));
+            if (dmPiiAuthority != null) ignore privateChatWsPoke(conversation_id, 0, [caller]);
             #Ok(deletedAt)
           };
         }
@@ -4979,6 +5027,7 @@ persistent actor class Main(governorInit : Principal) = this {
         let deletedAt = nowMs();
         let removed = purgeConversations(func c = c.id == conversation_id, null);
         if (removed != 1) return #Err("Direct conversation not found");
+        if (dmPiiAuthority != null) ignore privateChatWsPoke(conversation_id, 0, current.participants);
         #Ok(deletedAt)
       } finally { removalReceiver.leave(caller) };
     } finally { privateNameWriterGate.leave(privateWriterLease) };
@@ -5347,6 +5396,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not exists) {
       mediaEvidenceRevision += 1;
       blockedUsers := blockedUsers.concat([{ blocker = caller; blocked = user; created_at_ms = nowMs() }]);
+      ignore pokeDmAccessChange(caller, user);
     };
     #Ok
   
@@ -5365,6 +5415,7 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (blockedUsers.any(func entry = entry.blocker == caller and entry.blocked == user)) mediaEvidenceRevision += 1;
     blockedUsers := blockedUsers.filter(func(entry) = not (entry.blocker.equal(caller) and entry.blocked.equal(user)));
+    ignore pokeDmAccessChange(caller, user);
     #Ok
   
     } finally { removalReceiver.leave(caller) };
@@ -5413,10 +5464,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (old.equal(Principal.anonymous()) or new.equal(Principal.anonymous())) return #err("Invalid principal");
     if (old.equal(new)) return #err("old and new must differ");
     if (old.equal(governor)) return #err("Cannot rekey the governor");
-    // Signed device credentials bind the original account. Never silently rewrite
-    // or merge them into another principal's authority, including dry runs.
-    if (private_chat_devices.get(old) != null or private_chat_devices.get(new) != null)
-      return #err("Private chat devices require reviewed account re-enrollment before rekey or merge");
+    if (conversations.any(func c = vetkeys_dm_audiences.get(c.id) != null and c.participants.any(func p = p == old or p == new)))
+      return #err("Encrypted conversations cannot transfer to a different principal");
 
     // Conflict guard: count NON-EPHEMERAL records that already reference `new`.
     // Ephemeral/excluded: presence (online pings), typingPings (typing indicators).
@@ -6024,6 +6073,17 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id) and not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
+    switch (vetkeys_dm_threads.get(conversation_id)) {
+      case (?thread) {
+        if (dmPair(caller, conversation_id) == null) return #Err("DM access denied");
+        return #Ok(receipts.filter(func r = r.conversation_id == conversation_id and
+          (switch (VetKeysDmStore.byId(thread, r.message_id)) {
+            case (?message) encryptedMessageVisible(caller, conversation_id, message.created_at_ms);
+            case null false;
+          })));
+      };
+      case null {};
+    };
     #Ok(receipts.filter(func(r) = r.conversation_id == conversation_id and messages.any(func(m) = m.id == r.message_id and messageVisible(caller, m))))
   
     } finally { removalReceiver.leave(caller) };
@@ -6839,6 +6899,13 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (removalReceiver.prepare(caller, request)) {
       case (#Err(e)) #Err(e);
       case (#Ok) {
+        if (dmPiiAuthority != null) {
+          for (link in dmLinks.values()) {
+            if (request.subjects.any(func p = p == link.a or p == link.b)) {
+              ignore privateChatWsPoke(link.conversation_id, 0, [link.a, link.b]);
+            };
+          };
+        };
         // Cancel only unfinished local schedules; preserve historical messages.
         scheduledMessages := scheduledMessages.filter(func(s) = s.replayed_at_ms != null or not request.subjects.any(func(p) = p.equal(s.sender)));
         #Ok
@@ -6868,69 +6935,186 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
-  include PrivateChatDeviceEndpoints(private_chat_devices, private_chat_replacement_confirmations, Principal.fromActor(this), privateChatTarget,
-    privateChatCaller, admitAccount, nowMs, removalReceiver.enter, removalReceiver.leave);
-  func privateChatParticipants(id : Text) : [Principal] {
-    switch (conversations.find(func c = c.id == id)) {
-      case (?c) { if (c.club_id == "dm" and c.team_id == null) c.participants else [] };
-      case null [];
-    }
+  func dmPair(subject : Principal, id : Text) : ?Types.Conversation {
+    let ?conversation = conversations.find(func c = c.id == id) else return null;
+    if (not VetKeysDmPolicy.permitted(subject, conversation.club_id, conversation.team_id, conversation.participants,
+      conversation.participants.any(func p = isBlockedPair(subject, p)),
+      convFenced(id) or conversation.participants.any(func p = removalReceiver.denied(p)))) return null;
+    if (not dmLinks.any(func link = link.conversation_id == id
+      and conversation.participants.any(func p = p == link.a)
+      and conversation.participants.any(func p = p == link.b)
+      and link.a != link.b)) return null;
+    switch (vetkeys_dm_audiences.get(id)) {
+      case (?audience) { if (conversation.participants != audience) return null };
+      case null {};
+    };
+    switch (getGroupMetadataFor(id)) {
+      case (?m) { if (m.deleted or m.kind != "direct" or m.admin_only_posting) return null };
+      case null {};
+    };
+    ?conversation
   };
-  func privateChatEmpty(id : Text) : Bool {
-    switch (conversations.find(func c = c.id == id)) {
-      case (?c) { c.next_sequence == 1 and not messages.any(func m = m.conversation_id == id) };
-      case null false;
-    }
+
+  func authorizeVetKeysDm(subject : Principal, id : Text) : async* Types.Conversation {
+    if (not dmConfigured or not dm_legacy_retired) throw Error.reject("Encrypted DM is unavailable");
+    let opening = dmPair(subject, id) ?? throw Error.reject("Exact participant-only DM required");
+    let peer = opening.participants.find(func p = p != subject) ?? throw Error.reject("DM peer unavailable");
+    if (not removalReceiver.enter(peer)) throw Error.reject("Account fenced");
+    try {
+      await admitAccount(subject);
+      await admitAccount(peer);
+      let closing = dmPair(subject, id) ?? throw Error.reject("DM access changed");
+      if (closing.participants != opening.participants) throw Error.reject("DM participants changed");
+      closing
+    } finally { removalReceiver.leave(peer) }
   };
-  func authorizePrivateChat(caller : Principal, id : Text) : async () {
-    auth(caller);
-    let opening = conversations.find(func c = c.id == id) ?? throw Error.reject("Direct conversation not found");
-    if (opening.club_id != "dm" or opening.team_id != null or opening.participants.size() != 2 or
-      opening.participants[0] == opening.participants[1] or not opening.participants.any(func p = p == caller))
-      throw Error.reject("Exact participant-only DM required");
-    let peer = opening.participants.find(func p = p != caller) ?? throw Error.reject("Direct conversation peer required");
-    if (not removalReceiver.enter(peer)) throw Error.reject("Account removal fenced or operation capacity reached");
+
+  public shared ({ caller }) func authorize_dm_vetkey(subject : Principal, id : Text) : async Bool {
+    if (not dmConfigured or dmPiiAuthority != ?caller or subject.isAnonymous()) return false;
+    if (not removalReceiver.enter(subject)) return false;
+    try {
+      let conversation = await* authorizeVetKeysDm(subject, id);
+      vetkeys_dm_audiences.add(id, conversation.participants);
+      true
+    } catch (_) { false } finally { removalReceiver.leave(subject) }
+  };
+
+  // Called explicitly by the DEV governor after upgrading. The account, plain
+  // conversation metadata, non-MLS history and PII stores are untouched.
+  public shared ({ caller }) func retire_dev_dm_mls() : async { #Ok; #Err : Text } {
+    if (not dmConfigured or not isGovernor(caller)) return #Err("Pinned DEV messaging authority and governor required");
+    if (dm_legacy_retired) return #Ok;
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      let legacy = private_chat_ciphertext;
+      let archives = private_chat_archives;
+      let legacyIds = Map.empty<Text, Bool>();
+      for ((id, _) in legacy.entries()) { legacyIds.add(id, true) };
+      for ((_, row) in archives.entries()) { legacyIds.add(row.conversation_id, true) };
+      receipts := receipts.filter(func r = legacyIds.get(r.conversation_id) == null);
+      unread := unread.filter(func r = legacyIds.get(r.conversation_id) == null);
+      private_chat_ciphertext := Map.empty();
+      private_chat_archives := Map.empty();
+      private_chat_devices := Map.empty();
+      private_chat_replacement_confirmations := Map.empty();
+      private_chat_packages := Map.empty();
+      private_chat_spares := Map.empty();
+      private_chat_claims := Map.empty();
+      private_chat_backups := Map.empty();
+      dm_legacy_retired := true;
+      #Ok
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  public shared ({ caller }) func send_dm_vetkeys(id : Text, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    if (not VetKeysDmEnvelope.valid(envelope)) return #Err("Invalid ciphertext envelope");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+      try {
+        let conversation = await* authorizeVetKeysDm(caller, id);
+        vetkeys_dm_audiences.add(id, conversation.participants);
+        let thread = switch (vetkeys_dm_threads.get(id)) {
+          case (?thread) thread;
+          case null {
+            let thread = VetKeysDmStore.empty();
+            // Ordinary history uses a different sequence. Reset its read
+            // frontier on the first native message without removing history.
+            unread := unread.filter(func row = row.conversation_id != id);
+            receipts := receipts.filter(func row = row.conversation_id != id);
+            vetkeys_dm_threads.add(id, thread);
+            thread
+          };
+        };
+        switch (VetKeysDmStore.byId(thread, envelope.message_id)) {
+          case (?r) { if (VetKeysDmEnvelope.matches(r, caller, envelope)) return #Ok(r); return #Err("Message ID already bound") };
+          case null {};
+        };
+        var at = nowMs();
+        for (participant in conversation.participants.values()) {
+          switch (dmCutoff(participant, id)) {
+            case (?cutoff) { at := Nat64.max(at, cutoff + 1) };
+            case null {};
+          };
+        };
+        switch (VetKeysDmStore.latest(thread)) {
+          case (?latest) { at := Nat64.max(at, latest.created_at_ms) };
+          case null {};
+        };
+        let receipt = VetKeysDmStore.append(thread, envelope, caller, at);
+        ignore privateChatNotify(id, envelope.message_id, caller);
+        ignore privateChatWsPoke(id, receipt.sequence, conversation.participants);
+        #Ok(receipt)
+      } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  public shared ({ caller }) func read_dm_vetkeys(id : Text, cursor : VetKeysDmStore.Cursor, limit : Nat) : async { #Ok : VetKeysDmStore.Page; #Err : Text } {
+    if (limit == 0 or limit > 32) return #Err("Invalid page size");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      ignore await* authorizeVetKeysDm(caller, id);
+      let ?thread = vetkeys_dm_threads.get(id) else return #Ok({ records = []; next_sequence = null });
+      #Ok(VetKeysDmStore.page(thread, dmCutoff(caller, id), cursor, limit))
+    } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_dm_vetkeys_message(id : Text, message_id : Text) : async { #Ok : ?VetKeysDmEnvelope.Receipt; #Err : Text } {
+    if (message_id.size() > 128 or not removalReceiver.enter(caller)) return #Err("DM access denied");
+    try {
+      ignore await* authorizeVetKeysDm(caller, id);
+      let ?thread = vetkeys_dm_threads.get(id) else return #Ok(null);
+      let ?row = VetKeysDmStore.byId(thread, message_id) else return #Ok(null);
+      #Ok(if (encryptedMessageVisible(caller, id, row.created_at_ms)) ?row else null)
+    } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_dm_vetkeys_activity(ids : [Text]) : async [{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }] {
+    if (not dmConfigured or not dm_legacy_retired or ids.size() > 100 or caller.isAnonymous() or not removalReceiver.enter(caller)) return [];
     try {
       await admitAccount(caller);
-      await admitAccount(peer);
-      if (conversations.find(func c = c.id == id) != ?opening or convFenced(id) or
-        removalReceiver.denied(caller) or removalReceiver.denied(peer) or isBlockedPair(caller, peer))
-        throw Error.reject("Direct conversation authorization changed");
-      switch (getGroupMetadataFor(id)) {
-        case (?m) { if (m.deleted or m.kind != "direct" or m.admin_only_posting) throw Error.reject("Exact active direct conversation required") };
-        case null {};
+      let activity = List.empty<{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }>();
+      for (id in ids.values()) {
+        if (dmPair(caller, id) != null) {
+          switch (vetkeys_dm_threads.get(id)) {
+            case (?thread) {
+              let count = VetKeysDmStore.visibleCount(thread, dmCutoff(caller, id));
+              if (count > 0) {
+                activity.add({ conversation_id = id; message_count = count; last_message_at_ms = Option.map(VetKeysDmStore.latest(thread), func (r : VetKeysDmEnvelope.Receipt) : Nat64 = r.created_at_ms) });
+              };
+            };
+            case null {};
+          };
+        };
       };
-    } finally { removalReceiver.leave(peer) }
+      activity.toArray()
+    } catch (_) { [] } finally { removalReceiver.leave(caller) }
+  };
+
+  func pokeDmAccessChange(a : Principal, b : Principal) : async () {
+    if (dmPiiAuthority == null) return;
+    for (link in dmLinks.values()) {
+      if ((link.a == a and link.b == b) or (link.a == b and link.b == a)) {
+        ignore privateChatWsPoke(link.conversation_id, 0, [a, b]);
+      };
+    };
   };
   func privateChatWsPoke(id : Text, sequence : Nat64, audience : [Principal]) : async () {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  func privateChatMessageCommitted(id : Text, receipt : PrivateChatCiphertext.Receipt) : async () {
-    // Only newly persisted ciphertext invokes this hook (never setup/retry).
-    // Use the existing trusted queue, preferences and native sender; no text or
-    // ciphertext leaves messaging_domain, and a phone can alert while closed.
-    await privateChatNotify(id, receipt.envelope.header.message_id, receipt.envelope.header.sender);
-  };
   func privateChatNotify(id : Text, message_id : Text, sender : Principal) : async () {
     if (not removalReceiver.enter(sender)) return;
     try {
       let nq = notificationQueueCanister ?? return;
-      let audience = privateChatParticipants(id);
-      if (audience.size() != 2 or not audience.any(func p = p == sender) or convFenced(id)) return;
-      let recipients = PrivateChatActivity.recipients(audience, sender, func p = isBlockedPair(sender, p));
+      let ?conversation = dmPair(sender, id) else return;
+      let recipients = conversation.participants.filter(func p = p != sender);
       let muted = recipients.filter(func p = mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
       let queue : actor { record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text } } = actor(nq.toText());
       try {
-        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), PrivateChatActivity.notificationPreview,
+        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), "\u{1F}New encrypted message",
           recipients.map<Principal, Text>(func p = p.toText()), muted.map<Principal, Text>(func p = p.toText()));
       } catch (_) {};
     } finally { removalReceiver.leave(sender) }
   };
-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_archives, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
-    privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
-    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, privateChatMessageCommitted, encryptedMessageVisible);
-  func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
-  include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
-    removalReceiver.enter, removalReceiver.leave);
 }

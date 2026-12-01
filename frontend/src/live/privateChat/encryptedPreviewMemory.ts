@@ -1,5 +1,3 @@
-import { clearRestoredThread, clearRestoredThreads } from './chatBackup';
-import { readDmDeletionCutoff } from './deletionCutoffs';
 /**
  * Memory-only last-message previews for encrypted DMs, decrypted on this device.
  * Never written to disk (no plaintext cache); scoped to the signed-in account and
@@ -14,8 +12,6 @@ let owner: string | undefined;
 const previews = new Map<string, EncryptedPreview>();
 
 export function rememberEncryptedPreview(userId: string, conversationId: string, preview: EncryptedPreview): void {
-  const cutoff = readDmDeletionCutoff(userId, conversationId);
-  if (cutoff !== undefined && preview.sentAtMs <= cutoff) return;
   if (owner !== userId) { previews.clear(); owner = userId; }
   const prev = previews.get(conversationId);
   if (prev && prev.sentAtMs > preview.sentAtMs) return;
@@ -28,41 +24,17 @@ export function readEncryptedPreview(userId: string, conversationId: string): En
   return owner === userId ? previews.get(conversationId) : undefined;
 }
 
-export function clearEncryptedPreviews(): void { clearRestoredThreads(); void import('./autoBackup').then(m => m.resetAutoBackup()).catch(() => undefined); previews.clear(); owner = undefined; pendingSends.clear(); pendingNotify(); threads.clear(); threadOwner = undefined; }
-
-/** Last decrypted thread seen this session (memory only), shown while the chat re-secures. */
-type ThreadMessage = Readonly<{ id: string; body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }>;
-const threads = new Map<string, readonly ThreadMessage[]>();
-let threadOwner: string | undefined;
-export function rememberEncryptedThread(userId: string, conversationId: string, messages: readonly ThreadMessage[]): void {
-  if (threadOwner !== userId) { threads.clear(); threadOwner = userId; }
-  const cutoff = readDmDeletionCutoff(userId, conversationId);
-  const visible = cutoff === undefined ? messages : messages.filter(message => message.sentAtMs > cutoff);
-  if (!visible.length) { threads.delete(conversationId); return; }
-  threads.set(conversationId, visible.slice(-200));
-  void import('./autoBackup').then(m => m.noteThreadChanged(userId)).catch(() => undefined);
-  for (const listener of threadListeners) { try { listener(conversationId); } catch { /* local */ } }
+export function clearEncryptedPreviews(): void {
+  previews.clear();
+  owner = undefined;
+  pendingSends.clear();
+  pendingNotify();
 }
-const threadListeners = new Set<(conversationId: string) => void>();
-/** Lets an open chat show a thread the background setup just decrypted. */
-export function subscribeEncryptedThreads(listener: (conversationId: string) => void): () => void { threadListeners.add(listener); return () => { threadListeners.delete(listener); }; }
+
 export function clearEncryptedThread(userId: string, conversationId: string): void {
   if (owner === userId) previews.delete(conversationId);
-  if (threadOwner === userId) threads.delete(conversationId);
   pendingSends.delete(pendingKey(userId, conversationId));
-  clearRestoredThread(userId, conversationId);
   pendingNotify();
-  for (const listener of threadListeners) { try { listener(conversationId); } catch { /* local */ } }
-  void import('./autoBackup').then(m => m.noteThreadChanged(userId)).catch(() => undefined);
-}
-
-export function readEncryptedThread(conversationId: string | undefined): readonly ThreadMessage[] {
-  return conversationId ? threads.get(conversationId) ?? [] : [];
-}
-
-/** Every decrypted thread this session, for the encrypted backup. */
-export function listEncryptedThreads(userId: string): Readonly<Record<string, readonly ThreadMessage[]>> {
-  return threadOwner === userId ? Object.fromEntries(threads) : {};
 }
 
 /** Encrypted sends still in flight (memory only), so leaving and reopening a chat keeps showing them as sending. */
@@ -78,8 +50,18 @@ export function readPendingEncryptedSends(userId: string | undefined, conversati
 }
 export function addPendingEncryptedSend(userId: string, conversationId: string, item: PendingEncryptedSend): void {
   const k = pendingKey(userId, conversationId);
-  pendingSends.set(k, [...(pendingSends.get(k) ?? []), item]); pendingNotify();
+  const messages = pendingSends.get(k) ?? [];
+  pendingSends.set(k, [...messages.filter(message => message.id !== item.id), item]);
+  pendingNotify();
 }
+export function failPendingEncryptedSend(userId: string, conversationId: string, id: string): void {
+  const k = pendingKey(userId, conversationId);
+  const messages = pendingSends.get(k);
+  if (!messages?.some(message => message.id === id)) return;
+  pendingSends.set(k, messages.map(message => message.id === id ? { ...message, status: "failed" } : message));
+  pendingNotify();
+}
+
 export function dropPendingEncryptedSend(userId: string, conversationId: string, id: string): void {
   const k = pendingKey(userId, conversationId);
   const next = (pendingSends.get(k) ?? []).filter(x => x.id !== id);

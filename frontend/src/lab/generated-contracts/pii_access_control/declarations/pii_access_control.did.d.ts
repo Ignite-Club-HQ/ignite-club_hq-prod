@@ -113,6 +113,16 @@ export interface Main {
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
+  'get_dm_vetkey' : ActorMethod<
+    [Principal, string, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_vetkey_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
   'get_encrypted_pii_batch' : ActorMethod<
     [Array<string>, string, string, string],
     { 'Ok' : Array<EncryptedPii> } |

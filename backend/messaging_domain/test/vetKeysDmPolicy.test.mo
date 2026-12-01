@@ -1,0 +1,18 @@
+import Principal "mo:core/Principal";
+import Policy "../src/VetKeysDmPolicy";
+let a = Principal.fromText("rrkah-fqaaa-aaaaa-aaaaq-cai");
+let b = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
+let outsider = Principal.fromText("r7inp-6aaaa-aaaaa-aaabq-cai");
+let anonymous = Principal.fromText("2vxsx-fae");
+assert Policy.permitted(a, "dm", null, [a,b], false, false);
+assert Policy.permitted(b, "dm", null, [a,b], false, false);
+assert not Policy.permitted(outsider, "dm", null, [a,b], false, false);
+assert not Policy.permitted(a, "dm", null, [a,b], true, false);
+assert not Policy.permitted(a, "dm", null, [a,b], false, true);
+assert not Policy.permitted(a, "club", null, [a,b], false, false);
+assert not Policy.permitted(a, "dm", ?"team", [a,b], false, false);
+assert not Policy.permitted(a, "dm", null, [a,a], false, false);
+assert not Policy.permitted(a, "dm", null, [a], false, false);
+assert not Policy.permitted(a, "dm", null, [a,b,outsider], false, false);
+assert not Policy.permitted(a, "dm", null, [a,anonymous], false, false);
+assert not Policy.permitted(anonymous, "dm", null, [a,anonymous], false, false);

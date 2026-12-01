@@ -17,7 +17,7 @@ import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { resolveInboxAuthorNames, toInboxPreviewMessage } from "./inboxPreviewHydration";
-import { isRememberedSupportPeer, rememberSupportPeer } from "@/lib/systemUser";
+import { isRememberedSupportPeer } from "@/lib/systemUser";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
 
@@ -539,7 +539,6 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const previousNames = new Map<string, any>();
   getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const names = new Map<string, string>();
-  const welcomeFrom = new Set<string>();
   // Names stage (rosters → name unlock) runs alongside the message stage below.
   const nameStage = (async () => {
   const clubIds = await clubIdsPromise.catch(() => [] as string[]);
@@ -563,57 +562,29 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   }
   })();
   const messages = new Map<string, any>();
-  const messageStage = (async () => {
-  await Promise.all([
-    ...[...found].map(async ([id, v]) => {
-      try {
-        const page: any = await personal((scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
-        const m = page.messages?.[0];
-        if (!m) return;
-        // Legacy placeholder bodies are not message content; let the encrypted read supply the last confirmed message.
-        if (/^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu.test(String(m.body ?? ""))) return;
-        const att = m.attachment?.[0] ?? null;
-        // Server-authored welcome: only send_welcome_message posts this key, as
-        // the platform account, to a peer who shares no club with me.
-        if (m.idempotency_key === `welcome:${me}` && (m.sender?.toText?.() ?? "") === v.other) welcomeFrom.add(v.other);
-        messages.set(id, {
-          text: (m.body ?? "").trim(),
-          image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
-          created_at: new Date(Number(m.created_at_ms)).toISOString(),
-          author_id: m.sender?.toText?.() ?? String(m.sender ?? ""),
-        });
-      } catch { /* one unreadable DM must not blank the rest */ }
-    }),
-  ]);
-  // Encrypted DMs (DEV secure sign-in) have no readable server text; list them
-  // from the participant-only activity read so they still appear in the inbox.
-  const withoutText = [...found.keys()].filter((id) => !messages.has(id));
-  if (withoutText.length) {
-    try {
-      const activity: any[] = await personal(async (scoped) => {
-        const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
-        if (!isAutomaticDevTarget(scoped.target)) return [];
-        const { connectLiveMessagingDomain } = await import("@/live/domains");
-        const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
-        return (actor as any).read_private_chat_activity(withoutText);
-      });
-      const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
-      // Bound concurrent session work; the existing coordinator serializes each ratchet.
-      for (let offset = 0; offset < (activity ?? []).length; offset += 4) {
-      await Promise.all(activity.slice(offset, offset + 4).map(async (a) => {
-        const at = a?.last_message_at_ms?.[0];
-        if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) return;
-        const count = Number(a.message_count ?? 0);
-        const local = await latestEncryptedInboxPreview(me, a.conversation_id, Number(at), count).catch(() => undefined);
-        messages.set(a.conversation_id, { ...encryptedInboxPreviewState(local, Number(at), count),
-          latest_activity_at: new Date(Number(at)).toISOString() });
-      }));
+  const messageStage = personal(async scoped => {
+    const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
+    if (!isAutomaticDevTarget(scoped.target)) return;
+    const { connectLiveMessagingDomain } = await import("@/live/domains");
+    const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
+    const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
+    const ids = [...found.keys()];
+    for (let offset = 0; offset < ids.length; offset += 100) {
+      const activity = await actor.read_dm_vetkeys_activity(ids.slice(offset, offset + 100));
+      for (let at = 0; at < activity.length; at += 4) {
+        await Promise.all(activity.slice(at, at + 4).map(async item => {
+          const [sentAt] = item.last_message_at_ms;
+          if (!found.has(item.conversation_id) || sentAt === undefined) return;
+          const timestamp = Number(sentAt);
+          const count = Number(item.message_count);
+          const local = await latestEncryptedInboxPreview(scoped, me, item.conversation_id, timestamp, count).catch(() => undefined);
+          messages.set(item.conversation_id, { ...encryptedInboxPreviewState(local, timestamp, count),
+            latest_activity_at: new Date(timestamp).toISOString() });
+        }));
       }
-    } catch { /* older service or not released: keep the ordinary list */ }
-  }
-  })();
+    }
+  }).catch(() => undefined);
   await Promise.all([nameStage, messageStage]);
-  for (const v of found.values()) if (welcomeFrom.has(v.other) && !v.sharedClubs.length) rememberSupportPeer(me, v.other);
   const result = [...found].map(([id, v]) => {
     const last = messages.get(id) ?? null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
