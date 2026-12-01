@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { hasPendingAdultNameDisplay, visibleTeamMemberName } from "@/lib/teamRosterDisplay";
 import { type NameUnlockSnapshot } from "@/lib/nameUnlockProgress";
 import { summarizeAdultNameIssues, adultNameIssueLabel } from "@/lib/teamRosterReads";
+import { primaryTeamMemberRole } from "./teamRolePresentation";
 
 export type TeamMemberEntry = {
   profile: any;
@@ -921,24 +922,7 @@ export function TeamMembersSection({
                 for (const entry of filteredMembers) {
                   const [, member] = entry;
                   const roles = member.roles || [];
-                  let primaryRole = "basic_user";
-                  let bestPriority = Infinity;
-                  const allRoles = [
-                    "player",
-                    "parent",
-                    "coach",
-                    "team_admin",
-                    "club_admin",
-                    "app_admin",
-                    "basic_user",
-                  ];
-                  for (const r of roles) {
-                    const idx = allRoles.indexOf(r.role as any);
-                    if (idx !== -1 && idx < bestPriority) {
-                      bestPriority = idx;
-                      primaryRole = r.role;
-                    }
-                  }
+                  const primaryRole = primaryTeamMemberRole(roles);
                   const mappedRole = roleGroupMap[primaryRole] || "basic_user";
                   if (!grouped[mappedRole]) grouped[mappedRole] = [];
                   grouped[mappedRole].push(entry);

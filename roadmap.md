@@ -1,4 +1,6 @@
 # Roadmap
+- [x] Correct team member presentation so assigned admin/staff roles take precedence over an existing player role; use the same precedence for player totals without changing any saved grants.
+- [ ] Verify the reported user's saved team-admin grant and live roster display; blocked on unavailable signed-in Internet Identity sessions.
 - [x] Calculate collapsed ICP member totals from the same complete caller-authorized roster as the expanded list, before profile/team enrichment; normalize duplicate account IDs and propagate denied reads rather than showing partial totals.
 - [ ] Verify collapsed member totals with a signed-in DEV member; blocked on unavailable Internet Identity sessions.
 - [x] Replace encrypted DM preview placeholders with the latest participant-decrypted message through existing sessions; keep unread frontiers untouched, bound hydration concurrency, hide legacy cached labels, and keep decrypted previews off disk.

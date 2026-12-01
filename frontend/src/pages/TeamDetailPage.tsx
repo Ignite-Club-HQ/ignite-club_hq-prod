@@ -127,6 +127,7 @@ import {
   RemoveTeamMemberDialog,
 } from "@/components/team/TeamRemoveMemberDialogs";
 import { TeamMembersSection } from "@/components/team/TeamMembersSection";
+import { countPrimaryAdultPlayers } from "@/components/team/teamRolePresentation";
 import { WelcomeEmailSettingsCard } from "@/components/WelcomeEmailSettingsCard";
 import { TeamAdminAccordionSection, TeamAppAdminAccordionSection } from "@/components/team/TeamAdminAccordionSections";
 import { ProLockedAccordionSection } from "@/components/team/ProLockedAccordionSection";
@@ -1034,23 +1035,7 @@ export default function TeamDetailPage() {
    * child players and adult players are shown under one combined "Players (N)"
    * heading so the roster reads as a single squad list.
    */
-  const adultPlayerCount = useMemo(() => {
-    const priority = ["player", "parent", "coach", "team_admin", "club_admin", "app_admin", "basic_user"];
-    let count = 0;
-    for (const member of Object.values(members) as Array<{ roles: { role: string }[] }>) {
-      let primaryRole = "basic_user";
-      let best = Infinity;
-      for (const r of member.roles || []) {
-        const idx = priority.indexOf(r.role);
-        if (idx !== -1 && idx < best) {
-          best = idx;
-          primaryRole = r.role;
-        }
-      }
-      if (primaryRole === "player") count++;
-    }
-    return count;
-  }, [members]);
+  const adultPlayerCount = useMemo(() => countPrimaryAdultPlayers(Object.values(members)), [members]);
 
 
 
