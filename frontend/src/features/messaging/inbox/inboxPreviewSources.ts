@@ -595,17 +595,19 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         return (actor as any).read_private_chat_activity(withoutText);
       });
-      const { readEncryptedPreview } = await import("@/live/privateChat/encryptedPreviewMemory");
-      for (const a of activity ?? []) {
+      const { latestEncryptedInboxPreview } = await import("@/live/privateChat/latestInboxPreview");
+      // Bound concurrent session work; the existing coordinator serializes each ratchet.
+      for (let offset = 0; offset < (activity ?? []).length; offset += 4) {
+      await Promise.all(activity.slice(offset, offset + 4).map(async (a) => {
         const at = a?.last_message_at_ms?.[0];
-        if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) continue;
-        // Text decrypted on this device (memory only) when it is the latest message.
-        const local = readEncryptedPreview(me, a.conversation_id);
-        if (local && (local.sentAtMs >= Number(at) - 5_000 || (local.count !== undefined && local.count >= Number(a.message_count ?? 0)))) {
-          messages.set(a.conversation_id, { text: local.text, image_url: null, created_at: new Date(Math.max(local.sentAtMs, Number(at))).toISOString(), author_id: local.authorId });
-          continue;
-        }
-        messages.set(a.conversation_id, { text: "🔒 Encrypted message", image_url: null, created_at: new Date(Number(at)).toISOString(), author_id: null });
+        if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) return;
+        const count = Number(a.message_count ?? 0);
+        const local = await latestEncryptedInboxPreview(me, a.conversation_id, Number(at), count).catch(() => undefined);
+        // Keep activity/order while unavailable text remains blank, never a fake message.
+        messages.set(a.conversation_id, { text: local?.text ?? "", image_url: null,
+          created_at: new Date(Math.max(local?.sentAtMs ?? 0, Number(at))).toISOString(),
+          author_id: local?.authorId ?? null, encrypted_message_count: count });
+      }));
       }
     } catch { /* older service or not released: keep the ordinary list */ }
   }
