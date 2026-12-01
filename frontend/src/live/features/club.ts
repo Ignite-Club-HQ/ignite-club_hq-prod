@@ -685,13 +685,23 @@ export type InviteEmailDelivery = "not_requested" | "sent" | { failed: string };
 
 /** Hands the address to the club service for one Resend delivery; nothing is saved. */
 export async function sendLiveInviteEmail(ctx: FeatureBackendContext, inviteId: string, email: string): Promise<InviteEmailDelivery> {
+  let delivery: InviteEmailDelivery;
   try {
     const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
     const reply = await actor.send_invite_email(inviteId, email.trim().toLowerCase());
-    return "Ok" in reply ? "sent" : { failed: reply.Err };
+    delivery = "Ok" in reply ? "sent" : { failed: reply.Err };
   } catch (err) {
-    return { failed: err instanceof Error ? err.message : "Email could not be sent" };
+    delivery = { failed: err instanceof Error ? err.message : "Email could not be sent" };
   }
+  if (typeof delivery === "object") {
+    console.warn("[ICP invite] Email not confirmed:", delivery);
+    const [{ inviteEmailOutcome }, { toast }] = await Promise.all([
+      import("@/lib/inviteEmailOutcome"), import("sonner"),
+    ]);
+    const outcome = inviteEmailOutcome(delivery);
+    toast.warning(outcome.title, { description: outcome.description });
+  }
+  return delivery;
 }
 
 export async function listLivePendingInvitesByClub(ctx: FeatureBackendContext, clubId: string) {

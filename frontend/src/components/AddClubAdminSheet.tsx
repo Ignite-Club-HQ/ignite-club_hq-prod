@@ -25,6 +25,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { getLiveClubBranding, createLivePendingInvite } from "@/live/features/club";
+import { inviteEmailOutcome } from "@/lib/inviteEmailOutcome";
 import {
   listLiveRoleGrants,
   addLiveRoleGrant,
@@ -280,20 +281,28 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
           // club_domain pending invite — the invite id doubles as the
           // /join/p/<id> share token. The canister record has no label/note
           // field, so the entered name is only used for the confirmation UI.
-          const { invite } = await createLivePendingInvite(ctx, {
+          const { invite, emailDelivery } = await createLivePendingInvite(ctx, {
             kind: "club",
             clubId,
             email: customEmail.trim().toLowerCase(),
             role: selectedRole,
           });
           const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${invite.id}`;
-          return { link, email: customEmail.trim(), inviteToken: invite.id };
+          return { link, email: customEmail.trim(), inviteToken: invite.id, emailDelivery, backend: "icp" as const };
         },
       }, writeOnce({ clubId: clubId! }));
     },
-    onSuccess: async ({ link, email, inviteToken }) => {
+    onSuccess: async (result) => {
+      const { link, email, inviteToken } = result;
       setInviteLink(link);
       queryClient.invalidateQueries({ queryKey: ["pending-invites"] });
+
+      if ("backend" in result && result.backend === "icp") {
+        const outcome = inviteEmailOutcome(result.emailDelivery);
+        setInviteSent(outcome.sent);
+        toast({ title: outcome.title, description: outcome.description });
+        return;
+      }
 
       // Auto-send email notification if email was provided. The send-email
       // edge function is anon-key callable, so this works for Internet

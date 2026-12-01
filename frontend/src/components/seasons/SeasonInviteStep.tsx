@@ -194,11 +194,11 @@ export function SeasonInviteStep({ clubId, targetSeasonId, seasonName }: Props) 
             email: row.email.trim(),
             teamId: row.teamId,
             role: row.role,
-          })) as { invite?: { id?: string } };
+          }));
           const inviteId = result.invite?.id;
           const inviteLink = inviteId ? `${PUBLIC_INVITE_ORIGIN}/join/p/${inviteId}` : "";
           if (!inviteId) throw new Error("Invite was not acknowledged");
-          return { link: inviteLink, emailFailed: false, emailErrorMsg: undefined as string | undefined };
+          return { link: inviteLink, emailFailed: result.emailDelivery !== "sent", emailErrorMsg: undefined as string | undefined };
         },
       }, writeOnce({ clubId }));
 

@@ -1,4 +1,6 @@
 # Roadmap
+- [x] Diagnose ICP invitation delivery: anonymous live status reads confirm DEV base and g2 senders are unconfigured; no Resend credential is available. Preserve acknowledgement in team/club/guardian/bulk/season flows, show every sender refusal centrally, and remove the club screen's duplicate Supabase email/write path. Checked setup, existing-member secondary-parent and child-link callers; shared sender exposes their failures too. Existing sent records/settings/permissions untouched.
+- [ ] Enable and verify real DEV invitation email delivery; blocked on the Resend credential, authorized sender configuration and unavailable signed-in Internet Identity session. Existing invitation links remain shareable; no production changes or emails sent during checks.
 - [x] Correct team member presentation so assigned admin/staff roles take precedence over an existing player role; use the same precedence for player totals without changing any saved grants.
 - [ ] Verify the reported user's saved team-admin grant and live roster display; blocked on unavailable signed-in Internet Identity sessions.
 - [x] Calculate collapsed ICP member totals from the same complete caller-authorized roster as the expanded list, before profile/team enrichment; normalize duplicate account IDs and propagate denied reads rather than showing partial totals.

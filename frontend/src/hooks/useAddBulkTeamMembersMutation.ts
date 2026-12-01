@@ -1,4 +1,5 @@
 import { PUBLIC_INVITE_ORIGIN } from "@/lib/inviteLinks";
+import { inviteEmailOutcome } from "@/lib/inviteEmailOutcome";
 import { writeOnce } from "@/live/clubScope";
 import { useMutation } from "@tanstack/react-query";
 import type { Dispatch, SetStateAction } from "react";
@@ -91,7 +92,7 @@ export function useAddBulkTeamMembersMutation({
       }
 
       try {
-        const { invite } = await createLivePendingInvite(ctx, {
+        const { invite, emailDelivery } = await createLivePendingInvite(ctx, {
           kind: "team",
           clubId,
           email: member.email.trim().toLowerCase(),
@@ -99,11 +100,12 @@ export function useAddBulkTeamMembersMutation({
           role: member.role,
         });
         const link = invite?.id ? `${PUBLIC_INVITE_ORIGIN}/join/p/${invite.id}` : "";
+        const outcome = inviteEmailOutcome(emailDelivery);
         results.push({
           name: member.name.trim(),
           email: member.email.trim(),
           link,
-          sent: false,
+          sent: outcome.sent,
           role: member.role,
           childrenCount: validChildren.length,
         });
