@@ -50,6 +50,13 @@ export function plan(rows, changedFiles) {
   return { targets, frontend };
 }
 
+/** Reconcile every backend against the candidate release, even after a failed push. */
+export function reconciliationPlan(rows, changedFiles) {
+  const p = { ...plan(rows, null), frontend: plan(rows, changedFiles).frontend };
+  if (p.targets.length !== 31 || new Set(p.targets.map(t => t.id)).size !== 31) throw Error('Incomplete backend release inventory');
+  return p;
+}
+
 /** Upgrade-only install arguments from the manifest. Motoko keeps its heap; Rust passes its init record. */
 export function upgradeArgs(row, manifestRow, wasmPath, network = 'ic') {
   if (!manifestRow || manifestRow.id !== row.id || manifestRow.service !== row.service || !HASH.test(manifestRow.moduleSha256 ?? '')) throw Error(`Manifest does not match ${row.name}`);
@@ -119,7 +126,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const before = rest[0], after = rest[1];
     let files = null;
     if (before && !/^0+$/.test(before)) files = shell('git', ['diff', '--name-only', before, after]).split('\n').filter(Boolean);
-    const p = plan(rows, files);
+    // Every automatic run reconciles backend release hashes; frontend remains change-scoped.
+    const p = reconciliationPlan(rows, files);
     writeFileSync(rest[2] ?? 'opencloud-plan.json', JSON.stringify(p, null, 2));
     const line = `backend=${p.targets.length > 0}\nfrontend=${p.frontend}\n`;
     out ? appendFileSync(out, line) : process.stdout.write(line);

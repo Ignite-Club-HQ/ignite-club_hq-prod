@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { activation, guard, plan, upgradeArgs, previewEnv, execute, summary } from './dev-auto.mjs';
+import { activation, guard, plan, reconciliationPlan, upgradeArgs, previewEnv, execute, summary } from './dev-auto.mjs';
 
 const config = JSON.parse(readFileSync(new URL('../../deploy/opencloud/dev.json', import.meta.url)));
 const peer = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url)));
@@ -64,4 +64,16 @@ test('switched-on preview uses the exact engine host and 32-canister inventory',
   assert.equal(env.IGNITE_LIVE_ICP_HOST, config.apiHost);
   assert.equal(Object.keys(JSON.parse(env.IGNITE_LIVE_OPENCLOUD_IDS_JSON)).length, 32);
   assert.equal(env.IGNITE_LIVE_II_DERIVATION_ORIGIN, `https://${config.shared.frontend}.icp.net`);
+});
+
+ test('release reconciliation includes both messaging groups even on unrelated or empty diffs', () => {
+  const rows = guard({ config, peer, branch: 'main' });
+  for (const files of [[], ['frontend/src/App.tsx'], ['backend/club_domain/src/main.mo'], null]) {
+    const p = reconciliationPlan(rows, files);
+    assert.equal(p.targets.length, 31);
+    assert.equal(new Set(p.targets.map(t => t.id)).size, 31);
+    assert.deepEqual(p.targets.filter(t => t.service === 'messaging_domain').map(t => t.name), ['g1_messaging_domain', 'g2_messaging_domain']);
+    assert.equal(p.frontend, plan(rows, files).frontend);
+  }
+  assert.throws(() => reconciliationPlan(rows.filter(t => t.name !== 'g2_messaging_domain'), []));
 });

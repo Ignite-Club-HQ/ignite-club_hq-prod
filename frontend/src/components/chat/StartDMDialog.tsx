@@ -519,7 +519,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     }
     return merged;
   }, [icpNameScopes, user?.id]);
-  const { data: icpNameResult, isFetching: loadingNames, refetch: refetchNames } = useQuery({
+  const { data: icpNameResult, isFetching: loadingNames, refetch: refetchNames } = useQuery<{ names: Map<string, string>; reasons: Map<string, TeamRosterFailureCode> }>({
     queryKey: ["dm-candidate-names", user?.id, isIcpMessaging, icpNameScopes],
     enabled: !!user && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,

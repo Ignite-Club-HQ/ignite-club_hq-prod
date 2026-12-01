@@ -243,7 +243,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
     mutationFn: async () => {
       if (!customName.trim()) throw new Error("Please enter a name");
 
-      return withFeatureBackend("membership", {
+      return withFeatureBackend<{ link: string; email: string; inviteToken: string; emailDelivery: unknown; backend: "supabase" | "icp" }>("membership", {
         supabase: async () => {
           // Create a unique token for this specific pending invite
           const inviteToken = crypto.randomUUID();
@@ -263,7 +263,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
 
           // Use the pending invite token for name-restricted link
           const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${inviteToken}`;
-          return { link, email: customEmail.trim(), inviteToken };
+          return { link, email: customEmail.trim(), inviteToken: String(inviteToken), emailDelivery: undefined, backend: "supabase" as const };
         },
         icp: async (ctx) => {
           // club_domain pending invite — the invite id doubles as the

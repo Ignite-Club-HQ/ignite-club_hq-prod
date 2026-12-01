@@ -372,7 +372,7 @@ export function ChatParticipantsList({
               // Club chats: roles come from the club's grants (club-admin
               // gated; others simply see no role label).
               const clubGrants = chatType === "club"
-                ? await listLiveRoleGrants(ctx, chatId).catch(() => [] as Array<{ account_id: string; role: string; team?: string }>)
+                ? await listLiveRoleGrants(ctx, chatId).then(grants => grants.map(grant => ({ account_id: grant.account_id, role: grant.role, team: grant.team[0] ?? null }))).catch(() => [])
                 : [];
               if (meta) {
                 const ids = meta.members.map((p) => p.toText());

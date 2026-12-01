@@ -290,7 +290,6 @@ export default function ClubDetailPage() {
   // Fast count-only query for the badge - returns adults, juniors, total, and growth
   const { data: clubMemberCount, isLoading: isMemberCountLoading, isError: isMemberCountError } = useQuery({
     queryKey: ["club-members-count", id, isIcpAccount ? user?.id : "email"],
-    refetchOnMount: "always",
     queryFn: async () => {
       if (useIcpLab && id) {
         return { total: 1, adults: 1, juniors: 0, growth: 0, monthChange: 0 };
