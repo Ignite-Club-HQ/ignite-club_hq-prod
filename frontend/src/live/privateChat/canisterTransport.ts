@@ -8,7 +8,9 @@ import type { MlsCiphertext } from './workerProtocol';
 
 type TransportMethod = 'read_private_chat_state' | 'send_private_chat_ciphertext' |
   'read_private_chat_ciphertext' | 'read_private_chat_ciphertext_page';
-type Service = Partial<Pick<_SERVICE, 'read_private_chat_history_state' | 'read_private_chat_history_page'>> & {
+type Service = {
+  [Method in 'read_private_chat_history_state' | 'read_private_chat_history_page']?: (...args: Parameters<_SERVICE[Method]>) => ReturnType<_SERVICE[Method]>;
+} & {
   [Method in TransportMethod]: (...args: Parameters<_SERVICE[Method]>) => ReturnType<_SERVICE[Method]>;
 };
 type Session = Extract<Awaited<ReturnType<Service['read_private_chat_state']>>, { Ok: unknown }>['Ok'];

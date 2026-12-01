@@ -423,7 +423,7 @@ export class DevBrowserChatSetup {
       if (payload.stage === 'device') {
         if (!initiator && session.welcome.length === 0) return { kind: 'setup', code, waiting: true };
         const output = await this.withWorker(payload.snapshot, record.scope, async worker => {
-          let welcome = session.welcome[0] ? new Uint8Array(session.welcome[0]) : undefined;
+          let welcome: Uint8Array | undefined = session.welcome[0] ? new Uint8Array(session.welcome[0]) : undefined;
           if (initiator) {
             await worker.request({ kind: 'createGroup' }, this.lifetime.signal);
             welcome = await worker.request({ kind: 'addMember', keyPackage: new Uint8Array(peer.keyPackage),

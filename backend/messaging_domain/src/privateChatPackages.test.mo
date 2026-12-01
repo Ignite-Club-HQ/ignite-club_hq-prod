@@ -49,4 +49,11 @@ ignore ok(P.claim(spares, claims, packages, devices, "dm-offline-2", c, 11));
 denied(P.claim(spares, claims, packages, devices, "dm-offline-3", c, 12));
 ignore ok(P.publishSpares(spares, packages, devices, c, [spare("s3")], hash));
 devices.add(c, ({ revision = 6; devices = [cDevice]; pending = null } : D.Account));
-denied(P.claim(spares, claims, packages, devices, "dm-offline-4", c, 13));
+// A newer pending/additive registry revision does not invalidate a retained
+// immutable credential or its already published package.
+assert P.current(devices, spare("s3"));
+assert ok(P.claim(spares, claims, packages, devices, "dm-offline-4", c, 13)) == spare("s3");
+ignore ok(P.publishSpares(spares, packages, devices, c, [spare("s4")], hash));
+devices.add(c, ({ revision = 7; devices = [({ cDevice with revoked_at_ms = ?14 } : D.Device)]; pending = null } : D.Account));
+assert not P.current(devices, spare("s4"));
+denied(P.claim(spares, claims, packages, devices, "dm-offline-5", c, 15));

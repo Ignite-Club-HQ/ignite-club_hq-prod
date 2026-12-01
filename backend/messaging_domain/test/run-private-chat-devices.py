@@ -1,7 +1,7 @@
-"""Execute compiled pure Motoko assertions, NOT replica/DEV acceptance.
+"""Execute compiled pure Motoko cryptography assertions, NOT replica/DEV acceptance.
 
 Requires Python wasmtime==51.0.0. All network/message calls fail closed.
-The input must be the compiled privateChatDevices.test.mo, not a service WASM.
+The input must be a compiled pure test module, never a service WASM.
 """
 import argparse
 import time
@@ -72,5 +72,5 @@ for item in module.imports:
 started = time.monotonic()
 instance = linker.instantiate(store, module)
 instance.exports(store)["canister_init"](store)
-print(f"Pure compiled device assertions passed: {time.monotonic() - started:.2f}s; fuel={budget - store.get_fuel()}")
+print(f"Pure compiled cryptography assertions passed: {time.monotonic() - started:.2f}s; fuel={budget - store.get_fuel()}")
 print("No replica, live service, account, release or performance acceptance is claimed.")
