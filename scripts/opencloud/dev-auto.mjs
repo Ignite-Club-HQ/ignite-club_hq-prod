@@ -119,7 +119,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const before = rest[0], after = rest[1];
     let files = null;
     if (before && !/^0+$/.test(before)) files = shell('git', ['diff', '--name-only', before, after]).split('\n').filter(Boolean);
-    const p = plan(rows, files);
+    // Every automatic run reconciles backend release hashes; frontend remains change-scoped.
+    const p = { ...plan(rows, null), frontend: plan(rows, files).frontend };
+    if (p.targets.length !== 31) throw Error('Incomplete backend release inventory');
     writeFileSync(rest[2] ?? 'opencloud-plan.json', JSON.stringify(p, null, 2));
     const line = `backend=${p.targets.length > 0}\nfrontend=${p.frontend}\n`;
     out ? appendFileSync(out, line) : process.stdout.write(line);
