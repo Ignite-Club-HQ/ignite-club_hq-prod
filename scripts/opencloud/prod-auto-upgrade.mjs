@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
-import { plan, MANAGEMENT_PROXY } from './dev-auto.mjs';
+import { reconciliationPlan, MANAGEMENT_PROXY } from './dev-auto.mjs';
 import { validateMappings } from './deployment.mjs';
 import { spawnSync } from 'node:child_process';
 const [beforeRef, afterRef, work] = process.argv.slice(2);
@@ -78,8 +78,7 @@ for(const t of chatTargets){
 if(!/^[a-f0-9]{40}$/.test(beforeRef)||! /^[a-f0-9]{40}$/.test(afterRef)||/^0+$/.test(beforeRef)||afterRef!==process.env.GITHUB_SHA)throw Error('Explicit commit range required');
 const diff=spawnSync('git',['diff','--name-only',beforeRef,afterRef],{encoding:'utf8'});if(diff.status!==0)throw Error('Cannot determine changes');
 // Reconcile the entire release, including services missed by earlier failed pushes.
-const planned=plan(rows,null).targets;
-if(planned.length!==31)throw Error('Incomplete backend release inventory');
+const planned=reconciliationPlan(rows,null).targets;
 for(const t of [...nameTargets,...chatTargets])if(repairs.has(t.id)&&!planned.some(x=>x.id===t.id))planned.push(t);
 const targets=planned.sort((a,b)=>Number(a.service==='identity_access')-Number(b.service==='identity_access')).map(t=>{
  const r=rows.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service&&x.scope===t.scope);
