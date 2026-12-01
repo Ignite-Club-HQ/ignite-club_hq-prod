@@ -46,6 +46,7 @@ import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
 import VetKeysDmPolicy "VetKeysDmPolicy";
+import VetKeysDmEnvelope "VetKeysDmEnvelope";
 import PrivateChatPackages "privateChatPackages";
 import DirectConversationDeletion "directConversationDeletion";
 
@@ -6918,6 +6919,48 @@ persistent actor class Main(governorInit : Principal) = this {
         case null {};
       };
     } finally { removalReceiver.leave(peer) }
+  };
+  // Native vetKeys storage is isolated from legacy MLS state until DEV cutover.
+  var vetkeys_dm_records : Map.Map<Text, [VetKeysDmEnvelope.Receipt]>;
+  public shared ({ caller }) func send_dm_vetkeys(id : Text, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1") return #Err("DM vetKeys disabled");
+    if (not VetKeysDmEnvelope.valid(envelope)) return #Err("Invalid ciphertext envelope");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+      try {
+        await authorizePrivateChat(caller, id);
+        let records = vetkeys_dm_records.get(id) ?? [];
+        switch (records.find(func r = r.envelope.message_id == envelope.message_id)) {
+          case (?r) { if (VetKeysDmEnvelope.matches(r, caller, envelope)) return #Ok(r); return #Err("Message ID already bound") };
+          case null {};
+        };
+        let sequence : Nat64 = if (records.size() == 0) 1 else records[records.size() - 1].sequence + 1;
+        let receipt : VetKeysDmEnvelope.Receipt = { envelope; sender = caller; sequence; created_at_ms = nowMs() };
+        vetkeys_dm_records.add(id, records.concat([receipt]));
+        ignore privateChatNotify(id, envelope.message_id, caller);
+        ignore privateChatWsPoke(id, sequence, privateChatParticipants(id));
+        #Ok(receipt)
+      } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+  public shared ({ caller }) func read_dm_vetkeys(id : Text, after : Nat64, limit : Nat) : async { #Ok : { records : [VetKeysDmEnvelope.Receipt]; next_sequence : ?Nat64 }; #Err : Text } {
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1") return #Err("DM vetKeys disabled");
+    if (limit == 0 or limit > 32) return #Err("Invalid page size");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await authorizePrivateChat(caller, id);
+      let records = vetkeys_dm_records.get(id) ?? [];
+      var lo : Nat = 0;
+      var hi = records.size();
+      while (lo < hi) {
+        let mid = lo + (hi - lo) / 2;
+        if (records[mid].sequence <= after) lo := mid + 1 else hi := mid;
+      };
+      let end = Nat.min(lo + limit, records.size());
+      let page = records.sliceToArray(lo, end).filter(func r = encryptedMessageVisible(caller, id, r.created_at_ms));
+      #Ok({ records = page; next_sequence = if (end < records.size()) ?records[end - 1].sequence else null })
+    } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
   };
   func privateChatWsPoke(id : Text, sequence : Nat64, audience : [Principal]) : async () {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
