@@ -1,5 +1,12 @@
 # Roadmap
 
+## DEV multi-device and scale implementation — 1 December 2026
+- [ ] Add approved device enrollment using existing canonical challenges; blocked on completing and testing the enrollment UI and approval lifecycle. Replacement remains separate.
+- [ ] Extend existing MLS/device membership and delivery to multiple devices for the same two humans; blocked on complete renewal/concurrency/history compatibility validation. Unfinished candidate held outside the app in .lovable/held/dev-encryption-multidevice-candidate.patch; existing application source restored.
+- [ ] Replace low receipt/session/generation caps with bounded indexed storage/pagination; blocked on backend compilation, migration/runtime tests and full frontend cursor/archive validation. No limits or stored ciphertext changed in DEV.
+- [ ] Verify native plugin inclusion/persistence on isolated DEV builds; source-only isolation guidance recorded, physical devices and owner-authenticated sessions still required. No Codemagic workflow changed or triggered.
+- [ ] Complete candidate regression, crypto/migration/security/browser checks and DEV publication; blocked on the unfinished implementation above. Restored baseline passes 142 encryption regressions; candidate Rust tests passed 15, but its WASM rebuild was cancelled and candidate was not deployed. PROD unchanged.
+
 ## Current DEV validation — 1 December 2026
 - [x] Confirm latest deployed encryption source b27312f54: DEV run 46605754999 backend/frontend successful; public website and exact reviewed WASM bytes read back. This request's type/test corrections await automatic main publication after save, not claimed deployed.
 - [x] Complete application/tooling/configured strict TypeScript checks, all eight private-chat backend runtime modules, 166 regressions per mode and 35 release checks; fix stale package assertion and typing failures without weakening checks.
