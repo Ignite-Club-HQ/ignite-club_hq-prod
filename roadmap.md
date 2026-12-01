@@ -1,4 +1,6 @@
 # Roadmap
+- [x] Calculate collapsed ICP member totals from the same complete caller-authorized roster as the expanded list, before profile/team enrichment; normalize duplicate account IDs and propagate denied reads rather than showing partial totals.
+- [ ] Verify collapsed member totals with a signed-in DEV member; blocked on unavailable Internet Identity sessions.
 - [x] Replace encrypted DM preview placeholders with the latest participant-decrypted message through existing sessions; keep unread frontiers untouched, bound hydration concurrency, hide legacy cached labels, and keep decrypted previews off disk.
 - [ ] Verify latest encrypted previews in a signed-in DEV member inbox and physical phone; blocked on unavailable Internet Identity sessions and device access.
 - [x] Align ICP in-app notice presentation with email mode: messages/mentions/replies/broadcasts use notices rather than sender-and-preview; role grants use assigned-role wording, generic membership is not a role; named event and join-result notices use email-style sentences. List/single readers preserve IDs, dates, read state and recipient-only name hydration. 84 default-mode and 79 ICP-mode focused checks pass; email delivery and native phone previews unchanged. Missing source facts (event changed fields/date, exact duty labels, gallery actor/reaction metadata) remain generic, never invented.

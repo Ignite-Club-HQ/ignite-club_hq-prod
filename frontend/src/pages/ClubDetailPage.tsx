@@ -89,6 +89,7 @@ import { ClubAdminNavigationSection } from "@/components/club/ClubAdminNavigatio
 import { ClubQuickActions } from "@/components/club/ClubQuickActions";
 import { ClubTeamBrowser } from "@/components/club/ClubTeamBrowser";
 import { ClubMembersSection, type ClubMemberEntry } from "@/components/club/ClubMembersSection";
+import { clubMemberRosterQuery, countClubMemberRoster } from "@/components/club/clubMemberRoster";
 import { ClubArchivedTeamsSection } from "@/components/club/ClubArchivedTeamsSection";
 import { ClubMiniLeaguesSection } from "@/components/club/ClubMiniLeaguesSection";
 import { ClubBrandingSection } from "@/components/club/ClubBrandingSection";
@@ -288,34 +289,15 @@ export default function ClubDetailPage() {
 
   // Fast count-only query for the badge - returns adults, juniors, total, and growth
   const { data: clubMemberCount, isLoading: isMemberCountLoading, isError: isMemberCountError } = useQuery({
-    queryKey: ["club-members-count", id],
+    queryKey: ["club-members-count", id, isIcpAccount ? user?.id : "email"],
     queryFn: async () => {
       if (useIcpLab && id) {
         return { total: 1, adults: 1, juniors: 0, growth: 0, monthChange: 0 };
       }
-      // ICP: count unique principals across every team's role grants (team
-      // grants are readable by any club member), fetched in parallel. Grants
-      // carry no timestamp, so growth is not tracked in ICP mode.
+      // ICP: count the complete authorized roster before name/avatar loading.
       if (isIcpAccount) {
-        const { icpCtx, icpListTeams } = await import("@/lib/icpClubTeamLookup");
-        const { listLiveTeamRoleGrants } = await import("@/live/features/membership");
-        const ctx = await icpCtx();
-        const teamList = await icpListTeams(id!);
-        const grantLists = await Promise.all(
-          teamList.map((t) => listLiveTeamRoleGrants(ctx, t.id).catch(() => [] as any[])),
-        );
-        const users = new Set<string>();
-        for (const list of grantLists) for (const g of list as any[]) users.add(g.account_id);
-        // Club-level grants (club admins, members added directly to the club)
-        // have no team; count them too so the badge matches the member list.
-        const { listLiveRoleGrants } = await import("@/live/features/membership");
-        const clubGrants = ((await listLiveRoleGrants(ctx, id!).catch(() => null)) as any[] | null) ?? [];
-        for (const g of clubGrants) {
-          if (Array.isArray(g.team) ? g.team[0] : g.team) continue;
-          const uid = g.account_id ?? (g.user?.toText ? g.user.toText() : String(g.user ?? ""));
-          if (uid) users.add(uid);
-        }
-        return { total: users.size, adults: users.size, juniors: 0, growth: 0, monthChange: 0 };
+        if (!id) throw new Error("Club required");
+        return countClubMemberRoster(await queryClient.fetchQuery(clubMemberRosterQuery(id, user?.id)));
       }
 
       // Get team IDs for this club (exclude deleted teams)
@@ -390,16 +372,17 @@ export default function ClubDetailPage() {
     },
 
     enabled: !!id,
-    staleTime: 5 * 60 * 1000, // 5 min
+    staleTime: isIcpAccount ? 0 : 5 * 60 * 1000,
+    refetchOnMount: isIcpAccount ? "always" : true,
   });
 
   // Track whether members accordion has been opened
   const [membersExpanded, setMembersExpanded] = useState(false);
   const [teamsExpanded, setTeamsExpanded] = useState<boolean | null>(null);
 
-  // Full roles data - only fetched when the accordion is expanded
+  // ICP roles load eagerly; email roles stay deferred until expansion.
   const { data: rawClubMembers = [], isLoading: isMembersLoading, isFetching: isMembersFetching, isError: isMembersError, error: membersError, refetch: refetchClubMembers } = useQuery({
-    queryKey: ["club-members-roles", id],
+    queryKey: ["club-members-roles", id, isIcpAccount ? user?.id : "email"],
     refetchOnMount: "always",
     refetchInterval: (query) => (isIcpAccount && (query.state.data as Array<{ profiles?: { display_name?: string | null } | null }> | undefined)?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
     queryFn: async () => {
@@ -409,18 +392,14 @@ export default function ClubDetailPage() {
         const { icpCtx, icpListTeams } = await import("@/lib/icpClubTeamLookup");
         const { listLiveProfilesByIds } = await import("@/live/features/identityAccessClient");
         const { readMembershipInScope } = await import("@/live/membershipRouting");
-        const { connectLiveClubDomain } = await import("@/live/domains");
-        const { unwrapCandid } = await import("@/live/features/candid");
         if (!id) return [];
         const clubId = id;
         const ctx = await icpCtx();
-        const teamList = await icpListTeams(clubId);
+        const [grants, teamList] = await Promise.all([
+          queryClient.fetchQuery(clubMemberRosterQuery(clubId, user?.id)),
+          icpListTeams(clubId),
+        ]);
         return readMembershipInScope(ctx, { clubId }, async (clubCtx) => {
-          const { actor } = await connectLiveClubDomain(clubCtx.target, clubCtx.identity);
-          // One authorized roster includes both club and team roles. Never turn
-          // a failed team read into an empty list that leaves only "member".
-          const grants = (await unwrapCandid(actor.read_account_list_role_grants(clubId), "Read club member roles"))
-            .filter((grant) => grant.club[0] === clubId);
           const ids = Array.from(new Set(grants.map((grant) => grant.account_id)));
           const profiles = await listLiveProfilesByIds(clubCtx, ids, { clubId });
           const byId = new Map(profiles.map((profile) => [profile.account_id, profile]));
@@ -480,18 +459,10 @@ export default function ClubDetailPage() {
     },
     // ICP: load the roster up front so the badge count uses the same source as the list.
     enabled: !!id && (membersExpanded || isIcpAccount) && !useIcpLab,
-    refetchOnMount: true,
   });
 
   // Group roles by user - use user_id as fallback if profiles.id is missing
-  // ICP: once the member list has loaded it is the authority for the badge,
-  // so the count always matches the people listed below it.
-  const icpListedMemberTotal = isIcpAccount && rawClubMembers.length
-    ? new Set((rawClubMembers as any[]).map((m) => String(m.user_id ?? "").replace(/^principal:/, "")).filter(Boolean)).size
-    : null;
-  const shownMemberCount = clubMemberCount && icpListedMemberTotal !== null
-    ? { ...clubMemberCount, adults: icpListedMemberTotal, total: icpListedMemberTotal + (clubMemberCount.juniors ?? 0) }
-    : clubMemberCount;
+  const shownMemberCount = clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
     const userId = role.profiles?.id || role.user_id;
     if (!userId) return acc;
