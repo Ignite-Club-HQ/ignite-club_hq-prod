@@ -138,10 +138,12 @@ export async function getIcpNotificationRoute(
     case "club_join":
       return `/clubs/${relatedId}`;
     case "role_assigned":
+    case "role_removed":
+      // Role notices open My Roles: related_id may be a club, not a team.
+      return "/roles";
     case "invite_accepted":
     case "team_join":
     case "membership":
-    case "role_removed":
       return `/teams/${relatedId}`;
     default:
       return FALLBACK;
