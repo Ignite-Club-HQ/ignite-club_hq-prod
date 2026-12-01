@@ -1433,6 +1433,14 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
 
+  public shared ({ caller }) func get_dm_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1" or caller.isAnonymous()) return #Err("DM vetKeys disabled");
+    try {
+      await admitAccount(caller);
+      #Ok(await encryptionPublicKey<system>(null, VetKeysDmScope.context(), vetkdKeyId<system>()))
+    } catch (_) { #Err("DM verification key unavailable") }
+  };
+
   // Experimental DM key endpoint: disabled unless explicitly configured.
   public shared ({ caller }) func get_dm_vetkey(authority : Principal, conversation : Text, transport : Blob) : async { #Ok : Blob; #Err : Text } {
     if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1") return #Err("DM vetKeys disabled");
