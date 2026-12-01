@@ -104,15 +104,15 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
       requireCurrentAudience(conversation_id);
       let enabled = allowedTarget() and allowedPair(caller, conversation_id);
       let session = registry.get(conversation_id);
-      let renewal_required = switch session { case (?s) s.members.size() == 2 and not s.members.all(func m = Cipher.current(devices, m)); case null false };
+      let renewal_required = switch session { case (?s) s.members.size() >= 2 and not s.members.all(func m = Cipher.current(devices, m)); case null false };
       let packages = switch (if (renewal_required) null else session) {
         case null [];
         case (?s) {
           if (not s.members.all(func m = Cipher.current(devices, m))) Runtime.trap("Encrypted conversation device revoked or changed");
           s.members.map<Cipher.Member, { owner : Principal; device_id : Text; key_package_digest : Blob }>(func m = {
             owner = m.owner; device_id = m.device_id;
-            key_package_digest = switch (packagesRegistry.get(Packages.key(conversation_id, m.owner))) {
-              case (?offer) { if (not Packages.matches(packagesRegistry, devices, conversation_id, m)) Runtime.trap("Conversation package changed"); offer.key_package_digest };
+            key_package_digest = switch (Packages.forMember(packagesRegistry, conversation_id, s.revision, m)) {
+              case (?offer) { if (not Packages.current(devices, offer) or offer.signing_key != m.signing_key or offer.registry_revision != m.registry_revision) Runtime.trap("Conversation package changed"); offer.key_package_digest };
               case null (Devices.active(Devices.account(devices, m.owner), m.device_id) ?? Runtime.trap("Current device required")).key_package_digest;
             };
           })
@@ -197,7 +197,87 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
       case (#Ok(session)) #Ok(Cipher.metadata(session));
     }
   };
+  type DevicePlan = { needed : Bool; generation : Nat64; roster : [Cipher.Member]; packages : [Packages.Offer]; ready : Bool };
+  func devicePlan(id : Text) : Cipher.Result<DevicePlan> {
+    let owners = participants(id);
+    let roster = owners.flatMap<Principal, Cipher.Member>(func owner = Devices.account(devices, owner).devices
+      .filter(func d = d.revoked_at_ms == null).map(func d = { owner; device_id = d.device_id; signing_key = d.signing_key; registry_revision = Devices.account(devices, owner).revision }).values());
+    let current = registry.get(id);
+    let deviceMode = switch current { case (?s) s.members.size() > 2 or s.members.any(func m = packagesRegistry.get(Packages.deviceKey(id, s.revision, m.owner, m.device_id)) != null); case null false };
+    let needed = roster.size() > 2 or deviceMode;
+    let revision : Nat64 = switch current { case (?s) s.revision; case null 1 };
+    if (not needed) return #Ok({ needed = false; generation = revision; roster; packages = []; ready = false });
+    if (not Cipher.validMembers(devices, owners, roster)) return #Err("Online linking requires two people and at most six approved devices");
+    let generation : Nat64 = switch current {
+      case (?s) { if (s.members.size() == 0 or Cipher.sameRoster(s, roster)) revision else { if (revision >= 32) return #Err("Encrypted session renewal capacity reached"); revision + 1 } };
+      case null 1;
+    };
+    let offers = roster.flatMap<Cipher.Member, Packages.Offer>(func m = switch (packagesRegistry.get(Packages.deviceKey(id, generation, m.owner, m.device_id))) {
+      case (?offer) { if (Packages.current(devices, offer) and offer.signing_key == m.signing_key) [offer].values() else [].values() };
+      case null [].values();
+    });
+    #Ok({ needed; generation; roster; packages = offers; ready = offers.size() == roster.size() })
+  };
+  public shared ({ caller }) func read_private_chat_device_setup(id : Text) : async Cipher.Result<DevicePlan> {
+    requireCipherPilot(caller); requirePair(caller, id);
+    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try { await authorize(caller, id); requireCipherPilot(caller); requirePair(caller, id); requireCurrentAudience(id); devicePlan(id) }
+    finally { leave(caller) }
+  };
+  public shared ({ caller }) func publish_private_chat_device_package(id : Text, generation : Nat64, offer : Packages.Offer) : async Cipher.Result<Packages.Offer> {
+    requireCipherPilot(caller); requirePair(caller, id);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await authorize(caller, id); requireCipherPilot(caller); requirePair(caller, id); requireCurrentAudience(id);
+        let plan = switch (devicePlan(id)) { case (#Ok(p)) p; case (#Err(reason)) return #Err(reason) };
+        if (not plan.needed or plan.generation != generation or not plan.roster.any(func m = m.owner == caller and m.device_id == offer.device_id and m.signing_key == offer.signing_key)) return #Err("Exact approved generation device required");
+        if (registry.get(id) == null and not empty(id)) return #Err("Only an empty new DM may enable encryption");
+        let before = packagesRegistry.get(Packages.deviceKey(id, generation, caller, offer.device_id));
+        let result = Packages.publishDevice(packagesRegistry, devices, caller, id, generation, offer, Sha256.fromBlob(#sha256, offer.key_package));
+        switch (result, before) { case (#Ok(_), null) { ignore notify(id, 0, participants(id)) }; case (_, _) {} };
+        result
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
+  public shared ({ caller }) func activate_private_chat_devices(id : Text, device_id : Text, generation : Nat64) : async Cipher.Result<Cipher.Session> {
+    requireCipherPilot(caller); requirePair(caller, id);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await authorize(caller, id); requireCipherPilot(caller); requirePair(caller, id); requireCurrentAudience(id);
+        let plan = switch (devicePlan(id)) { case (#Ok(p)) p; case (#Err(reason)) return #Err(reason) };
+        if (not plan.needed or not plan.ready or plan.generation != generation) return #Err("Open this chat on each approved device to finish linking");
+        let offers = plan.packages;
+        let own = offers.find(func o = o.owner == caller and o.device_id == device_id) ?? return #Err("Current participant device required");
+        let ordered = [own].concat(offers.filter(func o = not (o.owner == caller and o.device_id == device_id)));
+        let members = ordered.map<Packages.Offer, Cipher.Member>(func o = { owner = o.owner; device_id = o.device_id; signing_key = o.signing_key; registry_revision = o.registry_revision });
+        switch (registry.get(id)) {
+          case (?existing) {
+            if (Cipher.sameRoster(existing, members)) return #Ok(Cipher.metadata(existing));
+            if (existing.members.size() > 0) switch (Cipher.renewRoster(registry, archives, devices, caller, id, participants(id), device_id, existing.revision, members)) {
+              case (#Err(reason)) return #Err(reason); case (#Ok(_)) {};
+            };
+          };
+          case null {};
+        };
+        let created = Cipher.create(registry, devices, caller, id, participants(id), members, empty(id));
+        switch created {
+          case (#Err(reason)) #Err(reason);
+          case (#Ok(_)) {
+            // Publishing an exact generation-bound package is the owner's consent.
+            for (owner in participants(id).values()) { ignore Cipher.presume(registry, id, owner) };
+            ignore notify(id, 0, participants(id));
+            #Ok(Cipher.metadata(registry.get(id) ?? Runtime.trap("Created session missing")))
+          };
+        }
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
   public shared ({ caller }) func prepare_private_chat(conversation_id : Text, members : [Cipher.Member]) : async Cipher.Result<Cipher.Session> {
+    if (members.size() != 2) return #Err("Legacy setup requires two devices");
     requireCipherPilot(caller);
     requirePair(caller, conversation_id);
     let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };

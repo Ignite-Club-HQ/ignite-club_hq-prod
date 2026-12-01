@@ -32,7 +32,7 @@ export class PrivateChatError extends Error {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
       replaced: 'Your encrypted chats moved to a newer browser or phone, so this one no longer receives them. Use Ignite there for encrypted chats. Nothing was sent.',
-      replacement: 'Encrypted chats are registered on another browser or phone. Confirm moving them here, or continue on that device. Nothing was sent.',
+      replacement: 'Encrypted chats are registered on another browser or phone. Add this device from Settings with approval there, or explicitly confirm replacement. Nothing was sent.',
       peerChanged: 'One of you changed devices. Reconnect encryption to continue in this conversation. Your saved history is kept. Nothing was sent.',
       storage: 'Your private chat could not be saved securely. Free some device space and try again.',
       conflict: 'This private chat changed on another tab. Reopen it before sending.',

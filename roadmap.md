@@ -1,5 +1,11 @@
 # Roadmap
 
+## Approved bounded multi-device extension — 1 December 2026
+- [ ] Wire exact signed additional-device approval and revocation into existing DEV settings; preserve replacement and native key custody.
+- [ ] Extend existing device-bound packages and fresh MLS generation setup for at most six devices of the same two humans, with coordinated online linking and old-session preservation until ready.
+- [ ] Preserve existing receipt arrays, all capacity limits, historical keys, deletion policy and legacy two-device clients; no held storage candidate reused.
+- [ ] Run focused cryptography, migration, regression and browser checks; verify DEV-only deployment and document physical-device acceptance blockers. No PROD merge.
+
 ## Simplified DEV encryption assessment — 1 December 2026
 - Combined multi-device/scalability implementation stopped at Paul's request. Unfinished candidate remains isolated in .lovable/held/dev-encryption-multidevice-candidate.patch; no receipt index, sealed history pagination, capacity change or further architecture work is approved.
 - [x] Revalidate existing encryption, recovery, storage and deletion: 142 regressions per mode, eight compiled backend runtime modules, unchanged actor/migration chain, 13 Rust tests and 13 real-WASM groups each on desktop/phone emulation. Correct only the Rust test fixture's missing optional generation; application behavior unchanged.

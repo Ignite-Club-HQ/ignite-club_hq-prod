@@ -5,7 +5,7 @@ import { sameBytes, type SetupOffer } from './setupCode';
 import { loadDeviceKey, usesNativeKeyCustody } from './deviceKeyCustody';
 
 export type SetupPayload = { version: 1; stage: 'device' | 'group'; snapshot: Uint8Array;
-  signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; welcome?: Uint8Array; chatInitialized?: boolean };
+  signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; additional?: SetupOffer[]; welcome?: Uint8Array; chatInitialized?: boolean };
 type Record = { scope: PrivateChatScope; key: CryptoKey; sealed: SealedState; nativeKeySlot?: string };
 
 // Browser-only device custody. Nonextractable origin-scoped CryptoKeys are

@@ -73,6 +73,16 @@ async function fixture() {
 }
 
 describe('held DEV worker-to-ciphertext delivery coordinator', () => {
+  it('decrypts a sibling-device receipt rather than treating it as this device outbox echo', async () => {
+    const f = await fixture();
+    Object.assign(f.current, { roster: { ...f.current.roster, members: [...f.current.roster.members, { principal, deviceId: 'ios-a', signingKey: Array(32).fill(3) }] } });
+    const envelope = { ...f.envelope, header: { ...f.envelope.header, senderPrincipal: principal, senderDeviceId: 'ios-a' } };
+    f.transport.readPage = async () => ({ records: [{ envelope, sequence: '1', sentAtMs: 123 }] });
+    expect(await f.chat.sync()).toBe(1);
+    expect(f.calls.filter(op => op.kind === 'decrypt')).toHaveLength(1);
+    expect((await f.saved()).outbox).toHaveLength(0);
+    expect((await f.saved()).history[0].author).toBe(principal);
+  });
   it('reads ciphertext pages and persists the cursor with decrypted history, without replay on refresh', async () => {
     const f = await fixture();
     f.transport.readPage = vi.fn(async after => ({ records: after === '0' ? [{ envelope: f.envelope, sequence: '1', sentAtMs: 123 }] : [] }));

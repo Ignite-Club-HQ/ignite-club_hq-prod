@@ -55,7 +55,7 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
   }
   private validateState(state: Session): CurrentPrivateChat {
-    if (state.conversation_id !== this.scope.conversationId || state.members.length !== 2 || state.records.length !== 0 ||
+    if (state.conversation_id !== this.scope.conversationId || state.members.length < 2 || state.members.length > 6 || state.records.length !== 0 ||
         state.accepted.length !== 2 || state.welcome.length !== 1 || blob(state.welcome[0]).length === 0) throw new PrivateChatError('scope');
     const members = state.members.map(member => {
       const principal = canonicalPrincipal(member.owner.toText());
@@ -65,7 +65,8 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
       if (signingKey.length !== 32 || !state.accepted.some(owner => owner.toText() === principal)) throw new PrivateChatError('scope');
       return { principal, deviceId, signingKey };
     });
-    if (members[0].principal === members[1].principal || JSON.stringify(members[0].signingKey) === JSON.stringify(members[1].signingKey) ||
+    if (new Set(members.map(m => m.principal)).size !== 2 || new Set(members.map(m => JSON.stringify([m.principal, m.deviceId]))).size !== members.length ||
+        new Set(members.map(m => JSON.stringify(m.signingKey))).size !== members.length ||
         !members.some(m => m.principal === this.scope.principal && m.deviceId === this.scope.deviceId)) throw new PrivateChatError('scope');
     if (unsigned(state.revision) !== (this.scope.generation ?? '1')) throw new PrivateChatError('peerChanged');
     return { scope: scopeKey(this.scope), epoch: unsigned(state.epoch), roster: { revision: unsigned(state.revision), members } };

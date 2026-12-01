@@ -183,3 +183,42 @@ fn spare_package_from_bootstrap_joins_a_later_conversation_while_offline() {
     let wire = a.encrypt(b"hello offline", &h, &roster).unwrap();
     assert_eq!(b.decrypt(&wire, &h, &roster).unwrap(), b"hello offline");
 }
+
+#[test]
+fn six_devices_for_two_humans_use_one_generation_and_all_to_all_messages() {
+    for authority in ["gzgek-byaaa-aaac5-aadwq-cai", "f4s7b-4qaaa-aaac5-aad5a-cai"] {
+        let mut devices = Vec::new();
+        for seed in 1..=6 {
+            let mut s = scope(seed); s.messaging_canister = authority.into(); s.generation = Some("2".into());
+            s.principal = scope(if seed <= 3 { 1 } else { 2 }).principal;
+            devices.push(Device::new(s).unwrap());
+        }
+        let packages: Vec<_> = devices.iter().skip(1).map(|d| d.key_package().unwrap()).collect();
+        let members: Vec<_> = devices.iter().skip(1).map(member).collect();
+        devices[0].create().unwrap();
+        let welcome = devices[0].add_many(&packages, &members).unwrap();
+        assert!(welcome.len() <= 16_384);
+        let roster = Roster { revision: "2".into(), members: devices.iter().map(member).collect() };
+        for d in devices.iter_mut().skip(1) { d.join(&welcome, &roster).unwrap(); }
+        for sender in 0..6 {
+            let h = header(&devices[sender], &roster, sender);
+            let wire = devices[sender].encrypt(b"bounded desktop ios android", &h, &roster).unwrap();
+            for (i, d) in devices.iter_mut().enumerate() {
+                if i != sender { assert_eq!(d.decrypt(&wire, &h, &roster).unwrap(), b"bounded desktop ios android"); }
+            }
+        }
+        for d in &devices { assert!(Device::restore(d.scope.clone(), &d.snapshot().unwrap()).is_ok()); }
+        assert!(devices[0].add_many(&packages, &members).is_err());
+    }
+}
+
+#[test]
+fn approval_signature_is_owner_authority_and_existing_device_bound() {
+    let d = Device::new(scope(1)).unwrap();
+    let payload = format!("ignite-private-device-enrollment-v1\n{}\n{}\n3\nnew-phone\n{}\n{}\ndevice:{}\n{}\n123", d.scope.messaging_canister,d.scope.principal,"02".repeat(32),"03".repeat(32),d.scope.device_id,"04".repeat(32));
+    assert_eq!(d.sign_approval(payload.as_bytes()).unwrap(),d.signer.sign(payload.as_bytes()).unwrap());
+    assert!(d.sign_enrollment(payload.as_bytes()).is_err());
+    assert!(d.sign_approval(payload.replace(&d.scope.principal,&scope(2).principal).as_bytes()).is_err());
+    assert!(d.sign_approval(payload.replace("device:device-1","device:wrong").as_bytes()).is_err());
+    assert!(d.sign_approval(b"arbitrary signing oracle").is_err());
+}

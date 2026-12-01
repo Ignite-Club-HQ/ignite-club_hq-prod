@@ -1171,7 +1171,7 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
-    if (private_chat_ciphertext.get(conv.id) != null or privateChatParticipants(conv.id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conv.id, p)) != null)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
+    if (private_chat_ciphertext.get(conv.id) != null or PrivateChatPackages.reserved(private_chat_packages, conv.id)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
       conversation_id = conv.id;
@@ -1270,6 +1270,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (inDoomed(conversation.id)) {
         ignore private_chat_ciphertext.remove(conversation.id);
         for (generation in Nat.range(1, 33)) { ignore private_chat_archives.remove(conversation.id # ":" # generation.toText()) };
+        PrivateChatPackages.purge(private_chat_packages, conversation.id);
         for (participant in conversation.participants.values()) {
           ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
           ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
@@ -1708,7 +1709,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (private_chat_ciphertext.get(conversation_id) != null or privateChatParticipants(conversation_id).any(func p = private_chat_packages.get(PrivateChatPackages.key(conversation_id, p)) != null)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
+    if (private_chat_ciphertext.get(conversation_id) != null or PrivateChatPackages.reserved(private_chat_packages, conversation_id)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.

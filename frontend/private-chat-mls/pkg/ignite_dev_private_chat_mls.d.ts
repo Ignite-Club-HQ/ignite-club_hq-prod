@@ -5,6 +5,7 @@ export class DevMlsDevice {
     free(): void;
     [Symbol.dispose](): void;
     add_member(wire: Uint8Array | number[], member: Uint8Array | number[]): Uint8Array;
+    add_members(wires: Uint8Array | number[], members: Uint8Array | number[]): Uint8Array;
     create_group(): void;
     decrypt(ciphertext: Uint8Array | number[], header: Uint8Array | number[], roster: Uint8Array | number[]): Uint8Array;
     encrypt(plaintext: Uint8Array | number[], header: Uint8Array | number[], roster: Uint8Array | number[]): Uint8Array;
@@ -13,6 +14,7 @@ export class DevMlsDevice {
     key_package(): Uint8Array;
     constructor(scope: Uint8Array | number[]);
     static restore(scope: Uint8Array | number[], snapshot: Uint8Array | number[]): DevMlsDevice;
+    sign_approval(payload: Uint8Array | number[]): Uint8Array;
     sign_enrollment(payload: Uint8Array | number[]): Uint8Array;
     signing_public_key(): Uint8Array;
     snapshot(): Uint8Array;
@@ -24,6 +26,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_devmlsdevice_free: (a: number, b: number) => void;
     readonly devmlsdevice_add_member: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly devmlsdevice_add_members: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly devmlsdevice_create_group: (a: number) => [number, number];
     readonly devmlsdevice_decrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly devmlsdevice_encrypt: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
@@ -32,6 +35,7 @@ export interface InitOutput {
     readonly devmlsdevice_key_package: (a: number) => [number, number, number, number];
     readonly devmlsdevice_new: (a: number, b: number) => [number, number, number];
     readonly devmlsdevice_restore: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly devmlsdevice_sign_approval: (a: number, b: number, c: number) => [number, number, number, number];
     readonly devmlsdevice_sign_enrollment: (a: number, b: number, c: number) => [number, number, number, number];
     readonly devmlsdevice_signing_public_key: (a: number) => [number, number, number, number];
     readonly devmlsdevice_snapshot: (a: number) => [number, number, number, number];

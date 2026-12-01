@@ -42,6 +42,31 @@ export class DevMlsDevice {
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
         return v3;
     }
+    /**
+     * @param {Uint8Array | number[]} wires
+     * @param {Uint8Array | number[]} members
+     * @returns {Uint8Array}
+     */
+    add_members(wires, members) {
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArray8ToWasm0(wires, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArray8ToWasm0(members, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 1, 1); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
+            throw e;
+        }
+        const ret = wasm.devmlsdevice_add_members(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v3;
+    }
     create_group() {
         const ret = wasm.devmlsdevice_create_group(this.__wbg_ptr);
         if (ret[1]) {
@@ -186,6 +211,21 @@ export class DevMlsDevice {
             throw takeFromExternrefTable0(ret[1]);
         }
         return DevMlsDevice.__wrap(ret[0]);
+    }
+    /**
+     * @param {Uint8Array | number[]} payload
+     * @returns {Uint8Array}
+     */
+    sign_approval(payload) {
+        const ptr0 = passArray8ToWasm0(payload, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.devmlsdevice_sign_approval(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
     }
     /**
      * @param {Uint8Array | number[]} payload
@@ -512,7 +552,7 @@ async function __wbg_init_once(module_or_path) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = '/wasm/ignite-private-chat-422c25570035684e.wasm';
+        module_or_path = '/wasm/ignite-private-chat-f25c1edadaa7ae005.wasm';
     }
     const imports = __wbg_get_imports();
 

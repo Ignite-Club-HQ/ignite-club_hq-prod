@@ -2,7 +2,7 @@ import { PrivateChatError } from './scope';
 import type { MlsWorkerOperation, MlsWorkerPort, MlsWorkerReply } from './workerProtocol';
 
 const REQUEST_TIMEOUT_MS = 10_000;
-const ENGINE_URL = '/wasm/ignite-private-chat-422c25570035684e.wasm';
+const ENGINE_URL = '/wasm/ignite-private-chat-f25c1edadaa7ae005.wasm';
 let compiled: Promise<WebAssembly.Module | undefined> | undefined;
 let compiledModule: WebAssembly.Module | undefined;
 

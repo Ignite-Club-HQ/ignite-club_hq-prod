@@ -61,12 +61,21 @@ module {
     session.members.all(func m = participants.any(func p = p == m.owner))
   };
   public func metadata(session : Session) : Session { { session with records = [] } };
+  public func sameRoster(session : Session, members : [Member]) : Bool {
+    session.members.size() == members.size() and session.members.all(func old = members.any(func m =
+      m.owner == old.owner and m.device_id == old.device_id and m.signing_key == old.signing_key))
+  };
+  public func validMembers(devices : Devices.Registry, participants : [Principal], members : [Member]) : Bool {
+    members.size() >= 2 and members.size() <= 6 and participants.size() == 2 and participants[0] != participants[1] and
+    participants.all(func p = members.any(func m = m.owner == p)) and
+    members.all(func m = participants.any(func p = p == m.owner) and Devices.validId(m.device_id) and current(devices, m) and
+      members.filter(func other = other.signing_key == m.signing_key or (other.owner == m.owner and other.device_id == m.device_id)).size() == 1)
+  };
   public func create(registry : Registry, devices : Devices.Registry, caller : Principal,
     conversation_id : Text, participants : [Principal], members : [Member], empty : Bool) : Result<Session> {
-    if (caller.isAnonymous() or not Devices.validId(conversation_id) or participants.size() != 2 or members.size() != 2 or
+    if (caller.isAnonymous() or not Devices.validId(conversation_id) or participants.size() != 2 or members.size() < 2 or members.size() > 6 or
       participants[0] == participants[1] or not participants.any(func p = p == caller)) return #Err("Exact participant-only DM required");
-    if (members[0].owner == members[1].owner or members[0].signing_key == members[1].signing_key or
-      not members.all(func m = participants.any(func p = p == m.owner) and Devices.validId(m.device_id) and current(devices, m)))
+    if (not validMembers(devices, participants, members))
       return #Err("Current enrolled devices required");
     switch (registry.get(conversation_id)) {
       case (?existing) {
@@ -110,6 +119,21 @@ module {
     registry.add(conversation_id, updated);
     #Ok(updated)
   };
+  // Online coordinated device linking uses the existing generation transition.
+  // Callers must first supply the exact complete live roster and its packages.
+  public func renewRoster(registry : Registry, archives : Registry, devices : Devices.Registry,
+    caller : Principal, id : Text, participants : [Principal], device_id : Text, expected : Nat64, members : [Member]) : Result<Session> {
+    let existing = registry.get(id) ?? return #Err("Encrypted conversation not found");
+    if (not sameAudience(existing, participants) or not participants.any(func p = p == caller) or
+      not members.any(func m = m.owner == caller and m.device_id == device_id) or not validMembers(devices, participants, members))
+      return #Err("Exact approved participant devices required");
+    if (existing.revision != expected) return #Err("Encrypted generation changed; read setup again");
+    if (sameRoster(existing, members)) return #Err("Encrypted session renewal not required");
+    if (existing.revision >= 32) return #Err("Encrypted session renewal capacity reached");
+    archives.add(id # ":" # existing.revision.toText(), metadata(existing));
+    let updated = { existing with revision = existing.revision + 1; members = []; accepted = []; welcome = null };
+    registry.add(id, updated); #Ok(updated)
+  };
   // A participant whose claimed spare package is a session member consented
   // in advance; never applies to a session that has already been welcomed.
   public func presume(registry : Registry, conversation_id : Text, owner : Principal) : ?Session {
@@ -123,7 +147,8 @@ module {
     conversation_id : Text, device_id : Text, expected : Nat64, ciphertext : Blob) : Result<Session> {
     let session = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
     if (not permitted(session, devices, caller, device_id) or session.revision != expected or
-      session.accepted[0] != caller or not session.members.all(func m = session.accepted.any(func p = p == m.owner)))
+      session.accepted[0] != caller or (session.members.find(func m = m.owner == caller) ?? return #Err("Initiating device required")).device_id != device_id or
+      not session.members.all(func m = session.accepted.any(func p = p == m.owner)))
       return #Err("Both participants must accept before encrypted setup");
     if (ciphertext.size() == 0 or ciphertext.size() > MAX_WELCOME_BYTES) return #Err("Invalid encrypted setup size");
     switch (session.welcome) {

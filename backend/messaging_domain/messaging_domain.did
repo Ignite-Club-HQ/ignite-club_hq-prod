@@ -125,20 +125,25 @@ type Result__1 =
    Err: text;
    Ok: Account;
  };
-type Result_7 = 
+type Result_8 = 
  variant {
    Err: text;
    Ok: Offer;
  };
-type Result_6 = 
+type Result_7 = 
  variant {
    Err: text;
    Ok: nat;
  };
-type Result_5 = 
+type Result_6 = 
  variant {
    Err: text;
    Ok: opt Receipt;
+ };
+type Result_5 = 
+ variant {
+   Err: text;
+   Ok: DevicePlan;
  };
 type Result_4 = 
  variant {
@@ -358,6 +363,8 @@ type Main =
  service {
    accept_private_chat: (conversation_id: text, device_id: text, expected:
     nat64) -> (Result_1);
+   activate_private_chat_devices: (id: text, device_id: text, generation:
+    nat64) -> (Result_1);
    activate_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
@@ -393,7 +400,7 @@ type Main =
        Ok: BroadcastResult;
      });
    can_dm_user: (other: principal) -> (bool) query;
-   claim_private_chat_package: (conversation_id: text) -> (Result_7);
+   claim_private_chat_package: (conversation_id: text) -> (Result_8);
    close_poll: (poll_id: text) -> (variant {
                                      Err: text;
                                      Ok: Poll;
@@ -804,9 +811,11 @@ type Main =
                                                   Err: text;
                                                   Ok;
                                                 });
+   publish_private_chat_device_package: (id: text, generation: nat64, offer:
+    Offer) -> (Result_8);
    publish_private_chat_package: (conversation_id: text, offer: Offer) ->
-    (Result_7);
-   publish_private_chat_spares: (offers: vec Offer) -> (Result_6);
+    (Result_8);
+   publish_private_chat_spares: (offers: vec Offer) -> (Result_7);
    publish_private_chat_welcome: (conversation_id: text, device_id: text,
     expected: nat64, ciphertext: blob) -> (Result_1);
    purge_club_snapshot: (club: text) -> (variant {
@@ -1052,9 +1061,10 @@ type Main =
                };
      });
    read_private_chat_ciphertext: (conversation_id: text, device_id: text,
-    message_id: text) -> (Result_5);
+    message_id: text) -> (Result_6);
    read_private_chat_ciphertext_page: (conversation_id: text, device_id:
     text, after: nat64, limit: nat) -> (Result_4);
+   read_private_chat_device_setup: (id: text) -> (Result_5);
    read_private_chat_devices: () -> (Result__1);
    read_private_chat_history_page: (conversation_id: text, device_id: 
     text, generation: nat64, after: nat64, limit: nat) -> (Result_4);
@@ -1456,6 +1466,14 @@ type DmLink =
    a: principal;
    b: principal;
    conversation_id: text;
+ };
+type DevicePlan = 
+ record {
+   generation: nat64;
+   needed: bool;
+   packages: vec Offer;
+   ready: bool;
+   roster: vec Member;
  };
 type Device = 
  record {

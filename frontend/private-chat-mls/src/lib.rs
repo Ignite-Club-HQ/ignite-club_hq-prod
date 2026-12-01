@@ -129,6 +129,18 @@ impl Device {
         signer.store(provider.storage()).map_err(|_| error())?;
         Ok(Self { provider, signer, scope, group: None })
     }
+    fn sign_approval(&self, payload: &[u8]) -> R<Vec<u8>> {
+        if payload.len() > 4096 { return Err(error()); }
+        let text = std::str::from_utf8(payload).map_err(|_| error())?;
+        let lines: Vec<_> = text.split('\n').collect();
+        if lines.len() != 10 || lines[0] != "ignite-private-device-enrollment-v1" ||
+            lines[1] != self.scope.messaging_canister || lines[2] != self.scope.principal ||
+            lines[4] == self.scope.device_id || lines[7] != format!("device:{}", self.scope.device_id) ||
+            lines[5].len() != 64 || lines[6].len() != 64 || lines[8].len() != 64 { return Err(error()); }
+        id(lines[4])?; decimal(lines[3])?; decimal(lines[9])?;
+        for h in [lines[5], lines[6], lines[8]] { if !h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(error()); } }
+        self.signer.sign(payload).map_err(|_| error())
+    }
     fn credential(&self) -> R<CredentialWithKey> {
         Ok(CredentialWithKey { credential: BasicCredential::new(self.scope.credential(&self.scope.principal, &self.scope.device_id)?).into(), signature_key: self.signer.public().into() })
     }
@@ -168,6 +180,30 @@ impl Device {
         if group.members().count() != 1 { return Err(error()); }
         let (_, welcome, _) = group.add_members(&self.provider, &self.signer, &[package]).map_err(|_| error())?;
         let wire = MlsMessageOut::from(welcome).tls_serialize_detached().map_err(|_| error())?;
+        group.merge_pending_commit(&self.provider).map_err(|_| error())?;
+        Ok(wire)
+    }
+    fn add_many(&mut self, wires: &[Vec<u8>], expected: &[Member]) -> R<Vec<u8>> {
+        if wires.is_empty() || wires.len() > 5 || wires.len() != expected.len() { return Err(error()); }
+        let mut full = expected.to_vec();
+        full.push(Member { principal: self.scope.principal.clone(), device_id: self.scope.device_id.clone(), signing_key: self.signer.public().into() });
+        Roster { revision: "1".into(), members: full }.validate()?;
+        let mut packages = Vec::new();
+        for (wire, member) in wires.iter().zip(expected) {
+            if wire.len() > MAX_WIRE { return Err(error()); }
+            let package = KeyPackageIn::tls_deserialize_exact(wire).map_err(|_| error())?
+                .validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(|_| error())?;
+            let credential = BasicCredential::try_from(package.leaf_node().credential().clone()).map_err(|_| error())?;
+            if credential.identity() != self.scope.credential(&member.principal, &member.device_id)? ||
+                package.leaf_node().signature_key().as_slice() != member.signing_key { return Err(error()); }
+            packages.push(package);
+        }
+        let group = self.group.as_mut().ok_or_else(error)?;
+        // Fresh generation only: no online membership commit or epoch replay path.
+        if group.members().count() != 1 || group.epoch().as_u64() != 0 { return Err(error()); }
+        let (_, welcome, _) = group.add_members(&self.provider, &self.signer, &packages).map_err(|_| error())?;
+        let wire = MlsMessageOut::from(welcome).tls_serialize_detached().map_err(|_| error())?;
+        if wire.len() > 16_384 { return Err(error()); }
         group.merge_pending_commit(&self.provider).map_err(|_| error())?;
         Ok(wire)
     }
@@ -279,6 +315,12 @@ impl DevMlsDevice {
         self.device.as_ref().ok_or_else(|| js(error()))?.sign_enrollment(payload).map_err(js)
     }
     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.snapshot().map_err(js) }
+    pub fn sign_approval(&self, payload: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.device.as_ref().ok_or_else(|| js(error()))?.sign_approval(payload).map_err(js)
+    }
+    pub fn add_members(&mut self, wires: &[u8], members: &[u8]) -> Result<Vec<u8>, JsError> {
+        self.mutate(|d| d.add_many(&parse::<Vec<Vec<u8>>>(wires)?, &parse::<Vec<Member>>(members)?))
+    }
     pub fn create_group(&mut self) -> Result<(), JsError> { self.mutate(|d| d.create()) }
     pub fn fork_conversation(&mut self, scope: &[u8]) -> Result<(), JsError> { self.mutate(|d| d.fork_conversation(parse(scope)?)) }
     pub fn add_member(&mut self, wire: &[u8], member: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.add(wire, &parse(member)?)) }

@@ -96,7 +96,7 @@ export const idlFactory = ({ IDL }) => {
     'signing_key' : IDL.Vec(IDL.Nat8),
     'key_package' : IDL.Vec(IDL.Nat8),
   });
-  const Result_7 = IDL.Variant({ 'Ok' : Offer, 'Err' : IDL.Text });
+  const Result_8 = IDL.Variant({ 'Ok' : Offer, 'Err' : IDL.Text });
   const Poll = IDL.Record({
     'id' : IDL.Text,
     'closed' : IDL.Bool,
@@ -347,7 +347,7 @@ export const idlFactory = ({ IDL }) => {
     'subjects' : IDL.Vec(IDL.Principal),
     'generation' : IDL.Nat64,
   });
-  const Result_6 = IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text });
+  const Result_7 = IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
     'admission_required' : IDL.Bool,
@@ -384,12 +384,20 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat,
     'revision' : IDL.Nat,
   });
-  const Result_5 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
+  const Result_6 = IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text });
   const Page = IDL.Record({
     'records' : IDL.Vec(Receipt),
     'next_sequence' : IDL.Opt(IDL.Nat64),
   });
   const Result_4 = IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text });
+  const DevicePlan = IDL.Record({
+    'packages' : IDL.Vec(Offer),
+    'generation' : IDL.Nat64,
+    'needed' : IDL.Bool,
+    'roster' : IDL.Vec(Member),
+    'ready' : IDL.Bool,
+  });
+  const Result_5 = IDL.Variant({ 'Ok' : DevicePlan, 'Err' : IDL.Text });
   const Account = IDL.Record({
     'pending' : IDL.Opt(Challenge),
     'revision' : IDL.Nat64,
@@ -508,6 +516,11 @@ export const idlFactory = ({ IDL }) => {
         [Result_1],
         [],
       ),
+    'activate_private_chat_devices' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64],
+        [Result_1],
+        [],
+      ),
     'activate_private_name_preparation' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -549,7 +562,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], ['query']),
-    'claim_private_chat_package' : IDL.Func([IDL.Text], [Result_7], []),
+    'claim_private_chat_package' : IDL.Func([IDL.Text], [Result_8], []),
     'close_poll' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Poll, 'Err' : IDL.Text })],
@@ -1028,12 +1041,17 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
-    'publish_private_chat_package' : IDL.Func(
-        [IDL.Text, Offer],
-        [Result_7],
+    'publish_private_chat_device_package' : IDL.Func(
+        [IDL.Text, IDL.Nat64, Offer],
+        [Result_8],
         [],
       ),
-    'publish_private_chat_spares' : IDL.Func([IDL.Vec(Offer)], [Result_6], []),
+    'publish_private_chat_package' : IDL.Func(
+        [IDL.Text, Offer],
+        [Result_8],
+        [],
+      ),
+    'publish_private_chat_spares' : IDL.Func([IDL.Vec(Offer)], [Result_7], []),
     'publish_private_chat_welcome' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
         [Result_1],
@@ -1345,7 +1363,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_private_chat_ciphertext' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
-        [Result_5],
+        [Result_6],
         [],
       ),
     'read_private_chat_ciphertext_page' : IDL.Func(
@@ -1353,6 +1371,7 @@ export const idlFactory = ({ IDL }) => {
         [Result_4],
         [],
       ),
+    'read_private_chat_device_setup' : IDL.Func([IDL.Text], [Result_5], []),
     'read_private_chat_devices' : IDL.Func([], [Result__1], []),
     'read_private_chat_history_page' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Nat64, IDL.Nat],

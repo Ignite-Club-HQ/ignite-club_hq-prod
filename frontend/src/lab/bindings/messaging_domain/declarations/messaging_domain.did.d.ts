@@ -137,6 +137,13 @@ export interface Device {
   'revoked_at_ms' : [] | [bigint],
   'enrolled_at_ms' : bigint,
 }
+export interface DevicePlan {
+  'packages' : Array<Offer>,
+  'generation' : bigint,
+  'needed' : boolean,
+  'roster' : Array<Member>,
+  'ready' : boolean,
+}
 export interface DmLink {
   'a' : Principal,
   'b' : Principal,
@@ -210,6 +217,10 @@ export interface LinkPreview {
 }
 export interface Main {
   'accept_private_chat' : ActorMethod<[string, string, bigint], Result_1>,
+  'activate_private_chat_devices' : ActorMethod<
+    [string, string, bigint],
+    Result_1
+  >,
   'activate_private_name_preparation' : ActorMethod<
     [Request],
     { 'Ok' : null } |
@@ -245,7 +256,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
-  'claim_private_chat_package' : ActorMethod<[string], Result_7>,
+  'claim_private_chat_package' : ActorMethod<[string], Result_8>,
   'close_poll' : ActorMethod<[string], { 'Ok' : Poll } | { 'Err' : string }>,
   'complete_private_chat_device_enrollment' : ActorMethod<
     [Challenge, Uint8Array, [] | [Uint8Array]],
@@ -641,8 +652,12 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_7>,
-  'publish_private_chat_spares' : ActorMethod<[Array<Offer>], Result_6>,
+  'publish_private_chat_device_package' : ActorMethod<
+    [string, bigint, Offer],
+    Result_8
+  >,
+  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_8>,
+  'publish_private_chat_spares' : ActorMethod<[Array<Offer>], Result_7>,
   'publish_private_chat_welcome' : ActorMethod<
     [string, string, bigint, Uint8Array],
     Result_1
@@ -888,12 +903,13 @@ export interface Main {
   >,
   'read_private_chat_ciphertext' : ActorMethod<
     [string, string, string],
-    Result_5
+    Result_6
   >,
   'read_private_chat_ciphertext_page' : ActorMethod<
     [string, string, bigint, bigint],
     Result_4
   >,
+  'read_private_chat_device_setup' : ActorMethod<[string], Result_5>,
   'read_private_chat_devices' : ActorMethod<[], Result__1>,
   'read_private_chat_history_page' : ActorMethod<
     [string, string, bigint, bigint, bigint],
@@ -1385,11 +1401,13 @@ export type Result_3 = { 'Ok' : Array<Offer> } |
   { 'Err' : string };
 export type Result_4 = { 'Ok' : Page } |
   { 'Err' : string };
-export type Result_5 = { 'Ok' : [] | [Receipt] } |
+export type Result_5 = { 'Ok' : DevicePlan } |
   { 'Err' : string };
-export type Result_6 = { 'Ok' : bigint } |
+export type Result_6 = { 'Ok' : [] | [Receipt] } |
   { 'Err' : string };
-export type Result_7 = { 'Ok' : Offer } |
+export type Result_7 = { 'Ok' : bigint } |
+  { 'Err' : string };
+export type Result_8 = { 'Ok' : Offer } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Account } |
   { 'Err' : string };

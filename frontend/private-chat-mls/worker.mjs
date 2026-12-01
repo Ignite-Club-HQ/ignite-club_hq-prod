@@ -18,7 +18,7 @@ self.onmessage = async ({ data }) => {
     // Reuse the app's already-compiled pinned module when supplied (same origin
     // structured clone); otherwise fetch the reviewed public binary.
     ready ??= init({ module_or_path: data.module instanceof WebAssembly.Module ? data.module
-      : fetch('/wasm/ignite-private-chat-422c25570035684e.wasm') });
+      : fetch('/wasm/ignite-private-chat-f25c1edadaa7ae005.wasm') });
     await ready;
     let result;
     if (!operation || typeof operation.kind !== 'string') throw new Error();
@@ -35,11 +35,17 @@ self.onmessage = async ({ data }) => {
       case 'signEnrollment':
         if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
         result = device.sign_enrollment(operation.payload); break;
+      case 'signApproval':
+        if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
+        result = device.sign_approval(operation.payload); break;
       case 'createGroup':
         if (!device) throw new Error(); device.create_group(); result = new Uint8Array(); break;
       case 'addMember':
         if (!device || !(operation.keyPackage instanceof Uint8Array)) throw new Error();
         result = device.add_member(operation.keyPackage, encode(operation.member)); break;
+      case 'addMembers':
+        if (!device || !Array.isArray(operation.packages)) throw new Error();
+        result = device.add_members(encode(operation.packages.map(p => Array.from(p.keyPackage))), encode(operation.packages.map(p => p.member))); break;
       case 'join':
         if (!device || !(operation.welcome instanceof Uint8Array)) throw new Error();
         device.join(operation.welcome, encode(operation.roster)); result = new Uint8Array(); break;

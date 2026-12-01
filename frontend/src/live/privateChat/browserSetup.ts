@@ -11,14 +11,16 @@ import { IndexedDbStateStore } from './sealedState';
 import { conversationKey, decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import { decodeSetupOffer, encodeSetupOffer, packageDigest, sameBytes, type SetupOffer } from './setupCode';
 import type { MlsRoster, MlsWorkerFactory, MlsWorkerPort } from './workerProtocol';
+import { decodeEnrollmentApproval, decodeEnrollmentChallenge, encodeEnrollmentApproval, encodeEnrollmentChallenge } from './enrollmentApproval';
 
-export type SetupService = Partial<Pick<_SERVICE, 'begin_private_chat_device_replacement' | 'renew_private_chat' | 'read_private_chat_history_state' | 'read_private_chat_history_page'>> & Pick<_SERVICE, 'read_private_chat_setup' | 'read_private_chat_devices' |
+export type SetupService = Partial<Pick<_SERVICE, 'read_private_chat_device_setup' | 'publish_private_chat_device_package' | 'activate_private_chat_devices' | 'begin_private_chat_device_replacement' | 'renew_private_chat' | 'read_private_chat_history_state' | 'read_private_chat_history_page'>> & Pick<_SERVICE, 'read_private_chat_setup' | 'read_private_chat_devices' |
   'begin_private_chat_device_enrollment' | 'complete_private_chat_device_enrollment' | 'prepare_private_chat' |
   'accept_private_chat' | 'publish_private_chat_welcome' | 'read_private_chat_state' |
   'send_private_chat_ciphertext' | 'read_private_chat_ciphertext' | 'read_private_chat_ciphertext_page'>;
 type Setup = Extract<Awaited<ReturnType<SetupService['read_private_chat_setup']>>, { Ok: unknown }>['Ok'];
 type Session = Extract<Awaited<ReturnType<SetupService['prepare_private_chat']>>, { Ok: unknown }>['Ok'];
 type Challenge = Parameters<SetupService['complete_private_chat_device_enrollment']>[0];
+type DevicePlan = Extract<Awaited<ReturnType<_SERVICE['read_private_chat_device_setup']>>, { Ok: unknown }>['Ok'];
 type DeviceRecord = NonNullable<Awaited<ReturnType<BrowserDeviceVault['read']>>>;
 export type PublicPackage = { owner: Principal; device_id: string; signing_key: Uint8Array | number[];
   registry_revision: bigint; key_package: Uint8Array | number[]; key_package_digest: Uint8Array | number[] };
@@ -207,7 +209,7 @@ export class DevBrowserChatSetup {
       } finally { payload?.snapshot.fill(0); payload = undefined; }
     });
   }
-  private async loadAutomaticDevice(claimedOwn?: () => Promise<PublicPackage | undefined>): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
+  private async loadAutomaticDevice(claimedOwn?: (deviceId: string) => Promise<PublicPackage | undefined>): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
     if (!this.vault) {
       const vault = await BrowserDeviceVault.open(this.workingBase());
       if (this.lifetime.signal.aborted) { vault.close(); throw new PrivateChatError('session'); }
@@ -217,7 +219,6 @@ export class DevBrowserChatSetup {
     if (existing) return { record: existing, payload: await this.vault.unlock(existing) };
     // Someone else started this DM while we were offline and reserved one of
     // our spare packages; its private half lives in the bootstrap state.
-    const claimed = claimedOwn ? await claimedOwn() : undefined; this.check();
     const bootstrap = new DevBrowserChatSetup({ ...this.base, conversationId: 'device-bootstrap' }, this.service, this.workers);
     const cancel = () => bootstrap.close();
     this.lifetime.signal.addEventListener('abort', cancel, { once: true });
@@ -230,6 +231,7 @@ export class DevBrowserChatSetup {
       });
       source = loaded.payload;
       const enrolled = loaded.record; this.check();
+      const claimed = claimedOwn ? await claimedOwn(enrolled.scope.deviceId) : undefined; this.check();
       const scope = { ...this.workingBase(), deviceId: enrolled.scope.deviceId };
       const payload = await bootstrap.withWorker(source.snapshot, enrolled.scope, async worker => {
         await worker.request({ kind: 'forkConversation', scope }, this.lifetime.signal);
@@ -306,10 +308,11 @@ export class DevBrowserChatSetup {
       registryRevision: payload.registryRevision, signingKey: Array.from(payload.signingKey), keyPackage: Array.from(payload.keyPackage),
       keyPackageDigest: Array.from(await packageDigest(payload.keyPackage)) };
   }
-  private validateSession(session: Session, own: SetupOffer, peer: SetupOffer): MlsRoster {
-    if (session.conversation_id !== this.base.conversationId || session.members.length !== 2 || session.records.length !== 0 ||
+  private validateSession(session: Session, own: SetupOffer, peer: SetupOffer, additional: readonly SetupOffer[] = []): MlsRoster {
+    const offers = [own, peer, ...additional];
+    if (session.conversation_id !== this.base.conversationId || session.members.length !== offers.length || session.members.length > 6 || session.records.length !== 0 ||
       session.epoch !== 1n || session.revision.toString() !== this.generation || session.accepted.length > 2) throw new PrivateChatError('scope');
-    for (const offer of [own, peer]) {
+    for (const offer of offers) {
       const member = session.members.find(m => m.owner.toText() === offer.principal && m.device_id === offer.deviceId);
       if (!member || member.registry_revision.toString() !== offer.registryRevision || !sameBytes(member.signing_key, offer.signingKey)) throw new PrivateChatError('scope');
     }
@@ -330,12 +333,47 @@ export class DevBrowserChatSetup {
     const deadline = setTimeout(() => this.close(), 120_000);
     try {
       let opening = await this.openingSetup();
-      if (this.screen && !opening.renewal_required && (opening.session[0]?.revision.toString() ?? '1') === this.generation) {
+      let devicePlan: DevicePlan | undefined;
+      if (this.automatic && this.base.environment === 'opencloud-dev' && this.service.read_private_chat_device_setup) {
+        try {
+          devicePlan = ok(await this.call('read_private_chat_device_setup', () => this.service.read_private_chat_device_setup?.(this.base.conversationId) ?? Promise.reject(new PrivateChatError('held'))));
+        } catch (error) {
+          // Older deployed actors keep their authoritative two-device encryption.
+          // Only a confirmed missing method permits this compatibility path.
+          if (!(error instanceof PrivateChatError) || !error.operation?.endsWith('/method-missing')) throw error;
+        }
+        if (devicePlan?.needed && (opening.session[0]?.revision !== devicePlan.generation || !opening.session[0]?.members.length)) {
+          if (this.generation !== devicePlan.generation.toString()) { this.vault?.close(); this.vault = undefined; this.generation = devicePlan.generation.toString(); }
+          const pending = await this.loadAutomaticDevice(async deviceId => devicePlan?.packages.find(o => o.owner.toText() === this.base.principal && o.device_id === deviceId));
+          try {
+            const o = await this.offer(pending.record.scope, pending.payload);
+            const publish = this.service.publish_private_chat_device_package;
+            if (!publish) throw new PrivateChatError('held');
+            ok(await this.call('publish_private_chat_device_package', () => publish(this.base.conversationId, devicePlan?.generation ?? 0n, {
+              owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
+              key_package: new Uint8Array(o.keyPackage), key_package_digest: new Uint8Array(o.keyPackageDigest),
+            })));
+            devicePlan = ok(await this.call('read_private_chat_device_setup', () => this.service.read_private_chat_device_setup?.(this.base.conversationId) ?? Promise.reject(new PrivateChatError('held'))));
+            if (!devicePlan.ready) {
+              const oldMember = opening.session[0]?.members.some(m => m.owner.toText() === this.base.principal && m.device_id === pending.record.scope.deviceId);
+              if (!oldMember || opening.renewal_required) return { kind: 'setup', code: '', waiting: true };
+              this.vault?.close(); this.vault = undefined; this.generation = opening.session[0]?.revision.toString() ?? '1';
+              devicePlan = undefined; // Existing devices keep their current working session.
+            } else {
+              const activate = this.service.activate_private_chat_devices;
+              if (!activate) throw new PrivateChatError('held');
+              ok(await this.call('activate_private_chat_devices', () => activate(this.base.conversationId, pending.record.scope.deviceId, devicePlan?.generation ?? 0n)));
+              opening = await this.inspect();
+            }
+          } finally { pending.payload.snapshot.fill(0); }
+        }
+      }
+      if (this.screen && !opening.renewal_required && (opening.session[0]?.revision.toString() ?? '1') === (this.screen.scope.generation ?? '1')) {
         await this.screen.loadSavedHistory();
         this.check(); return { kind: 'ready', session: this.screen };
       }
       if (this.screen) { this.screen.close(); this.screen = undefined; }
-      if (this.automatic && opening.renewal_required) {
+      if (this.automatic && opening.renewal_required && !devicePlan?.needed) {
         const bootstrap = new DevBrowserChatSetup({ ...this.base, conversationId: 'device-bootstrap' }, this.service, this.workers, true);
         try {
           await bootstrap.initializeDevice();
@@ -354,9 +392,9 @@ export class DevBrowserChatSetup {
       const generation = opening.session[0]?.revision.toString() ?? '1';
       if (this.generation !== generation) { this.vault?.close(); this.vault = undefined; this.generation = generation; }
       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
-      const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 || opening.session[0]?.members.length === 0 ? undefined : async () => {
-        const offers = ok(await this.call('read_private_chat_packages', () => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
-        return offers.find(o => o.owner.toText() === this.base.principal);
+      const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 || opening.session[0]?.members.length === 0 ? undefined : async deviceId => {
+        const offers = devicePlan?.needed ? devicePlan.packages : ok(await this.call('read_private_chat_packages', () => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
+        return offers.find(o => o.owner.toText() === this.base.principal && o.device_id === deviceId);
       }) : await this.loadDevice();
       let record = loaded.record; payload = loaded.payload;
       // A committed chat reopens from its sealed ratchet/history. Never replay
@@ -372,7 +410,17 @@ export class DevBrowserChatSetup {
       if (!this.automatic) record = await this.enroll(record, payload);
       const own = await this.offer(record.scope, payload);
       const code = this.automatic ? '' : encodeSetupOffer(own);
-      if (this.automatic) {
+      let additional: SetupOffer[] = payload.additional ?? [];
+      if (devicePlan?.needed) {
+        const remote = devicePlan.packages.find(o => o.owner.toText() !== own.principal);
+        if (!remote || !devicePlan.ready) return { kind: 'setup', code: '', waiting: true };
+        const convert = (o: PublicPackage): SetupOffer => ({ version: 1, conversation: conversationKey(record.scope), principal: o.owner.toText(), deviceId: o.device_id,
+          registryRevision: o.registry_revision.toString(), signingKey: Array.from(o.signing_key), keyPackage: Array.from(o.key_package), keyPackageDigest: Array.from(o.key_package_digest) });
+        peerCode = encodeSetupOffer(convert(remote));
+        additional = devicePlan.packages.filter(o => !(o.owner.toText() === own.principal && o.device_id === own.deviceId) && !(o.owner.toText() === remote.owner.toText() && o.device_id === remote.device_id)).map(convert);
+        if (payload.additional && JSON.stringify(payload.additional) !== JSON.stringify(additional)) throw new PrivateChatError('conflict');
+        if (!payload.additional) { payload.additional = additional; record = await this.save(record, payload); }
+      } else if (this.automatic) {
         const service = this.service as AutomaticSetupService;
         ok(await this.call('publish_private_chat_package', () => service.publish_private_chat_package(record.scope.conversationId, {
           owner: Principal.fromText(own.principal), device_id: own.deviceId, signing_key: new Uint8Array(own.signingKey),
@@ -401,33 +449,36 @@ export class DevBrowserChatSetup {
       const peer = payload.peer;
       if (!peer) return { kind: 'setup', code, waiting: false };
       // Deterministic roster order makes concurrent exact prepares idempotent.
-      const members = [own, peer].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
+      const members = [own, peer, ...additional].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
         owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
       }));
-      let session = ok(await this.call('prepare_private_chat', () => this.service.prepare_private_chat(record.scope.conversationId, members)));
-      let roster = this.validateSession(session, own, peer);
+      const prepared = devicePlan?.needed ? opening.session[0] : ok(await this.call('prepare_private_chat', () => this.service.prepare_private_chat(record.scope.conversationId, members)));
+      if (!prepared) throw new PrivateChatError('scope');
+      let session = prepared;
+      let roster = this.validateSession(session, own, peer, additional);
       if (!session.accepted.some(p => p.toText() === own.principal)) {
         session = ok(await this.call('accept_private_chat', () => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
-        roster = this.validateSession(session, own, peer);
+        roster = this.validateSession(session, own, peer, additional);
       }
       // The first participant creates the session with only one acceptance.
       // Wait for both consents before requiring the session's package metadata;
       // a read started before prepare can legitimately predate that session.
       if (session.accepted.length !== 2) return { kind: 'setup', code, waiting: true };
       const setup = await this.inspect();
-      for (const offer of [own, peer]) {
+      for (const offer of [own, peer, ...additional]) {
         const pkg = setup.packages.find(p => p.owner.toText() === offer.principal && p.device_id === offer.deviceId);
         if (!pkg || !sameBytes(pkg.key_package_digest, offer.keyPackageDigest)) throw new PrivateChatError('link');
       }
-      const initiator = session.accepted[0].toText() === own.principal;
+      const initiator = session.accepted[0].toText() === own.principal && session.members.find(m => m.owner.toText() === own.principal)?.device_id === own.deviceId;
       if (payload.stage === 'device') {
         if (!initiator && session.welcome.length === 0) return { kind: 'setup', code, waiting: true };
         const output = await this.withWorker(payload.snapshot, record.scope, async worker => {
           let welcome: Uint8Array | undefined = session.welcome[0] ? new Uint8Array(session.welcome[0]) : undefined;
           if (initiator) {
             await worker.request({ kind: 'createGroup' }, this.lifetime.signal);
-            welcome = await worker.request({ kind: 'addMember', keyPackage: new Uint8Array(peer.keyPackage),
-              member: { principal: peer.principal, deviceId: peer.deviceId, signingKey: peer.signingKey } }, this.lifetime.signal);
+            welcome = additional.length ? await worker.request({ kind: 'addMembers', packages: [peer, ...additional].map(o => ({ keyPackage: new Uint8Array(o.keyPackage),
+              member: { principal: o.principal, deviceId: o.deviceId, signingKey: o.signingKey } })) }, this.lifetime.signal) :
+              await worker.request({ kind: 'addMember', keyPackage: new Uint8Array(peer.keyPackage), member: { principal: peer.principal, deviceId: peer.deviceId, signingKey: peer.signingKey } }, this.lifetime.signal);
           } else {
             if (!welcome) throw new PrivateChatError('scope');
             await worker.request({ kind: 'join', welcome, roster }, this.lifetime.signal);
@@ -444,10 +495,78 @@ export class DevBrowserChatSetup {
       } else {
         session = ok(await this.call('read_private_chat_state', () => this.service.read_private_chat_state(record.scope.conversationId, record.scope.deviceId)));
       }
-      this.validateSession(session, own, peer);
+      this.validateSession(session, own, peer, additional);
       if (session.welcome.length !== 1 || !sameBytes(session.welcome[0], payload.welcome)) throw new PrivateChatError('scope');
       return await this.openScreen(record, payload);
     } finally { clearTimeout(deadline); payload?.snapshot.fill(0); this.running = false; }
+  }
+
+  /** Explicit confirmation is collected by the existing DM page before calling. */
+  async registeredDevices() {
+    if (this.base.environment !== 'opencloud-dev') throw new PrivateChatError('held');
+    return ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices())).devices;
+  }
+  async beginDeviceAddition(approver: string): Promise<string> {
+    if (this.base.environment !== 'opencloud-dev' || this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('held');
+    return this.locked(this.base, async () => {
+      const { record, payload } = await this.loadDevice();
+      try {
+        if (payload.registryRevision !== undefined) throw new PrivateChatError('link');
+        const registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
+        if (approver === record.scope.deviceId || !registry.devices.some(d => d.device_id === approver && d.revoked_at_ms.length === 0)) throw new PrivateChatError('link');
+        const digest = await packageDigest(payload.keyPackage);
+        const result = ok(await this.call('begin_private_chat_device_enrollment', () => this.service.begin_private_chat_device_enrollment({
+          device_id: record.scope.deviceId, signing_key: payload.signingKey, key_package_digest: digest, approving_device_id: [approver],
+        }, registry.revision)));
+        if (!sameBytes(result.signing_bytes, enrollmentSigningBytes(result.challenge))) throw new PrivateChatError('link');
+        return encodeEnrollmentChallenge(result.challenge);
+      } finally { payload.snapshot.fill(0); }
+    });
+  }
+  async approveDevice(code: string): Promise<string> {
+    if (this.base.environment !== 'opencloud-dev' || this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('held');
+    return this.locked(this.base, async () => {
+      const { record, payload } = await this.loadDevice();
+      try {
+        await this.enroll(record, payload);
+        const challenge = decodeEnrollmentChallenge(code, record.scope);
+        if (challenge.request.approving_device_id[0] !== record.scope.deviceId) throw new PrivateChatError('link');
+        const registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
+        if (!registry.pending[0] || encodeEnrollmentChallenge(registry.pending[0]) !== encodeEnrollmentChallenge(challenge)) throw new PrivateChatError('conflict');
+        const signature = await this.withWorker(payload.snapshot, record.scope, worker => worker.request({ kind: 'signApproval', payload: enrollmentSigningBytes(challenge) }, this.lifetime.signal));
+        return encodeEnrollmentApproval(challenge, signature);
+      } finally { payload.snapshot.fill(0); }
+    });
+  }
+  async completeDeviceAddition(code: string): Promise<void> {
+    if (this.base.environment !== 'opencloud-dev' || this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('held');
+    await this.locked(this.base, async () => {
+      const { record, payload } = await this.loadDevice();
+      try {
+        const { challenge, signature } = decodeEnrollmentApproval(code, record.scope);
+        if (challenge.request.device_id !== record.scope.deviceId || !sameBytes(challenge.request.signing_key, payload.signingKey) ||
+          !sameBytes(challenge.request.key_package_digest, await packageDigest(payload.keyPackage))) throw new PrivateChatError('link');
+        const own = await this.withWorker(payload.snapshot, record.scope, worker => worker.request({ kind: 'signEnrollment', payload: enrollmentSigningBytes(challenge) }, this.lifetime.signal));
+        try {
+          ok(await this.call('complete_private_chat_device_enrollment', () => this.service.complete_private_chat_device_enrollment(challenge, own, [signature])));
+        } catch (error) {
+          // Unknown completion is reconciled by exact immutable credential readback.
+          // Never replay the signed enrollment or replace another device.
+          const registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
+          if (!registry.devices.some(d => d.device_id === record.scope.deviceId && d.revoked_at_ms.length === 0 &&
+            sameBytes(d.signing_key, payload.signingKey) && sameBytes(d.key_package_digest, challenge.request.key_package_digest))) throw error;
+        }
+        await this.enroll(record, payload);
+      } finally { payload.snapshot.fill(0); }
+    });
+    window.dispatchEvent(new CustomEvent('ignite-private-chat-device-ready', { detail: this.base.principal }));
+  }
+  async revokeDevice(deviceId: string): Promise<void> {
+    if (this.base.environment !== 'opencloud-dev') throw new PrivateChatError('held');
+    const service = this.service as SetupService & Pick<_SERVICE, 'revoke_private_chat_device'>;
+    const registry = ok(await this.call('read_private_chat_devices', () => service.read_private_chat_devices()));
+    ok(await this.call('revoke_private_chat_device', () => service.revoke_private_chat_device(deviceId, registry.revision)));
+    window.dispatchEvent(new CustomEvent('ignite-private-chat-device-ready', { detail: this.base.principal }));
   }
 
   /** Explicit confirmation is collected by the existing DM page before calling. */

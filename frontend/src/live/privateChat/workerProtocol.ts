@@ -15,8 +15,10 @@ export type MlsWorkerOperation =
   | { kind: 'keyPackage' }
   | { kind: 'forkConversation'; scope: PrivateChatScope }
   | { kind: 'signEnrollment'; payload: Uint8Array }
+  | { kind: 'signApproval'; payload: Uint8Array }
   | { kind: 'createGroup' }
   | { kind: 'addMember'; keyPackage: Uint8Array; member: MlsMember }
+  | { kind: 'addMembers'; packages: readonly { keyPackage: Uint8Array; member: MlsMember }[] }
   | { kind: 'join'; welcome: Uint8Array; roster: MlsRoster }
   | { kind: 'restore'; scope: PrivateChatScope; snapshot: Uint8Array }
   | { kind: 'encrypt'; roster: MlsRoster; header: MlsHeader; plaintext: Uint8Array }
