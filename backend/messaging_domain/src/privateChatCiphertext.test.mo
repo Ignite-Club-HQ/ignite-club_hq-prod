@@ -1,3 +1,4 @@
+import Nat64 "mo:core/Nat64";
 import C "privateChatCiphertext";
 import D "privateChatDevices";
 import Array "mo:core/Array";
@@ -115,3 +116,18 @@ ignore ok(D.revoke(devices, b, "device-b", 2, 5000));
 assert not C.permitted(state, devices, a, "device-a");
 denied(C.append(sessions, devices, authority, a, "dm-1", envelope, 5001));
 assert (sessions.get("dm-1") ?? ready).records.size() == 256;
+
+// Exercise cursor pagination independently of the current append capacity.
+// This fixture does not claim that sending 10,000 messages is enabled.
+let longHistory = { state with records = Array.tabulate<C.Receipt>(10_000, func i = {
+  first with sequence = Nat64.fromNat(i + 1)
+}) };
+let middle = ok(C.page(longHistory, 4999, 32));
+assert middle.records.size() == 32;
+assert middle.records[0].sequence == 5000;
+assert middle.next_sequence == ?5031;
+let tail = ok(C.page(longHistory, 9990, 32));
+assert tail.records.size() == 10;
+assert tail.records[9].sequence == 10_000;
+assert tail.next_sequence == null;
+assert ok(C.page(longHistory, 10_000, 32)).records.size() == 0;
