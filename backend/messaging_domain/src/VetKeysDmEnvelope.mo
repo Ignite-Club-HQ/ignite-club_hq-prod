@@ -6,7 +6,7 @@ module {
   public type Envelope = { version : Nat; message_id : Text; ciphertext : Blob };
   public type Receipt = { envelope : Envelope; sender : Principal; sequence : Nat64; created_at_ms : Nat64 };
   public func valid(e : Envelope) : Bool {
-    e.version == 1 and e.message_id.size() > 0 and e.message_id.size() <= 128
+    (e.version == 1 or e.version == 2) and e.message_id.size() > 0 and e.message_id.size() <= 128
       and Text.toIter(e.message_id).all(func c = (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
         or (c >= '0' and c <= '9') or c == '-' or c == '_')
       and e.ciphertext.size() > 36 and e.ciphertext.size() <= 16_420

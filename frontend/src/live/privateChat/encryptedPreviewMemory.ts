@@ -63,7 +63,7 @@ export function clearEncryptedThread(userId: string, conversationId: string): vo
   }
 }
 
-export type PendingEncryptedSend = Readonly<{ id: string; body: string; sentAtMs: number; status: 'sending' | 'failed' }>;
+export type PendingEncryptedSend = Readonly<{ id: string; body: string; sentAtMs: number; replyTo?: string; status: 'sending' | 'failed' }>;
 type OutgoingMessage = PendingEncryptedSend | (EncryptedDmMessage & { status: 'confirmed'; submittedAtMs: number });
 export type EncryptedOutgoingThread = Readonly<{
   id: string;

@@ -7,7 +7,8 @@ const message = (sequence: bigint): EncryptedDmMessage => ({
 });
 
 function thread() {
-  const wire = { prepare: vi.fn(), send: vi.fn(), find: vi.fn(), readPage: vi.fn(), invalidate: vi.fn() };
+  const wire = { prepare: vi.fn(), send: vi.fn(), find: vi.fn(), readPage: vi.fn(), invalidate: vi.fn(),
+    setReaction: vi.fn(), readReactions: vi.fn() };
   const refused = vi.fn();
   const session = new EncryptedScreenSession({ principal: "alice", conversationId: "dm", mailbox: "test" }, wire as unknown as VetKeysDmTransport, refused);
   return { session, wire, refused };
@@ -44,6 +45,33 @@ describe("native DM screen session", () => {
     expect(wire.find).toHaveBeenCalledWith("1");
     expect(wire.prepare).not.toHaveBeenCalled();
     expect(wire.send).not.toHaveBeenCalled();
+  });
+
+  it("requires a retried reply to match the original reply target", async () => {
+    const { session, wire } = thread();
+    wire.find.mockResolvedValue({ ...message(1n), replyTo: "original" });
+    expect(await session.send("1", "Message", true, undefined, "different")).toBe(false);
+    expect(await session.send("1", "Message", true, undefined, "original")).toBe(true);
+    expect(wire.send).not.toHaveBeenCalled();
+  });
+
+  it("updates and removes a reaction without changing message history or restoring a stale reaction", async () => {
+    const { session, wire } = thread();
+    const reaction = { messageId: "1", author: "alice", revision: 1n, emoji: "👍" };
+    const removed = { ...reaction, revision: 2n, emoji: null };
+    wire.readPage.mockResolvedValue({ messages: [message(1n)], reactions: [] });
+    wire.setReaction.mockResolvedValueOnce(reaction).mockResolvedValueOnce(removed);
+    await session.refresh();
+    expect(await session.toggleReaction("1", "👍")).toBe(true);
+    expect(await session.toggleReaction("1", "👍")).toBe(true);
+    expect(wire.setReaction.mock.calls).toEqual([["1", 1n, "👍"], ["1", 2n, null]]);
+    wire.readReactions.mockResolvedValue([reaction]);
+    expect(session.refreshReaction(1n)).toBe(true);
+    await vi.waitFor(() => expect(wire.readReactions).toHaveBeenCalledWith("1"));
+    expect(session.getSnapshot().reactions.get("1")).toEqual([removed]);
+    expect(session.getSnapshot().messages).toEqual([message(1n)]);
+    session.invalidate();
+    expect(session.getSnapshot().reactions.size).toBe(0);
   });
 
   it("clears decrypted rows and invalidates the key on access denial", async () => {

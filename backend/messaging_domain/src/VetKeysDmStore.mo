@@ -7,6 +7,7 @@ import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
 import Envelope "VetKeysDmEnvelope";
+import Reactions "VetKeysDmReactions";
 
 module {
   public type Thread = {
@@ -14,7 +15,7 @@ module {
     ids : Map.Map<Text, Nat>;
     bySender : Map.Map<Principal, List.List<Nat64>>;
   };
-  public type Page = { records : [Envelope.Receipt]; next_sequence : ?Nat64 };
+  public type Page = { records : [Envelope.Receipt]; next_sequence : ?Nat64; reactions : ?[Reactions.Row] };
   public type Cursor = { #latest; #after : Nat64; #before : Nat64 };
 
   public func empty() : Thread {
@@ -99,6 +100,6 @@ module {
     let records = Iter.toArray(Nat.range(start, end).map(func(i : Nat) : Envelope.Receipt = thread.rows.at(i)));
     let next_sequence = if (start == end) null else if (forward and end < size) ?Nat.toNat64(end)
       else if (not forward and start > visible) ?Nat.toNat64(start + 1) else null;
-    { records; next_sequence }
+    { records; next_sequence; reactions = null }
   };
 }

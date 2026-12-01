@@ -20,7 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, retireConfirmedEncryptedSends, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
-import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews, withoutUnreadyEncryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
 import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -1948,9 +1948,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     [settledInbox, dmPreviews, user?.id]);
   const unifiedConversations = useMemo(() => {
     if (!user?.id) return inboxWithPreviews;
-    const rows = withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
-    return loadingEncryptedInbox ? withoutUnreadyEncryptedInboxPreviews(rows) : rows;
-  }, [inboxWithPreviews, loadingEncryptedInbox, outgoingDms, user?.id, query]);
+    return withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
+  }, [inboxWithPreviews, outgoingDms, user?.id, query]);
   useEffect(() => {
     if (!mailbox || !outgoingDms.length) return;
     for (const row of settledInbox) {

@@ -89,6 +89,13 @@ type ScheduledMessage =
    scheduled_at_ms: nat64;
    sender: principal;
  };
+type Row =
+ record {
+   ciphertext: blob;
+   message_id: text;
+   revision: nat64;
+   sender: principal;
+ };
 type RoleGrant =
  record {
    club_id: opt text;
@@ -211,6 +218,7 @@ type Page__1 =
 type Page =
  record {
    next_sequence: opt nat64;
+   reactions: opt vec Row;
    records: vec Receipt;
  };
 type OnlineUser =
@@ -922,6 +930,11 @@ type Main =
        Err: text;
        Ok: opt Receipt;
      });
+   read_dm_vetkeys_reactions: (id: text, message_id: text) ->
+    (variant {
+       Err: text;
+       Ok: vec Row;
+     });
    read_group_opening_configuration: () -> (vec record {
                                                   text;
                                                   text;
@@ -1117,6 +1130,12 @@ type Main =
        Err: text;
        Ok;
      });
+   set_dm_vetkeys_reaction: (id: text, message_id: text, revision: nat64,
+    ciphertext: blob) -> (variant {
+                            Conflict;
+                            Err: text;
+                            Ok: Row;
+                          });
    set_group_join_policy: (conversation_id: text, join_policy: text,
     category: opt text) -> (variant {
                               Err: text;

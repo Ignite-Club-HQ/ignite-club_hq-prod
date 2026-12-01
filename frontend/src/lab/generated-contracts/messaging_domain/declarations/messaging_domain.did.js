@@ -327,9 +327,16 @@ export const idlFactory = ({ IDL }) => {
     'created_at_ms' : IDL.Nat64,
     'sequence' : IDL.Nat64,
   });
+  const Row = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'sender' : IDL.Principal,
+    'revision' : IDL.Nat64,
+    'message_id' : IDL.Text,
+  });
   const Page = IDL.Record({
     'records' : IDL.Vec(Receipt),
     'next_sequence' : IDL.Opt(IDL.Nat64),
+    'reactions' : IDL.Opt(IDL.Vec(Row)),
   });
   const Receipt__2 = IDL.Record({
     'active' : IDL.Nat,
@@ -1203,6 +1210,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(Receipt), 'Err' : IDL.Text })],
         [],
       ),
+    'read_dm_vetkeys_reactions' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Vec(Row), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_group_opening_configuration' : IDL.Func(
         [],
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
@@ -1424,6 +1436,11 @@ export const idlFactory = ({ IDL }) => {
     'set_dm_attachments_disabled' : IDL.Func(
         [IDL.Principal, IDL.Bool],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'set_dm_vetkeys_reaction' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : Row, 'Err' : IDL.Text, 'Conflict' : IDL.Null })],
         [],
       ),
     'set_group_join_policy' : IDL.Func(

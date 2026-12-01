@@ -57,6 +57,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     const unsubscribe = subscribeChatPokes(poke => {
       if (poke.conversation_id !== session.scope.conversationId) return;
       if (poke.sequence === 0n) invalidateDmConversation(session.scope.principal, session.scope.conversationId);
+      else if (document.visibilityState === "visible" && session.refreshReaction(poke.sequence)) return;
       refresh();
     });
     const fallback = window.setInterval(() => { if (!isChatWsHealthy()) refresh(); }, 15_000);

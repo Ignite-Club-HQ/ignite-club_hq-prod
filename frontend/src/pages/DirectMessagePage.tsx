@@ -35,6 +35,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, confirmPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
 import { invalidateDmConversation } from "@/live/privateChat/automaticSetup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { encodeDmContent } from "@/live/privateChat/encryptedDmContent";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
@@ -280,6 +281,12 @@ function DirectMessageThread() {
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
   const encSnapshot = useEncryptedDmSnapshot(encSession);
   const encryptedDm = encryption.status !== "off";
+  const handleEncryptedReaction = useCallback((messageId: string, emoji: string) => {
+    if (!encSession) return;
+    void encSession.toggleReaction(messageId, emoji).then(saved => {
+      if (!saved && encSession.getSnapshot().phase !== "closed") toast.error("Couldn’t update the reaction. Try again.");
+    });
+  }, [encSession]);
   const mailbox = encSession?.scope.mailbox;
   // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
   const encOptimistic = useSyncExternalStore(
@@ -315,7 +322,19 @@ function DirectMessageThread() {
     ? { chat_type: "direct", conversation_id: conversationId }
     : null;
   const { hasAccess: hasSchedulePro, isLoading: scheduleProLoading } = useScheduleProAccess(scheduleTarget);
-  const [replyTo, setReplyTo] = useChatDraftReply<DirectMessage>(encryptedDm ? undefined : conversationId);
+  const [legacyReply, setLegacyReply] = useChatDraftReply<DirectMessage>(encryptedDm ? undefined : conversationId);
+  const [encryptedReplyDraft, setEncryptedReplyDraft] = useState<{ mailbox: string; chat: string; message: DirectMessage }>();
+  const currentReplyDraft = encSnapshot.phase === "ready" && encryptedReplyDraft?.mailbox === mailbox &&
+    encryptedReplyDraft?.chat === conversationId ? encryptedReplyDraft?.message : undefined;
+  const replyTo = encryptedDm ? currentReplyDraft ?? null : legacyReply;
+  const setReplyTo = useCallback((next: DirectMessage | null) => {
+    if (encryptedDm) {
+      setEncryptedReplyDraft(next && mailbox && conversationId ? { mailbox, chat: conversationId, message: next } : undefined);
+    } else {
+      setLegacyReply(next);
+    }
+  }, [encryptedDm, mailbox, conversationId, setLegacyReply]);
+  useEffect(() => { setEncryptedReplyDraft(undefined); }, [mailbox, conversationId, encSnapshot.phase]);
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
@@ -1501,10 +1520,13 @@ function DirectMessageThread() {
       if (!encSession || encSnapshot.phase !== "ready") { toast.message("Encrypted chat is unavailable. Try again."); return; }
       const submitted = message.trim();
       if (!submitted) return;
-      if (new TextEncoder().encode(submitted).length > 16_384) { toast.error("This message is too long."); return; }
-      const item: OptimisticEncryptedMessage = { id: crypto.randomUUID(), body: submitted, sentAtMs: Date.now(), status: "sending" };
+      if (encodeDmContent(submitted, replyTo?.id).length > 16_384) { toast.error("This message is too long."); return; }
+      const item: OptimisticEncryptedMessage = {
+        id: crypto.randomUUID(), body: submitted, sentAtMs: Date.now(), replyTo: replyTo?.id, status: "sending",
+      };
       submitEncrypted(item);
       setMessage("");
+      setReplyTo(null);
       return;
     }
     const baseText = message.trim();
@@ -1536,7 +1558,7 @@ function DirectMessageThread() {
       confirmPendingEncryptedSend(mailbox, chat, receipt);
       recordOwnSentConversation(`dm-${chat}`);
       void queryClient.invalidateQueries({ queryKey: ["dm-conversations", owner] });
-    }).then(ok => {
+    }, item.replyTo).then(ok => {
       if (!ok) {
         failPendingEncryptedSend(mailbox, chat, item.id);
         if (encSession.getSnapshot().phase !== "closed") toast.error("Delivery was not confirmed. Retry from this chat.");
@@ -1741,22 +1763,23 @@ function DirectMessageThread() {
       })(q, signal),
   });
 
-  const filteredMessages = useMemo(
-    () => filterChatMessagesForSearch(encryptedDm
-      ? [
-          ...encSnapshot.messages.map(m => ({
-            id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
-            author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
-          })),
-          ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
-            id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
-            author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: null, reactions: [],
-            encryptedDelivery: item.status === "confirmed" ? undefined : item.status,
-          })),
-        ]
-      : localMessages, searchQuery),
-    [encryptedDm, encSnapshot, encOptimistic, encUser?.id, conversationId, localMessages, searchQuery],
-  );
+  const encryptedMessages = useMemo((): DirectMessage[] => [
+    ...encSnapshot.messages.map(m => ({
+      id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
+      author_id: m.author, conversation_id: conversationId!, reply_to_id: m.replyTo ?? null,
+      reactions: encSnapshot.reactions.get(m.id)?.flatMap(row => row.emoji ? [{
+        id: row.author, user_id: row.author, reaction_type: row.emoji,
+      }] : []),
+    })),
+    ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
+      id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
+      author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: item.replyTo ?? null,
+      encryptedDelivery: item.status === "confirmed" ? undefined : item.status,
+    })),
+  ], [encSnapshot.messages, encSnapshot.reactions, encOptimistic, encUser?.id, conversationId]);
+  const encryptedMessagesById = useMemo(() => new Map(encryptedMessages.map(message => [message.id, message])), [encryptedMessages]);
+  const filteredMessages = useMemo(() => filterChatMessagesForSearch(encryptedDm ? encryptedMessages : localMessages, searchQuery),
+    [encryptedDm, encryptedMessages, localMessages, searchQuery]);
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
   const lastCenteredKeyRef = useRef<string | null>(null);
@@ -1970,6 +1993,7 @@ function DirectMessageThread() {
               const groupedWithNext = nextMessage
                 ? isSameDay(new Date(msg.created_at), new Date(nextMessage.created_at)) && shouldGroupWithPrev(nextMessage, msg)
                 : false;
+              const encryptedReply = encryptedDm && msg.reply_to_id ? encryptedMessagesById.get(msg.reply_to_id) : undefined;
               return (
                 <>
                   {showDateSeparator && <ChatDateSeparator date={new Date(msg.created_at)} />}
@@ -1980,7 +2004,8 @@ function DirectMessageThread() {
                     }`}
                   >
                     <ChatMessage
-                      actionsDisabled={encryptedDm}
+                      actionsDisabled={encryptedDm && (!!msg.encryptedDelivery || encSnapshot.phase !== "ready")}
+                      onEncryptedReaction={encryptedDm ? handleEncryptedReaction : undefined}
                       isPending={encryptedDm && !!msg.encryptedDelivery}
                       id={msg.id}
                       text={isIgniteSupportConversation ? welcomeMessageForDisplay(msg.text) : msg.text}
@@ -2003,19 +2028,20 @@ function DirectMessageThread() {
                       queryKey={dmQueryKey}
                       contextId={conversationId || ""}
                       replyToMessage={
-                        msg.reply_to
+                        encryptedReply ? { text: encryptedReply.text, authorName: getProfile(encryptedReply.author_id)?.display_name ?? null }
+                          : msg.reply_to
                           ? { text: msg.reply_to.text, authorName: privateChatNames ? getProfile(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id ?? '')?.display_name ?? null : replyAuthorName(localMessages?.find(row => row.id === msg.reply_to_id)?.author_id, msg.reply_to.author?.display_name) }
                           : null
                       }
                       hasReply={!!msg.reply_to_id}
                       isEdited={!!(msg as any).edited_at}
                       onReply={isIgniteSupportConversation ? undefined : () => { setReplyTo(msg); setTimeout(() => virtualHandleRef.current?.scrollToBottom("auto"), 100); }}
-                      onEdit={handleEdit}
+                      onEdit={encryptedDm ? undefined : handleEdit}
                       isPinned={pinnedMessageIds.has(msg.id)}
-                      canPin={!isIgniteSupportConversation && !msg.id.startsWith("queued-")}
+                      canPin={!encryptedDm && !isIgniteSupportConversation && !msg.id.startsWith("queued-")}
                       pinLimitReached={!canPinMore && !pinnedMessageIds.has(msg.id)}
-                      onPin={isIgniteSupportConversation ? undefined : pinMessage}
-                      onUnpin={isIgniteSupportConversation ? undefined : unpinMessage}
+                      onPin={encryptedDm || isIgniteSupportConversation ? undefined : pinMessage}
+                      onUnpin={encryptedDm || isIgniteSupportConversation ? undefined : unpinMessage}
                       groupedWithPrev={groupedWithPrev}
                       groupedWithNext={groupedWithNext}
                     />

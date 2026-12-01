@@ -41,6 +41,7 @@ import ConversationKind "conversationKind";
 import VetKeysDmPolicy "VetKeysDmPolicy";
 import VetKeysDmEnvelope "VetKeysDmEnvelope";
 import VetKeysDmStore "VetKeysDmStore";
+import VetKeysDmReactions "VetKeysDmReactions";
 import RetiredDmState "RetiredDmState";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
 import DirectConversationDeletion "directConversationDeletion";
@@ -74,6 +75,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
   var vetkeys_dm_threads : Map.Map<Text, VetKeysDmStore.Thread>;
   var vetkeys_dm_audiences : Map.Map<Text, [Principal]>;
+  var vetkeys_dm_reactions : Map.Map<Text, VetKeysDmReactions.Thread>;
   var dm_legacy_retired : Bool;
   transient let dmPiiAuthority = DevDmAuthorities.piiFor(Principal.fromActor(this));
   transient let dmConfigured = switch (dmPiiAuthority) {
@@ -1282,7 +1284,10 @@ persistent actor class Main(governorInit : Principal) = this {
     func isDoomedMessage(messageId : Text) : Bool { doomedMessageIds.any(func(d) = d == messageId) };
     let doomedPollIds = polls.filter(func(p) = inDoomed(p.conversation_id)).map(func(p) = p.id);
     func isDoomedPoll(pollId : Text) : Bool { doomedPollIds.any(func(d) = d == pollId) };
-    for (id in doomedIds.values()) { vetkeys_dm_threads.remove(id) };
+    for (id in doomedIds.values()) {
+      vetkeys_dm_threads.remove(id);
+      vetkeys_dm_reactions.remove(id);
+    };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
     direct_conversation_deletions := direct_conversation_deletions.filter(func(d) = not inDoomed(d.conversation_id));
@@ -2378,7 +2383,11 @@ persistent actor class Main(governorInit : Principal) = this {
     for (conversation in conversations.values()) {
       if (conversation.club_id == "dm" and conversation.team_id == null and conversation.participants.any(func p = p == caller)) {
         switch (vetkeys_dm_threads.get(conversation.id)) {
-          case (?thread) { removed += thread.rows.size(); vetkeys_dm_threads.remove(conversation.id) };
+          case (?thread) {
+            removed += thread.rows.size();
+            vetkeys_dm_threads.remove(conversation.id);
+            vetkeys_dm_reactions.remove(conversation.id);
+          };
           case null {};
         };
         if (dmPiiAuthority != null) ignore privateChatWsPoke(conversation.id, 0, conversation.participants);
@@ -7075,8 +7084,25 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) return #Err("Account fenced");
     try {
       ignore await* authorizeVetKeysDm(caller, id);
-      let ?thread = vetkeys_dm_threads.get(id) else return #Ok({ records = []; next_sequence = null });
-      #Ok(VetKeysDmStore.page(thread, dmCutoff(caller, id), cursor, limit))
+      let ?thread = vetkeys_dm_threads.get(id) else return #Ok({ records = []; next_sequence = null; reactions = null });
+      let cutoff = dmCutoff(caller, id);
+      let page = VetKeysDmStore.page(thread, cutoff, cursor, limit);
+      // Inbox previews read ciphertext only.
+      let reactions = if (limit == 1) null else do ? {
+        let byMessage = vetkeys_dm_reactions.get(id)!;
+        let visibleRows = switch (cursor) {
+          case (#after(_)) {
+            if (page.records.size() == 0) VetKeysDmStore.page(thread, cutoff, #latest, limit).records else page.records
+          };
+          case (_) page.records;
+        };
+        let rows = List.empty<VetKeysDmReactions.Row>();
+        for (message in visibleRows.values()) {
+          for (row in (byMessage.get(message.envelope.message_id) ?? []).values()) { rows.add(row) };
+        };
+        rows.toArray()
+      };
+      #Ok({ page with reactions })
     } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
   };
 
@@ -7088,6 +7114,53 @@ persistent actor class Main(governorInit : Principal) = this {
       let ?row = VetKeysDmStore.byId(thread, message_id) else return #Ok(null);
       #Ok(if (encryptedMessageVisible(caller, id, row.created_at_ms)) ?row else null)
     } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_dm_vetkeys_reactions(id : Text, message_id : Text) : async {
+    #Ok : [VetKeysDmReactions.Row]; #Err : Text
+  } {
+    if (message_id.size() > 128 or not removalReceiver.enter(caller)) return #Err("DM access denied");
+    try {
+      ignore await* authorizeVetKeysDm(caller, id);
+      let ?thread = vetkeys_dm_threads.get(id) else return #Ok([]);
+      let ?message = VetKeysDmStore.byId(thread, message_id) else return #Ok([]);
+      if (not encryptedMessageVisible(caller, id, message.created_at_ms)) return #Ok([]);
+      let ?byMessage = vetkeys_dm_reactions.get(id) else return #Ok([]);
+      #Ok(byMessage.get(message_id) ?? [])
+    } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func set_dm_vetkeys_reaction(id : Text, message_id : Text, revision : Nat64, ciphertext : Blob) : async {
+    #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
+  } {
+    if (message_id.size() > 128 or revision == 0 or not VetKeysDmReactions.valid(ciphertext)) return #Err("Invalid encrypted reaction");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+      try {
+        let conversation = await* authorizeVetKeysDm(caller, id);
+        let ?thread = vetkeys_dm_threads.get(id) else return #Err("Message not found");
+        let ?message = VetKeysDmStore.byId(thread, message_id) else return #Err("Message not found");
+        if (not encryptedMessageVisible(caller, id, message.created_at_ms)) return #Err("Message not found");
+        let byMessage = switch (vetkeys_dm_reactions.get(id)) {
+          case (?store) store;
+          case null {
+            let store = Map.empty<Text, [VetKeysDmReactions.Row]>();
+            vetkeys_dm_reactions.add(id, store);
+            store
+          };
+        };
+        let row = { message_id; sender = caller; revision; ciphertext };
+        if ((byMessage.get(message_id) ?? []).any(func previous = previous == row)) return #Ok(row);
+        switch (VetKeysDmReactions.put(byMessage, row)) {
+          case (#Ok(saved)) {
+            ignore privateChatWsPoke(id, message.sequence, conversation.participants);
+            #Ok(saved)
+          };
+          case (#Conflict) #Conflict;
+        }
+      } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
   };
 
   // Personal DMs have their own newest-first inventory. A new one-message

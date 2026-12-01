@@ -843,6 +843,11 @@ export interface Main {
     { 'Ok' : [] | [Receipt] } |
       { 'Err' : string }
   >,
+  'read_dm_vetkeys_reactions' : ActorMethod<
+    [string, string],
+    { 'Ok' : Array<Row> } |
+      { 'Err' : string }
+  >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
   'read_my_vetkeys_dm_inbox' : ActorMethod<
     [number],
@@ -1030,6 +1035,12 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'set_dm_vetkeys_reaction' : ActorMethod<
+    [string, string, bigint, Uint8Array],
+    { 'Ok' : Row } |
+      { 'Err' : string } |
+      { 'Conflict' : null }
+  >,
   'set_group_join_policy' : ActorMethod<
     [string, string, [] | [string]],
     { 'Ok' : null } |
@@ -1202,6 +1213,7 @@ export interface OnlineUser {
 export interface Page {
   'records' : Array<Receipt>,
   'next_sequence' : [] | [bigint],
+  'reactions' : [] | [Array<Row>],
 }
 export interface Page__1 {
   'references' : Array<Reference>,
@@ -1301,6 +1313,12 @@ export interface RoleGrant {
   'user' : Principal,
   'team_id' : [] | [string],
   'club_id' : [] | [string],
+}
+export interface Row {
+  'ciphertext' : Uint8Array,
+  'sender' : Principal,
+  'revision' : bigint,
+  'message_id' : string,
 }
 export interface ScheduledMessage {
   'id' : string,

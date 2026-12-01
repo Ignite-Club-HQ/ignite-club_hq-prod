@@ -10,15 +10,6 @@ export function needsColdEncryptedInboxRefresh(
   return !previews.size && !!cached?.some(conversation => conversation.last_message?.encrypted_message_count);
 }
 
-/** During the first authorized read, don't paint cached rows with placeholder text. */
-export function withoutUnreadyEncryptedInboxPreviews(rows: InboxConversation[]): InboxConversation[] {
-  return rows.filter(row => {
-    if (row.type !== "dm") return true;
-    const last = (row.dmData as DirectConversation | undefined)?.last_message;
-    return !last?.encrypted_message_count || !!last.text;
-  });
-}
-
 /** Update visible text immediately while the parent inbox retains its settled row order. */
 export function withDecryptedInboxPreviews(
   rows: InboxConversation[], previews: ReadonlyMap<string, EncryptedPreview>, userId: string,
