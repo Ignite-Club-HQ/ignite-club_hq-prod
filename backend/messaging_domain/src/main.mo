@@ -345,7 +345,7 @@ persistent actor class Main(governorInit : Principal) = this {
     loop {
       nextDirectConversationId += 1;
       let candidate = "dm-v2-" # Nat.toText(nextDirectConversationId);
-      if (not conversations.any(func c = c.id == candidate)) return candidate;
+      if (not conversations.any(func c = c.id == candidate) and not vetkeys_dm_audiences.containsKey(candidate)) return candidate;
     }
   };
 
@@ -3697,12 +3697,20 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isBlockedPair(caller, other)) return #Err("Direct message blocked");
     let aText = Principal.toText(caller);
     let bText = Principal.toText(other);
-    let (loText, loP, hiP) = if (aText < bText) { (aText, caller, other) } else { (bText, other, caller) };
-    ignore loText;
+    let (loP, hiP) = if (aText < bText) { (caller, other) } else { (other, caller) };
     for (link in dmLinks.values()) {
-      if ((link.a.equal(loP) and link.b.equal(hiP))) {
-        for (c in conversations.values()) { if (c.id == link.conversation_id) { return #Ok(c) } };
-      };
+      if (link.a != loP or link.b != hiP) continue;
+      if (dmConfigured) {
+        if (convFenced(link.conversation_id)) return #Err("Conversation is temporarily locked");
+        // Imports and older deletion paths can leave a link whose conversation
+        // is no longer an eligible encrypted DM. Start a fresh scope without
+        // reviving the old audience or its history.
+        let ?current = dmPair(caller, link.conversation_id) else continue;
+        if (current.participants.any(func p = p == other)) return #Ok(current);
+      } else {
+        let ?current = conversations.find(func c = c.id == link.conversation_id) else continue;
+        return #Ok(current);
+      }
     };
     let conversation : Types.Conversation = {
       id = allocateDirectConversationId();
@@ -4953,6 +4961,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
       await admitAccount(caller);
+      if (dmConfigured) {
+        return switch (dmPair(caller, conversation_id)) {
+          case (?conversation) #Ok(conversation);
+          case null #Err("Conversation access forbidden");
+        };
+      };
       await* requireChatAccess(caller, conversation_id);
       if (not canAccessConversation(caller, conversation_id) or convFenced(conversation_id)) return #Err("Conversation access forbidden");
       switch (conversations.find(func(c) = c.id == conversation_id and c.club_id == "dm" and c.participants.any(func(p) = p.equal(caller)))) {

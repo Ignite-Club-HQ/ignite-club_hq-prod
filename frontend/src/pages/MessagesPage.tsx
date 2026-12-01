@@ -1909,7 +1909,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     // rows of the previous club render for a beat before the scope data lands
     // and filters them out. (`clubScopeFilterData` is keyed by the filter, so
     // undefined here means "not yet known for this club".)
-    // Secure sign-in: each DM row carries the clubs its peer shares with me.
+    // Legacy ICP DM rows use the peer's shared clubs. The filter policy
+    // keeps confirmed encrypted DMs in the personal inbox.
     const icpUsersInClub = useIcpLab && effectiveClubFilter
       ? new Set(effectiveDMConversations
         .filter((c: any) => Array.isArray(c.shared_club_ids) && c.shared_club_ids.includes(effectiveClubFilter))
@@ -1925,7 +1926,6 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       hiddenMap: hiddenDMMap,
       effectiveClubId: effectiveClubFilter,
       usersInClub: icpUsersInClub ?? clubScopedUsersInClub,
-      // Preserve the page's previous club-scope behavior for all DM peers.
       isSupportUser: () => false,
     });
   }, [effectiveDMConversations, hiddenDMMap, query, allDrafts, effectiveClubFilter, clubScopedUsersInClub, clubScopeFilterData, dmOtherUserIds.length, isOnline, useIcpLab]);
