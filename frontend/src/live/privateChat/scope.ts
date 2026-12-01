@@ -26,7 +26,7 @@ export type PrivateChatScope = Readonly<{
 }>;
 
 export class PrivateChatError extends Error {
-  constructor(public readonly stage: 'scope' | 'link' | 'replaced' | 'peerChanged' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker') {
+  constructor(public readonly stage: 'scope' | 'link' | 'replaced' | 'peerChanged' | 'storage' | 'conflict' | 'session' | 'recovery' | 'held' | 'delivery' | 'worker', public readonly operation?: string) {
     const messages = {
       scope: 'This private chat could not be verified. Reopen it from your account.',
       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
