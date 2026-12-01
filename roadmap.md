@@ -864,6 +864,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [ ] Verify this follow-up's DEV deployment and real two-account/physical-phone latency/cost acceptance; no usable member Internet Identity sessions or physical phone are available here.
 
 ## Same-device encrypted account switching
+- [x] Show the exact unread notification number on the bell using the ICP scoped inbox instead of the auth provider's zero placeholder; retain email-mode count handling.
+- [ ] Verify the numbered bell with a signed-in DEV member; blocked on unavailable Internet Identity sessions.
 - [x] Connect successful ICP visible-message reads to matching notification read updates and unread-cache reconciliation, including encrypted DMs, mentions and replies; failed writes remain retryable.
 - [ ] Verify opening a chat clears both indicators with real DEV member accounts; blocked on unavailable Internet Identity sessions and physical phone access.
 - [x] Correct selected-club notification reads to resolve chat conversation IDs and shared DM membership before filtering instead of dropping encrypted alerts at the queue.
