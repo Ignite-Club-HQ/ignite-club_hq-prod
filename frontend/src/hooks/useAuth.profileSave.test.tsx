@@ -32,13 +32,11 @@ beforeEach(() => {
   mocks.target.mockReturnValue(null);
 });
 
-it('warms the same recent inbox query after verifying sign-in while the profile still loads', async () => {
+it('verifies sign-in and starts profile loading without warming the DM inbox', async () => {
   const client = new QueryClient();
   let verify!: (session: { provider: string; principal: string }) => void;
-  let releaseInbox!: (rows: unknown[]) => void;
   mocks.resume.mockReturnValue(new Promise(resolve => { verify = resolve; }));
   mocks.fetch.mockReturnValue(new Promise(() => undefined));
-  mocks.inbox.mockReturnValue(new Promise(resolve => { releaseInbox = resolve; }));
   mocks.target.mockReturnValue({
     provider: 'icp', networkKind: 'cloud_engine', status: 'active', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
     canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai',
@@ -46,14 +44,10 @@ it('warms the same recent inbox query after verifying sign-in while the profile 
   });
   render(<QueryClientProvider client={client}><IcpAuthProvider><div>App</div></IcpAuthProvider></QueryClientProvider>);
   await waitFor(() => expect(mocks.resume).toHaveBeenCalled());
-  expect(mocks.inbox).not.toHaveBeenCalled();
   await act(async () => { verify({ provider: 'internet-identity', principal: 'account-a' }); });
-  await waitFor(() => expect(mocks.inbox).toHaveBeenCalledWith('account-a', expect.any(Function)));
-  const secondReader = vi.fn();
-  const inbox = client.fetchQuery({ queryKey: ['dm-conversations', 'account-a'], queryFn: secondReader });
-  releaseInbox([]);
-  await expect(inbox).resolves.toEqual([]);
-  expect(secondReader).not.toHaveBeenCalled();
+  await waitFor(() => expect(mocks.fetch).toHaveBeenCalled());
+  expect(mocks.inbox).not.toHaveBeenCalled();
+  expect(client.getQueryState(['dm-conversations', 'account-a'])).toBeUndefined();
 });
 
 it('adopts an acknowledged save without a second fetch and rejects an older missing-profile reply', async () => {

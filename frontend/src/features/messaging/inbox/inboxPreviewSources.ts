@@ -22,7 +22,6 @@ import { isRememberedSupportPeer } from "@/lib/systemUser";
 import { unwrapCandid } from "@/live/features/candid";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
-import type { EncryptedInboxActivity } from "@/live/privateChat/latestInboxPreview";
 
 /**
  * A partly failed club/team read is not a smaller authoritative inventory.
@@ -530,8 +529,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
   const { withFeatureBackend } = await import("@/live/featureRouter");
   const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
-  const { prepareRecentEncryptedInboxPreviews, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
-  let recentPreviews: Promise<void> | undefined;
+  const { encryptedInboxPreviewMetadata } = await import("@/live/privateChat/latestInboxPreview");
   const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[];
     activity?: { timestamp: number; count: number } }>();
   await withFeatureBackend("messaging", {
@@ -544,7 +542,6 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
         requireCurrentSession();
-        const activity: EncryptedInboxActivity[] = [];
         for (const row of rows) {
           const peer = row.peer.toText();
           if (peer === me) continue;
@@ -552,9 +549,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
           const count = Number(row.message_count);
           found.set(row.conversation_id, { clubId: null, other: peer, sharedClubs: [],
             activity: { timestamp, count } });
-          activity.push({ id: row.conversation_id, timestamp, count });
         }
-        recentPreviews = prepareRecentEncryptedInboxPreviews(scoped, me, activity);
         return;
       }
       const rows = await readMyRecentLiveConversations(scoped, 100);
@@ -594,11 +589,10 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     requireCurrentSession();
     try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
   }
-  await recentPreviews;
   requireCurrentSession();
   const result = [...found].map(([id, v]) => {
     const last = v.activity
-      ? encryptedInboxPreviewState(undefined, v.activity.timestamp, v.activity.count)
+      ? encryptedInboxPreviewMetadata(v.activity.timestamp, v.activity.count)
       : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
     const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
@@ -616,38 +610,6 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     };
   });
   return result.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
-}
-
-/** The full Messages page loads previews beyond the sign-in/desktop slice. */
-export async function prepareOlderEncryptedInboxPreviews(
-  userId: string, conversations: readonly { id: string; last_message?: {
-    created_at: string; encrypted_message_count?: number;
-  } | null }[], isCurrent: () => boolean,
-): Promise<void> {
-  const requireCurrentSession = capturePrivateProfileSession();
-  const { latestEncryptedInboxPreview, RECENT_ENCRYPTED_DM_PREVIEWS } = await import("@/live/privateChat/latestInboxPreview");
-  const older = conversations.flatMap(row => {
-    const last = row.last_message;
-    return last?.encrypted_message_count
-      ? [{ id: row.id, timestamp: Date.parse(last.created_at), count: last.encrypted_message_count }]
-      : [];
-  }).slice(RECENT_ENCRYPTED_DM_PREVIEWS);
-  if (!older.length || !isCurrent()) return;
-  const { withFeatureBackend } = await import("@/live/featureRouter");
-  const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
-  requireCurrentSession();
-  if (!isCurrent()) return;
-  await withFeatureBackend("messaging", {
-    supabase: async () => { /* Only the authenticated ICP route has these previews. */ },
-    icp: async scoped => {
-      if (!isAutomaticDevTarget(scoped.target) || scoped.identity.getPrincipal().toText() !== userId) return;
-      for (let offset = 0; offset < older.length && isCurrent(); offset += 4) {
-        requireCurrentSession();
-        await Promise.allSettled(older.slice(offset, offset + 4).map(row =>
-          latestEncryptedInboxPreview(scoped, userId, row.id, row.timestamp, row.count)));
-      }
-    },
-  }, { shared: "person" });
 }
 
 export async function fetchDirectMessageConversations({

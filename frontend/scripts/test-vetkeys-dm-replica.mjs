@@ -7,7 +7,7 @@ import { PocketIc } from "@dfinity/pic";
 import { finishRemovalLocalTest, startRemovalLocalServer } from "./removal-local-supervisor.mjs";
 import { IDL } from "@icp-sdk/core/candid";
 import { Principal } from "@icp-sdk/core/principal";
-import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/vetkeys";
+import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed, TransportSecretKey } from "@icp-sdk/vetkeys";
 import { idlFactory as messagingIdl } from "../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { idlFactory as queueIdl } from "../src/lab/bindings/notification_queue/declarations/notification_queue.did.js";
 import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
@@ -52,10 +52,30 @@ try {
 
   const mock = join(work, "admission.mo");
   writeFileSync(mock, `
+    import Error "mo:core/Error";
     import Principal "mo:core/Principal";
     persistent actor {
       var refused : ?Principal = null;
+      var paidCounter : Nat64 = 0;
+      var releasable : Bool = true;
+      type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
+      type Lease = { account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64 };
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
+      public shared func refuse_account_release() : async () { releasable := false };
+      public shared ({ caller }) func consume_encryption_unlock(subject : Principal, transport : Blob, proof : Proof) : async { #Ok : Lease; #Err : Text } {
+        if (caller.toText() != "${piiId.toText()}" or subject.toText() != "${alice.toText()}" or proof.generation != 1 or proof.counter <= paidCounter or transport.size() != 48) {
+          return #Err("Fixture approval denied");
+        };
+        paidCounter := proof.counter;
+        #Ok({ account_id = "fixture-account"; account_version = 1; revision = proof.revision; pilot_revision = 1; expires_at = proof.expires_at })
+      };
+      public shared ({ caller }) func confirm_encryption_unlock(_ : Principal, _ : Lease) : async { #Ok; #Err : Text } {
+        if (caller.toText() == "${piiId.toText()}" and releasable) #Ok else #Err("Fixture approval changed")
+      };
+      public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
+        if (subject == Principal.fromText("${bob.toText()}")) throw Error.reject("Fixture cohort authority unavailable");
+        subject == Principal.fromText("${alice.toText()}") and club == "cost-pilot"
+      };
       public shared func read_account_is_app_admin(subject : Principal) : async Bool {
         subject == Principal.fromText("${alice.toText()}")
       };
@@ -118,6 +138,12 @@ try {
         .replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
         .replaceAll("gxejc-2iaaa-aaac5-aadxq-cai", queueId.toText()));
     }
+    if (name === "pii_access_control") {
+      const file = join(actor, "main.mo");
+      writeFileSync(file, readFileSync(file, "utf8")
+        .replaceAll("him2v-zqaaa-aaac5-aadta-cai", identityId.toText())
+        .replaceAll("ekzhk-jaaaa-aaac5-aadya-cai", piiId.toText()));
+    }
     const wasm = join(work, name + ".wasm");
     execFileSync(compiler, [...sourceArgs(name), "--enhanced-migration", join(actor, "backend/migrations"),
       "-o", wasm, join(actor, "main.mo")], { stdio: "inherit" });
@@ -148,6 +174,15 @@ try {
   const unknown = replica.createActor(messagingIdl, unknownId);
   const pii = replica.createActor(piiIdl, piiId);
   const queue = replica.createActor(queueIdl, queueId);
+  const today = BigInt(Math.floor((await replica.getTime()) / 86_400_000));
+  assert.deepEqual(ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)), { pilot: [], daily: [] });
+  denied(await as(pii, alice).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+  denied(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", unknownId, today));
+  ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+  ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+  denied(await as(pii, governor).configure_vetkeys_cost_pilot("other-club", identityId, today));
+  denied(await as(pii, governor).read_vetkeys_cost_pilot(today - 1n, 1n));
+  denied(await as(pii, alice).read_vetkeys_cost_pilot(today, 1n));
   ok(await as(chat, governor).set_notification_queue_canister(queueId));
   ok(await as(chat, governor).set_club_domain_canister(identityId));
   ok(await as(queue, governor).set_messaging_domain_canister(messagingId));
@@ -161,7 +196,9 @@ try {
     fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
     fixture_pin_prior_audience: I.Func([I.Text, I.Principal, I.Principal], [], []),
   }), messagingId);
-  const admission = replica.createActor(({ IDL: I }) => I.Service({ refuse: I.Func([I.Principal], [], []) }), identityId);
+  const admission = replica.createActor(({ IDL: I }) => I.Service({
+    refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
+  }), identityId);
 
   denied(await as(unknown, governor).retire_dev_dm_mls());
   denied(await as(chat, outsider).retire_dev_dm_mls());
@@ -333,6 +370,32 @@ try {
   await as(admission, governor).refuse(bob);
   denied(await as(chat, alice).read_dm_vetkeys(reopened, { latest: null }, 32n));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, reopened, TransportSecretKey.random().publicKeyBytes()));
+  const accountVerification = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_account_unlock_verification_key())));
+  const accountTransport = TransportSecretKey.random();
+  const accountProof = { revision: 1n, generation: 1n, counter: 1n, expires_at: 2n, device: new Uint8Array(32), signature: new Uint8Array(64) };
+  for (const refused of [Principal.anonymous(), outsider, governor, admin]) {
+    denied(await as(pii, refused).get_account_unlock_vetkey(accountTransport.publicKeyBytes(), accountProof));
+  }
+  const accountReply = ok(await as(pii, alice).get_account_unlock_vetkey(accountTransport.publicKeyBytes(), accountProof));
+  denied(await as(pii, alice).get_account_unlock_vetkey(accountTransport.publicKeyBytes(), accountProof));
+  const accountInput = encoder.encode('fixture-account\u001f1');
+  assert.equal(accountReply.account_id, 'fixture-account');
+  const encryptedAccountKey = EncryptedVetKey.deserialize(Uint8Array.from(accountReply.encrypted_key));
+  assert.throws(() => encryptedAccountKey.decryptAndVerify(accountTransport, accountVerification, encoder.encode('fixture-account\u001f2')));
+  const accountKey = encryptedAccountKey.decryptAndVerify(accountTransport, accountVerification, accountInput);
+  const wrapped = IbeCiphertext.encrypt(accountVerification, IbeIdentity.fromBytes(accountInput), encoder.encode('synthetic content key'), IbeSeed.random());
+  assert.equal(decoder.decode(wrapped.decrypt(accountKey)), 'synthetic content key');
+  await as(admission, governor).refuse_account_release();
+  denied(await as(pii, alice).get_account_unlock_vetkey(TransportSecretKey.random().publicKeyBytes(), { ...accountProof, counter: 2n }));
+  const [measured] = ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)).daily;
+  for (const kind of ["club", "unresolved"]) {
+    const count = measured.counts.find(row => kind in row.attribution && "direct_message" in row.feature);
+    assert.deepEqual(count, { attribution: { [kind]: null }, feature: { direct_message: null }, submitted: 2n, confirmed: 2n });
+  }
+  assert.equal(measured.counts.length, 3, "Only paid participant and approved device calls reached the meter");
+  assert.deepEqual(measured.counts.find(row => "account_unlock" in row.feature), {
+    attribution: { club: null }, feature: { account_unlock: null }, submitted: 2n, confirmed: 2n,
+  });
   console.log("PASS: disposable canister DM vetKeys, encrypted replies and reactions, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
 } catch (error) {
   primaryError = error;

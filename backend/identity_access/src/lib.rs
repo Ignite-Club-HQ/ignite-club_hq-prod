@@ -57,6 +57,8 @@ mod membership_wire;
 mod membership_acceptance;
 mod admin_accounts;
 mod soft_deletion;
+mod encryption_devices;
+use encryption_devices::{DeviceChangeProof, EncryptionDevices, EncryptionUnlockLease, EncryptionUnlockProof, MyEncryptionDevices};
 mod guardian_search;
 mod private_name_audience;
 mod engine_scope;
@@ -4128,6 +4130,7 @@ fn erase_account(account_id: String) -> Outcome<()> {
 fn erase_account_core(state: &mut CoreState, account: &Account) -> Outcome<()> {
     erase_account_core_inner(state, account)?;
     soft_deletion::clear(&account.id);
+    encryption_devices::clear_erased_account(&account.id);
     Ok(())
 }
 fn erase_account_core_inner(state: &mut CoreState, account: &Account) -> Outcome<()> {

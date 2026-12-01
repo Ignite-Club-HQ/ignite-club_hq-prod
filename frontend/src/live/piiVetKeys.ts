@@ -49,14 +49,14 @@ const VETKEY_BATCH_SIZE = 25;
 
 let verificationKeyCache: { canisterId: string; key: DerivedPublicKey } | null = null;
 const vetKeyCache = new Map<string, VetKey>();
-let clubNameKeyGeneration = 0;
+let piiKeyGeneration = 0;
 
 /** Drops all in-session key material and cached photo bytes — call on
  * sign-out / identity switch. Device key copies keep their 30-day life so a
  * returning sign-in does not re-derive them; clearStoredDeviceKeys removes
  * those copies explicitly. */
 export function clearPiiVetKeyCache(): void {
-  clubNameKeyGeneration++;
+  piiKeyGeneration++;
   verificationKeyCache = null;
   vetKeyCache.clear();
   clubNameKeyCache.clear();
@@ -107,10 +107,10 @@ export async function fetchClubNameVetKey(
   const target = JSON.stringify(ctx.target);
   const scope = { ...audience };
   const subjects = [...ids];
-  const generation = clubNameKeyGeneration;
+  const generation = piiKeyGeneration;
   const active = () => {
     assertActive();
-    if (generation !== clubNameKeyGeneration || ctx.identity !== identity || identity.getPrincipal().toText() !== principal || JSON.stringify(ctx.target) !== target) throw new Error('Club name key context changed.');
+    if (generation !== piiKeyGeneration || ctx.identity !== identity || identity.getPrincipal().toText() !== principal || JSON.stringify(ctx.target) !== target) throw new Error('Club name key context changed.');
   };
   active();
   const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, identity);
@@ -170,42 +170,44 @@ export async function fetchAppAdminNameVetKey(
   const target = JSON.stringify(ctx.target);
   const scope = { ...audience };
   const subjects = [...ids];
-  const generation = clubNameKeyGeneration;
+  const generation = piiKeyGeneration;
   const active = () => {
     assertActive();
-    if (generation !== clubNameKeyGeneration || ctx.identity !== identity || identity.getPrincipal().toText() !== principal || JSON.stringify(ctx.target) !== target) throw new Error('App-admin name key context changed.');
+    if (generation !== piiKeyGeneration || ctx.identity !== identity || identity.getPrincipal().toText() !== principal || JSON.stringify(ctx.target) !== target) throw new Error('App-admin name key context changed.');
   };
   active();
   const cacheId = `${target}|${principal}|${scope.authority.toText()}`;
-  const cached = appAdminNameKeyCache.get(cacheId);
-  if (cached) {
-    const current = await cached;
+  let pending = appAdminNameKeyCache.get(cacheId);
+  if (pending) {
+    const current = await pending;
     active();
     if (expectedGeneration === undefined || current.generation === expectedGeneration) return current;
+    if (current.generation > expectedGeneration) throw new Error('App-admin name key generation changed; retry the authorized read.');
+    // Several views may observe the same rotation. Keep the replacement a
+    // concurrent caller already started after the previous key resolved.
+    const replacement = appAdminNameKeyCache.get(cacheId);
+    pending = replacement === pending ? undefined : replacement;
   }
-  const pending = (async () => {
-    const started = performance.now();
-    const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, identity);
-    active();
-    const transport = TransportSecretKey.random();
-    const [{ key: verification }, reply] = await readSharedVetKeyMaterialsConcurrently(
-      () => getPiiVerificationKey(ctx),
-      () => unwrapCandid((actor as unknown as {
-        get_private_profile_app_admin_name_vetkey: (ids: string[], scope: PrivateProfileAudience, transport: Uint8Array) => Promise<{ Ok: { generation: bigint; encrypted_key: Uint8Array | number[] } } | { Err: string }>;
-      }).get_private_profile_app_admin_name_vetkey(subjects, scope, transport.publicKeyBytes()), 'Unlock app-admin names'),
-    );
-    active();
-    const key = EncryptedVetKey.deserialize(Uint8Array.from(reply.encrypted_key)).decryptAndVerify(transport, verification, piiIbeIdentity(appAdminNamePiiId(reply.generation), 'display_name'));
-    active();
-    console.info('[admin-names] shared key derived', { canisterId: canisterId.toText(), generation: reply.generation.toString(), durationMs: Math.round(performance.now() - started) });
-    return { generation: reply.generation, key };
-  })();
-  appAdminNameKeyCache.set(cacheId, pending);
-  void pending.catch(() => { if (appAdminNameKeyCache.get(cacheId) === pending) appAdminNameKeyCache.delete(cacheId); });
+  if (!pending) {
+    const request = (async () => {
+      const { actor } = await connectLivePiiAccessControl(ctx.target, identity);
+      active();
+      const transport = TransportSecretKey.random();
+      const [{ key: verification }, reply] = await readSharedVetKeyMaterialsConcurrently(
+        () => getPiiVerificationKey(ctx),
+        () => unwrapCandid(actor.get_private_profile_app_admin_name_vetkey(subjects, scope, transport.publicKeyBytes()), 'Unlock app-admin names'),
+      );
+      active();
+      const key = EncryptedVetKey.deserialize(Uint8Array.from(reply.encrypted_key)).decryptAndVerify(transport, verification, piiIbeIdentity(appAdminNamePiiId(reply.generation), 'display_name'));
+      return { generation: reply.generation, key };
+    })();
+    appAdminNameKeyCache.set(cacheId, request);
+    void request.catch(() => { if (appAdminNameKeyCache.get(cacheId) === request) appAdminNameKeyCache.delete(cacheId); });
+    pending = request;
+  }
   const current = await pending;
   active();
   if (expectedGeneration !== undefined && current.generation !== expectedGeneration) {
-    appAdminNameKeyCache.delete(cacheId);
     throw new Error('App-admin name key generation changed; retry the authorized read.');
   }
   return current;
@@ -256,8 +258,10 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
   const cacheKey = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control ?? ""}|${ctx.identity.getPrincipal().toText()}|${clubId}`;
   let pending = clubMediaKeyCache.get(cacheKey);
   if (!pending) {
+    const generation = piiKeyGeneration;
     pending = (async () => {
       const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
+      if (piiKeyGeneration !== generation) throw new Error("Photo account changed during unlock");
       const cid = canisterId.toText();
       const principal = ctx.identity.getPrincipal().toText();
       // Device-stored key (30 days) skips the slow, paid derivation.
@@ -270,6 +274,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
         }
       }
       const { key: verificationKey } = await getPiiVerificationKey(ctx);
+      if (piiKeyGeneration !== generation) throw new Error("Photo account changed during unlock");
       const transport = TransportSecretKey.random();
       const encrypted = await unwrapCandid(
         (actor as unknown as {
@@ -277,6 +282,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
         }).get_club_media_vetkey(clubId, transport.publicKeyBytes()),
         "Fetch club photo key",
       );
+      if (piiKeyGeneration !== generation) throw new Error("Photo account changed during unlock");
       const key = EncryptedVetKey.deserialize(Uint8Array.from(encrypted)).decryptAndVerify(
         transport,
         verificationKey,
@@ -286,7 +292,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
       return key;
     })();
     clubMediaKeyCache.set(cacheKey, pending);
-    pending.catch(() => clubMediaKeyCache.delete(cacheKey));
+    void pending.catch(() => { if (clubMediaKeyCache.get(cacheKey) === pending) clubMediaKeyCache.delete(cacheKey); });
   }
   return pending;
 }
@@ -301,14 +307,10 @@ export async function tryDecryptClubMedia(
   clubId: string,
   ciphertext: Uint8Array,
 ): Promise<Uint8Array | null> {
-  // Check support and load the key together; on first open these were two
-  // round trips in a row before any photo could show.
-  const keyRequest = fetchClubMediaVetKey(ctx, clubId);
-  keyRequest.catch(() => {});
   if (!(await isClubMediaLockSupported(ctx))) return null;
   let key: VetKey;
   try {
-    key = await keyRequest;
+    key = await fetchClubMediaVetKey(ctx, clubId);
   } catch {
     return null;
   }
@@ -317,13 +319,6 @@ export async function tryDecryptClubMedia(
   } catch {
     return null;
   }
-}
-
-/** Starts loading the club photo key early (device copy when saved, else one
- * shared derivation) so it overlaps listing and photo downloads. Never throws.
- * Call only for clubs that actually have locked photos to show. */
-export function prewarmClubMediaKey(ctx: FeatureBackendContext, clubId: string): void {
-  void isClubMediaLockSupported(ctx).then(ok => ok ? fetchClubMediaVetKey(ctx, clubId) : null).catch(() => {});
 }
 
 /** Unlocks a saved (still-encrypted) club photo with the key already saved on

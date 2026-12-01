@@ -9,6 +9,7 @@ on:
       - 'frontend/src/live/privateChat/**'
       - 'frontend/src/pages/DirectMessagePage.tsx'
       - 'frontend/scripts/test-vetkeys-dm-replica.mjs'
+      - 'scripts/opencloud/dev-vetkeys-cost-readback*.mjs'
       - 'supabase/functions/icp-dev-push-sender/**'
       - '.github/workflows/test-vetkeys-dm.yml'
   workflow_dispatch:
@@ -48,6 +49,7 @@ jobs:
           done
           node frontend/scripts/check-candid-drift.mjs
           node --test scripts/opencloud/dev-dm-cutover-policy.test.mjs
+          node --test scripts/opencloud/dev-vetkeys-cost-readback.test.mjs
           node --test frontend/scripts/generated-contract-syntax.test.mjs
       - name: Run Motoko storage and authorization regressions
         working-directory: backend/messaging_domain
@@ -55,6 +57,9 @@ jobs:
           for test in test/vetKeysDm*.test.mo src/directConversationDeletion.test.mo src/broadcastReadPolicy.test.mo; do
             "$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) -r "$test"
           done
+      - name: Test DEV relay cost accounting
+        working-directory: backend/pii_access_control
+        run: '"$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) -r test/vetKeysCostMeter.test.mo'
       - name: Run the disposable replica and frontend regressions
         working-directory: frontend
         env:

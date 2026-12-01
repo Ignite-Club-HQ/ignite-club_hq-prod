@@ -20,7 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, retireConfirmedEncryptedSends, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
-import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
 import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -99,7 +99,6 @@ import {
   fetchDirectMessageConversations,
   fetchMemberClubsWithMessages,
   fetchTeamsWithMessages,
-  prepareOlderEncryptedInboxPreviews,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -649,11 +648,9 @@ export default function MessagesPage() {
 
   // Fetch DM conversations
   const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
-    isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError,
-    dataUpdatedAt: dmUpdatedAt } = useQuery({
+    isFetchedAfterMount: dmFetchedAfterMount, isError: dmError } = useQuery({
     queryKey: ["dm-conversations", user?.id],
     refetchOnReconnect: "always",
-    refetchOnMount: query => nativeDmInbox && isOnline && needsColdEncryptedInboxRefresh(query.state.data, dmPreviews) ? "always" : true,
     queryFn: () => {
       // Note: session freshness is handled globally by the auth listener /
       // supabaseAuthRetry layer. Awaiting ensureFreshSession() here added
@@ -693,12 +690,6 @@ export default function MessagesPage() {
 
   const loadingEncryptedInbox = nativeDmInbox && isOnline && dmFetching && !dmFetchedAfterMount;
 
-  useEffect(() => {
-    if (!nativeDmInbox || !isOnline || !user?.id || !dmConversations || !dmFetched || dmPlaceholder || dmError) return;
-    let current = true;
-    void prepareOlderEncryptedInboxPreviews(user.id, dmConversations, () => current).catch(() => undefined);
-    return () => { current = false; };
-  }, [dmConversations, dmError, dmFetched, dmPlaceholder, dmUpdatedAt, isOnline, mailbox, nativeDmInbox, user?.id]);
 
   useIcpDmInboxUpdates(useIcpLab && initialized ? user?.id : undefined, queryClient);
 

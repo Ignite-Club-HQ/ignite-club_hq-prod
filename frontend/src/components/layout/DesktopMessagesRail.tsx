@@ -15,7 +15,7 @@ import { getMessagePreviewText } from "@/lib/messagePreview";
 import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { buildDirectMessageInboxConversation } from "@/features/messaging/inbox/inboxConversationBuilders";
-import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
 import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
@@ -69,7 +69,6 @@ export function DesktopMessagesRail() {
     queryKey: ["dm-conversations", user?.id],
     enabled: !!user && initialized && !isNative && messagingOnIcp,
     staleTime: 30_000,
-    refetchOnMount: query => nativeDmInbox && needsColdEncryptedInboxRefresh(query.state.data, previews) ? "always" : true,
     queryFn: async () => {
       const account = user!.id;
       const { fetchIcpDirectConversations } = await import("@/features/messaging/inbox/inboxPreviewSources");
