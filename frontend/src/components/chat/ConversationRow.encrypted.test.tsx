@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { ConversationRow, type UnifiedConversationLike } from "./ConversationRow";
 
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: null }) }));
+vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: null }), useOptionalAuth: () => null }));
 
 it("keeps the encrypted inbox row openable and shows only useful preview text", () => {
   const client = new QueryClient();
