@@ -45,6 +45,7 @@ import ConversationKind "conversationKind";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
+import VetKeysDmPolicy "VetKeysDmPolicy";
 import PrivateChatPackages "privateChatPackages";
 import DirectConversationDeletion "directConversationDeletion";
 
@@ -6885,8 +6886,9 @@ persistent actor class Main(governorInit : Principal) = this {
   func authorizePrivateChat(caller : Principal, id : Text) : async () {
     auth(caller);
     let opening = conversations.find(func c = c.id == id) ?? throw Error.reject("Direct conversation not found");
-    if (opening.club_id != "dm" or opening.team_id != null or opening.participants.size() != 2 or
-      opening.participants[0] == opening.participants[1] or not opening.participants.any(func p = p == caller))
+    if (not VetKeysDmPolicy.permitted(caller, opening.club_id, opening.team_id, opening.participants,
+      opening.participants.any(func p = isBlockedPair(caller, p)),
+      convFenced(id) or opening.participants.any(func p = removalReceiver.denied(p))))
       throw Error.reject("Exact participant-only DM required");
     let peer = opening.participants.find(func p = p != caller) ?? throw Error.reject("Direct conversation peer required");
     if (not removalReceiver.enter(peer)) throw Error.reject("Account removal fenced or operation capacity reached");
