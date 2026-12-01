@@ -401,7 +401,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
       <SheetTrigger asChild>
         <Button size="sm">
           <UserPlus className="h-4 w-4 mr-2" />
-          Invite to Team
+          Invite to Club
         </Button>
       </SheetTrigger>
       <SheetContent
