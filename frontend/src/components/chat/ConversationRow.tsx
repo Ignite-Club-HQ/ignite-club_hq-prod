@@ -137,8 +137,7 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
-                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
@@ -270,7 +269,8 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
+                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
