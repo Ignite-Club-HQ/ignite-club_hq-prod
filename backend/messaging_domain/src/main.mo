@@ -588,6 +588,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   func conversationVisible(caller : Principal, conversation : Types.Conversation) : Bool {
     DirectConversationDeletion.conversationVisible(direct_conversation_deletions, caller, conversation, messages) or
+    ((vetkeys_dm_records.get(conversation.id) ?? []).any(func r = encryptedMessageVisible(caller, conversation.id, r.created_at_ms))) or
     (switch (private_chat_ciphertext.get(conversation.id)) {
       case (?session) session.records.any(func r = encryptedMessageVisible(caller, conversation.id, r.created_at_ms));
       case null false;
@@ -597,6 +598,9 @@ persistent actor class Main(governorInit : Principal) = this {
     var latest : Nat64 = 0;
     for (m in messages.values()) {
       if (m.conversation_id == conversation_id and messageVisible(caller, m) and m.sequence > latest) latest := m.sequence;
+    };
+    for (r in (vetkeys_dm_records.get(conversation_id) ?? []).values()) {
+      if (encryptedMessageVisible(caller, conversation_id, r.created_at_ms) and r.sequence > latest) latest := r.sequence;
     };
     latest
   };
@@ -760,6 +764,10 @@ persistent actor class Main(governorInit : Principal) = this {
       if (item.user.equal(user) and item.conversation_id == conversation_id) {
         stored := item;
       };
+    };
+    switch (vetkeys_dm_records.get(conversation_id)) {
+      case (?records) { return { stored with count = Nat.toNat32(records.filter(func r = r.sender != user and r.sequence > stored.last_read_sequence and encryptedMessageVisible(user, conversation_id, r.created_at_ms)).size()) } };
+      case null {};
     };
     switch (private_chat_ciphertext.get(conversation_id)) {
       case (?session) {
@@ -1273,6 +1281,7 @@ persistent actor class Main(governorInit : Principal) = this {
     func isDoomedPoll(pollId : Text) : Bool { doomedPollIds.any(func(d) = d == pollId) };
     for (conversation in conversations.values()) {
       if (inDoomed(conversation.id)) {
+        ignore vetkeys_dm_records.remove(conversation.id);
         ignore private_chat_ciphertext.remove(conversation.id);
         for (generation in Nat.range(1, 33)) { ignore private_chat_archives.remove(conversation.id # ":" # generation.toText()) };
         PrivateChatPackages.purge(private_chat_packages, conversation.id);
@@ -1901,6 +1910,18 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (vetkeys_dm_records.get(conversation_id) != null) {
+      await authorizePrivateChat(caller, conversation_id);
+      let records = vetkeys_dm_records.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+      let target = records.find(func r = r.envelope.message_id == message_id and encryptedMessageVisible(caller, conversation_id, r.created_at_ms)) ?? return #Err("Message not found");
+      let previous = unreadFor(caller, conversation_id);
+      let frontier = Nat64.max(previous.last_read_sequence, target.sequence);
+      let updated : Types.Unread = { previous with last_read_sequence = frontier; count = Nat.toNat32(records.filter(func r = r.sender != caller and r.sequence > frontier and encryptedMessageVisible(caller, conversation_id, r.created_at_ms)).size()) };
+      unread := unread.filter(func u = not (u.user == caller and u.conversation_id == conversation_id)).concat([updated]);
+      let receipt : Types.Receipt = { conversation_id; user = caller; message_id; read = true };
+      receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller)).concat([receipt]);
+      return #Ok(receipt);
+    };
     if (private_chat_ciphertext.get(conversation_id) != null) {
       await authorizePrivateChat(caller, conversation_id);
       let session = private_chat_ciphertext.get(conversation_id) ?? return #Err("Encrypted conversation not found");
