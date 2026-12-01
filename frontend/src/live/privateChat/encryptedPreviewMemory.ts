@@ -7,39 +7,55 @@ import type { EncryptedDmMessage } from "./vetkeysDmTransport";
  * lost on reload or account change. Why: the server only holds ciphertext.
  */
 export type EncryptedPreview = Readonly<{ text: string; sentAtMs: number; authorId: string; count?: number }>;
-type Listener = (userId: string, conversationId: string, preview: EncryptedPreview) => void;
-const listeners = new Set<Listener>();
-/** Lets the open Messages list patch its rows the moment a preview is decrypted. */
-export function subscribeEncryptedPreviews(listener: Listener): () => void { listeners.add(listener); return () => { listeners.delete(listener); }; }
-let owner: string | undefined;
-const previews = new Map<string, EncryptedPreview>();
+const listeners = new Set<() => void>();
+const EMPTY_PREVIEWS: ReadonlyMap<string, EncryptedPreview> = new Map();
+const previews = new Map<string, ReadonlyMap<string, EncryptedPreview>>();
+const notifyPreviews = () => { for (const listener of listeners) { try { listener(); } catch { /* local */ } } };
 
-export function rememberEncryptedPreview(userId: string, conversationId: string, preview: EncryptedPreview): void {
-  if (owner !== userId) { previews.clear(); owner = userId; }
-  const prev = previews.get(conversationId);
-  if (prev && prev.sentAtMs > preview.sentAtMs) return;
-  if (prev && prev.sentAtMs === preview.sentAtMs && prev.text === preview.text && prev.count === preview.count) return;
-  previews.set(conversationId, preview);
-  for (const listener of listeners) { try { listener(userId, conversationId, preview); } catch { /* listener errors stay local */ } }
+export function subscribeEncryptedPreviews(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
-export function readEncryptedPreview(userId: string, conversationId: string): EncryptedPreview | undefined {
-  return owner === userId ? previews.get(conversationId) : undefined;
+export function readEncryptedInboxPreviews(mailbox?: string): ReadonlyMap<string, EncryptedPreview> {
+  return (mailbox && previews.get(mailbox)) || EMPTY_PREVIEWS;
+}
+
+export function rememberEncryptedPreview(mailbox: string, conversationId: string, preview: EncryptedPreview): void {
+  const current = readEncryptedInboxPreviews(mailbox);
+  const prev = current.get(conversationId);
+  if (prev && prev.sentAtMs > preview.sentAtMs) return;
+  if (prev && prev.sentAtMs === preview.sentAtMs && prev.text === preview.text && prev.authorId === preview.authorId &&
+      (prev.count === preview.count || preview.count === undefined)) return;
+  previews.set(mailbox, new Map(current).set(conversationId, preview));
+  notifyPreviews();
+}
+
+export function readEncryptedPreview(mailbox: string, conversationId: string): EncryptedPreview | undefined {
+  return readEncryptedInboxPreviews(mailbox).get(conversationId);
 }
 
 export function clearEncryptedPreviews(): void {
   previews.clear();
-  owner = undefined;
   outgoingThreads.clear();
+  notifyPreviews();
   pendingNotify();
 }
 
-export function clearEncryptedPreview(userId: string, conversationId: string): void {
-  if (owner === userId) previews.delete(conversationId);
+export function clearEncryptedPreview(mailbox: string, conversationId: string): void {
+  const current = previews.get(mailbox);
+  if (!current?.has(conversationId)) return;
+  const next = new Map(current);
+  next.delete(conversationId);
+  if (next.size) previews.set(mailbox, next);
+  else previews.delete(mailbox);
+  notifyPreviews();
 }
 
 export function clearEncryptedThread(userId: string, conversationId: string): void {
-  clearEncryptedPreview(userId, conversationId);
+  for (const mailbox of previews.keys()) {
+    if (mailbox.startsWith(`${userId}\u001f`)) clearEncryptedPreview(mailbox, conversationId);
+  }
   for (const [mailbox, threads] of outgoingThreads) {
     if (mailbox.startsWith(`${userId}\u001f`) && threads.some(thread => thread.id === conversationId)) {
       updateOutgoingThread(mailbox, conversationId, () => undefined);

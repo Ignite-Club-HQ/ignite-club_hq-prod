@@ -1,19 +1,31 @@
-import { render, cleanup } from "@testing-library/react";
+import { act, render, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const state = vi.hoisted(() => ({ icp: false, queries: [] as any[], from: vi.fn(), rpc: vi.fn() }));
+const state = vi.hoisted(() => ({ icp: false, queries: [] as any[], dms: [] as any[], from: vi.fn(), rpc: vi.fn(),
+  target: { provider: "icp", host: "https://example.test", canisterIds: { messaging_domain: "chat" } },
+}));
 vi.mock("@tanstack/react-query", async original => ({
   ...await original<typeof import("@tanstack/react-query")>(),
-  useQuery: (options: any) => { state.queries.push(options); return { data: undefined }; },
+  useQuery: (options: any) => {
+    state.queries.push(options);
+    return { data: options.queryKey[0] === "dm-conversations" ? state.dms : undefined };
+  },
+  useQueryClient: () => ({ getQueryData: () => undefined }),
 }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "paul" }, initialized: true }) }));
+vi.mock("@/hooks/useAuth", () => ({
+  useAuth: () => ({ user: { id: "paul" }, initialized: true }),
+  useOptionalAuth: () => null,
+}));
 vi.mock("@/hooks/useClubTheme", () => ({ useClubTheme: () => ({ activeClubFilter: "club-1", activeClubTeamIds: [] }) }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
-vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => state.icp }));
+vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => state.icp, tryGetActiveIcpTarget: () => state.target }));
+vi.mock("@/features/messaging/inbox/useIcpDmInboxUpdates", () => ({ useIcpDmInboxUpdates: () => undefined }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: state.from, rpc: state.rpc } }));
 import { DesktopMessagesRail } from "./DesktopMessagesRail";
-beforeEach(() => { vi.clearAllMocks(); state.icp = false; state.queries = []; });
-afterEach(cleanup);
+import { addPendingEncryptedSend, clearEncryptedPreviews, encryptedDmMailbox, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
+import type { IcpTargetConfig } from "@/live/targetRegistry";
+beforeEach(() => { vi.clearAllMocks(); state.icp = false; state.queries = []; state.dms = []; });
+afterEach(() => { cleanup(); clearEncryptedPreviews(); });
 describe("queued desktop inbox reads during secure sign-in restoration", () => {
   it.each(["desktop-rail-dms", "desktop-rail-groups", "desktop-rail-teams", "desktop-rail-clubs", "desktop-rail-club-scope"])(
     "retires %s before legacy storage access", async key => {
@@ -25,4 +37,32 @@ describe("queued desktop inbox reads during secure sign-in restoration", () => {
       expect(state.from).not.toHaveBeenCalled(); expect(state.rpc).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("desktop encrypted DM previews", () => {
+  const peer = { id: "bob", display_name: "Bob", avatar_url: null };
+  const age = new Date(2_000).toISOString();
+  const mailbox = () => encryptedDmMailbox(state.target as IcpTargetConfig, "paul");
+
+  it("updates the sign-in preview when decryption completes without refetching the inbox", () => {
+    state.icp = true;
+    state.dms = [{ id: "dm-1", updated_at: age, other_user: peer,
+      last_message: { text: "", created_at: age, encrypted_message_count: 2, encrypted_preview_loading: true } }];
+    render(<DesktopMessagesRail />);
+    expect(screen.getByText("Encrypted message")).toBeTruthy();
+    act(() => rememberEncryptedPreview(mailbox(), "dm-1", { text: "Previous reply", sentAtMs: 1_000, authorId: "bob" }));
+    expect(screen.getByText("Bob: Previous reply")).toBeTruthy();
+    act(() => rememberEncryptedPreview(mailbox(), "dm-1", { text: "Latest reply", sentAtMs: 2_000, authorId: "bob" }));
+    expect(screen.getByText("Bob: Latest reply")).toBeTruthy();
+    expect(screen.queryByText("Encrypted message")).toBeNull();
+    expect(state.from).not.toHaveBeenCalled();
+  });
+
+  it("shows the first still-sending message with its own text and thread link", () => {
+    state.icp = true;
+    render(<DesktopMessagesRail />);
+    act(() => addPendingEncryptedSend(mailbox(), "dm-1", peer,
+      { id: "first", body: "First outgoing reply", sentAtMs: 2_000, status: "sending" }));
+    expect(screen.getByRole("button", { name: /Bob.*First outgoing reply.*Sending/ })).toBeTruthy();
+  });
 });

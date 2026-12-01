@@ -70,7 +70,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
   useEffect(() => {
     if (!session || snapshot.phase !== "ready") return;
     const preview = lastConfirmedEncryptedPreview(snapshot.messages);
-    if (preview) rememberEncryptedPreview(session.scope.principal, session.scope.conversationId, preview);
+    if (preview) rememberEncryptedPreview(session.scope.mailbox, session.scope.conversationId, preview);
   }, [session, snapshot]);
   return snapshot;
 }

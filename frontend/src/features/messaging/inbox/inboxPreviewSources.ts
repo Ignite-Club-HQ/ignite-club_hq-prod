@@ -530,7 +530,6 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const { withFeatureBackend } = await import("@/live/featureRouter");
   const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
   const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
-  const { readEncryptedPreview } = await import("@/live/privateChat/encryptedPreviewMemory");
   const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[];
     activity?: { timestamp: number; count: number } }>();
   await withFeatureBackend("messaging", {
@@ -549,8 +548,8 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
           found.set(row.conversation_id, { clubId: null, other: peer, sharedClubs: [],
             activity: { timestamp: Number(row.last_message_at_ms), count: Number(row.message_count) } });
         }
-        // The inbox rows themselves depend only on committed activity. Preview
-        // retrieval updates mounted rows through the existing memory subscription.
+        // Return committed activity independently of preview decryption. Each
+        // inbox surface reads verified previews from the shared memory store.
         void (async () => {
           for (let offset = 0; offset < rows.length; offset += 4) {
             requireCurrentSession();
@@ -600,7 +599,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   requireCurrentSession();
   const result = [...found].map(([id, v]) => {
     const last = v.activity
-      ? encryptedInboxPreviewState(readEncryptedPreview(me, id), v.activity.timestamp, v.activity.count)
+      ? encryptedInboxPreviewState(undefined, v.activity.timestamp, v.activity.count)
       : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
     const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;

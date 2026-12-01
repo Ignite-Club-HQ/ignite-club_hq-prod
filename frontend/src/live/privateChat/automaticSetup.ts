@@ -1,7 +1,7 @@
 import type { FeatureBackendContext } from "../featureRouter";
 import type { IcpTargetConfig } from "../targetRegistry";
 import { EncryptedScreenSession } from "./screenSession";
-import { VetKeysDmTransport } from "./vetkeysDmTransport";
+import { DmAccessError, VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
@@ -20,6 +20,7 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
 
 let principal: string | undefined;
 let generation = 0;
+let previewAuthorization = 0;
 const keySessions = new Map<string, VetKeysDmSession>();
 const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
 
@@ -39,6 +40,7 @@ export function retireDmAccount(account: string | null): void {
 
 export function invalidateDmConversation(account: string, conversationId: string): void {
   if (principal !== account) return;
+  previewAuthorization++;
   for (const session of keySessions.values()) session.invalidate(conversationId);
   for (const { session } of active.values()) {
     if (session.scope.conversationId === conversationId) session.invalidate();
@@ -62,7 +64,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
+  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
 }
 
 async function connection(userId: string, conversationId: string, ctx?: FeatureBackendContext) {
@@ -92,7 +94,7 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
   };
   const thread = active.get(key) ?? {
     session: new EncryptedScreenSession({ principal: userId, conversationId, mailbox }, transport,
-      () => clearEncryptedPreview(userId, conversationId), releaseIfIdle),
+      () => clearEncryptedPreview(mailbox, conversationId), releaseIfIdle),
     views: 0,
   };
   active.set(key, thread);
@@ -107,12 +109,19 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
 }
 
 export async function readEncryptedDmPreview(ctx: FeatureBackendContext, userId: string, conversationId: string) {
-  const { transport } = await connection(userId, conversationId, ctx);
+  const authorizedAt = previewAuthorization;
+  const request = generation;
+  const { mailbox, keys, transport } = await connection(userId, conversationId, ctx);
+  keys.warmVerificationKey();
   try {
-    return (await transport.readPage({ latest: null }, 1)).messages[0];
+    const page = await transport.readPage({ latest: null }, 1);
+    if (request !== generation || authorizedAt !== previewAuthorization) return undefined;
+    return page.messages[0];
   } catch (error) {
-    transport.invalidate();
-    clearEncryptedPreview(userId, conversationId);
+    if (request === generation && authorizedAt === previewAuthorization && error instanceof DmAccessError) {
+      transport.invalidate();
+      clearEncryptedPreview(mailbox, conversationId);
+    }
     throw error;
   }
 }

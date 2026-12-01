@@ -44,6 +44,17 @@ describe("SDK message encryption and in-memory key lifetime", () => {
     await expect(session.encrypt("dm", "id", input)).rejects.toThrow("session ended");
   });
 
+  it("warms one shared verification key without deriving a conversation key", async () => {
+    const session = new VetKeysDmSession(authority, "alice", service);
+    session.warmVerificationKey();
+    session.warmVerificationKey();
+    expect(retrieval.verification).toHaveBeenCalledOnce();
+    expect(retrieval.derive).not.toHaveBeenCalled();
+    await session.encrypt("dm", "id", input);
+    expect(retrieval.verification).toHaveBeenCalledOnce();
+    expect(retrieval.derive).toHaveBeenCalledOnce();
+  });
+
   it("discards key results arriving after logout", async () => {
     const ready = retrieval.derive.getMockImplementation();
     let release!: () => void;

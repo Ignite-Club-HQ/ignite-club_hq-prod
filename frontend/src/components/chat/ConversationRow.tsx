@@ -1,9 +1,9 @@
 import { memo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield, Loader2 } from "lucide-react";
+import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield } from "lucide-react";
+import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
 
 /** Legacy cached labels from older builds; never shown as a preview. */
-const ENCRYPTED_PLACEHOLDER = /^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu;
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -231,6 +231,7 @@ function ConversationRowImpl({
 
   if (item.type === 'dm') {
     const conv = item.dmData;
+    const preview = directMessagePreview(conv?.last_message);
     const isOwn = conv?.last_message?.author_id === currentUserId;
     const isSupport = isIgniteSupportPeer(currentUserId, conv?.other_user?.id);
 
@@ -276,13 +277,12 @@ function ConversationRowImpl({
                   </span>
                 ) : (
                   <span className="flex items-center gap-1.5">
-                    {isOwn && <span className="text-muted-foreground">You:</span>}
+                    {isOwn && (preview.text || conv?.last_message?.image_url) && <span className="text-muted-foreground">You:</span>}
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
-                      {conv?.last_message?.text && !ENCRYPTED_PLACEHOLDER.test(conv.last_message.text) ? stripMentionFormatting(conv.last_message.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text)) || conv?.last_message?.encrypted_message_count > 0 ? "Loading latest message…" : "Start a conversation"}
+                      {preview.text ? stripMentionFormatting(preview.text, eventTitleMap as any) :
+                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "Encrypted message" : "Start a conversation"}
                     </span>
-                    {(conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text))) && <Loader2 aria-label="Loading latest message" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
                     {conv?.last_message?.encrypted_send_status && (
                       <span className="shrink-0 text-xs text-muted-foreground">
                         {conv.last_message.encrypted_send_status === "sending" ? "Sending…" : "Send failed"}
@@ -567,6 +567,7 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       ad?.text !== bd?.text ||
       ad?.image_url !== bd?.image_url ||
       ad?.encrypted_send_status !== bd?.encrypted_send_status ||
+      ad?.encrypted_message_count !== bd?.encrypted_message_count ||
       ad?.encrypted_preview_loading !== bd?.encrypted_preview_loading
     ) return false;
   }

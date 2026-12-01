@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), preview: vi.fn(), cached: vi.fn() }));
+const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), preview: vi.fn() }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/profileCache", () => ({}));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "me" }) }) }));
@@ -14,12 +14,13 @@ vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: vi.
 vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
 vi.mock("@/live/privateChat/automaticSetup", () => ({ isAutomaticDevTarget: () => true }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
-vi.mock("@/live/privateChat/encryptedPreviewMemory", () => ({ readEncryptedPreview: f.cached }));
 vi.mock("@/live/privateChat/latestInboxPreview", async importOriginal => ({
   ...await importOriginal<typeof import("@/live/privateChat/latestInboxPreview")>(), latestEncryptedInboxPreview: f.preview,
 }));
 import { fetchIcpDirectConversations } from "./inboxPreviewSources";
 import { filterInboxDirectMessages } from "./inboxFilterPolicy";
+import { buildDirectMessageInboxConversation } from "./inboxConversationBuilders";
+import { withDecryptedInboxPreviews } from "./decryptedInboxPreviews";
 import { retirePrivateProfileSession } from "@/live/privateProfileSession";
 
 describe("confirmed encrypted DM inbox rows", () => {
@@ -46,6 +47,15 @@ describe("confirmed encrypted DM inbox rows", () => {
     expect(row.updated_at).toBe(new Date(2_000).toISOString());
   });
 
+  it("renders known text as soon as it is available while retaining the server inbox activity", async () => {
+    const [conversation] = await fetchIcpDirectConversations("me", () => []);
+    const row = buildDirectMessageInboxConversation({ conversation, currentUserId: "me", unreadCount: 1, isSupport: false });
+    const [rendered] = withDecryptedInboxPreviews([row],
+      new Map([["dm", { text: "Earlier reply", sentAtMs: 1_000, authorId: "peer" }]]), "me");
+    expect(rendered).toMatchObject({ lastActivity: row.lastActivity, lastMessage: { text: "Earlier reply", author: "Paul" } });
+    expect(row.lastMessage?.text).toBe("");
+  });
+
   it("keeps a confirmed personal DM visible with an active club filter and no roster match", async () => {
     f.preview.mockResolvedValue(undefined);
     const rows = await fetchIcpDirectConversations("me", () => []);
@@ -55,10 +65,9 @@ describe("confirmed encrypted DM inbox rows", () => {
     expect(visible).toEqual(rows);
   });
 
-  it("uses confirmed activity to restore a hidden thread even when its cached preview predates the hide", async () => {
-    f.cached.mockReturnValue({ text: "Earlier reply", authorId: "peer", sentAtMs: 1_000 });
+  it("uses confirmed activity to restore a hidden thread before any new preview is ready", async () => {
     const rows = await fetchIcpDirectConversations("me", () => []);
-    expect(rows[0].last_message).toMatchObject({ text: "Earlier reply", created_at: new Date(1_000).toISOString(), encrypted_preview_loading: true });
+    expect(rows[0].last_message).toMatchObject({ text: "", created_at: new Date(2_000).toISOString(), encrypted_preview_loading: true });
     expect(filterInboxDirectMessages({ conversations: rows, query: "", drafts: {},
       hiddenMap: new Map([["dm", new Date(1_500).toISOString()]]), isSupportUser: () => false })).toEqual(rows);
   });

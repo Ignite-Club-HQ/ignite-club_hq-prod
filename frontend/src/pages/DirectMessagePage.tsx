@@ -32,7 +32,7 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
-import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, confirmPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
+import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, confirmPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
 import { invalidateDmConversation } from "@/live/privateChat/automaticSetup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
@@ -1532,6 +1532,7 @@ function DirectMessageThread() {
       id: otherUserId, display_name: otherUser?.display_name ?? null, avatar_url: otherUser?.avatar_url ?? null,
     }, { ...item, status: "sending" });
     void encSession.send(item.id, item.body, item.status === "failed", receipt => {
+      rememberEncryptedPreview(mailbox, chat, { text: receipt.body, sentAtMs: receipt.sentAtMs, authorId: receipt.author });
       confirmPendingEncryptedSend(mailbox, chat, receipt);
       recordOwnSentConversation(`dm-${chat}`);
       void queryClient.invalidateQueries({ queryKey: ["dm-conversations", owner] });
