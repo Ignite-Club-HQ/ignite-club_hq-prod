@@ -26,6 +26,8 @@ const {Secp256k1KeyIdentity}=require('@icp-sdk/core/identity/secp256k1');
 const identity=identityFromPem(fs.readFileSync(process.env.GOVERNOR_PEM_FILE,'utf8'),{Ed25519KeyIdentity,Secp256k1KeyIdentity});
 if(identity.getPrincipal().toText()!==config.controllers.governor) throw Error('Wrong governor');
 const agent=await HttpAgent.create({host:config.apiHost,identity,shouldFetchRootKey:false});
+// Poll instead of sync replies: the SDK throws on a certified 'processing' sync status during long management calls.
+{const sendCall=agent.call.bind(agent);agent.call=(c,o,i)=>sendCall(c,{...o,callSync:false},i);}
 const B=I.Vec(I.Nat8), P=I.Principal, E=I.Vec(I.Record({name:I.Text,value:I.Text}));
 const proxy=Actor.createActor(()=>I.Service({proxy:I.Func([I.Record({method:I.Text,args:B,canister_id:P,cycles:I.Nat})],[I.Variant({Ok:I.Record({result:B}),Err:I.Variant({CallFailed:I.Record({reason:I.Text}),InsufficientCycles:I.Record({available:I.Nat,required:I.Nat}),UnauthorizedUser:I.Null})})],[])}),{agent,canisterId:MANAGEMENT_PROXY});
 const pid = text => Principal.fromText(text);
