@@ -1549,6 +1549,7 @@ function SupabaseClubAdminChatPage() {
             onVisibleMessageIds={privateChatNames ? privateWorkset.onVisibleMessageIds : undefined}
             privateProfileRevision={privateChatNames ? getPrivateProfile : undefined}
             initialBottomPinned={!targetMessageId}
+            initialTargetMessageId={targetMessageId}
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;

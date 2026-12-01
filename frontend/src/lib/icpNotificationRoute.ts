@@ -9,6 +9,7 @@
  * same way the Supabase switches in AppHeader.tsx / NotificationsPage.tsx do.
  */
 import type { FeatureBackendContext } from "@/live/featureRouter";
+import { encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 
 export interface IcpNotificationRouteInput {
   kind: string;
@@ -32,7 +33,8 @@ async function resolveChatRoute(
   conversationId: string,
   messageId: string | null,
 ): Promise<string> {
-  const suffix = messageId ? `?message=${messageId}` : "";
+  const targetMessageId = encryptedNotificationMessageId(conversationId, messageId);
+  const suffix = targetMessageId ? `?message=${encodeURIComponent(targetMessageId)}` : "";
   try {
     const { getLiveGroupMetadata } = await import("@/live/features/messaging");
     const { withFeatureBackend } = await import('@/live/featureRouter');
@@ -84,7 +86,7 @@ export async function getIcpNotificationRoute(
   notification: IcpNotificationRouteInput,
 ): Promise<string> {
   const { kind, relatedId, club, messageId } = notification;
-  if (kind === "message_chat") {
+  if (kind === "message_chat" || kind === "message_mention" || kind === "message_reply") {
     const conversationId = club ?? relatedId;
     if (!conversationId) return "/messages";
     return resolveChatRoute(ctx, conversationId, messageId);

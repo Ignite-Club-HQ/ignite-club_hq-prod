@@ -14,3 +14,15 @@ it('looks up a photo reminder event in its owner group', async () => {
   expect(await getIcpNotificationRoute({} as never, { kind: 'photo_prompt_reminder', relatedId: 'event', club: 'club', messageId: null })).toBe('/media?team=team&event=event&upload=1');
   expect(m.scopes).toContainEqual({ eventId: 'event' });
 });
+it.each(['message_chat', 'message_mention', 'message_reply'])('opens %s with the real encrypted message ID, not its queue dedup key', async kind => {
+  m.metadata.mockResolvedValue({ kind: 'direct' });
+  expect(await getIcpNotificationRoute({} as never, {
+    kind, relatedId: 'dm-42', club: 'dm-42', messageId: 'encrypted-dm-42-19c2-message',
+  })).toBe('/messages/dm/dm-42?message=19c2-message');
+});
+it('normalizes an existing encrypted alert even when a DM has no group metadata', async () => {
+  m.metadata.mockRejectedValueOnce(new Error('not found'));
+  expect(await getIcpNotificationRoute({} as never, {
+    kind: 'message_chat', relatedId: 'dm-42', club: 'dm-42', messageId: 'encrypted-dm-42-19c2-message',
+  })).toBe('/messages/dm/dm-42?message=19c2-message');
+});

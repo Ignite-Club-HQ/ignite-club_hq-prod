@@ -36,6 +36,7 @@ import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncrypt
 import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, encryptedDmSendHoldMessage, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
+import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -388,7 +389,7 @@ function LegacyDirectMessagePage() {
     conversationId ? consumePendingChatJump("dm", conversationId) : null,
   );
   const fallbackJumpTs = getLastConsumedPendingChatJumpTs(fallbackJumpId);
-  const { messageId: targetMessageId, nonce: targetJumpNonce } = resolveChatJumpTarget({
+  const { messageId: rawTargetMessageId, nonce: targetJumpNonce } = resolveChatJumpTarget({
     urlMessageId,
     urlJumpNonce,
     liveJumpId,
@@ -396,23 +397,30 @@ function LegacyDirectMessagePage() {
     fallbackJumpId,
     fallbackJumpTs,
   });
+  const targetMessageId = useIcpLab ? encryptedNotificationMessageId(conversationId, rawTargetMessageId) : rawTargetMessageId;
   const targetParentId = searchParams.get("parent");
+  const encryptedJumpMessagesRef = useRef(encSnapshot.messages);
+  encryptedJumpMessagesRef.current = encSnapshot.messages;
+  const encryptedJumpSessionRef = useRef(encSession);
+  encryptedJumpSessionRef.current = encSession;
 
   useEffect(() => {
     if (!targetMessageId) return;
     const cancel = jumpToMessageInVirtualizedChat(
       targetMessageId,
-      () => localMessagesRef.current ?? [],
+      () => dmJumpMessages(encryptedDm, encryptedJumpMessagesRef.current, localMessagesRef.current),
       () => virtualHandleRef.current,
       setHighlightedMessageId,
       {
-        tryLoadOlder: () => loadOlderMessagesRef.current?.(),
-        refetchLatest: () => queryClient.invalidateQueries({ queryKey: ["dm-messages", conversationId] }),
+        tryLoadOlder: encryptedDm ? undefined : () => loadOlderMessagesRef.current?.(),
+        refetchLatest: () => encryptedDm
+          ? void encryptedJumpSessionRef.current?.refresh().catch(() => undefined)
+          : void queryClient.invalidateQueries({ queryKey: ["dm-messages", conversationId] }),
         parentMessageId: targetParentId ?? undefined,
       },
     );
     return cancel;
-  }, [targetMessageId, targetParentId, targetJumpNonce]);
+  }, [targetMessageId, targetParentId, targetJumpNonce, encryptedDm]);
 
   // Pinned messages (DM)
   const chatReady = useChatPageReady();
@@ -1949,6 +1957,7 @@ function LegacyDirectMessagePage() {
             virtualHandleRef={virtualHandleRef}
             privateProfileRevision={privateChatNames ? getPrivateProfile : undefined}
             initialBottomPinned={!targetMessageId}
+            initialTargetMessageId={targetMessageId}
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;
