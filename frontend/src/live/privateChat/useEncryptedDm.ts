@@ -77,6 +77,6 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
 
 export type OptimisticEncryptedMessage = PendingEncryptedSend;
 
-export function isOptimisticSettled(item: OptimisticEncryptedMessage, messages: readonly { id: string }[]): boolean {
+export function isOptimisticSettled(item: { readonly id: string }, messages: readonly { id: string }[]): boolean {
   return messages.some(message => message.id === item.id);
 }
