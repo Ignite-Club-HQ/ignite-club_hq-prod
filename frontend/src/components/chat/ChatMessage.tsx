@@ -262,7 +262,7 @@ function ChatMessageInner({
   // Not yet confirmed by the server: show "Sending…" instead of "Sent" and
   // keep reactions closed so members can't react to a row that doesn't exist yet.
   const isUnconfirmed = isPending || isPendingMessage;
-  const canReply = !!onReply && !isUnconfirmed;
+  const canReply = !!onReply && !isUnconfirmed && !actionsDisabled;
 
   const updateReactionMessages = useCallback((updater: (messages: any[]) => any[]) => {
     queryClient.setQueryData(queryKey, (old: any) => {

@@ -29,7 +29,8 @@ export function encodeDmReaction(emoji: string | null): Uint8Array {
 
 export function decodeDmReaction(plaintext: string): string | null {
   const emoji: unknown = JSON.parse(plaintext);
-  if (emoji !== null && (typeof emoji !== "string" || !emoji || encoder.encode(plaintext).length > 256)) {
+  if (emoji === null) return null;
+  if (typeof emoji !== "string" || !emoji || encoder.encode(plaintext).length > 256) {
     throw new Error("Invalid encrypted reaction");
   }
   return emoji;

@@ -327,12 +327,17 @@ function DirectMessageThread() {
   const currentReplyDraft = encSnapshot.phase === "ready" && encryptedReplyDraft?.mailbox === mailbox &&
     encryptedReplyDraft?.chat === conversationId ? encryptedReplyDraft?.message : undefined;
   const replyTo = encryptedDm ? currentReplyDraft ?? null : legacyReply;
-  const setReplyTo = useCallback((next: DirectMessage | null) => {
-    if (encryptedDm) {
-      setEncryptedReplyDraft(next && mailbox && conversationId ? { mailbox, chat: conversationId, message: next } : undefined);
-    } else {
+  const setReplyTo = useCallback((next: DirectMessage | null | ((current: DirectMessage | null) => DirectMessage | null)) => {
+    if (!encryptedDm) {
       setLegacyReply(next);
+      return;
     }
+    setEncryptedReplyDraft(previous => {
+      if (!mailbox || !conversationId) return undefined;
+      const current = previous?.mailbox === mailbox && previous.chat === conversationId ? previous.message : null;
+      const message = typeof next === "function" ? next(current) : next;
+      return message ? { mailbox, chat: conversationId, message } : undefined;
+    });
   }, [encryptedDm, mailbox, conversationId, setLegacyReply]);
   useEffect(() => { setEncryptedReplyDraft(undefined); }, [mailbox, conversationId, encSnapshot.phase]);
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
