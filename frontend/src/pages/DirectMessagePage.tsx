@@ -1523,8 +1523,12 @@ function DirectMessageThread() {
     const chat = conversationId;
     addPendingEncryptedSend(owner, chat, { ...item, status: "sending" });
     void encSession.send(item.id, item.body, item.status === "failed").then(ok => {
-      if (ok) dropPendingEncryptedSend(owner, chat, item.id);
-      else failPendingEncryptedSend(owner, chat, item.id);
+      if (ok) {
+        dropPendingEncryptedSend(owner, chat, item.id);
+      } else {
+        failPendingEncryptedSend(owner, chat, item.id);
+        if (encSession.getSnapshot().phase !== "closed") toast.error("Delivery was not confirmed. Retry from this chat.");
+      }
     });
   };
 

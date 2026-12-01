@@ -1793,7 +1793,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       try {
       await queryClient.cancelQueries();
       const { usesDevIcpPush } = await import('@/live/icpPushMode');
-      if (usesDevIcpPush()) {
+      if (usesDevIcpPush({ native: true })) {
         const [{ revokeDevIcpNativePush }, { clearDevIcpPushTaps }] = await Promise.all([
           import('@/live/icpNativePush'), import('@/live/icpPushTap'),
         ]);

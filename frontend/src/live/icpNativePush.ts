@@ -17,7 +17,7 @@ async function ownerContext(userId: string): Promise<{ identity: Identity; targe
   ]);
   const identity = await getCurrentInternetIdentity();
   const target = getActiveIcpTarget();
-  if (!usesDevIcpPush() || !isDevIcpPushTarget(target) || !identity ||
+  if (!usesDevIcpPush({ native: true }) || !isDevIcpPushTarget(target, { native: true }) || !identity ||
     identity.getPrincipal().isAnonymous() || identity.getPrincipal().toText() !== userId.replace(/^principal:/, '')) {
     throw new Error('Push registration requires the current TEST account');
   }
@@ -53,7 +53,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     if (attempt !== epoch) return { success: false, error: 'Account changed' };
     const account = ctx.identity.getPrincipal().toText();
     const { registerLiveDeviceToken, unregisterLiveDeviceToken } = await import('./features/notifications');
-    if (attempt !== epoch || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     const groupCtxs = groupPushQueues(ctx.target).map(queue => ({ ...ctx,
       target: { ...ctx.target, canisterIds: { ...ctx.target.canisterIds, notification_queue: queue } } }));
     const ticket = lifecycle.bind({ account, target: JSON.stringify([ctx.target.host, ctx.target.canisterIds]),
@@ -74,20 +74,20 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const { PushNotifications } = await import('@capacitor/push-notifications');
     const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
     let permission = await PushNotifications.checkPermissions();
-    if (attempt !== epoch || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     if (permission.receive === 'prompt' && requestPermission) permission = await PushNotifications.requestPermissions();
     if (permission.receive !== 'granted') {
       if (attempt === epoch) await revokeDevIcpNativePush();
       return { success: false, error: 'Notifications are not enabled on this phone' };
     }
-    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     detach?.();
     const handles: PluginListenerHandle[] = [];
     let disposed = false;
     detach = () => { disposed = true; handles.forEach(handle => { void handle.remove().catch(() => undefined); }); };
     // No plugin-wide removeAllListeners or second action listener.
     const tokenHandle = await FirebaseMessaging.addListener('tokenReceived', event => {
-      if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush()) return;
+      if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return;
       void lifecycle.register(ticket, event.token, platform).catch(() => {
         window.dispatchEvent(new CustomEvent('ignite:icp-push-registration-failed'));
       });
@@ -99,7 +99,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const receive = (notification: { id?: string; data?: unknown }, source: 'push' | 'firebase') => {
       const raw = notification.data;
       const data = raw && typeof raw === 'object' ? raw as Record<string, unknown> : undefined;
-      if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush() ||
+      if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true }) ||
         data?.ignite_backend !== 'icp-dev' || data?.recipient !== account) return;
       const id = typeof data.notification_id === 'string' ? data.notification_id : notification.id;
       if (!id || seen.has(id)) return;
@@ -124,7 +124,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     if (disposed) await receivedHandle.remove(); else handles.push(receivedHandle);
     const firebaseReceivedHandle = await FirebaseMessaging.addListener('notificationReceived', event => receive(event.notification, 'firebase'));
     if (disposed) await firebaseReceivedHandle.remove(); else handles.push(firebaseReceivedHandle);
-    if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     // Wait for APNs readiness on iOS; its registration value is never used as FCM.
     let registrationHandle: PluginListenerHandle | undefined;
     let errorHandle: PluginListenerHandle | undefined;
@@ -141,9 +141,9 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
       await registrationHandle?.remove();
       await errorHandle?.remove();
     }
-    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     const { token } = await FirebaseMessaging.getToken();
-    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush()) return { success: false, error: 'Account changed' };
+    if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     const registered = await lifecycle.register(ticket, token, platform);
     return registered ? { success: true } : { success: false, error: 'Account changed' };
   } catch {
@@ -163,7 +163,7 @@ export async function revokeDevIcpNativePush(): Promise<void> {
 
 export function refreshDevIcpNativePush() {
   const ticket = currentTicket;
-  if (!ticket || !usesDevIcpPush()) return Promise.resolve();
+  if (!ticket || !usesDevIcpPush({ native: true })) return Promise.resolve();
   return lifecycle.refresh(ticket);
 }
 

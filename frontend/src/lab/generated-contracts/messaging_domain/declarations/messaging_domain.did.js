@@ -1208,6 +1208,23 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_my_vetkeys_dm_inbox' : IDL.Func(
+        [IDL.Nat16],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(
+              IDL.Record({
+                'conversation_id' : IDL.Text,
+                'peer' : IDL.Principal,
+                'message_count' : IDL.Nat,
+                'last_message_at_ms' : IDL.Nat64,
+              })
+            ),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'read_native_push_access' : IDL.Func(
         [IDL.Principal, IDL.Text],
         [IDL.Bool],

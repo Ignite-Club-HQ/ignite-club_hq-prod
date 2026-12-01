@@ -926,6 +926,18 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_my_vetkeys_dm_inbox: (limit: nat16) ->
+    (variant {
+       Err: text;
+       Ok:
+        vec
+         record {
+           conversation_id: text;
+           last_message_at_ms: nat64;
+           message_count: nat;
+           peer: principal;
+         };
+     });
    read_native_push_access: (subject: principal, conversation_id: text) ->
     (bool);
    read_private_name_preparation: (request: Request) ->

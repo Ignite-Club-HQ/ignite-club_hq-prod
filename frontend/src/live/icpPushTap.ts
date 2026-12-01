@@ -17,7 +17,7 @@ export function parseDevIcpPushTap(data: Record<string, unknown>): Tap | undefin
 }
 
 function accept(tap: Tap) {
-  if (!consumer || consumer.account !== tap.recipient || !usesDevIcpPush()) return;
+  if (!consumer || consumer.account !== tap.recipient || !usesDevIcpPush({ native: true })) return;
   const key = `${tap.recipient}:${tap.id}`;
   if (seen.has(key)) return;
   seen.add(key);
@@ -27,7 +27,7 @@ function accept(tap: Tap) {
 }
 
 export function receiveDevIcpPushTap(data: Record<string, unknown>) {
-  if (!usesDevIcpPush()) return;
+  if (!usesDevIcpPush({ native: true })) return;
   const tap = parseDevIcpPushTap(data);
   if (!tap) return;
   pending = tap;
@@ -44,9 +44,9 @@ export function subscribeDevIcpPushTaps(account: string, navigate: (path: string
 export function clearDevIcpPushTaps() { pending = undefined; consumer = undefined; seen.clear(); }
 
 export async function installDevIcpPushTaps() {
-  if (installed || !usesDevIcpPush()) return;
+  if (installed || !usesDevIcpPush({ native: true })) return;
   const { Capacitor } = await import('@capacitor/core');
-  if (installed || !Capacitor.isNativePlatform() || !usesDevIcpPush()) return;
+  if (installed || !Capacitor.isNativePlatform() || !usesDevIcpPush({ native: true })) return;
   installed = true;
   try {
     const { PushNotifications } = await import('@capacitor/push-notifications');

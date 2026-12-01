@@ -10,6 +10,7 @@ import { strictIcpActive } from "@/live/strictIcpTransport";
 import type { FeatureBackendContext } from "@/live/featureRouter";
 import { getCurrentInternetIdentity } from "@/live/internetIdentityAuth";
 import { getActiveIcpTarget } from "@/live/targetRegistry";
+import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
 import { listLiveLatestMessagesPage } from "@/live/features/messaging";
@@ -18,6 +19,7 @@ import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { resolveInboxAuthorNames, toInboxPreviewMessage } from "./inboxPreviewHydration";
 import { isRememberedSupportPeer } from "@/lib/systemUser";
+import { unwrapCandid } from "@/live/features/candid";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
 
@@ -513,8 +515,11 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * and the other person's real saved name from the shared club-name unlock.
  */
 export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+  const requireCurrentSession = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
+  requireCurrentSession();
   const me = ctx.identity.getPrincipal().toText();
+  if (me !== userId) throw new Error("DM inbox session changed");
   // Started now, awaited only by the name stage, so it overlaps DM discovery.
   const clubIdsPromise = (getLiveMyRoleGrants(ctx) as Promise<any[]>).then((roleGrants) => {
     const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
@@ -523,27 +528,57 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   clubIdsPromise.catch(() => undefined);
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
   const { withFeatureBackend } = await import("@/live/featureRouter");
-  const personal = <T,>(run: (scoped: FeatureBackendContext) => Promise<T>) =>
-    withFeatureBackend<T>("messaging", { supabase: async () => { throw new Error("unreachable"); }, icp: run }, { shared: "person" });
-  // DMs are person-scoped (created with { shared: "person" }), not club-scoped.
-  const rows = await personal((scoped) => readMyRecentLiveConversations(scoped, 100));
-  const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[] }>();
-  await Promise.all(rows.filter((r: any) => r.kind === "direct").map(async (r: any) => {
-    try {
-      const dm = await personal((scoped) => getLiveDirectConversation(scoped, r.conversation_id));
-      const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
-      if (other && other !== me) found.set(dm.id, { clubId: null, other, sharedClubs: [] });
-    } catch { /* not a two-person DM for this caller */ }
-  }));
+  const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
+  const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
+  const { readEncryptedPreview } = await import("@/live/privateChat/encryptedPreviewMemory");
+  const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[];
+    activity?: { timestamp: number; count: number } }>();
+  await withFeatureBackend("messaging", {
+    supabase: async () => { throw new Error("Internet Identity session required"); },
+    icp: async scoped => {
+      requireCurrentSession();
+      if (scoped.identity.getPrincipal().toText() !== me) throw new Error("DM inbox session changed");
+      if (isAutomaticDevTarget(scoped.target)) {
+        const { connectLiveMessagingDomain } = await import("@/live/domains");
+        const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
+        const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
+        requireCurrentSession();
+        for (const row of rows) {
+          const peer = row.peer.toText();
+          if (peer === me) continue;
+          found.set(row.conversation_id, { clubId: null, other: peer, sharedClubs: [],
+            activity: { timestamp: Number(row.last_message_at_ms), count: Number(row.message_count) } });
+        }
+        // The inbox rows themselves depend only on committed activity. Preview
+        // retrieval updates mounted rows through the existing memory subscription.
+        void (async () => {
+          for (let offset = 0; offset < rows.length; offset += 4) {
+            requireCurrentSession();
+            await Promise.allSettled(rows.slice(offset, offset + 4).map(row =>
+              latestEncryptedInboxPreview(scoped, me, row.conversation_id, Number(row.last_message_at_ms), Number(row.message_count))));
+          }
+        })().catch(() => undefined);
+        return;
+      }
+      const rows = await readMyRecentLiveConversations(scoped, 100);
+      await Promise.all(rows.filter(row => row.kind === "direct").map(async row => {
+        try {
+          const dm = await getLiveDirectConversation(scoped, row.conversation_id);
+          const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
+          if (other && other !== me) found.set(dm.id, { clubId: null, other, sharedClubs: [] });
+        } catch { /* not a two-person DM for this caller */ }
+      }));
+    },
+  }, { shared: "person" });
+  requireCurrentSession();
   if (!found.size) return [];
   const previousNames = new Map<string, any>();
   getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const names = new Map<string, string>();
-  // Names stage (rosters → name unlock) runs alongside the message stage below.
-  const nameStage = (async () => {
   const clubIds = await clubIdsPromise.catch(() => [] as string[]);
   // Which of my clubs each peer shares (drives the club filter and name unlock).
   const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
+  requireCurrentSession();
   await Promise.all(clubIds.map(async (clubId) => {
     try {
       const members = new Set((await fetchLiveMessagingCandidates(ctx, [clubId])).map((c) => c.id));
@@ -551,6 +586,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     } catch { /* one unreadable roster must not hide DMs */ }
   }));
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
+  requireCurrentSession();
   const byClub = new Map<string, string[]>();
   for (const v of found.values()) if (v.clubId) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
   await Promise.all([...byClub].map(async ([clubId, ids]) => {
@@ -558,35 +594,14 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   }));
   const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
   if (missing.length) {
+    requireCurrentSession();
     try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
   }
-  })();
-  const messages = new Map<string, any>();
-  const messageStage = personal(async scoped => {
-    const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
-    if (!isAutomaticDevTarget(scoped.target)) return;
-    const { connectLiveMessagingDomain } = await import("@/live/domains");
-    const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
-    const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
-    const ids = [...found.keys()];
-    for (let offset = 0; offset < ids.length; offset += 100) {
-      const activity = await actor.read_dm_vetkeys_activity(ids.slice(offset, offset + 100));
-      for (let at = 0; at < activity.length; at += 4) {
-        await Promise.all(activity.slice(at, at + 4).map(async item => {
-          const [sentAt] = item.last_message_at_ms;
-          if (!found.has(item.conversation_id) || sentAt === undefined) return;
-          const timestamp = Number(sentAt);
-          const count = Number(item.message_count);
-          const local = await latestEncryptedInboxPreview(scoped, me, item.conversation_id, timestamp, count).catch(() => undefined);
-          messages.set(item.conversation_id, { ...encryptedInboxPreviewState(local, timestamp, count),
-            latest_activity_at: new Date(timestamp).toISOString() });
-        }));
-      }
-    }
-  }).catch(() => undefined);
-  await Promise.all([nameStage, messageStage]);
+  requireCurrentSession();
   const result = [...found].map(([id, v]) => {
-    const last = messages.get(id) ?? null;
+    const last = v.activity
+      ? encryptedInboxPreviewState(readEncryptedPreview(me, id), v.activity.timestamp, v.activity.count)
+      : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
     const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
     return {
@@ -596,13 +611,12 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       club_id: v.clubId,
       shared_club_ids: v.sharedClubs,
       created_at: last?.created_at ?? new Date(0).toISOString(),
-      updated_at: last?.latest_activity_at ?? last?.created_at ?? new Date(0).toISOString(),
+      updated_at: new Date(v.activity?.timestamp ?? 0).toISOString(),
       created_by: null,
       other_user: { id: v.other, display_name: name, avatar_url: previousNames.get(v.other)?.avatar_url ?? null },
       last_message: last,
     };
   });
-  void userId;
   return result.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
 }
 

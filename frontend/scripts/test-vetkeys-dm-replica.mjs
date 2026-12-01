@@ -9,13 +9,14 @@ import { IDL } from "@icp-sdk/core/candid";
 import { Principal } from "@icp-sdk/core/principal";
 import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/vetkeys";
 import { idlFactory as messagingIdl } from "../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
+import { idlFactory as queueIdl } from "../src/lab/bindings/notification_queue/declarations/notification_queue.did.js";
 import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
-const [governor, alice, bob, outsider, admin] = [1, 2, 3, 4, 5].map(person);
+const [governor, alice, bob, outsider, admin, pushSender] = [1, 2, 3, 4, 5, 6].map(person);
 const legacyBody = "Synthetic pre-cutover history";
 const message = "Synthetic encrypted direct message";
 const as = (actor, caller) => { actor.setPrincipal(caller); return actor; };
@@ -34,8 +35,8 @@ try {
   server = await startRemovalLocalServer({ binary, hardTtlSeconds: 600 });
   replica = await PocketIc.create(server.url, { fiduciary: { state: { type: "new" } }, processingTimeoutMs: 90_000 });
   const owner = { sender: governor, controllers: [governor] };
-  const [identityId, messagingId, piiId, unknownId] = await Promise.all(
-    Array.from({ length: 4 }, () => replica.createCanister(owner)),
+  const [identityId, messagingId, piiId, unknownId, queueId] = await Promise.all(
+    Array.from({ length: 5 }, () => replica.createCanister(owner)),
   );
 
   // The release code is compiled separately with the exact source pins. A
@@ -103,6 +104,12 @@ try {
         };
         func dmPair(`));
     }
+    if (name === "notification_queue") {
+      const file = join(actor, "main.mo");
+      writeFileSync(file, readFileSync(file, "utf8")
+        .replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
+        .replaceAll("gxejc-2iaaa-aaac5-aadxq-cai", queueId.toText()));
+    }
     const wasm = join(work, name + ".wasm");
     execFileSync(compiler, [...sourceArgs(name), "--enhanced-migration", join(actor, "backend/migrations"),
       "-o", wasm, join(actor, "main.mo")], { stdio: "inherit" });
@@ -110,6 +117,7 @@ try {
   }
   const chatWasm = compile("messaging_domain");
   const piiWasm = compile("pii_access_control");
+  const queueWasm = compile("notification_queue");
   const env = (name, value) => ({ name, value });
   const common = [env("IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
@@ -120,14 +128,25 @@ try {
     ...common, env("IGNITE_DM_MESSAGING_AUTHORITY", messagingId.toText()), env("VETKD_KEY_NAME", "key_1"),
   ] });
 
+  await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: common });
+
   const init = IDL.encode([IDL.Principal], [governor]);
   await replica.installCode({ ...owner, canisterId: identityId, wasm: admissionWasm });
   await replica.installCode({ ...owner, canisterId: messagingId, wasm: chatWasm, arg: init });
   await replica.installCode({ ...owner, canisterId: unknownId, wasm: chatWasm, arg: init });
   await replica.installCode({ ...owner, canisterId: piiId, wasm: piiWasm, arg: init });
+  await replica.installCode({ ...owner, canisterId: queueId, wasm: queueWasm, arg: init });
   const chat = replica.createActor(messagingIdl, messagingId);
   const unknown = replica.createActor(messagingIdl, unknownId);
   const pii = replica.createActor(piiIdl, piiId);
+  const queue = replica.createActor(queueIdl, queueId);
+  ok(await as(chat, governor).set_notification_queue_canister(queueId));
+  ok(await as(queue, governor).set_messaging_domain_canister(messagingId));
+  await assert.rejects(as(queue, outsider).configure_native_push_worker(pushSender), /Governor required/);
+  ok(await as(queue, governor).configure_native_push_worker(pushSender));
+  ok(await as(queue, governor).configure_native_push_rollout(true, pushSender));
+  ok(await as(queue, bob).register_device_token("android", "replica-only-bob", [], []));
+  ok(await as(queue, alice).register_device_token("ios", "replica-only-alice", [], []));
   const fixture = replica.createActor(({ IDL: I }) => I.Service({
     fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
     fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
@@ -167,6 +186,7 @@ try {
   denied(await as(chat, alice).send_message(conversation, legacyBody, "old", [], []));
   assert.equal(await as(chat, governor).authorize_dm_vetkey(alice, conversation), false);
 
+  assert.deepEqual(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100)), []);
   const aliceKey = await keyFor(alice);
   const id = "new-message";
   const envelope = { version: 1n, message_id: id, ciphertext: await aliceKey.encryptMessage(message, domain, aad(id, alice)) };
@@ -175,6 +195,37 @@ try {
   assert.equal(ok(await as(chat, alice).send_dm_vetkeys(conversation, envelope)).sequence, committed.sequence);
   denied(await as(chat, bob).send_dm_vetkeys(conversation, envelope));
 
+  // Rediscovery uses separate actors representing fresh recipient and sender
+  // sessions. It does not rely on cached device keys or a preview read.
+  const freshChat = replica.createActor(messagingIdl, messagingId);
+  for (const [member, peer] of [[bob, alice], [alice, bob]]) {
+    const [row] = ok(await as(freshChat, member).read_my_vetkeys_dm_inbox(100));
+    assert.equal(row.conversation_id, conversation);
+    assert.equal(row.peer.toText(), peer.toText());
+    assert.equal(row.message_count, 1n);
+    assert.equal(row.last_message_at_ms, committed.created_at_ms);
+  }
+  assert.deepEqual(ok(await as(freshChat, outsider).read_my_vetkeys_dm_inbox(100)), []);
+  let alerts;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    alerts = ok(await as(queue, bob).list_inbox(bob.toText(), [], 1));
+    if (alerts.length) break;
+  }
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].related_id[0], conversation);
+  assert.equal(alerts[0].body, "New encrypted message");
+  assert.equal(alerts[0].kind, "message_chat");
+  assert.deepEqual(ok(await as(queue, alice).list_inbox(alice.toText(), [], 1)), []);
+  denied(await as(queue, outsider).reserve_native_push());
+  denied(await as(queue, alice).enqueue("fake-alert", bob.toText(), "app", "native_test", "Fake", "fake-alert"));
+  denied(await as(queue, alice).record_chat_notify_batch("encrypted-fake", conversation, alice.toText(), "Fake", [bob.toText()], []));
+  const [reserved] = ok(await as(queue, pushSender).reserve_native_push());
+  assert.equal(reserved.user, bob.toText());
+  assert.equal(reserved.token, "replica-only-bob");
+  assert.equal(reserved.body, "New encrypted message");
+  assert.equal(reserved.key, "encrypted-" + conversation + "-" + id);
+  ok(await as(queue, pushSender).settle_native_push(reserved.receipt, "accepted"));
+  assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), []);
   const bobKey = await keyFor(bob);
   const page = ok(await as(chat, bob).read_dm_vetkeys(conversation, { latest: null }, 32n));
   assert.equal(page.records.length, 1);
@@ -197,11 +248,24 @@ try {
   ok(await as(chat, bob).delete_direct_conversation_for_me(conversation));
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(conversation, id)), []);
   assert.equal(ok(await as(chat, alice).read_dm_vetkeys_message(conversation, id)).length, 1);
+  assert.deepEqual(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100)), []);
+  const id2 = "newer-message";
+  const ciphertext2 = await aliceKey.encryptMessage("Latest synthetic DM", domain, aad(id2, alice));
+  ok(await as(chat, alice).send_dm_vetkeys(conversation, { ...envelope, message_id: id2, ciphertext: ciphertext2 }));
+  let latestAlert;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    [latestAlert] = ok(await as(queue, bob).list_inbox(bob.toText(), [], 1));
+    if (latestAlert?.idempotency_key.endsWith(id2)) break;
+  }
+  assert.equal(latestAlert?.idempotency_key, "encrypted-" + conversation + "-" + id2);
+  ok(await as(chat, bob).block_user(alice));
+  assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), [], "Blocking stops queued phone delivery");
+  ok(await as(chat, bob).unblock_user(alice));
 
   await as(admission, governor).refuse(bob);
   denied(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 32n));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
-  console.log("PASS: disposable canister DM vetKeys, separate devices, authenticated send and access, block, delete, and removal denial");
+  console.log("PASS: disposable canister DM vetKeys, separate devices, fresh-session inboxes, recipient-only in-app and native reservations, block, delete, and removal denial");
 } catch (error) {
   primaryError = error;
 } finally {
