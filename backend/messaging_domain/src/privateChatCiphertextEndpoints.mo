@@ -10,6 +10,7 @@ import Option "mo:core/Option";
 import Writer "../../shared/PrivateNameWriterWindow";
 import Devices "privateChatDevices";
 import Cipher "privateChatCiphertext";
+import Activity "privateChatActivity";
 import Packages "privateChatPackages";
 import Sha256 "mo:sha2/Sha256";
 
@@ -18,7 +19,7 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
-  notify : (Text, Nat64, [Principal]) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
+  notify : (Text, Nat64, [Principal]) -> async (), committed : (Text, Cipher.Receipt) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
   func requireCipherPilot(caller : Principal) {
     if (caller.isAnonymous() or not allowedTarget())
       Runtime.trap("DEV private-chat ciphertext delivery is not released");
@@ -257,8 +258,10 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
       let result = Cipher.append(registry, devices, authority, caller, conversation_id, envelope, nowMs());
       switch (result, before) {
         case (#Ok(receipt), ?session) {
-          if (receipt.sequence == session.next_sequence)
+          if (Activity.newlyCommitted(session.next_sequence, receipt)) {
+            ignore committed(conversation_id, receipt);
             ignore notify(conversation_id, receipt.sequence, session.members.map<Cipher.Member, Principal>(func m = m.owner));
+          };
         };
         case (_, _) {};
       };

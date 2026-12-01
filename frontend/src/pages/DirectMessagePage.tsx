@@ -35,6 +35,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
 import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, encryptedDmSendHoldMessage, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -945,11 +946,13 @@ function LegacyDirectMessagePage() {
     (authorId ? getProfile(authorId)?.display_name : null) || fallback || null;
 
   // Read tracking for DMs
-  const messageIds = useMemo(() => (localMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [localMessages]);
+  const readableMessages = useMemo(() => encryptedDm ? encryptedReadableMessages(encSnapshotBase.messages) : localMessages,
+    [encryptedDm, encSnapshotBase.messages, localMessages]);
+  const messageIds = useMemo(() => (readableMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [readableMessages]);
   const { readCounts, readFrontier, markMessagesAsRead } = useMessageReads("dm", conversationId || "", messageIds, user?.id);
 
   useMarkVisibleChatMessagesRead({
-    messages: localMessages,
+    messages: readableMessages,
     userId: user?.id,
     markMessagesAsRead,
     deduplicate: false,
