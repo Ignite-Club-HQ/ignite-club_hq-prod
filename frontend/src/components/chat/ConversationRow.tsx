@@ -97,8 +97,9 @@ function ConversationRowImpl({
 
   // ICP: start loading the chat the moment a finger touches the row, so the
   // canister read is already underway when the chat page opens.
+  const encryptedSendStatus = item.dmData?.last_message?.encrypted_send_status;
   const handleWarm = useCallback(() => {
-    if (!user?.id || !isFeatureRoutedToIcp("messaging")) return;
+    if (!user?.id || encryptedSendStatus || !isFeatureRoutedToIcp("messaging")) return;
     const userId = user.id;
     if (item.type === "team") {
       void import("@/features/messaging/thread/icpTeamThreadPage")
@@ -111,7 +112,7 @@ function ConversationRowImpl({
     void import("@/features/messaging/thread/icpConversationWarm")
       .then(({ warmIcpConversations }) => warmIcpConversations(queryClient, userId, [{ kind, id: item.id } as never]))
       .catch(() => undefined);
-  }, [user?.id, item.type, item.id, queryClient]);
+  }, [user?.id, item.type, item.id, queryClient, encryptedSendStatus]);
 
   if (item.type === 'broadcast') {
     return (
@@ -282,6 +283,11 @@ function ConversationRowImpl({
                        conv?.last_message?.image_url ? "Image" : conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text)) || conv?.last_message?.encrypted_message_count > 0 ? "Loading latest message…" : "Start a conversation"}
                     </span>
                     {(conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text))) && <Loader2 aria-label="Loading latest message" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
+                    {conv?.last_message?.encrypted_send_status && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {conv.last_message.encrypted_send_status === "sending" ? "Sending…" : "Send failed"}
+                      </span>
+                    )}
                   </span>
                 )}
               </p>
@@ -559,7 +565,9 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       ai.dmData?.other_user?.avatar_url !== bi.dmData?.other_user?.avatar_url ||
       ad?.author_id !== bd?.author_id ||
       ad?.text !== bd?.text ||
-      ad?.image_url !== bd?.image_url
+      ad?.image_url !== bd?.image_url ||
+      ad?.encrypted_send_status !== bd?.encrypted_send_status ||
+      ad?.encrypted_preview_loading !== bd?.encrypted_preview_loading
     ) return false;
   }
   return true;

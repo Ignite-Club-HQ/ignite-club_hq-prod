@@ -32,6 +32,7 @@ interface DirectMessageSource {
     author_id?: string | null;
     image_url?: string | null;
     encrypted_preview_loading?: boolean;
+    encrypted_send_status?: "sending" | "failed";
   } | null;
 }
 

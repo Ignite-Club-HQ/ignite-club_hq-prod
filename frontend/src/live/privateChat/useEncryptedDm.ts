@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { openEncryptedDm } from "./automaticSetup";
+import { invalidateDmConversation, openEncryptedDm } from "./automaticSetup";
 import { EMPTY_DM_SNAPSHOT, type EncryptedScreenSession } from "./screenSession";
 import { rememberEncryptedPreview, type PendingEncryptedSend } from "./encryptedPreviewMemory";
 import { lastConfirmedEncryptedPreview } from "./latestInboxPreview";
@@ -56,7 +56,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     document.addEventListener("visibilitychange", refresh);
     const unsubscribe = subscribeChatPokes(poke => {
       if (poke.conversation_id !== session.scope.conversationId) return;
-      if (poke.sequence === 0n) session.invalidate();
+      if (poke.sequence === 0n) invalidateDmConversation(session.scope.principal, session.scope.conversationId);
       refresh();
     });
     const fallback = window.setInterval(() => { if (!isChatWsHealthy()) refresh(); }, 15_000);

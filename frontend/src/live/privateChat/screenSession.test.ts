@@ -9,7 +9,7 @@ const message = (sequence: bigint): EncryptedDmMessage => ({
 function thread() {
   const wire = { prepare: vi.fn(), send: vi.fn(), find: vi.fn(), readPage: vi.fn(), invalidate: vi.fn() };
   const refused = vi.fn();
-  const session = new EncryptedScreenSession({ principal: "alice", conversationId: "dm" }, wire as unknown as VetKeysDmTransport, refused);
+  const session = new EncryptedScreenSession({ principal: "alice", conversationId: "dm", mailbox: "test" }, wire as unknown as VetKeysDmTransport, refused);
   return { session, wire, refused };
 }
 
