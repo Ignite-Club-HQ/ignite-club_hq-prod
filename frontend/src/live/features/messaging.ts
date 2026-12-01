@@ -794,7 +794,8 @@ export interface LiveUnreadSummary {
 export async function myLiveUnreadCounts(ctx: FeatureBackendContext): Promise<LiveUnreadSummary[]> {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   const raw = await actor.my_unread_counts();
-  return raw.map((r) => ({ conversationId: r.conversation_id, kind: r.kind, count: Number(r.count) }));
+  // Canister metadata uses "direct"; every inbox/badge consumer uses "dm".
+  return raw.map((r) => ({ conversationId: r.conversation_id, kind: r.kind === "direct" ? "dm" : r.kind, count: Number(r.count) }));
 }
 
 // ---------------------------------------------------------------------------

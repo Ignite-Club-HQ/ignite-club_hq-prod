@@ -140,10 +140,13 @@ describe("useGroupChatUnreadCache realtime scoping", () => {
       { conversationId: "group-1", kind: "group", count: 3 },
       { conversationId: "group-2", kind: "group", count: 0 },
       { conversationId: "club-1", kind: "club", count: 7 },
+      { conversationId: "competition-1", kind: "competition", count: 2 },
+      { conversationId: "officials-1", kind: "competition_admin", count: 1 },
     ]);
     const { result } = renderHook(() => useGroupChatUnreadCache("principal-1"));
     expect(typeof queryOptions.current.refetchInterval).toBe("number");
-    await expect(queryOptions.current.queryFn()).resolves.toEqual({ "group-1": 3 });
+    await expect(queryOptions.current.queryFn()).resolves.toEqual({ "group-1": 3, "competition-1": 2, "officials-1": 1 });
+    expect(queryOptions.current.refetchOnMount).toBe("always");
     expect(liveUnreadCounts).toHaveBeenCalledWith(context);
     expect(channel).not.toHaveBeenCalled();
     expect(result.current.data).toEqual({});

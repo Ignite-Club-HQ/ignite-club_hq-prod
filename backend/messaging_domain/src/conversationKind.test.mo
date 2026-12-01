@@ -1,0 +1,12 @@
+import Kind "conversationKind";
+import Principal "mo:core/Principal";
+import Types "types";
+let member = Principal.fromText("aaaaa-aa");
+let club : Types.Conversation = { id = "club-1"; club_id = "club-1"; team_id = null; participants = [member]; next_sequence = 1 };
+assert Kind.infer(club, null, "broadcast") == "club";
+assert Kind.infer({ club with id = "team-1"; team_id = ?"team-1" }, null, "broadcast") == "team";
+assert Kind.infer({ club with id = "broadcast" }, null, "broadcast") == "broadcast";
+assert Kind.infer({ club with id = "dm-1"; club_id = "dm" }, null, "broadcast") == "direct";
+assert Kind.infer({ club with id = "staff-group" }, null, "broadcast") == "group";
+assert Kind.infer({ club with id = "competition-chat" }, ?"competition", "broadcast") == "competition";
+assert Kind.infer({ club with id = "team-group"; team_id = ?"team-1" }, ?"group", "broadcast") == "group";

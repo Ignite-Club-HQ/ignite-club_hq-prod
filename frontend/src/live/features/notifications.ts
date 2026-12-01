@@ -3,6 +3,7 @@ import { connectLiveNotificationQueue } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import { unwrapCandid, unwrapCandidOpt } from "./candid";
 import { notificationRecipients } from '../notificationRecipients';
+import { hydrateNotificationNames } from '../notificationNames';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -77,7 +78,9 @@ export async function fanOutLiveNotifications(
 export async function getLiveNotification(ctx: FeatureBackendContext, notificationId: string) {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const row = unwrapCandidOpt(await actor.get_notification(notificationId), "Get notification");
-  return row ? readableNotification(row) : row;
+  if (!row) return row;
+  const [named] = await hydrateNotificationNames(ctx, [row]);
+  return named ? readableNotification(named) : row;
 }
 
 /** Named alerts are stored as "Title<U+001F>text"; show them as "Title: text". */
@@ -103,7 +106,7 @@ export async function listLiveInbox(
     actor.list_inbox(userId, clubId ? [clubId] : [], limit),
     "List inbox",
   );
-  return rows.map(readableNotification);
+  return (await hydrateNotificationNames(ctx, rows)).map(readableNotification);
 }
 
 export async function getLiveScheduleRefreshes(ctx: FeatureBackendContext, clubIds: string[]) {

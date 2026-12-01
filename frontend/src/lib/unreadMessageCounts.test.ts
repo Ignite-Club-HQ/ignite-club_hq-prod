@@ -240,6 +240,7 @@ describe.runIf(!supabaseMode)("ICP unread message count mapping", () => {
       { kind: "club", conversationId: "club-1", count: 1 },
       { kind: "group", conversationId: "group-1", count: 4 },
       { kind: "competition", conversationId: "competition-1", count: 2 },
+      { kind: "competition_admin", conversationId: "officials-1", count: 1 },
       { kind: "dm", conversationId: "conversation-1", count: 5 },
     ]);
 
@@ -247,7 +248,7 @@ describe.runIf(!supabaseMode)("ICP unread message count mapping", () => {
       broadcast: 2,
       teams: { "team-1": 3 },
       clubs: { "club-1": 1 },
-      groups: { "group-1": 4, "competition-1": 2 },
+      groups: { "group-1": 4, "competition-1": 2, "officials-1": 1 },
       dms: { "conversation-1": 5 },
     });
     expect(liveUnreadCounts).toHaveBeenCalledWith(context);

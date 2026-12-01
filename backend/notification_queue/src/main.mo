@@ -30,6 +30,7 @@ import BrowserPushTest "browserPushTest";
 import NativePush "nativePush";
 import NativeRolloutPolicy "nativeRolloutPolicy";
 import NativeWakePolicy "nativeWakePolicy";
+import ChatName "chatName";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -266,11 +267,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let accountId = (await callerAccountId(p)) ?? return "";
       let ia : actor { get_profiles_by_ids : shared query [Text] -> async [{ display_name : Text }] } = actor (Principal.toText(configured));
       let profiles = await ia.get_profiles_by_ids([accountId]);
-      if (profiles.size() == 0) "" else {
-        var out = ""; var n = 0;
-        label c for (ch in profiles[0].display_name.chars()) { if (n >= 60) break c; if (ch != '\u{1F}') { out #= Text.fromChar(ch); n += 1 } };
-        out
-      }
+      if (profiles.size() == 0) "" else ChatName.stored(profiles[0].display_name)
     } catch (_) { "" }
   };
   func ownsInbox(caller : Principal, user : Text) : async Bool {

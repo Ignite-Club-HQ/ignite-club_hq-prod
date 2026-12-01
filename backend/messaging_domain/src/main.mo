@@ -41,6 +41,7 @@ import PrivateChatDevices "privateChatDevices";
 import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 import PrivateChatCiphertext "privateChatCiphertext";
 import PrivateChatActivity "privateChatActivity";
+import ConversationKind "conversationKind";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
@@ -545,15 +546,8 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func inferConversationKind(conversation : Types.Conversation) : Text {
-    switch (getGroupMetadataFor(conversation.id)) {
-      case (?meta) { meta.kind };
-      case null {
-        switch (conversation.team_id) {
-          case (?_) { "team" };
-          case null { if (conversation.participants.size() <= 2) "direct" else "group" };
-        }
-      };
-    }
+    let metadata_kind = switch (getGroupMetadataFor(conversation.id)) { case (?meta) ?meta.kind; case null null };
+    ConversationKind.infer(conversation, metadata_kind, BROADCAST_CONVERSATION_ID)
   };
 
   func canAccessConversation(caller : Principal, conversation_id : Text) : Bool {
