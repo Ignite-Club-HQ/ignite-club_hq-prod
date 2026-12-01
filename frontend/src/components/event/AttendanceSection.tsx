@@ -277,7 +277,7 @@ export function AttendanceSection({
           },
         }, { eventId });
         toast(queued > 0
-          ? { title: "Reminder sent", description: `Reminder queued for ${queued} member${queued === 1 ? "" : "s"}.` }
+          ? { title: "Reminder sent", description: `Sent to ${queued} member${queued === 1 ? "" : "s"}.` }
           : { title: "No reminder sent", description: "Everyone eligible has already been reminded in the last 24 hours." });
         if (!isPerUser) refetchLastReminder();
         return;
