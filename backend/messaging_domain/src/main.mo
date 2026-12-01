@@ -132,6 +132,8 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   var roles : [Types.RoleGrant];
   var conversations : [Types.Conversation];
+  // Persistent across upgrades and deletions; distinct from legacy numeric DM IDs.
+  var nextDirectConversationId : Nat;
   var messages : [Types.Message];
   var receipts : [Types.Receipt];
   var unread : [Types.Unread];
@@ -340,6 +342,14 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Message bodies: same 4000-char cap as announcements (ids stay at 128).
   func validBody(value : Text) : Bool { value != "" and value.size() <= 4000 };
+
+  func allocateDirectConversationId() : Text {
+    loop {
+      nextDirectConversationId += 1;
+      let candidate = "dm-v2-" # Nat.toText(nextDirectConversationId);
+      if (not conversations.any(func c = c.id == candidate)) return candidate;
+    }
+  };
 
   func nowMs() : Nat64 { Nat.toNat64(Int.abs(Time.now()) / 1_000_000) };
 
@@ -3655,7 +3665,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     let conversation : Types.Conversation = {
-      id = "dm-" # Nat.toText(conversations.size() + 1);
+      id = allocateDirectConversationId();
       club_id = "dm"; team_id = null; participants = [loP, hiP]; next_sequence = 1;
     };
     mediaEvidenceRevision += 1;
@@ -4529,7 +4539,7 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (conv_id) {
       case null {
         let conversation : Types.Conversation = {
-          id = "dm-" # Nat.toText(conversations.size() + 1);
+          id = allocateDirectConversationId();
           club_id = "dm"; team_id = null; participants = [loP, hiP]; next_sequence = 1;
         };
         mediaEvidenceRevision += 1;
@@ -4584,7 +4594,7 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (conv_id) {
       case null {
         let conversation : Types.Conversation = {
-          id = "dm-" # Nat.toText(conversations.size() + 1);
+          id = allocateDirectConversationId();
           club_id = "dm"; team_id = null; participants = [loP, hiP]; next_sequence = 1;
         };
         mediaEvidenceRevision += 1;
