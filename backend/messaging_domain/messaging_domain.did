@@ -1,3 +1,5 @@
+type VetKeysDmEnvelope = record { version: nat; message_id: text; ciphertext: blob };
+type VetKeysDmReceipt = record { envelope: VetKeysDmEnvelope; sender: principal; sequence: nat64; created_at_ms: nat64 };
 type WsAppMessage = variant {
                       chat_poke:
                        record {
@@ -361,6 +363,10 @@ type Member =
  };
 type Main = 
  service {
+   authorize_dm_vetkey: (principal, text) -> (bool);
+   send_dm_vetkeys: (text, VetKeysDmEnvelope) -> (variant { Ok: VetKeysDmReceipt; Err: text });
+   read_dm_vetkeys: (text, nat64, nat) -> (variant { Ok: record { records: vec VetKeysDmReceipt; next_sequence: opt nat64 }; Err: text });
+
    accept_private_chat: (conversation_id: text, device_id: text, expected:
     nat64) -> (Result_1);
    activate_private_chat_devices: (id: text, device_id: text, generation:
