@@ -17,7 +17,7 @@ fn enrollment_signature_uses_worker_signer_and_rejects_foreign_scope() {
 fn scope(seed: u8) -> Scope {
     Scope { environment: "opencloud-dev".into(), host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net".into(),
         identity_canister: "h5lly-yyaaa-aaac5-aadqq-cai".into(), messaging_canister: "gzgek-byaaa-aaac5-aadwq-cai".into(),
-        principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into() }
+        principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into(), generation: None }
 }
 #[test]
 fn bootstrap_forks_fresh_conversations_without_replacing_device_signer() {
