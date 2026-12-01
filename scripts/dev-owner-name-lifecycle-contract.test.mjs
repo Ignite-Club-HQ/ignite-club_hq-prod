@@ -21,7 +21,7 @@ test('DEV-only, member-released, original-owner-signed name copy; no new cryptog
   assert.match(owner,/uncertainWrites\.has\(key\) && !options\.explicitOwnerRetry/);
   assert.match(owner,/read_has_club_membership\(ctx\.identity\.getPrincipal\(\),club\)/);
   assert.match(source,/export function isExactDevG2NameTarget/);
-  assert.match(pii,/if \(ref\.subject === caller\) \{\s*\(await import\('\.\/ownPrivateName'\)\)\.rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*scheduleOwnClubNameBackfill\(ctx, caller, name\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
+  assert.match(pii,/if \(ref\.subject === caller\) \{\s*\(await import\('\.\/ownPrivateName'\)\)\.rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*schedulePrivateOwnClubNameBackfill\(ctx, caller, name\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
   assert.doesNotMatch(owner,/vetKdDeriveKey|register_pii\(|grantLivePiiRead|set_profile\(|register_conversion_name|supabase|sendNotification|localStorage/);
 });
 
