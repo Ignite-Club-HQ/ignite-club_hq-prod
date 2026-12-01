@@ -109,7 +109,7 @@ export class DevBrowserChatSetup {
       ];
       const reason = reasons.find(([pattern]) => pattern.test(message))?.[1] ?? 'unknown';
       console.warn('[private-chat] setup call unavailable', operation, reason);
-      throw new PrivateChatError('delivery', `${operation}/${reason}`);
+      throw new PrivateChatError(reason === 'device-changed' ? 'peerChanged' : 'delivery', `${operation}/${reason}`);
     } finally { clearTimeout(timer); this.lifetime.signal.removeEventListener('abort', cancel); }
   }
   private recentOpening?: { at: number; setup: Setup };

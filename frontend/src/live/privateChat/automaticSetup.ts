@@ -73,6 +73,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   // Remember completed chats so the slower missed-poke discovery pass only
   // sets up new/unresolved DMs instead of re-reading every ready ratchet.
   const preparedConversations = new Set<string>();
+  const endedConversations = new Set<string>();
   let unsubscribe: (() => void) | undefined;
   const wake = () => {
     if (!armed || lifetime.signal.aborted || document.visibilityState === 'hidden') return;
@@ -85,7 +86,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
   };
   const stop = () => {
     lifetime.abort(); clearTimeout(timer); active?.close(); connection?.release(); unsubscribe?.();
-    preparedConversations.clear(); pokedConversations.clear();
+    preparedConversations.clear(); endedConversations.clear(); pokedConversations.clear();
     runtime.connections.close();
     if (accountRuntime === runtime) { accountRuntime = undefined; accountGeneration++; }
     window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake);
@@ -114,6 +115,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       }
       const candidates = rows.filter(r => r.kind === 'direct').slice(0, 10);
       for (const row of candidates) {
+        if (endedConversations.has(row.conversation_id)) continue;
         // New empty DMs are discovered even if their package-only socket poke
         // was lost. Ready chats still refresh on pokes and unhealthy-socket
         // fallback scans, but do not pay another setup read every minute.
@@ -141,7 +143,12 @@ export function startAutomaticDevEncryption(principal: string): () => void {
               else { preparedConversations.delete(row.conversation_id); pending = true; }
             }
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof PrivateChatError && (error.stage === 'peerChanged' || error.stage === 'replaced')) {
+            endedConversations.add(row.conversation_id);
+            preparedConversations.delete(row.conversation_id);
+            continue;
+          }
           // A lost package poke or temporary service failure must not disable
           // discovery until somebody manually opens the conversation.
           preparedConversations.delete(row.conversation_id); failed = true;
