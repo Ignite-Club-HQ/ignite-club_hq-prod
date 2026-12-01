@@ -1,7 +1,9 @@
 import { act, render, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { IcpTargetConfig } from "@/live/targetRegistry";
 const state = vi.hoisted(() => ({ icp: false, queries: [] as any[], dms: [] as any[], from: vi.fn(), rpc: vi.fn(),
-  target: { provider: "icp", host: "https://example.test", canisterIds: { messaging_domain: "chat" } },
+  target: { alias: "test", provider: "icp", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
+    host: "https://example.test", canisterIds: { messaging_domain: "chat" } } satisfies IcpTargetConfig,
 }));
 vi.mock("@tanstack/react-query", async original => ({
   ...await original<typeof import("@tanstack/react-query")>(),
@@ -23,7 +25,6 @@ vi.mock("@/features/messaging/inbox/useIcpDmInboxUpdates", () => ({ useIcpDmInbo
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: state.from, rpc: state.rpc } }));
 import { DesktopMessagesRail } from "./DesktopMessagesRail";
 import { addPendingEncryptedSend, clearEncryptedPreviews, encryptedDmMailbox, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
-import type { IcpTargetConfig } from "@/live/targetRegistry";
 beforeEach(() => { vi.clearAllMocks(); state.icp = false; state.queries = []; state.dms = []; });
 afterEach(() => { cleanup(); clearEncryptedPreviews(); });
 describe("queued desktop inbox reads during secure sign-in restoration", () => {
@@ -42,7 +43,7 @@ describe("queued desktop inbox reads during secure sign-in restoration", () => {
 describe("desktop encrypted DM previews", () => {
   const peer = { id: "bob", display_name: "Bob", avatar_url: null };
   const age = new Date(2_000).toISOString();
-  const mailbox = () => encryptedDmMailbox(state.target as IcpTargetConfig, "paul");
+  const mailbox = () => encryptedDmMailbox(state.target, "paul");
 
   it("updates the sign-in preview when decryption completes without refetching the inbox", () => {
     state.icp = true;
