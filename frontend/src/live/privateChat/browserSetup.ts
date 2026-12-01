@@ -83,14 +83,33 @@ export class DevBrowserChatSetup {
       const result = await new Promise<T>((resolve, reject) => {
         cancel = () => reject(new PrivateChatError('session'));
         this.lifetime.signal.addEventListener('abort', cancel, { once: true });
-        timer = setTimeout(() => reject(new PrivateChatError('delivery', operation)), 30_000);
+        timer = setTimeout(() => reject(new PrivateChatError('delivery', `${operation}/timeout`)), 30_000);
         run().then(resolve, reject);
       });
       this.check(); return result;
     } catch (error) {
       if (error instanceof PrivateChatError) throw error;
       // A timeout/lost reply is unknown, never an instruction to retry a write.
-      console.warn('[private-chat] setup call unavailable', operation); throw new PrivateChatError('delivery', operation);
+      const message = error instanceof Error ? error.message : '';
+      const reasons: [RegExp, string][] = [
+        [/Account admission denied or unavailable/i, 'admission'],
+        [/Conflicting account protection configuration/i, 'account-config'],
+        [/Account removal fenced or operation capacity reached/i, 'fence-or-capacity'],
+        [/Account removal fenced/i, 'account-fenced'],
+        [/Direct conversation not found/i, 'not-found'],
+        [/Exact participant-only DM required|Direct conversation peer required/i, 'participant'],
+        [/Direct conversation authorization changed|Exact active direct conversation required/i, 'authorization-changed'],
+        [/Encrypted conversation audience changed/i, 'audience-changed'],
+        [/Encrypted conversation device revoked or changed|Current device required|Conversation package changed/i, 'device-changed'],
+        [/has no update method|method not found|no such method/i, 'method-missing'],
+        [/Unexpected request status|processing/i, 'request-status'],
+        [/timeout|timed out/i, 'transport-timeout'],
+        [/reject|trap/i, 'canister-rejection'],
+        [/fetch|network|HTTP/i, 'network'],
+      ];
+      const reason = reasons.find(([pattern]) => pattern.test(message))?.[1] ?? 'unknown';
+      console.warn('[private-chat] setup call unavailable', operation, reason);
+      throw new PrivateChatError('delivery', `${operation}/${reason}`);
     } finally { clearTimeout(timer); this.lifetime.signal.removeEventListener('abort', cancel); }
   }
   private recentOpening?: { at: number; setup: Setup };
