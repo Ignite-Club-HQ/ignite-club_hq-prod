@@ -1710,6 +1710,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1" and conversations.any(func c = c.id == conversation_id and c.club_id == "dm")) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
     if (private_chat_ciphertext.get(conversation_id) != null or PrivateChatPackages.reserved(private_chat_packages, conversation_id)) return #Err("Encrypted conversation requires ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
