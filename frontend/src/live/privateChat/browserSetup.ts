@@ -75,7 +75,7 @@ export class DevBrowserChatSetup {
     }
     return run(); // IndexedDB CAS remains mandatory where Web Locks is absent.
   }
-  private async call<T>(run: () => Promise<T>): Promise<T> {
+  private async call<T>(operation: string, run: () => Promise<T>): Promise<T> {
     this.check();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancel: () => void = () => {};
@@ -83,19 +83,19 @@ export class DevBrowserChatSetup {
       const result = await new Promise<T>((resolve, reject) => {
         cancel = () => reject(new PrivateChatError('session'));
         this.lifetime.signal.addEventListener('abort', cancel, { once: true });
-        timer = setTimeout(() => reject(new PrivateChatError('delivery')), 30_000);
+        timer = setTimeout(() => reject(new PrivateChatError('delivery', operation)), 30_000);
         run().then(resolve, reject);
       });
       this.check(); return result;
     } catch (error) {
       if (error instanceof PrivateChatError) throw error;
       // A timeout/lost reply is unknown, never an instruction to retry a write.
-      console.warn('[private-chat] setup call unavailable'); throw new PrivateChatError('delivery');
+      console.warn('[private-chat] setup call unavailable', operation); throw new PrivateChatError('delivery', operation);
     } finally { clearTimeout(timer); this.lifetime.signal.removeEventListener('abort', cancel); }
   }
   private recentOpening?: { at: number; setup: Setup };
   async inspect(): Promise<Setup> {
-    const setup = ok(await this.call(() => this.service.read_private_chat_setup(this.base.conversationId)));
+    const setup = ok(await this.call('read_private_chat_setup', () => this.service.read_private_chat_setup(this.base.conversationId)));
     if (!setup.enabled) throw new PrivateChatError('held');
     this.recentOpening = { at: Date.now(), setup };
     return setup;
@@ -160,7 +160,7 @@ export class DevBrowserChatSetup {
     if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
     const service = this.service as AutomaticSetupService;
     return this.locked(this.base, async () => {
-      const have = Number(await this.call(() => service.read_private_chat_spare_count()));
+      const have = Number(await this.call('read_private_chat_spare_count', () => service.read_private_chat_spare_count()));
       if (have >= SPARE_TARGET) return have;
       const loaded = await this.loadDevice();
       let payload: SetupPayload | undefined = loaded.payload;
@@ -181,7 +181,7 @@ export class DevBrowserChatSetup {
         for (const keyPackage of out.packages) offers.push({ owner: Principal.fromText(record.scope.principal), device_id: record.scope.deviceId,
           signing_key: new Uint8Array(current.signingKey), registry_revision: decimal(revision), key_package: keyPackage,
           key_package_digest: await packageDigest(keyPackage) });
-        return Number(ok(await this.call(() => service.publish_private_chat_spares(offers))));
+        return Number(ok(await this.call('publish_private_chat_spares', () => service.publish_private_chat_spares(offers))));
       } finally { payload?.snapshot.fill(0); payload = undefined; }
     });
   }
@@ -232,7 +232,7 @@ export class DevBrowserChatSetup {
   }
   private async enroll(record: DeviceRecord, payload: SetupPayload): Promise<DeviceRecord> {
     const digest = await packageDigest(payload.keyPackage);
-    let registry = ok(await this.call(() => this.service.read_private_chat_devices()));
+    let registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
     const matching = () => registry.devices.find(d => d.device_id === record.scope.deviceId && d.revoked_at_ms.length === 0 &&
       sameBytes(d.signing_key, payload.signingKey) && sameBytes(d.key_package_digest, digest));
     if (!matching()) {
@@ -247,7 +247,7 @@ export class DevBrowserChatSetup {
         approving_device_id: [] as [] };
       let challenge = registry.pending[0];
       if (!challenge || challenge.expires_at_ms <= BigInt(Date.now())) {
-        const result = ok(await this.call(() => this.service.begin_private_chat_device_enrollment(request, registry.revision)));
+        const result = ok(await this.call('begin_private_chat_device_enrollment', () => this.service.begin_private_chat_device_enrollment(request, registry.revision)));
         challenge = result.challenge;
         if (!sameBytes(result.signing_bytes, enrollmentSigningBytes(challenge))) throw new PrivateChatError('link');
       }
@@ -259,8 +259,8 @@ export class DevBrowserChatSetup {
       const enrollment = challenge;
       const signature = await this.withWorker(payload.snapshot, record.scope,
         worker => worker.request({ kind: 'signEnrollment', payload: enrollmentSigningBytes(enrollment) }, this.lifetime.signal));
-      ok(await this.call(() => this.service.complete_private_chat_device_enrollment(enrollment, signature, [])));
-      registry = ok(await this.call(() => this.service.read_private_chat_devices()));
+      ok(await this.call('complete_private_chat_device_enrollment', () => this.service.complete_private_chat_device_enrollment(enrollment, signature, [])));
+      registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
       if (!matching()) throw new PrivateChatError('link');
     }
     const revision = registry.revision.toString(); decimal(revision);
@@ -304,7 +304,7 @@ export class DevBrowserChatSetup {
       const opening = await this.openingSetup();
       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
       const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 ? undefined : async () => {
-        const offers = ok(await this.call(() => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
+        const offers = ok(await this.call('read_private_chat_packages', () => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
         return offers.find(o => o.owner.toText() === this.base.principal);
       }) : await this.loadDevice();
       let record = loaded.record; payload = loaded.payload;
@@ -319,17 +319,17 @@ export class DevBrowserChatSetup {
       const code = this.automatic ? '' : encodeSetupOffer(own);
       if (this.automatic) {
         const service = this.service as AutomaticSetupService;
-        ok(await this.call(() => service.publish_private_chat_package(record.scope.conversationId, {
+        ok(await this.call('publish_private_chat_package', () => service.publish_private_chat_package(record.scope.conversationId, {
           owner: Principal.fromText(own.principal), device_id: own.deviceId, signing_key: new Uint8Array(own.signingKey),
           registry_revision: decimal(own.registryRevision), key_package: new Uint8Array(own.keyPackage),
           key_package_digest: new Uint8Array(own.keyPackageDigest),
         })));
-        const offers = ok(await this.call(() => service.read_private_chat_packages(record.scope.conversationId)));
+        const offers = ok(await this.call('read_private_chat_packages', () => service.read_private_chat_packages(record.scope.conversationId)));
         if (offers.length > 2 || offers.filter(o => o.owner.toText() === own.principal).length !== 1) throw new PrivateChatError('scope');
         let remote = offers.find(o => o.owner.toText() !== own.principal);
         if (!remote) {
           // The other person's app may be closed: reserve one of their spares.
-          const claim = await this.call(() => service.claim_private_chat_package(record.scope.conversationId));
+          const claim = await this.call('claim_private_chat_package', () => service.claim_private_chat_package(record.scope.conversationId));
           if ('Err' in claim) return { kind: 'setup', code: '', waiting: true };
           if (claim.Ok.owner.toText() === own.principal) throw new PrivateChatError('scope');
           remote = claim.Ok;
@@ -349,10 +349,10 @@ export class DevBrowserChatSetup {
       const members = [own, peer].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
         owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
       }));
-      let session = ok(await this.call(() => this.service.prepare_private_chat(record.scope.conversationId, members)));
+      let session = ok(await this.call('prepare_private_chat', () => this.service.prepare_private_chat(record.scope.conversationId, members)));
       let roster = this.validateSession(session, own, peer);
       if (!session.accepted.some(p => p.toText() === own.principal)) {
-        session = ok(await this.call(() => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
+        session = ok(await this.call('accept_private_chat', () => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
         roster = this.validateSession(session, own, peer);
       }
       // The first participant creates the session with only one acceptance.
@@ -385,9 +385,9 @@ export class DevBrowserChatSetup {
       }
       if (!payload.welcome) throw new PrivateChatError('storage');
       if (initiator && session.welcome.length === 0) {
-        session = ok(await this.call(() => this.service.publish_private_chat_welcome(record.scope.conversationId, record.scope.deviceId, session.revision, payload.welcome ?? new Uint8Array())));
+        session = ok(await this.call('publish_private_chat_welcome', () => this.service.publish_private_chat_welcome(record.scope.conversationId, record.scope.deviceId, session.revision, payload.welcome ?? new Uint8Array())));
       } else {
-        session = ok(await this.call(() => this.service.read_private_chat_state(record.scope.conversationId, record.scope.deviceId)));
+        session = ok(await this.call('read_private_chat_state', () => this.service.read_private_chat_state(record.scope.conversationId, record.scope.deviceId)));
       }
       this.validateSession(session, own, peer);
       if (session.welcome.length !== 1 || !sameBytes(session.welcome[0], payload.welcome)) throw new PrivateChatError('scope');

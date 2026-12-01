@@ -47,7 +47,7 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
       // busy moment (e.g. a message still sending) never leaves the chat stuck.
       connection?.release(); connection = undefined;
       const final = failure instanceof PrivateChatError && (failure.stage === 'replaced' || failure.stage === 'peerChanged');
-      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? failure.message : 'Encryption could not connect. Nothing was sent.', ...(final ? { final } : {}) });
+      setState({ status: 'setting-up', error: failure instanceof PrivateChatError ? `${failure.message} (Code: ${failure.stage}${failure.operation ? `/${failure.operation}` : ''})` : 'Encryption could not connect. Nothing was sent. (Code: setup/unexpected)', ...(final ? { final } : {}) });
       if (final) return; // device moved: retrying can never fix this chat
       if (failure instanceof Error && /not ready in the phone app/.test(failure.message)) return;
       const delay = Math.min(15000, 1500 * 2 ** attempt++);
