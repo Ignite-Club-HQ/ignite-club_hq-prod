@@ -474,8 +474,15 @@ export default function NotificationsPage() {
         { queryKey: notificationKeys.list(user?.id, activeClubFilter) },
         (old) => old?.map(n => n.id === id ? { ...n, read: true } : n) || []
       );
+      // The header bell counts its own cached inbox; mark the row read there too.
+      queryClient.setQueriesData<any[]>(
+        { queryKey: notificationKeys.recent },
+        (old) => Array.isArray(old) ? old.map((n) => n?.id === id ? { ...n, is_read: true } : n) : old
+      );
     },
+    onError: () => { invalidateNotificationSurfaces(queryClient); refreshUnreadCount(); },
     onSuccess: () => {
+      invalidateNotificationSurfaces(queryClient);
       refreshUnreadCount();
     },
   });
