@@ -246,13 +246,13 @@ export function AddSecondParentDialog({
           const trimmedEmail = parentEmail.trim().toLowerCase();
           if (!trimmedName) throw new Error("Enter the parent's name");
           if (!emailRe.test(trimmedEmail)) throw new Error("Enter a valid email");
-          await createLivePendingInvite(ctx, {
+          const result = await createLivePendingInvite(ctx, {
             kind: "club",
             clubId,
             email: trimmedEmail,
             role: "parent",
           });
-          return false;
+          return result.emailDelivery === "sent";
         },
       }, writeOnce({ clubId })),
     onSuccess: (sent) => {

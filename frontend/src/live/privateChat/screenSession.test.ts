@@ -6,6 +6,7 @@ import { EncryptedScreenSession } from './screenSession';
 import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import type { StateStore, SealedState } from './sealedState';
 import type { MlsWorkerPort } from './workerProtocol';
+import { withEncryptedSendLogout } from './sendLogout';
 
 beforeAll(() => vi.stubGlobal('crypto', webcrypto));
 
@@ -67,6 +68,25 @@ async function fixture() {
 }
 
 describe('held encrypted screen connection', () => {
+  it('finishes a delayed encrypted send before logout closes workers, and the peer reads it once', async () => {
+    const f = await fixture(); const [a, b] = f.screens;
+    await Promise.all([a.refresh(), b.refresh()]);
+    let release: () => void = () => undefined;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const original = f.chats[0].send.bind(f.chats[0]);
+    vi.spyOn(f.chats[0], 'send').mockImplementation(async (...args) => { await wait; return original(...args); });
+    const send = a.send('Sent before signing out');
+    const close = vi.fn(async () => { a.close(); });
+    const logout = withEncryptedSendLogout(f.scopes[0].principal, close);
+    expect(close).not.toHaveBeenCalled(); expect(a.getSnapshot().phase).toBe('sending');
+    release(); expect(await send).toBe(true); await logout;
+    expect(a.getSnapshot().phase).toBe('closed');
+    await b.refresh();
+    expect(b.getSnapshot().messages).toHaveLength(1);
+    expect(b.getSnapshot().messages[0]).toMatchObject({ body: 'Sent before signing out', delivery: 'confirmed' });
+    expect(f.sends).toHaveBeenCalledTimes(1); b.close();
+  });
+
   it('reveals freshly authorized sealed history before a slow ciphertext page completes', async () => {
     const f = await fixture(); const [a] = f.screens;
     await a.refresh(); await a.send('Saved securely on this device');

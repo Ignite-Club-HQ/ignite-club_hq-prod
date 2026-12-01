@@ -35,6 +35,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
 import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, encryptedDmSendHoldMessage, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
+import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
@@ -295,6 +297,11 @@ function LegacyDirectMessagePage() {
     () => readPendingEncryptedSends(encUser?.id, conversationId),
     () => readPendingEncryptedSends(encUser?.id, conversationId),
   );
+  // A send left behind by an earlier visit settles once this visit's history shows it.
+  useEffect(() => {
+    if (!encUser?.id || !conversationId) return;
+    for (const o of encOptimistic) if (isOptimisticSettled(o, encSnapshot.messages, undefined)) dropPendingEncryptedSend(encUser.id, conversationId, o.id);
+  }, [encOptimistic, encSnapshot.messages, encUser?.id, conversationId]);
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -382,7 +389,7 @@ function LegacyDirectMessagePage() {
     conversationId ? consumePendingChatJump("dm", conversationId) : null,
   );
   const fallbackJumpTs = getLastConsumedPendingChatJumpTs(fallbackJumpId);
-  const { messageId: targetMessageId, nonce: targetJumpNonce } = resolveChatJumpTarget({
+  const { messageId: rawTargetMessageId, nonce: targetJumpNonce } = resolveChatJumpTarget({
     urlMessageId,
     urlJumpNonce,
     liveJumpId,
@@ -390,23 +397,30 @@ function LegacyDirectMessagePage() {
     fallbackJumpId,
     fallbackJumpTs,
   });
+  const targetMessageId = useIcpLab ? encryptedNotificationMessageId(conversationId, rawTargetMessageId) : rawTargetMessageId;
   const targetParentId = searchParams.get("parent");
+  const encryptedJumpMessagesRef = useRef(encSnapshot.messages);
+  encryptedJumpMessagesRef.current = encSnapshot.messages;
+  const encryptedJumpSessionRef = useRef(encSession);
+  encryptedJumpSessionRef.current = encSession;
 
   useEffect(() => {
     if (!targetMessageId) return;
     const cancel = jumpToMessageInVirtualizedChat(
       targetMessageId,
-      () => localMessagesRef.current ?? [],
+      () => dmJumpMessages(encryptedDm, encryptedJumpMessagesRef.current, localMessagesRef.current),
       () => virtualHandleRef.current,
       setHighlightedMessageId,
       {
-        tryLoadOlder: () => loadOlderMessagesRef.current?.(),
-        refetchLatest: () => queryClient.invalidateQueries({ queryKey: ["dm-messages", conversationId] }),
+        tryLoadOlder: encryptedDm ? undefined : () => loadOlderMessagesRef.current?.(),
+        refetchLatest: () => encryptedDm
+          ? void encryptedJumpSessionRef.current?.refresh().catch(() => undefined)
+          : void queryClient.invalidateQueries({ queryKey: ["dm-messages", conversationId] }),
         parentMessageId: targetParentId ?? undefined,
       },
     );
     return cancel;
-  }, [targetMessageId, targetParentId, targetJumpNonce]);
+  }, [targetMessageId, targetParentId, targetJumpNonce, encryptedDm]);
 
   // Pinned messages (DM)
   const chatReady = useChatPageReady();
@@ -940,11 +954,13 @@ function LegacyDirectMessagePage() {
     (authorId ? getProfile(authorId)?.display_name : null) || fallback || null;
 
   // Read tracking for DMs
-  const messageIds = useMemo(() => (localMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [localMessages]);
+  const readableMessages = useMemo(() => encryptedDm ? encryptedReadableMessages(encSnapshotBase.messages) : localMessages,
+    [encryptedDm, encSnapshotBase.messages, localMessages]);
+  const messageIds = useMemo(() => (readableMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [readableMessages]);
   const { readCounts, readFrontier, markMessagesAsRead } = useMessageReads("dm", conversationId || "", messageIds, user?.id);
 
   useMarkVisibleChatMessagesRead({
-    messages: localMessages,
+    messages: readableMessages,
     userId: user?.id,
     markMessagesAsRead,
     deduplicate: false,
@@ -1505,6 +1521,9 @@ function LegacyDirectMessagePage() {
           await encSession.refresh().catch(() => undefined);
           const snap = encSession.getSnapshot();
           if (isOptimisticSettled(item, snap.messages, undefined)) { drop(); return; }
+          // Chat left/reopened mid-send: keep the bubble; the reopened chat's
+          // history (sealed outbox, exact readback) settles it.
+          if (snap.phase === "closed") return;
           if (snap.phase === "ready") break; // definitely not on the server
         }
         drop();
@@ -1938,6 +1957,7 @@ function LegacyDirectMessagePage() {
             virtualHandleRef={virtualHandleRef}
             privateProfileRevision={privateChatNames ? getPrivateProfile : undefined}
             initialBottomPinned={!targetMessageId}
+            initialTargetMessageId={targetMessageId}
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;

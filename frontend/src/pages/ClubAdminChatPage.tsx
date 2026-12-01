@@ -176,6 +176,13 @@ function parseIcpClubAdminThreadId(threadId: string | undefined): { clubId: stri
 }
 
 
+/** Club admin threads live in their club's group: route by club, not by an
+ * owner lookup of a thread id that may not exist yet. */
+function clubAdminThreadScope(threadId: string | undefined): { clubId: string } | { conversationId: string } {
+  const parsed = parseIcpClubAdminThreadId(threadId);
+  return parsed ? { clubId: parsed.clubId } : { conversationId: threadId ?? "" };
+}
+
 function SupabaseClubAdminChatPage() {
   // [chat-perf-diag] track mount/unmount lifetime
   React.useEffect(() => {
@@ -451,7 +458,7 @@ function SupabaseClubAdminChatPage() {
             }) as unknown as ClubAdminMessage[];
             return { messages, hasOlderMessages: icpOlderCursorRef.current !== null };
           },
-        }, { conversationId: conversationId });
+        }, clubAdminThreadScope(conversationId));
       }
 
       // 15s wall budget (mirrors TeamChatPage) so a socket left half-dead by an
@@ -932,10 +939,14 @@ function SupabaseClubAdminChatPage() {
                 if (news) return { kind: "news", refId: news[1], url: null };
                 return null;
               })();
+          // First message: make sure the thread exists (and its admin list is
+          // current) on the canister before posting into it.
+          const parsedThread = parseIcpClubAdminThreadId(conversationId);
+          if (parsedThread) await ensureLiveClubAdminThread(ctx, parsedThread.clubId, parsedThread.member);
           inserted = await sendLiveMessage(ctx, conversationId!, text, `${conversationId}:${user!.id}:${Date.now()}`, attachment, replyToId ?? null);
           void recordLiveMessageSent(ctx, conversationId!, user!.id).catch(() => { /* best-effort engagement counter */ });
         },
-      }, { conversationId: conversationId! });
+      }, clubAdminThreadScope(conversationId));
       return { ...inserted, ...deliveredSend() };
     },
     onMutate: async ({ text, imageUrl: optImageUrl, replyToId }) => {
@@ -1112,7 +1123,7 @@ function SupabaseClubAdminChatPage() {
           }) as unknown as ClubAdminMessage[];
           return { older, nextCursor };
         },
-      }, { conversationId: conversationId });
+      }, clubAdminThreadScope(conversationId));
       icpOlderCursorRef.current = result.nextCursor;
       setHasOlderMessages(result.nextCursor !== null);
       // Merge by id (existing state wins on boundary duplicates) and keep
@@ -1177,7 +1188,7 @@ function SupabaseClubAdminChatPage() {
         icp: async (ctx) => {
           await updateLiveMessage(ctx, editingMessage.id, message.trim());
         },
-      }, writeOnce({ conversationId: conversationId! }));
+      }, writeOnce(clubAdminThreadScope(conversationId)));
     },
     onSuccess: () => {
       setMessage("");
@@ -1538,6 +1549,7 @@ function SupabaseClubAdminChatPage() {
             onVisibleMessageIds={privateChatNames ? privateWorkset.onVisibleMessageIds : undefined}
             privateProfileRevision={privateChatNames ? getPrivateProfile : undefined}
             initialBottomPinned={!targetMessageId}
+            initialTargetMessageId={targetMessageId}
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;

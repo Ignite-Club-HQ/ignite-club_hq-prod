@@ -25,10 +25,10 @@ describe("chat read orchestration contracts", () => {
     );
   });
 
-  it("Direct Messages retain non-deduplicated marking for their local message cache", () => {
+  it("Direct Messages retain non-deduplicated marking for their readable message history", () => {
     const source = pageSource("DirectMessagePage.tsx");
     expect(source).toMatch(
-      /useMarkVisibleChatMessagesRead\(\{[\s\S]*messages: localMessages,[\s\S]*deduplicate: false,/,
+      /useMarkVisibleChatMessagesRead\(\{[\s\S]*messages: readableMessages,[\s\S]*deduplicate: false,/,
     );
   });
 });

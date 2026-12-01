@@ -3,7 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ latest: vi.fn(), profiles: vi.fn(), roles: vi.fn(), clubs: vi.fn() }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/profileCache", () => ({}));
-vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => "icp" }));
+vi.mock("@/live/authBackendMode", () => ({
+  resolveAuthBackend: () => "icp",
+  isSignedInWithEmail: () => false,
+  isIcpProviderMounted: () => true,
+  hasInternetIdentitySessionStored: () => true,
+  readAuthChoice: () => "icp",
+}));
 vi.mock("@/live/internetIdentityAuth", () => ({
   getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "sender" }) }),
 }));

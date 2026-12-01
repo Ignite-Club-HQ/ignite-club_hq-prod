@@ -1,6 +1,9 @@
 import { memo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield } from "lucide-react";
+import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield, Loader2 } from "lucide-react";
+
+/** Legacy cached labels from older builds; never shown as a preview. */
+const ENCRYPTED_PLACEHOLDER = /^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu;
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -32,7 +35,7 @@ export interface UnifiedConversationLike {
   avatarUrl?: string | null;
   link: string;
   lastActivity: string;
-  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean };
+  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean; encrypted_preview_loading?: boolean };
   unreadCount: number;
   isMuted: boolean;
   isLocked?: boolean;
@@ -275,9 +278,10 @@ function ConversationRowImpl({
                     {isOwn && <span className="text-muted-foreground">You:</span>}
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
-                      {conv?.last_message?.text ? stripMentionFormatting(conv.last_message.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : "Start a conversation"}
+                      {conv?.last_message?.text && !ENCRYPTED_PLACEHOLDER.test(conv.last_message.text) ? stripMentionFormatting(conv.last_message.text, eventTitleMap as any) :
+                       conv?.last_message?.image_url ? "Image" : conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text)) || conv?.last_message?.encrypted_message_count > 0 ? "Loading latest message…" : "Start a conversation"}
                     </span>
+                    {(conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text))) && <Loader2 aria-label="Loading latest message" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
                   </span>
                 )}
               </p>

@@ -660,10 +660,12 @@ export default function MessagesPage() {
         created_at: (conv as any).created_at || conv.updated_at,
         created_by: (conv as any).created_by || null,
         last_message: cachedData.latestDMMessages?.[conv.id] ? {
-          text: cachedData.latestDMMessages[conv.id].text,
+          text: cachedData.latestDMMessages[conv.id].text === "🔒 Encrypted message" ? "" : cachedData.latestDMMessages[conv.id].text,
           image_url: cachedData.latestDMMessages[conv.id].image_url || null,
           created_at: cachedData.latestDMMessages[conv.id].created_at,
           author_id: cachedData.latestDMMessages[conv.id].author === "You" ? user?.id || "" : conv.other_user?.id || "",
+          encrypted_preview_loading: (cachedData.latestDMMessages[conv.id] as any).encrypted_preview_loading,
+          encrypted_message_count: (cachedData.latestDMMessages[conv.id] as any).encrypted_message_count,
         } : null,
       })) as any;
     },
@@ -675,23 +677,28 @@ export default function MessagesPage() {
     if (!user?.id) return;
     let off: (() => void) | undefined;
     let gone = false;
-    void import("@/live/privateChat/encryptedPreviewMemory").then(({ subscribeEncryptedPreviews, readEncryptedPreview, subscribePendingEncryptedSends, readPendingEncryptedSends }) => {
+    void Promise.all([import("@/live/privateChat/encryptedPreviewMemory"), import("@/live/privateChat/latestInboxPreview")]).then(([{ subscribeEncryptedPreviews, readEncryptedPreview, subscribePendingEncryptedSends, readPendingEncryptedSends }, { isLatestEncryptedPreview }]) => {
       if (gone) return;
-      const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string }) => {
+      const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string; count?: number }, pending = false) => {
         queryClient.setQueryData<any[]>(["dm-conversations", user.id], (rows) => {
           if (!rows?.some((r) => r.id === conversationId)) return rows;
-          return rows.map((r) => {
+          let changed = false;
+          const next = rows.map((r) => {
             if (r.id !== conversationId) return r;
-            const current = Date.parse(r.last_message?.created_at ?? "") || 0;
-            const locked = r.last_message?.text === "🔒 Encrypted message";
-            if (!locked && current > p.sentAtMs) return r;
-            const at = new Date(Math.max(p.sentAtMs, locked ? current : 0)).toISOString();
-            return { ...r, updated_at: at, last_message: { text: p.text, image_url: null, created_at: at, author_id: p.authorId } };
+            const current = Math.max(Date.parse(r.last_message?.created_at ?? "") || 0, Date.parse(r.updated_at ?? '') || 0);
+            const latest = isLatestEncryptedPreview(p, current, r.last_message?.encrypted_message_count ?? 0);
+            if (!pending && !latest && r.last_message?.text && !r.last_message?.encrypted_preview_loading) return r;
+            if (pending && current > p.sentAtMs) return r;
+            const at = new Date(p.sentAtMs).toISOString();
+            const loading = !pending && !latest;
+            if (r.last_message?.text === p.text && r.last_message?.author_id === p.authorId && r.last_message?.created_at === at && r.last_message?.encrypted_preview_loading === loading) return r;
+            changed = true;
+            return { ...r, updated_at: new Date(Math.max(p.sentAtMs, Date.parse(r.updated_at ?? '') || 0)).toISOString(), last_message: { ...r.last_message, text: p.text, image_url: null, created_at: at, author_id: p.authorId, encrypted_preview_loading: loading } };
           });
+          return changed ? next : rows;
         });
       };
       (queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []).forEach((r) => {
-        if (r.last_message?.text !== "🔒 Encrypted message") return;
         const p = readEncryptedPreview(user.id, r.id);
         if (p) patch(r.id, p);
       });
@@ -701,7 +708,7 @@ export default function MessagesPage() {
         for (const r of queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []) {
           const pending = readPendingEncryptedSends(user.id, r.id);
           const last = pending[pending.length - 1];
-          if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id });
+          if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id }, true);
         }
       };
       showPending();
@@ -816,7 +823,7 @@ export default function MessagesPage() {
 
   // Persist the DM list so the DMs tab shows instantly on the next visit.
   // Decrypted (or still-sending) encrypted-DM text stays memory-only: those
-  // rows are stored with the lock label and re-patched from memory.
+  // rows are stored without message text and re-patched from memory.
   useEffect(() => {
     if (!user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
     const userId = user.id;
@@ -828,12 +835,13 @@ export default function MessagesPage() {
       for (const r of rows) {
         const m = r?.last_message;
         if (!m) continue;
-        const secret = !!readEncryptedPreview(userId, r.id) || readPendingEncryptedSends(userId, r.id).length > 0;
+        const secret = m.encrypted_message_count !== undefined || !!readEncryptedPreview(userId, r.id) || readPendingEncryptedSends(userId, r.id).length > 0;
         latestDMMessages[r.id] = {
-          text: secret ? "🔒 Encrypted message" : (typeof m.text === "string" ? m.text : ""),
+          text: secret || m.text === "🔒 Encrypted message" ? "" : (typeof m.text === "string" ? m.text : ""),
           author: m.author_id === userId ? "You" : "",
           created_at: typeof m.created_at === "string" ? m.created_at : "",
           image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
+          ...(secret ? { encrypted_message_count: m.encrypted_message_count, encrypted_preview_loading: true } : {}),
         };
       }
       cacheMessagesPageData(userId, {
@@ -1837,9 +1845,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       created_by: conv.created_by || null,
       last_message: cachedData.latestDMMessages?.[conv.id]
         ? {
-            text: cachedData.latestDMMessages[conv.id].text,
+            text: cachedData.latestDMMessages[conv.id].text === "🔒 Encrypted message" ? "" : cachedData.latestDMMessages[conv.id].text,
             image_url: cachedData.latestDMMessages[conv.id].image_url || null,
             created_at: cachedData.latestDMMessages[conv.id].created_at,
+            encrypted_preview_loading: cachedData.latestDMMessages[conv.id].encrypted_preview_loading,
+            encrypted_message_count: cachedData.latestDMMessages[conv.id].encrypted_message_count,
             author_id:
               cachedData.latestDMMessages[conv.id].author === "You"
                 ? user?.id || ""

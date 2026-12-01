@@ -88,6 +88,15 @@ export const idlFactory = ({ IDL }) => {
     'skipped' : IDL.Vec(IDL.Text),
     'delivered' : IDL.Nat32,
   });
+  const Offer = IDL.Record({
+    'key_package_digest' : IDL.Vec(IDL.Nat8),
+    'registry_revision' : IDL.Nat64,
+    'owner' : IDL.Principal,
+    'device_id' : IDL.Text,
+    'signing_key' : IDL.Vec(IDL.Nat8),
+    'key_package' : IDL.Vec(IDL.Nat8),
+  });
+  const Result_7 = IDL.Variant({ 'Ok' : Offer, 'Err' : IDL.Text });
   const Poll = IDL.Record({
     'id' : IDL.Text,
     'closed' : IDL.Bool,
@@ -338,15 +347,7 @@ export const idlFactory = ({ IDL }) => {
     'subjects' : IDL.Vec(IDL.Principal),
     'generation' : IDL.Nat64,
   });
-  const Offer = IDL.Record({
-    'key_package_digest' : IDL.Vec(IDL.Nat8),
-    'registry_revision' : IDL.Nat64,
-    'owner' : IDL.Principal,
-    'device_id' : IDL.Text,
-    'signing_key' : IDL.Vec(IDL.Nat8),
-    'key_package' : IDL.Vec(IDL.Nat8),
-  });
-  const Result_6 = IDL.Variant({ 'Ok' : Offer, 'Err' : IDL.Text });
+  const Result_6 = IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
     'admission_required' : IDL.Bool,
@@ -541,6 +542,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], ['query']),
+    'claim_private_chat_package' : IDL.Func([IDL.Text], [Result_7], []),
     'close_poll' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Poll, 'Err' : IDL.Text })],
@@ -1021,9 +1023,10 @@ export const idlFactory = ({ IDL }) => {
       ),
     'publish_private_chat_package' : IDL.Func(
         [IDL.Text, Offer],
-        [Result_6],
+        [Result_7],
         [],
       ),
+    'publish_private_chat_spares' : IDL.Func([IDL.Vec(Offer)], [Result_6], []),
     'publish_private_chat_welcome' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
         [Result_1],
@@ -1346,6 +1349,7 @@ export const idlFactory = ({ IDL }) => {
     'read_private_chat_devices' : IDL.Func([], [Result__1], []),
     'read_private_chat_packages' : IDL.Func([IDL.Text], [Result_3], []),
     'read_private_chat_setup' : IDL.Func([IDL.Text], [Result_2], []),
+    'read_private_chat_spare_count' : IDL.Func([], [IDL.Nat], ['query']),
     'read_private_chat_state' : IDL.Func([IDL.Text, IDL.Text], [Result_1], []),
     'read_private_name_preparation' : IDL.Func(
         [Request],

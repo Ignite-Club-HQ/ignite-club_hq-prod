@@ -10,15 +10,16 @@ import Option "mo:core/Option";
 import Writer "../../shared/PrivateNameWriterWindow";
 import Devices "privateChatDevices";
 import Cipher "privateChatCiphertext";
+import Activity "privateChatActivity";
 import Packages "privateChatPackages";
 import Sha256 "mo:sha2/Sha256";
 
 // Every read is consensus and checks the original human and both current devices.
-mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, authority : Principal,
+mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, spareRegistry : Packages.Spares, claimRegistry : Packages.Claims, authority : Principal,
   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
-  notify : (Text, Nat64, [Principal]) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
+  notify : (Text, Nat64, [Principal]) -> async (), committed : (Text, Cipher.Receipt) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
   func requireCipherPilot(caller : Principal) {
     if (caller.isAnonymous() or not allowedTarget())
       Runtime.trap("DEV private-chat ciphertext delivery is not released");
@@ -42,6 +43,38 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
           case (#Ok(_), null) { ignore notify(conversation_id, 0, participants(conversation_id)) };
           case (_, _) {};
         };
+        result
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
+  public shared ({ caller }) func publish_private_chat_spares(offers : [Packages.Offer]) : async Cipher.Result<Nat> {
+    requireCipherPilot(caller);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        Packages.publishSpares(spareRegistry, packagesRegistry, devices, caller, offers, func b = Sha256.fromBlob(#sha256, b))
+      } finally { leave(caller) }
+    } finally { writer.leave(lease) }
+  };
+  public shared query ({ caller }) func read_private_chat_spare_count() : async Nat {
+    if (caller.isAnonymous()) return 0;
+    Packages.freshSpares(spareRegistry, devices, caller).size()
+  };
+  // Lets the sender reserve the other participant's spare for a brand-new DM.
+  public shared ({ caller }) func claim_private_chat_package(conversation_id : Text) : async Cipher.Result<Packages.Offer> {
+    requireCipherPilot(caller); requirePair(caller, conversation_id);
+    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
+    try {
+      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await authorize(caller, conversation_id);
+        requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
+        let peer = participants(conversation_id).find(func p = p != caller) ?? return #Err("Exact participant-only DM required");
+        switch (packagesRegistry.get(Packages.key(conversation_id, peer))) { case (?existing) return #Ok(existing); case null {} };
+        if (registry.get(conversation_id) != null or not empty(conversation_id)) return #Err("Only an empty new DM may enable encryption");
+        let result = Packages.claim(spareRegistry, claimRegistry, packagesRegistry, devices, conversation_id, peer, nowMs());
+        switch result { case (#Ok(_)) { ignore notify(conversation_id, 0, participants(conversation_id)) }; case (#Err(_)) {} };
         result
       } finally { leave(caller) }
     } finally { writer.leave(lease) }
@@ -124,7 +157,18 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
         if (not automatic and id != conversation_id and session.members.any(func old = members.any(func m = m.owner == old.owner and m.device_id == old.device_id)))
           Runtime.trap("This device setup is already reserved to another encrypted conversation");
       };
-      metadata(Cipher.create(registry, devices, caller, conversation_id, participants(conversation_id), members, empty(conversation_id)))
+      let created = Cipher.create(registry, devices, caller, conversation_id, participants(conversation_id), members, empty(conversation_id));
+      switch created {
+        case (#Ok(_)) {
+          var latest = created;
+          for (m in members.vals()) {
+            if (m.owner != caller and automatic and Packages.claimed(claimRegistry, conversation_id, m.owner))
+              switch (Cipher.presume(registry, conversation_id, m.owner)) { case (?s) latest := #Ok(s); case null {} };
+          };
+          metadata(latest)
+        };
+        case (#Err(_)) metadata(created);
+      }
     } finally { leave(caller) }
     } finally { writer.leave(lease) }
   };
@@ -214,8 +258,10 @@ mixin (registry : Cipher.Registry, devices : Devices.Registry, packagesRegistry 
       let result = Cipher.append(registry, devices, authority, caller, conversation_id, envelope, nowMs());
       switch (result, before) {
         case (#Ok(receipt), ?session) {
-          if (receipt.sequence == session.next_sequence)
+          if (Activity.newlyCommitted(session.next_sequence, receipt)) {
+            ignore committed(conversation_id, receipt);
             ignore notify(conversation_id, receipt.sequence, session.members.map<Cipher.Member, Principal>(func m = m.owner));
+          };
         };
         case (_, _) {};
       };

@@ -40,6 +40,8 @@ import PrivateProfileAudience "../../shared/PrivateProfileAudience";
 import PrivateChatDevices "privateChatDevices";
 import PrivateChatDeviceEndpoints "privateChatDeviceEndpoints";
 import PrivateChatCiphertext "privateChatCiphertext";
+import PrivateChatActivity "privateChatActivity";
+import ConversationKind "conversationKind";
 import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
 import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
 import PrivateChatPilot "privateChatPilot";
@@ -67,6 +69,8 @@ persistent actor class Main(governorInit : Principal) = this {
   var private_chat_devices : PrivateChatDevices.Registry;
   var private_chat_ciphertext : PrivateChatCiphertext.Registry;
   var private_chat_packages : PrivateChatPackages.Registry;
+  var private_chat_spares : PrivateChatPackages.Spares;
+  var private_chat_claims : PrivateChatPackages.Claims;
   var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
   var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
@@ -542,15 +546,8 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func inferConversationKind(conversation : Types.Conversation) : Text {
-    switch (getGroupMetadataFor(conversation.id)) {
-      case (?meta) { meta.kind };
-      case null {
-        switch (conversation.team_id) {
-          case (?_) { "team" };
-          case null { if (conversation.participants.size() <= 2) "direct" else "group" };
-        }
-      };
-    }
+    let metadata_kind = switch (getGroupMetadataFor(conversation.id)) { case (?meta) ?meta.kind; case null null };
+    ConversationKind.infer(conversation, metadata_kind, BROADCAST_CONVERSATION_ID)
   };
 
   func canAccessConversation(caller : Principal, conversation_id : Text) : Bool {
@@ -744,12 +741,19 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func unreadFor(user : Principal, conversation_id : Text) : Types.Unread {
+    var stored : Types.Unread = { conversation_id; user; count = 0; last_read_sequence = 0 };
     for (item in unread.values()) {
       if (item.user.equal(user) and item.conversation_id == conversation_id) {
-        return item;
+        stored := item;
       };
     };
-    { conversation_id; user; count = 0; last_read_sequence = 0 }
+    switch (private_chat_ciphertext.get(conversation_id)) {
+      case (?session) {
+        let records = session.records.filter(func r = encryptedMessageVisible(user, conversation_id, r.created_at_ms));
+        { stored with count = PrivateChatActivity.unread(records, user, stored.last_read_sequence) }
+      };
+      case null stored;
+    }
   };
 
   public shared ({ caller }) func create_conversation(club_id : Text, team_id : ?Text, participants : [Principal]) : async { #Ok : Types.Conversation; #Err : Text } {
@@ -1255,6 +1259,7 @@ persistent actor class Main(governorInit : Principal) = this {
         ignore private_chat_ciphertext.remove(conversation.id);
         for (participant in conversation.participants.values()) {
           ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
+          ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
         };
       };
     };
@@ -1875,6 +1880,19 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
+    if (private_chat_ciphertext.get(conversation_id) != null) {
+      await authorizePrivateChat(caller, conversation_id);
+      let session = private_chat_ciphertext.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+      if (not session.members.all(func m = PrivateChatCiphertext.current(private_chat_devices, m))) return #Err("Encrypted conversation device changed");
+      let records = session.records.filter(func r = encryptedMessageVisible(caller, conversation_id, r.created_at_ms));
+      let previous = unreadFor(caller, conversation_id);
+      let frontier = PrivateChatActivity.frontier(records, message_id, previous.last_read_sequence) ?? return #Err("Message not found");
+      let updated : Types.Unread = { previous with last_read_sequence = frontier; count = PrivateChatActivity.unread(records, caller, frontier) };
+      unread := unread.filter(func u = not (u.user == caller and u.conversation_id == conversation_id)).concat([updated]);
+      let receipt : Types.Receipt = { conversation_id; user = caller; message_id; read = true };
+      receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller)).concat([receipt]);
+      return #Ok(receipt);
+    };
     var target_msg : ?Types.Message = null;
     for (m in messages.values()) {
       if (m.conversation_id == conversation_id and m.id == message_id and messageVisible(caller, m)) { target_msg := ?m };
@@ -4932,8 +4950,14 @@ persistent actor class Main(governorInit : Principal) = this {
         auth(caller);
         if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
         let ?conversation = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
-        if (not DirectConversationDeletion.canDeleteEveryone(caller, conversation,
-          isGovernor(caller) or hasRole(caller, "app_admin", null, null))) return #Err("Participant app admin required");
+        // App-admin status lives on club_domain; the local roles mirror is
+        // empty for secure-sign-in accounts and must not decide this.
+        let appAdmin = isGovernor(caller) or hasRole(caller, "app_admin", null, null) or (switch (await clubDomainRef()) {
+          case null false;
+          case (?cd) { try { if (accountAdmissionEnabled) await cd.read_account_is_app_admin(caller) else await cd.is_app_admin(caller) } catch (_) { false } };
+        });
+        let ?current = conversations.find(func c = c.id == conversation_id) else return #Err("Direct conversation not found");
+        if (not DirectConversationDeletion.canDeleteEveryone(caller, current, appAdmin)) return #Err("Participant app admin required");
         let deletedAt = nowMs();
         let removed = purgeConversations(func c = c.id == conversation_id, null);
         if (removed != 1) return #Err("Direct conversation not found");
@@ -6864,9 +6888,30 @@ persistent actor class Main(governorInit : Principal) = this {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, Principal.fromActor(this),
+  func privateChatMessageCommitted(id : Text, receipt : PrivateChatCiphertext.Receipt) : async () {
+    // Only newly persisted ciphertext invokes this hook (never setup/retry).
+    // Use the existing trusted queue, preferences and native sender; no text or
+    // ciphertext leaves messaging_domain, and a phone can alert while closed.
+    await privateChatNotify(id, receipt.envelope.header.message_id, receipt.envelope.header.sender);
+  };
+  func privateChatNotify(id : Text, message_id : Text, sender : Principal) : async () {
+    if (not removalReceiver.enter(sender)) return;
+    try {
+      let nq = notificationQueueCanister ?? return;
+      let audience = privateChatParticipants(id);
+      if (audience.size() != 2 or not audience.any(func p = p == sender) or convFenced(id)) return;
+      let recipients = PrivateChatActivity.recipients(audience, sender, func p = isBlockedPair(sender, p));
+      let muted = recipients.filter(func p = mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
+      let queue : actor { record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text } } = actor(nq.toText());
+      try {
+        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), PrivateChatActivity.notificationPreview,
+          recipients.map<Principal, Text>(func p = p.toText()), muted.map<Principal, Text>(func p = p.toText()));
+      } catch (_) {};
+    } finally { removalReceiver.leave(sender) }
+  };
+  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
-    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, encryptedMessageVisible);
+    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, privateChatMessageCommitted, encryptedMessageVisible);
   func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
   include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
     removalReceiver.enter, removalReceiver.leave);

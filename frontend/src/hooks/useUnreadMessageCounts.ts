@@ -38,7 +38,9 @@ async function fetchIcpUnreadMessageCounts(): Promise<UnreadMessageCounts> {
       const summaries = await myLiveUnreadCounts(ctx);
       const counts = createEmptyUnreadMessageCounts();
       for (const summary of summaries) {
-        if (summary.kind === "dm") {
+        if (summary.kind === "broadcast") {
+          counts.broadcast += summary.count;
+        } else if (summary.kind === "dm") {
           counts.dms[summary.conversationId] = summary.count;
         } else if (summary.kind === "team") {
           counts.teams[summary.conversationId] = summary.count;
@@ -90,9 +92,10 @@ export function useUnreadMessageCounts<TData = UnreadMessageCounts>(
   const isIcp = resolveAuthBackend() === "icp";
   return useQuery<UnreadMessageCounts, Error, TData>({
     queryKey: unreadMessageCountsKey(userId),
-    queryFn: () => (isIcp ? fetchIcpUnreadMessageCounts() : fetchUnreadMessageCounts(userId!)),
+    queryFn: () => !userId ? Promise.resolve(createEmptyUnreadMessageCounts()) : (isIcp ? fetchIcpUnreadMessageCounts() : fetchUnreadMessageCounts(userId)),
     enabled: !!userId && enabled,
     staleTime: 5 * 60 * 1000,
+    refetchOnMount: isIcp ? "always" : true,
     refetchInterval: jitteredInterval,
     select,
     placeholderData: placeholderData ?? keepPreviousData,

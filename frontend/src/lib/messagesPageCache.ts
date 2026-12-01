@@ -84,6 +84,8 @@ interface LatestMessage {
   author: string;
   created_at: string;
   image_url?: string | null;
+  encrypted_message_count?: number;
+  encrypted_preview_loading?: boolean;
 }
 
 // In-memory mirror of the on-disk cache. Single read on first access; all

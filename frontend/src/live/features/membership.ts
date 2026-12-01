@@ -263,6 +263,12 @@ export async function searchLiveInvitableProfiles(
     }
     return searchScopedClubProfiles(ctx, scope.clubId, query, limit, scope.signal);
   }
+  const { privateClubNameDisplaysEnabled } = await import('../privateClubNameDisplayMode');
+  if (privateClubNameDisplaysEnabled(ctx.target)) {
+    const { searchClubMembersByName } = await import('../clubMemberSearch');
+    const rows = await searchClubMembersByName(ctx, scope.clubId, query, scope.signal, limit);
+    return rows.map(row => ({ id: row.id, account_id: row.account_id, display_name: row.display_name, avatar_ref: null }));
+  }
   // Explicit transitional mode, not a fallback after a failed scoped read.
   // Keep existing production names/search until the coordinated release.
   const { client } = await connectLiveIdentityAccessClientWithIdentity(ctx.target, ctx.identity);

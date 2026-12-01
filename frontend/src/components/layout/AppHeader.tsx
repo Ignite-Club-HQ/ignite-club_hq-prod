@@ -1,4 +1,6 @@
 import { isClubSubscriptionActive } from "@/lib/proEntitlement";
+import { newestNotificationsFirst } from "@/features/notifications/notificationOrder";
+import { notificationBellCount } from '@/features/notifications/notificationBellCount';
 import { strictIcpActive } from "@/live/strictIcpTransport";
 import { acrossLists } from "@/live/featureScopes";
 import { NotificationMessageText } from "@/components/notifications/NotificationMessageText";
@@ -722,7 +724,7 @@ export function AppHeader() {
         const { withFeatureBackend } = await import("@/live/featureRouter");
         const inbox = await withFeatureBackend("notifications", {
           supabase: async () => [] as any[],
-          icp: async (ctx) => listLiveInbox(ctx, user.id, activeClubFilter ?? null, 40),
+          icp: async (ctx) => listLiveInbox(ctx, user.id, activeClubFilter ?? null, 500),
         }, acrossLists);
         return (inbox as any[])
           .map((n) => ({
@@ -736,8 +738,7 @@ export function AppHeader() {
             club: Array.isArray(n.club) ? (n.club[0] ?? null) : (n.club ?? null),
             idempotency_key: n.idempotency_key ?? null,
           }))
-          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-          .slice(0, 40);
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       }
       let q = supabase
         .from("notifications")
@@ -779,8 +780,7 @@ export function AppHeader() {
    * (read + unread) stays available via "View all notifications".
    */
   const DROPDOWN_MAX_UNREAD = 8;
-  const dropdownUnread = recentNotifications
-    .filter((n) => !n.is_read)
+  const dropdownUnread = newestNotificationsFirst(recentNotifications.filter((n) => !n.is_read))
     .slice(0, DROPDOWN_MAX_UNREAD);
 
 
@@ -811,7 +811,7 @@ export function AppHeader() {
       const filtered = await filterClubScopedNotifications(data || [], user.id, activeClubFilter);
       return filtered.length;
     },
-    enabled: !!user?.id && !!activeClubFilter,
+    enabled: !!user?.id && !!activeClubFilter && resolveAuthBackend() !== 'icp',
     // Realtime already invalidates this key when notifications change (Supabase);
     // on ICP there is no realtime channel so polling is the only signal —
     // either way 60s is plenty.
@@ -821,7 +821,8 @@ export function AppHeader() {
 
 
   // Effective unread count: club-scoped when a filter is on, otherwise global
-  const unreadCount = activeClubFilter ? clubUnreadCount : globalUnreadCount;
+  const unreadCount = notificationBellCount(resolveAuthBackend() === 'icp', recentNotifications,
+    activeClubFilter ? clubUnreadCount : globalUnreadCount);
 
   const markAsRead = useMutation({
     mutationFn: async (id: string) => {
@@ -1461,8 +1462,8 @@ export function AppHeader() {
                   aria-hidden="true" 
                 />
                 {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-[3px] rounded-full bg-destructive text-[9px] font-bold leading-none flex items-center justify-center text-destructive-foreground ring-[1.5px] ring-background">
-                    {unreadCount > 9 ? "9+" : unreadCount}
+                  <span className="absolute top-0.5 right-0.5 h-4 min-w-4 px-1 rounded-full bg-destructive text-[10px] font-semibold leading-none flex items-center justify-center tabular-nums text-destructive-foreground ring-2 ring-background">
+                    {unreadCount}
                   </span>
                 )}
               </Button>

@@ -3,6 +3,8 @@ import { connectLiveNotificationQueue } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import { unwrapCandid, unwrapCandidOpt } from "./candid";
 import { notificationRecipients } from '../notificationRecipients';
+import { hydrateNotificationNames } from '../notificationNames';
+import { icpNotificationNotice } from '../notificationText';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -77,12 +79,15 @@ export async function fanOutLiveNotifications(
 export async function getLiveNotification(ctx: FeatureBackendContext, notificationId: string) {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const row = unwrapCandidOpt(await actor.get_notification(notificationId), "Get notification");
-  return row ? readableNotification(row) : row;
+  if (!row) return row;
+  const [named] = await hydrateNotificationNames(ctx, [row]);
+  return named ? readableNotification(named) : row;
 }
 
-/** Named alerts are stored as "Title<U+001F>text"; show them as "Title: text". */
-export function readableNotification<T extends { body: string }>(row: T): T {
-  return row.body.includes("\u001f") ? { ...row, body: row.body.replace("\u001f", ": ") } : row;
+/** Turn queue payloads into email-mode-style notices, not message previews. */
+export function readableNotification<T extends { body: string; kind?: string; club?: string }>(row: T): T {
+  const body = icpNotificationNotice(row);
+  return body === row.body ? row : { ...row, body };
 }
 
 /**
@@ -100,10 +105,16 @@ export async function listLiveInbox(
 ) {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const rows = await unwrapCandid(
-    actor.list_inbox(userId, clubId ? [clubId] : [], limit),
+    // Chat alerts store a conversation ID in `club`; passing the selected
+    // club here silently drops every DM/team/group alert before resolution.
+    actor.list_inbox(userId, [], clubId ? 500 : limit),
     "List inbox",
   );
-  return rows.map(readableNotification);
+  const scoped = clubId
+    ? await (await import('../notificationInboxScope')).scopeNotificationInbox(ctx, rows, clubId)
+    : rows;
+  const recent = [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
+  return (await hydrateNotificationNames(ctx, recent)).map(readableNotification);
 }
 
 export async function getLiveScheduleRefreshes(ctx: FeatureBackendContext, clubIds: string[]) {

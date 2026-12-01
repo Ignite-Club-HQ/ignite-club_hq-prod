@@ -1,6 +1,7 @@
 import type { DevEncryptedChat, PrivateChatViewMessage } from './devEncryptedChat';
 import { PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
 import { readDmDeletionCutoff } from './deletionCutoffs';
+import { trackEncryptedSend } from './sendLogout';
 
 export type ScreenSnapshot = Readonly<{
   phase: 'locked' | 'loading' | 'ready' | 'sending' | 'unconfirmed' | 'error' | 'closed';
@@ -81,10 +82,9 @@ export class EncryptedScreenSession {
 
   async loadSavedHistory(): Promise<void> {
     this.check();
-    if (this.running) {
-      await new Promise<void>(resolve => this.idleListeners.add(resolve));
-      this.check(); return this.loadSavedHistory();
-    }
+    // A send/refresh already in flight has published the current view; the
+    // reopened screen is usable now and must not wait for that delivery.
+    if (this.running) return;
     this.running = true;
     try {
       // Reads the existing AES-GCM sealed history, without starting WASM or
@@ -120,14 +120,18 @@ export class EncryptedScreenSession {
     finally { this.running = false; this.drainRefresh(); }
   }
 
-  async send(body: string): Promise<boolean> {
+  send(body: string): Promise<boolean> {
+    return trackEncryptedSend(this.scope.principal, () => this.sendNow(body));
+  }
+
+  private async sendNow(body: string): Promise<boolean> {
     this.check();
     if (!body.trim() || new TextEncoder().encode(body).length > 16_384) return false;
     // Wait for an in-flight refresh instead of refusing the send.
     while (this.running) { await new Promise<void>(resolve => this.idleListeners.add(resolve)); this.check(); }
     // Never auto-retry after an error/unknown delivery (no replay).
     if (this.snapshot.phase === 'locked') { await this.refresh(); this.check(); }
-    if (this.running) return this.send(body);
+    if (this.running) return this.sendNow(body);
     if (this.snapshot.phase !== 'ready') return false;
     this.running = true;
     this.publish({ phase: 'sending', messages: this.snapshot.messages });

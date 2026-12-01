@@ -161,4 +161,25 @@ fn lossless_revision_and_closed_schema_validation() {
     for value in ["01", "-1", "18446744073709551616", "1.0"] { assert!(decimal(value).is_err()); }
     let mut value = serde_json::to_value(scope(1)).unwrap(); value["synthetic"] = true.into();
     assert!(parse::<Scope>(&serde_json::to_vec(&value).unwrap()).is_err());
+}#[test]
+fn spare_package_from_bootstrap_joins_a_later_conversation_while_offline() {
+    // Recipient pre-publishes a spare while signed in, then goes offline.
+    let mut base = scope(2); base.conversation_id = "device-bootstrap".into();
+    let bootstrap = Device::new(base.clone()).unwrap();
+    let spare = bootstrap.key_package().unwrap();
+    let saved = bootstrap.snapshot().unwrap();
+    // Sender starts a brand-new DM using that spare.
+    let mut a = Device::new(scope(1)).unwrap();
+    a.create().unwrap();
+    let mut b_member = member(&bootstrap); b_member.device_id = base.device_id.clone();
+    let welcome = a.add(&spare, &b_member).unwrap();
+    // Recipient later restores its bootstrap, forks into the DM and joins.
+    let mut b = Device::restore(base.clone(), &saved).unwrap();
+    let mut destination = base.clone(); destination.conversation_id = "dm-worker-test".into();
+    b.fork_conversation(destination).unwrap();
+    let roster = Roster { revision: "1".into(), members: vec![member(&a), member(&b)] };
+    b.join(&welcome, &roster).unwrap();
+    let h = header(&a, &roster, 1);
+    let wire = a.encrypt(b"hello offline", &h, &roster).unwrap();
+    assert_eq!(b.decrypt(&wire, &h, &roster).unwrap(), b"hello offline");
 }

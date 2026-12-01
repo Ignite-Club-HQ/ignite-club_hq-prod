@@ -23,7 +23,10 @@ export function pushText(kind: string, body: string | undefined) {
   // ICP stores "Title<U+001F>text" when it knows the sender/chat name.
   const [named, rest] = (body ?? '').includes('\u001f') ? (body ?? '').split('\u001f') : ['', body ?? ''];
   const clean = rest.replace(/\s+/g, ' ').trim().slice(0, 240);
-  const title = named.trim().slice(0, 80) || TITLES[kind] || (kind.startsWith('join_request') ? 'Join request' : 'Ignite Club HQ');
+  // Only the signed-in recipient can unlock a private name. Never display its
+  // internal reference on the lock screen or send it as a Firebase title.
+  const safeName = named.startsWith('pii-display-name:') ? (named.split(' · ')[1] ?? '') : named;
+  const title = safeName.trim().slice(0, 80) || TITLES[kind] || (kind.startsWith('join_request') ? 'Join request' : 'Ignite Club HQ');
   return { title, body: clean || 'You have a new update.' };
 }
 

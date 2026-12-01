@@ -1790,6 +1790,9 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     signOut: async () => {
       if (signingOutRef.current) return;
       signingOutRef.current = true;
+      try {
+      const { withEncryptedSendLogout } = await import('@/live/privateChat/sendLogout');
+      await withEncryptedSendLogout(principal ?? '', async () => {
       setSigningOut(true);
       // Retire mounted pages before clearing queries/delegations. Otherwise
       // their still-enabled observers restart reads as the identity disappears.
@@ -1846,6 +1849,15 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       setSession(null);
       signingOutRef.current = false;
       setSigningOut(false);
+      }
+      });
+      } catch (error) {
+        signingOutRef.current = false;
+        const [{ toast }, { EncryptedSendLogoutError }] = await Promise.all([
+          import('sonner'), import('@/live/privateChat/sendLogout'),
+        ]);
+        if (!(error instanceof EncryptedSendLogoutError)) console.warn('[Auth] Sign-out failed:', error);
+        toast.error(error instanceof EncryptedSendLogoutError ? error.message : 'Sign-out could not finish. Please try again.');
       }
     },
     refreshProfile: async (savedIcpProfile?: IcpIdentityProfile) => {

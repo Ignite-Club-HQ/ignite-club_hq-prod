@@ -86,6 +86,15 @@ module {
     registry.add(conversation_id, updated);
     #Ok(updated)
   };
+  // A participant whose claimed spare package is a session member consented
+  // in advance; never applies to a session that has already been welcomed.
+  public func presume(registry : Registry, conversation_id : Text, owner : Principal) : ?Session {
+    let session = registry.get(conversation_id) ?? return null;
+    if (session.welcome != null or session.accepted.any(func p = p == owner) or
+      not session.members.any(func m = m.owner == owner)) return ?session;
+    let updated = { session with accepted = session.accepted.concat([owner]) };
+    registry.add(conversation_id, updated); ?updated
+  };
   public func welcome(registry : Registry, devices : Devices.Registry, caller : Principal,
     conversation_id : Text, device_id : Text, expected : Nat64, ciphertext : Blob) : Result<Session> {
     let session = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");

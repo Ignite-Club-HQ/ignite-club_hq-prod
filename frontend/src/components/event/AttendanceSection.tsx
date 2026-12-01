@@ -25,7 +25,7 @@ import { cn } from "@/lib/utils";
 import { EventViewMemberRow } from "@/components/EventViewMemberRow";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveReminderLog, isLiveReachable, recordLiveReminderSent } from "@/live/features/events";
+import { getLiveReminderLog, isLiveReachable, recordLiveReminderSent, sendLiveEventReminders, sendLiveIndividualEventReminder } from "@/live/features/events";
 import { useEventViewsAdmin } from "@/hooks/useEventViews";
 
 interface AttendanceCounts {
@@ -259,6 +259,29 @@ export function AttendanceSection({
     if (isPerUser) setSendingForUser(targets[0]);
     else setIsSending(true);
     try {
+      if (isFeatureRoutedToIcp("events")) {
+        // ICP: events_domain queues the reminder (in-app + phone alert)
+        // through notification_queue; no Supabase edge function involved.
+        const queued = await withFeatureBackend("events", {
+          supabase: async () => 0,
+          icp: async (ctx) => {
+            const count = isPerUser
+              ? Number(await sendLiveIndividualEventReminder(ctx, eventId, targets[0]))
+              : Number(await sendLiveEventReminders(ctx, eventId));
+            if (count > 0) {
+              await Promise.all(
+                targets.map((userId) => recordLiveReminderSent(ctx, eventId, channels, userId).catch(() => undefined)),
+              );
+            }
+            return count;
+          },
+        }, { eventId });
+        toast(queued > 0
+          ? { title: "Reminder sent", description: `Sent to ${queued} member${queued === 1 ? "" : "s"}.` }
+          : { title: "No reminder sent", description: "Everyone eligible has already been reminded in the last 24 hours." });
+        if (!isPerUser) refetchLastReminder();
+        return;
+      }
       const { data, error } = await supabase.functions.invoke(
         "send-event-view-reminder",
         {

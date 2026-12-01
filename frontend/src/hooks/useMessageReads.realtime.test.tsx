@@ -1,13 +1,15 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { channel, removeChannel, from, onAuthStateChange, channels, mutationCalls, mutationOptions, mode, listLiveReadReceipts, listBroadcastReaders, markLiveRead } = vi.hoisted(() => ({
+const { channel, removeChannel, from, onAuthStateChange, channels, mutationCalls, mutationOptions, mode, listLiveReadReceipts, listBroadcastReaders, markLiveRead, markChatRead, queryClient } = vi.hoisted(() => ({
   channel: vi.fn(), removeChannel: vi.fn(), from: vi.fn(), onAuthStateChange: vi.fn(), channels: new Map<string, any>(), mutationCalls: [] as string[][],
   mutationOptions: [] as any[],
   mode: process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase",
   listLiveReadReceipts: vi.fn(),
   listBroadcastReaders: vi.fn(),
   markLiveRead: vi.fn(),
+  markChatRead: vi.fn(),
+  queryClient: { invalidateQueries: vi.fn() },
 }));
 const supabaseMode = mode === "supabase";
 vi.mock("@/integrations/supabase/client", () => ({
@@ -34,11 +36,13 @@ vi.mock("@/lib/profileCache", () => ({
   selectCachedProfileById: vi.fn().mockResolvedValue({ data: null }),
 }));
 vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => queryClient,
   useMutation: (options: any) => {
     mutationOptions.push(options);
     return { mutate: vi.fn((ids: string[]) => { mutationCalls.push(ids); options.onMutate?.(ids); }) };
   },
 }));
+vi.mock('@/lib/markChatScopeRead', () => ({ markChatScopeNotificationsRead: markChatRead }));
 
 import { useMessageReads } from "./useMessageReads";
 
@@ -171,6 +175,28 @@ describe.runIf(supabaseMode)("useMessageReads realtime scoping", () => {
 });
 
 describe.runIf(!supabaseMode)("useMessageReads ICP receipt polling", () => {
+  it('clears encrypted DM indicators and notifications after the read frontier is saved', async () => {
+    renderHook(() => useMessageReads('dm', 'encrypted-dm', ['ciphertext-id'], 'reader'));
+    const mutation = mutationOptions[0];
+    await act(async () => mutation.mutationFn(['ciphertext-id']));
+    expect(markLiveRead).toHaveBeenCalledWith({ identity: {}, target: {} }, 'encrypted-dm', 'ciphertext-id');
+    mutation.onSuccess();
+    expect(markChatRead).toHaveBeenCalledWith(expect.objectContaining({ userId: 'reader', scope: { kind: 'dm', conversationId: 'encrypted-dm' }, queryClient }));
+    const args = markChatRead.mock.calls[0][0];
+    args.refreshUnreadCount();
+    expect(queryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: ['unread-count', 'reader'] });
+  });
+  it('releases failed encrypted read IDs so opening the message can try again', () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() => useMessageReads('dm', 'retry-dm', ['retry-ciphertext'], 'retry-reader'));
+    act(() => { result.current.markMessagesAsRead(['retry-ciphertext']); vi.advanceTimersByTime(1000); });
+    act(() => mutationOptions[0].onError(new Error('offline'), ['retry-ciphertext']));
+    act(() => { result.current.markMessagesAsRead(['retry-ciphertext']); vi.advanceTimersByTime(1000); });
+    expect(mutationCalls).toEqual([['retry-ciphertext'], ['retry-ciphertext']]);
+    expect(markChatRead).not.toHaveBeenCalled();
+    unmount();
+    vi.useRealTimers();
+  });
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
@@ -228,7 +254,7 @@ describe.runIf(!supabaseMode)("useMessageReads ICP receipt polling", () => {
   });
 
   it("marks the last visible message through the canister read-frontier API", async () => {
-    const { result } = renderHook(() => useMessageReads(
+    renderHook(() => useMessageReads(
       "team", "team-1", ["message-1", "message-2"], "user-1",
     ));
     const mutation = mutationOptions[0];

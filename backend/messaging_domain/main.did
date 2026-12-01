@@ -125,10 +125,15 @@ type Result__1 =
    Err: text;
    Ok: Account;
  };
-type Result_6 = 
+type Result_7 = 
  variant {
    Err: text;
    Ok: Offer;
+ };
+type Result_6 = 
+ variant {
+   Err: text;
+   Ok: nat;
  };
 type Result_5 = 
  variant {
@@ -384,6 +389,7 @@ type Main =
        Ok: BroadcastResult;
      });
    can_dm_user: (other: principal) -> (bool) query;
+   claim_private_chat_package: (conversation_id: text) -> (Result_7);
    close_poll: (poll_id: text) -> (variant {
                                      Err: text;
                                      Ok: Poll;
@@ -795,7 +801,8 @@ type Main =
                                                   Ok;
                                                 });
    publish_private_chat_package: (conversation_id: text, offer: Offer) ->
-    (Result_6);
+    (Result_7);
+   publish_private_chat_spares: (offers: vec Offer) -> (Result_6);
    publish_private_chat_welcome: (conversation_id: text, device_id: text,
     expected: nat64, ciphertext: blob) -> (Result_1);
    purge_club_snapshot: (club: text) -> (variant {
@@ -1047,6 +1054,7 @@ type Main =
    read_private_chat_devices: () -> (Result__1);
    read_private_chat_packages: (conversation_id: text) -> (Result_3);
    read_private_chat_setup: (conversation_id: text) -> (Result_2);
+   read_private_chat_spare_count: () -> (nat) query;
    read_private_chat_state: (conversation_id: text, device_id: text) ->
     (Result_1);
    read_private_name_preparation: (request: Request) ->

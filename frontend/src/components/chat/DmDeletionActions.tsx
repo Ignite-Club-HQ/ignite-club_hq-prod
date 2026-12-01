@@ -54,7 +54,12 @@ export function DmDeletionDialogHost() {
       request.onDeleted();
     } catch (error) {
       console.error('[dm-delete] failed', error);
-      toast.error('The conversation couldn’t be deleted. Check your connection and try again.');
+      const raw = error instanceof Error ? error.message : String(error);
+      toast.error(/app admin required/i.test(raw)
+        ? 'Only app admins can delete a conversation for both people.'
+        : /not found/i.test(raw)
+          ? 'This conversation no longer exists. Pull to refresh your messages.'
+          : 'The conversation couldn’t be deleted. Check your connection and try again.');
     } finally { setDeleting(false); }
   };
 

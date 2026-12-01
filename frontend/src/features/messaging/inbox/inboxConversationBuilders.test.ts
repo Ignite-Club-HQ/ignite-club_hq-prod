@@ -172,6 +172,17 @@ describe("messaging inbox conversation builders", () => {
     });
   });
 
+  it('keeps the confirmed preview date separate from newer encrypted inbox activity', () => {
+    const row = buildDirectMessageInboxConversation({
+      conversation: { id: 'dm', updated_at: '2026-12-01T01:30:00.000Z', last_message: {
+        text: 'Confirmed reply', created_at: '2026-12-01T01:20:00.000Z', encrypted_preview_loading: true,
+      } }, currentUserId: 'me', unreadCount: 1, isSupport: false,
+    });
+    expect(row.lastActivity).toBe('2026-12-01T01:30:00.000Z');
+    expect(row.lastMessage?.created_at).toBe('2026-12-01T01:20:00.000Z');
+    expect(row.lastMessage?.encrypted_preview_loading).toBe(true);
+  });
+
   it("normalizes club-admin author and empty-text/image previews", () => {
     const base = {
       id: "admin-1",

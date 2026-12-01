@@ -241,6 +241,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
+  'claim_private_chat_package' : ActorMethod<[string], Result_7>,
   'close_poll' : ActorMethod<[string], { 'Ok' : Poll } | { 'Err' : string }>,
   'complete_private_chat_device_enrollment' : ActorMethod<
     [Challenge, Uint8Array, [] | [Uint8Array]],
@@ -636,7 +637,8 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_6>,
+  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_7>,
+  'publish_private_chat_spares' : ActorMethod<[Array<Offer>], Result_6>,
   'publish_private_chat_welcome' : ActorMethod<
     [string, string, bigint, Uint8Array],
     Result_1
@@ -891,6 +893,7 @@ export interface Main {
   'read_private_chat_devices' : ActorMethod<[], Result__1>,
   'read_private_chat_packages' : ActorMethod<[string], Result_3>,
   'read_private_chat_setup' : ActorMethod<[string], Result_2>,
+  'read_private_chat_spare_count' : ActorMethod<[], bigint>,
   'read_private_chat_state' : ActorMethod<[string, string], Result_1>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
@@ -1369,7 +1372,9 @@ export type Result_4 = { 'Ok' : Page } |
   { 'Err' : string };
 export type Result_5 = { 'Ok' : [] | [Receipt] } |
   { 'Err' : string };
-export type Result_6 = { 'Ok' : Offer } |
+export type Result_6 = { 'Ok' : bigint } |
+  { 'Err' : string };
+export type Result_7 = { 'Ok' : Offer } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Account } |
   { 'Err' : string };

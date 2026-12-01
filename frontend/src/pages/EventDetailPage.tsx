@@ -1002,7 +1002,7 @@ export default function EventDetailPage() {
         );
 
         const STAFF_ROLES = new Set(["team_admin", "coach", "club_admin", "app_admin"]);
-        const adultGrants = scoped.filter((g) => STAFF_ROLES.has(g.role) || goingAdultIds.has(g.account_id));
+        const adultGrants = scoped.filter((g) => STAFF_ROLES.has(g.role) || goingAdultIds.has(g.account_id) || goingAdultIds.has(g.account_id.replace(/^principal:/, "")));
         const profileIds = Array.from(new Set(adultGrants.map((g) => g.account_id)));
         const profiles = profileIds.length > 0 && event?.club_id ? await withReadDeadline(readRelationshipProfiles(ctx, profileIds, { kind: 'club', resource: event.club_id }), "Loading player names", 20_000) : [];
         const profileMap = new Map(profiles.map((p: any) => [p.account_id, p]));
@@ -1117,18 +1117,25 @@ export default function EventDetailPage() {
         const scoped = event?.team_id
           ? grants.filter((g) => Array.isArray(g.team) && g.team[0] === event.team_id)
           : grants;
+        // Grant ids arrive as "principal:<text>" while RSVPs use the bare
+        // principal; normalize so a member's roles and RSVP join up.
+        const bare = (id: string) => id.replace(/^principal:/, "");
         const profileIds = Array.from(new Set(scoped.map((g) => g.account_id)));
-        const profiles = profileIds.length > 0 && event?.club_id ? await readRelationshipProfiles(ctx, profileIds, { kind: 'club', resource: event.club_id }) : [];
-        const profileMap = new Map(profiles.map((p: any) => [p.account_id, p]));
+        // Same club-scoped name reader as the member list; a missing name
+        // must never drop the member (that hid players unless "Show all roles").
+        const profiles: any[] = profileIds.length > 0
+          ? await listLiveProfilesByIds(ctx, profileIds, { clubId: event!.club_id! }).catch(() => [])
+          : [];
+        const profileMap = new Map(profiles.map((p: any) => [bare(p.account_id), p]));
         const rows: EventMemberRoleRow[] = scoped.map((g) => {
-          const p = profileMap.get(g.account_id);
+          const id = bare(g.account_id);
+          const p = profileMap.get(id);
+          const name = p?.display_name && !String(p.display_name).startsWith("pii-") ? p.display_name : "Member";
           return {
-            user_id: g.account_id,
+            user_id: id,
             role: g.role,
             team_id: Array.isArray(g.team) && g.team.length > 0 ? g.team[0] : null,
-            profiles: p
-              ? { id: g.account_id, display_name: p.display_name, avatar_url: p.avatar_ref?.[0] ?? null }
-              : null,
+            profiles: { id, display_name: name, avatar_url: p?.avatar_ref?.[0] ?? null },
           } as EventMemberRoleRow;
         });
         return buildEventMemberRoster(rows, null);
