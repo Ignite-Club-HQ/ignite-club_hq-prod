@@ -3,7 +3,10 @@ const m = vi.hoisted(() => ({ scopes: [] as unknown[], mark: vi.fn(), remove: vi
 vi.mock('../groupActivation', () => ({ SHIPPED_GATES: {}, activationStatus: () => ({ active: true }) }));
 vi.mock('../generalActivation', () => ({ routingActive: async () => true, generalRoutingStatus: async () => ({ active: true, missing: [] }), cachedGeneralRoutingActive: () => true, clearGeneralRoutingCache: () => {} }));
 vi.mock('../domains', () => ({ connectLiveNotificationQueue: async () => ({ actor: {
-  list_inbox: async () => ({ Ok: [{ id: 'n1', read: false }, { id: 'n2', read: true }] }),
+  list_inbox: async () => ({ Ok: [
+    { id: 'n1', read: false, body: 'Notice', kind: 'system', club: 'club-a', created_at_ms: 1n },
+    { id: 'n2', read: true, body: 'Notice', kind: 'system', club: 'club-a', created_at_ms: 0n },
+  ] }),
   mark_read: m.mark, delete_notification: m.remove,
 } }) }));
 vi.mock('../internetIdentityAuth', () => ({ getCurrentInternetIdentityConfirmed: async () => ({ getPrincipal: () => ({ toText: () => 'user' }) }) }));

@@ -864,6 +864,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [ ] Verify this follow-up's DEV deployment and real two-account/physical-phone latency/cost acceptance; no usable member Internet Identity sessions or physical phone are available here.
 
 ## Same-device encrypted account switching
+- [x] Correct selected-club notification reads to resolve chat conversation IDs and shared DM membership before filtering instead of dropping encrypted alerts at the queue.
+- [ ] Verify encrypted alert arrival in the signed-in DEV bell and physical phone; blocked on existing Internet Identity sessions/phone access and deployment of the messaging notification hook.
 - [x] Verify account-runtime A/B/A isolation and offline real-WASM two-account switching in one persistent browser: separate sealed keys, five exact ciphertext-only messages, restored history, signed-out connection refusal, no codes and no repeated established setup. Twelve phone-emulated Chromium groups pass; real DEV sign-in is not claimed.
 - [x] Document one-device setup and retain the real-account/physical-phone acceptance hold; no PROD or native changes.
 - [ ] Real two-account same-browser DEV send/readback: requires Paul's existing Internet Identity sessions and phone; deployment of the no-code return correction also needs verification.
