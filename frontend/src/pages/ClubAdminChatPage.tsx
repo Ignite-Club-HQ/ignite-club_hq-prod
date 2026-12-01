@@ -943,7 +943,7 @@ function SupabaseClubAdminChatPage() {
           // current) on the canister before posting into it.
           const parsedThread = parseIcpClubAdminThreadId(conversationId);
           if (parsedThread) await ensureLiveClubAdminThread(ctx, parsedThread.clubId, parsedThread.member);
-          inserted = await sendLiveMessage(ctx, conversationId!, text, `${conversationId}:${user!.id}:${Date.now()}`, attachment, replyToId ?? null);
+          inserted = await sendLiveMessage(ctx, conversationId!, text, `ca:${crypto.randomUUID()}`, attachment, replyToId ?? null); // canister caps keys at 128 chars; thread ids already carry club + member
           void recordLiveMessageSent(ctx, conversationId!, user!.id).catch(() => { /* best-effort engagement counter */ });
         },
       }, clubAdminThreadScope(conversationId));
