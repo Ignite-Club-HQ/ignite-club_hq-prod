@@ -1,3 +1,5 @@
+import VetKeysDmScope "VetKeysDmScope";
+import VetKeysDmAuthority "VetKeysDmAuthority";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -1430,6 +1432,27 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   };
 
+
+  // Experimental DM key endpoint: disabled unless explicitly configured.
+  public shared ({ caller }) func get_dm_vetkey(authority : Principal, conversation : Text, transport : Blob) : async { #Ok : Blob; #Err : Text } {
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") != ?"1") return #Err("DM vetKeys disabled");
+    let configured = switch (Runtime.envVar<system>("IGNITE_DM_MESSAGING_AUTHORITY")) {
+      case null null;
+      case (?id) ?Principal.fromText(id);
+    };
+    if (not VetKeysDmAuthority.permitted(configured, authority) or caller.isAnonymous() or transport.size() != 48) return #Err("DM key access denied");
+    let ?input = VetKeysDmScope.input(authority, conversation) else return #Err("Invalid DM scope");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      let messaging : actor { authorize_dm_vetkey : shared (Principal, Text) -> async Bool } = actor(Principal.toText(authority));
+      await admitAccount(caller);
+      if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation))) return #Err("DM key access denied");
+      let encrypted = await encryptionDeriveKey<system>(input, VetKeysDmScope.context(), vetkdKeyId<system>(), transport);
+      await admitAccount(caller);
+      if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation)) or removalReceiver.denied(caller)) return #Err("DM key access changed");
+      #Ok(encrypted)
+    } catch (_) { #Err("DM key service unavailable") } finally { removalReceiver.leave(caller) }
+  };
 
   // ==================== Public Methods ====================
 
