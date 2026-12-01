@@ -32,14 +32,12 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
-import { readEncryptedThread, subscribeEncryptedThreads, subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
-import { mergeRestored, readRestoredThread, subscribeRestoredThreads } from "@/live/privateChat/chatBackup";
-import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, encryptedDmSendHoldMessage, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
+import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
-import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from "@/components/ui/alert-dialog";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
@@ -118,6 +116,7 @@ import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 const MESSAGES_PER_PAGE = ICP_DM_FIRST_PAGE_SIZE;
 
 interface DirectMessage {
+  encryptedDelivery?: "sending" | "failed";
   id: string;
   text: string;
   image_url: string | null;
@@ -259,10 +258,12 @@ const mergeDirectMessages = (
 };
 
 export default function DirectMessagePage() {
-  return <LegacyDirectMessagePage />;
+  const { conversationId } = useParams<{ conversationId: string }>();
+  const { user } = useAuth();
+  return <DirectMessageThread key={JSON.stringify([user?.id, conversationId])} />;
 }
 
-function LegacyDirectMessagePage() {
+function DirectMessageThread() {
   // [chat-perf-diag] track mount/unmount lifetime
   React.useEffect(() => {
     const k = noteChatMount("DirectMessage", null);
@@ -273,26 +274,9 @@ function LegacyDirectMessagePage() {
   const navigate = useNavigate();
   const { user: encUser } = useAuth();
   // Encryption is added to THIS screen (ICP only): sends encrypt, received messages decrypt.
-  const encryption = useEncryptedDm(encUser?.id, conversationId, useIcpLab);
-  const [replaceDeviceOpen, setReplaceDeviceOpen] = useState(false);
-  const [replacingDevice, setReplacingDevice] = useState(false);
+  const encryption = useEncryptedDm(encUser?.id, conversationId, resolveAuthBackend() === "icp");
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
-  const liveEncSnapshot = useEncryptedDmSnapshot(encSession);
-  // Until the session is secured, show this session's already-decrypted thread (memory only).
-  // Re-read when the background setup decrypts this chat while we are still securing it.
-  const [threadTick, setThreadTick] = useState(0);
-  useEffect(() => subscribeEncryptedThreads((id) => { if (id === conversationId) setThreadTick((t) => t + 1); }), [conversationId]);
-  const encSnapshotBase = useMemo(() => {
-    if (liveEncSnapshot.messages.length || liveEncSnapshot.phase !== "locked") return liveEncSnapshot;
-    const remembered = readEncryptedThread(conversationId);
-    return remembered.length ? { ...liveEncSnapshot, messages: remembered } : liveEncSnapshot;
-  }, [liveEncSnapshot, conversationId, threadTick]);
-  // History restored from the member's own encrypted backup sits under the live thread (memory only).
-  const restoredTick = useSyncExternalStore(subscribeRestoredThreads, () => readRestoredThread(encUser?.id, conversationId), () => readRestoredThread(encUser?.id, conversationId));
-  const encSnapshotWithRestored = useMemo(() => restoredTick.length
-    ? { ...encSnapshotBase, messages: mergeRestored(encSnapshotBase.messages, restoredTick, (m) => ({ ...m, delivery: "confirmed" as const }) as unknown as (typeof encSnapshotBase.messages)[number]) }
-    : encSnapshotBase, [encSnapshotBase, restoredTick]);
-  const encSnapshot = encSnapshotWithRestored;
+  const encSnapshot = useEncryptedDmSnapshot(encSession);
   const encryptedDm = encryption.status !== "off";
   // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
   const encOptimistic = useSyncExternalStore(
@@ -303,7 +287,7 @@ function LegacyDirectMessagePage() {
   // A send left behind by an earlier visit settles once this visit's history shows it.
   useEffect(() => {
     if (!encUser?.id || !conversationId) return;
-    for (const o of encOptimistic) if (isOptimisticSettled(o, encSnapshot.messages, undefined)) dropPendingEncryptedSend(encUser.id, conversationId, o.id);
+    for (const o of encOptimistic) if (isOptimisticSettled(o, encSnapshot.messages)) dropPendingEncryptedSend(encUser.id, conversationId, o.id);
   }, [encOptimistic, encSnapshot.messages, encUser?.id, conversationId]);
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
@@ -319,13 +303,13 @@ function LegacyDirectMessagePage() {
   );
   const mountTsRef = useRef<number>(Date.now());
   const perfLoggedRef = useRef<boolean>(false);
-  const [message, setMessage, clearDraft] = useChatDraft(conversationId);
+  const [message, setMessage, clearDraft] = useChatDraft(encryptedDm ? undefined : conversationId);
   const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
-  const scheduleTarget: ScheduleTarget | null = conversationId
+  const scheduleTarget: ScheduleTarget | null = conversationId && !encryptedDm
     ? { chat_type: "direct", conversation_id: conversationId }
     : null;
   const { hasAccess: hasSchedulePro, isLoading: scheduleProLoading } = useScheduleProAccess(scheduleTarget);
-  const [replyTo, setReplyTo] = useChatDraftReply<DirectMessage>(conversationId);
+  const [replyTo, setReplyTo] = useChatDraftReply<DirectMessage>(encryptedDm ? undefined : conversationId);
   const [editingMessage, setEditingMessage] = useState<{ id: string; text: string } | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [hasOlderMessages, setHasOlderMessages] = useState(true);
@@ -415,7 +399,7 @@ function LegacyDirectMessagePage() {
       () => virtualHandleRef.current,
       setHighlightedMessageId,
       {
-        tryLoadOlder: encryptedDm ? undefined : () => loadOlderMessagesRef.current?.(),
+        tryLoadOlder: () => loadOlderMessagesRef.current?.(),
         refetchLatest: () => encryptedDm
           ? void encryptedJumpSessionRef.current?.refresh().catch(() => undefined)
           : void queryClient.invalidateQueries({ queryKey: ["dm-messages", conversationId] }),
@@ -678,7 +662,7 @@ function LegacyDirectMessagePage() {
   const eagerInvalidateDm = isChatEagerInvalidateEnabled("dm");
   const invalidateGateDm = eagerInvalidateDm ? !!user?.id : authReady;
   useEffect(() => {
-    if (!conversationId || !invalidateGateDm) return;
+    if (!conversationId || !invalidateGateDm || encryptedDm) return;
     const key = ["dm-messages", conversationId];
     if (shouldSkipChatMountInvalidate(queryClient, key, `dm:${conversationId}`)) return;
     let cancelled = false;
@@ -688,7 +672,7 @@ function LegacyDirectMessagePage() {
       queryClient.invalidateQueries({ queryKey: key });
     })();
     return () => { cancelled = true; };
-  }, [conversationId, invalidateGateDm, queryClient, eagerInvalidateDm]);
+  }, [conversationId, invalidateGateDm, queryClient, encryptedDm, eagerInvalidateDm]);
 
   // Fetch messages with cache support
   const { data: messagesData, isLoading: messagesLoading } = useQuery<{ messages: DirectMessage[]; hasOlderMessages: boolean }>({
@@ -813,7 +797,7 @@ function LegacyDirectMessagePage() {
     // Session token is sufficient (same as Team/Club/Group) — waiting on the
     // full profile fetch (`authReady`) strands the thread when auth is still
     // settling after an Android resume.
-    enabled: !!conversationId && !!user?.id,
+    enabled: !!conversationId && !!user?.id && !encryptedDm,
     staleTime: 1000 * 60 * 5,
     gcTime: 1000 * 60 * 60 * 24,
     refetchOnMount: "always", // Force refetch on every mount (true is a no-op while staleTime is unmet) so reactions/messages added while away are picked up
@@ -898,7 +882,7 @@ function LegacyDirectMessagePage() {
     setLocalMessages,
   });
   const hasMeaningfulLocal = (localMessages?.length ?? 0) >= 2;
-  const showLoading = !(encryptedDm && (encSnapshot.messages.length > 0 || encOptimistic.length > 0)) && (
+  const showLoading = encryptedDm ? encryption.status === "loading" || encSnapshot.phase === "loading" : (
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
     (messagesLoading && !messagesData && !hasMeaningfulLocal));
 
@@ -957,8 +941,8 @@ function LegacyDirectMessagePage() {
     (authorId ? getProfile(authorId)?.display_name : null) || fallback || null;
 
   // Read tracking for DMs
-  const readableMessages = useMemo(() => encryptedDm ? encryptedReadableMessages(encSnapshotBase.messages) : localMessages,
-    [encryptedDm, encSnapshotBase.messages, localMessages]);
+  const readableMessages = useMemo(() => encryptedDm ? encryptedReadableMessages(encSnapshot.messages) : localMessages,
+    [encryptedDm, encSnapshot.messages, localMessages]);
   const messageIds = useMemo(() => (readableMessages || []).map(m => m.id).filter(id => !id.startsWith("temp-")), [readableMessages]);
   const { readCounts, readFrontier, markMessagesAsRead } = useMessageReads("dm", conversationId || "", messageIds, user?.id);
 
@@ -1201,8 +1185,8 @@ function LegacyDirectMessagePage() {
   }, [conversationId, isLoadingOlder, hasOlderMessages, queryClient, dmQueryKey, reconcileScope]);
 
   useEffect(() => {
-    loadOlderMessagesRef.current = loadOlderMessages;
-  }, [loadOlderMessages]);
+    loadOlderMessagesRef.current = encryptedDm ? encSession?.loadOlder ?? null : loadOlderMessages;
+  }, [encSession, encryptedDm, loadOlderMessages]);
 
 
   useEffect(() => {
@@ -1495,7 +1479,7 @@ function LegacyDirectMessagePage() {
     keepComposerFocusedThroughSend(composerRef.current);
 
     if (!message.trim() && !dmImageUrl && !pendingNewsId) return;
-    if (editingMessage) {
+    if (editingMessage && !encryptedDm) {
       updateMessageMutation.mutate();
       return;
     }
@@ -1507,33 +1491,13 @@ function LegacyDirectMessagePage() {
     }
     stopTyping();
     if (encryptedDm) {
-      // Never fall back to an unencrypted send for an encrypted chat.
-      if (!encSession) { toast.message(encryptedDmSendHoldMessage(encryption, otherUser?.display_name)); return; }
+      if (!encSession || encSnapshot.phase !== "ready") { toast.message("Encrypted chat is unavailable. Try again."); return; }
       const submitted = message.trim();
+      if (!submitted) return;
+      if (new TextEncoder().encode(submitted).length > 16_384) { toast.error("This message is too long."); return; }
+      const item: OptimisticEncryptedMessage = { id: crypto.randomUUID(), body: submitted, sentAtMs: Date.now(), status: "sending" };
+      submitEncrypted(item);
       setMessage("");
-      clearDraft?.();
-      // Show the message instantly; confirm quietly. An unclear delivery is
-      // checked by exact readback (never re-sent); only a definite miss fails.
-      const item: OptimisticEncryptedMessage = { id: `enc-pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, body: submitted, sentAtMs: Date.now(), status: "sending" };
-      const owner = encUser?.id ?? "", chatId = conversationId ?? "";
-      addPendingEncryptedSend(owner, chatId, item);
-      const drop = () => dropPendingEncryptedSend(owner, chatId, item.id);
-      const settle = async () => {
-        for (let attempt = 0; attempt < 4; attempt++) {
-          await new Promise((r) => setTimeout(r, attempt === 0 ? 0 : 4000));
-          await encSession.refresh().catch(() => undefined);
-          const snap = encSession.getSnapshot();
-          if (isOptimisticSettled(item, snap.messages, undefined)) { drop(); return; }
-          // Chat left/reopened mid-send: keep the bubble; the reopened chat's
-          // history (sealed outbox, exact readback) settles it.
-          if (snap.phase === "closed") return;
-          if (snap.phase === "ready") break; // definitely not on the server
-        }
-        drop();
-        setMessage((cur) => cur || submitted);
-        toast.error("Message didn't send. It's back in the box — tap send to try again.");
-      };
-      void encSession.send(submitted).then((ok) => { if (ok) drop(); else void settle(); }, () => void settle());
       return;
     }
     const baseText = message.trim();
@@ -1552,6 +1516,17 @@ function LegacyDirectMessagePage() {
     setPendingNewsId(null);
   };
 
+
+  const submitEncrypted = (item: OptimisticEncryptedMessage) => {
+    if (!encSession || !encUser?.id || !conversationId || encSnapshot.phase !== "ready") return;
+    const owner = encUser.id;
+    const chat = conversationId;
+    addPendingEncryptedSend(owner, chat, { ...item, status: "sending" });
+    void encSession.send(item.id, item.body, item.status === "failed").then(ok => {
+      if (ok) dropPendingEncryptedSend(owner, chat, item.id);
+      else failPendingEncryptedSend(owner, chat, item.id);
+    });
+  };
 
   // Real-time subscription for messages, deletions, edits, and reactions
   const subscribeDmUpdates = useCallback(() => {
@@ -1730,7 +1705,7 @@ function LegacyDirectMessagePage() {
   useDirectMessageUpdates({
     conversationId,
     userId: user?.id,
-    enabled: authReady,
+    enabled: authReady && !encryptedDm,
     messagingOnIcp: useIcpLab,
     queryClient,
     subscribeSupabase: subscribeDmUpdates,
@@ -1740,7 +1715,7 @@ function LegacyDirectMessagePage() {
     searchQuery,
     loadedMessages: localMessages,
     setMessages: (updater) => setLocalMessages((prev) => updater(prev)),
-    enabled: !!conversationId,
+    enabled: !!conversationId && !encryptedDm,
     cacheKey: `dm:${conversationId ?? ""}`,
     fetcher: async (q, signal) =>
       createChatHistorySearchFetcher<DirectMessage>({
@@ -1752,12 +1727,17 @@ function LegacyDirectMessagePage() {
 
   const filteredMessages = useMemo(
     () => filterChatMessagesForSearch(encryptedDm
-      ? [...encSnapshot.messages, ...encOptimistic.filter((o) => !isOptimisticSettled(o, encSnapshot.messages, undefined))
-          .map((o) => ({ id: o.id, body: o.body, sentAtMs: o.sentAtMs, author: encUser?.id ?? "", delivery: "unconfirmed" as const }))].map((m) => ({
-          id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
-          author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
-          __encryptedPending: m.delivery === "unconfirmed",
-        }) as unknown as DirectMessage)
+      ? [
+          ...encSnapshot.messages.map(m => ({
+            id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
+            author_id: m.author, conversation_id: conversationId!, reply_to_id: null, reactions: [],
+          })),
+          ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
+            id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
+            author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: null, reactions: [],
+            encryptedDelivery: item.status,
+          })),
+        ]
       : localMessages, searchQuery),
     [encryptedDm, encSnapshot, encOptimistic, encUser?.id, conversationId, localMessages, searchQuery],
   );
@@ -1857,7 +1837,7 @@ function LegacyDirectMessagePage() {
             ? "Ignite Support"
             : otherUser?.display_name || rememberedThreadLabel?.title || (otherUserLoading ? "…" : "Unknown User")
         }
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption, otherUser?.display_name)}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption)}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         showOnlineDot={!isIgniteSupportConversation && isOtherUserOnline}
         onOpenDetails={() => setDetailsOpen(true)}
@@ -1889,30 +1869,12 @@ function LegacyDirectMessagePage() {
         }
       />
 
-      {encryption.status === "setting-up" && encryption.error && (
+      {(encryption.status === "error" || encSnapshot.phase === "error") && (
         <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
-          {encryption.error}{encryption.final ? "" : " We’ll keep trying. Nothing will be sent unencrypted."}
-          {encryption.replaceDevice ? <Button variant="outline" size="sm" className="ml-2" disabled={replacingDevice} onClick={() => setReplaceDeviceOpen(true)}>Move encrypted chats here</Button>
-            : encryption.reconnect ? <Button variant="outline" size="sm" className="ml-2" onClick={encryption.reconnect}>Reconnect encryption</Button> : null}
+          Encrypted chat unavailable.
+          <Button variant="outline" size="sm" className="ml-2" onClick={encryption.status === "error" ? encryption.retry : () => void encSession?.refresh()}>Try again</Button>
         </div>
       )}
-
-      <AlertDialog open={replaceDeviceOpen} onOpenChange={setReplaceDeviceOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Move encrypted chats to this device?</AlertDialogTitle>
-            <AlertDialogDescription>Your other registered browser or phone will stop receiving new encrypted messages. Existing conversations and saved history are kept. Earlier messages can only be restored with keys already on this device or your personal backup recovery key.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep my existing device</AlertDialogCancel>
-            <AlertDialogAction disabled={replacingDevice} onClick={() => {
-              if (encryption.status !== 'setting-up' || !encryption.replaceDevice) return;
-              setReplacingDevice(true);
-              void encryption.replaceDevice().finally(() => setReplacingDevice(false));
-            }}>Confirm move</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <ChatCatchUp
         scope_type="direct"
@@ -1930,7 +1892,7 @@ function LegacyDirectMessagePage() {
         chatType={isIgniteSupportConversation ? "support" : "dm"}
         chatId={conversationId!}
         name={isIgniteSupportConversation ? "Ignite Support" : (otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User"))}
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption, otherUser?.display_name)}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption)}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         otherUserId={otherUserId || undefined}
       />
@@ -1968,9 +1930,9 @@ function LegacyDirectMessagePage() {
         ) : (
           <ChatMessagesScroller
             messages={filteredMessages || []}
-            hasOlderMessages={hasOlderMessages}
-            isLoadingOlder={isLoadingOlder}
-            onLoadOlder={loadOlderMessages}
+            hasOlderMessages={encryptedDm ? encSnapshot.hasOlder : hasOlderMessages}
+            isLoadingOlder={encryptedDm ? encSnapshot.loadingOlder : isLoadingOlder}
+            onLoadOlder={encryptedDm ? () => void encSession?.loadOlder() : loadOlderMessages}
             isPinned={isPinned}
             isKeyboardOpen={isKeyboardOpen}
             searchOpen={searchOpen}
@@ -2000,7 +1962,7 @@ function LegacyDirectMessagePage() {
                   >
                     <ChatMessage
                       actionsDisabled={encryptedDm}
-                      isPending={encryptedDm && !!(msg as any).__encryptedPending}
+                      isPending={encryptedDm && !!msg.encryptedDelivery}
                       id={msg.id}
                       text={isIgniteSupportConversation ? welcomeMessageForDisplay(msg.text) : msg.text}
                       imageUrl={msg.image_url}
@@ -2038,6 +2000,17 @@ function LegacyDirectMessagePage() {
                       groupedWithPrev={groupedWithPrev}
                       groupedWithNext={groupedWithNext}
                     />
+                    {msg.encryptedDelivery === "failed" && (
+                      <div className="flex justify-end gap-2 px-2">
+                        <Button variant="link" size="sm" disabled={encSnapshot.phase !== "ready"} onClick={() => {
+                          const item = encOptimistic.find(send => send.id === msg.id);
+                          if (item) submitEncrypted(item);
+                        }}>Retry delivery</Button>
+                        <Button variant="link" size="sm" onClick={() => {
+                          if (encUser?.id && conversationId) dropPendingEncryptedSend(encUser.id, conversationId, msg.id);
+                        }}>Dismiss</Button>
+                      </div>
+                    )}
                   </div>
                 </>
               );

@@ -12,7 +12,7 @@ vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: (_feature: string, 
 vi.mock('@/live/messagingCandidates', () => ({ fetchLiveMessagingCandidates: vi.fn() }));
 vi.mock('@/live/clubScopedNames', () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([['peer', 'Paul']]) }));
 vi.mock('@/live/privateChat/automaticSetup', () => ({ isAutomaticDevTarget: () => true }));
-vi.mock('@/live/domains', () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_private_chat_activity: f.activity } }) }));
+vi.mock('@/live/domains', () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_dm_vetkeys_activity: f.activity } }) }));
 vi.mock('@/live/privateChat/latestInboxPreview', async importOriginal => ({ ...await importOriginal<typeof import('@/live/privateChat/latestInboxPreview')>(), latestEncryptedInboxPreview: f.preview }));
 import { fetchIcpDirectConversations } from './inboxPreviewSources';
 
@@ -26,7 +26,7 @@ describe('encrypted DM inbox preview reads', () => {
   it('puts the latest decrypted message in the row before returning the inbox', async () => {
     f.preview.mockResolvedValue({ text: 'Latest reply', authorId: 'peer', sentAtMs: 1900, count: 2 });
     const [row] = await fetchIcpDirectConversations('me', () => []);
-    expect(f.preview).toHaveBeenCalledWith('me', 'dm', 2000, 2);
+    expect(f.preview).toHaveBeenCalledWith(expect.anything(), 'me', 'dm', 2000, 2);
     expect(row.last_message).toMatchObject({ text: 'Latest reply', author_id: 'peer', encrypted_message_count: 2 });
     expect(row.updated_at).toBe(new Date(2000).toISOString());
   });
@@ -37,12 +37,12 @@ describe('encrypted DM inbox preview reads', () => {
     expect(row.last_message).toMatchObject({ text: '', author_id: null, encrypted_message_count: 2 });
     expect(row.updated_at).toBe(new Date(2000).toISOString());
   });
-  it('leaves ordinary latest-message reads unchanged', async () => {
+  it('keeps native ICP activity separate from the ordinary message path', async () => {
     f.latest.mockResolvedValue({ messages: [{ body: 'Ordinary reply', created_at_ms: 3000n, sender: { toText: () => 'peer' } }] });
+    f.preview.mockResolvedValue({ text: 'Encrypted reply', authorId: 'peer', sentAtMs: 2000, count: 2 });
     const [row] = await fetchIcpDirectConversations('me', () => []);
-    expect(row.last_message.text).toBe('Ordinary reply');
-    expect(f.activity).not.toHaveBeenCalled();
-    expect(f.preview).not.toHaveBeenCalled();
+    expect(row.last_message.text).toBe('Encrypted reply');
+    expect(f.latest).not.toHaveBeenCalled();
   });
   it('keeps prior confirmed text and its timestamp while ordering by the newer activity', async () => {
     f.preview.mockResolvedValue({ text: 'Last confirmed reply', authorId: 'peer', sentAtMs: 1000, count: 1 });

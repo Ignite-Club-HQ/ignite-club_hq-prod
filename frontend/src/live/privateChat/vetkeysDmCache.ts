@@ -1,26 +1,30 @@
-export class DmKeyCache {
-  private generation = 0;
-  private entries = new Map<string, Promise<CryptoKey>>();
-  clear(): void {
-    this.generation++;
-    this.entries.clear();
+/** A bounded session-local cache. Invalidated in-flight material is discarded. */
+export class DmKeyCache<T> {
+  private readonly entries = new Map<string, Promise<T>>();
+
+  clear(): void { this.entries.clear(); }
+  invalidate(conversation: string): void { this.entries.delete(conversation); }
+  current(conversation: string, promise: Promise<T>): boolean {
+    return this.entries.get(conversation) === promise;
   }
-  get(scope: readonly [string, string, string, string, string], load: () => Promise<CryptoKey>): Promise<CryptoKey> {
-    const id = JSON.stringify(scope);
-    const existing = this.entries.get(id);
-    if (existing) return existing;
-    const generation = this.generation;
+
+  get(conversation: string, load: () => Promise<T>): Promise<T> {
+    const existing = this.entries.get(conversation);
+    if (existing) {
+      this.entries.delete(conversation);
+      this.entries.set(conversation, existing);
+      return existing;
+    }
+    if (this.entries.size >= 64) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest !== undefined) this.entries.delete(oldest);
+    }
     const pending = Promise.resolve().then(load).then(key => {
-      if (generation !== this.generation) throw new Error("DM key session ended");
-      const algorithm = key.algorithm as AesKeyAlgorithm;
-      if (key.type !== "secret" || key.extractable || algorithm.name !== "AES-GCM" || algorithm.length !== 256)
-        throw new Error("Invalid DM encryption key");
+      if (!this.current(conversation, pending)) throw new Error("DM key session ended");
       return key;
     });
-    this.entries.set(id, pending);
-    void pending.catch(() => {
-      if (this.entries.get(id) === pending) this.entries.delete(id);
-    });
+    this.entries.set(conversation, pending);
+    void pending.catch(() => { if (this.current(conversation, pending)) this.invalidate(conversation); });
     return pending;
   }
 }

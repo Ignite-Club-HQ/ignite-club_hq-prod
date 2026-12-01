@@ -2,8 +2,6 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { DeviceStorageSettings } from '@/components/DeviceStorageSettings';
 import { ClubAccessCheckCard } from '@/components/ClubAccessCheckCard';
-import { ChatBackupCard } from '@/components/privateChat/ChatBackupCard';
-import { ApprovedDevicesCard } from '@/components/privateChat/ApprovedDevicesCard';
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, User, Bell, Moon, Sun, Smartphone, Download, Send, MessageSquare, Calendar, Image, Users, LayoutGrid, Mail, Gift, Trophy, Settings, Fingerprint, ChevronRight, Lock, HelpCircle, Eye, Sparkles, Accessibility, Copy } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -551,8 +549,6 @@ export default function SettingsPage() {
 
       {isIcpAccount && user?.id && <ClubAccessCheckCard />}
 
-      {isIcpAccount && user?.id && <ChatBackupCard userId={user.id} />}
-      {isIcpAccount && user?.id && <ApprovedDevicesCard userId={user.id} />}
 
       {/* Change Password — Internet Identity has no password to change */}
       {!isIcpAccount && (

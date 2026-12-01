@@ -1,10 +1,11 @@
+import type { FeatureBackendContext } from "../featureRouter";
 import { readEncryptedPreview, rememberEncryptedPreview, type EncryptedPreview } from './encryptedPreviewMemory';
 
 /** Confirmed history only; an in-flight outgoing message is not a saved preview. */
 export function lastConfirmedEncryptedPreview(messages: readonly { body: string; sentAtMs: number; author: string; delivery: 'confirmed' | 'unconfirmed' }[]): EncryptedPreview | undefined {
   const confirmed = messages.filter(message => message.delivery === 'confirmed');
   const last = confirmed[confirmed.length - 1];
-  return last ? { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: confirmed.length } : undefined;
+  return last ? { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: undefined } : undefined;
 }
 
 export function encryptedInboxPreviewState(preview: EncryptedPreview | undefined, at: number, count: number) {
@@ -21,40 +22,24 @@ export function isLatestEncryptedPreview(preview: EncryptedPreview | undefined, 
 }
 
 /** Reuse the normal participant-only session, without moving its read frontier. */
-export async function latestEncryptedInboxPreview(userId: string, conversationId: string, at: number, count: number): Promise<EncryptedPreview | undefined> {
+export async function latestEncryptedInboxPreview(ctx: FeatureBackendContext, userId: string, conversationId: string, at: number, count: number): Promise<EncryptedPreview | undefined> {
   const saved = readEncryptedPreview(userId, conversationId);
   if (isLatestEncryptedPreview(saved, at, count)) return saved;
-  const key = JSON.stringify([userId, conversationId]);
+  const key = JSON.stringify([ctx.target.host, ctx.target.canisterIds.messaging_domain, userId, conversationId]);
   let work = refreshing.get(key);
   if (!work) {
-    work = refreshEncryptedInboxPreview(userId, conversationId);
+    work = refreshEncryptedInboxPreview(ctx, userId, conversationId, count);
     refreshing.set(key, work);
     void work.finally(() => { if (refreshing.get(key) === work) refreshing.delete(key); }).catch(() => undefined);
   }
-  // Keep the prior confirmed text visible immediately while the next unlock runs.
-  if (saved) { void work.catch(() => undefined); return saved; }
   return work;
 }
 
-async function refreshEncryptedInboxPreview(userId: string, conversationId: string): Promise<EncryptedPreview | undefined> {
-  const { acquireAutomaticDevSetup } = await import('./automaticSetup');
-  const connection = await acquireAutomaticDevSetup(userId, conversationId);
-  if (!connection) return undefined;
-  try {
-    const state = await connection.setup.inspect();
-    if (!state.empty && !state.session.length) return undefined;
-    const progress = await connection.setup.advance();
-    if (progress.kind !== 'ready') return undefined;
-    const session = progress.session;
-    if (session.scope.principal !== userId || session.scope.conversationId !== conversationId) return undefined;
-    await session.refresh();
-    const snapshot = session.getSnapshot();
-    if (snapshot.phase === 'locked' || snapshot.phase === 'error' || snapshot.phase === 'closed') return undefined;
-    const preview = lastConfirmedEncryptedPreview(snapshot.messages);
-    if (!preview) return undefined;
-    rememberEncryptedPreview(userId, conversationId, preview);
-    return preview;
-  } finally {
-    connection.release();
-  }
+async function refreshEncryptedInboxPreview(ctx: FeatureBackendContext, userId: string, conversationId: string, count: number): Promise<EncryptedPreview | undefined> {
+  const { readEncryptedDmPreview } = await import("./automaticSetup");
+  const latest = await readEncryptedDmPreview(ctx, userId, conversationId);
+  if (!latest) return undefined;
+  const preview = { text: latest.body, sentAtMs: latest.sentAtMs, authorId: latest.author, count };
+  rememberEncryptedPreview(userId, conversationId, preview);
+  return preview;
 }

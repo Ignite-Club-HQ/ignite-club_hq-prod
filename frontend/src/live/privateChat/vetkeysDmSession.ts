@@ -1,41 +1,61 @@
-import { Principal } from "@icp-sdk/core/principal";
-import { retrieveDmKeyMaterial, type DmKeyService } from "./vetkeysDmRetrieval";
+import type { Principal } from "@icp-sdk/core/principal";
+import { dmVerificationKey, retrieveDmKeyMaterial, type DmKeyService } from "./vetkeysDmRetrieval";
+import { DmKeyCache } from "./vetkeysDmCache";
+
 type Material = Awaited<ReturnType<typeof retrieveDmKeyMaterial>>;
 const encoder = new TextEncoder();
 const domain = "ignite-dm-message-v1";
+
 export class VetKeysDmSession {
-  private generation = 0;
-  private readonly cache = new Map<string, Promise<Material>>();
-  constructor(private readonly host: string, private readonly keyAuthority: string,
-    private readonly account: string, private readonly service: DmKeyService) {}
-  clear(): void { this.generation++; this.cache.clear(); }
-  private key(authority: Principal, conversation: string): Promise<Material> {
-    const id = JSON.stringify([this.host, this.keyAuthority, this.account, authority.toText(), conversation]);
-    const existing = this.cache.get(id);
-    if (existing) return existing;
-    const generation = this.generation;
-    const pending = retrieveDmKeyMaterial(this.service, authority, conversation).then(material => {
-      if (generation !== this.generation) throw new Error("DM session ended");
-      return material;
+  private readonly cache = new DmKeyCache<Material>();
+  private verification?: ReturnType<typeof dmVerificationKey>;
+  private closed = false;
+
+  constructor(
+    readonly authority: Principal, readonly account: string, private readonly service: DmKeyService,
+  ) {}
+
+  close(): void {
+    this.closed = true;
+    this.cache.clear();
+    this.verification = undefined;
+  }
+
+  invalidate(conversation: string): void { this.cache.invalidate(conversation); }
+
+  private publicKey() {
+    if (!this.verification) {
+      const pending = dmVerificationKey(this.service);
+      this.verification = pending;
+      void pending.catch(() => { if (this.verification === pending) this.verification = undefined; });
+    }
+    return this.verification;
+  }
+
+  private async useKey<T>(conversation: string, work: (key: Material) => Promise<T>): Promise<T> {
+    if (this.closed) throw new Error("DM session ended");
+    const pending = this.cache.get(conversation, async () => {
+      const verification = await this.publicKey();
+      if (this.closed || !this.cache.current(conversation, pending)) throw new Error("DM session ended");
+      return retrieveDmKeyMaterial(this.service, verification, this.authority, conversation);
     });
-    this.cache.set(id, pending);
-    void pending.catch(() => { if (this.cache.get(id) === pending) this.cache.delete(id); });
-    return pending;
-  }
-  private aad(authority: Principal, conversation: string, message: string, sender: string) {
-    return encoder.encode(JSON.stringify([domain, authority.toText(), conversation, message, sender]));
-  }
-  async encrypt(authority: Principal, conversation: string, message: string, plaintext: Uint8Array) {
-    if (plaintext.byteLength > 16384) throw new Error("DM message too large");
-    const generation = this.generation;
-    const result = await (await this.key(authority, conversation)).encryptMessage(plaintext, domain, this.aad(authority, conversation, message, this.account));
-    if (generation !== this.generation) throw new Error("DM session ended");
+    const result = await work(await pending);
+    if (!this.cache.current(conversation, pending)) throw new Error("DM session ended");
     return result;
   }
-  async decrypt(authority: Principal, conversation: string, message: string, sender: string, ciphertext: Uint8Array) {
-    const generation = this.generation;
-    const result = await (await this.key(authority, conversation)).decryptMessage(ciphertext, domain, this.aad(authority, conversation, message, sender));
-    if (generation !== this.generation) throw new Error("DM session ended");
-    return result;
+
+  private aad(conversation: string, message: string, sender: string) {
+    return encoder.encode(JSON.stringify([domain, this.authority.toText(), conversation, message, sender]));
+  }
+
+  encrypt(conversation: string, message: string, plaintext: Uint8Array) {
+    if (plaintext.length === 0 || plaintext.length > 16_384) throw new Error("Invalid DM message length");
+    return this.useKey(conversation, key =>
+      key.encryptMessage(plaintext, domain, this.aad(conversation, message, this.account)));
+  }
+
+  decrypt(conversation: string, message: string, sender: string, ciphertext: Uint8Array) {
+    return this.useKey(conversation, key =>
+      key.decryptMessage(ciphertext, domain, this.aad(conversation, message, sender)));
   }
 }

@@ -671,6 +671,27 @@ export default function MessagesPage() {
     },
   });
 
+  useEffect(() => {
+    if (!useIcpLab || !user?.id) return;
+    const account = user.id;
+    let retired = false;
+    let unsubscribe: (() => void) | undefined;
+    void Promise.all([import("@/live/wsRealtime"), import("@/live/privateChat/automaticSetup")]).then(([ws, dm]) => {
+      if (retired) return;
+      unsubscribe = ws.subscribeChatPokes(poke => {
+        const key = ["dm-conversations", account];
+        const current = queryClient.getQueryData<any[]>(key);
+        if (poke.sequence === 0n && current?.some(row => row.id === poke.conversation_id)) {
+          dm.invalidateDmConversation(account, poke.conversation_id);
+          queryClient.setQueryData<any[]>(key, rows => rows?.map(row =>
+            row.id === poke.conversation_id ? { ...row, last_message: null } : row));
+        }
+        if (current?.some(row => row.id === poke.conversation_id)) void queryClient.invalidateQueries({ queryKey: key });
+      });
+    }).catch(() => undefined);
+    return () => { retired = true; unsubscribe?.(); };
+  }, [queryClient, useIcpLab, user?.id]);
+
   // Encrypted DMs: patch the listed row as soon as this device decrypts a
   // newer last message (memory only), instead of waiting for the next refetch.
   useEffect(() => {
@@ -706,7 +727,7 @@ export default function MessagesPage() {
       // A message still sending shows as the latest preview straight away, like ordinary chats.
       const showPending = () => {
         for (const r of queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []) {
-          const pending = readPendingEncryptedSends(user.id, r.id);
+          const pending = readPendingEncryptedSends(user.id, r.id).filter(item => item.status === "sending");
           const last = pending[pending.length - 1];
           if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id }, true);
         }

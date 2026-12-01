@@ -54,9 +54,6 @@ type PiiDeleteResult =
  };
 type Main =
  service {
-   get_dm_vetkey_public_key: () -> (variant { Ok: blob; Err: text });
-   get_dm_vetkey: (principal, text, blob) -> (variant { Ok: blob; Err: text });
-
    activate_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
@@ -114,6 +111,15 @@ type Main =
        Err: text;
        Ok: blob;
      });
+   get_dm_vetkey: (authority: principal, conversation: text, transport:
+    blob) -> (variant {
+                Err: text;
+                Ok: blob;
+              });
+   get_dm_vetkey_public_key: () -> (variant {
+                                      Err: text;
+                                      Ok: blob;
+                                    });
    get_encrypted_pii_batch: (pii_ids: vec text, field_id: text, operation:
     text, purpose: text) -> (variant {
                                Err: text;
@@ -177,11 +183,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    my_guardian_children: () -> (vec text) composite_query;
    open_private_name_writer_window: (request: Request) ->
     (variant {
@@ -325,11 +331,11 @@ type Main =
                     Err: text;
                     Ok: EncryptedPii;
                   });
-   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    remove_guardian_relationship: (guardian: principal, child_id: text) ->
     (variant {
        Err: text;

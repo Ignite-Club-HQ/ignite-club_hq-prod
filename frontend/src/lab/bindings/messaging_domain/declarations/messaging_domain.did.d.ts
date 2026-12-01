@@ -10,11 +10,6 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
-export interface Account {
-  'pending' : [] | [Challenge],
-  'revision' : bigint,
-  'devices' : Array<Device>,
-}
 export interface Attachment {
   'url' : [] | [string],
   'kind' : string,
@@ -70,14 +65,6 @@ export interface CanisterWsOpenArguments {
 }
 export type CanisterWsOpenResult = { 'Ok' : null } |
   { 'Err' : string };
-export interface Challenge {
-  'owner' : Principal,
-  'request' : Request__2,
-  'nonce' : Uint8Array,
-  'authority' : Principal,
-  'revision' : bigint,
-  'expires_at_ms' : bigint,
-}
 export type ChatPhotoReminderResult = { 'Ok' : ChatPhotoReminderRunResult } |
   { 'Err' : string };
 export interface ChatPhotoReminderRunResult {
@@ -130,26 +117,19 @@ export interface Conversation {
   'next_sequence' : bigint,
   'club_id' : string,
 }
-export interface Device {
-  'key_package_digest' : Uint8Array,
-  'device_id' : string,
-  'signing_key' : Uint8Array,
-  'revoked_at_ms' : [] | [bigint],
-  'enrolled_at_ms' : bigint,
-}
-export interface DevicePlan {
-  'packages' : Array<Offer>,
-  'generation' : bigint,
-  'needed' : boolean,
-  'roster' : Array<Member>,
-  'ready' : boolean,
-}
+export type Cursor = { 'after' : bigint } |
+  { 'latest' : null } |
+  { 'before' : bigint };
 export interface DmLink {
   'a' : Principal,
   'b' : Principal,
   'conversation_id' : string,
 }
-export interface Envelope { 'ciphertext' : Uint8Array, 'header' : Header }
+export interface Envelope {
+  'ciphertext' : Uint8Array,
+  'version' : bigint,
+  'message_id' : string,
+}
 export interface ForwardRecord {
   'to_conversation_id' : string,
   'original_sender' : Principal,
@@ -189,14 +169,6 @@ export interface GroupSummary {
   'club_id' : [] | [string],
   'avatar' : [] | [string],
 }
-export interface Header {
-  'sender_device_id' : string,
-  'conversation' : string,
-  'sender' : Principal,
-  'epoch' : bigint,
-  'revision' : bigint,
-  'message_id' : string,
-}
 export interface HttpHeader { 'value' : string, 'name' : string }
 export interface HttpRequestResult {
   'status' : bigint,
@@ -216,11 +188,6 @@ export interface LinkPreview {
   'image' : [] | [string],
 }
 export interface Main {
-  'accept_private_chat' : ActorMethod<[string, string, bigint], Result_1>,
-  'activate_private_chat_devices' : ActorMethod<
-    [string, string, bigint],
-    Result_1
-  >,
   'activate_private_name_preparation' : ActorMethod<
     [Request],
     { 'Ok' : null } |
@@ -241,14 +208,7 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'begin_private_chat_device_enrollment' : ActorMethod<
-    [Request__2, bigint],
-    Result__1_2
-  >,
-  'begin_private_chat_device_replacement' : ActorMethod<
-    [Request__2, bigint],
-    Result__1_2
-  >,
+  'authorize_dm_vetkey' : ActorMethod<[Principal, string], boolean>,
   'block_user' : ActorMethod<[Principal], { 'Ok' : null } | { 'Err' : string }>,
   'broadcast_announcement' : ActorMethod<
     [string, Array<string>, boolean, string, string],
@@ -256,12 +216,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
-  'claim_private_chat_package' : ActorMethod<[string], Result_8>,
   'close_poll' : ActorMethod<[string], { 'Ok' : Poll } | { 'Err' : string }>,
-  'complete_private_chat_device_enrollment' : ActorMethod<
-    [Challenge, Uint8Array, [] | [Uint8Array]],
-    Result__1_1
-  >,
   'create_conversation' : ActorMethod<
     [string, [] | [string], Array<Principal>],
     { 'Ok' : Conversation } |
@@ -646,21 +601,10 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'prepare_private_chat' : ActorMethod<[string, Array<Member>], Result_1>,
   'presence_heartbeat' : ActorMethod<
     [[] | [string]],
     { 'Ok' : null } |
       { 'Err' : string }
-  >,
-  'publish_private_chat_device_package' : ActorMethod<
-    [string, bigint, Offer],
-    Result_8
-  >,
-  'publish_private_chat_package' : ActorMethod<[string, Offer], Result_8>,
-  'publish_private_chat_spares' : ActorMethod<[Array<Offer>], Result_7>,
-  'publish_private_chat_welcome' : ActorMethod<
-    [string, string, bigint, Uint8Array],
-    Result_1
   >,
   'purge_club_snapshot' : ActorMethod<
     [string],
@@ -669,11 +613,6 @@ export interface Main {
   >,
   'purge_group' : ActorMethod<[string], { 'Ok' : null } | { 'Err' : string }>,
   'purge_my_data' : ActorMethod<[], { 'Ok' : number } | { 'Err' : string }>,
-  'put_private_chat_backup' : ActorMethod<
-    [Uint8Array],
-    { 'Ok' : bigint } |
-      { 'Err' : string }
-  >,
   'read_account_can_dm_user' : ActorMethod<[Principal], boolean>,
   'read_account_can_read_digest' : ActorMethod<[Principal, string], boolean>,
   'read_account_dm_attachments_disabled' : ActorMethod<[Principal], boolean>,
@@ -884,9 +823,12 @@ export interface Main {
     { 'Ok' : [] | [string] } |
       { 'Err' : string }
   >,
-  'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
-  'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
-  'read_private_chat_activity' : ActorMethod<
+  'read_dm_vetkeys' : ActorMethod<
+    [string, Cursor, bigint],
+    { 'Ok' : Page } |
+      { 'Err' : string }
+  >,
+  'read_dm_vetkeys_activity' : ActorMethod<
     [Array<string>],
     Array<
       {
@@ -896,33 +838,13 @@ export interface Main {
       }
     >
   >,
-  'read_private_chat_backup' : ActorMethod<
-    [],
-    { 'Ok' : [] | [{ 'updated_ms' : bigint, 'ciphertext' : Uint8Array }] } |
+  'read_dm_vetkeys_message' : ActorMethod<
+    [string, string],
+    { 'Ok' : [] | [Receipt] } |
       { 'Err' : string }
   >,
-  'read_private_chat_ciphertext' : ActorMethod<
-    [string, string, string],
-    Result_6
-  >,
-  'read_private_chat_ciphertext_page' : ActorMethod<
-    [string, string, bigint, bigint],
-    Result_4
-  >,
-  'read_private_chat_device_setup' : ActorMethod<[string], Result_5>,
-  'read_private_chat_devices' : ActorMethod<[], Result__1>,
-  'read_private_chat_history_page' : ActorMethod<
-    [string, string, bigint, bigint, bigint],
-    Result_4
-  >,
-  'read_private_chat_history_state' : ActorMethod<
-    [string, string, bigint],
-    Result_1
-  >,
-  'read_private_chat_packages' : ActorMethod<[string], Result_3>,
-  'read_private_chat_setup' : ActorMethod<[string], Result_2>,
-  'read_private_chat_spare_count' : ActorMethod<[], bigint>,
-  'read_private_chat_state' : ActorMethod<[string, string], Result_1>,
+  'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
     { 'Ok' : Receipt__2 } |
@@ -998,7 +920,6 @@ export interface Main {
     { 'Ok' : GroupMetadata } |
       { 'Err' : string }
   >,
-  'renew_private_chat' : ActorMethod<[string, string, bigint], Result_1>,
   'replay_scheduled_message' : ActorMethod<
     [string],
     { 'Ok' : ScheduledMessage } |
@@ -1015,7 +936,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'restore_group' : ActorMethod<[string], { 'Ok' : null } | { 'Err' : string }>,
-  'revoke_private_chat_device' : ActorMethod<[string, bigint], Result__1>,
+  'retire_dev_dm_mls' : ActorMethod<[], { 'Ok' : null } | { 'Err' : string }>,
   'run_chat_photo_gallery_reminders' : ActorMethod<
     [bigint, number, number, number],
     ChatPhotoReminderResult
@@ -1035,12 +956,16 @@ export interface Main {
     { 'Ok' : Array<Message> } |
       { 'Err' : string }
   >,
+  'send_dm_vetkeys' : ActorMethod<
+    [string, Envelope],
+    { 'Ok' : Receipt } |
+      { 'Err' : string }
+  >,
   'send_message' : ActorMethod<
     [string, string, string, [] | [Attachment], [] | [string]],
     { 'Ok' : Message } |
       { 'Err' : string }
   >,
-  'send_private_chat_ciphertext' : ActorMethod<[string, Envelope], Result>,
   'send_system_message' : ActorMethod<
     [Principal, string, string],
     { 'Ok' : Message } |
@@ -1229,12 +1154,6 @@ export interface Main {
   >,
   'ws_open' : ActorMethod<[CanisterWsOpenArguments], CanisterWsOpenResult>,
 }
-export interface Member {
-  'registry_revision' : bigint,
-  'owner' : Principal,
-  'device_id' : string,
-  'signing_key' : Uint8Array,
-}
 export interface Message {
   'id' : string,
   'conversation_id' : string,
@@ -1260,14 +1179,6 @@ export interface MutePreference {
   'muted' : boolean,
   'conversation_id' : string,
   'user' : Principal,
-}
-export interface Offer {
-  'key_package_digest' : Uint8Array,
-  'registry_revision' : bigint,
-  'owner' : Principal,
-  'device_id' : string,
-  'signing_key' : Uint8Array,
-  'key_package' : Uint8Array,
 }
 export interface OnlineUser {
   'last_seen_ms' : bigint,
@@ -1325,6 +1236,7 @@ export interface RecapConfig {
 }
 export interface Receipt {
   'envelope' : Envelope,
+  'sender' : Principal,
   'created_at_ms' : bigint,
   'sequence' : bigint,
 }
@@ -1370,53 +1282,6 @@ export interface Request__1 {
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
-export interface Request__2 {
-  'key_package_digest' : Uint8Array,
-  'device_id' : string,
-  'approving_device_id' : [] | [string],
-  'signing_key' : Uint8Array,
-}
-export type Result = { 'Ok' : Receipt } |
-  { 'Err' : string };
-export type Result_1 = { 'Ok' : Session } |
-  { 'Err' : string };
-export type Result_2 = {
-    'Ok' : {
-      'renewal_required' : boolean,
-      'packages' : Array<
-        {
-          'key_package_digest' : Uint8Array,
-          'owner' : Principal,
-          'device_id' : string,
-        }
-      >,
-      'empty' : boolean,
-      'enabled' : boolean,
-      'session' : [] | [Session],
-      'generation_start_sequence' : bigint,
-    }
-  } |
-  { 'Err' : string };
-export type Result_3 = { 'Ok' : Array<Offer> } |
-  { 'Err' : string };
-export type Result_4 = { 'Ok' : Page } |
-  { 'Err' : string };
-export type Result_5 = { 'Ok' : DevicePlan } |
-  { 'Err' : string };
-export type Result_6 = { 'Ok' : [] | [Receipt] } |
-  { 'Err' : string };
-export type Result_7 = { 'Ok' : bigint } |
-  { 'Err' : string };
-export type Result_8 = { 'Ok' : Offer } |
-  { 'Err' : string };
-export type Result__1 = { 'Ok' : Account } |
-  { 'Err' : string };
-export type Result__1_1 = { 'Ok' : Device } |
-  { 'Err' : string };
-export type Result__1_2 = {
-    'Ok' : { 'challenge' : Challenge, 'signing_bytes' : Uint8Array }
-  } |
-  { 'Err' : string };
 export interface RoleGrant {
   'role' : string,
   'user' : Principal,
@@ -1431,16 +1296,6 @@ export interface ScheduledMessage {
   'sender' : Principal,
   'scheduled_at_ms' : bigint,
   'replayed_at_ms' : [] | [bigint],
-}
-export interface Session {
-  'members' : Array<Member>,
-  'welcome' : [] | [Uint8Array],
-  'records' : Array<Receipt>,
-  'conversation_id' : string,
-  'epoch' : bigint,
-  'next_sequence' : bigint,
-  'accepted' : Array<Principal>,
-  'revision' : bigint,
 }
 export interface Settings {
   'enabled' : boolean,
