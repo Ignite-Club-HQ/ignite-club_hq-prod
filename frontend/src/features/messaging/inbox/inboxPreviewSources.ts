@@ -595,7 +595,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         return (actor as any).read_private_chat_activity(withoutText);
       });
-      const { latestEncryptedInboxPreview } = await import("@/live/privateChat/latestInboxPreview");
+      const { latestEncryptedInboxPreview, encryptedInboxPreviewState } = await import("@/live/privateChat/latestInboxPreview");
       // Bound concurrent session work; the existing coordinator serializes each ratchet.
       for (let offset = 0; offset < (activity ?? []).length; offset += 4) {
       await Promise.all(activity.slice(offset, offset + 4).map(async (a) => {
@@ -603,10 +603,8 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) return;
         const count = Number(a.message_count ?? 0);
         const local = await latestEncryptedInboxPreview(me, a.conversation_id, Number(at), count).catch(() => undefined);
-        // Keep activity/order while unavailable text remains blank, never a fake message.
-        messages.set(a.conversation_id, { text: local?.text ?? "", image_url: null,
-          created_at: new Date(Math.max(local?.sentAtMs ?? 0, Number(at))).toISOString(),
-          author_id: local?.authorId ?? null, encrypted_message_count: count });
+        messages.set(a.conversation_id, { ...encryptedInboxPreviewState(local, Number(at), count),
+          latest_activity_at: new Date(Number(at)).toISOString() });
       }));
       }
     } catch { /* older service or not released: keep the ordinary list */ }
@@ -625,7 +623,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       club_id: v.clubId,
       shared_club_ids: v.sharedClubs,
       created_at: last?.created_at ?? new Date(0).toISOString(),
-      updated_at: last?.created_at ?? new Date(0).toISOString(),
+      updated_at: last?.latest_activity_at ?? last?.created_at ?? new Date(0).toISOString(),
       created_by: null,
       other_user: { id: v.other, display_name: name, avatar_url: previousNames.get(v.other)?.avatar_url ?? null },
       last_message: last,

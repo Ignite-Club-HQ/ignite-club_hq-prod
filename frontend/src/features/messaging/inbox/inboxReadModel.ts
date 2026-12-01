@@ -16,6 +16,7 @@ export interface InboxPreviewMessage {
   created_at: string;
   image_url?: string | null;
   is_announcement?: boolean;
+  encrypted_preview_loading?: boolean;
 }
 
 export interface InboxConversation {

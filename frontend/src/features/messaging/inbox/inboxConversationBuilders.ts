@@ -31,6 +31,7 @@ interface DirectMessageSource {
     created_at: string;
     author_id?: string | null;
     image_url?: string | null;
+    encrypted_preview_loading?: boolean;
   } | null;
 }
 
@@ -158,7 +159,9 @@ export function buildDirectMessageInboxConversation<T extends DirectMessageSourc
     ...inboxConversationIdentity("dm", conversation.id),
     name: options.isSupport ? "Ignite Support" : otherName,
     avatarUrl: conversation.other_user?.avatar_url,
-    lastActivity: conversation.last_message?.created_at || conversation.updated_at || "",
+    lastActivity: conversation.last_message?.encrypted_preview_loading
+      ? conversation.updated_at || conversation.last_message.created_at
+      : conversation.last_message?.created_at || conversation.updated_at || "",
     lastMessage: conversation.last_message
       ? {
           text: options.isSupport
@@ -170,6 +173,7 @@ export function buildDirectMessageInboxConversation<T extends DirectMessageSourc
               : conversation.other_user?.display_name || "",
           created_at: conversation.last_message.created_at,
           image_url: conversation.last_message.image_url,
+          encrypted_preview_loading: conversation.last_message.encrypted_preview_loading,
         }
       : undefined,
     unreadCount: options.unreadCount,

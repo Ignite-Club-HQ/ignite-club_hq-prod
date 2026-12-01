@@ -2,12 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ read: vi.fn(), remember: vi.fn(), acquire: vi.fn() }));
 vi.mock('./encryptedPreviewMemory', () => ({ readEncryptedPreview: f.read, rememberEncryptedPreview: f.remember }));
 vi.mock('./automaticSetup', () => ({ acquireAutomaticDevSetup: f.acquire }));
-import { isLatestEncryptedPreview, latestEncryptedInboxPreview } from './latestInboxPreview';
+import { isLatestEncryptedPreview, latestEncryptedInboxPreview, lastConfirmedEncryptedPreview, encryptedInboxPreviewState } from './latestInboxPreview';
 
 describe('latest encrypted inbox content', () => {
   beforeEach(() => { vi.resetAllMocks(); });
   const preview = { text: 'Latest reply', sentAtMs: 1000, authorId: 'peer', count: 2 };
-  function connection(phase = 'ready', messages = [{ body: preview.text, sentAtMs: 1000, author: 'peer' }]) {
+  function connection(phase = 'ready', messages = [{ body: preview.text, sentAtMs: 1000, author: 'peer', delivery: 'confirmed' as const }]) {
     const session = { scope: { principal: 'me', conversationId: 'dm' }, refresh: vi.fn(), getSnapshot: () => ({ phase, messages }) };
     const lease = { setup: { inspect: vi.fn().mockResolvedValue({ empty: false, session: [{}] }), advance: vi.fn().mockResolvedValue({ kind: 'ready', session }) }, release: vi.fn() };
     f.acquire.mockResolvedValue(lease);
@@ -30,11 +30,29 @@ describe('latest encrypted inbox content', () => {
     expect(f.remember).toHaveBeenCalledWith('me', 'dm', expect.objectContaining({ text: 'Latest reply' }));
     expect(lease.release).toHaveBeenCalledOnce();
   });
-  it('does not substitute stale decrypted history for a newer unread message', async () => {
+  it('retains the last confirmed message with its actual date while a newer unread message loads', async () => {
     const { lease } = connection();
-    expect(await latestEncryptedInboxPreview('me', 'dm', 2000, 3)).toBeUndefined();
-    expect(f.remember).not.toHaveBeenCalled();
+    const saved = await latestEncryptedInboxPreview('me', 'dm', 2000, 3);
+    expect(saved).toMatchObject({ text: 'Latest reply', sentAtMs: 1000 });
+    expect(encryptedInboxPreviewState(saved, 2000, 3)).toMatchObject({ text: 'Latest reply', created_at: new Date(1000).toISOString(), encrypted_preview_loading: true });
     expect(lease.release).toHaveBeenCalledOnce();
+  });
+  it('returns the account-scoped prior confirmed preview without waiting for newer decryption', async () => {
+    f.read.mockReturnValue(preview);
+    const { session } = connection();
+    let finish: () => void = () => undefined;
+    session.refresh.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+    expect(await latestEncryptedInboxPreview('me', 'dm', 2000, 3)).toEqual(preview);
+    await vi.waitFor(() => expect(session.refresh).toHaveBeenCalledOnce());
+    finish(); await vi.waitFor(() => expect(f.remember).toHaveBeenCalled());
+  });
+  it('never selects an unconfirmed outgoing message instead of confirmed history', () => {
+    const saved = lastConfirmedEncryptedPreview([
+      { body: 'Confirmed reply', sentAtMs: 1000, author: 'peer', delivery: 'confirmed' },
+      { body: 'Not yet sent', sentAtMs: 2000, author: 'me', delivery: 'unconfirmed' },
+    ]);
+    expect(saved).toEqual({ text: 'Confirmed reply', sentAtMs: 1000, authorId: 'peer', count: 1 });
+    expect(lastConfirmedEncryptedPreview([{ body: 'Not yet sent', sentAtMs: 2000, author: 'me', delivery: 'unconfirmed' }])).toBeUndefined();
   });
   it.each(['locked', 'error', 'closed'])('does not reveal content from a %s session', async phase => {
     connection(phase);

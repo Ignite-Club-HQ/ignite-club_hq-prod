@@ -664,6 +664,8 @@ export default function MessagesPage() {
           image_url: cachedData.latestDMMessages[conv.id].image_url || null,
           created_at: cachedData.latestDMMessages[conv.id].created_at,
           author_id: cachedData.latestDMMessages[conv.id].author === "You" ? user?.id || "" : conv.other_user?.id || "",
+          encrypted_preview_loading: (cachedData.latestDMMessages[conv.id] as any).encrypted_preview_loading,
+          encrypted_message_count: (cachedData.latestDMMessages[conv.id] as any).encrypted_message_count,
         } : null,
       })) as any;
     },
@@ -683,13 +685,15 @@ export default function MessagesPage() {
           let changed = false;
           const next = rows.map((r) => {
             if (r.id !== conversationId) return r;
-            const current = Date.parse(r.last_message?.created_at ?? "") || 0;
-            if (!pending && !isLatestEncryptedPreview(p, current, r.last_message?.encrypted_message_count ?? 0)) return r;
+            const current = Math.max(Date.parse(r.last_message?.created_at ?? "") || 0, Date.parse(r.updated_at ?? '') || 0);
+            const latest = isLatestEncryptedPreview(p, current, r.last_message?.encrypted_message_count ?? 0);
+            if (!pending && !latest && r.last_message?.text && !r.last_message?.encrypted_preview_loading) return r;
             if (pending && current > p.sentAtMs) return r;
-            const at = new Date(Math.max(p.sentAtMs, current)).toISOString();
-            if (r.last_message?.text === p.text && r.last_message?.author_id === p.authorId && r.last_message?.created_at === at) return r;
+            const at = new Date(p.sentAtMs).toISOString();
+            const loading = !pending && !latest;
+            if (r.last_message?.text === p.text && r.last_message?.author_id === p.authorId && r.last_message?.created_at === at && r.last_message?.encrypted_preview_loading === loading) return r;
             changed = true;
-            return { ...r, updated_at: at, last_message: { ...r.last_message, text: p.text, image_url: null, created_at: at, author_id: p.authorId } };
+            return { ...r, updated_at: new Date(Math.max(p.sentAtMs, Date.parse(r.updated_at ?? '') || 0)).toISOString(), last_message: { ...r.last_message, text: p.text, image_url: null, created_at: at, author_id: p.authorId, encrypted_preview_loading: loading } };
           });
           return changed ? next : rows;
         });
@@ -837,6 +841,7 @@ export default function MessagesPage() {
           author: m.author_id === userId ? "You" : "",
           created_at: typeof m.created_at === "string" ? m.created_at : "",
           image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
+          ...(secret ? { encrypted_message_count: m.encrypted_message_count, encrypted_preview_loading: true } : {}),
         };
       }
       cacheMessagesPageData(userId, {
@@ -1843,6 +1848,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
             text: cachedData.latestDMMessages[conv.id].text === "🔒 Encrypted message" ? "" : cachedData.latestDMMessages[conv.id].text,
             image_url: cachedData.latestDMMessages[conv.id].image_url || null,
             created_at: cachedData.latestDMMessages[conv.id].created_at,
+            encrypted_preview_loading: cachedData.latestDMMessages[conv.id].encrypted_preview_loading,
+            encrypted_message_count: cachedData.latestDMMessages[conv.id].encrypted_message_count,
             author_id:
               cachedData.latestDMMessages[conv.id].author === "You"
                 ? user?.id || ""

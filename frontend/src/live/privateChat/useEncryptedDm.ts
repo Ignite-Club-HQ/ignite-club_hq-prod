@@ -3,6 +3,7 @@ import { PrivateChatError } from './scope';
 import { acquireAutomaticDevSetup, type AutomaticConnection } from './automaticSetup';
 import type { EncryptedScreenSession } from './screenSession';
 import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
+import { lastConfirmedEncryptedPreview } from './latestInboxPreview';
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 
 /**
@@ -95,10 +96,10 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); unsubscribe(); window.clearInterval(interval); };
   }, [session]);
   useEffect(() => {
-    const last = snapshot.messages[snapshot.messages.length - 1];
+    const preview = lastConfirmedEncryptedPreview(snapshot.messages);
     const self = session?.scope.principal;
     if (session && self && snapshot.phase !== 'locked') rememberEncryptedThread(self, session.scope.conversationId, snapshot.messages);
-    if (session && last && self) rememberEncryptedPreview(self, session.scope.conversationId, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: snapshot.messages.length });
+    if (session && preview && self && snapshot.phase !== 'error' && snapshot.phase !== 'closed' && snapshot.phase !== 'locked') rememberEncryptedPreview(self, session.scope.conversationId, preview);
   }, [session, snapshot]);
   return snapshot;
 }

@@ -13,7 +13,7 @@ vi.mock('@/live/messagingCandidates', () => ({ fetchLiveMessagingCandidates: vi.
 vi.mock('@/live/clubScopedNames', () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([['peer', 'Paul']]) }));
 vi.mock('@/live/privateChat/automaticSetup', () => ({ isAutomaticDevTarget: () => true }));
 vi.mock('@/live/domains', () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_private_chat_activity: f.activity } }) }));
-vi.mock('@/live/privateChat/latestInboxPreview', () => ({ latestEncryptedInboxPreview: f.preview }));
+vi.mock('@/live/privateChat/latestInboxPreview', async importOriginal => ({ ...await importOriginal<typeof import('@/live/privateChat/latestInboxPreview')>(), latestEncryptedInboxPreview: f.preview }));
 import { fetchIcpDirectConversations } from './inboxPreviewSources';
 
 describe('encrypted DM inbox preview reads', () => {
@@ -43,5 +43,11 @@ describe('encrypted DM inbox preview reads', () => {
     expect(row.last_message.text).toBe('Ordinary reply');
     expect(f.activity).not.toHaveBeenCalled();
     expect(f.preview).not.toHaveBeenCalled();
+  });
+  it('keeps prior confirmed text and its timestamp while ordering by the newer activity', async () => {
+    f.preview.mockResolvedValue({ text: 'Last confirmed reply', authorId: 'peer', sentAtMs: 1000, count: 1 });
+    const [row] = await fetchIcpDirectConversations('me', () => []);
+    expect(row.last_message).toMatchObject({ text: 'Last confirmed reply', created_at: new Date(1000).toISOString(), encrypted_preview_loading: true });
+    expect(row.updated_at).toBe(new Date(2000).toISOString());
   });
 });

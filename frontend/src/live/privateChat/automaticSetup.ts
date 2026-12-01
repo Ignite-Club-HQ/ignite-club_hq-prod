@@ -3,6 +3,7 @@ import { PrivateChatError, releasedEnvironmentFor, scopeKey, type PrivateChatSco
 import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
 import { RetainedConnections } from './retainedConnections';
 import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
+import { lastConfirmedEncryptedPreview } from './latestInboxPreview';
 
 export type AutomaticConnection = { setup: DevBrowserChatSetup; release(): void; discard(): void };
 let accountRuntime: { principal: string; connections: RetainedConnections<DevBrowserChatSetup> } | undefined;
@@ -132,9 +133,9 @@ export function startAutomaticDevEncryption(principal: string): () => void {
                 else {
                   preparedConversations.add(row.conversation_id);
                   // Memory-only previews so Messages shows real text, not a lock label.
-                  const last = snap.messages[snap.messages.length - 1];
+                  const preview = lastConfirmedEncryptedPreview(snap.messages);
                   if (snap.phase !== 'locked') rememberEncryptedThread(principal, row.conversation_id, snap.messages);
-                  if (last) rememberEncryptedPreview(principal, row.conversation_id, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: snap.messages.length });
+                  if (preview) rememberEncryptedPreview(principal, row.conversation_id, preview);
                 }
               }
               else { preparedConversations.delete(row.conversation_id); pending = true; }
