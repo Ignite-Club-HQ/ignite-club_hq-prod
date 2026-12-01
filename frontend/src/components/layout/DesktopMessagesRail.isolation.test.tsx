@@ -48,7 +48,7 @@ describe("desktop encrypted DM previews", () => {
   const age = new Date(2_000).toISOString();
   const mailbox = () => encryptedDmMailbox(state.target, "paul");
 
-  it("shows a reply on the first paint of the conversation, even when cached metadata is available early", () => {
+  it("keeps a cached conversation reachable and leaves its preview blank until text is loaded", () => {
     state.icp = true;
     state.fetching = true;
     state.dms = [{ id: "dm-1", updated_at: age, other_user: peer,
@@ -56,9 +56,8 @@ describe("desktop encrypted DM previews", () => {
     render(<DesktopMessagesRail />);
     const options = state.queries.find(q => q.queryKey[0] === "dm-conversations");
     expect(options.refetchOnMount({ state: { data: state.dms } })).toBe("always");
-    expect(screen.getByRole("status", { name: "Loading messages" })).toBeTruthy();
     expect(screen.queryByText("Encrypted message")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Bob/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Bob/ })).toBeTruthy();
     act(() => rememberEncryptedPreview(mailbox(), "dm-1", { text: "Previous reply", sentAtMs: 1_000, authorId: "bob" }));
     expect(screen.getByText("Bob: Previous reply")).toBeTruthy();
     act(() => rememberEncryptedPreview(mailbox(), "dm-1", { text: "Latest reply", sentAtMs: 2_000, authorId: "bob" }));
@@ -73,6 +72,7 @@ describe("desktop encrypted DM previews", () => {
     render(<DesktopMessagesRail />);
     act(() => addPendingEncryptedSend(mailbox(), "dm-1", peer,
       { id: "first", body: "First outgoing reply", sentAtMs: 2_000, status: "sending" }));
-    expect(screen.getByRole("button", { name: /Bob.*First outgoing reply.*Sending/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Bob.*First outgoing reply/ })).toBeTruthy();
+    expect(screen.queryByText(/Sending/)).toBeNull();
   });
 });

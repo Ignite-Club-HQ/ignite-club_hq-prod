@@ -243,6 +243,25 @@ try {
   assert.equal(decoder.decode(await bobKey.decryptMessage(ciphertext, domain, aad(id, alice))), message);
   await assert.rejects(bobKey.decryptMessage(ciphertext, domain, aad(id, bob)));
   await assert.rejects(bobKey.decryptMessage(ciphertext, domain, aad("other-id", alice)));
+  const reaction = await bobKey.encryptMessage(JSON.stringify("👍"), domain, aad(`reaction-v1:${id}:1`, bob));
+  for (const caller of [outsider, admin, governor, Principal.anonymous()]) {
+    denied(await as(chat, caller).read_dm_vetkeys_reactions(conversation, id));
+    denied(await as(chat, caller).set_dm_vetkeys_reaction(conversation, id, 1n, reaction));
+  }
+  const savedReaction = ok(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 1n, reaction));
+  assert.deepEqual(ok(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 1n, reaction)), savedReaction);
+  const [seenReaction] = ok(await as(chat, alice).read_dm_vetkeys_reactions(conversation, id));
+  assert.equal(seenReaction.sender.toText(), bob.toText());
+  assert.equal(decoder.decode(await aliceKey.decryptMessage(Uint8Array.from(seenReaction.ciphertext), domain,
+    aad(`reaction-v1:${id}:1`, bob))), JSON.stringify("👍"));
+  await assert.rejects(aliceKey.decryptMessage(Uint8Array.from(seenReaction.ciphertext), domain, aad(`reaction-v1:${id}:2`, bob)));
+  const [reactionPage] = ok(await as(chat, alice).read_dm_vetkeys(conversation, { after: committed.sequence }, 32n)).reactions;
+  assert.equal(reactionPage.length, 1);
+  assert.deepEqual(ok(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 1n)).reactions, []);
+  assert.equal(ok(await as(chat, alice).read_my_vetkeys_dm_inbox(100))[0].message_count, 1n);
+  const removed = await bobKey.encryptMessage("null", domain, aad(`reaction-v1:${id}:2`, bob));
+  ok(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 2n, removed));
+  assert.ok("Conflict" in await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 1n, reaction));
   ciphertext[ciphertext.length - 1] ^= 1;
   await assert.rejects(bobKey.decryptMessage(ciphertext, domain, aad(id, alice)));
 
@@ -253,17 +272,27 @@ try {
 
   ok(await as(chat, bob).block_user(alice));
   denied(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 32n));
+  denied(await as(chat, alice).read_dm_vetkeys_reactions(conversation, id));
+  denied(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 2n, removed));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
   ok(await as(chat, bob).unblock_user(alice));
   ok(await as(chat, bob).delete_direct_conversation_for_me(conversation));
   assert.equal(ok(await as(chat, bob).get_or_create_dm(alice)).id, conversation);
   assert.equal(ok(await as(chat, bob).get_direct_conversation(conversation)).id, conversation);
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(conversation, id)), []);
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_reactions(conversation, id)), []);
+  denied(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 2n, removed));
   assert.equal(ok(await as(chat, alice).read_dm_vetkeys_message(conversation, id)).length, 1);
   assert.deepEqual(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100)), []);
   const id2 = "newer-message";
-  const ciphertext2 = await aliceKey.encryptMessage("Latest synthetic DM", domain, aad(id2, alice));
-  ok(await as(chat, alice).send_dm_vetkeys(conversation, { ...envelope, message_id: id2, ciphertext: ciphertext2 }));
+  const reply = { body: "Latest synthetic DM", replyTo: id };
+  const ciphertext2 = await aliceKey.encryptMessage(JSON.stringify(reply), domain, aad(`reply-v2:${id2}`, alice));
+  ok(await as(chat, alice).send_dm_vetkeys(conversation, { version: 2n, message_id: id2, ciphertext: ciphertext2 }));
+  const [sealedReply] = ok(await as(chat, bob).read_dm_vetkeys_message(conversation, id2));
+  assert.equal(sealedReply.envelope.version, 2n);
+  assert.deepEqual(JSON.parse(decoder.decode(await bobKey.decryptMessage(Uint8Array.from(sealedReply.envelope.ciphertext), domain,
+    aad(`reply-v2:${id2}`, alice)))), reply);
+  await assert.rejects(bobKey.decryptMessage(Uint8Array.from(sealedReply.envelope.ciphertext), domain, aad(id2, alice)));
   let latestAlert;
   for (let attempt = 0; attempt < 6; attempt++) {
     [latestAlert] = ok(await as(queue, bob).list_inbox(bob.toText(), [], 1));
@@ -277,6 +306,7 @@ try {
   denied(await as(chat, admin).delete_direct_conversation_for_everyone(conversation));
   ok(await as(chat, alice).delete_direct_conversation_for_everyone(conversation));
   denied(await as(chat, alice).get_direct_conversation(conversation));
+  denied(await as(chat, alice).read_dm_vetkeys_reactions(conversation, id));
   denied(await as(pii, bob).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
   const replacement = ok(await as(chat, bob).get_or_create_dm(alice)).id;
   assert.notEqual(replacement, conversation);
@@ -303,7 +333,7 @@ try {
   await as(admission, governor).refuse(bob);
   denied(await as(chat, alice).read_dm_vetkeys(reopened, { latest: null }, 32n));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, reopened, TransportSecretKey.random().publicKeyBytes()));
-  console.log("PASS: disposable canister DM vetKeys, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
+  console.log("PASS: disposable canister DM vetKeys, encrypted replies and reactions, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
 } catch (error) {
   primaryError = error;
 } finally {

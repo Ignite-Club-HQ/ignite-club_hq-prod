@@ -15,7 +15,7 @@ import { getMessagePreviewText } from "@/lib/messagePreview";
 import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { buildDirectMessageInboxConversation } from "@/features/messaging/inbox/inboxConversationBuilders";
-import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews, withoutUnreadyEncryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
 import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
@@ -86,20 +86,20 @@ export function DesktopMessagesRail() {
     }));
     const decrypted = withDecryptedInboxPreviews(rows, previews, currentUserId);
     const display = withEncryptedOutgoingDms(decrypted, outgoingDms, currentUserId, "", () => false);
-    return (loadingEncryptedInbox ? withoutUnreadyEncryptedInboxPreviews(display) : display).map(row => {
+    return display.map(row => {
       const source = row.dmData as Parameters<typeof buildDirectMessageInboxConversation>[0]["conversation"];
       const last = source.last_message;
       const preview = directMessagePreview(last);
       const body = getMessagePreviewText(preview.text, last?.image_url);
       const author = last?.author_id === currentUserId ? "You" : source.other_user?.display_name;
-      const status = last?.encrypted_send_status === "sending" ? " · Sending…" : last?.encrypted_send_status === "failed" ? " · Send failed" : "";
+      const status = last?.encrypted_send_status === "failed" ? " · Send failed" : "";
       return {
         id: row.id, kind: "dm", title: source.other_user?.display_name || "Name unavailable",
         avatarUrl: row.avatarUrl ?? null, activityAt: row.lastActivity, route: row.link,
-        snippet: body ? `${author ? `${author}: ` : ""}${body}${status}` : preview.encrypted ? "Encrypted message" : "No messages yet",
+        snippet: body ? `${author ? `${author}: ` : ""}${body}${status}` : preview.encrypted ? "" : "No messages yet",
       };
     });
-  }, [icpDms, loadingEncryptedInbox, messagingOnIcp, outgoingDms, previews, user?.id]);
+  }, [icpDms, messagingOnIcp, outgoingDms, previews, user?.id]);
 
   // Other ICP chats use the existing recent-conversations read.
   const { data: icpItems = [] } = useQuery({
@@ -514,9 +514,9 @@ export function DesktopMessagesRail() {
                     {formatDistanceToNow(new Date(item.activityAt), { addSuffix: true })}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
+                {item.snippet && <p className="text-xs text-muted-foreground mt-1 truncate">
                   {item.snippet}
-                </p>
+                </p>}
               </div>
             </div>
           </button>

@@ -58,7 +58,7 @@ interface MessageActionSheetProps {
   onForward?: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  onReport: () => void;
+  onReport?: () => void;
   onBlock: () => void;
   onViewImage?: () => void;
   // Pin support (only set for chats that support pinning)
@@ -294,7 +294,7 @@ export function MessageActionSheet({
 
   // Safety actions (Report / Block) — others' messages only
   const hasSafetyActions = !isOwn && !isSystemMessage;
-  if (hasSafetyActions) {
+  if (hasSafetyActions && onReport) {
     secondary.push({
       id: "report",
       label: "Report Message",
@@ -302,6 +302,8 @@ export function MessageActionSheet({
       onClick: onReport,
       destructive: true,
     });
+  }
+  if (hasSafetyActions) {
     secondary.push({
       id: "block",
       label: "Block User",

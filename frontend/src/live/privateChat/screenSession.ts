@@ -1,14 +1,15 @@
-import { DmAccessError, type EncryptedDmMessage, type VetKeysDmTransport } from "./vetkeysDmTransport";
+import { DmAccessError, type EncryptedDmMessage, type EncryptedDmReaction, type VetKeysDmTransport } from "./vetkeysDmTransport";
 import { trackEncryptedSend } from "./sendLogout";
 
 export type ScreenSnapshot = Readonly<{
   phase: "locked" | "loading" | "ready" | "error" | "closed";
   messages: readonly EncryptedDmMessage[];
+  reactions: ReadonlyMap<string, readonly EncryptedDmReaction[]>;
   hasOlder: boolean;
   loadingOlder: boolean;
 }>;
 
-export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = { phase: "locked", messages: [], hasOlder: false, loadingOlder: false };
+export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = { phase: "locked", messages: [], reactions: new Map(), hasOlder: false, loadingOlder: false };
 
 export class EncryptedScreenSession {
   private snapshot = EMPTY_DM_SNAPSHOT;
@@ -20,6 +21,7 @@ export class EncryptedScreenSession {
   private refreshing?: Promise<void>;
   private needsRefresh = false;
   private sends = 0;
+  private readonly reactionWrites = new Set<string>();
 
   constructor(
     readonly scope: Readonly<{ principal: string; conversationId: string; mailbox: string }>,
@@ -58,6 +60,19 @@ export class EncryptedScreenSession {
     this.publish({ messages: [...rows.values()].sort((a, b) => a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0) });
   }
 
+  private mergeReactions(updates: readonly EncryptedDmReaction[] = []) {
+    if (!updates.length) return;
+    const reactions = new Map(this.snapshot.reactions);
+    let changed = false;
+    for (const row of updates) {
+      const previous = reactions.get(row.messageId) ?? [];
+      if (previous.some(item => item.author === row.author && item.revision >= row.revision)) continue;
+      reactions.set(row.messageId, [...previous.filter(item => item.author !== row.author), row]);
+      changed = true;
+    }
+    if (changed) this.publish({ reactions });
+  }
+
   private fail(error: unknown) {
     if (error instanceof DmAccessError) this.invalidate();
     this.publish({ phase: "error" });
@@ -82,9 +97,10 @@ export class EncryptedScreenSession {
           this.forward = page.messages.at(-1)?.sequence ?? this.forward ?? 0n;
           if (first) {
             this.backward = page.next;
-            this.publish({ messages: [] });
+            this.publish({ messages: [], reactions: new Map() });
           }
           this.merge(page.messages);
+          this.mergeReactions(page.reactions);
           this.publish({ phase: "ready", hasOlder: this.backward !== undefined });
           // A fixed number of catch-up pages per wake keeps reads bounded
           // after a long disconnect. Older rows remain available by scroll.
@@ -112,6 +128,7 @@ export class EncryptedScreenSession {
       if (this.closed || revision !== this.revision) return;
       this.backward = page.next;
       this.merge(page.messages);
+      this.mergeReactions(page.reactions);
       this.publish({ hasOlder: page.next !== undefined });
     } catch (error) {
       if (!this.closed && revision === this.revision) this.fail(error);
@@ -120,7 +137,52 @@ export class EncryptedScreenSession {
     }
   };
 
-  send(id: string, text: string, retry = false, onConfirmed?: (message: EncryptedDmMessage) => void): Promise<boolean> {
+  /** A poke on an already-loaded message refreshes just its reactions. */
+  refreshReaction(sequence: bigint): boolean {
+    const message = this.snapshot.messages.find(row => row.sequence === sequence);
+    if (this.closed || !message) return false;
+    void this.readReactions(message.id);
+    return true;
+  }
+
+  private async readReactions(id: string): Promise<void> {
+    const revision = this.revision;
+    try {
+      const reactions = await this.transport.readReactions(id);
+      if (!this.closed && revision === this.revision) this.mergeReactions(reactions);
+    } catch (error) {
+      if (!this.closed && revision === this.revision && error instanceof DmAccessError) this.fail(error);
+    }
+  }
+
+  async toggleReaction(id: string, emoji: string): Promise<boolean> {
+    if (this.closed || this.snapshot.phase !== "ready" || this.reactionWrites.has(id) ||
+      !this.snapshot.messages.some(message => message.id === id)) return false;
+    this.reactionWrites.add(id);
+    const revision = this.revision;
+    const current = () => !this.closed && revision === this.revision;
+    const previous = this.snapshot.reactions.get(id)?.find(row => row.author === this.scope.principal);
+    try {
+      const reaction = await this.transport.setReaction(id, (previous?.revision ?? 0n) + 1n, previous?.emoji === emoji ? null : emoji);
+      if (!current()) return false;
+      if (reaction) {
+        this.mergeReactions([reaction]);
+        return true;
+      }
+      await this.readReactions(id);
+      return false;
+    } catch (error) {
+      if (current()) {
+        if (error instanceof DmAccessError) this.fail(error);
+        else await this.readReactions(id);
+      }
+      return false;
+    } finally {
+      this.reactionWrites.delete(id);
+    }
+  }
+
+  send(id: string, text: string, retry = false, onConfirmed?: (message: EncryptedDmMessage) => void, replyTo?: string): Promise<boolean> {
     this.sends++;
     return trackEncryptedSend(this.scope.principal, async () => {
       const revision = this.revision;
@@ -131,13 +193,13 @@ export class EncryptedScreenSession {
           const saved = await this.transport.find(id);
           if (!current()) return false;
           if (saved) {
-            if (saved.author !== this.scope.principal || saved.body !== text) return false;
+            if (saved.author !== this.scope.principal || saved.body !== text || saved.replyTo !== replyTo) return false;
             this.merge([saved]);
             onConfirmed?.(saved);
             return true;
           }
         }
-        const envelope = await this.transport.prepare(id, text);
+        const envelope = await this.transport.prepare(id, text, replyTo);
         if (!current()) return false;
         let confirmed: EncryptedDmMessage;
         try {
@@ -149,7 +211,7 @@ export class EncryptedScreenSession {
           catch (retryError) {
             if (!current() || retryError instanceof DmAccessError) throw retryError;
             const saved = await this.transport.find(id);
-            if (!saved || saved.author !== this.scope.principal || saved.body !== text) throw retryError;
+            if (!saved || saved.author !== this.scope.principal || saved.body !== text || saved.replyTo !== replyTo) throw retryError;
             confirmed = saved;
           }
         }

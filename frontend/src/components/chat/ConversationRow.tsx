@@ -269,7 +269,8 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
+                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
@@ -281,16 +282,16 @@ function ConversationRowImpl({
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
                       {preview.text ? stripMentionFormatting(preview.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "Encrypted message" : "Start a conversation"}
+                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "" : "Start a conversation"}
                     </span>
-                    {conv?.last_message?.encrypted_send_status && (
+                    {conv?.last_message?.encrypted_send_status === "failed" && (
                       <span className="shrink-0 text-xs text-muted-foreground">
-                        {conv.last_message.encrypted_send_status === "sending" ? "Sending…" : "Send failed"}
+                        Send failed
                       </span>
                     )}
                   </span>
                 )}
-              </p>
+              </p>}
             </div>
           </CardContent>
         </Card>
