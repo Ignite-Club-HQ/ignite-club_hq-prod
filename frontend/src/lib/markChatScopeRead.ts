@@ -174,7 +174,7 @@ export function markChatScopeNotificationsRead({
             const acknowledged = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
             updateReadNotificationCaches(queryClient, userId, acknowledged);
             const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
-            return { data: acknowledged.length, error: failures.length ? new AggregateError(failures, 'Some chat notifications could not be marked read') : null };
+            return { data: acknowledged.length, error: failures.length ? Object.assign(new Error('Some chat notifications could not be marked read'), { errors: failures }) : null };
           },
         },
         { everyGroup: true, merge: (parts: Array<{ data: unknown; error: unknown }>) => {
