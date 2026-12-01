@@ -33,12 +33,15 @@ describe("OpenCloud DEV DM recipient device registration", () => {
     notification_queue: "gxejc-2iaaa-aaac5-aadxq-cai",
   } };
   it("uses the paired OpenCloud DEV queue and also registers its DEV sibling", () => {
-    expect(isDevIcpPushTarget(target)).toBe(true);
+    expect(isDevIcpPushTarget(target, { native: true })).toBe(true);
     expect(__groupPushQueues(target)).toEqual(["fouiy-qaaaa-aaac5-aad6a-cai"]);
   });
+  it("preserves existing browser push and ordinary chat wake-up routing", () => {
+    expect(isDevIcpPushTarget(target)).toBe(false);
+  });
   it("refuses a different host, the PROD identity, or a mixed queue", () => {
-    expect(isDevIcpPushTarget({ ...target, host: "https://icp-api.io" })).toBe(false);
-    expect(isDevIcpPushTarget({ ...target, canisterIds: { ...target.canisterIds, identity_access: "fyeax-jqaaa-aaac5-aaeaq-cai" } })).toBe(false);
-    expect(isDevIcpPushTarget({ ...target, canisterIds: { ...target.canisterIds, notification_queue: "w263o-3aaaa-aaaai-ayesq-cai" } })).toBe(false);
+    expect(isDevIcpPushTarget({ ...target, host: "https://icp-api.io" }, { native: true })).toBe(false);
+    expect(isDevIcpPushTarget({ ...target, canisterIds: { ...target.canisterIds, identity_access: "fyeax-jqaaa-aaac5-aaeaq-cai" } }, { native: true })).toBe(false);
+    expect(isDevIcpPushTarget({ ...target, canisterIds: { ...target.canisterIds, notification_queue: "w263o-3aaaa-aaaai-ayesq-cai" } }, { native: true })).toBe(false);
   });
 });
