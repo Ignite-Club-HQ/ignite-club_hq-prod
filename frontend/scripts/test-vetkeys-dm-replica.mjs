@@ -56,6 +56,9 @@ try {
     persistent actor {
       var refused : ?Principal = null;
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
+      public shared func read_account_is_app_admin(subject : Principal) : async Bool {
+        subject == Principal.fromText("${alice.toText()}")
+      };
       public shared func read_principal_eligibility(subject : Principal) : async {
         #Ok : { subject : Principal; decision : { #Eligible; #Denied }; account_version : ?Nat64;
           denied_through_version : ?Nat64 }; #Err : Text
@@ -102,6 +105,11 @@ try {
         public query func fixture_retired_dm_rows() : async Nat {
           private_chat_ciphertext.size() + private_chat_archives.size() + private_chat_backups.size()
         };
+        public shared ({ caller }) func fixture_pin_prior_audience(id : Text, replaced : Principal, previous : Principal) : async () {
+          if (not isGovernor(caller)) Runtime.trap("Fixture governor only");
+          let ?conversation = conversations.find(func c = c.id == id) else Runtime.trap("Fixture DM missing");
+          vetkeys_dm_audiences.add(id, conversation.participants.map(func p = if (p == replaced) previous else p));
+        };
         func dmPair(`));
     }
     if (name === "notification_queue") {
@@ -141,6 +149,7 @@ try {
   const pii = replica.createActor(piiIdl, piiId);
   const queue = replica.createActor(queueIdl, queueId);
   ok(await as(chat, governor).set_notification_queue_canister(queueId));
+  ok(await as(chat, governor).set_club_domain_canister(identityId));
   ok(await as(queue, governor).set_messaging_domain_canister(messagingId));
   await assert.rejects(as(queue, outsider).configure_native_push_worker(pushSender), /Governor required/);
   ok(await as(queue, governor).configure_native_push_worker(pushSender));
@@ -150,6 +159,7 @@ try {
   const fixture = replica.createActor(({ IDL: I }) => I.Service({
     fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
     fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
+    fixture_pin_prior_audience: I.Func([I.Text, I.Principal, I.Principal], [], []),
   }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({ refuse: I.Func([I.Principal], [], []) }), identityId);
 
@@ -169,13 +179,13 @@ try {
   assert.deepEqual(ok(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 1n)).records, []);
 
   const verification = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_vetkey_public_key())));
-  const input = encoder.encode(messagingId.toText() + "\u001f" + conversation);
   const domain = "ignite-dm-message-v1";
   const aad = (id, sender) => encoder.encode(JSON.stringify([domain, messagingId.toText(), conversation, id, sender.toText()]));
-  async function keyFor(participant) {
+  async function keyFor(participant, thread = conversation) {
     const transport = TransportSecretKey.random();
-    const encrypted = ok(await as(pii, participant).get_dm_vetkey(messagingId, conversation, transport.publicKeyBytes()));
-    return await EncryptedVetKey.deserialize(Uint8Array.from(encrypted)).decryptAndVerify(transport, verification, input).asDerivedKeyMaterial();
+    const encrypted = ok(await as(pii, participant).get_dm_vetkey(messagingId, thread, transport.publicKeyBytes()));
+    const scope = encoder.encode(messagingId.toText() + "\u001f" + thread);
+    return await EncryptedVetKey.deserialize(Uint8Array.from(encrypted)).decryptAndVerify(transport, verification, scope).asDerivedKeyMaterial();
   }
 
   for (const deniedCaller of [outsider, admin, governor, Principal.anonymous()]) {
@@ -246,6 +256,8 @@ try {
   denied(await as(pii, alice).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
   ok(await as(chat, bob).unblock_user(alice));
   ok(await as(chat, bob).delete_direct_conversation_for_me(conversation));
+  assert.equal(ok(await as(chat, bob).get_or_create_dm(alice)).id, conversation);
+  assert.equal(ok(await as(chat, bob).get_direct_conversation(conversation)).id, conversation);
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(conversation, id)), []);
   assert.equal(ok(await as(chat, alice).read_dm_vetkeys_message(conversation, id)).length, 1);
   assert.deepEqual(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100)), []);
@@ -262,10 +274,36 @@ try {
   assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), [], "Blocking stops queued phone delivery");
   ok(await as(chat, bob).unblock_user(alice));
 
+  denied(await as(chat, admin).delete_direct_conversation_for_everyone(conversation));
+  ok(await as(chat, alice).delete_direct_conversation_for_everyone(conversation));
+  denied(await as(chat, alice).get_direct_conversation(conversation));
+  denied(await as(pii, bob).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
+  const replacement = ok(await as(chat, bob).get_or_create_dm(alice)).id;
+  assert.notEqual(replacement, conversation);
+  assert.equal(ok(await as(chat, alice).get_or_create_dm(bob)).id, replacement);
+  assert.equal(ok(await as(chat, alice).get_direct_conversation(replacement)).id, replacement);
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys(replacement, { latest: null }, 32n)).records, []);
+
+  // A principal relink can update a legacy participant list without changing
+  // the pinned cryptographic audience. That old link must not win discovery.
+  await as(fixture, governor).fixture_pin_prior_audience(replacement, bob, outsider);
+  denied(await as(chat, alice).get_direct_conversation(replacement));
+  const reopened = ok(await as(chat, alice).get_or_create_dm(bob)).id;
+  assert.notEqual(reopened, replacement);
+  assert.equal(ok(await as(chat, bob).get_or_create_dm(alice)).id, reopened);
+  denied(await as(chat, outsider).get_direct_conversation(reopened));
+  const scope = encoder.encode(JSON.stringify([domain, messagingId.toText(), reopened, id, alice.toText()]));
+  const restarted = await keyFor(alice, reopened);
+  const newCiphertext = await restarted.encryptMessage(message, domain, scope);
+  ok(await as(chat, alice).send_dm_vetkeys(reopened, { ...envelope, ciphertext: newCiphertext }));
+  const [newMessage] = ok(await as(chat, bob).read_dm_vetkeys(reopened, { latest: null }, 32n)).records;
+  assert.equal(decoder.decode(await (await keyFor(bob, reopened)).decryptMessage(Uint8Array.from(newMessage.envelope.ciphertext), domain, scope)), message);
+  assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, reopened);
+
   await as(admission, governor).refuse(bob);
-  denied(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 32n));
-  denied(await as(pii, alice).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
-  console.log("PASS: disposable canister DM vetKeys, separate devices, fresh-session inboxes, recipient-only in-app and native reservations, block, delete, and removal denial");
+  denied(await as(chat, alice).read_dm_vetkeys(reopened, { latest: null }, 32n));
+  denied(await as(pii, alice).get_dm_vetkey(messagingId, reopened, TransportSecretKey.random().publicKeyBytes()));
+  console.log("PASS: disposable canister DM vetKeys, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
 } catch (error) {
   primaryError = error;
 } finally {

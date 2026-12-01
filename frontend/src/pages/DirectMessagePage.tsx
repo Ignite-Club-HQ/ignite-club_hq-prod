@@ -90,6 +90,7 @@ import { ChatSearchBar, ChatSearchLoadingState } from "@/components/chat/ChatSea
 import { useChatHistorySearch } from "@/hooks/useChatHistorySearch";
 import { createChatHistorySearchFetcher } from "@/features/messaging/thread/chatHistorySearchFetcher";
 import { DIRECT_CHAT_SCOPE } from "@/features/messaging/scopes/chatScopeAdapters";
+import { isChatAccessDeniedError } from "@/features/messaging/thread/chatAccessState";
 import { isIgniteSupportPeer, isRememberedSupportPeer } from "@/lib/systemUser";
 import { useMessageReads } from "@/hooks/useMessageReads";
 import { useMarkVisibleChatMessagesRead } from "@/hooks/useMarkVisibleChatMessagesRead";
@@ -428,7 +429,7 @@ function DirectMessageThread() {
     );
 
   // Fetch conversation details
-  const { data: conversation, isLoading: conversationLoading } = useQuery({
+  const { data: conversation, isLoading: conversationLoading, error: conversationError, refetch: retryConversation } = useQuery({
     queryKey: ["dm-conversation", conversationId, user?.id, useIcpLab],
     queryFn: async () => {
       if (!conversationId) return null;
@@ -444,6 +445,7 @@ function DirectMessageThread() {
         .select("*")
         .eq("id", conversationId)
         .single();
+      if (error?.code === "PGRST116") return null;
       if (error) throw error;
       return data as DirectConversation;
     },
@@ -1767,7 +1769,7 @@ function DirectMessageThread() {
   // real name from the first frame even while the conversation read is running.
   const rememberedThreadLabel = privateChatNames ? null : getChatThreadLabel(user?.id, "dm", conversationId);
 
-  if (conversationLoading || checkingCanDM) {
+  if (!authReady || conversationLoading || checkingCanDM) {
     return (
       <ChatPageSkeleton
         title={rememberedThreadLabel?.title}
@@ -1779,9 +1781,11 @@ function DirectMessageThread() {
   }
 
   if (!conversation) {
+    const accessDenied = isChatAccessDeniedError(conversationError);
     return (
       <div className="flex flex-col items-center justify-center h-[60vh] gap-4">
-        <p className="text-muted-foreground">Conversation not found</p>
+        <p className="text-muted-foreground">{accessDenied ? "This conversation is unavailable to this account" : conversationError ? "Could not load this conversation" : "Conversation not found"}</p>
+        {conversationError && !accessDenied && <Button variant="outline" onClick={() => void retryConversation()}>Try again</Button>}
         <Button onClick={() => navigate("/messages")}>Go to Messages</Button>
       </div>
     );

@@ -46,6 +46,15 @@ describe("confirmed encrypted DM inbox rows", () => {
     expect(row.updated_at).toBe(new Date(2_000).toISOString());
   });
 
+  it("keeps a confirmed personal DM visible with an active club filter and no roster match", async () => {
+    f.preview.mockResolvedValue(undefined);
+    const rows = await fetchIcpDirectConversations("me", () => []);
+    expect(rows[0].shared_club_ids).toEqual([]);
+    const visible = filterInboxDirectMessages({ conversations: rows, query: "", drafts: {},
+      effectiveClubId: "selected-club", usersInClub: new Set(), isSupportUser: () => false });
+    expect(visible).toEqual(rows);
+  });
+
   it("uses confirmed activity to restore a hidden thread even when its cached preview predates the hide", async () => {
     f.cached.mockReturnValue({ text: "Earlier reply", authorId: "peer", sentAtMs: 1_000 });
     const rows = await fetchIcpDirectConversations("me", () => []);

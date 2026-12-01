@@ -1128,7 +1128,13 @@ export async function deleteLiveDirectConversationForEveryone(ctx: FeatureBacken
 
 export async function getOrCreateLiveDm(ctx: FeatureBackendContext, other: Principal) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.get_or_create_dm(other), "Get or create DM");
+  const conversation = await unwrapCandid(actor.get_or_create_dm(other), "Get or create DM");
+  const members = new Set(conversation.participants.map(participant => participant.toText()));
+  if (conversation.club_id !== "dm" || conversation.team_id.length || conversation.participants.length !== 2 || members.size !== 2 ||
+      !members.has(ctx.identity.getPrincipal().toText()) || !members.has(other.toText())) {
+    throw new Error("The direct conversation could not be verified");
+  }
+  return conversation;
 }
 
 export async function forwardLiveMessage(

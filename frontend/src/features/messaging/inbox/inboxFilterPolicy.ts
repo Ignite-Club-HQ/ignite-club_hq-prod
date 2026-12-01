@@ -179,15 +179,18 @@ export function filterInboxDirectMessages<TConversation extends InboxDirectMessa
 }): TConversation[] {
   const { query, drafts, hiddenMap, effectiveClubId, usersInClub, isSupportUser } = options;
   return options.conversations.filter((conversation) => {
+    const confirmedEncryptedDm = (conversation.last_message?.encrypted_message_count ?? 0) > 0;
     if (!isHiddenConversationVisible({
       hiddenAt: hiddenMap?.get(conversation.id),
-      lastMessageAt: conversation.last_message?.encrypted_message_count
+      lastMessageAt: confirmedEncryptedDm
         ? conversation.updated_at ?? conversation.last_message.created_at
         : conversation.last_message?.created_at,
       hasSearchQuery: !!query,
     })) return false;
 
-    if (effectiveClubId && usersInClub) {
+    // Confirmed native DMs are personal. Club-roster reads provide names,
+    // while the messaging canister decides who can see the conversation.
+    if (!confirmedEncryptedDm && effectiveClubId && usersInClub) {
       const peerId = conversation.other_user?.id;
       if (!isSupportUser(peerId) && peerId && !usersInClub.has(peerId)) return false;
     }
