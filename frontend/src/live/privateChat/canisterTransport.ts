@@ -65,7 +65,7 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
     });
     if (members[0].principal === members[1].principal || JSON.stringify(members[0].signingKey) === JSON.stringify(members[1].signingKey) ||
         !members.some(m => m.principal === this.scope.principal && m.deviceId === this.scope.deviceId)) throw new PrivateChatError('scope');
-    if (this.scope.generation !== undefined && unsigned(state.revision) !== this.scope.generation) throw new PrivateChatError('peerChanged');
+    if (unsigned(state.revision) !== (this.scope.generation ?? '1')) throw new PrivateChatError('peerChanged');
     return { scope: scopeKey(this.scope), epoch: unsigned(state.epoch), roster: { revision: unsigned(state.revision), members } };
   }
   authorize(signal: AbortSignal): Promise<CurrentPrivateChat> {

@@ -11,16 +11,16 @@ const peer = Principal.fromUint8Array(new Uint8Array([4, 5, 6, 2]));
 const scope: PrivateChatScope = { environment: 'opencloud-dev', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
   identityCanister: 'h5lly-yyaaa-aaac5-aadqq-cai', messagingCanister: 'gzgek-byaaa-aaac5-aadwq-cai',
   principal: owner.toText(), deviceId: 'device-a', conversationId: 'dm-1' };
-const wire = () => ({ header: { conversation: conversationKey(scope), revision: 9007199254740993n, epoch: 1n,
+const wire = () => ({ header: { conversation: conversationKey(scope), revision: 1n, epoch: 1n,
   sender: owner, sender_device_id: 'device-a', message_id: 'msg-1' }, ciphertext: new Uint8Array(32).fill(55) });
 const receipt = () => ({ envelope: wire(), sequence: 1n, created_at_ms: 123n });
-const envelope = (): MlsCiphertext => ({ header: { conversation: conversationKey(scope), revision: '9007199254740993', epoch: '1',
+const envelope = (): MlsCiphertext => ({ header: { conversation: conversationKey(scope), revision: '1', epoch: '1',
   senderPrincipal: owner.toText(), senderDeviceId: 'device-a', messageId: 'msg-1' }, ciphertext: new Uint8Array(32).fill(55) });
 function fixture() {
-  const state = { conversation_id: 'dm-1', revision: 9007199254740993n, epoch: 1n, next_sequence: 2n,
+  const state = { conversation_id: 'dm-1', revision: 1n, epoch: 1n, next_sequence: 2n,
     accepted: [owner, peer], welcome: [new Uint8Array([7])] as [Uint8Array], records: [], members: [
-      { owner, device_id: 'device-a', signing_key: new Uint8Array(32).fill(1), registry_revision: 2n },
-      { owner: peer, device_id: 'device-b', signing_key: new Uint8Array(32).fill(2), registry_revision: 2n },
+      { owner, device_id: 'device-a', signing_key: new Uint8Array(32).fill(1), registry_revision: 9007199254740993n },
+      { owner: peer, device_id: 'device-b', signing_key: new Uint8Array(32).fill(2), registry_revision: 9007199254740993n },
     ] };
   const service = {
     read_private_chat_state: vi.fn(async () => ({ Ok: state })),
@@ -35,8 +35,12 @@ afterEach(() => vi.useRealTimers());
 describe('typed DEV canister ciphertext transport', () => {
   it('reads a caller-authorized enrolled roster with lossless revisions', async () => {
     const f = fixture();
-    expect((await f.transport.authorize(f.signal)).roster.revision).toBe('9007199254740993');
+    expect((await f.transport.authorize(f.signal)).roster.revision).toBe('1');
     expect(f.service.read_private_chat_state).toHaveBeenCalledWith('dm-1', 'device-a');
+  });
+  it('rejects a renewed session through a legacy generation-one scope', async () => {
+    const f = fixture(); f.state.revision = 2n;
+    await expect(f.transport.authorize(f.signal)).rejects.toMatchObject({ stage: 'peerChanged' });
   });
   it('sends ciphertext only to the new consensus endpoint and preserves exact bytes', async () => {
     const f = fixture(); const sent = envelope();
@@ -45,7 +49,7 @@ describe('typed DEV canister ciphertext transport', () => {
     const [id, record] = f.service.send_private_chat_ciphertext.mock.calls[0];
     expect(id).toBe('dm-1');
     expect(Object.keys(record).sort()).toEqual(['ciphertext', 'header']);
-    expect(record.header.revision).toBe(9007199254740993n);
+    expect(record.header.revision).toBe(1n);
     expect(record.ciphertext).toEqual(sent.ciphertext);
   });
   it('rejects caller impersonation before any send', async () => {

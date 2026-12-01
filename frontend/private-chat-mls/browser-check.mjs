@@ -1,5 +1,5 @@
 import init, { DevMlsDevice } from './private-chat-mls/pkg/ignite_dev_private_chat_mls.js';
-import { Principal, DevEncryptedChat, EncryptedScreenSession, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
+import { conversationKey, Principal, DevEncryptedChat, EncryptedScreenSession, CanisterCiphertextTransport, IndexedDbStateStore, BrowserMlsWorker, scopeKey, openState } from './verification.js';
 import { verifyBrowserSetup } from './browser-setup-check.mjs';
 import { verifyBrowserVault } from './browser-vault-check.mjs';
 
@@ -105,6 +105,8 @@ export async function verify() {
     tests.push('automatic sign-in enrollment, public-package exchange without codes, peer wait, exact lost-Welcome recovery, bidirectional ciphertext and restored histories');
     await verifyBrowserSetup(base, true, true);
     tests.push('one persistent browser alternates A/B sign-in, restores separate sealed keys, decrypts five queued messages and refuses signed-out connections without codes');
+    await verifyRenewedGroups(base);
+    tests.push('fresh MLS generations in both groups retain original conversation IDs and reject old-generation state and ciphertext');
     await verifyBrowserVault(base);
     tests.push('browser vault rejects foreign-account records, device/key replacement, stale CAS, closed sessions and cancellation during key sealing');
     return { passed: tests.length, tests, offlineOnly: true, authenticatedDevAcceptance: false,
@@ -183,4 +185,25 @@ async function verifyTypedDelivery(base, store, keys) {
       assert(aScreen.getSnapshot().messages.length === bScreen.getSnapshot().messages.length, 'both screen histories agree');
     } finally { aScreen.close(); bScreen.close(); }
   } finally { aChat.close(); bChat.close(); }
+}
+// Real MLS cryptography; synthetic principals/relay only, never live acceptance.
+async function verifyRenewedGroups(base) {
+  for (const messagingCanister of ['gzgek-byaaa-aaac5-aadwq-cai', 'f4s7b-4qaaa-aaac5-aad5a-cai']) {
+    const own = { ...base, messagingCanister, generation: '2', principal: Principal.fromUint8Array(new Uint8Array([71,2,3,2])).toText(), deviceId: 'renewed-a' };
+    const peer = { ...own, principal: Principal.fromUint8Array(new Uint8Array([72,2,3,2])).toText(), deviceId: 'renewed-b' };
+    let a = new DevMlsDevice(encode(own)); const b = new DevMlsDevice(encode(peer));
+    try {
+      const roster = { revision: '2', members: [own,peer].map((s,i) => ({ principal: s.principal, deviceId: s.deviceId, signingKey: Array.from((i ? b : a).signing_public_key()) })) };
+      a.create_group(); b.join(a.add_member(b.key_package(), encode(roster.members[1])), encode(roster));
+      const header = { conversation: conversationKey(own), revision: '2', epoch: '1', senderPrincipal: own.principal, senderDeviceId: own.deviceId, messageId: 'renewed-message' };
+      const wire = a.encrypt(new TextEncoder().encode('After confirmed device renewal'), encode(header), encode(roster));
+      assert(new TextDecoder().decode(b.decrypt(wire, encode(header), encode(roster))) === 'After confirmed device renewal', 'renewed group decrypts exact text');
+      const saved = a.snapshot(); a.free(); a = DevMlsDevice.restore(encode(own), saved);
+      await rejected(() => DevMlsDevice.restore(encode({ ...own, generation: undefined }), saved), 'old generation cannot restore renewed keys');
+      const reply = { ...header, senderPrincipal: peer.principal, senderDeviceId: peer.deviceId, messageId: 'renewed-reply' };
+      const response = b.encrypt(new TextEncoder().encode('Encrypted reply after refresh'), encode(reply), encode(roster));
+      assert(new TextDecoder().decode(a.decrypt(response, encode(reply), encode(roster))) === 'Encrypted reply after refresh', 'renewed restored group receives reply');
+      await rejected(() => a.decrypt(response, encode({ ...reply, conversation: conversationKey({ ...own, generation: undefined }) }), encode(roster)), 'old-generation AAD refused');
+    } finally { a.free(); b.free(); }
+  }
 }

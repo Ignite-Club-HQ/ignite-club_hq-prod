@@ -26,6 +26,12 @@ export async function verifyBrowserSetup(base, automatic = false, sameDevice = f
           }) : [] } };
       },
       read_private_chat_devices: async () => ({ Ok: registry }),
+      claim_private_chat_package: async id => {
+        assert(id === scopes[index].conversationId, 'exact participant claim scope');
+        // This fixture has no prepublished spares; wait for peer publication.
+        const remote = offers.get(owners[1 - index].toText());
+        return remote ? { Ok: remote } : { Err: 'No unused peer package' };
+      },
       publish_private_chat_package: async (id, offer) => {
         packageWrites++;
         assert(id === scopes[index].conversationId && offer.owner.toText() === owner.toText(), 'caller-bound package publication');

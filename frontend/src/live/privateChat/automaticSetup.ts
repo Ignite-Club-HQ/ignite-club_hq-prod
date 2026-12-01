@@ -91,6 +91,7 @@ export function startAutomaticDevEncryption(principal: string): () => void {
     runtime.connections.close();
     if (accountRuntime === runtime) { accountRuntime = undefined; accountGeneration++; }
     window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake);
+    window.removeEventListener('ignite-private-chat-device-ready', deviceReady);
   };
   const scan = async () => {
     if (scanning || lifetime.signal.aborted) return;
@@ -196,6 +197,13 @@ export function startAutomaticDevEncryption(principal: string): () => void {
       }
     }
   };
+  const deviceReady = (event: Event) => {
+    if (!(event instanceof CustomEvent) || event.detail !== principal || lifetime.signal.aborted || accountRuntime !== runtime) return;
+    preparedConversations.clear(); endedConversations.clear();
+    if (armed) wake();
+    else if (!active) { bootstrapAttempts = 0; clearTimeout(timer); void bootstrap(); }
+  };
+  window.addEventListener('ignite-private-chat-device-ready', deviceReady);
   void bootstrap();
   return stop;
 }

@@ -31,6 +31,13 @@ export async function verifyBrowserVault(base) {
     assert(second.sealed.revision === '1', 'same device and key advance exactly once');
     await refused(() => a.save(scope, first.key, '0', payload(), signal), 'conflict', 'stale setup cannot overwrite current device');
     assert((await a.read()).sealed.revision === '1', 'failed saves preserve acknowledged key revision');
+    const cancelled = new AbortController(); cancelled.abort();
+    await refused(() => a.replace(second, { ...scope, deviceId: 'confirmed-new-device' }, payload(), cancelled.signal), 'session', 'abandoned replacement keeps the original signer');
+    assert((await a.read()).scope.deviceId === scope.deviceId, 'cancelled replacement does not change current device');
+    const replacement = await a.replace(second, { ...scope, deviceId: 'confirmed-new-device' }, payload(), signal);
+    assert(replacement.scope.deviceId === 'confirmed-new-device' && replacement.sealed.revision === '2', 'explicit replacement commits one exact CAS');
+    assert((await a.unlock(second)).snapshot.join(',') === '7,8,9', 'retained old signer remains decryptable with its original key');
+    await refused(() => a.save(scope, first.key, '1', payload(), signal), 'conflict', 'old setup cannot take over a confirmed replacement');
     a.close();
     await refused(() => a.unlock(second), 'session', 'closed account cannot unlock retained record');
     await refused(() => a.read(), 'session', 'closed vault refuses reads');

@@ -93,7 +93,7 @@ export class BrowserDeviceVault {
     try { sealed = await sealState(scope, previous === null ? '0' : (decimal(previous) + 1n).toString(), key, raw); }
     finally { raw.fill(0); }
     this.check(signal); // Cancellation during WebCrypto must precede any write.
-    const next = { scope: Object.freeze({ ...scope }), key, sealed, nativeKeySlot };
+    const next = { scope: Object.freeze({ ...scope }), key, sealed };
     await new Promise<void>((resolve, reject) => {
       const tx = this.db.transaction('devices', 'readwrite'); const store = tx.objectStore('devices');
       this.writes.add(tx);
@@ -130,7 +130,7 @@ export class BrowserDeviceVault {
     try { sealed = await sealState(scope, (decimal(record.sealed.revision) + 1n).toString(), record.key, raw); }
     finally { raw.fill(0); }
     this.check(signal);
-    const next = { scope: Object.freeze({ ...scope }), key: record.key, sealed, nativeKeySlot: record.nativeKeySlot };
+    const next = { scope: Object.freeze({ ...scope }), key: record.key, sealed };
     await new Promise<void>((resolve, reject) => {
       const tx = this.db.transaction('devices', 'readwrite'); const store = tx.objectStore('devices');
       this.writes.add(tx);

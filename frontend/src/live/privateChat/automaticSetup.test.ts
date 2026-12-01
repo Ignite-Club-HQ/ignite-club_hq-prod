@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PrivateChatError } from './scope';
 import { acquireAutomaticDevSetup, isAutomaticDevTarget, startAutomaticDevEncryption } from './automaticSetup';
 
 const fixture = vi.hoisted(() => ({
@@ -6,6 +7,7 @@ const fixture = vi.hoisted(() => ({
   target: { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
     canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } },
   rows: [{ kind: 'direct', conversation_id: 'recent-dm' }],
+  bootstrapBlocked: false,
   empty: new Set<string>(),
   instances: [] as { scope: { principal: string; conversationId: string }; close: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn>; advance: ReturnType<typeof vi.fn> }[],
   poke: undefined as ((poke: { conversation_id: string; sequence: bigint }) => void) | undefined,
@@ -23,19 +25,29 @@ vi.mock('./browserSetup', () => ({ DevBrowserChatSetup: class {
   advance = vi.fn(async () => ({ kind: 'ready', session: { refresh: this.refresh, getSnapshot: () => ({ phase: 'ready', messages: [] }) } }));
   constructor(readonly scope: { principal: string; conversationId: string }) { fixture.instances.push(this); }
   binding() { return this.scope; }
-  async initializeDevice() {}
+  async initializeDevice() { if (fixture.bootstrapBlocked) throw new PrivateChatError('replacement'); }
   async replenishSpares() { return 3; }
   async inspect() { return { empty: fixture.empty.has(this.scope.conversationId), session: fixture.empty.has(this.scope.conversationId) ? [] : [{}] }; }
 } }));
 let stop: (() => void) | undefined;
 afterEach(() => {
-  stop?.(); stop = undefined; vi.useRealTimers(); fixture.instances.length = 0;
+  stop?.(); stop = undefined; fixture.bootstrapBlocked = false; vi.useRealTimers(); fixture.instances.length = 0;
   fixture.rows = [{ kind: 'direct', conversation_id: 'recent-dm' }]; fixture.empty.clear();
   fixture.principal = 'h5lly-yyaaa-aaac5-aadqq-cai';
 });
 const dev = { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
   canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } };
 describe('automatic DEV encryption scope', () => {
+  it('resumes background discovery only after the current account confirms a device move', async () => {
+    fixture.bootstrapBlocked = true;
+    stop = startAutomaticDevEncryption(fixture.principal);
+    await vi.waitFor(() => expect(fixture.instances).toHaveLength(1));
+    window.dispatchEvent(new CustomEvent('ignite-private-chat-device-ready', { detail: 'another-account' }));
+    expect(fixture.instances).toHaveLength(1);
+    fixture.bootstrapBlocked = false;
+    window.dispatchEvent(new CustomEvent('ignite-private-chat-device-ready', { detail: fixture.principal }));
+    await vi.waitFor(() => expect(fixture.instances.find(i => i.scope.conversationId === 'recent-dm')?.advance).toHaveBeenCalledTimes(1));
+  });
   it('retains the same setup for foreground and background, decrypts off-screen pokes, and closes at sign-out', async () => {
     stop = startAutomaticDevEncryption(fixture.principal);
     await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));

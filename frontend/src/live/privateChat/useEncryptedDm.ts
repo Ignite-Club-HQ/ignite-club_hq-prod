@@ -58,6 +58,7 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
         try {
           await bootstrap.replaceDevice();
           await bootstrap.replenishSpares();
+          window.dispatchEvent(new CustomEvent('ignite-private-chat-device-ready', { detail: userId }));
           reconnect();
         } catch (error) { fail(error); }
         finally { bootstrap.close(); }

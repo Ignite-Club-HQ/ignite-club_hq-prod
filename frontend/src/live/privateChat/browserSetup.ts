@@ -513,6 +513,7 @@ export class DevBrowserChatSetup {
         const metadata = ok(await this.call('read_private_chat_state', () => this.service.read_private_chat_state(record.scope.conversationId, record.scope.deviceId)));
         const history = this.generation === '1' ? [] : await this.retainedHistory();
         const setup = await this.inspect();
+        if (setup.session[0]?.revision !== metadata.revision) throw new PrivateChatError('conflict');
         await chat.initialize(payload.snapshot, history, (setup.generation_start_sequence ?? 0n).toString());
       }
       if (!payload.chatInitialized) {

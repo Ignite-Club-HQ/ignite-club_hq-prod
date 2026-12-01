@@ -1,11 +1,12 @@
 # Roadmap
 
 ## Coordinated DEV DM encryption and deletion — 1 December 2026
-- [ ] Diagnose device-change failures and preserve PRs #1749–#1754; verify #1754 DEV deployment.
-- [ ] Implement explicit replacement confirmation, enrollment safety and same-conversation encrypted session renewal with recoverable history.
-- [ ] Correct shared DM deletion runtime authorization without widening participant/admin permissions.
-- [ ] Run focused frontend/Motoko/security/migration regression checks and authenticated two-account acceptance where credentials are available.
-- [ ] Upgrade existing OpenCloud DEV messaging groups only and verify exact deployed modules; no PROD merge or mutation.
+- [x] Diagnose abandoned-challenge invalidation and same-segment admin alias checks; preserve PRs #1749–#1754. PR #1754 DEV workflow 46600117860 completed successfully for ee055af8e; no identifier/migration reimplementation.
+- [x] Implement explicit owner-confirmed replacement, immutable device validity, same-conversation generation renewal, retained historical ciphertext/sealed keys, bounded retries and background recovery. Close legacy-generation transport and web-vault shape regressions.
+- [x] Correct shared DM deletion authorization using the live global admin reader plus exact participant/fence checks; distinguish authority loss from actual role denial. No environment-specific exception or permission grants.
+- [x] Run 142 private-chat tests in each mode, 31 deployment/contract/asset checks, messaging/club compilation and additive migration checks, renewal/deletion/alias/role policies, and 13 real-MLS/browser-storage checks on desktop and phone emulation. Evidence: docs/dev-dm-encryption-final-check.md.
+- [ ] Verify final DEV website publication/module readbacks after the final source commit: existing upgrade-only workflow is active; ccd4b2b6b build and backend upgrade in run 46604030943 completed successfully; its website job was still running at the last observation. No PROD merge or mutation.
+- [ ] Complete real two-account DEV acceptance (names, replacement/recovery, deletion, both groups, supported origins and physical phones): no usable Internet Identity member session/physical device is available; the sign-in helper refuses this user-managed backend. Offline cryptographic checks are not live acceptance.
 - [x] Check option 1 for Paul's exact existing OpenCloud PROD login through protected action 46575285818 (2026-12-01): active unique account verified; identity, both insights services and both club services report app-admin true on both independent reads. No grants were needed or made; DEV, other accounts and deletion rules unchanged. Existing permission-policy tests: 6 passed. The reported deletion refusal is not explained by missing grants for this login; no delete was attempted.
 - [x] Correct existing-member search in the club invitation sheet and shared ICP search callers: bounded authorized roster names, ordinary members remain selectable, exact-role duplicates visible but disabled, empty/error states and retry. 74 focused checks pass in each mode; actual-sheet Chromium phone/desktop search and selection pass with fixtures. No sent records, permissions, settings or real emails changed. Inventory: docs/club-member-search-check.md.
 - [ ] Verify club invitation name search with existing signed-in DEV members; unavailable Internet Identity sessions block live acceptance.
