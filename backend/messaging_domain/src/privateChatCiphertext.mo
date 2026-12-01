@@ -155,9 +155,17 @@ module {
   };
   public func page(session : Session, after : Nat64, limit : Nat) : Result<Page> {
     if (limit == 0 or limit > MAX_PAGE) return #Err("Bounded encrypted message page required");
-    let available = session.records.filter(func r = r.sequence > after);
-    let records = available.sliceToArray(0, Nat.min(limit, available.size()));
-    let next_sequence = if (available.size() > records.size()) ?records[records.size() - 1].sequence else null;
+    // Receipts are appended in ascending sequence order. Find the first
+    // receipt after the cursor without allocating a copy of the remaining history.
+    var lo : Nat = 0;
+    var hi : Nat = session.records.size();
+    while (lo < hi) {
+      let mid = lo + (hi - lo) / 2;
+      if (session.records[mid].sequence <= after) lo := mid + 1 else hi := mid;
+    };
+    let end = Nat.min(lo + limit, session.records.size());
+    let records = session.records.sliceToArray(lo, end);
+    let next_sequence = if (end < session.records.size()) ?records[records.size() - 1].sequence else null;
     #Ok({ records; next_sequence })
   };
 }
