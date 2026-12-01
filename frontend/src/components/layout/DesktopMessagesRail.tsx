@@ -68,7 +68,7 @@ export function DesktopMessagesRail() {
         title: c.other_user?.display_name || "Name unavailable",
         avatarUrl: c.other_user?.avatar_url ?? null,
         snippet: c.last_message
-          ? `${c.last_message.author_id === identity.getPrincipal().toText() ? "You" : c.other_user?.display_name || ""}: ${getMessagePreviewText(c.last_message.text, c.last_message.image_url) || "📷 Photo"}`
+          ? `${c.last_message.author_id === identity.getPrincipal().toText() ? "You" : c.other_user?.display_name || ""}: ${getMessagePreviewText(/^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu.test(c.last_message.text ?? "") ? "" : c.last_message.text, c.last_message.image_url) || (c.last_message.image_url ? "📷 Photo" : "Loading latest message…")}`
           : "No messages yet",
         activityAt: c.updated_at,
         route: `/messages/dm/${c.id}`,
