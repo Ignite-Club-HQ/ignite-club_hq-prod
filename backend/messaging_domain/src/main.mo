@@ -1172,6 +1172,9 @@ persistent actor class Main(governorInit : Principal) = this {
   func postMessage(convIndex : Nat, sender : Principal, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : Types.Message {
     if (removalReceiver.denied(sender)) Runtime.trap("Account removal fenced");
     let conv = conversations[convIndex];
+    // Enforce the DEV cutover at the common persistence boundary as well as sendAs.
+    // Other callers (including scheduled or forwarded messages) must not bypass it.
+    if (Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1" and conv.club_id == "dm") Runtime.trap("DM requires vetKeys ciphertext; plaintext was not stored");
     if (private_chat_ciphertext.get(conv.id) != null or PrivateChatPackages.reserved(private_chat_packages, conv.id)) Runtime.trap("Encrypted conversation requires ciphertext; plaintext was not stored");
     let seq = conv.next_sequence;
     let msg : Types.Message = {
