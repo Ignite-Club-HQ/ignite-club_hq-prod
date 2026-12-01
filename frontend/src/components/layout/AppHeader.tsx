@@ -1,4 +1,5 @@
 import { isClubSubscriptionActive } from "@/lib/proEntitlement";
+import { newestNotificationsFirst } from "@/features/notifications/notificationOrder";
 import { strictIcpActive } from "@/live/strictIcpTransport";
 import { acrossLists } from "@/live/featureScopes";
 import { NotificationMessageText } from "@/components/notifications/NotificationMessageText";
@@ -779,8 +780,7 @@ export function AppHeader() {
    * (read + unread) stays available via "View all notifications".
    */
   const DROPDOWN_MAX_UNREAD = 8;
-  const dropdownUnread = recentNotifications
-    .filter((n) => !n.is_read)
+  const dropdownUnread = newestNotificationsFirst(recentNotifications.filter((n) => !n.is_read))
     .slice(0, DROPDOWN_MAX_UNREAD);
 
 
