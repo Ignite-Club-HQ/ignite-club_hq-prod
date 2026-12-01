@@ -290,6 +290,7 @@ export default function ClubDetailPage() {
   // Fast count-only query for the badge - returns adults, juniors, total, and growth
   const { data: clubMemberCount, isLoading: isMemberCountLoading, isError: isMemberCountError } = useQuery({
     queryKey: ["club-members-count", id, isIcpAccount ? user?.id : "email"],
+    refetchOnMount: "always",
     queryFn: async () => {
       if (useIcpLab && id) {
         return { total: 1, adults: 1, juniors: 0, growth: 0, monthChange: 0 };
@@ -297,7 +298,7 @@ export default function ClubDetailPage() {
       // ICP: count the complete authorized roster before name/avatar loading.
       if (isIcpAccount) {
         if (!id) throw new Error("Club required");
-        return countClubMemberRoster(await queryClient.fetchQuery(clubMemberRosterQuery(id, user?.id)));
+        return countClubMemberRoster(await queryClient.fetchQuery({ ...clubMemberRosterQuery(id, user?.id), staleTime: 0 }));
       }
 
       // Get team IDs for this club (exclude deleted teams)
@@ -396,7 +397,7 @@ export default function ClubDetailPage() {
         const clubId = id;
         const ctx = await icpCtx();
         const [grants, teamList] = await Promise.all([
-          queryClient.fetchQuery(clubMemberRosterQuery(clubId, user?.id)),
+          queryClient.fetchQuery({ ...clubMemberRosterQuery(clubId, user?.id), staleTime: 0 }),
           icpListTeams(clubId),
         ]);
         return readMembershipInScope(ctx, { clubId }, async (clubCtx) => {
@@ -462,7 +463,10 @@ export default function ClubDetailPage() {
   });
 
   // Group roles by user - use user_id as fallback if profiles.id is missing
-  const shownMemberCount = clubMemberCount;
+  // ICP: once the fresh roster arrives, the badge counts exactly the listed people.
+  const shownMemberCount = isIcpAccount && !useIcpLab && !isMembersLoading && !isMembersError && rawClubMembers.length > 0
+    ? countClubMemberRoster(rawClubMembers.map((row) => ({ account_id: String(row.user_id ?? "") })))
+    : clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
     const userId = role.profiles?.id || role.user_id;
     if (!userId) return acc;
