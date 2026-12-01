@@ -23,6 +23,10 @@ export class VetKeysDmSession {
 
   invalidate(conversation: string): void { this.cache.invalidate(conversation); }
 
+  warmVerificationKey(): void {
+    if (!this.closed) void this.publicKey().catch(() => undefined);
+  }
+
   private publicKey() {
     if (!this.verification) {
       const pending = dmVerificationKey(this.service);

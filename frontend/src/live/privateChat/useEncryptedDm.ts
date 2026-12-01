@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { openEncryptedDm } from "./automaticSetup";
+import { invalidateDmConversation, openEncryptedDm } from "./automaticSetup";
 import { EMPTY_DM_SNAPSHOT, type EncryptedScreenSession } from "./screenSession";
 import { rememberEncryptedPreview, type PendingEncryptedSend } from "./encryptedPreviewMemory";
 import { lastConfirmedEncryptedPreview } from "./latestInboxPreview";
@@ -56,7 +56,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
     document.addEventListener("visibilitychange", refresh);
     const unsubscribe = subscribeChatPokes(poke => {
       if (poke.conversation_id !== session.scope.conversationId) return;
-      if (poke.sequence === 0n) session.invalidate();
+      if (poke.sequence === 0n) invalidateDmConversation(session.scope.principal, session.scope.conversationId);
       refresh();
     });
     const fallback = window.setInterval(() => { if (!isChatWsHealthy()) refresh(); }, 15_000);
@@ -70,13 +70,13 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
   useEffect(() => {
     if (!session || snapshot.phase !== "ready") return;
     const preview = lastConfirmedEncryptedPreview(snapshot.messages);
-    if (preview) rememberEncryptedPreview(session.scope.principal, session.scope.conversationId, preview);
+    if (preview) rememberEncryptedPreview(session.scope.mailbox, session.scope.conversationId, preview);
   }, [session, snapshot]);
   return snapshot;
 }
 
 export type OptimisticEncryptedMessage = PendingEncryptedSend;
 
-export function isOptimisticSettled(item: OptimisticEncryptedMessage, messages: readonly { id: string }[]): boolean {
+export function isOptimisticSettled(item: { readonly id: string }, messages: readonly { id: string }[]): boolean {
   return messages.some(message => message.id === item.id);
 }

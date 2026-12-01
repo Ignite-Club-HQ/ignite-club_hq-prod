@@ -32,7 +32,8 @@ import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
-import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend } from "@/live/privateChat/encryptedPreviewMemory";
+import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, confirmPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
+import { invalidateDmConversation } from "@/live/privateChat/automaticSetup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
@@ -279,17 +280,21 @@ function DirectMessageThread() {
   const encSession = encryption.status === "ready" ? encryption.session : undefined;
   const encSnapshot = useEncryptedDmSnapshot(encSession);
   const encryptedDm = encryption.status !== "off";
+  const mailbox = encSession?.scope.mailbox;
   // In-flight encrypted sends live outside this screen so they still show as sending after leaving and returning.
   const encOptimistic = useSyncExternalStore(
     subscribePendingEncryptedSends,
-    () => readPendingEncryptedSends(encUser?.id, conversationId),
-    () => readPendingEncryptedSends(encUser?.id, conversationId),
+    () => readPendingEncryptedSends(mailbox, conversationId),
+    () => readPendingEncryptedSends(mailbox, conversationId),
   );
   // A send left behind by an earlier visit settles once this visit's history shows it.
   useEffect(() => {
-    if (!encUser?.id || !conversationId) return;
-    for (const o of encOptimistic) if (isOptimisticSettled(o, encSnapshot.messages)) dropPendingEncryptedSend(encUser.id, conversationId, o.id);
-  }, [encOptimistic, encSnapshot.messages, encUser?.id, conversationId]);
+    if (!mailbox || !encUser?.id || !conversationId) return;
+    const optimisticIds = new Set(encOptimistic.filter(item => item.status !== "confirmed").map(item => item.id));
+    for (const message of encSnapshot.messages) {
+      if (message.author === encUser.id && optimisticIds.has(message.id)) confirmPendingEncryptedSend(mailbox, conversationId, message);
+    }
+  }, [mailbox, encOptimistic, encSnapshot.messages, encUser?.id, conversationId]);
   const [searchParams] = useSearchParams();
   const { user, profile, initialized, refreshUnreadCount, decrementUnreadCount } = useAuth();
   const notificationNudge = useNotificationNudge(user?.id, "chat");
@@ -884,7 +889,7 @@ function DirectMessageThread() {
     setLocalMessages,
   });
   const hasMeaningfulLocal = (localMessages?.length ?? 0) >= 2;
-  const showLoading = encryptedDm ? encryption.status === "loading" || encSnapshot.phase === "loading" : (
+  const showLoading = encryptedDm ? !encOptimistic.length && (encryption.status === "loading" || encSnapshot.phase === "loading") : (
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
     (messagesLoading && !messagesData && !hasMeaningfulLocal));
 
@@ -1520,15 +1525,20 @@ function DirectMessageThread() {
 
 
   const submitEncrypted = (item: OptimisticEncryptedMessage) => {
-    if (!encSession || !encUser?.id || !conversationId || encSnapshot.phase !== "ready") return;
+    if (!encSession || !mailbox || !encUser?.id || !conversationId || !otherUserId || encSnapshot.phase !== "ready") return;
     const owner = encUser.id;
     const chat = conversationId;
-    addPendingEncryptedSend(owner, chat, { ...item, status: "sending" });
-    void encSession.send(item.id, item.body, item.status === "failed").then(ok => {
-      if (ok) {
-        dropPendingEncryptedSend(owner, chat, item.id);
-      } else {
-        failPendingEncryptedSend(owner, chat, item.id);
+    addPendingEncryptedSend(mailbox, chat, {
+      id: otherUserId, display_name: otherUser?.display_name ?? null, avatar_url: otherUser?.avatar_url ?? null,
+    }, { ...item, status: "sending" });
+    void encSession.send(item.id, item.body, item.status === "failed", receipt => {
+      rememberEncryptedPreview(mailbox, chat, { text: receipt.body, sentAtMs: receipt.sentAtMs, authorId: receipt.author });
+      confirmPendingEncryptedSend(mailbox, chat, receipt);
+      recordOwnSentConversation(`dm-${chat}`);
+      void queryClient.invalidateQueries({ queryKey: ["dm-conversations", owner] });
+    }).then(ok => {
+      if (!ok) {
+        failPendingEncryptedSend(mailbox, chat, item.id);
         if (encSession.getSnapshot().phase !== "closed") toast.error("Delivery was not confirmed. Retry from this chat.");
       }
     });
@@ -1741,7 +1751,7 @@ function DirectMessageThread() {
           ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
             id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
             author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: null, reactions: [],
-            encryptedDelivery: item.status,
+            encryptedDelivery: item.status === "confirmed" ? undefined : item.status,
           })),
         ]
       : localMessages, searchQuery),
@@ -1867,6 +1877,7 @@ function DirectMessageThread() {
                 conversationId,
                 displayName: isIgniteSupportConversation ? "Ignite Support" : otherUser?.display_name || rememberedThreadLabel?.title || "this member",
                 onDeleted: () => {
+                  if (encryptedDm && encUser?.id && conversationId) invalidateDmConversation(encUser.id, conversationId);
                   void queryClient.invalidateQueries({ queryKey: ["dm-conversations", user?.id] });
                   void queryClient.removeQueries({ queryKey: dmQueryKey });
                   navigate("/messages");
@@ -2012,10 +2023,10 @@ function DirectMessageThread() {
                       <div className="flex justify-end gap-2 px-2">
                         <Button variant="link" size="sm" disabled={encSnapshot.phase !== "ready"} onClick={() => {
                           const item = encOptimistic.find(send => send.id === msg.id);
-                          if (item) submitEncrypted(item);
+                          if (item?.status === "failed") submitEncrypted(item);
                         }}>Retry delivery</Button>
                         <Button variant="link" size="sm" onClick={() => {
-                          if (encUser?.id && conversationId) dropPendingEncryptedSend(encUser.id, conversationId, msg.id);
+                          if (mailbox && conversationId) dropPendingEncryptedSend(mailbox, conversationId, msg.id);
                         }}>Dismiss</Button>
                       </div>
                     )}

@@ -63,4 +63,4 @@ jobs:
           export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
           node scripts/test-vetkeys-dm-replica.mjs
           node scripts/test-messaging-completion-replica.mjs
-          npm run test:single -- src/live/privateChat src/live/icpPushMode.test.ts src/live/icpNativePush.test.ts src/test/icpDevNativeAuthority.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/hooks/useAuth.logout.test.tsx src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts src/live/internetIdentitySessionHealth.test.ts
+          npm run test:single -- src/live/privateChat src/live/icpPushMode.test.ts src/live/icpNativePush.test.ts src/test/icpDevNativeAuthority.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/features/messaging/inbox/encryptedOutgoingInbox.test.ts src/components/layout/DesktopMessagesRail.isolation.test.tsx src/hooks/useAuth.logout.test.tsx src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts src/live/internetIdentitySessionHealth.test.ts

@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { IcpIdentityProfile } from '@/live/identityProfileCache';
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), confirmed: vi.fn(), resume: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetch: vi.fn(), confirmed: vi.fn(), resume: vi.fn(), target: vi.fn(), inbox: vi.fn() }));
 vi.mock('@/live/internetIdentityAuth', () => ({
   warmInternetIdentityAuthClient: async () => undefined,
   isInternetIdentitySignInReady: () => true,
@@ -18,6 +18,10 @@ vi.mock('@/live/piiVetKeys', () => ({ clearPiiVetKeyCache: vi.fn(async () => und
 vi.mock('@/lib/icpQueryCachePersist', () => ({ clearPersistedIcpQueryCache: vi.fn(async () => undefined) }));
 vi.mock('@/live/features/events', () => ({ clearListedLiveEvents: vi.fn() }));
 vi.mock('@/live/features/messaging', () => ({ clearWarmLiveLatestPages: vi.fn() }));
+vi.mock('@/live/loadBackendRouting', async original => ({
+  ...await original<typeof import('@/live/loadBackendRouting')>(), tryGetActiveIcpTarget: mocks.target,
+}));
+vi.mock('@/features/messaging/inbox/inboxPreviewSources', () => ({ fetchIcpDirectConversations: mocks.inbox }));
 import { IcpAuthProvider, useAuth } from './useAuth';
 
 beforeEach(() => {
@@ -25,6 +29,31 @@ beforeEach(() => {
   localStorage.setItem('ignite_icp_internet_identity_session', JSON.stringify({ provider: 'internet-identity', principal: 'account-a' }));
   mocks.confirmed.mockResolvedValue({});
   mocks.resume.mockResolvedValue({ provider: 'internet-identity', principal: 'account-a' });
+  mocks.target.mockReturnValue(null);
+});
+
+it('warms the same recent inbox query after verifying sign-in while the profile still loads', async () => {
+  const client = new QueryClient();
+  let verify!: (session: { provider: string; principal: string }) => void;
+  let releaseInbox!: (rows: unknown[]) => void;
+  mocks.resume.mockReturnValue(new Promise(resolve => { verify = resolve; }));
+  mocks.fetch.mockReturnValue(new Promise(() => undefined));
+  mocks.inbox.mockReturnValue(new Promise(resolve => { releaseInbox = resolve; }));
+  mocks.target.mockReturnValue({
+    provider: 'icp', networkKind: 'cloud_engine', status: 'active', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
+    canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai',
+      pii_access_control: 'ekzhk-jaaaa-aaac5-aadya-cai' },
+  });
+  render(<QueryClientProvider client={client}><IcpAuthProvider><div>App</div></IcpAuthProvider></QueryClientProvider>);
+  await waitFor(() => expect(mocks.resume).toHaveBeenCalled());
+  expect(mocks.inbox).not.toHaveBeenCalled();
+  await act(async () => { verify({ provider: 'internet-identity', principal: 'account-a' }); });
+  await waitFor(() => expect(mocks.inbox).toHaveBeenCalledWith('account-a', expect.any(Function)));
+  const secondReader = vi.fn();
+  const inbox = client.fetchQuery({ queryKey: ['dm-conversations', 'account-a'], queryFn: secondReader });
+  releaseInbox([]);
+  await expect(inbox).resolves.toEqual([]);
+  expect(secondReader).not.toHaveBeenCalled();
 });
 
 it('adopts an acknowledged save without a second fetch and rejects an older missing-profile reply', async () => {

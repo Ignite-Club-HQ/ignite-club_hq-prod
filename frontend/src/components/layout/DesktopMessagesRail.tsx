@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Capacitor } from "@capacitor/core";
 import { formatDistanceToNow } from "date-fns";
 import { Search, Users } from "lucide-react";
@@ -9,9 +9,17 @@ import { useAuth } from "@/hooks/useAuth";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { selectCachedProfilesByIds } from "@/lib/profileCache";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { getMessagePreviewText } from "@/lib/messagePreview";
-import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
+import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
+import { buildDirectMessageInboxConversation } from "@/features/messaging/inbox/inboxConversationBuilders";
+import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews, withoutUnreadyEncryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
+import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
+import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
+import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 
 interface RailItem {
   id: string;
@@ -41,13 +49,59 @@ export function DesktopMessagesRail() {
   const { user, initialized } = useAuth();
   const { activeClubFilter, activeClubTeamIds } = useClubTheme();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
 
   const isNative = Capacitor.isNativePlatform();
   const messagingOnIcp = isFeatureRoutedToIcp("messaging");
+  const dmTarget = messagingOnIcp && !isNative && user?.id ? tryGetActiveIcpTarget() : null;
+  const nativeDmInbox = !!dmTarget && isAutomaticDevTarget(dmTarget);
+  const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
+  const previews = useSyncExternalStore(subscribeEncryptedPreviews,
+    () => readEncryptedInboxPreviews(mailbox), () => readEncryptedInboxPreviews());
+  const outgoingDms = useSyncExternalStore(subscribePendingEncryptedSends,
+    () => readEncryptedOutgoingThreads(mailbox), () => readEncryptedOutgoingThreads());
+  useIcpDmInboxUpdates(messagingOnIcp && initialized && !isNative ? user?.id : undefined, queryClient);
 
-  // ICP: recent_conversations covers DMs + groups + team/club chats in one
-  // call (no club/team breakdown snippets, so we map to a single combined list).
+  // The full inbox uses this same account query. Only the metadata is cached;
+  // decrypted and still-sending previews are projected locally below.
+  const { data: icpDms, isFetching: dmFetching, isFetchedAfterMount: dmFetchedAfterMount } = useQuery({
+    queryKey: ["dm-conversations", user?.id],
+    enabled: !!user && initialized && !isNative && messagingOnIcp,
+    staleTime: 30_000,
+    refetchOnMount: query => nativeDmInbox && needsColdEncryptedInboxRefresh(query.state.data, previews) ? "always" : true,
+    queryFn: async () => {
+      const account = user!.id;
+      const { fetchIcpDirectConversations } = await import("@/features/messaging/inbox/inboxPreviewSources");
+      return fetchIcpDirectConversations(account, () => queryClient.getQueryData(["dm-conversations", account]));
+    },
+  });
+  const loadingEncryptedInbox = nativeDmInbox && dmFetching && !dmFetchedAfterMount;
+
+  const icpDmRows = useMemo((): RailItem[] => {
+    if (!messagingOnIcp || !user?.id) return [];
+    const currentUserId = user.id;
+    const rows = (icpDms ?? []).slice(0, 12).map(conversation => buildDirectMessageInboxConversation({
+      conversation, currentUserId, unreadCount: 0, isSupport: false,
+    }));
+    const decrypted = withDecryptedInboxPreviews(rows, previews, currentUserId);
+    const display = withEncryptedOutgoingDms(decrypted, outgoingDms, currentUserId, "", () => false);
+    return (loadingEncryptedInbox ? withoutUnreadyEncryptedInboxPreviews(display) : display).map(row => {
+      const source = row.dmData as Parameters<typeof buildDirectMessageInboxConversation>[0]["conversation"];
+      const last = source.last_message;
+      const preview = directMessagePreview(last);
+      const body = getMessagePreviewText(preview.text, last?.image_url);
+      const author = last?.author_id === currentUserId ? "You" : source.other_user?.display_name;
+      const status = last?.encrypted_send_status === "sending" ? " · Sending…" : last?.encrypted_send_status === "failed" ? " · Send failed" : "";
+      return {
+        id: row.id, kind: "dm", title: source.other_user?.display_name || "Name unavailable",
+        avatarUrl: row.avatarUrl ?? null, activityAt: row.lastActivity, route: row.link,
+        snippet: body ? `${author ? `${author}: ` : ""}${body}${status}` : preview.encrypted ? "Encrypted message" : "No messages yet",
+      };
+    });
+  }, [icpDms, loadingEncryptedInbox, messagingOnIcp, outgoingDms, previews, user?.id]);
+
+  // Other ICP chats use the existing recent-conversations read.
   const { data: icpItems = [] } = useQuery({
     queryKey: ["desktop-rail-icp", user?.id],
     enabled: !!user && initialized && !isNative && messagingOnIcp,
@@ -59,22 +113,8 @@ export function DesktopMessagesRail() {
       const identity = await getCurrentInternetIdentityConfirmed(3, 1000);
       if (!identity) return [];
       const ctx = { identity, target: getActiveIcpTarget() };
-      // Direct messages: person-scoped list with the other person's real saved name.
-      const { fetchIcpDirectConversations } = await import("@/features/messaging/inbox/inboxPreviewSources");
-      const dms = await fetchIcpDirectConversations(user!.id, () => undefined).catch(() => [] as any[]);
-      const dmRows: RailItem[] = dms.slice(0, 12).map((c: any) => ({
-        id: c.id,
-        kind: "dm" as const,
-        title: c.other_user?.display_name || "Name unavailable",
-        avatarUrl: c.other_user?.avatar_url ?? null,
-        snippet: c.last_message
-          ? `${c.last_message.author_id === identity.getPrincipal().toText() ? "You" : c.other_user?.display_name || ""}: ${getMessagePreviewText(/^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu.test(c.last_message.text ?? "") ? "" : c.last_message.text, c.last_message.image_url) || (c.last_message.image_url ? "📷 Photo" : "Loading latest message…")}`
-          : "No messages yet",
-        activityAt: c.updated_at,
-        route: `/messages/dm/${c.id}`,
-      }));
       const conversations = await recentLiveConversations(ctx, identity.getPrincipal(), 12).catch(() => [] as any[]);
-      return [...dmRows, ...(conversations as unknown as Array<{ conversation_id: string; kind: string; title: string; last_message_preview: string; last_activity_ms: bigint }>)
+      return (conversations as unknown as Array<{ conversation_id: string; kind: string; title: string; last_message_preview: string; last_activity_ms: bigint }>)
         .filter((c) => c.kind !== "direct" && c.kind !== "dm")
         .map((c) => ({
         id: c.conversation_id,
@@ -88,7 +128,7 @@ export function DesktopMessagesRail() {
           c.kind === "team" ? `/messages/${c.conversation_id}` :
           c.kind === "club" ? `/messages/club/${c.conversation_id}` :
           `/groups/${c.conversation_id}`,
-      }))];
+      }));
     },
   });
 
@@ -383,7 +423,7 @@ export function DesktopMessagesRail() {
   });
 
   const items = useMemo(() => {
-    if (messagingOnIcp) return icpItems.slice(0, 8);
+    if (messagingOnIcp) return [...icpDmRows, ...icpItems].slice(0, 8);
     let combined = [...dmItems, ...groupItems, ...teamItems, ...clubItems].sort(
       (a, b) => new Date(b.activityAt).getTime() - new Date(a.activityAt).getTime()
     );
@@ -408,7 +448,7 @@ export function DesktopMessagesRail() {
         )
       : combined;
     return filtered.slice(0, 8);
-  }, [dmItems, groupItems, teamItems, clubItems, icpItems, messagingOnIcp, query, activeClubFilter, activeClubTeamIds, usersInActiveClub]);
+  }, [dmItems, groupItems, teamItems, clubItems, icpItems, icpDmRows, messagingOnIcp, query, activeClubFilter, activeClubTeamIds, usersInActiveClub]);
 
 
   if (isNative) return null;
@@ -434,11 +474,16 @@ export function DesktopMessagesRail() {
       </div>
 
       <div className="flex-1 overflow-y-auto">
-        {items.length === 0 && (
+        {items.length === 0 && (loadingEncryptedInbox ? (
+          <div className="space-y-3 px-5 py-4" role="status" aria-label="Loading messages">
+            <Skeleton className="h-4 w-1/2" />
+            <Skeleton className="h-4 w-3/4" />
+          </div>
+        ) : (
           <p className="px-5 py-8 text-sm text-muted-foreground text-center">
             {query ? "No chats match your search." : "No conversations yet."}
           </p>
-        )}
+        ))}
         {items.map((item) => (
           <button
             key={`${item.kind}-${item.id}`}

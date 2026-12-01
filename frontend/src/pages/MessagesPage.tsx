@@ -7,7 +7,7 @@ import {
   conversationTypeActiveStyle,
   conversationTypeBadgeStyle,
 } from "@/features/messaging/inbox/inboxPresentation";
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect, useRef, useSyncExternalStore } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useAllChatDrafts } from "@/hooks/useChatDraft";
 import { usePersistedFilter } from "@/lib/persistedFilter";
@@ -17,7 +17,12 @@ import { QueryErrorBanner } from "@/components/QueryErrorBanner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useNavigate, useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
-import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
+import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, retireConfirmedEncryptedSends, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
+import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
+import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews, withoutUnreadyEncryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
+import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { softDeleteLiveGroup } from "@/live/features/messaging";
 import { useAuth } from "@/hooks/useAuth";
@@ -94,6 +99,7 @@ import {
   fetchDirectMessageConversations,
   fetchMemberClubsWithMessages,
   fetchTeamsWithMessages,
+  prepareOlderEncryptedInboxPreviews,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -630,10 +636,24 @@ export default function MessagesPage() {
     placeholderData: (prev) => prev,
   });
 
+  const dmTarget = useIcpLab && user?.id ? tryGetActiveIcpTarget() : null;
+  const nativeDmInbox = !!dmTarget && isAutomaticDevTarget(dmTarget);
+  const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
+  const outgoingDms = useSyncExternalStore(
+    subscribePendingEncryptedSends,
+    () => readEncryptedOutgoingThreads(mailbox),
+    () => readEncryptedOutgoingThreads(),
+  );
+  const dmPreviews = useSyncExternalStore(subscribeEncryptedPreviews,
+    () => readEncryptedInboxPreviews(mailbox), () => readEncryptedInboxPreviews());
+
   // Fetch DM conversations
-  const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched, isError: dmError } = useQuery({
+  const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
+    isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError,
+    dataUpdatedAt: dmUpdatedAt } = useQuery({
     queryKey: ["dm-conversations", user?.id],
     refetchOnReconnect: "always",
+    refetchOnMount: query => nativeDmInbox && isOnline && needsColdEncryptedInboxRefresh(query.state.data, dmPreviews) ? "always" : true,
     queryFn: () => {
       // Note: session freshness is handled globally by the auth listener /
       // supabaseAuthRetry layer. Awaiting ensureFreshSession() here added
@@ -671,76 +691,16 @@ export default function MessagesPage() {
     },
   });
 
-  useEffect(() => {
-    if (!useIcpLab || !user?.id) return;
-    const account = user.id;
-    let retired = false;
-    let unsubscribe: (() => void) | undefined;
-    void Promise.all([import("@/live/wsRealtime"), import("@/live/privateChat/automaticSetup")]).then(([ws, dm]) => {
-      if (retired) return;
-      unsubscribe = ws.subscribeChatPokes(poke => {
-        const key = ["dm-conversations", account];
-        const current = queryClient.getQueryData<any[]>(key);
-        const known = current?.some(row => row.id === poke.conversation_id);
-        if (poke.sequence === 0n && known) {
-          dm.invalidateDmConversation(account, poke.conversation_id);
-          queryClient.setQueryData<any[]>(key, rows => rows?.map(row =>
-            row.id === poke.conversation_id ? { ...row, last_message: null } : row));
-        }
-        if (known || poke.conversation_id.startsWith("dm-")) {
-          queueChatInvalidation(queryClient, [key, notificationKeys.messageUnreadFor(account)]);
-        }
-      });
-    }).catch(() => undefined);
-    return () => { retired = true; unsubscribe?.(); };
-  }, [queryClient, useIcpLab, user?.id]);
+  const loadingEncryptedInbox = nativeDmInbox && isOnline && dmFetching && !dmFetchedAfterMount;
 
-  // Encrypted DMs: patch the listed row as soon as this device decrypts a
-  // newer last message (memory only), instead of waiting for the next refetch.
   useEffect(() => {
-    if (!user?.id) return;
-    let off: (() => void) | undefined;
-    let gone = false;
-    void Promise.all([import("@/live/privateChat/encryptedPreviewMemory"), import("@/live/privateChat/latestInboxPreview")]).then(([{ subscribeEncryptedPreviews, readEncryptedPreview, subscribePendingEncryptedSends, readPendingEncryptedSends }, { isLatestEncryptedPreview }]) => {
-      if (gone) return;
-      const patch = (conversationId: string, p: { text: string; sentAtMs: number; authorId: string; count?: number }, pending = false) => {
-        queryClient.setQueryData<any[]>(["dm-conversations", user.id], (rows) => {
-          if (!rows?.some((r) => r.id === conversationId)) return rows;
-          let changed = false;
-          const next = rows.map((r) => {
-            if (r.id !== conversationId) return r;
-            const current = Math.max(Date.parse(r.last_message?.created_at ?? "") || 0, Date.parse(r.updated_at ?? '') || 0);
-            const latest = isLatestEncryptedPreview(p, current, r.last_message?.encrypted_message_count ?? 0);
-            if (!pending && !latest && r.last_message?.text && !r.last_message?.encrypted_preview_loading) return r;
-            if (pending && current > p.sentAtMs) return r;
-            const at = new Date(p.sentAtMs).toISOString();
-            const loading = !pending && !latest;
-            if (r.last_message?.text === p.text && r.last_message?.author_id === p.authorId && r.last_message?.created_at === at && r.last_message?.encrypted_preview_loading === loading) return r;
-            changed = true;
-            return { ...r, updated_at: new Date(Math.max(p.sentAtMs, Date.parse(r.updated_at ?? '') || 0)).toISOString(), last_message: { ...r.last_message, text: p.text, image_url: null, created_at: at, author_id: p.authorId, encrypted_preview_loading: loading } };
-          });
-          return changed ? next : rows;
-        });
-      };
-      (queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []).forEach((r) => {
-        const p = readEncryptedPreview(user.id, r.id);
-        if (p) patch(r.id, p);
-      });
-      const offPreview = subscribeEncryptedPreviews((uid, id, p) => { if (uid === user.id) patch(id, p); });
-      // A message still sending shows as the latest preview straight away, like ordinary chats.
-      const showPending = () => {
-        for (const r of queryClient.getQueryData<any[]>(["dm-conversations", user.id]) ?? []) {
-          const pending = readPendingEncryptedSends(user.id, r.id).filter(item => item.status === "sending");
-          const last = pending[pending.length - 1];
-          if (last) patch(r.id, { text: last.body, sentAtMs: last.sentAtMs, authorId: user.id }, true);
-        }
-      };
-      showPending();
-      const offPending = subscribePendingEncryptedSends(showPending);
-      off = () => { offPreview(); offPending(); };
-    }).catch(() => undefined);
-    return () => { gone = true; off?.(); };
-  }, [user?.id, queryClient, dmConversations]);
+    if (!nativeDmInbox || !isOnline || !user?.id || !dmConversations || !dmFetched || dmPlaceholder || dmError) return;
+    let current = true;
+    void prepareOlderEncryptedInboxPreviews(user.id, dmConversations, () => current).catch(() => undefined);
+    return () => { current = false; };
+  }, [dmConversations, dmError, dmFetched, dmPlaceholder, dmUpdatedAt, isOnline, mailbox, nativeDmInbox, user?.id]);
+
+  useIcpDmInboxUpdates(useIcpLab && initialized ? user?.id : undefined, queryClient);
 
   // ICP: quietly preload the newest club chats, group chats and DMs (the
   // slowest cold opens) so tapping one shows messages straight away.
@@ -846,39 +806,34 @@ export default function MessagesPage() {
   }, [user?.id, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
 
   // Persist the DM list so the DMs tab shows instantly on the next visit.
-  // Decrypted (or still-sending) encrypted-DM text stays memory-only: those
-  // rows are stored without message text and re-patched from memory.
+  // Decrypted encrypted-DM text stays memory-only and is re-patched on load.
+  // Pending rows are projected after the server model and never cached here.
   useEffect(() => {
     if (!user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
     const userId = user.id;
     const rows = dmConversations as any[];
-    let gone = false;
-    void import("@/live/privateChat/encryptedPreviewMemory").then(({ readEncryptedPreview, readPendingEncryptedSends }) => {
-      if (gone) return;
-      const latestDMMessages: Record<string, any> = {};
-      for (const r of rows) {
-        const m = r?.last_message;
-        if (!m) continue;
-        const secret = m.encrypted_message_count !== undefined || !!readEncryptedPreview(userId, r.id) || readPendingEncryptedSends(userId, r.id).length > 0;
-        latestDMMessages[r.id] = {
-          text: secret || m.text === "🔒 Encrypted message" ? "" : (typeof m.text === "string" ? m.text : ""),
-          author: m.author_id === userId ? "You" : "",
-          created_at: typeof m.created_at === "string" ? m.created_at : "",
-          image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
-          ...(secret ? { encrypted_message_count: m.encrypted_message_count, encrypted_preview_loading: true } : {}),
-        };
-      }
-      cacheMessagesPageData(userId, {
-        dmConversations: rows.map((r) => ({
-          id: r.id, participant_1: r.participant_1, participant_2: r.participant_2,
-          updated_at: r.updated_at, created_at: r.created_at, created_by: r.created_by ?? null,
-          shared_club_ids: r.shared_club_ids,
-          other_user: r.other_user ? { id: r.other_user.id, display_name: r.other_user.display_name ?? null, avatar_url: r.other_user.avatar_url ?? null } : null,
-        })) as any,
-        latestDMMessages,
-      });
-    }).catch(() => undefined);
-    return () => { gone = true; };
+    const latestDMMessages: Record<string, any> = {};
+    for (const r of rows) {
+      const m = r?.last_message;
+      if (!m) continue;
+      const secret = m.encrypted_message_count !== undefined || m.encrypted_preview_loading === true;
+      latestDMMessages[r.id] = {
+        text: secret || m.text === "🔒 Encrypted message" ? "" : (typeof m.text === "string" ? m.text : ""),
+        author: m.author_id === userId ? "You" : "",
+        created_at: typeof m.created_at === "string" ? m.created_at : "",
+        image_url: secret ? null : (typeof m.image_url === "string" ? m.image_url : null),
+        ...(secret ? { encrypted_message_count: m.encrypted_message_count, encrypted_preview_loading: true } : {}),
+      };
+    }
+    cacheMessagesPageData(userId, {
+      dmConversations: rows.map((r) => ({
+        id: r.id, participant_1: r.participant_1, participant_2: r.participant_2,
+        updated_at: r.updated_at, created_at: r.created_at, created_by: r.created_by ?? null,
+        shared_club_ids: r.shared_club_ids,
+        other_user: r.other_user ? { id: r.other_user.id, display_name: r.other_user.display_name ?? null, avatar_url: r.other_user.avatar_url ?? null } : null,
+      })) as any,
+      latestDMMessages,
+    });
   }, [user?.id, dmConversations, dmFetched, dmError]);
 
   // Prefetch is kept separate from inbox composition so native can suppress
@@ -1976,7 +1931,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // model once the complete ordering/source set is settled; a settled empty
   // model remains authoritative, so real deletions and permission removals
   // are never retained indefinitely.
-  const unifiedConversations = useStableInboxReadModel(freshUnifiedConversations, {
+  const settledInbox = useStableInboxReadModel(freshUnifiedConversations, {
     authoritative: !isOnline || (
       sortSourcesSettled &&
       !isAppAdminFetching &&
@@ -1985,9 +1940,26 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       !userLeagueIdsFetching
     ),
     resetKey: user?.id
-      ? `${user.id}:${effectiveClubFilter ?? "all"}:${query}`
+      ? JSON.stringify([user.id, mailbox, effectiveClubFilter, query])
       : null,
   });
+
+  const inboxWithPreviews = useMemo(() => user?.id ? withDecryptedInboxPreviews(settledInbox, dmPreviews, user.id) : settledInbox,
+    [settledInbox, dmPreviews, user?.id]);
+  const unifiedConversations = useMemo(() => {
+    if (!user?.id) return inboxWithPreviews;
+    const rows = withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
+    return loadingEncryptedInbox ? withoutUnreadyEncryptedInboxPreviews(rows) : rows;
+  }, [inboxWithPreviews, loadingEncryptedInbox, outgoingDms, user?.id, query]);
+  useEffect(() => {
+    if (!mailbox || !outgoingDms.length) return;
+    for (const row of settledInbox) {
+      const source = row.dmData as { updated_at?: string; last_message?: { encrypted_message_count?: number } } | undefined;
+      if (row.type === "dm" && source?.last_message?.encrypted_message_count && source.updated_at) {
+        retireConfirmedEncryptedSends(mailbox, row.id, Date.parse(source.updated_at));
+      }
+    }
+  }, [mailbox, outgoingDms, settledInbox]);
 
   useInboxOpenLatency({
     userId: user?.id,
@@ -2014,12 +1986,12 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // Labels only — preview text on the row is never stored here.
   useEffect(() => {
     const privateNames = privateProfileSearchRehearsalEnabled() && isFeatureRoutedToIcp("messaging");
-    if (privateNames) rememberChatThreadLabels(user?.id, unifiedConversations.filter(row => row.type !== 'dm'));
-    else rememberChatThreadLabels(user?.id, unifiedConversations);
-  }, [user?.id, unifiedConversations]);
+    if (privateNames) rememberChatThreadLabels(user?.id, settledInbox.filter(row => row.type !== 'dm'));
+    else rememberChatThreadLabels(user?.id, settledInbox);
+  }, [user?.id, settledInbox]);
 
   const { eventTitleMap, vaultFolderNameMap, vaultFileNameMap } =
-    useInboxPreviewReferenceNames(unifiedConversations, supabase);
+    useInboxPreviewReferenceNames(inboxWithPreviews, supabase);
 
   // Broadcasts and Ignite Support keep their special visibility semantics in the shared read-model helper.
   const typeFilteredConversations = useMemo(
@@ -2061,9 +2033,9 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         unread: placedRows.filter(row => row.section === "unread"),
         recent: placedRows.filter(row => row.section === "recent"),
       },
-      ownSendBumps,
+      [...new Set([...outgoingDms.map(thread => `dm-${thread.id}`), ...ownSendBumps])],
     ),
-    [placedRows, ownSendBumps],
+    [placedRows, ownSendBumps, outgoingDms],
   );
   const unreadItems = orderedRows.filter(row => row.section === "unread").map(row => row.item);
   const recentItems = orderedRows.filter(row => row.section === "recent").map(row => row.item);
@@ -2080,7 +2052,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
 
   const hasNoResults = query && unifiedConversations.length === 0;
-  const hasNoMessages = !displayTeams?.length && !displayMemberClubs?.length && displayChatGroups.length === 0 && filteredDMs.length === 0;
+  const hasNoMessages = !displayTeams?.length && !displayMemberClubs?.length && displayChatGroups.length === 0 && !unifiedConversations.some(row => row.type === "dm");
 
   // If a specific club is in scope (active club theme or local filter), use that
   // club's Pro status — otherwise fall back to the global "any Pro" check. This
@@ -2246,7 +2218,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           searchQuery,
           typeFilter,
           isOnline,
-          showSkeletonLoading,
+          showSkeletonLoading: (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
+            (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
           hasLocalFilter,
           localClubFilter,
           showClubFilterDrawer,

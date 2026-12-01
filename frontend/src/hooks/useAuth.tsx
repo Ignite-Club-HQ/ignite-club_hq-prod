@@ -1,11 +1,11 @@
-import { retireDmAccount } from "@/live/privateChat/automaticSetup";
+import { isAutomaticDevTarget, retireDmAccount } from "@/live/privateChat/automaticSetup";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useRef, ReactNode, useCallback, useMemo, type Context } from "react";
 import { markMountedAuthProvider } from "@/live/authBackendMode";
 import { rememberSuccessfulAuthMethod } from "@/lib/authExperience";
 import { User, Session } from "@supabase/supabase-js";
 import { useQueryClient, onlineManager } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
-import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { subscribeToPushNotifications } from "@/lib/pushNotifications";
 import { prefetchUserData } from "@/lib/prefetchData";
@@ -1434,6 +1434,26 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   const [signingOut, setSigningOut] = useState(false);
   const signingOutRef = useRef(false);
   useLayoutEffect(() => () => retireDmAccount(principal), [principal]);
+  useEffect(() => {
+    // A principal becomes available only after Internet Identity is verified.
+    if (!principal || !onlineManager.isOnline()) return;
+    const target = tryGetActiveIcpTarget();
+    if (!target || !isAutomaticDevTarget(target)) return;
+    let current = true;
+    void (async () => {
+      const { fetchIcpDirectConversations } = await import("@/features/messaging/inbox/inboxPreviewSources");
+      if (!current || signingOutRef.current) return;
+      const queryKey = ["dm-conversations", principal];
+      // Share the same authenticated request with Messages and the desktop rail.
+      // Revalidate even when a device restored cached metadata without previews.
+      await queryClient.prefetchQuery({
+        queryKey,
+        staleTime: 0,
+        queryFn: () => fetchIcpDirectConversations(principal, () => queryClient.getQueryData(queryKey)),
+      });
+    })().catch(() => undefined);
+    return () => { current = false; };
+  }, [principal, queryClient]);
   // Real identity profile resolved from the identity_access canister
   // (Stage B of the ICP-only cutover). Starts from the per-principal
   // localStorage cache for instant render, then refreshes from the canister.

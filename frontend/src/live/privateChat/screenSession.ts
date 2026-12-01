@@ -19,12 +19,16 @@ export class EncryptedScreenSession {
   private backward?: bigint;
   private refreshing?: Promise<void>;
   private needsRefresh = false;
+  private sends = 0;
 
   constructor(
-    readonly scope: Readonly<{ principal: string; conversationId: string }>,
+    readonly scope: Readonly<{ principal: string; conversationId: string; mailbox: string }>,
     private readonly transport: VetKeysDmTransport,
     private readonly onRefusal: () => void,
+    private readonly onSendIdle?: () => void,
   ) {}
+
+  get sending(): boolean { return this.sends > 0; }
 
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
@@ -116,7 +120,8 @@ export class EncryptedScreenSession {
     }
   };
 
-  send(id: string, text: string, retry = false): Promise<boolean> {
+  send(id: string, text: string, retry = false, onConfirmed?: (message: EncryptedDmMessage) => void): Promise<boolean> {
+    this.sends++;
     return trackEncryptedSend(this.scope.principal, async () => {
       const revision = this.revision;
       const current = () => !this.closed && revision === this.revision;
@@ -128,6 +133,7 @@ export class EncryptedScreenSession {
           if (saved) {
             if (saved.author !== this.scope.principal || saved.body !== text) return false;
             this.merge([saved]);
+            onConfirmed?.(saved);
             return true;
           }
         }
@@ -149,11 +155,15 @@ export class EncryptedScreenSession {
         }
         if (!current()) return false;
         this.merge([confirmed]);
+        onConfirmed?.(confirmed);
         return true;
       } catch (error) {
         if (current() && error instanceof DmAccessError) this.fail(error);
         return false;
       }
+    }).finally(() => {
+      this.sends--;
+      if (!this.sending) this.onSendIdle?.();
     });
   }
 
