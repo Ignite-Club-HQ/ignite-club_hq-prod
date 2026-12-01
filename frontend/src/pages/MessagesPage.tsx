@@ -20,8 +20,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, retireConfirmedEncryptedSends, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
-import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { needsColdEncryptedInboxRefresh, withDecryptedInboxPreviews, withoutUnreadyEncryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
+import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { softDeleteLiveGroup } from "@/live/features/messaging";
 import { useAuth } from "@/hooks/useAuth";
@@ -98,6 +99,7 @@ import {
   fetchDirectMessageConversations,
   fetchMemberClubsWithMessages,
   fetchTeamsWithMessages,
+  prepareOlderEncryptedInboxPreviews,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -634,10 +636,24 @@ export default function MessagesPage() {
     placeholderData: (prev) => prev,
   });
 
+  const dmTarget = useIcpLab && user?.id ? tryGetActiveIcpTarget() : null;
+  const nativeDmInbox = !!dmTarget && isAutomaticDevTarget(dmTarget);
+  const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
+  const outgoingDms = useSyncExternalStore(
+    subscribePendingEncryptedSends,
+    () => readEncryptedOutgoingThreads(mailbox),
+    () => readEncryptedOutgoingThreads(),
+  );
+  const dmPreviews = useSyncExternalStore(subscribeEncryptedPreviews,
+    () => readEncryptedInboxPreviews(mailbox), () => readEncryptedInboxPreviews());
+
   // Fetch DM conversations
-  const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched, isError: dmError } = useQuery({
+  const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
+    isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError,
+    dataUpdatedAt: dmUpdatedAt } = useQuery({
     queryKey: ["dm-conversations", user?.id],
     refetchOnReconnect: "always",
+    refetchOnMount: query => nativeDmInbox && isOnline && needsColdEncryptedInboxRefresh(query.state.data, dmPreviews) ? "always" : true,
     queryFn: () => {
       // Note: session freshness is handled globally by the auth listener /
       // supabaseAuthRetry layer. Awaiting ensureFreshSession() here added
@@ -675,15 +691,14 @@ export default function MessagesPage() {
     },
   });
 
-  const dmTarget = useIcpLab && user?.id ? tryGetActiveIcpTarget() : null;
-  const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
-  const outgoingDms = useSyncExternalStore(
-    subscribePendingEncryptedSends,
-    () => readEncryptedOutgoingThreads(mailbox),
-    () => readEncryptedOutgoingThreads(),
-  );
-  const dmPreviews = useSyncExternalStore(subscribeEncryptedPreviews,
-    () => readEncryptedInboxPreviews(mailbox), () => readEncryptedInboxPreviews());
+  const loadingEncryptedInbox = nativeDmInbox && isOnline && dmFetching && !dmFetchedAfterMount;
+
+  useEffect(() => {
+    if (!nativeDmInbox || !isOnline || !user?.id || !dmConversations || !dmFetched || dmPlaceholder || dmError) return;
+    let current = true;
+    void prepareOlderEncryptedInboxPreviews(user.id, dmConversations, () => current).catch(() => undefined);
+    return () => { current = false; };
+  }, [dmConversations, dmError, dmFetched, dmPlaceholder, dmUpdatedAt, isOnline, mailbox, nativeDmInbox, user?.id]);
 
   useIcpDmInboxUpdates(useIcpLab && initialized ? user?.id : undefined, queryClient);
 
@@ -1931,9 +1946,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   const inboxWithPreviews = useMemo(() => user?.id ? withDecryptedInboxPreviews(settledInbox, dmPreviews, user.id) : settledInbox,
     [settledInbox, dmPreviews, user?.id]);
-  const unifiedConversations = useMemo(() => user?.id
-    ? withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer))
-    : inboxWithPreviews, [inboxWithPreviews, outgoingDms, user?.id, query]);
+  const unifiedConversations = useMemo(() => {
+    if (!user?.id) return inboxWithPreviews;
+    const rows = withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
+    return loadingEncryptedInbox ? withoutUnreadyEncryptedInboxPreviews(rows) : rows;
+  }, [inboxWithPreviews, loadingEncryptedInbox, outgoingDms, user?.id, query]);
   useEffect(() => {
     if (!mailbox || !outgoingDms.length) return;
     for (const row of settledInbox) {
@@ -2201,7 +2218,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           searchQuery,
           typeFilter,
           isOnline,
-          showSkeletonLoading: showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm")),
+          showSkeletonLoading: (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
+            (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
           hasLocalFilter,
           localClubFilter,
           showClubFilterDrawer,
