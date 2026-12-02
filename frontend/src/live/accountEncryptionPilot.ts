@@ -14,8 +14,11 @@ import type { DeviceVaultMaterial, EncryptionVaultScope } from './accountEncrypt
 
 const encoder = new TextEncoder();
 type Signer = Pick<Ed25519KeyIdentity, 'getPublicKey' | 'sign'>;
-type Identity = Pick<IdentityService, 'read_my_encryption_devices' | 'change_my_encryption_devices'>;
-type Relay = Pick<PiiService, 'get_account_unlock_verification_key' | 'get_account_unlock_vetkey'>;
+type ActorCalls<Service, Name extends keyof Service> = {
+  [Key in Name]: Service[Key] extends (...args: infer Args) => infer Result ? (...args: Args) => Result : never;
+};
+type Identity = ActorCalls<IdentityService, 'read_my_encryption_devices' | 'change_my_encryption_devices'>;
+type Relay = ActorCalls<PiiService, 'get_account_unlock_verification_key' | 'get_account_unlock_vetkey'>;
 type Scope = { identity: Principal; relay: Principal; principal: Principal };
 
 // The same versioned framing is used by identity_access::encryption_devices.
