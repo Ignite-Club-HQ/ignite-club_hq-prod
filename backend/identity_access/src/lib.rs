@@ -3580,6 +3580,34 @@ async fn read_club_profiles(authority: Principal, club: String, subjects: Vec<Pr
     if option_env!("IGNITE_PRIVATE_PROFILE_READS_REHEARSAL") != Some("1") {
         return Err("Private profile candidate reads are not released".into());
     }
+    read_club_profile_rows(authority, club, subjects, false).await
+}
+
+/// Resolve a bounded list of known sender aliases for the released DEV club
+/// display path. This reads existing opaque references, without searching
+/// profiles or moving a name to another identity or encryption authority.
+#[ic_cdk::update]
+async fn read_club_linked_profile_refs(authority: Principal, club: String, subjects: Vec<Principal>) -> Outcome<Vec<ProfileSearchResult>> {
+    require_linked_club_profile_release(authority)?;
+    read_club_profile_rows(authority, club, subjects, true).await
+}
+
+fn require_linked_club_profile_release(authority: Principal) -> Outcome<()> {
+    if opencloud_prod_admission_enabled() { return Err("Linked club profile display is not released".into()); }
+    if fresh_dev_build() {
+        let pin = fresh_dev_pin()?;
+        if pin.identity != ic_cdk::api::canister_self() || !private_club_name_displays_released()
+            || !pin.services.iter().any(|(role, id)| (role == "g1_club_domain" || role == "g2_club_domain") && *id == authority)
+        {
+            return Err("Pinned DEV club display authority required".into());
+        }
+    } else if option_env!("IGNITE_PRIVATE_PROFILE_READS_REHEARSAL") != Some("1") {
+        return Err("Linked club profile display is not released".into());
+    }
+    Ok(())
+}
+
+async fn read_club_profile_rows(authority: Principal, club: String, subjects: Vec<Principal>, linked_only: bool) -> Outcome<Vec<ProfileSearchResult>> {
     let caller = ic_cdk::api::msg_caller();
     let viewer = membership_lookup_viewer(caller)?;
     let config = directory_config()?;
@@ -3599,7 +3627,7 @@ async fn read_club_profiles(authority: Principal, club: String, subjects: Vec<Pr
     club_profiles::verify_batch(&first, caller, &club, &subjects, None)?;
     let candidates: Vec<_> = subjects.iter().zip(&first.members).filter_map(|(subject,member)| {
         if !member { return None; }
-        account_for_write(*subject).ok().map(|account| (*subject,account))
+        membership_lookup_viewer(*subject).ok().map(|account| (*subject,account))
     }).collect();
     // Two calls regardless of candidate count; expected revision rejects any
     // role/family/removal change across observations. No boolean-only fallback.
@@ -3607,11 +3635,20 @@ async fn read_club_profiles(authority: Principal, club: String, subjects: Vec<Pr
     club_profiles::permit(true, membership_lookup_viewer(caller)? == viewer, config.same_configuration(&directory_config()?))?;
     club_profiles::verify_batch(&final_batch, caller, &club, &subjects, Some(&first.revision))?;
     if final_batch.members != first.members { return Err("Profile membership changed without revision".into()); }
+    if linked_only { require_linked_club_profile_release(authority)?; }
     // Read profiles after the final await, not from a suspended plaintext copy.
     let mut results = Vec::new();
     for (subject, subject_account) in candidates {
-        if account_for_write(subject).ok().as_ref() != Some(&subject_account) { continue; }
-        if let Some(profile) = get_profile_entry(&subject_account.id) {
+        if membership_lookup_viewer(subject).ok().as_ref() != Some(&subject_account) { continue; }
+        if let Some(profile) = get_profile_entry(&subject_account.account) {
+            // All active owners are validated against the canonical account
+            // again after the membership await. Only an actual linked alias
+            // is eligible for this fallback, and plaintext is never returned.
+            if linked_only {
+                if subject_account.aliases.len() < 2 { continue; }
+                let other_owners = subject_account.aliases.iter().copied().filter(|alias| *alias != subject).collect::<Vec<_>>();
+                if !private_profile_reference::valid(&profile.display_name, &other_owners) { continue; }
+            }
             results.push(ProfileSearchResult { account_id: profile.account_id, principal: subject, display_name: profile.display_name, avatar_ref: profile.avatar_ref });
         }
     }

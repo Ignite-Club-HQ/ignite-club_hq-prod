@@ -111,6 +111,15 @@ describe('rehearsal chat relationship names', () => {
     expect(result.get('person')?.display_name).toBe('Private name');
     expect(mocks.metadata).toHaveBeenCalledTimes(2); expect(mocks.legacy).not.toHaveBeenCalled();
   });
+  it('uses the linked-sender lookup only for the verified owning club in OpenCloud DEV', async () => {
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    const owner = context();
+    await readChatRelationshipProfiles(owner, 'chat', ['person']);
+    expect(mocks.profiles).toHaveBeenLastCalledWith(owner, ['person'], { kind: 'club', resource: 'club' }, undefined, { resolveLinkedSenders: true });
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-prod');
+    await readChatRelationshipProfiles(owner, 'chat', ['person']);
+    expect(mocks.profiles).toHaveBeenLastCalledWith(owner, ['person'], { kind: 'club', resource: 'club' }, undefined);
+  });
   it.each([['club', 'club', null], ['team', 'team', 'team']] as const)(
     'resolves the sender name and avatar for canonical %s chat metadata',
     async (kind, conversationId, teamId) => {

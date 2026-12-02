@@ -1259,6 +1259,7 @@ export interface identity_accessInterface {
     read_account_removal_completion(arg0: string): Promise<Result_17>;
     read_account_removal_intent(arg0: string): Promise<Result_9>;
     read_active_production_account_protection(): Promise<Result_30>;
+    read_club_linked_profile_refs(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31>;
     read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31>;
     read_dev_dm_encryption_recipients(arg0: Principal, arg1: Principal): Promise<Result_32>;
     read_fresh_opencloud_dev_commissioning(): Promise<Result_16>;
@@ -1630,6 +1631,10 @@ export class Identity_access implements identity_accessInterface {
     async read_active_production_account_protection(): Promise<Result_30> {
         const result = await this.actor.read_active_production_account_protection();
         return from_candid_Result_30_n122(result);
+    }
+    async read_club_linked_profile_refs(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31> {
+        const result = await this.actor.read_club_linked_profile_refs(arg0, arg1, arg2);
+        return from_candid_Result_31_n130(result);
     }
     async read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31> {
         const result = await this.actor.read_club_profiles(arg0, arg1, arg2);

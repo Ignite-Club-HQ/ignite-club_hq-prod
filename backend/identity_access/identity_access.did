@@ -820,6 +820,9 @@ service : (Init) -> {
   // Additive candidate reader for scoped client-side name matching. It does not
   // enable a privacy cutover or use the unreleased membership directory index.
   read_club_profiles : (principal, text, vec principal) -> (Result_31);
+  // Exact DEV club and known linked sender aliases. Returns opaque name
+  // references only after current viewer and subject membership checks.
+  read_club_linked_profile_refs : (principal, text, vec principal) -> (Result_31);
   read_dev_dm_encryption_recipients : (principal, principal) -> (Result_32);
   read_fresh_opencloud_dev_commissioning : () -> (Result_16);
   read_group_inventory_evidence : (nat64) -> (Result_33);

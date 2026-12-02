@@ -7,6 +7,55 @@ import { usePrivateChatProfiles } from './usePrivateChatProfiles';
 import { PRIVATE_PROFILE_DISPLAY_LIFETIME_MS, retirePrivateProfileSession } from '@/live/privateProfileSession';
 beforeEach(() => { vi.resetAllMocks(); });
 describe('mounted private chat name lifetime', () => {
+  it('keeps an authorized name on screen while looking up only the new sender', async () => {
+    const first = { id: 'first', display_name: 'First sender', avatar_url: null };
+    const last = { id: 'last', display_name: 'New sender', avatar_url: null };
+    let finish: ((profiles: Map<string, typeof last>) => void) | undefined;
+    mocks.read.mockResolvedValueOnce(new Map([['first', first]]))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(({ ids }) => usePrivateChatProfiles('chat', 'viewer', ids, true), { initialProps: { ids: ['first'] } });
+    await waitFor(() => expect(hook.result.current('first')).toEqual(first));
+    hook.rerender({ ids: [] });
+    hook.rerender({ ids: ['first', 'last'] });
+    expect(hook.result.current('first')).toEqual(first);
+    expect(mocks.read.mock.calls[1][2]).toEqual(['last']);
+    await act(async () => finish?.(new Map([['last', last]])));
+    expect(hook.result.current('first')).toEqual(first);
+    expect(hook.result.current('last')).toEqual(last);
+  });
+
+  it('keeps the previous name during a renewal and clears it at the original deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const profile = { id: 'person', display_name: 'Authorized', avatar_url: null };
+      let finish: ((profiles: Map<string, typeof profile>) => void) | undefined;
+      mocks.read.mockResolvedValueOnce(new Map([['person', profile]]))
+        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
+      await act(async () => vi.advanceTimersByTimeAsync(PRIVATE_PROFILE_DISPLAY_LIFETIME_MS - 1));
+      expect(mocks.read).toHaveBeenCalledTimes(2);
+      expect(hook.result.current('person')).toEqual(profile);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(hook.result.current('person')).toBeNull();
+      await act(async () => finish?.(new Map([['person', profile]])));
+      expect(hook.result.current('person')).toEqual(profile);
+      hook.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retries a transient foreground read without requiring a viewport or focus change', async () => {
+    vi.useFakeTimers();
+    try {
+      const profile = { id: 'person', display_name: 'Authorized', avatar_url: null };
+      mocks.read.mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce(new Map([['person', profile]]));
+      const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(mocks.read).toHaveBeenCalledTimes(2);
+      expect(hook.result.current('person')).toEqual(profile);
+      hook.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('expires foreground names and withholds them during refused reauthorization', async () => {
     vi.useFakeTimers();
     try {
@@ -24,8 +73,10 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockResolvedValue(new Map([['person', { id: 'person', display_name: 'Old session' }]]));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
     await waitFor(() => expect(hook.result.current('person')?.display_name).toBe('Old session'));
+    const priorGetter = hook.result.current;
     act(() => retirePrivateProfileSession());
     expect(hook.result.current('person')).toBeNull();
+    expect(priorGetter('person')).toBeNull();
     expect(mocks.read.mock.calls[0][3].aborted).toBe(true);
     act(() => { window.dispatchEvent(new Event('pageshow')); });
     expect(mocks.read).toHaveBeenCalledOnce();
@@ -46,6 +97,7 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockResolvedValueOnce(new Map([['person', { id: 'person', display_name: 'Allowed' }]])).mockRejectedValueOnce(new Error('Removed'));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
     await waitFor(() => expect(hook.result.current('person')?.display_name).toBe('Allowed'));
+    const priorGetter = hook.result.current;
     const state = vi.spyOn(document, 'visibilityState', 'get');
     try {
       state.mockReturnValue('hidden');
@@ -53,6 +105,7 @@ describe('mounted private chat name lifetime', () => {
       expect(hook.result.current('person')).toBeNull();
       state.mockReturnValue('visible');
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(priorGetter('person')).toBeNull();
       await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
       expect(hook.result.current('person')).toBeNull();
     } finally { state.mockRestore(); }
