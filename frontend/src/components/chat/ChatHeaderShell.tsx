@@ -1,6 +1,7 @@
-import { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { ChevronRight, Search } from "lucide-react";
 import { ChatBackButton } from "@/components/chat/ChatBackButton";
+import { ChatEncryptionLabel, sharedChatEncryptionEnabled } from "@/components/chat/ChatEncryptionLabel";
 import { ConversationAvatar } from "@/components/chat/ConversationAvatar";
 import { ChatSearchBar } from "@/components/chat/ChatSearch";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,8 @@ interface ChatHeaderShellProps {
   interactive?: boolean;
   /** Render an "online" indicator (green dot on avatar + "Online" subtitle). */
   showOnlineDot?: boolean;
+  /** Show the active encryption status for a shared conversation. */
+  showEncryptionStatus?: boolean;
   /**
    * Opt-in shared search composition: renders a search trigger before any
    * page-owned rightSlot actions and swaps in the shared overlay in place
@@ -51,15 +54,19 @@ export function ChatHeaderShell({
   leftSlot,
   interactive = true,
   showOnlineDot = false,
+  showEncryptionStatus = false,
   search,
 }: ChatHeaderShellProps) {
-  const TitleEl: any = interactive && onOpenDetails ? "button" : "div";
+  const encryptionLabelId = useId();
+  const encrypted = showEncryptionStatus && sharedChatEncryptionEnabled();
+  const TitleEl = interactive && onOpenDetails ? "button" : "div";
   const titleProps =
     interactive && onOpenDetails
       ? {
           type: "button" as const,
           onClick: onOpenDetails,
           "aria-label": `Open chat details for ${name}`,
+          "aria-describedby": encrypted ? encryptionLabelId : undefined,
         }
       : {};
 
@@ -125,6 +132,7 @@ export function ChatHeaderShell({
               {sublabel}
             </p>
           ) : null}
+          {encrypted && <ChatEncryptionLabel id={encryptionLabelId} />}
         </div>
       </TitleEl>
 

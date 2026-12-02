@@ -83,8 +83,9 @@ export const isStorageQuotaExceededError = (error: unknown): boolean => {
   const message = extractRawMessage(error);
   if (STORAGE_QUOTA_PATTERNS.some((pattern) => pattern.test(message))) return true;
   // Wrapped upload failures may keep the server refusal only in their cause.
-  return error instanceof Error && error.cause !== undefined && error.cause !== error
-    ? STORAGE_QUOTA_PATTERNS.some((pattern) => pattern.test(extractRawMessage(error.cause)))
+  const cause = error instanceof Error && "cause" in error ? error.cause : undefined;
+  return cause !== undefined && cause !== error
+    ? STORAGE_QUOTA_PATTERNS.some((pattern) => pattern.test(extractRawMessage(cause)))
     : false;
 };
 

@@ -40,7 +40,7 @@ describe("upload error normalization", () => {
     { message: "quota_exceeded: club limit" },
     new Error("StorageAllowanceFull"),
     new Error("Storage limit reached. Delete files or purchase more storage."),
-    new Error("Upload failed", { cause: new Error("StorageAllowanceFull") }),
+    Object.assign(new Error("Upload failed"), { cause: new Error("StorageAllowanceFull") }),
   ])("identifies club storage quota refusals: %j", (error) => {
     expect(isStorageQuotaExceededError(error)).toBe(true);
   });

@@ -1226,6 +1226,7 @@ export default function BroadcastChatPage() {
       {/* Header */}
       <ChatHeaderShell
         type="broadcast"
+        showEncryptionStatus
         name="Announcements"
         sublabel="Official updates & news"
         onOpenDetails={() => setDetailsOpen(true)}
