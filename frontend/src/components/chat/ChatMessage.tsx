@@ -418,7 +418,7 @@ function ChatMessageInner({
         // call; refresh the thread from the canister after toggling.
         await withFeatureBackend("messaging", {
           supabase: async () => {},
-          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType); },
+          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType, existingReaction?.reaction_type === reactionType); },
         }, chatWrite(currentChatScope()));
         void queryClient.invalidateQueries({ queryKey });
         return;
@@ -534,7 +534,7 @@ function ChatMessageInner({
         if (existing) {
           await withFeatureBackend("messaging", {
             supabase: async () => {},
-            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type); },
+            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type, true); },
           }, chatWrite(currentChatScope()));
         }
         void queryClient.invalidateQueries({ queryKey });

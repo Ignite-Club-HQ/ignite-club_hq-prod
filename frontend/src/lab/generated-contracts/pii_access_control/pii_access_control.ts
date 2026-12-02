@@ -252,6 +252,20 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    get_thread_vetkey(authority: Principal, id: string, epoch: bigint, transport: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    get_thread_vetkey_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     grant_pii_read(pii_id: string, field_id: string, reader: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -452,6 +466,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_thread_key_copy(authority: Principal, id: string, epoch: bigint): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array | null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     read_vetkeys_cost_pilot(first_day: bigint, days: bigint): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -540,6 +561,13 @@ export interface MainInterface {
         Err: string;
     }>;
     save_dev_pii_recovery_wrap(scope: Scope, proof: PiiRecoveryNameProof | null, ciphertext: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    save_thread_key_copy(authority: Principal, id: string, epoch: bigint, ciphertext: Uint8Array): Promise<{
         __kind__: "Ok";
         Ok: null;
     } | {
@@ -1040,6 +1068,26 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.get_shared_audience_vetkey(arg0, arg1, arg2);
         return from_candid_variant_n7(result);
     }
+    async get_thread_vetkey(arg0: Principal, arg1: string, arg2: bigint, arg3: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_thread_vetkey(arg0, arg1, arg2, arg3);
+        return from_candid_variant_n7(result);
+    }
+    async get_thread_vetkey_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_thread_vetkey_public_key();
+        return from_candid_variant_n7(result);
+    }
     async grant_pii_read(arg0: string, arg1: string, arg2: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1339,6 +1387,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.read_removed_private_club_name_receipt(arg0, arg1, arg2);
         return from_candid_variant_n42(result);
     }
+    async read_thread_key_copy(arg0: Principal, arg1: string, arg2: bigint): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array | null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_thread_key_copy(arg0, arg1, arg2);
+        return from_candid_variant_n28(result);
+    }
     async read_vetkeys_cost_pilot(arg0: bigint, arg1: bigint): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1470,6 +1528,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.save_dev_pii_recovery_wrap(to_candid_Scope_n25(arg0), to_candid_opt_n27(arg1), arg2);
+        return from_candid_variant_n1(result);
+    }
+    async save_thread_key_copy(arg0: Principal, arg1: string, arg2: bigint, arg3: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.save_thread_key_copy(arg0, arg1, arg2, arg3);
         return from_candid_variant_n1(result);
     }
     async seal_account_removal(arg0: Request__1): Promise<{

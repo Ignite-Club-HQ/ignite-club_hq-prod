@@ -317,6 +317,8 @@ type Main =
        Ok;
      });
    authorize_dm_vetkey: (subject: principal, id: text) -> (bool);
+   authorize_thread_vetkey: (subject: principal, id: text, epoch: nat64) ->
+    (bool);
    block_user: (user: principal) -> (variant {
                                        Err: text;
                                        Ok;
@@ -384,6 +386,11 @@ type Main =
                                            Err: text;
                                            Ok: nat32;
                                          });
+   deliver_encrypted_announcement: (club: text, id: text, key: text, body:
+    text) -> (variant {
+                Err: text;
+                Ok: Message;
+              });
    deliver_scheduled_message: (sender: principal, conversation_id: text,
     body: text, idempotency_key: text, attachment: opt Attachment,
     reply_to_id: opt text) -> (variant {
@@ -530,6 +537,11 @@ type Main =
     (variant {
        Err: text;
        Ok: PollResults;
+     });
+   get_thread_message_for_edit: (id: text) ->
+    (variant {
+       Err: text;
+       Ok: Message;
      });
    get_user_messaging_settings: () -> (UserMessagingSettings) query;
    grant_competition_admin: (conversation_id: text, user: principal) ->
@@ -740,6 +752,14 @@ type Main =
      });
    plan_dm_account_audience: (id: text) -> (DmAudiencePlanResult);
    plan_dm_sign_in_audience: (id: text) -> (DmAudiencePlanResult);
+   plan_encrypted_announcement: (club: text, teams: vec text, includeClub:
+    bool) -> (variant {
+                Err: text;
+                Ok: vec record {
+                          text;
+                          nat64;
+                        };
+              });
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -1046,6 +1066,19 @@ type Main =
        Err: text;
        Ok: Batch;
      });
+   read_thread_encryption_epoch: (id: text) ->
+    (variant {
+       Err: text;
+       Ok: nat64;
+     });
+   read_thread_reaction_scope: (message: text) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             conversation: text;
+             epoch: nat64;
+           };
+     });
    read_vault_chat_access: (subject: principal, chat_type: text, chat_id:
     text) ->
     (variant {
@@ -1157,6 +1190,12 @@ type Main =
                 Err: text;
                 Ok: Message;
               });
+   send_thread_message: (conversation: text, body: text, key: text,
+    attachment: opt Attachment, reply: opt text, mentions: vec principal) ->
+    (variant {
+       Err: text;
+       Ok: Message;
+     });
    send_welcome_message: (body: text) -> (variant {
                                             Err: text;
                                             Ok: Message;

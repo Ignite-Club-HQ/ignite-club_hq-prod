@@ -1,5 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
+import { onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
 export type QueuedMessageType = "team" | "club" | "group" | "broadcast" | "dm" | "club_admin";
 
@@ -35,7 +37,11 @@ const QUEUE_KEY = "ignite_message_queue";
 const MAX_RETRIES = 3;
 
 // Get all queued messages
+let privateQueue: QueuedMessage[] = [];
+onPrivateProfileSessionRetired(() => { privateQueue = []; });
+
 export function getQueuedMessages(): QueuedMessage[] {
+  if (privateThreadStorage()) return [...privateQueue];
   try {
     const stored = localStorage.getItem(QUEUE_KEY);
     return stored ? JSON.parse(stored) : [];
@@ -46,6 +52,10 @@ export function getQueuedMessages(): QueuedMessage[] {
 
 // Save queue to localStorage
 function saveQueue(queue: QueuedMessage[]) {
+  if (privateThreadStorage()) {
+    privateQueue = queue;
+    return;
+  }
   try {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
   } catch {

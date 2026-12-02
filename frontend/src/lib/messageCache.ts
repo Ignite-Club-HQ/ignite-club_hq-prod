@@ -1,4 +1,5 @@
 import { writeBoundedReadCache } from "./deviceCacheBudget";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
 // Local message cache for offline reading
 //
 // IMPORTANT (Android WebView freeze fix — companion to messagesPageCache):
@@ -87,6 +88,7 @@ function ensureLoaded(key: string): CacheEntry | null {
 }
 
 function flushKeyNow(key: string): void {
+  if (privateThreadStorage()) return;
   pendingIdleHandles.delete(key);
   const entry = memCache.get(key);
   try {
@@ -124,6 +126,7 @@ function scheduleFlush(key: string): void {
 
 // Get cached messages for a specific chat
 export function getCachedMessages(type: ChatType, targetId: string): CachedMessage[] {
+  if (privateThreadStorage()) return [];
   const entry = ensureLoaded(getCacheKey(type, targetId));
   if (!entry) return [];
   return orderChatMessagesChronologically(entry.messages);
@@ -144,6 +147,7 @@ export function getCachedMessages(type: ChatType, targetId: string): CachedMessa
 // ancient history with no newer messages and no way to scroll down to
 // today's content.
 export function cacheMessages(type: ChatType, targetId: string, messages: CachedMessage[], options: { complete?: boolean } = {}): void {
+  if (privateThreadStorage()) return;
   try {
     const key = getCacheKey(type, targetId);
     // Always normalise, even under the cap. Some callers pass descending

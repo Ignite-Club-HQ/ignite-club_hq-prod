@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { guard, activation, MANAGEMENT_PROXY } from './dev-auto.mjs';
-import { dmCutoverSettings } from './dev-dm-cutover-policy.mjs';
+import { dmCutoverSettings, threadCutoverSettings } from './dev-dm-cutover-policy.mjs';
 const [planFile, work] = process.argv.slice(2);
 
 const config = JSON.parse(fs.readFileSync('deploy/opencloud/dev.json'));
@@ -56,12 +56,15 @@ const settings=s=>JSON.stringify({controllers:s.settings.controllers.map(p=>p.to
 const before=new Map();
 for(const t of targets){const s=await status(t.id);verifyControllers(s);if(!moduleHash(s))throw Error('Empty target '+t.name);before.set(t.id,s);}
 const dm = dmCutoverSettings(config);
-if ([...dm.keys()].some(id => !targets.some(target => target.id === id))) throw Error('DEV DM cutover needs both complete canister pairs');
+const thread = threadCutoverSettings(config);
+if ([...dm.keys(), ...thread.keys()].some(id => !targets.some(target => target.id === id))) throw Error('DEV encryption cutover needs both complete canister groups');
+if (thread.size && config.groups.some(group => ['club_domain', 'competition_domain'].some(service =>
+  !targets.some(target => target.id === group.canisterIds[service])))) throw Error('DEV thread cutover needs the current roster authorities');
 const EnvUpdate = I.Record({ canister_id: P, settings: I.Record({ environment_variables: I.Opt(E) }) });
 const Upgrade=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
 for(const t of targets){
  let old=before.get(t.id);
- const desired = dm.get(t.id);
+ const desired = dm.has(t.id) || thread.has(t.id) ? { ...dm.get(t.id), ...thread.get(t.id) } : null;
  let settingsChanged = false;
  if (desired) {
   const live = await status(t.id);
@@ -75,7 +78,7 @@ for(const t of targets){
     if (env.has(name) && env.get(name) !== value) throw Error('Conflicting DEV DM authority ' + t.name);
     if (!env.has(name)) { env.set(name, value); settingsChanged = true; }
   }
-  for (const name of ['IGNITE_DEV_PRIVATE_CHAT_PILOT', 'IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS']) {
+  if (dm.has(t.id)) for (const name of ['IGNITE_DEV_PRIVATE_CHAT_PILOT', 'IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS']) {
     settingsChanged = env.delete(name) || settingsChanged;
   }
   if (settingsChanged) {

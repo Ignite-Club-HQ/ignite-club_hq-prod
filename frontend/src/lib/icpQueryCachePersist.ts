@@ -1,6 +1,7 @@
 /** Bounded, per-query ICP snapshots. No whole-cache clone on a navigation tap. */
 import { ICP_READ_CACHE_BYTES } from './deviceCacheBudget';
 import { hydrate, type DehydratedState, type QueryClient, type Query } from '@tanstack/react-query';
+import { threadEncryptionBuild } from '@/live/threadEncryptionMode';
 
 const DB = 'ignite-icp-query-cache';
 const STORE = 'queries-v3';
@@ -9,6 +10,7 @@ const MAX_QUERIES = 100;
 const MAX_QUERY_BYTES = 128 * 1024;
 const MAX_TOTAL_BYTES = ICP_READ_CACHE_BYTES;
 const SKIP_KEY = /media-feed|photos|signed|photo-url|blob|media-url|vetkey|secret|token|decrypt|private.*profile|display.names|roster.*names/i;
+const CHAT_KEY = /chat|message|\bdm\b|reaction|poll|pin|inbox|catch-up|conversation|recap|broadcast/i;
 type Snapshot = DehydratedState['queries'][number];
 interface Stored { scope: string; savedAt: number; bytes: number; snapshot: Snapshot }
 type ScopeReader = () => string | null;
@@ -59,6 +61,7 @@ async function transaction<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore)
 
 /** Bounded traversal excludes keys/URLs/class instances and oversized results. */
 export function snapshotQuery(query: Query): { snapshot: Snapshot; bytes: number } | null {
+  if (threadEncryptionBuild() && CHAT_KEY.test(query.queryHash)) return null;
   if (query.state.status !== 'success' || query.state.data === undefined || query.meta?.persist === false) return null;
   // Progressive aggregate replies remain usable in memory, not as complete
   // offline inventories (including successful-but-partial fixture discovery).
@@ -111,6 +114,7 @@ export async function restoreIcpQueryCache(client: QueryClient, isIcp: boolean, 
           savedPagePriority(b.snapshot.queryKey) - savedPagePriority(a.snapshot.queryKey) || b.savedAt - a.savedAt)) {
           if (!valid()) return;
           if (row.scope !== owner || Date.now() - row.savedAt > MAX_AGE_MS || row.bytes > MAX_QUERY_BYTES + 512) continue;
+          if (threadEncryptionBuild() && CHAT_KEY.test(row.snapshot.queryHash)) continue;
           if (++count > MAX_QUERIES || (total += row.bytes) > MAX_TOTAL_BYTES) break;
           hydrate(client, { queries: [row.snapshot], mutations: [] });
           if (count % 4 === 0) await new Promise<void>(r => setTimeout(r, 0));

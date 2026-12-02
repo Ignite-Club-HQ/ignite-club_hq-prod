@@ -214,6 +214,15 @@ type Main =
                                       Err: text;
                                       Ok: blob;
                                     });
+   get_thread_vetkey: (authority: principal, id: text, epoch: nat64,
+    transport: blob) -> (variant {
+                           Err: text;
+                           Ok: blob;
+                         });
+   get_thread_vetkey_public_key: () -> (variant {
+                                          Err: text;
+                                          Ok: blob;
+                                        });
    grant_pii_read: (pii_id: text, field_id: text, reader: principal) ->
     (variant {
        Err: text;
@@ -367,6 +376,11 @@ type Main =
                      Err: text;
                      Ok: opt Receipt__1;
                    });
+   read_thread_key_copy: (authority: principal, id: text, epoch: nat64) ->
+    (variant {
+       Err: text;
+       Ok: opt blob;
+     });
    read_vetkeys_cost_pilot: (first_day: nat, days: nat) ->
     (variant {
        Err: text;
@@ -437,6 +451,11 @@ type Main =
                                                       Err: text;
                                                       Ok;
                                                     });
+   save_thread_key_copy: (authority: principal, id: text, epoch: nat64,
+    ciphertext: blob) -> (variant {
+                            Err: text;
+                            Ok;
+                          });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;

@@ -299,6 +299,16 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
         [],
       ),
+    'get_thread_vetkey' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_thread_vetkey_public_key' : IDL.Func(
+        [],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
+        [],
+      ),
     'grant_pii_read' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -478,6 +488,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(Receipt__1), 'Err' : IDL.Text })],
         [],
       ),
+    'read_thread_key_copy' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64],
+        [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Vec(IDL.Nat8)), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_vetkeys_cost_pilot' : IDL.Func(
         [IDL.Nat, IDL.Nat],
         [
@@ -548,6 +563,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'save_dev_pii_recovery_wrap' : IDL.Func(
         [Scope, IDL.Opt(PiiRecoveryNameProof), IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'save_thread_key_copy' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),

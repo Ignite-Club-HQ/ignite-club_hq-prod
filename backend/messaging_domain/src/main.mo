@@ -47,6 +47,7 @@ import DevDmAuthorities "../../shared/DevDmAuthorities";
 import DirectConversationDeletion "directConversationDeletion";
 import DmAccountAudience "DmAccountAudience";
 import DmAccountSchedule "DmAccountSchedule";
+import ThreadVetKeys "../../shared/ThreadVetKeys";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -90,6 +91,9 @@ persistent actor class Main(governorInit : Principal) = this {
     case null false;
   };
   transient let dmAccountEncryption = dmConfigured;
+  transient let threadEncryptionEnabled = dmConfigured and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  var thread_encryption_audiences : Map.Map<Text, ThreadVetKeys.Audience>;
+  var encrypted_broadcast_floor : Nat64;
 
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
@@ -628,7 +632,9 @@ persistent actor class Main(governorInit : Principal) = this {
 
     for (conversation in conversations.values()) {
       if (conversation.id == conversation_id) {
+        if (encryptedSharedThread(conversation_id) and isGroupDeleted(conversation_id)) return false;
         if (conversation.participants.any(func(participant) = participant.equal(caller))) return true;
+        if (encryptedSharedThread(conversation_id)) return false;
         switch (conversation.team_id) {
           case null { return false };
           case (_) {
@@ -746,6 +752,185 @@ persistent actor class Main(governorInit : Principal) = this {
         };
       };
     };
+  };
+
+  func encryptedSharedThread(id : Text) : Bool {
+    thread_encryption_audiences.containsKey(id) or (threadEncryptionEnabled and (id == BROADCAST_CONVERSATION_ID or
+      conversations.any(func c = c.id == id and inferConversationKind(c) != "direct")))
+  };
+
+  func sealedThreadBody(id : Text, body : Text) : Bool =
+    thread_encryption_audiences.containsKey(id) and ThreadVetKeys.marked(body);
+
+  func broadcastEpoch() : Nat64 = Nat64.max(encrypted_broadcast_floor, 1);
+
+  // Cast only the exact roster supplied by messaging through the living club
+  // authority. Existing participant lists alone can lag a membership removal.
+  func threadEpoch(subject : Principal, id : Text, mustBeMember : Bool, allowRetry : Bool) : async* Nat64 {
+    if (not threadEncryptionEnabled or not encryptedSharedThread(id) or subject.isAnonymous() or removalReceiver.denied(subject) or convFenced(id) or isGroupDeleted(id)) {
+      throw Error.reject("Encrypted chat unavailable");
+    };
+    if (id == BROADCAST_CONVERSATION_ID) {
+      let epoch = broadcastEpoch();
+      if (not thread_encryption_audiences.containsKey(id)) thread_encryption_audiences.add(id, { epoch; members = [] });
+      return epoch;
+    };
+    let ?thread = conversations.find(func c = c.id == id) else throw Error.reject("Conversation not found");
+    if (mustBeMember and not thread.participants.any(func p = p == subject)) throw Error.reject("Conversation access forbidden");
+    let observed = thread_encryption_audiences.get(id);
+    let configured = clubDomainCanister;
+    let scoped = requiresClubMembership(thread);
+    let owner = if (inferConversationKind(thread) == "club_admin" and thread.participants.size() > 0) ?thread.participants[0] else null;
+    let members = if (scoped) {
+      let ?club = configured else throw Error.reject("Club chat authority unavailable; nothing was changed");
+      let authority : actor { read_thread_encryption_members : shared (Text, ?Text, ?Principal, [Principal]) -> async ?[Principal] } = actor(club.toText());
+      let result = try {
+        await (with timeout = 10) authority.read_thread_encryption_members(thread.club_id, thread.team_id, owner, thread.participants)
+      } catch (_) { throw Error.reject("Club chat authority unavailable; nothing was changed") };
+      let ?live = result else throw Error.reject("Club chat authorization changed");
+      live
+    } else if (inferConversationKind(thread) == "competition_admin" or inferConversationKind(thread) == "competition") {
+      let ?competition = competitionDomainCanister else throw Error.reject("Competition chat authority unavailable");
+      let authority : actor {
+        read_thread_encryption_admins : shared (Text, Principal) -> async ?[Principal];
+        read_thread_encryption_officials : shared (Text, Text) -> async ?[Principal];
+      } = actor(competition.toText());
+      let verified = if (inferConversationKind(thread) == "competition_admin") {
+        let ?binding = privateAdminThreads.find(func t = t.conversation == id) else throw Error.reject("Competition admin thread binding missing");
+        let ?admins = await (with timeout = 10) authority.read_thread_encryption_admins(binding.competition, binding.member)
+          else throw Error.reject("Competition chat authorization changed");
+        admins.concat([binding.member])
+      } else {
+        let ?officials = await (with timeout = 10) authority.read_thread_encryption_officials(id, thread.club_id)
+          else throw Error.reject("Competition chat authorization changed");
+        officials
+      };
+      if (competitionDomainCanister != ?competition) throw Error.reject("Competition chat authority changed");
+      thread.participants.filter(func p = verified.any(func active = active == p))
+    } else thread.participants;
+    let ?fresh = conversations.find(func c = c.id == id) else throw Error.reject("Conversation no longer exists");
+    if (configured != clubDomainCanister or fresh.club_id != thread.club_id or fresh.team_id != thread.team_id or
+        fresh.participants != thread.participants or requiresClubMembership(fresh) != scoped or
+        convFenced(id) or isGroupDeleted(id) or removalReceiver.denied(subject)) throw Error.reject("Conversation authorization changed");
+    let unique = Map.empty<Principal, Bool>();
+    for (p in members.values()) {
+      if (not p.isAnonymous() and not removalReceiver.denied(p)) unique.add(p, true);
+    };
+    if (mustBeMember and not unique.containsKey(subject)) throw Error.reject("Conversation access forbidden");
+    let roster = Array.fromIter(unique.keys());
+    let current = thread_encryption_audiences.get(id);
+    switch (current) {
+      case (?state) { if (state.members == roster) return state.epoch };
+      case null {};
+    };
+    if (current != observed) {
+      if (allowRetry) return await* threadEpoch(subject, id, mustBeMember, false);
+      throw Error.reject("Chat encryption audience changed; nothing was changed");
+    };
+    switch (current) {
+      case (?state) {
+        let epoch = state.epoch + 1;
+        thread_encryption_audiences.add(id, { epoch; members = roster });
+        epoch
+      };
+      case null {
+        thread_encryption_audiences.add(id, { epoch = (1 : Nat64); members = roster });
+        1
+      };
+    }
+  };
+
+  public shared ({ caller }) func read_thread_encryption_epoch(id : Text) : async { #Ok : Nat64; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      #Ok(await* threadEpoch(caller, id, true, true))
+    } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func authorize_thread_vetkey(subject : Principal, id : Text, epoch : Nat64) : async Bool {
+    if (dmPiiAuthority != ?caller or epoch == 0 or not removalReceiver.enter(subject)) return false;
+    try {
+      await admitAccount(subject);
+      epoch <= (await* threadEpoch(subject, id, true, true))
+    } catch (_) { false } finally { removalReceiver.leave(subject) }
+  };
+
+  public shared ({ caller }) func get_thread_message_for_edit(id : Text) : async { #Ok : Types.Message; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let ?message = messages.find(func m = m.id == id and m.sender == caller) else return #Err("Message author required");
+      ignore await* threadEpoch(caller, message.conversation_id, true, true);
+      let ?current = messages.find(func m = m.id == id and m.sender == caller) else return #Err("Message no longer exists");
+      #Ok(current)
+    } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_thread_reaction_scope(message : Text)
+    : async { #Ok : { conversation : Text; epoch : Nat64 }; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let ?row = messages.find(func m = m.id == message and messageVisible(caller, m)) else return #Err("Message not found");
+      let epoch = await* threadEpoch(caller, row.conversation_id, true, true);
+      if (not messages.any(func m = m.id == message and m.conversation_id == row.conversation_id)) return #Err("Message moved");
+      #Ok({ conversation = row.conversation_id; epoch })
+    } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+  };
+
+  func requireAnnouncementAuthor(author : Principal, club : Text) : async* () {
+    if (not threadEncryptionEnabled or not valid(club)) throw Error.reject("Encrypted announcements unavailable");
+    await admitAccount(author);
+    await* requireChatClubMember(author, club);
+    if (isFenced(club) or (not isGovernor(author) and not hasRole(author, "club_admin", ?club, null) and not hasRole(author, "app_admin", null, null))) {
+      throw Error.reject("Club admin required");
+    };
+  };
+
+  public shared ({ caller }) func plan_encrypted_announcement(club : Text, teams : [Text], includeClub : Bool)
+    : async { #Ok : [(Text, Nat64)]; #Err : Text } {
+    if (teams.size() > 100 or not removalReceiver.enter(caller)) return #Err("Invalid announcement");
+    try {
+      await* requireAnnouncementAuthor(caller, club);
+      let rows = List.empty<(Text, Nat64)>();
+      let targets = if (includeClub) [club].concat(teams) else teams;
+      for (id in targets.values()) {
+        switch (conversations.find(func c = c.id == id and c.club_id == club and (c.team_id == ?id or (id == club and c.team_id == null)))) {
+          case (?_) { List.add(rows, (id, await* threadEpoch(caller, id, false, true))) };
+          case null {};
+        }
+      };
+      #Ok(List.toArray(rows))
+    } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func deliver_encrypted_announcement(club : Text, id : Text, key : Text, body : Text)
+    : async { #Ok : Types.Message; #Err : Text } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      if (not valid(key) or not removalReceiver.enter(caller)) return #Err("Invalid announcement");
+      try {
+        await* requireAnnouncementAuthor(caller, club);
+        let ?epoch = ThreadVetKeys.epoch(body) else return #Err("Encrypted chat ciphertext required");
+        let ?prior = conversations.find(func c = c.id == id and c.club_id == club and (c.team_id == ?id or (id == club and c.team_id == null)))
+          else return #Err("Announcement destination unavailable");
+        if (epoch != (await* threadEpoch(caller, id, false, true))) return #Err("Chat encryption audience changed; nothing was changed");
+        let ?i = findConversationIndex(id) else return #Err("Announcement destination unavailable");
+        let current = conversations[i];
+        if (current.club_id != prior.club_id or current.team_id != prior.team_id or isFenced(club) or removalReceiver.denied(caller) or
+            (not isGovernor(caller) and not hasRole(caller, "club_admin", ?club, null) and not hasRole(caller, "app_admin", null, null)))
+          return #Err("Announcement authorization changed");
+        switch (messages.find(func m = m.conversation_id == id and m.idempotency_key == key)) {
+          case (?old) { if (old.sender != caller) return #Err("Message key is already in use"); return #Ok(old) };
+          case null {};
+        };
+        let saved = postMessage(i, caller, body, key, null, null);
+        ignore fanOutChatNotify(saved);
+        ignore fanOutWsPokeForMessage(saved);
+        #Ok(saved)
+      } catch (e) { #Err(Error.message(e)) } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
   };
 
   func requireMessageChatAccess(subject : Principal, message_id : Text) : async* () {
@@ -1590,6 +1775,10 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func fanOutChatNotify(msg : Types.Message) : async () {
+    await fanOutChatNotifyWithMentions(msg, []);
+  };
+
+  func fanOutChatNotifyWithMentions(msg : Types.Message, encryptedMentions : [Principal]) : async () {
     if (not removalReceiver.enter(msg.sender)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     switch (notificationQueueCanister) {
@@ -1628,7 +1817,7 @@ persistent actor class Main(governorInit : Principal) = this {
                 case (?rid) { switch (messages.find(func(m : Types.Message) : Bool = m.id == rid and m.conversation_id == msg.conversation_id)) { case (?m) Principal.toText(m.sender); case null "" } };
                 case null "";
               };
-              let (cleanBody, mentioned) = chatMentions(msg.body);
+              let (cleanBody, mentioned) = if (sealedThreadBody(msg.conversation_id, msg.body)) ("New message", encryptedMentions.map(Principal.toText)) else chatMentions(msg.body);
               ignore await queue.record_chat_notify_batch(msg.id, conversation.id, Principal.toText(msg.sender), chatName # "\u{1F}" # chatNotifyPreview(cleanBody, msg.attachment) # "\u{1F}" # replyAuthor # "\u{1F}" # Text.join(mentioned.vals(), ","), recipients, muted);
             } catch (_) {};
           };
@@ -1696,11 +1885,20 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     switch (conversations.find(func(c) = c.id == conversation_id)) { case (?c) { if (isFenced(c.club_id)) return #Err("Club is temporarily locked for a transfer"); }; case null {} };
-    await* sendAs(caller, conversation_id, body, idempotency_key, attachment, reply_to_id)
+    await* sendAs(caller, conversation_id, body, idempotency_key, attachment, reply_to_id, [])
   
     } finally { removalReceiver.leave(caller) };
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  public shared ({ caller }) func send_thread_message(conversation : Text, body : Text, key : Text, attachment : ?Types.Attachment, reply : ?Text, mentions : [Principal]) : async { #Ok : Types.Message; #Err : Text } {
+    if (not threadEncryptionEnabled or not encryptedSharedThread(conversation) or ThreadVetKeys.epoch(body) == null or mentions.size() > 20)
+      return #Err("Encrypted chat ciphertext required");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      await* sendAs(caller, conversation, body, key, attachment, reply, mentions)
+    } finally { privateNameWriterGate.leave(lease) }
   };
 
   // Scheduled-message delivery: notification_queue's timer posts a due
@@ -1715,19 +1913,19 @@ persistent actor class Main(governorInit : Principal) = this {
     let trusted = switch (notificationQueueCanister) { case (?nq) { nq.equal(caller) }; case null { false } };
     if (not trusted) return #Err("Only notification_queue may deliver scheduled messages");
     if (sender.equal(Principal.anonymous())) return #Err("Invalid sender");
-    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id)
+    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id, [])
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  func sendAs(caller : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : async* { #Ok : Types.Message; #Err : Text } {
+  func sendAs(caller : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text, mentions : [Principal]) : async* { #Ok : Types.Message; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     await admitAccount(caller);
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null)) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
+    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and inferConversationKind(c) == "direct")) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -1748,13 +1946,22 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canAccessConversation(caller, conversation_id) or convFenced(conversation_id)) return #Err("Conversation authorization changed");
     // DM blocking: refuse to post when either party has blocked the other.
     for (c in conversations.values()) {
-      if (c.id == conversation_id and c.club_id == "dm") {
+      if (c.id == conversation_id and inferConversationKind(c) == "direct") {
         for (p in c.participants.values()) {
           if (not p.equal(caller) and isBlockedPair(caller, p)) return #Err("Direct message blocked");
         };
       };
     };
-    if (not validBody(body) or not valid(idempotency_key)) return #Err("Invalid message");
+    if (not valid(idempotency_key)) return #Err("Invalid message");
+    let protectedThread = encryptedSharedThread(conversation_id);
+    let currentGeneration = if (protectedThread) {
+      let ?epoch = ThreadVetKeys.epoch(body) else return #Err("Encrypted chat ciphertext required");
+      let current = await* threadEpoch(caller, conversation_id, true, true);
+      epoch == current
+    } else {
+      if (not validBody(body)) return #Err("Invalid message");
+      true
+    };
     switch (attachment) { case (?a) { if (not validAttachment(a)) return #Err("Invalid attachment") }; case null {} };
     switch (getGroupMetadataFor(conversation_id)) {
       case (?meta) {
@@ -1772,9 +1979,11 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     for (m in messages.values()) {
       if (m.conversation_id == conversation_id and m.idempotency_key == idempotency_key) {
+        if (protectedThread and m.sender != caller) return #Err("Message key is already in use");
         return #Ok(m);
       };
     };
+    if (not currentGeneration) return #Err("Chat encryption audience changed; nothing was changed");
     switch (reply_to_id) {
       case (?rid) {
         var found = false;
@@ -1789,7 +1998,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Conversation not found") };
       case (?i) {
         let posted = postMessage(i, caller, body, idempotency_key, attachment, reply_to_id);
-        ignore fanOutChatNotify(posted);
+        ignore fanOutChatNotifyWithMentions(posted, mentions);
         ignore fanOutWsPokeForMessage(posted);
         #Ok(posted)
       };
@@ -1810,6 +2019,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     await admitAccount(caller);
+    if (threadEncryptionEnabled or thread_encryption_audiences.containsKey(club_id) or
+        team_ids.any(func id = thread_encryption_audiences.containsKey(id))) return #Err("Use the encrypted announcement workflow");
     await* requireChatClubMember(caller, club_id);
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
@@ -1872,7 +2083,18 @@ persistent actor class Main(governorInit : Principal) = this {
       conversations.any(func c = c.id == m.conversation_id and c.club_id == "dm" and c.team_id == null))) {
       return #Err("Encrypted DMs cannot be edited through this endpoint");
     };
-    if (not validBody(body)) return #Err("Invalid message");
+    let encryptedEdit = switch (messages.find(func m = m.id == message_id)) {
+      case (?m) {
+        if (encryptedSharedThread(m.conversation_id)) {
+          if (m.sender != caller) return #Err("Message author required");
+          let ?epoch = ThreadVetKeys.epoch(body) else return #Err("Encrypted chat ciphertext required");
+          if (epoch != (await* threadEpoch(caller, m.conversation_id, true, true))) return #Err("Chat encryption audience changed; nothing was changed");
+          true
+        } else false
+      };
+      case null false;
+    };
+    if (not encryptedEdit and not validBody(body)) return #Err("Invalid message");
     var found_idx : ?Nat = null;
     var idx = 0;
     for (message in messages.values()) {
@@ -1890,12 +2112,13 @@ persistent actor class Main(governorInit : Principal) = this {
             is_team_message := true;
           };
         };
-        if (not is_team_message) return #Err("Team message required");
+        if (not is_team_message and not encryptedEdit) return #Err("Team message required");
         let updated : Types.Message = { current with body; edited_at_ms = ?nowMs() };
         mediaEvidenceRevision += 1;
         messages := Array.tabulate<Types.Message>(messages.size(), func(position) {
           if (position == i) updated else messages[position]
         });
+        if (encryptedEdit) ignore fanOutWsPokeForMessage(updated);
         #Ok(updated)
       };
     }
@@ -2096,7 +2319,7 @@ persistent actor class Main(governorInit : Principal) = this {
     while (i > 0 and matches.size() < Nat16.toNat(limit)) {
       i -= 1;
       let m = messages[i];
-      if (m.conversation_id == conversation_id and messageVisible(caller, m) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m) and not sealedThreadBody(conversation_id, m.body) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
         matches := matches.concat([m]);
       };
     };
@@ -3474,8 +3697,15 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (not valid(question) or options.size() < 2 or options.size() > 10) return #Err("Invalid poll");
+    if (options.size() < 2 or options.size() > 10) return #Err("Invalid poll");
     if (options.any(func(o) = not valid(o))) return #Err("Invalid poll option");
+    if (encryptedSharedThread(conversation_id)) {
+      let ?epoch = ThreadVetKeys.epoch(question) else return #Err("Encrypted poll required");
+      if (not Text.startsWith(options[0], #text "sealed:") or epoch != (await* threadEpoch(caller, conversation_id, true, true))) return #Err("Invalid encrypted poll");
+      for (i in options.keys()) {
+        if (i > 0 and options[i] != Nat.toText(i)) return #Err("Invalid encrypted poll options");
+      };
+    } else if (not valid(question)) return #Err("Invalid poll");
     let poll : Types.Poll = {
       id = "poll-" # conversation_id # "-" # Nat.toText(polls.size() + 1);
       conversation_id; message_id; question; options; creator = caller; closed = false; created_at_ms = nowMs();
@@ -3774,7 +4004,8 @@ persistent actor class Main(governorInit : Principal) = this {
             };
             await* requireMessageChatAccess(caller, message_id);
             if (not canReadTeamMessages(caller, orig.conversation_id)) return #Err("Source conversation access forbidden");
-            let posted = switch (await* sendAs(caller, to_conversation_id, orig.body, key, orig.attachment, null)) {
+            if (sealedThreadBody(orig.conversation_id, orig.body) or encryptedSharedThread(to_conversation_id)) return #Err("Forward with the encrypted client");
+            let posted = switch (await* sendAs(caller, to_conversation_id, orig.body, key, orig.attachment, null, [])) {
               case (#Err(e)) return #Err(e); case (#Ok(m)) m;
             };
             forwardRecords := forwardRecords.concat([{ message_id = posted.id; to_conversation_id; from_conversation_id = orig.conversation_id; from_message_id = orig.id; original_sender = orig.sender }]);
@@ -3806,6 +4037,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null))
       return #Err("Encrypted DMs cannot be scheduled");
+    if (encryptedSharedThread(conversation_id)) return #Err("Use the encrypted schedule workflow");
     if (not validBody(body)) return #Err("Invalid message body");
     if (scheduledMessages.filter(func(r) = r.conversation_id == conversation_id).size() >= SCHEDULED_MESSAGE_LIMIT_PER_CONVERSATION) {
       return #Err("Scheduled message limit reached: at most " # Nat.toText(SCHEDULED_MESSAGE_LIMIT_PER_CONVERSATION) # " per conversation");
@@ -3850,7 +4082,7 @@ persistent actor class Main(governorInit : Principal) = this {
         switch (findConversationIndex(rec.conversation_id)) {
           case null { #Err("Conversation not found") };
           case (?ci) {
-            let posted = switch (await* sendAs(rec.sender, rec.conversation_id, rec.body, "sched-" # rec.id, null, null)) {
+            let posted = switch (await* sendAs(rec.sender, rec.conversation_id, rec.body, "sched-" # rec.id, null, null, [])) {
               case (#Err(e)) return #Err(e); case (#Ok(m)) m;
             };
             let updated = { rec with replayed_at_ms = ?nowMs(); replayed_message_id = ?posted.id };
@@ -3909,14 +4141,25 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireMessageChatAccess(caller, message_id);
     if (msgFenced(message_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    if (not valid(emoji)) return #Err("Invalid reaction");
     switch (messages.find(func(m) = m.id == message_id)) {
       case null return #Err("Message not found");
       case (?m) {
         if (not messageVisible(caller, m)) return #Err("Message not found");
         if (not canReadTeamMessages(caller, m.conversation_id) and not canAccessConversation(caller, m.conversation_id)) return #Err("Conversation access forbidden");
+        if (encryptedSharedThread(m.conversation_id)) {
+          let epoch = await* threadEpoch(caller, m.conversation_id, true, true);
+          if (emoji != "ignite-thread-remove-v1" and (ThreadVetKeys.epoch(emoji) != ?epoch or emoji.size() > 900))
+            return #Err("Encrypted reaction required");
+          if (not messages.any(func row = row.id == message_id and row.conversation_id == m.conversation_id)) return #Err("Message moved");
+          reactions := reactions.filter(func row = not (row.message_id == message_id and row.user == caller));
+          if (emoji != "ignite-thread-remove-v1") reactions := reactions.concat([{ message_id; user = caller; emoji }]);
+          mediaEvidenceRevision += 1;
+          ignore fanOutWsReactionPoke(message_id);
+          return #Ok;
+        };
       };
     };
+    if (not valid(emoji)) return #Err("Invalid reaction");
     if (reactions.any(func(r) = r.message_id == message_id and r.user.equal(caller) and r.emoji == emoji)) {
       reactions := reactions.filter(func(r) = not (r.message_id == message_id and r.user.equal(caller) and r.emoji == emoji));
     } else {
@@ -4458,7 +4701,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let chronological = Array.tabulate<Types.Message>(cap, func(i) = newest[cap - 1 - i]);
     var transcript = "";
     for (m in chronological.values()) {
-      let line = Principal.toText(m.sender) # ": " # truncateText(m.body, 400) # "\n";
+      let line = Principal.toText(m.sender) # ": " # (if (sealedThreadBody(m.conversation_id, m.body)) "Encrypted message" else truncateText(m.body, 400)) # "\n";
       if (transcript.size() + line.size() <= MAX_CHARS) {
         transcript := transcript # line;
       };
@@ -5800,7 +6043,7 @@ persistent actor class Main(governorInit : Principal) = this {
     while (i > 0 and matches.size() < Nat16.toNat(limit)) {
       i -= 1;
       let m = messages[i];
-      if (m.conversation_id == conversation_id and messageVisible(caller, m) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
+      if (m.conversation_id == conversation_id and messageVisible(caller, m) and not sealedThreadBody(conversation_id, m.body) and Text.contains(Text.toLower(m.body), #text lower_needle)) {
         matches := matches.concat([m]);
       };
     };
@@ -6599,6 +6842,10 @@ persistent actor class Main(governorInit : Principal) = this {
   // original independent access logic. No cross-call proof is cached.
   func requireBatchedReadChatAccess(subject : Principal, conversation_id : Text) : async* () {
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
+    if (threadEncryptionEnabled and encryptedSharedThread(conversation_id)) {
+      ignore await* threadEpoch(subject, conversation_id, true, true);
+      return;
+    };
     let captured = conversations.find(func(c) = c.id == conversation_id);
     let ?c = captured else {
       await* requireChatAccess(subject, conversation_id);
@@ -6939,6 +7186,7 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (removalReceiver.prepare(caller, request)) {
       case (#Err(e)) #Err(e);
       case (#Ok) {
+        if (threadEncryptionEnabled) encrypted_broadcast_floor := broadcastEpoch() + 1;
         if (dmPiiAuthority != null) {
           for (link in dmLinks.values()) {
             if (request.subjects.any(func p = p == link.a or p == link.b)) {

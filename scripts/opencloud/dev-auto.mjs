@@ -19,9 +19,10 @@ const OPENCLOUD_SHARED = [/^scripts\/opencloud\/deployment\.mjs$/, /^deploy\/ope
 
 export function activation(config) {
   const a = config?.activation ?? {};
-  for (const k of Object.keys(a)) if (!['lovableRouting', 'autoDeploy'].includes(k)) throw Error(`Unknown activation switch: ${k}`);
-  for (const k of ['lovableRouting', 'autoDeploy']) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw Error(`${k} must be true or false`);
-  return { lovableRouting: a.lovableRouting === true, autoDeploy: a.autoDeploy === true };
+  const names = ['lovableRouting', 'autoDeploy', 'threadVetKeys'];
+  for (const k of Object.keys(a)) if (!names.includes(k)) throw Error(`Unknown activation switch: ${k}`);
+  for (const k of names) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw Error(`${k} must be true or false`);
+  return { lovableRouting: a.lovableRouting === true, autoDeploy: a.autoDeploy === true, threadVetKeys: a.threadVetKeys === true };
 }
 
 /** Exact DEV-only context: main branch, opencloud-dev, 32 unique IDs, no PROD/mainnet overlap. */
@@ -46,7 +47,8 @@ export function plan(rows, changedFiles) {
     if (!matches.length) throw Error(`No OpenCloud DEV target for ${service}`);
     for (const r of matches.sort((a, b) => a.scope.localeCompare(b.scope))) targets.push(r);
   }
-  const frontend = files === null || files.some(f => f.startsWith('frontend/') && !/\.(test\.[a-z]+|md)$/.test(f) && !f.startsWith('frontend/scripts/'));
+  const frontend = files === null || files.some(f => f === 'deploy/opencloud/dev.json' ||
+    f.startsWith('frontend/') && !/\.(test\.[a-z]+|md)$/.test(f) && !f.startsWith('frontend/scripts/'));
   return { targets, frontend };
 }
 

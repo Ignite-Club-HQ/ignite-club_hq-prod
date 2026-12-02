@@ -863,6 +863,14 @@ export interface Main {
     { 'Ok' : [] | [string] } |
       { 'Err' : string }
   >,
+  'read_thread_encryption_admins' : ActorMethod<
+    [string, Principal],
+    [] | [Array<Principal>]
+  >,
+  'read_thread_encryption_officials' : ActorMethod<
+    [string, string],
+    [] | [Array<Principal>]
+  >,
   'read_token_club' : ActorMethod<
     [string],
     { 'Ok' : [] | [string] } |

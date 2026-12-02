@@ -1,4 +1,4 @@
-type TeamEntry = 
+type TeamEntry =
  record {
    club_id: text;
    competition_id: text;
@@ -6,7 +6,7 @@ type TeamEntry =
    status: text;
    team_id: text;
  };
-type State = 
+type State =
  record {
    chatSettings: vec ChatSettings;
    competitionInvites: vec CompetitionInvite;
@@ -30,20 +30,20 @@ type State =
    seasons: vec Season;
    tokens: vec JoinToken;
  };
-type Settings = 
+type Settings =
  record {
    competition_id: text;
    enabled: bool;
    message: text;
    subject: text;
  };
-type Setting = 
+type Setting =
  record {
    competition_id: text;
    division: opt text;
    hide_scores: bool;
  };
-type Season = 
+type Season =
  record {
    competition_id: text;
    divisions: vec text;
@@ -51,13 +51,13 @@ type Season =
    revision: nat64;
    status: text;
  };
-type RoleLinkPreview = 
+type RoleLinkPreview =
  record {
    competition_id: text;
    name: text;
    role: text;
  };
-type RoleLink = 
+type RoleLink =
  record {
    competition_id: text;
    created_at_ms: nat64;
@@ -66,38 +66,38 @@ type RoleLink =
    role: text;
    token: text;
  };
-type RoleGrant = 
+type RoleGrant =
  record {
    competition_id: text;
    role: text;
    team_id: opt text;
    user: principal;
  };
-type Result = 
+type Result =
  variant {
    Err: text;
    Ok: Settings;
  };
-type Request__1 = 
+type Request__1 =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type Request = 
+type Request =
  record {
    generation: nat64;
    inventory_digest: blob;
    operation_id: text;
  };
-type Receipt__2 = 
+type Receipt__2 =
  record {
    creator: principal;
    input: Input;
    match_id: text;
  };
-type Receipt__1 = 
+type Receipt__1 =
  record {
    active: nat;
    closing: bool;
@@ -105,13 +105,13 @@ type Receipt__1 =
    request: Request;
    sealed: bool;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request__1;
  };
-type PlayHQStat = 
+type PlayHQStat =
  record {
    competition_id: text;
    game_id: text;
@@ -122,7 +122,7 @@ type PlayHQStat =
    team_id: text;
    tenant: text;
  };
-type PlayHQMatchMeta = 
+type PlayHQMatchMeta =
  record {
    away_id: text;
    away_name: text;
@@ -135,7 +135,7 @@ type PlayHQMatchMeta =
    synced_revision: nat64;
    tenant: text;
  };
-type PlayHQCompetitionLink = 
+type PlayHQCompetitionLink =
  record {
    club_id: text;
    competition_id: text;
@@ -144,13 +144,13 @@ type PlayHQCompetitionLink =
    sport: opt text;
    tenant: text;
  };
-type OfficialChat = 
+type OfficialChat =
  record {
    competition_id: text;
    conversation_id: text;
    scope: text;
  };
-type MatchRead = 
+type MatchRead =
  record {
    arrival_minutes_before: opt nat16;
    away_score: opt nat16;
@@ -169,7 +169,7 @@ type MatchRead =
    status: text;
    venue: opt text;
  };
-type Match = 
+type Match =
  record {
    arrival_minutes_before: opt nat16;
    away_score: nat16;
@@ -188,14 +188,14 @@ type Match =
    status: text;
    venue: opt text;
  };
-type Main = 
+type Main =
  service {
    accept_competition_invite: (invite_id: text) ->
     (variant {
        Err: text;
        Ok: CompetitionInvite;
      });
-   accept_competition_official_email_invite: (token: text, email_hash: 
+   accept_competition_official_email_invite: (token: text, email_hash:
     text, verification_code_hash: text) ->
     (variant {
        Err: text;
@@ -282,7 +282,7 @@ type Main =
              scanned: nat;
            };
      });
-   competition_engagement_summary: (competition_ids: vec text, since_ms: 
+   competition_engagement_summary: (competition_ids: vec text, since_ms:
     int, until_ms: int) ->
     (variant {
        Err: text;
@@ -748,6 +748,11 @@ type Main =
        Err: text;
        Ok: vec Competition;
      });
+   read_account_protection_configuration: () ->
+    (variant {
+       Err: text;
+       Ok: Configuration;
+     });
    read_account_read_token_club: (token: text) ->
     (variant {
        Err: text;
@@ -851,7 +856,7 @@ type Main =
           subjects: vec principal;
         };
      });
-   read_profile_audience_batch: (requester: principal, competition_id: 
+   read_profile_audience_batch: (requester: principal, competition_id:
     text, subjects: vec principal, expected: opt nat) ->
     (variant {
        Err: text;
@@ -869,6 +874,10 @@ type Main =
        Err: text;
        Ok: opt text;
      });
+   read_thread_encryption_admins: (competition_id: text, member:
+    principal) -> (opt vec principal);
+   read_thread_encryption_officials: (conversation: text, club: text) ->
+    (opt vec principal);
    read_token_club: (token: text) ->
     (variant {
        Err: text;
@@ -993,7 +1002,7 @@ type Main =
                                                      Err: text;
                                                      Ok;
                                                    });
-   set_match_result: (match_id: text, home_score: nat16, away_score: 
+   set_match_result: (match_id: text, home_score: nat16, away_score:
     nat16, expected_revision: nat64) -> (variant {
                                            Err: text;
                                            Ok: Match;
@@ -1074,7 +1083,7 @@ type Main =
        Ok: nat;
      });
    update_competition_settings: (competition_id: text, name: text,
-    description: opt text, status: text, visibility: text, points_win: 
+    description: opt text, status: text, visibility: text, points_win:
     nat16, points_draw: nat16, points_loss: nat16) ->
     (variant {
        Err: text;
@@ -1091,7 +1100,7 @@ type Main =
        Err: text;
        Ok: EoiSubmission;
      });
-   update_match_details: (match_id: text, home_team: text, away_team: 
+   update_match_details: (match_id: text, home_team: text, away_team:
     text, division_id: opt text, scheduled_at_ms: opt nat64, venue: opt text,
     pitch_number: opt text, round_number: opt nat16, duration_minutes:
     opt nat16, arrival_minutes_before: opt nat16, notes: opt text,
@@ -1105,7 +1114,7 @@ type Main =
                                                   Ok;
                                                 });
  };
-type JoinToken = 
+type JoinToken =
  record {
    competition_id: text;
    expires_at_ms: nat64;
@@ -1114,7 +1123,7 @@ type JoinToken =
    team_id: text;
    used: bool;
  };
-type JoinLinkPreview = 
+type JoinLinkPreview =
  record {
    club_id: text;
    competition_id: text;
@@ -1125,7 +1134,7 @@ type JoinLinkPreview =
    role: text;
    season: text;
  };
-type Job = 
+type Job =
  record {
    attempt: nat;
    ciphertext: text;
@@ -1137,7 +1146,7 @@ type Job =
    state: text;
    worker: opt principal;
  };
-type Input = 
+type Input =
  record {
    arrival_minutes_before: opt nat16;
    away_team: text;
@@ -1151,14 +1160,14 @@ type Input =
    scheduled_at_ms: opt nat64;
    venue: opt text;
  };
-type EoiTeamSuggestion = 
+type EoiTeamSuggestion =
  record {
    age_group: text;
    avg_skill: float64;
    player_count: nat;
    submission_ids: vec text;
  };
-type EoiSubmission = 
+type EoiSubmission =
  record {
    age_group: opt text;
    allocated_at_ms: opt nat64;
@@ -1197,7 +1206,7 @@ type EoiSubmission =
    updated_at_ms: nat64;
    withdrawn_at_ms: opt nat64;
  };
-type EoiStats = 
+type EoiStats =
  record {
    allocated: nat;
    confirmed: nat;
@@ -1210,13 +1219,22 @@ type EoiStats =
    views: nat;
    withdrawn: nat;
  };
-type DivisionSetting = 
+type DivisionSetting =
  record {
    competition_id: text;
    division: text;
    hide_ladder: bool;
  };
-type CompetitionOfficialEmailInvite = 
+type Configuration =
+ record {
+   admission_required: bool;
+   authority: opt principal;
+   protocol: nat32;
+   receiver: principal;
+   rehearsal: bool;
+   removal_enabled: bool;
+ };
+type CompetitionOfficialEmailInvite =
  record {
    accepted_by: opt principal;
    attempts: nat8;
@@ -1230,7 +1248,7 @@ type CompetitionOfficialEmailInvite =
    token: text;
    verification_code_hash: text;
  };
-type CompetitionNewsAudience = 
+type CompetitionNewsAudience =
  record {
    can_publish: bool;
    club_id: text;
@@ -1238,7 +1256,7 @@ type CompetitionNewsAudience =
    recipients: vec principal;
    team_ids: vec text;
  };
-type CompetitionJoinLink = 
+type CompetitionJoinLink =
  record {
    competition_id: text;
    created_at_ms: nat64;
@@ -1249,7 +1267,7 @@ type CompetitionJoinLink =
    team_id: opt text;
    token: text;
  };
-type CompetitionInvite = 
+type CompetitionInvite =
  record {
    competition_id: text;
    created_at_ms: nat64;
@@ -1261,7 +1279,7 @@ type CompetitionInvite =
    status: text;
    team_id: opt text;
  };
-type CompetitionEngagementSummary = 
+type CompetitionEngagementSummary =
  record {
    active_teams: nat;
    broadcasts: nat;
@@ -1269,7 +1287,7 @@ type CompetitionEngagementSummary =
    results_entered: nat;
    total_matches: nat;
  };
-type Competition = 
+type Competition =
  record {
    club_id: text;
    description: opt text;
@@ -1283,14 +1301,14 @@ type Competition =
    status: text;
    visibility: text;
  };
-type ChatSettings = 
+type ChatSettings =
  record {
    admins_only: bool;
    chat_enabled: bool;
    competition_id: text;
    revision: nat64;
  };
-type Broadcast = 
+type Broadcast =
  record {
    body: text;
    competition_id: text;

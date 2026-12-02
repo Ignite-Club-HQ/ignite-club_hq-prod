@@ -1,7 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
+import { onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
 const DRAFT_PREFIX = "chat_draft_";
 const DRAFT_CHANGED_EVENT = "chat-draft-changed";
+const privateDrafts = new Map<string, ChatDraft>();
+const privateReplies = new Map<string, unknown>();
+onPrivateProfileSessionRetired(() => { privateDrafts.clear(); privateReplies.clear(); });
 
 export interface ChatDraft {
   text: string;
@@ -9,6 +14,7 @@ export interface ChatDraft {
 }
 
 function readDraft(key: string): ChatDraft | null {
+  if (privateThreadStorage()) return privateDrafts.get(key) ?? null;
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return null;
@@ -44,6 +50,12 @@ function scheduleDraftChangedEvent() {
 }
 
 function writeDraft(key: string, text: string) {
+  if (privateThreadStorage()) {
+    if (text) privateDrafts.set(key, { text, updatedAt: new Date().toISOString() });
+    else privateDrafts.delete(key);
+    scheduleDraftChangedEvent();
+    return;
+  }
   try {
     if (text) {
       const payload: ChatDraft = { text, updatedAt: new Date().toISOString() };
@@ -102,12 +114,14 @@ export function useChatDraft(
 
 export function clearStoredChatDraft(chatId: string): void {
   writeDraft(`${DRAFT_PREFIX}${chatId}`, "");
+  if (privateThreadStorage()) { privateReplies.delete(`${REPLY_PREFIX}${chatId}`); return; }
   try { sessionStorage.removeItem(`${REPLY_PREFIX}${chatId}`); } catch { /* unavailable */ }
 }
 
 const REPLY_PREFIX = "chat_draft_reply_";
 
 function readReplyDraft<T>(key: string): T | null {
+  if (privateThreadStorage()) return (privateReplies.get(key) as T | undefined) ?? null;
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return null;
@@ -118,6 +132,11 @@ function readReplyDraft<T>(key: string): T | null {
 }
 
 function writeReplyDraft(key: string, value: unknown) {
+  if (privateThreadStorage()) {
+    if (value) privateReplies.set(key, value);
+    else privateReplies.delete(key);
+    return;
+  }
   try {
     if (value) sessionStorage.setItem(key, JSON.stringify(value));
     else sessionStorage.removeItem(key);
@@ -161,6 +180,7 @@ export function useChatDraftReply<T>(
  * Return a snapshot of all chat drafts keyed by their chat id.
  */
 export function getAllChatDrafts(): Record<string, ChatDraft> {
+  if (privateThreadStorage()) return Object.fromEntries([...privateDrafts].map(([key, draft]) => [key.slice(DRAFT_PREFIX.length), draft]));
   const out: Record<string, ChatDraft> = {};
   try {
     for (let i = 0; i < sessionStorage.length; i++) {
