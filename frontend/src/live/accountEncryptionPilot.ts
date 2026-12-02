@@ -77,7 +77,7 @@ export class AccountEncryptionPilot {
   private pendingState?: Promise<MyEncryptionDevices>;
   private verification?: Promise<DerivedPublicKey>;
   private readonly keys = new Map<bigint, Promise<VetKey>>();
-  private relayQueue: Promise<unknown> = Promise.resolve();
+  private relayQueue: Promise<void> = Promise.resolve();
   private counter = 0n;
   private closed = false;
   private readonly stopListening: () => void;
@@ -92,6 +92,7 @@ export class AccountEncryptionPilot {
     this.state = undefined;
     this.pendingState = undefined;
     this.verification = undefined;
+    this.relayQueue = Promise.resolve();
     this.keys.clear();
     this.stopListening();
   }
@@ -198,7 +199,7 @@ export class AccountEncryptionPilot {
         return key;
       });
       this.keys.set(current, pending);
-      this.relayQueue = pending.catch(() => undefined);
+      this.relayQueue = pending.then(() => undefined, () => undefined);
       void pending.catch(() => { if (this.keys.get(current) === pending) this.keys.delete(current); });
       request = pending;
     }
