@@ -44,6 +44,14 @@ export function devNativeVetKeyCacheEnabled(): boolean {
     opencloudEnvironment() === 'opencloud-dev';
 }
 
+export function activeDelegationId(identity?: Identity | null): string | undefined {
+  if (!(identity instanceof DelegationIdentity)) return undefined;
+  const principal = identity.getPrincipal();
+  const chain = identity.getDelegation();
+  if (principal.isAnonymous() || !chain.delegations.length || !isDelegationValid(chain)) return undefined;
+  return JSON.stringify([principal.toText(), chain.toJSON()]);
+}
+
 let queued: Promise<unknown> = Promise.resolve();
 function serialize<T>(work: () => Promise<T>): Promise<T> {
   const next = queued.then(work);
@@ -90,8 +98,8 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
       (!purpose.club || purpose.club.length > 64 || purpose.club.includes('/') || purpose.club.includes('\u001f'))) return undefined;
 
   const principal = identity.getPrincipal();
-  const chain = identity.getDelegation();
-  if (principal.isAnonymous() || !chain.delegations.length || !isDelegationValid(chain)) return undefined;
+  const delegation = activeDelegationId(identity);
+  if (!delegation) return undefined;
   const active = capturePrivateProfileSession();
   const id = JSON.stringify([relay, purpose]);
   const store = purpose.kind === 'dm-sign-in' ? DM_STORE_KEY
@@ -100,7 +108,7 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   async function assertActive(): Promise<void> {
     active();
     const { getCurrentInternetIdentity } = await import('./internetIdentityAuth');
-    if (await getCurrentInternetIdentity() !== identity || !isDelegationValid(chain)) throw new Error('Encryption session retired');
+    if (activeDelegationId(await getCurrentInternetIdentity()) !== delegation) throw new Error('Encryption session retired');
     active();
   }
 
