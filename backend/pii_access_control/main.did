@@ -136,6 +136,15 @@ type Main =
        Err: text;
        Ok: blob;
      });
+   get_dm_sign_in_public_key: () -> (variant {
+                                       Err: text;
+                                       Ok: blob;
+                                     });
+   get_dm_sign_in_vetkey: (transport: blob) ->
+    (variant {
+       Err: text;
+       Ok: blob;
+     });
    get_dm_vetkey: (authority: principal, conversation: text, transport:
     blob) -> (variant {
                 Err: text;

@@ -1,6 +1,5 @@
 import { DmAccessError, type EncryptedDmMessage, type EncryptedDmReaction, type VetKeysDmTransport } from "./vetkeysDmTransport";
 import { trackEncryptedSend } from "./sendLogout";
-import { DmTrustedDeviceRequired } from './encryptedDmContent';
 
 export type ScreenSnapshot = Readonly<{
   phase: "locked" | "loading" | "ready" | "error" | "closed";
@@ -8,7 +7,7 @@ export type ScreenSnapshot = Readonly<{
   reactions: ReadonlyMap<string, readonly EncryptedDmReaction[]>;
   hasOlder: boolean;
   loadingOlder: boolean;
-  requiresTrustedDevice?: boolean;
+  hasDeviceProtectedHistory?: boolean;
 }>;
 
 export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = { phase: "locked", messages: [], reactions: new Map(), hasOlder: false, loadingOlder: false };
@@ -36,17 +35,17 @@ export class EncryptedScreenSession {
   canScheduleAccountDm(): boolean { return !this.closed && this.transport.canScheduleAccountDm(); }
 
   async scheduleAccountDm(id: string, body: string, when: bigint, replyTo?: string) {
-    if (!this.canScheduleAccountDm() || !body.trim()) throw new Error('A trusted device and a message are required.');
+    if (!this.canScheduleAccountDm() || !body.trim()) throw new Error('An encrypted chat and a message are required.');
     return this.transport.schedule(id, body, when, replyTo);
   }
 
   async listAccountDmSchedules(after?: string) {
-    if (!this.canScheduleAccountDm()) throw new Error('Unlock a trusted device first.');
+    if (!this.canScheduleAccountDm()) throw new Error('Encrypted scheduling is unavailable for this DM.');
     return this.transport.scheduled(after);
   }
 
   async cancelAccountDmSchedule(id: string) {
-    if (!this.canScheduleAccountDm()) throw new Error('Unlock a trusted device first.');
+    if (!this.canScheduleAccountDm()) throw new Error('Encrypted scheduling is unavailable for this DM.');
     return this.transport.cancelScheduled(id);
   }
 
@@ -93,7 +92,7 @@ export class EncryptedScreenSession {
 
   private fail(error: unknown) {
     if (error instanceof DmAccessError) this.invalidate();
-    this.publish({ phase: "error", requiresTrustedDevice: error instanceof DmTrustedDeviceRequired });
+    this.publish({ phase: "error" });
   }
 
   refresh(): Promise<void> {
@@ -112,14 +111,15 @@ export class EncryptedScreenSession {
           const first = this.forward === undefined;
           const page = await this.transport.readPage(first ? { latest: null } : { after: this.forward! });
           if (!current()) return;
-          this.forward = page.messages.at(-1)?.sequence ?? this.forward ?? 0n;
+          this.forward = page.lastSequence ?? this.forward ?? 0n;
           if (first) {
             this.backward = page.next;
             this.publish({ messages: [], reactions: new Map() });
           }
           this.merge(page.messages);
           this.mergeReactions(page.reactions);
-          this.publish({ phase: "ready", hasOlder: this.backward !== undefined, requiresTrustedDevice: false });
+          this.publish({ phase: "ready", hasOlder: this.backward !== undefined,
+            hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || (!first && this.snapshot.hasDeviceProtectedHistory) });
           // A fixed number of catch-up pages per wake keeps reads bounded
           // after a long disconnect. Older rows remain available by scroll.
           if (!first && page.next !== undefined) {
@@ -147,7 +147,8 @@ export class EncryptedScreenSession {
       this.backward = page.next;
       this.merge(page.messages);
       this.mergeReactions(page.reactions);
-      this.publish({ hasOlder: page.next !== undefined });
+      this.publish({ hasOlder: page.next !== undefined,
+        hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || this.snapshot.hasDeviceProtectedHistory });
     } catch (error) {
       if (!this.closed && revision === this.revision) this.fail(error);
     } finally {
@@ -191,7 +192,7 @@ export class EncryptedScreenSession {
       return false;
     } catch (error) {
       if (current()) {
-        if (error instanceof DmAccessError || error instanceof DmTrustedDeviceRequired) this.fail(error);
+        if (error instanceof DmAccessError) this.fail(error);
         else await this.readReactions(id);
       }
       return false;
@@ -238,7 +239,7 @@ export class EncryptedScreenSession {
         onConfirmed?.(confirmed);
         return true;
       } catch (error) {
-        if (current() && (error instanceof DmAccessError || error instanceof DmTrustedDeviceRequired)) this.fail(error);
+        if (current() && (error instanceof DmAccessError)) this.fail(error);
         return false;
       }
     }).finally(() => {

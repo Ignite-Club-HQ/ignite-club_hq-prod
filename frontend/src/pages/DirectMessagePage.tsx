@@ -1922,10 +1922,15 @@ function DirectMessageThread() {
 
       {(encryption.status === "error" || encSnapshot.phase === "error") && (
         <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
-          {encSnapshot.requiresTrustedDevice ? 'Unlock a trusted device to open this chat.' : 'Encrypted chat unavailable.'}
-          {encSnapshot.requiresTrustedDevice
-            ? <Button variant="outline" size="sm" className="ml-2" onClick={() => navigate('/account')}>Account & Privacy</Button>
-            : <Button variant="outline" size="sm" className="ml-2" onClick={encryption.status === "error" ? encryption.retry : () => void encSession?.refresh()}>Try again</Button>}
+          Encrypted chat unavailable.
+          <Button variant="outline" size="sm" className="ml-2" onClick={encryption.status === "error" ? encryption.retry : () => void encSession?.refresh()}>Try again</Button>
+        </div>
+      )}
+
+      {encSnapshot.hasDeviceProtectedHistory && (
+        <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
+          Some older messages were protected by a trusted device.
+          <Button variant="outline" size="sm" className="ml-2" onClick={() => navigate('/account')}>Manage devices</Button>
         </div>
       )}
 

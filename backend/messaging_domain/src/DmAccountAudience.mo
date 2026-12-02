@@ -53,8 +53,11 @@ module {
     ?{ epoch = epoch.epoch; account; generation = entry.recipient.generation; ciphertext = entry.ciphertext }
   };
 
-  public func messageEpoch(ciphertext : Blob) : ?Nat64 {
-    if (ciphertext.size() < 44 or Iter.toArray(ciphertext.values().take(8)) != Text.encodeUtf8("IG DMEv1").toArray()) return null;
+  public func messageEpoch(ciphertext : Blob) : ?Nat64 = readEpoch(ciphertext, "IG DMEv1");
+  public func signInEpoch(ciphertext : Blob) : ?Nat64 = readEpoch(ciphertext, "IG DMEv2");
+
+  func readEpoch(ciphertext : Blob, tag : Text) : ?Nat64 {
+    if (ciphertext.size() < 44 or Iter.toArray(ciphertext.values().take(8)) != Text.encodeUtf8(tag).toArray()) return null;
     var epoch : Nat64 = 0;
     for (byte in ciphertext.values().drop(8).take(8)) {
       epoch := (epoch << 8) | Nat.toNat64(Nat8.toNat(byte));

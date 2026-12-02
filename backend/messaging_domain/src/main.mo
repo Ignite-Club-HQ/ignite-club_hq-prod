@@ -1293,7 +1293,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (id in doomedIds.values()) {
       vetkeys_dm_threads.remove(id);
       vetkeys_dm_reactions.remove(id);
-      dm_account_audiences.remove(id);
+      purgeDmAudiences(id);
       purgeDmSchedules(id);
     };
     mediaEvidenceRevision += 1;
@@ -2390,7 +2390,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var removed : Nat = 0;
     for (conversation in conversations.values()) {
       if (conversation.club_id == "dm" and conversation.team_id == null and conversation.participants.any(func p = p == caller)) {
-        dm_account_audiences.remove(conversation.id);
+        purgeDmAudiences(conversation.id);
         purgeDmSchedules(conversation.id);
         switch (vetkeys_dm_threads.get(conversation.id)) {
           case (?thread) {
@@ -6976,6 +6976,7 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
   func dmPair(subject : Principal, id : Text) : ?Types.Conversation {
+    if (not valid(id) or Text.contains(id, #char '\u{1f}')) return null;
     let ?conversation = conversations.find(func c = c.id == id) else return null;
     if (not VetKeysDmPolicy.permitted(subject, conversation.club_id, conversation.team_id, conversation.participants,
       conversation.participants.any(func p = isBlockedPair(subject, p)),
@@ -7019,7 +7020,17 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { false } finally { removalReceiver.leave(subject) }
   };
 
-  func dmAccountRecipients(caller : Principal, id : Text, pair : Types.Conversation) : async* ?[DmAccountAudience.Recipient] {
+  // DEV DM ids cannot include the separator. Keep sign-in and trusted-device
+  // wraps disjoint while preserving existing stable keys and history.
+  func dmAudienceKey(id : Text, signIn : Bool) : Text = if (signIn) "\u{1f}" # id else id;
+
+  func purgeDmAudiences(id : Text) {
+    if (Text.contains(id, #char '\u{1f}')) return;
+    dm_account_audiences.remove(id);
+    dm_account_audiences.remove(dmAudienceKey(id, true));
+  };
+
+  func dmAccountRecipients(caller : Principal, id : Text, pair : Types.Conversation, signIn : Bool) : async* ?[DmAccountAudience.Recipient] {
     let identity : actor {
       read_dev_dm_encryption_recipients : shared (Principal, Principal) -> async { #Ok : ?[DmAccountAudience.Recipient]; #Err : Text }
     } = actor(DevDmAuthorities.identity().toText());
@@ -7032,43 +7043,71 @@ persistent actor class Main(governorInit : Principal) = this {
     let ?rows = result else return null;
     if (rows.size() != 2 or rows[0].principal != a or rows[1].principal != b or rows[0].account == rows[1].account or
         rows.any(func r = r.account == "" or r.account.size() > 128 or r.generation == 0)) throw Error.reject("Invalid DM encryption roster");
-    ?rows
+    if (signIn) ?rows.map(func r : DmAccountAudience.Recipient = {
+      principal = r.principal;
+      account = r.principal.toText();
+      generation = 1;
+    }) else ?rows
   };
 
-  public shared ({ caller }) func plan_dm_account_audience(id : Text) : async { #Ok : ?DmAccountAudience.Plan; #Err : Text } {
+  type DmAudiencePlanResult = { #Ok : ?DmAccountAudience.Plan; #Err : Text };
+  type DmAudienceWrapResult = { #Ok : DmAccountAudience.PersonalWrap; #Err : Text };
+
+  public shared ({ caller }) func plan_dm_account_audience(id : Text) : async DmAudiencePlanResult {
+    await* planDmAudience(caller, id, false)
+  };
+
+  public shared ({ caller }) func plan_dm_sign_in_audience(id : Text) : async DmAudiencePlanResult {
+    await* planDmAudience(caller, id, true)
+  };
+
+  func planDmAudience(caller : Principal, id : Text, signIn : Bool) : async* DmAudiencePlanResult {
     if (not dmAccountEncryption) return #Ok(null);
     if (not removalReceiver.enter(caller)) return #Err("Account fenced");
     try {
       let pair = await* authorizeVetKeysDm(caller, id);
-      let ?recipients = await* dmAccountRecipients(caller, id, pair) else return #Err("DM audience unavailable");
-      #Ok(?DmAccountAudience.plan(dm_account_audiences.get(id), recipients))
+      let ?recipients = await* dmAccountRecipients(caller, id, pair, signIn) else return #Err("DM audience unavailable");
+      #Ok(?DmAccountAudience.plan(dm_account_audiences.get(dmAudienceKey(id, signIn)), recipients))
     } catch (_) { #Err("DM audience is unavailable") } finally { removalReceiver.leave(caller) }
   };
 
-  public shared ({ caller }) func publish_dm_account_audience(id : Text, previous : Nat64, wrapped : [DmAccountAudience.Wrap]) : async {
-    #Ok : DmAccountAudience.PersonalWrap; #Err : Text
-  } {
+  public shared ({ caller }) func publish_dm_account_audience(id : Text, previous : Nat64, wrapped : [DmAccountAudience.Wrap]) : async DmAudienceWrapResult {
+    await* publishDmAudience(caller, id, previous, wrapped, false)
+  };
+
+  public shared ({ caller }) func publish_dm_sign_in_audience(id : Text, previous : Nat64, wrapped : [DmAccountAudience.Wrap]) : async DmAudienceWrapResult {
+    await* publishDmAudience(caller, id, previous, wrapped, true)
+  };
+
+  func publishDmAudience(caller : Principal, id : Text, previous : Nat64, wrapped : [DmAccountAudience.Wrap], signIn : Bool) : async* DmAudienceWrapResult {
     if (not dmAccountEncryption or wrapped.size() != 2 or not removalReceiver.enter(caller)) return #Err("DM audience is unavailable");
     try {
       let pair = await* authorizeVetKeysDm(caller, id);
-      let ?recipients = await* dmAccountRecipients(caller, id, pair) else return #Err("DM audience unavailable");
-      let thread = dm_account_audiences.get(id) ?? DmAccountAudience.empty();
+      let ?recipients = await* dmAccountRecipients(caller, id, pair, signIn) else return #Err("DM audience unavailable");
+      let key = dmAudienceKey(id, signIn);
+      let thread = dm_account_audiences.get(key) ?? DmAccountAudience.empty();
       let ?epoch = DmAccountAudience.publish(thread, previous, recipients, wrapped) else return #Err("DM audience changed; reload before sending");
-      dm_account_audiences.add(id, thread);
+      dm_account_audiences.add(key, thread);
       let ?me = recipients.find(func row = row.principal == caller) else return #Err("DM audience access denied");
       let ?personal = DmAccountAudience.personal(epoch, caller, me.account) else return #Err("DM audience access denied");
       #Ok(personal)
     } catch (_) { #Err("DM audience access denied") } finally { removalReceiver.leave(caller) }
   };
 
-  public shared ({ caller }) func read_dm_account_audience(id : Text, epoch : Nat64, message_id : ?Text) : async {
-    #Ok : DmAccountAudience.PersonalWrap; #Err : Text
-  } {
+  public shared ({ caller }) func read_dm_account_audience(id : Text, epoch : Nat64, message_id : ?Text) : async DmAudienceWrapResult {
+    await* readDmAudience(caller, id, epoch, message_id, false)
+  };
+
+  public shared ({ caller }) func read_dm_sign_in_audience(id : Text, epoch : Nat64, message_id : ?Text) : async DmAudienceWrapResult {
+    await* readDmAudience(caller, id, epoch, message_id, true)
+  };
+
+  func readDmAudience(caller : Principal, id : Text, epoch : Nat64, message_id : ?Text, signIn : Bool) : async* DmAudienceWrapResult {
     if (not dmAccountEncryption or not removalReceiver.enter(caller)) return #Err("DM audience is unavailable");
     try {
       let pair = await* authorizeVetKeysDm(caller, id);
-      let ?recipients = await* dmAccountRecipients(caller, id, pair) else return #Err("DM audience unavailable");
-      let ?state = dm_account_audiences.get(id) else return #Err("DM audience unavailable");
+      let ?recipients = await* dmAccountRecipients(caller, id, pair, signIn) else return #Err("DM audience unavailable");
+      let ?state = dm_account_audiences.get(dmAudienceKey(id, signIn)) else return #Err("DM audience unavailable");
       let ?entry = state.epochs.get(epoch) else return #Err("DM audience unavailable");
       switch (message_id) {
         case null {
@@ -7079,9 +7118,11 @@ persistent actor class Main(governorInit : Principal) = this {
           let ?history = vetkeys_dm_threads.get(id) else return #Err("DM history access denied");
           let ?message = VetKeysDmStore.byId(history, mid) else return #Err("DM history access denied");
           if (not encryptedMessageVisible(caller, id, message.created_at_ms)) return #Err("DM history access denied");
-          let messageInEpoch = message.envelope.version == 3 and DmAccountAudience.messageEpoch(message.envelope.ciphertext) == ?epoch;
+          let version : Nat = if (signIn) 4 else 3;
+          let reactionEpoch = if (signIn) DmAccountAudience.signInEpoch else DmAccountAudience.messageEpoch;
+          let messageInEpoch = message.envelope.version == version and VetKeysDmEnvelope.accountEpoch(message.envelope) == ?epoch;
           let reactionInEpoch = switch (vetkeys_dm_reactions.get(id)) {
-            case (?reactions) (reactions.get(mid) ?? []).any(func row = DmAccountAudience.messageEpoch(row.ciphertext) == ?epoch);
+            case (?reactions) (reactions.get(mid) ?? []).any(func row = reactionEpoch(row.ciphertext) == ?epoch);
             case null false;
           };
           if (not messageInEpoch and not reactionInEpoch) return #Err("DM history access denied");
@@ -7149,12 +7190,13 @@ persistent actor class Main(governorInit : Principal) = this {
           };
           case null {};
         };
-        if (envelope.version == 3) {
+        if (envelope.version >= 3) {
           if (not dmAccountEncryption) return #Err("DM account encryption is disabled");
-          let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
-          let ?state = dm_account_audiences.get(id) else return #Err("DM audience unavailable");
+          let signIn = envelope.version == 4;
+          let ?recipients = await* dmAccountRecipients(caller, id, conversation, signIn) else return #Err("DM audience unavailable");
+          let ?state = dm_account_audiences.get(dmAudienceKey(id, signIn)) else return #Err("DM audience unavailable");
           let plan = DmAccountAudience.plan(?state, recipients);
-          if (plan.current == null or DmAccountAudience.messageEpoch(envelope.ciphertext) != plan.current) return #Err("DM audience changed; encrypt again");
+          if (plan.current == null or VetKeysDmEnvelope.accountEpoch(envelope) != plan.current) return #Err("DM audience changed; encrypt again");
         } else if (dmAccountEncryption) return #Err("Account-encrypted DM required");
         if (not mayCommit()) return #Err("Scheduled DM was cancelled");
         vetkeys_dm_audiences.add(id, conversation.participants);
@@ -7246,11 +7288,12 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func schedule_account_dm(id : Text, at : Nat64, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
-    if (not dmAccountEncryption or envelope.version != 3 or not VetKeysDmEnvelope.valid(envelope) or not removalReceiver.enter(caller)) return #Err("Account-encrypted scheduling unavailable");
+    if (not dmAccountEncryption or envelope.version < 3 or not VetKeysDmEnvelope.valid(envelope) or not removalReceiver.enter(caller)) return #Err("Account-encrypted scheduling unavailable");
     try {
       let conversation = await* authorizeVetKeysDm(caller, id);
-      let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
-      let planned = DmAccountAudience.plan(dm_account_audiences.get(id), recipients);
+      let signIn = envelope.version == 4;
+      let ?recipients = await* dmAccountRecipients(caller, id, conversation, signIn) else return #Err("DM audience unavailable");
+      let planned = DmAccountAudience.plan(dm_account_audiences.get(dmAudienceKey(id, signIn)), recipients);
       let thread = dm_account_jobs.get(id) ?? Map.empty<Text, DmAccountSchedule.Job>();
       let job_key = DmAccountSchedule.key(caller, envelope.message_id);
       switch (thread.get(job_key)) {
@@ -7261,7 +7304,7 @@ persistent actor class Main(governorInit : Principal) = this {
         case null {};
       };
       if (at <= nowMs()) return #Err("Schedule a future time");
-      if (planned.current == null or planned.current != DmAccountAudience.messageEpoch(envelope.ciphertext)) return #Err("DM audience changed; encrypt again");
+      if (planned.current == null or planned.current != VetKeysDmEnvelope.accountEpoch(envelope)) return #Err("DM audience changed; encrypt again");
       let job = { author = caller; envelope; at; status = #Pending };
       thread.add(job_key, job);
       dm_account_jobs.add(id, thread);
@@ -7371,7 +7414,9 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func set_dm_vetkeys_reaction(id : Text, message_id : Text, revision : Nat64, ciphertext : Blob) : async {
     #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
   } {
-    let newEpoch = DmAccountAudience.messageEpoch(ciphertext);
+    let signInEpoch = DmAccountAudience.signInEpoch(ciphertext);
+    let signIn = signInEpoch != null;
+    let newEpoch = if (signIn) signInEpoch else DmAccountAudience.messageEpoch(ciphertext);
     if (message_id.size() > 128 or revision == 0 or
         (if (newEpoch == null) not VetKeysDmReactions.valid(ciphertext) else ciphertext.size() > 300)) return #Err("Invalid encrypted reaction");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
@@ -7385,8 +7430,8 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         if (newEpoch != null and immediate == null) {
           if (not dmAccountEncryption) return #Err("DM account encryption is disabled");
-          let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
-          let plan = DmAccountAudience.plan(dm_account_audiences.get(id), recipients);
+          let ?recipients = await* dmAccountRecipients(caller, id, conversation, signIn) else return #Err("DM audience unavailable");
+          let plan = DmAccountAudience.plan(dm_account_audiences.get(dmAudienceKey(id, signIn)), recipients);
           if (plan.current != newEpoch) return #Err("DM audience changed; encrypt again");
         } else if (newEpoch == null and dmAccountEncryption and immediate == null) return #Err("Account-encrypted DM reaction required");
         let ?thread = vetkeys_dm_threads.get(id) else return #Err("Message not found");

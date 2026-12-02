@@ -465,7 +465,49 @@ try {
   assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, obsolete.message_id)).status, { Reencrypt: null });
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, obsolete.message_id)), []);
 
+  // The sign-in-only audience uses the new relay and accepts no trusted
+  // device proof. It leaves the historical device-protected epoch readable.
+  const [automatic] = ok(await as(chat, alice).plan_dm_sign_in_audience(reopened));
+  assert.deepEqual(automatic.current, []);
+  assert.deepEqual(automatic.recipients.map(row => row.account), automatic.recipients.map(row => row.principal.toText()));
+  assert.ok(automatic.recipients.every(row => row.generation === 1n));
+  const automaticVerification = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_sign_in_public_key())));
+  const signInInput = principal => encoder.encode(principal.toText() + '\u001f1');
+  const rawWrap = new Uint8Array(64).fill(7);
+  const automaticWraps = automatic.recipients.map(recipient => ({
+    recipient, ciphertext: IbeCiphertext.encrypt(automaticVerification, IbeIdentity.fromBytes(signInInput(recipient.principal)),
+      rawWrap, IbeSeed.random()).serialize(),
+  }));
+  denied(await as(chat, alice).publish_dm_sign_in_audience(reopened, automatic.previous, signed));
+  ok(await as(chat, alice).publish_dm_sign_in_audience(reopened, automatic.previous, automaticWraps));
+  const autoWire = encodeEpoch(1n);
+  autoWire.set(encoder.encode('IG DMEv2'));
+  const autoMessage = { version: 4n, message_id: 'sign-in-only', ciphertext: autoWire };
+  denied(await as(chat, alice).send_dm_vetkeys(reopened, { ...autoMessage, ciphertext: encodeEpoch(1n) }));
+  ok(await as(chat, alice).send_dm_vetkeys(reopened, autoMessage));
+  ok(await as(chat, bob).set_dm_vetkeys_reaction(reopened, autoMessage.message_id, 1n, autoWire));
+  const nextDevice = TransportSecretKey.random();
+  const bobSignedKey = EncryptedVetKey.deserialize(Uint8Array.from(ok(await as(pii, bob).get_dm_sign_in_vetkey(nextDevice.publicKeyBytes()))));
+  assert.throws(() => bobSignedKey.decryptAndVerify(nextDevice, automaticVerification, signInInput(alice)));
+  const bobKeyOnNewDevice = bobSignedKey.decryptAndVerify(nextDevice, automaticVerification, signInInput(bob));
+  assert.equal(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, autoMessage.message_id))[0].envelope.version, 4n);
+  const bobAutomaticWrap = ok(await as(chat, bob).read_dm_sign_in_audience(reopened, 1n, [autoMessage.message_id]));
+  assert.deepEqual(IbeCiphertext.deserialize(Uint8Array.from(bobAutomaticWrap.ciphertext)).decrypt(bobKeyOnNewDevice), rawWrap);
+  denied(await as(chat, bob).read_dm_sign_in_audience(reopened, 1n, [accountMessage.message_id]));
+  denied(await as(chat, bob).read_dm_account_audience(reopened, 1n, [autoMessage.message_id]));
+  for (const forbidden of [outsider, admin, governor, Principal.anonymous()]) {
+    denied(await as(chat, forbidden).plan_dm_sign_in_audience(reopened));
+    denied(await as(chat, forbidden).read_dm_sign_in_audience(reopened, 1n, [autoMessage.message_id]));
+  }
+  denied(await as(pii, Principal.anonymous()).get_dm_sign_in_vetkey(nextDevice.publicKeyBytes()));
+  const automaticScheduled = { ...autoMessage, message_id: 'sign-in-scheduled' };
+  ok(await as(chat, alice).schedule_account_dm(reopened, BigInt(await replica.getTime()) + 15_000n, automaticScheduled));
+  await replica.advanceTime(16_000);
+  await replica.tick(25);
+  assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, automaticScheduled.message_id)).status, { Sent: null });
+
   await as(admission, governor).refuse(bob);
+  denied(await as(pii, bob).get_dm_sign_in_vetkey(TransportSecretKey.random().publicKeyBytes()));
   denied(await as(chat, alice).read_dm_vetkeys(reopened, { latest: null }, 32n));
   denied(await as(pii, alice).get_dm_vetkey(messagingId, reopened, TransportSecretKey.random().publicKeyBytes()));
   const accountVerification = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_account_unlock_verification_key())));
@@ -488,7 +530,8 @@ try {
   const [measured] = ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)).daily;
   for (const kind of ["club", "unresolved"]) {
     const count = measured.counts.find(row => kind in row.attribution && "direct_message" in row.feature);
-    assert.deepEqual(count, { attribution: { [kind]: null }, feature: { direct_message: null }, submitted: 2n, confirmed: 2n });
+    const expected = kind === 'unresolved' ? 3n : 2n;
+    assert.deepEqual(count, { attribution: { [kind]: null }, feature: { direct_message: null }, submitted: expected, confirmed: expected });
   }
   assert.equal(measured.counts.length, 3, "Only paid participant and approved device calls reached the meter");
   assert.deepEqual(measured.counts.find(row => "account_unlock" in row.feature), {

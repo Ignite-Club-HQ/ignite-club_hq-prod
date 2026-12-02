@@ -738,11 +738,8 @@ type Main =
        Err: text;
        Ok: PinnedMessage;
      });
-   plan_dm_account_audience: (id: text) ->
-    (variant {
-       Err: text;
-       Ok: opt Plan;
-     });
+   plan_dm_account_audience: (id: text) -> (DmAudiencePlanResult);
+   plan_dm_sign_in_audience: (id: text) -> (DmAudiencePlanResult);
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -753,10 +750,9 @@ type Main =
                                                   Ok;
                                                 });
    publish_dm_account_audience: (id: text, previous: nat64, wrapped:
-    vec Wrap) -> (variant {
-                    Err: text;
-                    Ok: PersonalWrap;
-                  });
+    vec Wrap) -> (DmAudienceWrapResult);
+   publish_dm_sign_in_audience: (id: text, previous: nat64, wrapped:
+    vec Wrap) -> (DmAudienceWrapResult);
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
@@ -974,10 +970,9 @@ type Main =
        Ok: opt text;
      });
    read_dm_account_audience: (id: text, epoch: nat64, message_id:
-    opt text) -> (variant {
-                    Err: text;
-                    Ok: PersonalWrap;
-                  });
+    opt text) -> (DmAudienceWrapResult);
+   read_dm_sign_in_audience: (id: text, epoch: nat64, message_id:
+    opt text) -> (DmAudienceWrapResult);
    read_dm_vetkeys: (id: text, cursor: Cursor, limit: nat) ->
     (variant {
        Err: text;
@@ -1420,6 +1415,16 @@ type DmLink =
    a: principal;
    b: principal;
    conversation_id: text;
+ };
+type DmAudienceWrapResult =
+ variant {
+   Err: text;
+   Ok: PersonalWrap;
+ };
+type DmAudiencePlanResult =
+ variant {
+   Err: text;
+   Ok: opt Plan;
  };
 type Cursor =
  variant {

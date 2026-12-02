@@ -158,6 +158,16 @@ export interface Main {
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
+  'get_dm_sign_in_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_sign_in_vetkey' : ActorMethod<
+    [Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
   'get_dm_vetkey' : ActorMethod<
     [Principal, string, Uint8Array],
     { 'Ok' : Uint8Array } |

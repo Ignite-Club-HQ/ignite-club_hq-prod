@@ -3,10 +3,12 @@ import type { IcpTargetConfig } from "../targetRegistry";
 import { EncryptedScreenSession } from "./screenSession";
 import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
+import { DmSignInKeys } from "./vetkeysDmRetrieval";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
+const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
 const devPiiByMessaging: Readonly<Record<string, string>> = {
-  "gzgek-byaaa-aaac5-aadwq-cai": "ekzhk-jaaaa-aaac5-aadya-cai",
+  "gzgek-byaaa-aaac5-aadwq-cai": baseDevPii,
   "f4s7b-4qaaa-aaac5-aad5a-cai": "fjvom-5yaaa-aaac5-aad6q-cai",
 };
 
@@ -20,6 +22,7 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
 
 let principal: string | undefined;
 let generation = 0;
+let signInKeys: DmSignInKeys | undefined;
 const keySessions = new Map<string, VetKeysDmSession>();
 const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
 
@@ -30,6 +33,8 @@ export function clearDmSession(): void {
   active.clear();
   for (const session of keySessions.values()) session.close();
   keySessions.clear();
+  signInKeys?.close();
+  signInKeys = undefined;
   clearEncryptedPreviews();
 }
 
@@ -50,10 +55,11 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   const { target, identity } = ctx;
   if (!isAutomaticDevTarget(target) || identity.getPrincipal().toText() !== userId) throw new Error("Encrypted DM authority unavailable");
   const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
-  const [messaging, pii, { DmAccountCrypto }] = await Promise.all([
-    connectLiveMessagingDomain(target, identity),
-    connectLivePiiAccessControl(target, identity),
-    import('./dmAccountCrypto'),
+  const piiConnection = connectLivePiiAccessControl(target, identity);
+  const signInRelay = target.canisterIds.pii_access_control === baseDevPii ? piiConnection :
+    connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity);
+  const [messaging, pii, wrappingRelay, { DmAccountCrypto }] = await Promise.all([
+    connectLiveMessagingDomain(target, identity), piiConnection, signInRelay, import('./dmAccountCrypto'),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const authority = messaging.canisterId;
@@ -63,8 +69,9 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId);
-  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
+  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal());
+  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
+  return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
 
 async function connection(userId: string, conversationId: string) {
@@ -82,9 +89,8 @@ async function connection(userId: string, conversationId: string) {
 
 export async function openEncryptedDm(userId: string, conversationId: string) {
   const request = generation;
-  const { mailbox, keys, transport } = await connection(userId, conversationId);
+  const { mailbox, transport } = await connection(userId, conversationId);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
-  keys.warmVerificationKey();
   const key = JSON.stringify([mailbox, conversationId]);
   const releaseIfIdle = () => {
     const entry = active.get(key);
