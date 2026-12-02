@@ -1,4 +1,5 @@
 import AccountAdmission "../../shared/AccountAdmission";
+import DevFreeClubPolicy "../../shared/DevFreeClubPolicy";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
@@ -69,6 +70,7 @@ persistent actor MediaBlobStore {
   transient let accountAdmissionAuthority = switch (Runtime.envVar<system>("IGNITE_ACCOUNT_SERVICE_IDENTITY")) {
     case (?id) ?Principal.fromText(id); case null null
   };
+  transient let devFreeClubControls = DevFreeClubPolicy.enabled(accountAdmissionAuthority);
   include AccountProtectionEndpoints(accountProtectionMode, accountAdmissionAuthority, Principal.fromActor(MediaBlobStore));
   var removal_intents : Map.Map<Text, RemovalReceiver.Request>;
   var removal_subjects : Map.Map<Principal, Text>;
@@ -688,9 +690,9 @@ persistent actor MediaBlobStore {
     let segs = pathSegments(path);
     if (segs.size() < 3 or segs[0] != "clubs") return null;
     let exempt = ["logos", "sponsors", "rewards", "qr-codes", "points-icon"];
-    for (seg in segs.values()) {
-      if (exempt.any(func(e) { e == seg })) return null;
-    };
+    let branding = if (devFreeClubControls) exempt.any(func(e) = e == segs[2])
+      else segs.any(func(seg) = exempt.any(func(e) = e == seg));
+    if (branding) return null;
     if (segs[2] == "vault") return ?"vault";
     var inChat = false;
     var prev = "";
@@ -742,22 +744,35 @@ persistent actor MediaBlobStore {
   };
 
   /// Returns an error message when a free club is over its cap.
-  func checkFreeCap(path : Text, size : Nat64, isPro : Bool) : ?Text {
+  func checkFreeCap(path : Text, size : Nat64, isPro : Bool, mime : Text, settling : ?Text) : ?Text {
     let ?category = categoryForPath(path) else return null;
     let ?clubId = clubIdFromPath(path) else return null;
+    let restrictFree = not isPro and devFreeClubControls;
+    if (restrictFree and DevFreeClubPolicy.photo(category) and not mime.startsWith(#text "image/")) {
+      return ?"FreeClubPhotosOnly";
+    };
     let (countLimit, bytesLimit) = limitsFor(category);
     if (size > MAX_FILE_BYTES) {
       if (category == "gallery_photo" or category == "chat_photo") return ?"FileTooLarge";
       if (not isPro) return ?"FileTooLarge";
     };
-    let (count, bytes) = usageFor(clubId, currentCycle(), category);
+    let cycle = currentCycle();
+    let (count, bytes) = usageFor(clubId, cycle, category);
     var pendingCount = 0;
     var pendingBytes : Nat = 0;
     for (upload in pending_uploads.values()) {
-      if (clubIdFromPath(upload.path) == ?clubId and categoryForPath(upload.path) == ?category) {
+      let pendingCategory = categoryForPath(upload.path);
+      if (settling != ?upload.id and clubIdFromPath(upload.path) == ?clubId and
+          (pendingCategory == ?category or (restrictFree and pendingCategory != null and
+             DevFreeClubPolicy.photo(pendingCategory ?? "")))) {
         pendingCount += 1;
         pendingBytes += upload.total_size.toNat();
       };
+    };
+    if (restrictFree) {
+      let (gallery, _) = usageFor(clubId, cycle, "gallery_photo");
+      let (chat, _) = usageFor(clubId, cycle, "chat_photo");
+      return DevFreeClubPolicy.uploadError(category, size.toNat(), gallery + chat + pendingCount);
     };
     if (UploadPolicy.withinFreeQuota(count, bytes.toNat(), pendingCount, pendingBytes, size.toNat(), countLimit, bytesLimit)) return null;
     if (isPro) return null;
@@ -781,17 +796,17 @@ persistent actor MediaBlobStore {
   // Extra Regions are production storage in large mode (200 GiB policy).
   func multiRegionWrites() : Bool { multiRegionRehearsal or largeMode() };
 
-  /// Finalized + in-flight gallery, vault and chat bytes. Branding is exempt.
+  /// Finalized + in-flight club media. DEV also counts branding towards retained bytes.
   func scopedMediaBytes(clubId : Text, teamId : ?Text) : (Nat, Nat) {
     let prefix = "clubs/" # clubId # "/";
     var used = 0;
     label scan for ((path, r) in stable_blobs.entriesFrom(prefix)) {
       if (not path.startsWith(#text prefix)) break scan;
-      if (categoryForPath(path) != null and (teamId == null or mediaTeam(path) == teamId)) used += MediaByteAccounting.storedBytes(MultiBytes.read(multi_bytes, r.slice, 0, 8), r.slice.length)
+      if ((devFreeClubControls or categoryForPath(path) != null) and (teamId == null or mediaTeam(path) == teamId)) used += MediaByteAccounting.storedBytes(MultiBytes.read(multi_bytes, r.slice, 0, 8), r.slice.length)
     };
-    for (r in blobs.values()) { if (r.path.startsWith(#text prefix) and stable_blobs.get(r.path) == null and categoryForPath(r.path) != null and (teamId == null or mediaTeam(r.path) == teamId)) used += MediaByteAccounting.storedBytes(r.bytes, r.bytes.size()) };
+    for (r in blobs.values()) { if (r.path.startsWith(#text prefix) and stable_blobs.get(r.path) == null and (devFreeClubControls or categoryForPath(r.path) != null) and (teamId == null or mediaTeam(r.path) == teamId)) used += MediaByteAccounting.storedBytes(r.bytes, r.bytes.size()) };
     var pending = 0;
-    for (u in pending_uploads.values()) { if (u.path.startsWith(#text prefix) and categoryForPath(u.path) != null and (teamId == null or mediaTeam(u.path) == teamId)) pending += MediaByteAccounting.pendingBytes(u.total_size.toNat()) };
+    for (u in pending_uploads.values()) { if (u.path.startsWith(#text prefix) and (devFreeClubControls or categoryForPath(u.path) != null) and (teamId == null or mediaTeam(u.path) == teamId)) pending += MediaByteAccounting.pendingBytes(u.total_size.toNat()) };
     (used, pending)
   };
 
@@ -1016,7 +1031,7 @@ persistent actor MediaBlobStore {
     // the next photo store. Existing blobs stay readable forever.
     if (not canReserve(total_size)) return #Err("StoreFull");
     if (quota_mode == #local and not isGovernor<system>(caller)) {
-      let allowanceClub = if (categoryForPath(path) != null) clubIdFromPath(path) else null;
+      let allowanceClub = if (devFreeClubControls or categoryForPath(path) != null) clubIdFromPath(path) else null;
       let allowance = switch (allowanceClub) { case (?_) await pathAllowance(path); case null null };
       if (allowanceClub != null and allowance == null) return #Err("StorageAllowanceUnavailable");
       let isPro = switch (allowance) { case (?a) a.premium; case null false };
@@ -1024,7 +1039,7 @@ persistent actor MediaBlobStore {
       try { await requireUploadMembership(caller, path) } catch (e) { return #Err(Error.message(e)) };
       // Check committed usage and outstanding reservations AFTER the await,
       // immediately before reserving. Concurrent sends cannot bypass caps.
-      switch (checkFreeCap(path, total_size, isPro)) {
+      switch (checkFreeCap(path, total_size, isPro, mime, null)) {
         case (?msg) { return #Err(msg) };
         case null {};
       };
@@ -1137,7 +1152,7 @@ persistent actor MediaBlobStore {
     // Fetch the current allowance before taking the final upload snapshot.
     // The synchronous recheck below charges malformed/legacy raw bytes in
     // full instead of granting an unearned framing discount.
-    let needsAllowance = quota_mode == #local and categoryForPath(path) != null and clubIdFromPath(path) != null and not isGovernor<system>(caller);
+    let needsAllowance = quota_mode == #local and (devFreeClubControls or categoryForPath(path) != null) and clubIdFromPath(path) != null and not isGovernor<system>(caller);
     let finalAllowance = if (needsAllowance) await pathAllowance(path) else null;
     if (needsAllowance and finalAllowance == null) return #Err("StorageAllowanceUnavailable");
     switch (VersionedGallery.club(path), findUpload(upload_id)) {
@@ -1181,6 +1196,13 @@ persistent actor MediaBlobStore {
           case (?a, ?club) {
             let actual = MediaByteAccounting.storedBytes(assembled, assembled.size());
             if (actual > MediaByteAccounting.maxPlaintextBytes) return #Err("FileTooLarge");
+            if (not a.premium and devFreeClubControls and categoryForPath(upload.path) != null) {
+              if (actual > DevFreeClubPolicy.photoBytes) return #Err("FreeClubPhotoTooLarge");
+              switch (checkFreeCap(upload.path, upload.total_size, false, upload.mime, ?upload.id)) {
+                case (?message) return #Err(message);
+                case null {}
+              }
+            };
             let (used, pending) = scopedMediaBytes(club, if (a.team_scoped) mediaTeam(upload.path) else null);
             let ownPending = MediaByteAccounting.pendingBytes(upload.total_size.toNat());
             if (pending < ownPending or not UploadPolicy.withinMediaAllowance(used, pending - ownPending, actual, a.limit_bytes)) return #Err("StorageAllowanceFull");

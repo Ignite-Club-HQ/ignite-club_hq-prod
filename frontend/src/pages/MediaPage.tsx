@@ -69,6 +69,7 @@ import { MediaSponsorTile } from "@/components/media/MediaSponsorTile";
 import { useClubFreeUsage, readClubFreeUsageSnapshot, FREE_PHOTO_UPLOADS_PER_CYCLE } from "@/hooks/useClubFreeUsage";
 import { UsageMeter } from "@/components/subscription/UsageMeter";
 import { FREE_UPGRADE_MESSAGES } from "@/lib/freeUpgradeMessages";
+import { DEV_FREE_PHOTOS_FULL } from "@/live/mediaPhotoAllowance";
 import { MediaHeaderSponsorStrip } from "@/components/media/MediaHeaderSponsorStrip";
 import { cachePhotos, getCachedPhotos, removePhotoFromCache, getFeedPhotosFromCache, backgroundRefreshPhotos, CachedPhoto } from "@/lib/mediaCache";
 import { useProfiles } from "@/hooks/useProfiles";
@@ -2020,12 +2021,12 @@ function FreeMediaUsageMeter({ clubId }: { clubId: string | null }) {
   return (
     <div className="max-w-lg mx-auto px-4 pb-2">
       <UsageMeter
-        label="Free plan — photos this cycle"
+        label={usage?.sharedFreePhotoLimit ? "Free plan — gallery and chat photos" : "Free plan — photos this cycle"}
         used={view.used}
         limit={view.limit}
         clubId={clubId}
         resetAt={view.cycleEnd}
-        capMessage={view.atCap ? FREE_UPGRADE_MESSAGES.photoCount : undefined}
+        capMessage={view.atCap ? (usage?.sharedFreePhotoLimit ? DEV_FREE_PHOTOS_FULL : FREE_UPGRADE_MESSAGES.photoCount) : undefined}
       />
     </div>
   );

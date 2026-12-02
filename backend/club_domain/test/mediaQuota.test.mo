@@ -38,4 +38,22 @@ ignore ok(Quota.reserve(ledger, b, "pro", "files", "vault", 1, 1, true));
 ignore ok(Quota.reserve(ledger, b, "new-cycle", "club", "gallery_photo", 1, 2, false));
 denied(Quota.reserve(ledger, a, "0", "club", "gallery_photo", 1, 2, false));
 denied(Quota.reserve(ledger, a, "bad", "club", "unknown", 1, 1, false));
+
+// The DEV allowance spans gallery and chat across both stores, including reservations.
+let free = Quota.empty();
+var photos = 0;
+while (photos < 9) {
+  ignore ok(Quota.reserveForPlan(free, a, debug_show(photos), "dev-club", "gallery_photo", 1, 1, false, true));
+  photos += 1;
+};
+ignore ok(Quota.reserveForPlan(free, b, "chat", "dev-club", "chat_photo", 1_114_112, 1, false, true));
+denied(Quota.reserveForPlan(free, a, "overflow", "dev-club", "gallery_photo", 1, 1, false, true));
+assert ok(Quota.reserveForPlan(free, b, "chat", "dev-club", "chat_photo", 1_114_112, 1, false, true)).status == #reserved;
+ignore ok(Quota.settle(free, b, "chat", false));
+denied(Quota.reserveForPlan(free, b, "file", "dev-club", "vault", 1, 1, false, true));
+denied(Quota.reserveForPlan(free, b, "large", "dev-club", "chat_photo", 1_114_113, 1, false, true));
+ignore ok(Quota.reserveForPlan(free, b, "tenth", "dev-club", "chat_photo", 1, 1, false, true));
+ignore ok(Quota.reserveForPlan(free, b, "new-month", "dev-club", "gallery_photo", 1, 2, false, true));
+ignore ok(Quota.reserveForPlan(free, b, "other-club", "dev-club-2", "gallery_photo", 1, 1, false, true));
+ignore ok(Quota.reserveForPlan(free, b, "pro", "dev-club", "vault", 1, 1, true, true));
 denied(Quota.reserve(ledger, a, "huge", "club", "gallery_photo", 10_551_297, 1, true));

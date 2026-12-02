@@ -49,6 +49,7 @@ import { invalidateProAccessQueries } from "@/lib/invalidateProAccess";
 import { useDesktopUpgradeGate } from "@/hooks/useDesktopUpgradeGate";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { withFeatureBackend } from "@/live/featureRouter";
+import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 import { getLiveClubProfile, listLiveSponsors, listLiveTeams } from "@/live/features/club";
 import { redeemLiveClubPromoCode } from "@/live/features/promoCodes";
@@ -59,11 +60,13 @@ import { readUpgradeClubSubscription } from "@/lib/upgradeSubscriptionReader";
 import { isIcpProviderMounted, hasInternetIdentitySessionStored, readAuthChoice } from "@/live/authBackendMode";
 
 
+const CLUB_STORAGE_FEATURE = "3 GB shared gallery, chat and Vault storage";
+
 const PRO_FEATURES = [
   "Club Chat (club-wide messaging)",
   "DMs & custom groups",
   "No monthly photo count limit within storage allowance",
-  "3 GB shared gallery, chat and Vault storage (Free: 250 MB)",
+  CLUB_STORAGE_FEATURE,
   "Unlimited polls (Free: 2/month)",
   "Scheduled messages",
   "Pinned vault files in chat",
@@ -1103,7 +1106,10 @@ export default function ClubUpgradePage() {
   const renderPricingCard = (tier: "pro" | "pro_football") => {
     const isPro = tier === "pro";
     const pricing = isPro ? CLUB_PRICING.pro : CLUB_PRICING.proFootball;
-    const features = isPro ? PRO_FEATURES : PRO_FOOTBALL_FEATURES;
+    const freeStorage = isIcpRouted && !useIcpLab && opencloudEnvironment() === "opencloud-dev" ? "100 MiB" : "250 MB";
+    const features = (isPro ? PRO_FEATURES : PRO_FOOTBALL_FEATURES).map(feature =>
+      feature === CLUB_STORAGE_FEATURE ? `${feature} (Free: ${freeStorage})` : feature,
+    );
     const plan = isPro ? selectedPlan : selectedPlanFootball;
     const setPlan = isPro ? setSelectedPlan : setSelectedPlanFootball;
     const isAnnual = isPro ? isAnnualPro : isAnnualProFootball;

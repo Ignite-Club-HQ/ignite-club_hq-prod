@@ -193,7 +193,7 @@ export function IcpUploadPhotoSheet({
     try {
       await withFeatureBackend('media', {
         supabase: async () => { throw new Error('Internet Identity required'); },
-        icp: ctx => checkLivePhotoUpload(ctx, `clubs/${clubId}/gallery/photo.jpg`, files.length),
+        icp: ctx => checkLivePhotoUpload(ctx, `clubs/${clubId}/${teamId ? `teams/${teamId}/` : ''}gallery/photo.jpg`, files.length),
       }, { clubId });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "We couldn't check your club's photo allowance. Please try again shortly.");

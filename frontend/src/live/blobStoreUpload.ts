@@ -50,6 +50,10 @@ const FREE_LIMIT_MESSAGES: Record<string, string> = {
 /** Free-plan cap rejection from the canister, mapped to the Supabase wording. */
 export function freeLimitMessage(error: unknown): string | null {
   const text = error instanceof Error ? error.message : String(error);
+  if (text.includes("FreeClubFilesRequirePro")) return "File uploads are a Pro feature. You can still share a link or attach a photo.";
+  if (text.includes("FreeClubPhotosOnly")) return "The Free plan supports photo uploads. Uploading videos requires Pro.";
+  if (text.includes("FreeClubPhotoTooLarge")) return "Free photos can be up to 1 MiB after compression. Choose a smaller image.";
+  if (text.includes("FreeLimitReached:club_photo")) return "You've used all 10 shared gallery and chat photo uploads for this 30-day cycle.";
   if (text.includes("FileTooLarge")) return "This file is larger than 10 MB. Please choose a smaller file.";
   if (text.includes("StorageAllowanceFull")) return "Your club has used all of its storage. Delete files or purchase more storage to keep uploading.";
   if (text.includes("StorageAllowanceUnavailable")) return "We couldn't check your club's storage right now. Please try again shortly.";

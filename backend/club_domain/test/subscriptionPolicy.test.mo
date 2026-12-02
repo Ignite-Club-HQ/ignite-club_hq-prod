@@ -1,5 +1,15 @@
 import Policy "../src/subscriptionPolicy";
 import Types "../src/types";
+import DevFreeClubPolicy "../../shared/DevFreeClubPolicy";
+import DevDmAuthorities "../../shared/DevDmAuthorities";
+import Principal "mo:core/Principal";
+
+assert DevFreeClubPolicy.enabled(?DevDmAuthorities.identity());
+assert not DevFreeClubPolicy.enabled(?Principal.fromText("aaaaa-aa"));
+assert not DevFreeClubPolicy.enabled(null);
+assert DevFreeClubPolicy.teamLimit(0) == 1;
+assert DevFreeClubPolicy.teamLimit(1) == 2;
+assert DevFreeClubPolicy.retainedBytes == 100 * 1024 * 1024;
 let base : Types.ClubSubscription = {
   club_id = "club"; is_pro = true; is_pro_football = false; admin_pro_override = false;
   admin_pro_football_override = false; expires_at_ms = ?200; plan = "standard";

@@ -1,6 +1,6 @@
 import { materializePickedFile } from "@/lib/pickedFiles";
 import { PUBLIC_INVITE_ORIGIN } from "@/lib/inviteLinks";
-import { effectiveTeamLimit } from "@/lib/subscriptionPlans";
+import { effectiveTeamLimit, hasActiveMediaSubscription } from "@/lib/subscriptionPlans";
 import { useState } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,7 +26,8 @@ import { writeOnce } from "@/live/clubScope";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { saveLiveMembershipTeam, addLiveRoleGrant, getLiveMyRoleGrants } from "@/live/features/membership";
-import { checkLiveTeamNameUnique, getLiveClubProfile, listLiveTeams, getLiveClubSubscription, listLiveTeamFolders, requestLiveTeamCreation, createLivePendingInvite, saveLiveTeam } from "@/live/features/club";
+import { checkLiveTeamNameUnique, getLiveClubProfile, listLiveTeams, getLiveClubSubscription, getLiveTeamSubscription, listLiveTeamFolders, requestLiveTeamCreation, createLivePendingInvite, saveLiveTeam } from "@/live/features/club";
+import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { tryUploadMediaToBlobStore } from "@/live/mediaUpload";
 import { Principal } from "@icp-sdk/core/principal";
 import { AssignTeamAdminSection, TeamAdminAssignment } from "@/components/AssignTeamAdminSection";
@@ -240,8 +241,24 @@ export default function CreateTeamPage() {
     enabled: !!clubId,
   });
 
-  // Check if team limit is exceeded
-  const teamLimitExceeded = !isPersonalIcp && teamCount >= effectiveTeamLimit(clubSubscription);
+  const devFree = providerKey === 'icp' && !useIcpLab && !isPersonalIcp &&
+    opencloudEnvironment() === 'opencloud-dev' && clubSubscription !== undefined && !hasActiveMediaSubscription(clubSubscription);
+  const { data: teamProSeats } = useQuery({
+    queryKey: ['dev-club-team-pro-seats', clubId, teamCount],
+    enabled: devFree && !!clubId && teamCount > 0,
+    queryFn: () => withFeatureBackend('membership', {
+      supabase: async () => { throw new Error('Internet Identity required'); },
+      icp: async ctx => {
+        const liveTeams = await listLiveTeams(ctx, clubId!);
+        const active = liveTeams.filter(team => !team.deleted_at_ms.length);
+        const rows = await Promise.all(active.map(team => getLiveTeamSubscription(ctx, team.id)));
+        return rows.filter(row => row?.is_pro || row?.is_pro_football || row?.admin_pro_override || row?.admin_pro_football_override).length;
+      },
+    }, { clubId: clubId! }),
+  });
+  const limit = devFree && (teamCount === 0 || teamProSeats !== undefined)
+    ? 1 + (teamProSeats ?? 0) : effectiveTeamLimit(clubSubscription);
+  const teamLimitExceeded = !isPersonalIcp && teamCount >= limit;
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState("");
@@ -872,7 +889,7 @@ export default function CreateTeamPage() {
               <AlertCircle className="h-4 w-4" />
               <AlertDescription className="flex flex-col gap-3">
                 <span>
-                  Your club has reached its {entityLabelLower(club)} limit ({clubSubscription?.team_limit} {entityLabelLower(club)}es). 
+                  Your club has reached its {entityLabelLower(club)} limit ({limit}).
                   Please upgrade your club subscription to add more.
                 </span>
                 <Button asChild size="sm" className="w-fit">
