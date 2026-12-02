@@ -1150,6 +1150,7 @@ export default function GroupChatPage() {
         return queuedSend();
       }
       
+      const sendKey = crypto.randomUUID();
       const confirmedMessage = await withFeatureBackend("messaging", {
         supabase: async () => {
           const { data, error } = await supabase.from("group_messages").insert({
@@ -1175,10 +1176,10 @@ export default function GroupChatPage() {
                 if (news) return { kind: "news", refId: news[1], url: null };
                 return null;
               })();
-          const saved = await sendLiveMessage(ctx, groupId, text, `${groupId}:${user.id}:${Date.now()}`, attachment, reply_to_id);
+          const saved = await sendLiveMessage(ctx, groupId, text, sendKey, attachment, reply_to_id);
           void recordLiveMessageSent(ctx, groupId, user.id).catch(() => { /* best-effort engagement counter */ });
           return { id: saved.id, text: saved.body, image_url, created_at: new Date(Number(saved.created_at_ms)).toISOString() };},
-      }, { conversationId: groupId });
+      }, { conversationId: groupId, writeKey: sendKey, attempts: 1 });
       return deliveredSend(confirmedMessage ?? undefined);
     },
     onMutate: async ({ text, image_url, reply_to_id }) => {
