@@ -84,12 +84,13 @@ describe("SDK message encryption and in-memory key lifetime", () => {
       next_sequence: [],
       reactions: [[{ message_id: "first", sender: authority, revision: 1n, ciphertext: new Uint8Array([2]) }]],
     } });
+    const unexpectedCall = async (): Promise<never> => { throw new Error("Opening a DM should only read its message page"); };
     const messaging: VetKeysMessagingService = {
       read_dm_vetkeys: read,
-      read_dm_vetkeys_message: vi.fn(),
-      send_dm_vetkeys: vi.fn(),
-      read_dm_vetkeys_reactions: vi.fn(),
-      set_dm_vetkeys_reaction: vi.fn(),
+      read_dm_vetkeys_message: unexpectedCall,
+      send_dm_vetkeys: unexpectedCall,
+      read_dm_vetkeys_reactions: unexpectedCall,
+      set_dm_vetkeys_reaction: unexpectedCall,
     };
     const transport = new VetKeysDmTransport(messaging, keys, "dm");
     const thread = new EncryptedScreenSession({ principal: "alice", conversationId: "dm", mailbox: "test" }, transport, vi.fn());
