@@ -54,4 +54,4 @@ jobs:
         run: IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc" node scripts/test-versioned-club-pii-replica.mjs
       - name: Verify encryption scopes and legacy frontend paths
         working-directory: frontend
-        run: npm run test:single -- src/live/accountEncryptionContent.test.ts src/live/devPiiRecovery.test.ts src/live/privateProfileNames.test.ts src/components/media/IcpUploadPhotoSheet.navigation.test.tsx
+        run: npm run test:single -- src/live/accountEncryptionContent.test.ts src/live/devPiiRecovery.test.ts src/live/privateProfileNames.test.ts src/live/versionedClubAudience.test.ts src/components/media/IcpUploadPhotoSheet.navigation.test.tsx

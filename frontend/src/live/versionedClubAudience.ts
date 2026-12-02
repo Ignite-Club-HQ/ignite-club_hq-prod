@@ -5,6 +5,7 @@ import { connectLiveClubDomain } from './domains';
 import type { FeatureBackendContext } from './featureRouter';
 import { unwrapCandid } from './features/candid';
 import { opencloudEnvironment } from './opencloudEnvironment';
+import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 
 const pairs = new Map([
   ['him2v-zqaaa-aaac5-aadta-cai', { pii: 'ekzhk-jaaaa-aaac5-aadya-cai', store: 'glatt-niaaa-aaac5-aadvq-cai' }],
@@ -25,6 +26,9 @@ export function versionedGalleryStore(ctx: FeatureBackendContext): string | unde
 }
 
 type Kind = 'names' | 'photos';
+type AudienceKey = Awaited<ReturnType<typeof openEncryptedAudience>>;
+let pendingOpens = new WeakMap<FeatureBackendContext['identity'], Map<string, Promise<AudienceKey | null>>>();
+onPrivateProfileSessionRetired(() => { pendingOpens = new WeakMap(); });
 
 export async function connectVersionedClubAudience(ctx: FeatureBackendContext, id: string, kind: Kind, active: () => void) {
   const authority = versionedClubAuthority(ctx);
@@ -41,14 +45,34 @@ export async function connectVersionedClubAudience(ctx: FeatureBackendContext, i
     return unwrapCandid(actor.plan_versioned_club_audience(scope), 'Plan club encryption key');
   }
 
-  async function open(epoch: bigint) {
-    const [wrap] = await unwrapCandid(actor.read_versioned_club_audience(scope, epoch), 'Read authorised club key');
+  async function open(epoch: bigint): Promise<AudienceKey | null> {
     active();
-    if (!wrap) return null;
-    if (wrap.epoch !== epoch) throw new Error('Club encryption epoch changed');
-    const root = await (await getDevPiiWrappingKey(ctx)).unlock();
+    const slot = JSON.stringify([ctx.target.host, authority.toText(), recipient.account, kind, id, epoch.toString()]);
+    let pending = pendingOpens.get(ctx.identity);
+    if (!pending) {
+      pending = new Map();
+      pendingOpens.set(ctx.identity, pending);
+    }
+    let work = pending.get(slot);
+    if (!work) {
+      const session = capturePrivateProfileSession();
+      const requests = pending;
+      work = (async () => {
+        const [wrap] = await unwrapCandid(actor.read_versioned_club_audience(scope, epoch), 'Read authorised club key');
+        session();
+        if (!wrap) return null;
+        if (wrap.epoch !== epoch) throw new Error('Club encryption epoch changed');
+        const root = await (await getDevPiiWrappingKey(ctx)).unlock();
+        session();
+        const key = await openEncryptedAudience(cryptoScope(epoch), recipient, Uint8Array.from(wrap.ciphertext), root);
+        session();
+        return key;
+      })().finally(() => requests.delete(slot));
+      requests.set(slot, work);
+    }
+    const key = await work;
     active();
-    return openEncryptedAudience(cryptoScope(epoch), recipient, Uint8Array.from(wrap.ciphertext), root);
+    return key;
   }
 
   async function current(prepared?: Awaited<ReturnType<typeof plan>>) {
