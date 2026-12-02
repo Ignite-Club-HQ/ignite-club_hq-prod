@@ -3588,6 +3588,12 @@ async fn read_club_profiles(authority: Principal, club: String, subjects: Vec<Pr
 /// profiles or moving a name to another identity or encryption authority.
 #[ic_cdk::update]
 async fn read_club_linked_profile_refs(authority: Principal, club: String, subjects: Vec<Principal>) -> Outcome<Vec<ProfileSearchResult>> {
+    require_linked_club_profile_release(authority)?;
+    read_club_profile_rows(authority, club, subjects, true).await
+}
+
+fn require_linked_club_profile_release(authority: Principal) -> Outcome<()> {
+    if opencloud_prod_admission_enabled() { return Err("Linked club profile display is not released".into()); }
     if fresh_dev_build() {
         let pin = fresh_dev_pin()?;
         if pin.identity != ic_cdk::api::canister_self() || !private_club_name_displays_released()
@@ -3598,7 +3604,7 @@ async fn read_club_linked_profile_refs(authority: Principal, club: String, subje
     } else if option_env!("IGNITE_PRIVATE_PROFILE_READS_REHEARSAL") != Some("1") {
         return Err("Linked club profile display is not released".into());
     }
-    read_club_profile_rows(authority, club, subjects, true).await
+    Ok(())
 }
 
 async fn read_club_profile_rows(authority: Principal, club: String, subjects: Vec<Principal>, linked_only: bool) -> Outcome<Vec<ProfileSearchResult>> {
@@ -3629,6 +3635,7 @@ async fn read_club_profile_rows(authority: Principal, club: String, subjects: Ve
     club_profiles::permit(true, membership_lookup_viewer(caller)? == viewer, config.same_configuration(&directory_config()?))?;
     club_profiles::verify_batch(&final_batch, caller, &club, &subjects, Some(&first.revision))?;
     if final_batch.members != first.members { return Err("Profile membership changed without revision".into()); }
+    if linked_only { require_linked_club_profile_release(authority)?; }
     // Read profiles after the final await, not from a suspended plaintext copy.
     let mut results = Vec::new();
     for (subject, subject_account) in candidates {

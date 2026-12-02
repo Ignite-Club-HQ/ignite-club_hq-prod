@@ -97,6 +97,7 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockResolvedValueOnce(new Map([['person', { id: 'person', display_name: 'Allowed' }]])).mockRejectedValueOnce(new Error('Removed'));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
     await waitFor(() => expect(hook.result.current('person')?.display_name).toBe('Allowed'));
+    const priorGetter = hook.result.current;
     const state = vi.spyOn(document, 'visibilityState', 'get');
     try {
       state.mockReturnValue('hidden');
@@ -104,6 +105,7 @@ describe('mounted private chat name lifetime', () => {
       expect(hook.result.current('person')).toBeNull();
       state.mockReturnValue('visible');
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(priorGetter('person')).toBeNull();
       await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
       expect(hook.result.current('person')).toBeNull();
     } finally { state.mockRestore(); }

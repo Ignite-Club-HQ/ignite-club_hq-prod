@@ -22,7 +22,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
   const scopeKey = JSON.stringify([conversationId, viewerId, enabled, kind, broadcastMessageId, directClubId]);
   const scope = useRef<Scope>();
   const [foregroundRevision, resume] = useState(0);
-  const [snapshot, setSnapshot] = useState<{ key: string; scope: Scope; entries: Map<string, Entry> }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; scope: Scope }>();
 
   useEffect(() => {
     if (!enabled || !conversationId || !viewerId) return;
@@ -74,7 +74,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
     const active = () => !controller.signal.aborted && !current.retired && current.foreground;
     const publish = (entries: Map<string, Entry>) => {
       current.entries = entries;
-      setSnapshot({ key: scopeKey, scope: current, entries });
+      setSnapshot({ key: scopeKey, scope: current });
     };
     const expire = () => {
       clearTimeout(expiry);
@@ -138,7 +138,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
 
   return useCallback((id: string) => {
     if (snapshot?.key !== scopeKey || snapshot.scope !== scope.current || !snapshot.scope.foreground || snapshot.scope.retired) return null;
-    const entry = snapshot.entries.get(id);
+    const entry = snapshot.scope.entries.get(id);
     return entry && entry.expiresAt > Date.now() ? entry.profile : null;
   }, [snapshot, scopeKey]);
 }
