@@ -547,6 +547,34 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  // Canonical club and team rooms have a conversation row but normally no
+  // group metadata. Authenticated metadata readers still need the owning club
+  // to resolve senders through the club's private profile service.
+  func getGroupMetadataForRead(conversation_id : Text) : ?Types.GroupMetadata {
+    switch (getGroupMetadataFor(conversation_id)) { case (?meta) return ?meta; case null {} };
+    let ?room = conversations.find(func room = room.id == conversation_id) else return null;
+    if (room.club_id == "dm" or room.id == BROADCAST_CONVERSATION_ID) return null;
+    let kind = switch (room.team_id) {
+      case (?team) { if (room.id != team) return null; "team" };
+      case null { if (room.id != room.club_id) return null; "club" };
+    };
+    ?{
+      conversation_id = room.id;
+      club_id = ?room.club_id;
+      team_id = room.team_id;
+      kind;
+      name = if (kind == "team") "Team chat" else "Club chat";
+      members = room.participants;
+      created_at_ms = 0;
+      avatar = null;
+      description = null;
+      deleted = false;
+      admin_only_posting = false;
+      deleted_at_ms = null;
+      deleted_by = null;
+    }
+  };
+
   func isCompetitionAdminFor(caller : Principal, conversation_id : Text) : Bool {
     isGovernor(caller) or hasRole(caller, "app_admin", null, null) or
     competitionAdmins.any(func(a) = a.conversation_id == conversation_id and a.user.equal(caller))
@@ -2737,7 +2765,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id) and not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    switch (getGroupMetadataFor(conversation_id)) {
+    switch (getGroupMetadataForRead(conversation_id)) {
       case (?meta) { #Ok(meta) };
       case null { #Err("Group metadata not found") };
     }
@@ -3879,7 +3907,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (id in conversation_ids.values()) {
       await* requireChatAccess(caller, id);
       if (canReadTeamMessages(caller, id) or canAccessConversation(caller, id)) {
-        switch (getGroupMetadataFor(id)) { case (?meta) { out := out.concat([meta]) }; case null {} };
+        switch (getGroupMetadataForRead(id)) { case (?meta) { out := out.concat([meta]) }; case null {} };
       };
     };
     #Ok(out)
@@ -6176,7 +6204,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     await* requireChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id) and not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    switch (getGroupMetadataFor(conversation_id)) {
+    switch (getGroupMetadataForRead(conversation_id)) {
       case (?meta) { #Ok(meta) };
       case null { #Err("Group metadata not found") };
     }
@@ -6616,7 +6644,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (id in conversation_ids.values()) {
       await* requireChatAccess(caller, id);
       if (canReadTeamMessages(caller, id) or canAccessConversation(caller, id)) {
-        switch (getGroupMetadataFor(id)) { case (?meta) { out := out.concat([meta]) }; case null {} };
+        switch (getGroupMetadataForRead(id)) { case (?meta) { out := out.concat([meta]) }; case null {} };
       };
     };
     if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced");

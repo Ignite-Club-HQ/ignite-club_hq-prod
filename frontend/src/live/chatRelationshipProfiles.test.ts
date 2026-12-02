@@ -111,6 +111,22 @@ describe('rehearsal chat relationship names', () => {
     expect(result.get('person')?.display_name).toBe('Private name');
     expect(mocks.metadata).toHaveBeenCalledTimes(2); expect(mocks.legacy).not.toHaveBeenCalled();
   });
+  it.each([['club', 'club', null], ['team', 'team', 'team']] as const)(
+    'resolves the sender name and avatar for canonical %s chat metadata',
+    async (kind, conversationId, teamId) => {
+      mocks.enabled = false;
+      mocks.clubActive = true;
+      mocks.metadata.mockResolvedValue({ ...metadata(), kind, conversationId, teamId });
+      mocks.profiles.mockResolvedValue([{ account_id: 'person', display_name: 'Club member', avatar_ref: ['test-avatar'] }]);
+      const owner = context();
+      const result = await readChatRelationshipProfiles(owner, conversationId, ['person']);
+
+      expect(result.get('person')).toEqual({ id: 'person', display_name: 'Club member', avatar_url: 'test-avatar' });
+      expect(mocks.profiles).toHaveBeenCalledWith(owner, ['person'], { kind: 'club', resource: 'club' }, undefined);
+      expect(mocks.metadata).toHaveBeenCalledTimes(2);
+      expect(mocks.legacy).not.toHaveBeenCalled();
+    },
+  );
   it('confirms a tagged league through its owning domain before and after decryption', async () => {
     mocks.metadata.mockResolvedValue({ ...metadata(), kind: 'mini_league:league' });
     mocks.league.mockResolvedValue({ id: 'league', club_id: 'club' });
