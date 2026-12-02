@@ -46,8 +46,10 @@ export class EncryptedScreenSession {
     private readonly onWriteIdle?: () => void,
   ) {}
 
+  get reacting(): boolean { return this.reactionWrites.size > 0; }
+  private get hasPendingWrites(): boolean { return this.sending || this.reacting; }
+
   get sending(): boolean { return this.sends > 0; }
-  get hasPendingWrites(): boolean { return this.sending || this.reactionWrites.size > 0; }
   canScheduleAccountDm(): boolean { return !this.closed && this.transport.canScheduleAccountDm(); }
 
   async scheduleAccountDm(id: string, body: string, when: bigint, replyTo?: string) {
@@ -78,10 +80,10 @@ export class EncryptedScreenSession {
 
   invalidate(): void {
     if (this.closed) return;
+    this.reactionWrites.clear();
     this.revision++;
     this.forward = undefined;
     this.backward = undefined;
-    this.reactionWrites.clear();
     this.transport.invalidate();
     this.onRefusal();
     this.publish(EMPTY_DM_SNAPSHOT);

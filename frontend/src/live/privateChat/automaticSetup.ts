@@ -115,8 +115,9 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const key = JSON.stringify([mailbox, conversationId]);
   const releaseIfIdle = () => {
+    if (thread.session.reacting) return;
     const entry = active.get(key);
-    if (!entry || entry !== thread || entry.views || entry.session.hasPendingWrites) return;
+    if (!entry || entry !== thread || entry.views || entry.session.sending) return;
     active.delete(key);
     entry.session.close();
   };
