@@ -41,7 +41,7 @@ const principal = Principal.fromText('rrkah-fqaaa-aaaaa-aaaaq-cai');
 const renewedContext = (): FeatureBackendContext => ({
   identity: { getPrincipal: () => principal, transformRequest: async request => request },
   target: {
-    provider: 'icp', alias: 'synthetic', networkKind: 'cloud_engine',
+    provider: 'icp', alias: 'synthetic', networkKind: 'cloud_engine', deploymentClass: 'cloud_engine',
     host: 'https://synthetic.example', canisterIds: { pii_access_control: principal.toText() },
   },
 });
