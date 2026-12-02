@@ -1,4 +1,5 @@
 import VetKeysDmScope "VetKeysDmScope";
+import ThreadVetKeys "../../shared/ThreadVetKeys";
 import VetKeysCostMeter "VetKeysCostMeter";
 import PiiRecoveryWraps "PiiRecoveryWraps";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
@@ -1722,6 +1723,67 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { #Err("DM verification key unavailable") }
   };
 
+  transient let threadVetKeysEnabled = dmMessagingAuthority != null and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  var dev_thread_recovery_wraps : Map.Map<Principal, [(Text, Blob)]>;
+
+  public shared ({ caller }) func get_thread_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
+    if (not threadVetKeysEnabled or caller.isAnonymous()) return #Err("Encrypted thread keys unavailable");
+    try {
+      await admitAccount(caller);
+      #Ok(await encryptionPublicKey<system>(null, ThreadVetKeys.context(), vetkdKeyId<system>()))
+    } catch (_) { #Err("Thread verification key unavailable") }
+  };
+
+  func authorizeThreadKey(caller : Principal, authority : Principal, id : Text, epoch : Nat64) : async* Bool {
+    let messaging : actor { authorize_thread_vetkey : shared (Principal, Text, Nat64) -> async Bool } = actor(authority.toText());
+    try { await (with timeout = 10) messaging.authorize_thread_vetkey(caller, id, epoch) } catch (_) { false }
+  };
+
+  public shared ({ caller }) func get_thread_vetkey(authority : Principal, id : Text, epoch : Nat64, transport : Blob) : async { #Ok : Blob; #Err : Text } {
+    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or transport.size() != 48)
+      return #Err("Thread key access denied");
+    let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let attribution = await* pilotAttribution(caller);
+      if (not (await* authorizeThreadKey(caller, authority, id, epoch))) return #Err("Thread key access denied");
+      let encrypted = await encryptionDeriveKey<system>(input, ThreadVetKeys.context(), vetkdKeyId<system>(), transport, attribution, #thread);
+      await admitAccount(caller);
+      if (not (await* authorizeThreadKey(caller, authority, id, epoch)) or removalReceiver.denied(caller)) return #Err("Thread key access changed");
+      #Ok(encrypted)
+    } catch (_) { #Err("Thread key service unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_thread_key_copy(authority : Principal, id : Text, epoch : Nat64) : async { #Ok : ?Blob; #Err : Text } {
+    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or not removalReceiver.enter(caller))
+      return #Err("Thread key copy access denied");
+    try {
+      let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
+      let ?slot = Text.decodeUtf8(input) else return #Err("Invalid encrypted thread scope");
+      if (not (dev_thread_recovery_wraps.get(caller) ?? []).any(func (key, _) = key == slot)) return #Ok(null);
+      await admitAccount(caller);
+      if (not (await* authorizeThreadKey(caller, authority, id, epoch)) or removalReceiver.denied(caller)) return #Err("Thread key copy access denied");
+      let found = (dev_thread_recovery_wraps.get(caller) ?? []).find(func (key, _) = key == slot);
+      #Ok(switch (found) { case (?(_, bytes)) ?bytes; case null null })
+    } catch (_) { #Err("Thread key copy unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func save_thread_key_copy(authority : Principal, id : Text, epoch : Nat64, ciphertext : Blob) : async { #Ok; #Err : Text } {
+    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or
+        ciphertext.size() != 84 or not removalReceiver.enter(caller)) return #Err("Thread key copy access denied");
+    try {
+      let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
+      let ?slot = Text.decodeUtf8(input) else return #Err("Invalid encrypted thread scope");
+      await admitAccount(caller);
+      if (not (await* authorizeThreadKey(caller, authority, id, epoch)) or removalReceiver.denied(caller)) return #Err("Thread key copy access denied");
+      let old = (dev_thread_recovery_wraps.get(caller) ?? []).filter(func (key, _) = key != slot);
+      let retained = if (old.size() < 128) old else old.sliceToArray(Nat.sub(old.size(), 127), old.size());
+      dev_thread_recovery_wraps.add(caller, retained.concat([(slot, ciphertext)]));
+      #Ok
+    } catch (_) { #Err("Thread key copy unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
   // Only the paired DEV messaging service can authorize a conversation key.
   public shared ({ caller }) func get_dm_vetkey(authority : Principal, conversation : Text, transport : Blob) : async { #Ok : Blob; #Err : Text } {
     if (dmMessagingAuthority != ?authority or caller.isAnonymous() or transport.size() != 48) return #Err("DM key access denied");
@@ -2422,6 +2484,7 @@ persistent actor class Main(governorInit : Principal) = this {
     pii_records := [];
     versioned_club_names := Map.empty<Principal, [VersionedClubName]>();
     dev_pii_recovery_wraps := Map.empty<Principal, [PiiRecoveryWraps.Entry]>();
+    dev_thread_recovery_wraps := Map.empty<Principal, [(Text, Blob)]>();
     audit_log := [];
     mediaAuthEpoch += 1;
     guardian_relationships := [];
@@ -2574,6 +2637,7 @@ persistent actor class Main(governorInit : Principal) = this {
       pii_records := newPiiRecords;
       versioned_club_names.remove(old);
       dev_pii_recovery_wraps.remove(old);
+      dev_thread_recovery_wraps.remove(old);
       audit_log := newAuditLog;
       mediaAuthEpoch += 1;
       guardian_relationships := newGuardianRelationships;
@@ -2656,8 +2720,11 @@ persistent actor class Main(governorInit : Principal) = this {
       case (#Ok) {
         if (fresh) {
           mediaAuthEpoch += 1;
-          for (subject in request.subjects.values()) dev_pii_recovery_wraps.remove(subject);
-          for (subject in request.subjects.values()) versioned_club_names.remove(subject);
+          for (subject in request.subjects.values()) {
+            dev_pii_recovery_wraps.remove(subject);
+            dev_thread_recovery_wraps.remove(subject);
+            versioned_club_names.remove(subject);
+          };
         };
         #Ok
       }

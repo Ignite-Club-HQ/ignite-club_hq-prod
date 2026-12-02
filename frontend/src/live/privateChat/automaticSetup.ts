@@ -6,7 +6,8 @@ import { VetKeysDmSession } from "./vetkeysDmSession";
 import { DmSignInKeys } from "./vetkeysDmRetrieval";
 import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
 import { onPrivateProfileSessionRetired } from "../privateProfileSession";
-import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
+import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox, rememberEncryptedPreview } from "./encryptedPreviewMemory";
+import { lastConfirmedEncryptedPreview } from "./latestInboxPreview";
 
 const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
 const devPiiByMessaging: Readonly<Record<string, string>> = {
@@ -27,7 +28,23 @@ let generation = 0;
 let signInKeys: DmSignInKeys | undefined;
 let signInDelegation: string | undefined;
 const keySessions = new Map<string, VetKeysDmSession>();
-const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
+type Thread = { session: EncryptedScreenSession; views: number; idle?: ReturnType<typeof setTimeout>; expiresAt?: number };
+const active = new Map<string, Thread>();
+const idleThreads = new Set<string>();
+const pendingConnections = new Map<string, ReturnType<typeof routeDm>>();
+const warmedActivity = new Map<string, string>();
+const warming = new Map<string, object>();
+const idleLifetimeMs = 60_000;
+const idleLimit = 3;
+let stopIdleAccessUpdates: (() => void) | undefined;
+
+function dropThread(key: string, thread: Thread): void {
+  if (active.get(key) !== thread) return;
+  clearTimeout(thread.idle);
+  idleThreads.delete(key);
+  active.delete(key);
+  thread.session.close();
+}
 
 export function clearDmSession(): void {
   generation++;
@@ -36,8 +53,12 @@ export function clearDmSession(): void {
 }
 
 function releaseDmSessions(): void {
-  for (const { session } of active.values()) session.close();
-  active.clear();
+  for (const [key, thread] of active) dropThread(key, thread);
+  pendingConnections.clear();
+  warmedActivity.clear();
+  warming.clear();
+  stopIdleAccessUpdates?.();
+  stopIdleAccessUpdates = undefined;
   for (const session of keySessions.values()) session.close();
   keySessions.clear();
   signInKeys?.close();
@@ -55,8 +76,10 @@ export function retireDmAccount(account: string | null): void {
 export function invalidateDmConversation(account: string, conversationId: string): void {
   if (principal !== account) return;
   for (const session of keySessions.values()) session.invalidate(conversationId);
-  for (const { session } of active.values()) {
-    if (session.scope.conversationId === conversationId) session.invalidate();
+  for (const [key, thread] of active) {
+    if (thread.session.scope.conversationId !== conversationId) continue;
+    thread.session.invalidate();
+    if (!thread.views && !thread.session.sending) dropThread(key, thread);
   }
   clearEncryptedThread(account, conversationId);
 }
@@ -96,12 +119,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
 
-async function connection(userId: string, conversationId: string) {
-  if (principal !== userId) {
-    if (principal !== undefined) throw new Error("Encrypted DM session ended");
-    principal = userId;
-  }
-  const request = generation;
+async function routeDm(userId: string, conversationId: string, request: number) {
   const { withFeatureBackend } = await import("../featureRouter");
   return withFeatureBackend("messaging", {
     supabase: async () => { throw new Error("Encrypted DM requires Internet Identity"); },
@@ -109,16 +127,67 @@ async function connection(userId: string, conversationId: string) {
   }, { shared: "person", attempts: 1 });
 }
 
+function connection(userId: string, conversationId: string) {
+  if (principal !== userId) {
+    if (principal !== undefined) throw new Error("Encrypted DM session ended");
+    principal = userId;
+  }
+  const key = JSON.stringify([userId, conversationId]);
+  let pending = pendingConnections.get(key);
+  if (!pending) {
+    const request = routeDm(userId, conversationId, generation);
+    pending = request.finally(() => {
+      if (pendingConnections.get(key) === pending) pendingConnections.delete(key);
+    });
+    pendingConnections.set(key, pending);
+  }
+  return pending;
+}
+
+function watchIdleDmAccess(): void {
+  if (stopIdleAccessUpdates) return;
+  let stop: (() => void) | undefined;
+  let retired = false;
+  stopIdleAccessUpdates = () => { retired = true; stop?.(); };
+  void import("../wsRealtime").then(({ subscribeChatPokes }) => {
+    if (retired) return;
+    stop = subscribeChatPokes(poke => {
+      if (poke.sequence !== 0n || !principal) return;
+      for (const key of idleThreads) {
+        const thread = active.get(key);
+        if (thread?.session.scope.conversationId === poke.conversation_id) {
+          invalidateDmConversation(principal, poke.conversation_id);
+          break;
+        }
+      }
+    });
+  }).catch(() => undefined);
+}
+
 export async function openEncryptedDm(userId: string, conversationId: string) {
   const request = generation;
   const { mailbox, transport } = await connection(userId, conversationId);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const key = JSON.stringify([mailbox, conversationId]);
+  const existing = active.get(key);
+  if (existing?.expiresAt !== undefined && existing.expiresAt <= Date.now()) dropThread(key, existing);
   const releaseIfIdle = () => {
+    if (thread.session.reacting) return;
     const entry = active.get(key);
     if (!entry || entry !== thread || entry.views || entry.session.sending) return;
-    active.delete(key);
-    entry.session.close();
+    const readAt = entry.session.firstPageReadTime();
+    const expiresAt = readAt === undefined ? 0 : readAt + idleLifetimeMs;
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) { dropThread(key, entry); return; }
+    entry.expiresAt = expiresAt;
+    entry.idle = setTimeout(() => dropThread(key, entry), remaining);
+    idleThreads.add(key);
+    watchIdleDmAccess();
+    for (const oldest of idleThreads) {
+      if (idleThreads.size <= idleLimit) break;
+      const idle = active.get(oldest);
+      if (idle) dropThread(oldest, idle);
+    }
   };
   const thread = active.get(key) ?? {
     session: new EncryptedScreenSession({ principal: userId, conversationId, mailbox }, transport,
@@ -126,6 +195,9 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
     views: 0,
   };
   active.set(key, thread);
+  clearTimeout(thread.idle);
+  thread.expiresAt = undefined;
+  idleThreads.delete(key);
   thread.views++;
   let released = false;
   return { session: thread.session, close: () => {
@@ -134,4 +206,42 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
     thread.views--;
     releaseIfIdle();
   } };
+}
+
+export async function warmEncryptedDm(userId: string, id: string, mailbox: string): Promise<void> {
+  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
+  const key = JSON.stringify([mailbox, id]);
+  if (warming.has(key) || warming.size >= 2) return;
+  const request = {};
+  warming.set(key, request);
+  try {
+    const { session, close } = await openEncryptedDm(userId, id);
+    try {
+      if (session.scope.mailbox !== mailbox || session.getSnapshot().phase === "ready") return;
+      await session.refreshOnOpen();
+      if (session.getSnapshot().phase !== "ready") return;
+      const preview = lastConfirmedEncryptedPreview(session.getSnapshot().messages);
+      if (preview) rememberEncryptedPreview(mailbox, id, preview);
+    } finally { close(); }
+  } catch { /* The selected thread can retry the read on open. */ }
+  finally { if (warming.get(key) === request) warming.delete(key); }
+}
+
+/** Warm a bounded set of authorized inbox rows, once per observed activity. */
+export function warmRecentEncryptedDms(userId: string, mailbox: string,
+  threads: readonly { conversation_id: string; last_message_at_ms: bigint; message_count: bigint }[]): void {
+  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
+  for (const { conversation_id: id, last_message_at_ms, message_count } of threads.filter(row => row.message_count > 0n).slice(0, 2)) {
+    if (warming.size >= 2) break;
+    const key = JSON.stringify([mailbox, id]);
+    const activity = `${last_message_at_ms}:${message_count}`;
+    if (warming.has(key) || warmedActivity.get(key) === activity) continue;
+    warmedActivity.delete(key);
+    warmedActivity.set(key, activity);
+    if (warmedActivity.size > 12) {
+      const oldest = warmedActivity.keys().next().value;
+      if (oldest !== undefined) warmedActivity.delete(oldest);
+    }
+    void warmEncryptedDm(userId, id, mailbox);
+  }
 }

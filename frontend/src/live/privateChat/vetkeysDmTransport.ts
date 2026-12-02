@@ -1,7 +1,8 @@
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
 import { dmAudienceRecord, type DmAccountCrypto } from './dmAccountCrypto';
-import { decodeDmContent, decodeDmReaction, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
+import { decodeDmContent, decodeDmReaction, DmAccessError, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
+export { DmAccessError } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = Pick<_SERVICE,
   "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
@@ -15,8 +16,7 @@ export type EncryptedDmMessage = { id: string; author: string; sequence: bigint;
 export type EncryptedDmReaction = { messageId: string; author: string; revision: bigint; emoji: string | null };
 export type EncryptedDmSchedule = Extract<Awaited<ReturnType<_SERVICE['schedule_account_dm']>>, { Ok: unknown }>['Ok'];
 const decoder = new TextDecoder("utf-8", { fatal: true });
-
-export class DmAccessError extends Error {}
+export const DM_PAGE_SIZE = 32;
 
 function unwrap<T>(reply: Reply<T>): T {
   if ("Err" in reply) throw new DmAccessError("Encrypted DM request rejected");
@@ -31,6 +31,7 @@ export class VetKeysDmTransport {
 
   invalidate(): void { this.keys.invalidate(this.conversation); this.accountCrypto?.invalidate(); }
   closeAccountState(): void { this.accountCrypto?.invalidate(); }
+  usedTrustedDeviceHistory(): boolean { return this.accountCrypto?.usedTrustedDeviceHistory() ?? false; }
   canScheduleAccountDm(): boolean { return !!(this.accountCrypto && this.service.schedule_account_dm); }
 
   async schedule(id: string, text: string, when: bigint, replyTo?: string): Promise<EncryptedDmSchedule> {
@@ -133,7 +134,7 @@ export class VetKeysDmTransport {
     return { messageId, author: this.keys.account, revision, emoji };
   }
 
-  async readPage(cursor: Cursor, limit = 32) {
+  async readPage(cursor: Cursor, limit = DM_PAGE_SIZE) {
     const page = unwrap(await this.service.read_dm_vetkeys(this.conversation, cursor, BigInt(limit)));
     if (page.records.length > limit) throw new Error("Invalid DM page");
     let previous = "after" in cursor ? cursor.after : 0n;

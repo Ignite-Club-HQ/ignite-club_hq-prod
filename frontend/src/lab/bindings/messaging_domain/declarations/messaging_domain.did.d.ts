@@ -213,6 +213,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'authorize_dm_vetkey' : ActorMethod<[Principal, string], boolean>,
+  'authorize_thread_vetkey' : ActorMethod<[Principal, string, bigint], boolean>,
   'block_user' : ActorMethod<[Principal], { 'Ok' : null } | { 'Err' : string }>,
   'broadcast_announcement' : ActorMethod<
     [string, Array<string>, boolean, string, string],
@@ -269,6 +270,11 @@ export interface Main {
   'delete_team_data' : ActorMethod<
     [string],
     { 'Ok' : number } |
+      { 'Err' : string }
+  >,
+  'deliver_encrypted_announcement' : ActorMethod<
+    [string, string, string, string],
+    { 'Ok' : Message } |
       { 'Err' : string }
   >,
   'deliver_scheduled_message' : ActorMethod<
@@ -402,6 +408,11 @@ export interface Main {
   'get_poll_results' : ActorMethod<
     [string],
     { 'Ok' : PollResults } |
+      { 'Err' : string }
+  >,
+  'get_thread_message_for_edit' : ActorMethod<
+    [string],
+    { 'Ok' : Message } |
       { 'Err' : string }
   >,
   'get_user_messaging_settings' : ActorMethod<[], UserMessagingSettings>,
@@ -612,6 +623,11 @@ export interface Main {
   >,
   'plan_dm_account_audience' : ActorMethod<[string], DmAudiencePlanResult>,
   'plan_dm_sign_in_audience' : ActorMethod<[string], DmAudiencePlanResult>,
+  'plan_encrypted_announcement' : ActorMethod<
+    [string, Array<string>, boolean],
+    { 'Ok' : Array<[string, bigint]> } |
+      { 'Err' : string }
+  >,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -926,6 +942,16 @@ export interface Main {
     { 'Ok' : Batch } |
       { 'Err' : string }
   >,
+  'read_thread_encryption_epoch' : ActorMethod<
+    [string],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
+  'read_thread_reaction_scope' : ActorMethod<
+    [string],
+    { 'Ok' : { 'conversation' : string, 'epoch' : bigint } } |
+      { 'Err' : string }
+  >,
   'read_vault_chat_access' : ActorMethod<
     [Principal, string, string],
     {
@@ -1029,6 +1055,18 @@ export interface Main {
   >,
   'send_system_message' : ActorMethod<
     [Principal, string, string],
+    { 'Ok' : Message } |
+      { 'Err' : string }
+  >,
+  'send_thread_message' : ActorMethod<
+    [
+      string,
+      string,
+      string,
+      [] | [Attachment],
+      [] | [string],
+      Array<Principal>,
+    ],
     { 'Ok' : Message } |
       { 'Err' : string }
   >,

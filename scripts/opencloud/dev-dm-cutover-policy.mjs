@@ -19,3 +19,13 @@ export function dmCutoverSettings(config) {
   }
   return settings;
 }
+
+export function threadCutoverSettings(config) {
+  const dm = dmCutoverSettings(config);
+  if (config.activation?.threadVetKeys !== true) return new Map();
+  const queues = [['g1', 'gxejc-2iaaa-aaac5-aadxq-cai'], ['g2', 'fouiy-qaaaa-aaac5-aad6a-cai']];
+  for (const [group, queue] of queues) {
+    if (config.groups.find(row => row.id === group)?.canisterIds.notification_queue !== queue) throw Error('Pinned DEV thread notification queue required');
+  }
+  return new Map([...dm.keys(), ...queues.map(([, queue]) => queue)].map(id => [id, { IGNITE_CHAT_VETKEYS_DEV: '1' }]));
+}

@@ -2261,6 +2261,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_thread_encryption_members(club: string, team: string | null, adminThreadOwner: Principal | null, candidates: Array<Principal>): Promise<Array<Principal> | null>;
     read_vault_erasure_scope(club: string, team: string | null): Promise<boolean>;
     read_versioned_club_audience(scope: Scope, epoch: bigint): Promise<Result__2>;
     reconcile_competition_broadcast(club: string, key: string): Promise<{
@@ -6738,13 +6739,17 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.read_season_teams(arg0);
         return from_candid_variant_n186(result);
     }
+    async read_thread_encryption_members(arg0: string, arg1: string | null, arg2: Principal | null, arg3: Array<Principal>): Promise<Array<Principal> | null> {
+        const result = await this.actor.read_thread_encryption_members(arg0, to_candid_opt_n18(arg1), to_candid_opt_n62(arg2), arg3);
+        return from_candid_opt_n349(result);
+    }
     async read_vault_erasure_scope(arg0: string, arg1: string | null): Promise<boolean> {
         const result = await this.actor.read_vault_erasure_scope(arg0, to_candid_opt_n18(arg1));
         return result;
     }
     async read_versioned_club_audience(arg0: Scope, arg1: bigint): Promise<Result__2> {
         const result = await this.actor.read_versioned_club_audience(to_candid_Scope_n268(arg0), arg1);
-        return from_candid_Result__2_n349(result);
+        return from_candid_Result__2_n350(result);
     }
     async reconcile_competition_broadcast(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -6754,7 +6759,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.reconcile_competition_broadcast(arg0, arg1);
-        return from_candid_variant_n352(result);
+        return from_candid_variant_n353(result);
     }
     async reconcile_email_job(arg0: string, arg1: bigint, arg2: string): Promise<{
         __kind__: "Ok";
@@ -6786,7 +6791,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.redeem_account_claim(arg0);
-        return from_candid_variant_n353(result);
+        return from_candid_variant_n354(result);
     }
     async redeem_club_promo_code(arg0: string, arg1: string, arg2: string, arg3: string, arg4: number, arg5: boolean): Promise<{
         __kind__: "Ok";
@@ -6886,7 +6891,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_competition_broadcast(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
-        return from_candid_variant_n354(result);
+        return from_candid_variant_n355(result);
     }
     async relay_event_notice(arg0: Array<string>, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string): Promise<{
         __kind__: "Ok";
@@ -6896,7 +6901,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_event_notice(arg0, arg1, arg2, arg3, arg4, arg5);
-        return from_candid_variant_n354(result);
+        return from_candid_variant_n355(result);
     }
     async relay_gallery_notice(arg0: Principal, arg1: string, arg2: string | null, arg3: Principal, arg4: Principal | null, arg5: string, arg6: string, arg7: string): Promise<{
         __kind__: "Ok";
@@ -6906,7 +6911,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_gallery_notice(arg0, arg1, to_candid_opt_n18(arg2), arg3, to_candid_opt_n62(arg4), arg5, arg6, arg7);
-        return from_candid_variant_n354(result);
+        return from_candid_variant_n355(result);
     }
     async relay_group_pitch_alert(arg0: Array<string>, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string): Promise<{
         __kind__: "Ok";
@@ -6916,7 +6921,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_group_pitch_alert(arg0, arg1, arg2, arg3, arg4, arg5);
-        return from_candid_variant_n354(result);
+        return from_candid_variant_n355(result);
     }
     async remove_member(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
@@ -6965,7 +6970,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.replace_acl(arg0, to_candid_Acl_n355(arg1));
+        const result = await this.actor.replace_acl(arg0, to_candid_Acl_n356(arg1));
         return from_candid_variant_n130(result);
     }
     async request_club_join(arg0: string): Promise<{
@@ -7091,7 +7096,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.retire_media_quota_records(arg0, arg1);
-        return from_candid_variant_n363(result);
+        return from_candid_variant_n364(result);
     }
     async retire_retained_media_records(arg0: string): Promise<{
         __kind__: "Ok";
@@ -7104,7 +7109,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.retire_retained_media_records(arg0);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n365(result);
     }
     async revoke_identity(arg0: Principal, arg1: bigint): Promise<{
         __kind__: "Ok";
@@ -7183,7 +7188,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_profile(to_candid_ClubProfile_n365(arg0));
+        const result = await this.actor.save_club_profile(to_candid_ClubProfile_n366(arg0));
         return from_candid_variant_n59(result);
     }
     async save_club_settings(arg0: ClubSettings): Promise<{
@@ -7193,7 +7198,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_settings(to_candid_ClubSettings_n367(arg0));
+        const result = await this.actor.save_club_settings(to_candid_ClubSettings_n368(arg0));
         return from_candid_variant_n54(result);
     }
     async save_club_subscription(arg0: ClubSubscription): Promise<{
@@ -7203,8 +7208,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_subscription(to_candid_ClubSubscription_n369(arg0));
-        return from_candid_variant_n371(result);
+        const result = await this.actor.save_club_subscription(to_candid_ClubSubscription_n370(arg0));
+        return from_candid_variant_n372(result);
     }
     async save_club_term(arg0: ClubTerm): Promise<{
         __kind__: "Ok";
@@ -7214,7 +7219,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_club_term(arg0);
-        return from_candid_variant_n372(result);
+        return from_candid_variant_n373(result);
     }
     async save_pitch_formation(arg0: string, arg1: string, arg2: number, arg3: string, arg4: string | null): Promise<{
         __kind__: "Ok";
@@ -7224,7 +7229,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_pitch_formation(arg0, arg1, arg2, arg3, to_candid_opt_n18(arg4));
-        return from_candid_variant_n373(result);
+        return from_candid_variant_n374(result);
     }
     async save_season(arg0: Season): Promise<{
         __kind__: "Ok";
@@ -7244,7 +7249,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_season_player_stat(arg0);
-        return from_candid_variant_n374(result);
+        return from_candid_variant_n375(result);
     }
     async save_season_team_summary(arg0: SeasonTeamSummary): Promise<{
         __kind__: "Ok";
@@ -7254,7 +7259,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_season_team_summary(arg0);
-        return from_candid_variant_n375(result);
+        return from_candid_variant_n376(result);
     }
     async save_sponsor(arg0: ClubSponsor): Promise<{
         __kind__: "Ok";
@@ -7263,8 +7268,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_sponsor(to_candid_ClubSponsor_n376(arg0));
-        return from_candid_variant_n378(result);
+        const result = await this.actor.save_sponsor(to_candid_ClubSponsor_n377(arg0));
+        return from_candid_variant_n379(result);
     }
     async save_team(arg0: ClubTeam): Promise<{
         __kind__: "Ok";
@@ -7273,7 +7278,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team(to_candid_ClubTeam_n379(arg0));
+        const result = await this.actor.save_team(to_candid_ClubTeam_n380(arg0));
         return from_candid_variant_n33(result);
     }
     async save_team_folder(arg0: TeamFolder): Promise<{
@@ -7283,8 +7288,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team_folder(to_candid_TeamFolder_n381(arg0));
-        return from_candid_variant_n383(result);
+        const result = await this.actor.save_team_folder(to_candid_TeamFolder_n382(arg0));
+        return from_candid_variant_n384(result);
     }
     async save_team_pitch_settings(arg0: string, arg1: boolean, arg2: number, arg3: boolean, arg4: boolean, arg5: boolean, arg6: number | null, arg7: number | null, arg8: number | null, arg9: string | null, arg10: boolean, arg11: boolean): Promise<{
         __kind__: "Ok";
@@ -7294,7 +7299,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_team_pitch_settings(arg0, arg1, arg2, arg3, arg4, arg5, to_candid_opt_n80(arg6), to_candid_opt_n80(arg7), to_candid_opt_n80(arg8), to_candid_opt_n18(arg9), arg10, arg11);
-        return from_candid_variant_n384(result);
+        return from_candid_variant_n385(result);
     }
     async save_team_subscription(arg0: TeamSubscription): Promise<{
         __kind__: "Ok";
@@ -7303,8 +7308,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team_subscription(to_candid_TeamSubscription_n385(arg0));
-        return from_candid_variant_n384(result);
+        const result = await this.actor.save_team_subscription(to_candid_TeamSubscription_n386(arg0));
+        return from_candid_variant_n385(result);
     }
     async schema(): Promise<string> {
         const result = await this.actor.schema();
@@ -7338,7 +7343,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.send_fee_reminders(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n354(result);
+        return from_candid_variant_n355(result);
     }
     async send_invite_email(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -7418,7 +7423,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_invite_message_default(arg0, arg1);
-        return from_candid_variant_n387(result);
+        return from_candid_variant_n388(result);
     }
     async set_club_kind(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -7468,7 +7473,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_term_status(arg0, arg1);
-        return from_candid_variant_n372(result);
+        return from_candid_variant_n373(result);
     }
     async set_club_theme_enabled(arg0: string, arg1: boolean): Promise<{
         __kind__: "Ok";
@@ -7717,7 +7722,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_team_class_schedule(arg0, to_candid_opt_n388(arg1));
+        const result = await this.actor.set_team_class_schedule(arg0, to_candid_opt_n389(arg1));
         return from_candid_variant_n17(result);
     }
     async set_team_folder(arg0: string, arg1: string | null): Promise<{
@@ -7757,7 +7762,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_team_player_positions_v2(arg0, arg1, arg2, to_candid_opt_n391(arg3));
+        const result = await this.actor.set_team_player_positions_v2(arg0, arg1, arg2, to_candid_opt_n392(arg3));
         return from_candid_variant_n17(result);
     }
     async set_team_sponsor_allocation(arg0: string, arg1: string, arg2: boolean): Promise<{
@@ -7778,7 +7783,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_team_welcome_email(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n392(result);
+        return from_candid_variant_n393(result);
     }
     async set_theme_preference(arg0: string): Promise<{
         __kind__: "Ok";
@@ -8070,8 +8075,8 @@ function from_candid_Result__2_1_n279(value: _Result__2_1): Result__2_1 {
 function from_candid_Result__2_2_n272(value: _Result__2_2): Result__2_2 {
     return from_candid_variant_n273(value);
 }
-function from_candid_Result__2_n349(value: _Result__2): Result__2 {
-    return from_candid_variant_n350(value);
+function from_candid_Result__2_n350(value: _Result__2): Result__2 {
+    return from_candid_variant_n351(value);
 }
 function from_candid_Result__3_n88(value: _Result__3): Result__3 {
     return from_candid_record_n89(value);
@@ -8206,7 +8211,10 @@ function from_candid_opt_n334(value: [] | [_Account__1]): Account__1 | null {
 function from_candid_opt_n347(value: [] | [_Cursor]): Cursor | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n351(value: [] | [_Personal]): Personal | null {
+function from_candid_opt_n349(value: [] | [Array<Principal>]): Array<Principal> | null {
+    return value.length === 0 ? null : value[0];
+}
+function from_candid_opt_n352(value: [] | [_Personal]): Personal | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n47(value: [] | [_Object]): Object | null {
@@ -12221,7 +12229,7 @@ function from_candid_variant_n348(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n350(value: {
+function from_candid_variant_n351(value: {
     Ok: [] | [_Personal];
 } | {
     Err: string;
@@ -12234,13 +12242,13 @@ function from_candid_variant_n350(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n351(value.Ok)
+        Ok: from_candid_opt_n352(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n352(value: {
+function from_candid_variant_n353(value: {
     Ok: [] | [number];
 } | {
     Err: string;
@@ -12259,7 +12267,7 @@ function from_candid_variant_n352(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n353(value: {
+function from_candid_variant_n354(value: {
     Ok: {
         club_id: string;
     };
@@ -12282,7 +12290,7 @@ function from_candid_variant_n353(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n354(value: {
+function from_candid_variant_n355(value: {
     Ok: number;
 } | {
     Err: string;
@@ -12320,7 +12328,7 @@ function from_candid_variant_n36(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n363(value: {
+function from_candid_variant_n364(value: {
     Ok: {
         reservation_cursor: string;
         usage_cursor: string;
@@ -12347,7 +12355,7 @@ function from_candid_variant_n363(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n364(value: {
+function from_candid_variant_n365(value: {
     Ok: {
         cursor: string;
         removed: bigint;
@@ -12391,7 +12399,7 @@ function from_candid_variant_n37(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n371(value: {
+function from_candid_variant_n372(value: {
     Ok: _ClubSubscription;
 } | {
     Err: string;
@@ -12410,7 +12418,7 @@ function from_candid_variant_n371(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n372(value: {
+function from_candid_variant_n373(value: {
     Ok: _ClubTerm;
 } | {
     Err: string;
@@ -12429,7 +12437,7 @@ function from_candid_variant_n372(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n373(value: {
+function from_candid_variant_n374(value: {
     Ok: _PitchFormation;
 } | {
     Err: string;
@@ -12448,7 +12456,7 @@ function from_candid_variant_n373(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n374(value: {
+function from_candid_variant_n375(value: {
     Ok: _SeasonPlayerStat;
 } | {
     Err: string;
@@ -12467,7 +12475,7 @@ function from_candid_variant_n374(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n375(value: {
+function from_candid_variant_n376(value: {
     Ok: _SeasonTeamSummary;
 } | {
     Err: string;
@@ -12486,7 +12494,7 @@ function from_candid_variant_n375(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n378(value: {
+function from_candid_variant_n379(value: {
     Ok: _ClubSponsor;
 } | {
     Err: string;
@@ -12505,7 +12513,7 @@ function from_candid_variant_n378(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n383(value: {
+function from_candid_variant_n384(value: {
     Ok: _TeamFolder;
 } | {
     Err: string;
@@ -12524,7 +12532,7 @@ function from_candid_variant_n383(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n384(value: {
+function from_candid_variant_n385(value: {
     Ok: _TeamSubscription;
 } | {
     Err: string;
@@ -12543,7 +12551,7 @@ function from_candid_variant_n384(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n387(value: {
+function from_candid_variant_n388(value: {
     Ok: _InviteMessageDefault;
 } | {
     Err: string;
@@ -12581,7 +12589,7 @@ function from_candid_variant_n39(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n392(value: {
+function from_candid_variant_n393(value: {
     Ok: _TeamWelcomeEmail;
 } | {
     Err: string;
@@ -13109,26 +13117,26 @@ function from_candid_vec_n90(value: Array<_Row>): Array<Row> {
 function from_candid_vec_n92(value: Array<_Cell>): Array<Cell> {
     return value.map((x)=>from_candid_Cell_n93(x));
 }
-function to_candid_Acl_n355(value: Acl): _Acl {
-    return to_candid_record_n356(value);
+function to_candid_Acl_n356(value: Acl): _Acl {
+    return to_candid_record_n357(value);
 }
-function to_candid_Child_n358(value: Child): _Child {
-    return to_candid_record_n359(value);
+function to_candid_Child_n359(value: Child): _Child {
+    return to_candid_record_n360(value);
 }
-function to_candid_ClubProfile_n365(value: ClubProfile): _ClubProfile {
-    return to_candid_record_n366(value);
+function to_candid_ClubProfile_n366(value: ClubProfile): _ClubProfile {
+    return to_candid_record_n367(value);
 }
-function to_candid_ClubSettings_n367(value: ClubSettings): _ClubSettings {
-    return to_candid_record_n368(value);
+function to_candid_ClubSettings_n368(value: ClubSettings): _ClubSettings {
+    return to_candid_record_n369(value);
 }
-function to_candid_ClubSponsor_n376(value: ClubSponsor): _ClubSponsor {
-    return to_candid_record_n377(value);
+function to_candid_ClubSponsor_n377(value: ClubSponsor): _ClubSponsor {
+    return to_candid_record_n378(value);
 }
-function to_candid_ClubSubscription_n369(value: ClubSubscription): _ClubSubscription {
-    return to_candid_record_n370(value);
+function to_candid_ClubSubscription_n370(value: ClubSubscription): _ClubSubscription {
+    return to_candid_record_n371(value);
 }
-function to_candid_ClubTeam_n379(value: ClubTeam): _ClubTeam {
-    return to_candid_record_n380(value);
+function to_candid_ClubTeam_n380(value: ClubTeam): _ClubTeam {
+    return to_candid_record_n381(value);
 }
 function to_candid_Draft_n194(value: Draft): _Draft {
     return to_candid_record_n195(value);
@@ -13151,8 +13159,8 @@ function to_candid_Operation__1_n262(value: Operation__1): _Operation__1 {
 function to_candid_Request__2_n260(value: Request__2): _Request__2 {
     return to_candid_record_n261(value);
 }
-function to_candid_RoleGrant_n361(value: RoleGrant): _RoleGrant {
-    return to_candid_record_n362(value);
+function to_candid_RoleGrant_n362(value: RoleGrant): _RoleGrant {
+    return to_candid_record_n363(value);
 }
 function to_candid_Scope_n268(value: Scope): _Scope {
     return to_candid_record_n269(value);
@@ -13160,14 +13168,14 @@ function to_candid_Scope_n268(value: Scope): _Scope {
 function to_candid_Snapshot_n196(value: Snapshot): _Snapshot {
     return to_candid_record_n197(value);
 }
-function to_candid_TeamClassSchedule_n389(value: TeamClassSchedule): _TeamClassSchedule {
-    return to_candid_record_n390(value);
+function to_candid_TeamClassSchedule_n390(value: TeamClassSchedule): _TeamClassSchedule {
+    return to_candid_record_n391(value);
 }
-function to_candid_TeamFolder_n381(value: TeamFolder): _TeamFolder {
-    return to_candid_record_n382(value);
+function to_candid_TeamFolder_n382(value: TeamFolder): _TeamFolder {
+    return to_candid_record_n383(value);
 }
-function to_candid_TeamSubscription_n385(value: TeamSubscription): _TeamSubscription {
-    return to_candid_record_n386(value);
+function to_candid_TeamSubscription_n386(value: TeamSubscription): _TeamSubscription {
+    return to_candid_record_n387(value);
 }
 function to_candid_opt_n18(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
@@ -13181,10 +13189,10 @@ function to_candid_opt_n303(value: Cursor__1 | null): [] | [_Cursor__1] {
 function to_candid_opt_n343(value: Cursor | null): [] | [_Cursor] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n388(value: TeamClassSchedule | null): [] | [_TeamClassSchedule] {
-    return value === null ? candid_none() : candid_some(to_candid_TeamClassSchedule_n389(value));
+function to_candid_opt_n389(value: TeamClassSchedule | null): [] | [_TeamClassSchedule] {
+    return value === null ? candid_none() : candid_some(to_candid_TeamClassSchedule_n390(value));
 }
-function to_candid_opt_n391(value: number | null): [] | [number] {
+function to_candid_opt_n392(value: number | null): [] | [number] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_opt_n62(value: Principal | null): [] | [Principal] {
@@ -13310,7 +13318,7 @@ function to_candid_record_n269(value: {
         kind: to_candid_Kind_n270(value.kind)
     };
 }
-function to_candid_record_n356(value: {
+function to_candid_record_n357(value: {
     teams: Array<Team>;
     guardians: Array<Guardian>;
     clubs: Array<string>;
@@ -13329,12 +13337,12 @@ function to_candid_record_n356(value: {
         teams: value.teams,
         guardians: value.guardians,
         clubs: value.clubs,
-        children: to_candid_vec_n357(value.children),
+        children: to_candid_vec_n358(value.children),
         exclusions: value.exclusions,
-        roles: to_candid_vec_n360(value.roles)
+        roles: to_candid_vec_n361(value.roles)
     };
 }
-function to_candid_record_n359(value: {
+function to_candid_record_n360(value: {
     id: string;
     teams: Array<string>;
     club_id?: string;
@@ -13352,7 +13360,7 @@ function to_candid_record_n359(value: {
         parent: value.parent ? candid_some(value.parent) : candid_none()
     };
 }
-function to_candid_record_n362(value: {
+function to_candid_record_n363(value: {
     club?: string;
     role: string;
     team?: string;
@@ -13370,7 +13378,7 @@ function to_candid_record_n362(value: {
         user: value.user
     };
 }
-function to_candid_record_n366(value: {
+function to_candid_record_n367(value: {
     id: string;
     secondary_color?: string;
     playhq_tenant?: string;
@@ -13415,7 +13423,7 @@ function to_candid_record_n366(value: {
         deleted_at_ms: value.deleted_at_ms ? candid_some(value.deleted_at_ms) : candid_none()
     };
 }
-function to_candid_record_n368(value: {
+function to_candid_record_n369(value: {
     logo_only_mode: boolean;
     invite_email_style?: string;
     theme_dark_accent_color?: string;
@@ -13484,7 +13492,7 @@ function to_candid_record_n368(value: {
         theme_enabled: value.theme_enabled
     };
 }
-function to_candid_record_n370(value: {
+function to_candid_record_n371(value: {
     activated_at_ms?: bigint;
     trial_ends_at_ms?: bigint;
     team_limit?: number;
@@ -13526,7 +13534,7 @@ function to_candid_record_n370(value: {
         expires_at_ms: value.expires_at_ms ? candid_some(value.expires_at_ms) : candid_none()
     };
 }
-function to_candid_record_n377(value: {
+function to_candid_record_n378(value: {
     id: string;
     website_url?: string;
     name: string;
@@ -13565,7 +13573,7 @@ function to_candid_record_n377(value: {
         exposure_percentage: value.exposure_percentage ? candid_some(value.exposure_percentage) : candid_none()
     };
 }
-function to_candid_record_n380(value: {
+function to_candid_record_n381(value: {
     id: string;
     playhq_team_id?: string;
     name: string;
@@ -13640,7 +13648,7 @@ function to_candid_record_n380(value: {
         deleted_at_ms: value.deleted_at_ms ? candid_some(value.deleted_at_ms) : candid_none()
     };
 }
-function to_candid_record_n382(value: {
+function to_candid_record_n383(value: {
     id: string;
     name: string;
     color: string;
@@ -13670,7 +13678,7 @@ function to_candid_record_n382(value: {
         club_id: value.club_id
     };
 }
-function to_candid_record_n386(value: {
+function to_candid_record_n387(value: {
     max_spread_minutes?: number;
     formation?: string;
     trial_ends_at_ms?: bigint;
@@ -13733,7 +13741,7 @@ function to_candid_record_n386(value: {
         disable_team_pom_rewards: value.disable_team_pom_rewards
     };
 }
-function to_candid_record_n390(value: {
+function to_candid_record_n391(value: {
     day: string;
     duration_minutes?: bigint;
     time?: string;
@@ -13851,11 +13859,11 @@ function to_candid_vec_n191(value: Array<Link>): Array<_Link> {
 function to_candid_vec_n198(value: Array<[string, Listing]>): Array<[string, _Listing]> {
     return value.map((x)=>to_candid_tuple_n199(x));
 }
-function to_candid_vec_n357(value: Array<Child>): Array<_Child> {
-    return value.map((x)=>to_candid_Child_n358(x));
+function to_candid_vec_n358(value: Array<Child>): Array<_Child> {
+    return value.map((x)=>to_candid_Child_n359(x));
 }
-function to_candid_vec_n360(value: Array<RoleGrant>): Array<_RoleGrant> {
-    return value.map((x)=>to_candid_RoleGrant_n361(x));
+function to_candid_vec_n361(value: Array<RoleGrant>): Array<_RoleGrant> {
+    return value.map((x)=>to_candid_RoleGrant_n362(x));
 }
 function to_candid_vec_n68(value: Array<NewsAttachment>): Array<_NewsAttachment> {
     return value.map((x)=>to_candid_NewsAttachment_n69(x));

@@ -51,7 +51,7 @@ export function useEncryptedDmSnapshot(session: EncryptedScreenSession | undefin
   useEffect(() => {
     if (!session) return;
     const refresh = () => { if (document.visibilityState === "visible") void session.refresh(); };
-    refresh();
+    if (document.visibilityState === "visible") void session.refreshOnOpen();
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     const unsubscribe = subscribeChatPokes(poke => {

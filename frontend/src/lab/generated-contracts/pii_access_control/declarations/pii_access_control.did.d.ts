@@ -223,6 +223,16 @@ export interface Main {
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
+  'get_thread_vetkey' : ActorMethod<
+    [Principal, string, bigint, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_thread_vetkey_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
   'grant_pii_read' : ActorMethod<
     [string, string, Principal],
     { 'Ok' : null } |
@@ -372,6 +382,11 @@ export interface Main {
     { 'Ok' : [] | [Receipt__1] } |
       { 'Err' : string }
   >,
+  'read_thread_key_copy' : ActorMethod<
+    [Principal, string, bigint],
+    { 'Ok' : [] | [Uint8Array] } |
+      { 'Err' : string }
+  >,
   'read_versioned_club_names' : ActorMethod<
     [Array<string>, PrivateNameScope],
     { 'Ok' : Array<VersionedNameRow> } |
@@ -439,6 +454,11 @@ export interface Main {
   >,
   'save_dev_pii_recovery_wrap' : ActorMethod<
     [Scope, [] | [PiiRecoveryNameProof], Uint8Array],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'save_thread_key_copy' : ActorMethod<
+    [Principal, string, bigint, Uint8Array],
     { 'Ok' : null } |
       { 'Err' : string }
   >,

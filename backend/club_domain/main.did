@@ -2078,6 +2078,9 @@ type Main =
        Err: text;
        Ok: vec ClubTeam;
      });
+   read_thread_encryption_members: (club: text, team: opt text,
+    adminThreadOwner: opt principal, candidates: vec principal) ->
+    (opt vec principal);
    read_vault_erasure_scope: (club: text, team: opt text) -> (bool) query;
    read_versioned_club_audience: (scope: Scope, epoch: nat64) -> (Result__2);
    reconcile_competition_broadcast: (club: text, key: text) ->

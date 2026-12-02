@@ -90,6 +90,8 @@ jobs:
         run: node --test scripts/test-club-roster-gate-source.test.mjs
       - name: Verify interactive player roster retry feedback
         run: npx vitest run --config vitest.legacy.config.mjs src/components/team/TeamMembersSection.test.tsx
+      - name: Verify email chat recipient membership and sign-in isolation
+        run: npm run test:single -- src/features/messaging/emailRecipientPicker.test.ts src/components/chat/chatSessionIsolation.test.tsx
       - name: Verify DEV Ted-U10 transfer read-only preflight contract
         run: node --test scripts/test-dev-ted-transfer-preflight.mjs
       - name: Test DEV Ted-U10 source/target preflight and transfer refusal

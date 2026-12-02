@@ -486,6 +486,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'authorize_dm_vetkey' : IDL.Func([IDL.Principal, IDL.Text], [IDL.Bool], []),
+    'authorize_thread_vetkey' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64],
+        [IDL.Bool],
+        [],
+      ),
     'block_user' : IDL.Func(
         [IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -557,6 +562,11 @@ export const idlFactory = ({ IDL }) => {
     'delete_team_data' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Nat32, 'Err' : IDL.Text })],
+        [],
+      ),
+    'deliver_encrypted_announcement' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
         [],
       ),
     'deliver_scheduled_message' : IDL.Func(
@@ -726,6 +736,11 @@ export const idlFactory = ({ IDL }) => {
     'get_poll_results' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : PollResults, 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_thread_message_for_edit' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
         [],
       ),
     'get_user_messaging_settings' : IDL.Func(
@@ -981,6 +996,16 @@ export const idlFactory = ({ IDL }) => {
     'plan_dm_sign_in_audience' : IDL.Func(
         [IDL.Text],
         [DmAudiencePlanResult],
+        [],
+      ),
+    'plan_encrypted_announcement' : IDL.Func(
+        [IDL.Text, IDL.Vec(IDL.Text), IDL.Bool],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Nat64)),
+            'Err' : IDL.Text,
+          }),
+        ],
         [],
       ),
     'prepare_account_removal' : IDL.Func(
@@ -1359,6 +1384,24 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Batch, 'Err' : IDL.Text })],
         [],
       ),
+    'read_thread_encryption_epoch' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_thread_reaction_scope' : IDL.Func(
+        [IDL.Text],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'conversation' : IDL.Text,
+              'epoch' : IDL.Nat64,
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'read_vault_chat_access' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Text],
         [
@@ -1487,6 +1530,18 @@ export const idlFactory = ({ IDL }) => {
       ),
     'send_system_message' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
+        [],
+      ),
+    'send_thread_message' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Opt(Attachment),
+          IDL.Opt(IDL.Text),
+          IDL.Vec(IDL.Principal),
+        ],
         [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
         [],
       ),

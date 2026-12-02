@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend , mergeListsById } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
-import { forwardLiveMessage, listLiveGroupsByClub, listLiveGroupsByTeam } from "@/live/features/messaging";
+import { forwardLiveMessage, listLiveGroupsByClub, listLiveGroupsByTeam, sendLiveMessage } from "@/live/features/messaging";
+import { threadEncryptionBuild } from "@/live/threadEncryptionMode";
 import { recordLiveChatNotifyBatch } from "@/live/features/notifications";
 import { getLiveClubProfile, listLiveTeams } from "@/live/features/club";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
@@ -178,7 +179,11 @@ export function useForwardMessageMutation(currentUserId: string | undefined) {
             throw new Error("Missing original message id — can't forward this message.");
           }
           for (const toConversationId of [dest]) {
-            const forwarded = await forwardLiveMessage(ctx, source.messageId, toConversationId);
+            const encrypted = threadEncryptionBuild();
+            const forwarded = encrypted
+              ? await sendLiveMessage(ctx, toConversationId, source.text ?? "", `forward:${crypto.randomUUID()}`,
+                source.imageUrl ? { kind: "image", refId: source.messageId, url: source.imageUrl } : null)
+              : await forwardLiveMessage(ctx, source.messageId, toConversationId);
             // Best-effort notify of the original author only: that's the one
             // recipient this flow genuinely knows client-side (there's no
             // group roster or mute-list query here, unlike the Supabase
@@ -191,7 +196,7 @@ export function useForwardMessageMutation(currentUserId: string | undefined) {
                   messageId: String((forwarded as { id: string }).id),
                   conversationId: toConversationId,
                   sender: ctx.identity.getPrincipal().toText(),
-                  preview: (source.text || "").trim().slice(0, 60) || (source.imageUrl ? "a photo" : "your message"),
+                  preview: encrypted ? "Forwarded a message" : (source.text || "").trim().slice(0, 60) || (source.imageUrl ? "a photo" : "your message"),
                   recipients: [source.authorId],
                   muteList: [],
                 });

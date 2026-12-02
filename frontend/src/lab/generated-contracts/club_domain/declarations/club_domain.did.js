@@ -2680,6 +2680,16 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubTeam), 'Err' : IDL.Text })],
         [],
       ),
+    'read_thread_encryption_members' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Opt(IDL.Principal),
+          IDL.Vec(IDL.Principal),
+        ],
+        [IDL.Opt(IDL.Vec(IDL.Principal))],
+        [],
+      ),
     'read_vault_erasure_scope' : IDL.Func(
         [IDL.Text, IDL.Opt(IDL.Text)],
         [IDL.Bool],

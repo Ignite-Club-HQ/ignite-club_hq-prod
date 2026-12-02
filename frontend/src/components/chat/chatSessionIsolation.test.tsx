@@ -81,8 +81,7 @@ describe("queued chat dialog queries after Internet Identity restoration", () =>
   it("routes a delayed people picker through ICP", async () => {
     render(<StartDMDialog open={false} />);
     mocks.icp = true;
-    expect(await query("has-pro-for-dm")).toBe(true);
-    expect(await query("can-send-dms")).toEqual({ canSend: true, reason: null });
+    expect(await query("can-send-dms")).toEqual({ clubIds: [], canSend: true });
     expect(await query("dmable-users-with-filters")).toEqual({ users: [], clubs: [], teams: [] });
     expect(mocks.from).not.toHaveBeenCalled();
   });

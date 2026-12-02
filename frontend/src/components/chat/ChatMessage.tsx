@@ -184,6 +184,7 @@ function ChatMessageInner({
   const [showTapHint, setShowTapHint] = useState(false);
   const tapHintTimer = useRef<NodeJS.Timeout | null>(null);
   const [optimisticReactions, setOptimisticReactions] = useState<Reaction[]>(reactions);
+  const visibleReactions = onEncryptedReaction ? reactions : optimisticReactions;
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const touchStartPos = useRef<{ x: number; y: number } | null>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
@@ -216,10 +217,10 @@ function ChatMessageInner({
   }, []);
 
   useEffect(() => {
-    if (isReactionMutatingRef.current) return;
+    if (onEncryptedReaction || isReactionMutatingRef.current) return;
     optimisticReactionsRef.current = reactions;
     setOptimisticReactions(reactions);
-  }, [reactions]);
+  }, [onEncryptedReaction, reactions]);
 
  useEffect(() => observeChatElementHeight(rowRef.current), []);
 
@@ -417,7 +418,7 @@ function ChatMessageInner({
         // call; refresh the thread from the canister after toggling.
         await withFeatureBackend("messaging", {
           supabase: async () => {},
-          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType); },
+          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType, existingReaction?.reaction_type === reactionType); },
         }, chatWrite(currentChatScope()));
         void queryClient.invalidateQueries({ queryKey });
         return;
@@ -533,7 +534,7 @@ function ChatMessageInner({
         if (existing) {
           await withFeatureBackend("messaging", {
             supabase: async () => {},
-            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type); },
+            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type, true); },
           }, chatWrite(currentChatScope()));
         }
         void queryClient.invalidateQueries({ queryKey });
@@ -1093,12 +1094,12 @@ function ChatMessageInner({
                 />
               </div>
               <MessageReactionsPopover
-                reactions={optimisticReactions}
+                reactions={visibleReactions}
                 currentUserId={currentUserId}
                 onReact={(type) => handleReactionClick(type)}
                 onRemove={(reactionId) => {
                   if (onEncryptedReaction) {
-                    const reaction = optimisticReactions.find(row => row.id === reactionId && row.user_id === currentUserId);
+                    const reaction = visibleReactions.find(row => row.id === reactionId && row.user_id === currentUserId);
                     if (reaction) handleReactionClick(reaction.reaction_type, reactionId);
                     return;
                   }
@@ -1258,7 +1259,7 @@ function ChatMessageInner({
         
         <MessageReactionsDisplay
           messageId={id}
-          reactions={optimisticReactions}
+          reactions={visibleReactions}
           currentUserId={currentUserId}
           onReactionClick={handleReactionClick}
           isOwn={isOwn}

@@ -313,6 +313,7 @@ export function frontendEnv(config) {
     IGNITE_LIVE_SUPABASE_URL: config.supabase.url, IGNITE_LIVE_SUPABASE_ANON_KEY: config.supabase.publishableKey,
     IGNITE_LIVE_BACKEND_ROUTING_JSON: JSON.stringify({ defaultBackend: 'icp', countryRules: {}, targets: [],
       countryTargets: {}, clubBackendOverrides: {}, emailAuthClubs: config.environment === 'opencloud-prod' ? PROPOSED_ROUTING.emailAuthClubs : [] }),
+    ...(config.environment === 'opencloud-dev' && config.activation?.threadVetKeys === true ? { IGNITE_LIVE_DEV_THREAD_VETKEYS: '1' } : {}),
     IGNITE_FRONTEND_ENV: config.environment, FRONTEND_CANISTER_ID: config.shared.frontend };
 }
 

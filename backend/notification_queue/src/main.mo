@@ -5,6 +5,7 @@ import BroadcastErasure "../../shared/BroadcastErasure";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Map "mo:core/Map";
+import ThreadVetKeys "../../shared/ThreadVetKeys";
 import List "mo:core/List";
 import Error "mo:core/Error";
 import Iter "mo:core/Iter";
@@ -102,6 +103,17 @@ persistent actor class Main(governorInit : Principal) = this {
   // mute list accepted as-is); any other caller may only fan out their own
   // messages. Fail-closed while unset. See docs/icp-chat-notify-fanout-spec.md.
   var messagingDomainCanister : ?Principal;
+  transient let threadEncryptionRelease = Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+
+  func sealedSchedules() : Bool {
+    if (not threadEncryptionRelease) return false;
+    let ?authority = messagingDomainCanister else return false;
+    switch (Principal.fromActor(this).toText()) {
+      case ("gxejc-2iaaa-aaac5-aadxq-cai") authority.toText() == "gzgek-byaaa-aaac5-aadwq-cai";
+      case ("fouiy-qaaaa-aaac5-aad6a-cai") authority.toText() == "f4s7b-4qaaa-aaac5-aad5a-cai";
+      case (_) false;
+    }
+  };
   // Governor-set club_domain canister id, used to verify app_admin grants
   // for admin-only endpoints (push health, stale token cleanup).
   var clubDomainCanister : ?Principal;
@@ -1137,7 +1149,10 @@ persistent actor class Main(governorInit : Principal) = this {
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     authenticated(caller);
     if (not ScheduleAccess.owns(caller, author)) { return #Err("Author mismatch") };
-    if (not valid(id) or not valid(author) or (not valid(body) and image_url == null)) {
+    if (sealedSchedules() and (chat_type == #Direct or ThreadVetKeys.epoch(body) == null)) {
+      return #Err("Encrypted schedule required");
+    };
+    if (not valid(id) or not valid(author) or (not sealedSchedules() and not valid(body) and image_url == null)) {
       return #Err("Invalid scheduled message fields");
     };
     if (scheduled_for_ms == 0) { return #Err("scheduled_for_ms required") };
@@ -1208,7 +1223,8 @@ persistent actor class Main(governorInit : Principal) = this {
         if (item.status != #Pending) { return #Err("Only pending messages can be edited") };
         let newImage = SchedulePatch.image(item.image_url, image_url);
         let newBody = switch (body) { case (?b) { b }; case null { item.body } };
-        if (not valid(newBody) and newImage == null) { return #Err("Invalid body") };
+        if (sealedSchedules() and ThreadVetKeys.epoch(newBody) == null) { return #Err("Encrypted schedule required") };
+        if (not sealedSchedules() and not valid(newBody) and newImage == null) { return #Err("Invalid body") };
         let newScheduledFor = switch (scheduled_for_ms) { case (?s) { if (s == 0) { return #Err("scheduled_for_ms required") }; s }; case null { item.scheduled_for_ms } };
         let newRecurrence = switch (recurrence) { case (?r) { r }; case null { item.recurrence } };
         let newRecurrenceUntil = SchedulePatch.endDate(item.recurrence_until_ms, recurrence_until_ms);

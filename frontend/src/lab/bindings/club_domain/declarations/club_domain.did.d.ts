@@ -1856,6 +1856,10 @@ export interface Main {
     { 'Ok' : Array<ClubTeam> } |
       { 'Err' : string }
   >,
+  'read_thread_encryption_members' : ActorMethod<
+    [string, [] | [string], [] | [Principal], Array<Principal>],
+    [] | [Array<Principal>]
+  >,
   'read_vault_erasure_scope' : ActorMethod<[string, [] | [string]], boolean>,
   'read_versioned_club_audience' : ActorMethod<[Scope, bigint], Result__2>,
   'reconcile_competition_broadcast' : ActorMethod<

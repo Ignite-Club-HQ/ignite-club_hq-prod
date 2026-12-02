@@ -3597,6 +3597,35 @@ persistent actor class Main(governorInit : Principal) = this {
   // Existing thread-open/list callers cannot read a manager-only role list
   // as their service principal. Delegate the original human, and disclose
   // only current admin principals after the owning membership checks.
+  func threadEncryptionAuthority(caller : Principal) : Bool {
+    let expected = switch (Principal.fromActor(this).toText()) {
+      case ("gcdyp-3aaaa-aaac5-aadua-cai") "gzgek-byaaa-aaac5-aadwq-cai";
+      case ("er43p-tyaaa-aaac5-aad2q-cai") "f4s7b-4qaaa-aaac5-aad5a-cai";
+      case (_) return false;
+    };
+    caller.toText() == expected and accountAdmissionAuthority == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai")
+  };
+
+  public shared ({ caller }) func read_thread_encryption_admins(competition_id : Text, member : Principal) : async ?[Principal] {
+    if (not threadEncryptionAuthority(caller) or member.isAnonymous() or removalReceiver.denied(member) or compFenced(competition_id)) return null;
+    if (not (await privateNameParticipant(member, competition_id)) or removalReceiver.denied(member) or compFenced(competition_id)) return null;
+    ?roles.filter(func r = r.competition_id == competition_id and not removalReceiver.denied(r.user) and
+      (r.role == "competition_admin" or r.role == "admin" or r.role == "owner")).map(func r = r.user)
+  };
+
+  public shared ({ caller }) func read_thread_encryption_officials(conversation : Text, club : Text) : async ?[Principal] {
+    if (not threadEncryptionAuthority(caller) or isFenced(club)) return null;
+    let matching = officialChats.filter(func chat = chat.conversation_id == conversation);
+    if (matching.size() != 1) return null;
+    let chat = matching[0];
+    if (not competitions.any(func c = c.id == chat.competition_id and c.club_id == club)) return null;
+    let members = roles.filter(func r = r.competition_id == chat.competition_id and not removalReceiver.denied(r.user) and
+      (r.role == "competition_admin" or r.role == "admin" or r.role == "owner" or
+        (chat.scope == "referees" and r.role == "referee") or
+        (chat.scope == "committee" and (r.role == "committee" or r.role == "committee_member")))).map(func r = r.user);
+    ?members.concat(personalCompetitionOwners.filter(func (id, owner) = id == chat.competition_id and not removalReceiver.denied(owner)).map(func (_, owner) = owner))
+  };
+
   public shared ({ caller }) func read_private_admin_thread_participants(requester : Principal, competition_id : Text) : async { #Ok : [Principal]; #Err : Text } {
     if (Runtime.envVar<system>("IGNITE_PRIVATE_PROFILE_READS_REHEARSAL") != ?"1" or privateMessagingAuthority != ?caller.toText()) return #Err("Configured private messaging required");
     let pinned = debug_show((roles.filter(func r = r.competition_id == competition_id), competitions.filter(func c = c.id == competition_id), clubDomainCanister, participantClubAuthorities));

@@ -1163,6 +1163,16 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Text), 'Err' : IDL.Text })],
         [],
       ),
+    'read_thread_encryption_admins' : IDL.Func(
+        [IDL.Text, IDL.Principal],
+        [IDL.Opt(IDL.Vec(IDL.Principal))],
+        [],
+      ),
+    'read_thread_encryption_officials' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Opt(IDL.Vec(IDL.Principal))],
+        [],
+      ),
     'read_token_club' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Text), 'Err' : IDL.Text })],

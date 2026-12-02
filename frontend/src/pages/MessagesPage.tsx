@@ -32,6 +32,7 @@ import { toast } from "@/hooks/use-toast";
 import { getCachedMessagesPageData, cacheMessagesPageData } from "@/lib/messagesPageCache";
 import { rememberChatThreadLabels } from "@/lib/chatThreadLabelCache";
 import { privateProfileSearchRehearsalEnabled } from "@/live/privateProfileSearchMode";
+import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { filterDeletedTeams } from "@/lib/deletedTeamTombstones";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { fetchUnreadMessageCounts } from "@/lib/unreadMessageCounts";
@@ -293,7 +294,8 @@ export default function MessagesPage() {
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,
     refetchOnMount: "always",
-    queryFn: () => fetchClubAdminConversations(user!.id, effectiveClubFilter),
+    meta: { persist: !(useIcpLab && privateClubNameDisplaysEnabled()) },
+    queryFn: ({ signal }) => fetchClubAdminConversations(user!.id, effectiveClubFilter, signal),
   });
 
   // Load cached data for instant display
@@ -660,6 +662,7 @@ export default function MessagesPage() {
         userId: user!.id,
         cachedData,
         getPreviousConversations: () => queryClient.getQueryData<any[]>(["dm-conversations", user?.id]),
+        warmThreads: nativeDmInbox,
       });
     },
     // Fetch DMs in parallel with everything else; Pro gating happens at
@@ -702,12 +705,12 @@ export default function MessagesPage() {
     const pick = <T,>(rows: T[], when: (r: T) => string, n: number) => rows.slice().sort((a, b) => when(b).localeCompare(when(a))).slice(0, n);
     const clubs = pick((memberClubsWithMessages?.clubs ?? []) as any[], (c) => at(clubLatest[c.id]), 3).map((c) => `club|${c.id}|`);
     const groups = pick((chatGroupsWithMessages?.groups ?? []) as any[], (g) => at(groupLatest[g.id]), 4).map((g) => `group|${g.id}|${g.club_id ?? ""}`);
-    const dms = pick((dmConversations ?? []) as any[], (d) => at(d.last_message) || String(d.updated_at ?? ""), 4).map((d) => `dm|${d.id}|`);
+    const dms = nativeDmInbox ? [] : pick((dmConversations ?? []) as any[], (d) => at(d.last_message) || String(d.updated_at ?? ""), 4).map((d) => `dm|${d.id}|`);
     // Interleave so each kind gets an early slot.
     const out: string[] = [];
     for (let i = 0; i < 4; i++) for (const list of [clubs, groups, dms]) if (list[i]) out.push(list[i]);
     return out.join(",");
-  }, [memberClubsWithMessages, chatGroupsWithMessages, dmConversations]);
+  }, [memberClubsWithMessages, chatGroupsWithMessages, dmConversations, nativeDmInbox]);
   useEffect(() => {
     if (!conversationWarmIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
     const userId = user.id;
@@ -1975,10 +1978,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // name in the header immediately instead of skeleton bars for the whole read.
   // Labels only — preview text on the row is never stored here.
   useEffect(() => {
-    const privateNames = privateProfileSearchRehearsalEnabled() && isFeatureRoutedToIcp("messaging");
-    if (privateNames) rememberChatThreadLabels(user?.id, settledInbox.filter(row => row.type !== 'dm'));
-    else rememberChatThreadLabels(user?.id, settledInbox);
-  }, [user?.id, settledInbox]);
+    const privateDirectNames = useIcpLab && privateProfileSearchRehearsalEnabled();
+    const privateAdminNames = useIcpLab && privateClubNameDisplaysEnabled();
+    rememberChatThreadLabels(user?.id, settledInbox.filter(row =>
+      !(privateDirectNames && row.type === 'dm') && !(privateAdminNames && row.type === 'admin_group')));
+  }, [user?.id, settledInbox, useIcpLab]);
 
   const { eventTitleMap, vaultFolderNameMap, vaultFileNameMap } =
     useInboxPreviewReferenceNames(inboxWithPreviews, supabase);
