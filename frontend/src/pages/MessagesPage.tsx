@@ -32,6 +32,7 @@ import { toast } from "@/hooks/use-toast";
 import { getCachedMessagesPageData, cacheMessagesPageData } from "@/lib/messagesPageCache";
 import { rememberChatThreadLabels } from "@/lib/chatThreadLabelCache";
 import { privateProfileSearchRehearsalEnabled } from "@/live/privateProfileSearchMode";
+import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { filterDeletedTeams } from "@/lib/deletedTeamTombstones";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { fetchUnreadMessageCounts } from "@/lib/unreadMessageCounts";
@@ -293,7 +294,8 @@ export default function MessagesPage() {
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,
     refetchOnMount: "always",
-    queryFn: () => fetchClubAdminConversations(user!.id, effectiveClubFilter),
+    meta: { persist: !(useIcpLab && privateClubNameDisplaysEnabled()) },
+    queryFn: ({ signal }) => fetchClubAdminConversations(user!.id, effectiveClubFilter, signal),
   });
 
   // Load cached data for instant display
@@ -1975,10 +1977,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // name in the header immediately instead of skeleton bars for the whole read.
   // Labels only — preview text on the row is never stored here.
   useEffect(() => {
-    const privateNames = privateProfileSearchRehearsalEnabled() && isFeatureRoutedToIcp("messaging");
-    if (privateNames) rememberChatThreadLabels(user?.id, settledInbox.filter(row => row.type !== 'dm'));
-    else rememberChatThreadLabels(user?.id, settledInbox);
-  }, [user?.id, settledInbox]);
+    const privateDirectNames = useIcpLab && privateProfileSearchRehearsalEnabled();
+    const privateAdminNames = useIcpLab && privateClubNameDisplaysEnabled();
+    rememberChatThreadLabels(user?.id, settledInbox.filter(row =>
+      !(privateDirectNames && row.type === 'dm') && !(privateAdminNames && row.type === 'admin_group')));
+  }, [user?.id, settledInbox, useIcpLab]);
 
   const { eventTitleMap, vaultFolderNameMap, vaultFileNameMap } =
     useInboxPreviewReferenceNames(inboxWithPreviews, supabase);
