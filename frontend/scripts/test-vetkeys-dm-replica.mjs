@@ -60,12 +60,14 @@ try {
       var paidCounter : Nat64 = 0;
       var releasable : Bool = true;
       var photoMember : Bool = true;
+      var bobChatMember : Bool = true;
       var bobGeneration : Nat64 = 1;
       type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
       type Lease = { account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64 };
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
       public shared func refuse_account_release() : async () { releasable := false };
       public shared func remove_photo_membership() : async () { photoMember := false };
+      public shared func remove_bob_chat_membership() : async () { bobChatMember := false };
       public shared func rotate_bob_device() : async () { bobGeneration += 1 };
       public shared ({ caller }) func read_dev_dm_encryption_recipients(a : Principal, b : Principal) : async {
         #Ok : ?[{ principal : Principal; account : Text; generation : Nat64 }]; #Err : Text
@@ -90,8 +92,28 @@ try {
         if (caller.toText() == "${piiId.toText()}" and releasable) #Ok else #Err("Fixture approval changed")
       };
       public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
+        if (club == "thread-fixture") return chatMember(subject);
         if (subject == Principal.fromText("${bob.toText()}")) throw Error.reject("Fixture cohort authority unavailable");
         subject == Principal.fromText("${alice.toText()}") and (club == "cost-pilot" or (club == "recovery-fixture" and photoMember))
+      };
+      func chatMember(p : Principal) : Bool {
+        p.toText() == "${alice.toText()}" or (p.toText() == "${bob.toText()}" and bobChatMember)
+      };
+      public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, _owner : ?Principal, candidates : [Principal]) : async ?[Principal] {
+        if (caller.toText() != "${messagingId.toText()}" or club != "thread-fixture" or (team != null and team != ?"team-fixture")) return null;
+        ?candidates.filter(chatMember)
+      };
+      public shared func read_account_read_competition_team_access(team : Text, subject : Principal) : async {
+        club_id : ?Text; is_member : Bool; can_manage : Bool
+      } {
+        { club_id = if (team == "team-fixture") ?"thread-fixture" else null; is_member = chatMember(subject); can_manage = false }
+      };
+      public shared ({ caller }) func read_chat_scope_access_batch(subject : Principal, clubs : [Text], teams : [(Text, Text)]) : async {
+        #Ok : { clubs : [(Text, Bool)]; teams : [(Text, Text, Bool)] }; #Err : Text
+      } {
+        if (caller.toText() != "${messagingId.toText()}") return #Err("Untrusted caller");
+        #Ok({ clubs = clubs.map(func c = (c, c == "thread-fixture" and chatMember(subject)));
+          teams = teams.map(func (c, t) = (c, t, c == "thread-fixture" and t == "team-fixture" and chatMember(subject))) })
       };
       public shared func read_account_is_app_admin(subject : Principal) : async Bool {
         subject == Principal.fromText("${alice.toText()}")
@@ -160,6 +182,7 @@ try {
       const file = join(actor, "main.mo");
       writeFileSync(file, readFileSync(file, "utf8")
         .replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
+        .replaceAll("gzgek-byaaa-aaac5-aadwq-cai", messagingId.toText())
         .replaceAll("gxejc-2iaaa-aaac5-aadxq-cai", queueId.toText()));
     }
     if (name === "pii_access_control") {
@@ -179,14 +202,15 @@ try {
   const env = (name, value) => ({ name, value });
   const common = [env("IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
-  const chatEnv = [...common, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
+  const chatFeature = env("IGNITE_CHAT_VETKEYS_DEV", "1");
+  const chatEnv = [...common, chatFeature, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
   await replica.updateCanisterSettings({ ...owner, canisterId: messagingId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: unknownId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: piiId, environmentVariables: [
-    ...common, env("IGNITE_DM_MESSAGING_AUTHORITY", messagingId.toText()), env("VETKD_KEY_NAME", "key_1"),
+    ...common, chatFeature, env("IGNITE_DM_MESSAGING_AUTHORITY", messagingId.toText()), env("VETKD_KEY_NAME", "key_1"),
   ] });
 
-  await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: common });
+  await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: [...common, chatFeature] });
 
   const init = IDL.encode([IDL.Principal], [governor]);
   await replica.installCode({ ...owner, canisterId: identityId, wasm: admissionWasm });
@@ -224,8 +248,86 @@ try {
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
     remove_photo_membership: I.Func([], [], []),
+    remove_bob_chat_membership: I.Func([], [], []),
     rotate_bob_device: I.Func([], [], []),
   }), identityId);
+
+  const threadPublic = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_thread_vetkey_public_key())));
+  const threadInput = (thread, epoch, authority = messagingId) => encoder.encode([authority.toText(), thread, epoch.toString()].join("\u001f"));
+  async function threadKey(who, thread, epoch) {
+    const transport = TransportSecretKey.random();
+    const response = ok(await as(pii, who).get_thread_vetkey(messagingId, thread, epoch, transport.publicKeyBytes()));
+    return EncryptedVetKey.deserialize(Uint8Array.from(response)).decryptAndVerify(transport, threadPublic, threadInput(thread, epoch));
+  }
+  const members = [alice, bob];
+  const clubThread = ok(await as(chat, governor).ensure_conversation("thread-fixture", [], members)).id;
+  const teamThread = ok(await as(chat, governor).ensure_conversation("thread-fixture", ["team-fixture"], members)).id;
+  const groupThread = ok(await as(chat, alice).create_group_with_roles("thread-fixture", [], "Fixture Group", "group", [[alice, "admin"], [bob, "member"]])).conversation_id;
+  const broadcastThread = ok(await as(chat, alice).ensure_broadcast_conversation()).id;
+  const sealThread = (thread, epoch, token, body, reply = null) => {
+    const clear = encoder.encode(JSON.stringify([thread, alice.toText(), token, reply, body]));
+    const ciphertext = IbeCiphertext.encrypt(threadPublic, IbeIdentity.fromBytes(threadInput(thread, epoch)), clear, IbeSeed.random());
+    return { clear, ciphertext, wire: `ignite-thread-v1:${epoch}:${Buffer.from(ciphertext.serialize()).toString("base64url")}` };
+  };
+  assert.equal(await as(chat, governor).authorize_thread_vetkey(alice, groupThread, 1n), false);
+  for (const thread of [clubThread, teamThread, groupThread, broadcastThread]) {
+    const epoch = ok(await as(chat, alice).read_thread_encryption_epoch(thread));
+    const token = `encrypted-${thread}`;
+    const { clear, ciphertext, wire: body } = sealThread(thread, epoch, token, "synthetic encrypted chat");
+    denied(await as(chat, alice).send_message(thread, "must never be stored", token, [], []));
+    const receipt = ok(await as(chat, alice).send_thread_message(thread, body, token, [], [], [bob]));
+    assert.equal(ok(await as(chat, alice).send_thread_message(thread, body, token, [], [], [bob])).id, receipt.id);
+    const page = ok(await as(chat, bob).read_account_list_latest_messages_page(thread, [], 20));
+    assert.equal(page.messages.length, 1);
+    assert.equal(page.messages[0].body, body);
+    assert.equal(page.messages[0].sender.toText(), alice.toText());
+    const bobKey = await threadKey(bob, thread, epoch);
+    assert.deepEqual(ciphertext.decrypt(bobKey), clear);
+    const wrongAudience = IbeCiphertext.encrypt(threadPublic, IbeIdentity.fromBytes(threadInput(thread, epoch + 1n)), clear, IbeSeed.random());
+    assert.throws(() => wrongAudience.decrypt(bobKey));
+    if (thread !== broadcastThread) {
+      for (const who of [outsider, admin, governor, Principal.anonymous()]) {
+        denied(await as(pii, who).get_thread_vetkey(messagingId, thread, epoch, TransportSecretKey.random().publicKeyBytes()));
+        await assert.rejects(as(chat, who).read_account_list_latest_messages_page(thread, [], 20), /access forbidden|Account admission|Encrypted chat unavailable/i);
+      }
+      denied(await as(pii, bob).get_thread_vetkey(unknownId, thread, epoch, TransportSecretKey.random().publicKeyBytes()));
+      denied(await as(pii, bob).get_thread_vetkey(messagingId, thread, epoch + 1n, TransportSecretKey.random().publicKeyBytes()));
+    }
+    const root = await bobKey.asDerivedKeyMaterial();
+    const wrap = await root.encryptMessage(bobKey.serialize(), "fixture-wrap", thread);
+    ok(await as(pii, bob).save_thread_key_copy(messagingId, thread, epoch, wrap));
+    const [saved] = ok(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
+    assert.deepEqual(await root.decryptMessage(Uint8Array.from(saved), "fixture-wrap", thread), bobKey.serialize());
+    assert.deepEqual(ok(await as(pii, alice).read_thread_key_copy(messagingId, thread, epoch)), []);
+  }
+  const pollMarker = "sealed:fixture-poll";
+  const pollBody = sealThread(groupThread, 1n, pollMarker, JSON.stringify(["Fixture question?", ["One", "Two"]]));
+  denied(await as(chat, alice).create_poll(groupThread, [], "Plain question?", ["One", "Two"]));
+  const poll = ok(await as(chat, alice).create_poll(groupThread, [], pollBody.wire, [pollMarker, "1"]));
+  ok(await as(chat, bob).vote_poll(poll.id, 1));
+  const pollResult = ok(await as(chat, bob).read_account_get_poll_results(poll.id));
+  assert.deepEqual(pollResult.poll.options, [pollMarker, "1"]);
+  assert.deepEqual(pollBody.ciphertext.decrypt(await threadKey(bob, groupThread, 1n)), pollBody.clear);
+  const slot = BigInt(await replica.getTime()) + 15_000n;
+  const scheduledThreadBody = sealThread(groupThread, 1n, "sched:shared-fixture", "Fixture scheduled message");
+  const schedule = body => as(queue, alice).schedule_message("shared-fixture", alice.toText(), { Group: null }, [], [], [groupThread], [],
+    body, [], [], slot, { None: null }, []);
+  denied(await schedule("Plain schedule is forbidden"));
+  ok(await schedule(scheduledThreadBody.wire));
+  await replica.advanceTime(305_000);
+  await replica.tick(15);
+  const [delivered] = ok(await as(queue, alice).read_account_list_scheduled(alice.toText(), [groupThread]));
+  assert.deepEqual(delivered.status, { Sent: null });
+  const newest = ok(await as(chat, bob).read_account_list_latest_messages_page(groupThread, [], 1)).messages[0];
+  assert.equal(newest.body, scheduledThreadBody.wire);
+  assert.equal(newest.idempotency_key, `sched:shared-fixture:${slot}`);
+  await as(admission, governor).remove_bob_chat_membership();
+  assert.equal(ok(await as(chat, alice).read_thread_encryption_epoch(teamThread)), 2n);
+  denied(await as(pii, bob).get_thread_vetkey(messagingId, teamThread, 1n, TransportSecretKey.random().publicKeyBytes()));
+  denied(await as(pii, bob).read_thread_key_copy(messagingId, teamThread, 1n));
+  assert.ok(await threadKey(alice, teamThread, 1n));
+  ok(await as(chat, alice).soft_delete_group(groupThread));
+  denied(await as(pii, alice).get_thread_vetkey(messagingId, groupThread, 1n, TransportSecretKey.random().publicKeyBytes()));
 
   denied(await as(unknown, governor).retire_dev_dm_mls());
   denied(await as(chat, outsider).retire_dev_dm_mls());
@@ -536,7 +638,7 @@ try {
     const expected = kind === 'unresolved' ? 3n : 2n;
     assert.deepEqual(count, { attribution: { [kind]: null }, feature: { direct_message: null }, submitted: expected, confirmed: expected });
   }
-  assert.equal(measured.counts.length, 3, "Only paid participant and approved device calls reached the meter");
+  assert.equal(measured.counts.filter(row => !("thread" in row.feature)).length, 3, "Only paid participant and approved device calls reached the DM meter");
   assert.deepEqual(measured.counts.find(row => "account_unlock" in row.feature), {
     attribution: { club: null }, feature: { account_unlock: null }, submitted: 2n, confirmed: 2n,
   });
