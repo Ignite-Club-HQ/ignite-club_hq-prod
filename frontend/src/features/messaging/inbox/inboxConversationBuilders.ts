@@ -39,6 +39,7 @@ interface DirectMessageSource {
 
 interface ClubAdminConversationSource {
   id: string;
+  member_user_id?: string;
   updated_at: string;
   member_name: string;
   member_avatar?: string | null;
@@ -46,6 +47,7 @@ interface ClubAdminConversationSource {
   last_image?: string | null;
   last_created_at?: string | null;
   last_author_id?: string | null;
+  last_author_name?: string | null;
 }
 
 interface SystemMessageSource {
@@ -202,7 +204,8 @@ export function buildClubAdminInboxConversation(options: {
           author:
             conversation.last_author_id === options.currentUserId
               ? "You"
-              : conversation.member_name,
+              : conversation.last_author_name ?? (conversation.last_author_name === null && conversation.last_author_id !== conversation.member_user_id
+                ? "Club admin" : conversation.member_name),
           created_at: conversation.last_created_at,
           image_url: conversation.last_image,
         }
