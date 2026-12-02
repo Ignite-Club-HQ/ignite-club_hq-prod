@@ -22,3 +22,22 @@ describe('mounted labels behind row memoization', () => {
     expect(renderItem).toHaveBeenCalledTimes(3);
   });
 });
+
+it('refreshes action availability even when delivery keeps the same row height', () => {
+  const locked = { id: 'm1', encryptedActionsDisabled: true };
+  const ready = { id: 'm1', encryptedActionsDisabled: false };
+  const props = {
+    signature: 'unchanged',
+    renderItemRef: {
+      current: (message: typeof locked) => <button disabled={message.encryptedActionsDisabled}>Reply</button>,
+    },
+    uniqueMessagesRef: { current: [locked] },
+    indexByIdRef: { current: new Map([['m1', 0]]) },
+    currentUserIdRef: { current: 'viewer' },
+  };
+  const { getByRole, rerender } = render(<ChatRowAdapter {...props} message={locked} />);
+  expect(getByRole('button', { name: 'Reply' })).toBeDisabled();
+  props.uniqueMessagesRef.current = [ready];
+  rerender(<ChatRowAdapter {...props} message={ready} />);
+  expect(getByRole('button', { name: 'Reply' })).toBeEnabled();
+});

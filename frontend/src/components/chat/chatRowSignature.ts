@@ -10,6 +10,7 @@ type SignatureMessage = {
   imageUrl?: string | null;
   created_at?: string | null;
   edited_at?: string | null;
+  encryptedDelivery?: "sending" | "failed";
   is_edited?: boolean | null;
   is_system_message?: boolean | null;
   author_name?: string | null;
@@ -72,5 +73,5 @@ export function createChatRowSignature(
   const previewShape =
     (m.link_preview ? 1 : 0) | (m.link_previews ? 2 : 0) | (m.preview ? 4 : 0);
 
-  return `${text.length}:${text.slice(0, 64)}|${img.length}:${aspect}|${edited}|${replyId}|${reactionCount}.${reactionEmojiLength}|${previewShape}|ctx:${hasDateSeparator ? 1 : 0}.${groupedWithPrev ? 1 : 0}.${groupedWithNext ? 1 : 0}.${isOwnMessage ? 1 : 0}.${authorName.length}.${m.__readStateSignature ?? ""}`;
+  return `${text.length}:${text.slice(0, 64)}|${img.length}:${aspect}|${edited}|${replyId}|${reactionCount}.${reactionEmojiLength}|${previewShape}|${m.encryptedDelivery ?? ""}|ctx:${hasDateSeparator ? 1 : 0}.${groupedWithPrev ? 1 : 0}.${groupedWithNext ? 1 : 0}.${isOwnMessage ? 1 : 0}.${authorName.length}.${m.__readStateSignature ?? ""}`;
 }
