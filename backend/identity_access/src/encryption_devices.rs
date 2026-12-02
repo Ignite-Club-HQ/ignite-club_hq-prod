@@ -407,6 +407,9 @@ mod tests {
     fn unlock_signature_binds_authorities_account_generation_and_transport() {
         let mut scope = scope();
         let relay = Principal::from_slice(&[1]);
+        let fixture = EncryptionUnlockProof { revision: 1, generation: 1, device: (0..32).collect(), counter: 1, expires_at: 120, signature: vec![] };
+        let hash: String = Sha256::digest(unlock_message(&scope, relay, &[4; 48], &fixture)).iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(hash, "2c4bd6634cce3b68205c171e630dd1a8bb402565c42c8662299e0bd8b988ed40");
         let signer = SigningKey::from_bytes(&[22; 32]);
         let mut proof = EncryptionUnlockProof { revision: 1, generation: 1, device: public(&signer), counter: 1, expires_at: 120, signature: vec![] };
         let transport = [4; 48];
