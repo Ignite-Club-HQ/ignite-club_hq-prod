@@ -148,13 +148,13 @@ export class VetKeysDmTransport {
     if (next !== undefined && next !== ("after" in cursor ? previous : page.records[0]?.sequence)) {
       throw new Error("Invalid DM cursor");
     }
-    const [decoded, reactions] = await Promise.all([
-      Promise.all(page.records.map(record => this.decode(record).catch(error => {
-        if (error instanceof DmTrustedDeviceRequired) return undefined;
-        throw error;
-      }))),
-      this.decodeReactions(page.reactions?.[0] ?? []),
-    ]);
+    const decoding = Promise.all(page.records.map(record => this.decode(record).catch(error => {
+      if (error instanceof DmTrustedDeviceRequired) return undefined;
+      throw error;
+    })));
+    const sealedReactions = page.reactions?.[0];
+    const reactions = sealedReactions?.length ? this.decodeReactions(sealedReactions) : undefined;
+    const decoded = await decoding;
     const messages = decoded.filter(message => message !== undefined);
     return { messages, reactions, next, lastSequence: page.records.at(-1)?.sequence, hasDeviceProtectedHistory: decoded.length !== messages.length };
   }

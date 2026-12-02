@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Principal } from "@icp-sdk/core/principal";
 import { DerivedKeyMaterial } from "@icp-sdk/vetkeys";
 import { VetKeysDmSession } from "./vetkeysDmSession";
+import { EncryptedScreenSession } from "./screenSession";
+import { VetKeysDmTransport, type VetKeysMessagingService } from "./vetkeysDmTransport";
 import type { DmKeyService } from "./vetkeysDmRetrieval";
 
 const retrieval = vi.hoisted(() => ({ verification: vi.fn(), derive: vi.fn() }));
@@ -69,5 +71,35 @@ describe("SDK message encryption and in-memory key lifetime", () => {
     session.close();
     release();
     await refused;
+  });
+
+  it.each(["stays open", "signs out"])("shows a verified first page before reactions when the user %s", async action => {
+    const keys = new VetKeysDmSession(authority, "alice", service);
+    let releaseReaction!: (value: Uint8Array) => void;
+    const reaction = new Promise<Uint8Array>(done => { releaseReaction = done; });
+    vi.spyOn(keys, "decrypt").mockImplementation(async (_conversation, id) => id === "first" ? input : reaction);
+    const read = vi.fn<VetKeysMessagingService["read_dm_vetkeys"]>().mockResolvedValue({ Ok: {
+      records: [{ envelope: { version: 1n, message_id: "first", ciphertext: new Uint8Array([1]) },
+        sequence: 1n, sender: authority, created_at_ms: 200n }],
+      next_sequence: [],
+      reactions: [[{ message_id: "first", sender: authority, revision: 1n, ciphertext: new Uint8Array([2]) }]],
+    } });
+    const transport = new VetKeysDmTransport({ read_dm_vetkeys: read } as VetKeysMessagingService, keys, "dm");
+    const thread = new EncryptedScreenSession({ principal: "alice", conversationId: "dm", mailbox: "test" }, transport, vi.fn());
+    const opening = thread.refreshOnOpen();
+    await vi.waitFor(() => expect(thread.getSnapshot()).toMatchObject({ phase: "ready", messages: [{ body: "Private" }] }));
+    expect(thread.getSnapshot().reactions.size).toBe(0);
+    if (action === "signs out") thread.close();
+    releaseReaction(new TextEncoder().encode(JSON.stringify("👍")));
+    await opening;
+    if (action === "signs out") {
+      expect(thread.getSnapshot()).toMatchObject({ phase: "closed", messages: [] });
+      expect(thread.getSnapshot().reactions.size).toBe(0);
+    } else {
+      expect(thread.getSnapshot().reactions.get("first")).toMatchObject([{ emoji: "👍" }]);
+    }
+    expect(read).toHaveBeenCalledOnce();
+    thread.close();
+    keys.close();
   });
 });
