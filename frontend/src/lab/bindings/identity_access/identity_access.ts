@@ -1219,7 +1219,6 @@ export interface identity_accessInterface {
     commit_private_name_suspension(arg0: string): Promise<Result_11>;
     complete_account_removal_fencing(arg0: string): Promise<Result_17>;
     complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
-    configure_encryption_device_pilot(arg0: string, arg1: Principal, arg2: boolean): Promise<Result_2>;
     configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_18>;
     confirm_encryption_unlock(arg0: Principal, arg1: EncryptionUnlockLease): Promise<Result_2>;
     consume_encryption_unlock(arg0: Principal, arg1: Uint8Array, arg2: EncryptionUnlockProof): Promise<Result_19>;
@@ -1471,10 +1470,6 @@ export class Identity_access implements identity_accessInterface {
     async complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11> {
         const result = await this.actor.complete_private_name_suspension_sink(arg0, arg1);
         return from_candid_Result_11_n45(result);
-    }
-    async configure_encryption_device_pilot(arg0: string, arg1: Principal, arg2: boolean): Promise<Result_2> {
-        const result = await this.actor.configure_encryption_device_pilot(arg0, arg1, arg2);
-        return from_candid_Result_2_n10(result);
     }
     async configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_18> {
         const result = await this.actor.configure_membership_directory(arg0, arg1, arg2);

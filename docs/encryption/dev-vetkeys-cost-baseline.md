@@ -34,7 +34,7 @@ Compare the 30-day count with the target of 94 derivations. Reconcile the count 
 
 ## Device acceptance on DEV
 
-The device registry and account-wrapped DM trial are separate controls. First configure the exact DEV club on the identity canister using `configure_encryption_device_pilot`. Enable `IGNITE_DM_ACCOUNT_VETKEYS_DEV=1` on the pinned DEV messaging authorities only when the matching build is ready for the device trial. Current test traffic uses synthetic accounts. Keep the pinned pilot and flag available while reviewing history created by the trial.
+Trusted device enrollment and account-wrapped DMs are available to active Internet Identity accounts on the pinned DEV authorities across clubs. New DMs and reactions use account-wrapped encryption. Previously encrypted DM history remains readable. The protected cache for decrypted name and photo keys is available when a user saves and unlocks a supported trusted device. The cost meter can be configured separately and does not control feature access.
 
 Use two participant accounts on separate devices. Verify first enrollment, approving a device from an existing trusted device, recovery-code replacement, and restoring a protected key after signing out. Send and reply with one participant offline. React, reopen both older and current messages, revoke a device, then confirm new writes use a fresh epoch. Schedule one message, cancel another, and rotate the audience before a third is due to check that delivery stops. Repeat on physical iOS and Android, and separately verify that email sign-in and messages continue without device prompts.
 

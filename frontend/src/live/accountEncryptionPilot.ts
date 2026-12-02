@@ -303,7 +303,7 @@ export function sameBytes(a: Uint8Array | number[], b: Uint8Array): boolean {
 /** Use the common base identity and PII authorities in both DEV groups. */
 export async function connectAccountEncryptionPilot(ctx: FeatureBackendContext): Promise<AccountEncryptionPilot> {
   const active = capturePrivateProfileSession();
-  if (opencloudEnvironment() !== 'opencloud-dev') throw new Error('DEV encryption pilot unavailable');
+  if (opencloudEnvironment() !== 'opencloud-dev') throw new Error('DEV trusted devices unavailable');
   const pinned = opencloudPinnedTarget();
   if (!pinned || pinned.host !== ctx.target.host || pinned.canisterIds.identity_access !== ctx.target.canisterIds.identity_access) {
     throw new Error('Unexpected DEV encryption authority');
@@ -312,7 +312,7 @@ export async function connectAccountEncryptionPilot(ctx: FeatureBackendContext):
   if (principal.isAnonymous()) throw new Error('Encryption account sign-in required');
   const target = { ...ctx.target, ...pinned };
   const [identity, relay] = await Promise.all([
-    createLiveActor<IdentityService>(target, ctx.identity, 'identity_access', 'Encryption pilot identity', identityIdl),
+    createLiveActor<IdentityService>(target, ctx.identity, 'identity_access', 'DEV trusted device identity', identityIdl),
     connectLivePiiAccessControl(target, ctx.identity),
   ]);
   const current = () => {

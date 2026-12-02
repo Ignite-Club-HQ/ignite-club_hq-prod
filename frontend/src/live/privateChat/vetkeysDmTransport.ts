@@ -75,10 +75,9 @@ export class VetKeysDmTransport {
   }
 
   async prepare(messageId: string, text: string, replyTo?: string): Promise<Envelope> {
-    const content = encodeAccountDmContent(text, replyTo);
     if (this.accountCrypto) {
-      const account = await this.accountCrypto.encrypt({ purpose: 'message', id: messageId, revision: 1n }, content);
-      if (account) return { version: 3n, message_id: messageId, ciphertext: account };
+      const account = await this.accountCrypto.encrypt({ purpose: 'message', id: messageId, revision: 1n }, encodeAccountDmContent(text, replyTo));
+      return { version: 3n, message_id: messageId, ciphertext: account };
     }
     const ciphertext = await this.keys.encrypt(this.conversation, replyTo === undefined ? messageId : replyCipherId(messageId), encodeDmContent(text, replyTo));
     return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext };

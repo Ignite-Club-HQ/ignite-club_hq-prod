@@ -28,7 +28,7 @@ export class DmAccountCrypto {
   private readonly keys = new Map<bigint, Promise<Cipher>>();
   private trusted?: Device;
   private generation = 0;
-  private pendingWrite?: Promise<{ epoch: bigint; cipher: Cipher } | undefined>;
+  private pendingWrite?: Promise<{ epoch: bigint; cipher: Cipher }>;
 
   constructor(private readonly authority: Principal, private readonly principal: Principal, private readonly service: Service,
     private readonly id: string) {}
@@ -84,7 +84,7 @@ export class DmAccountCrypto {
     const pending = (async () => {
       const [plan] = await unwrapCandid(this.service.plan_dm_account_audience(this.id), 'Read DM encryption audience');
       this.active(device, generation);
-      if (!plan) return undefined;
+      if (!plan) throw new Error('Account encryption is unavailable for this DM');
       const [epoch] = plan.current;
       if (epoch !== undefined) {
         const cipher = await this.remember(epoch, async () => {
@@ -112,14 +112,13 @@ export class DmAccountCrypto {
     return pending;
   }
 
-  async encrypt(record: Omit<EncryptedContentRecord, 'author'>, bytes: Uint8Array): Promise<Uint8Array | undefined> {
+  async encrypt(record: Omit<EncryptedContentRecord, 'author'>, bytes: Uint8Array): Promise<Uint8Array> {
     const device = this.currentDevice();
-    if (!device) return undefined;
+    if (!device) throw new DmTrustedDeviceRequired();
     if (bytes.length === 0 || bytes.length > 16_384) throw new Error('Invalid DM message length');
     const generation = this.generation;
     const current = await this.writeKey(device, generation);
     this.active(device, generation);
-    if (!current) return undefined;
     const ciphertext = await current.cipher.encrypt({ ...record, author: this.principal }, bytes);
     this.active(device, generation);
     return withEpoch(current.epoch, ciphertext);

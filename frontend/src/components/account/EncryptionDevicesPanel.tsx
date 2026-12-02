@@ -71,7 +71,7 @@ export default function EncryptionDevicesPanel({ principal, onClose }: { princip
       }
     })().catch(() => {
       if (client && getTrustedEncryptionDevice(principal)?.pilot !== client) client.close();
-      if (!disposed) setError('Encryption device testing is unavailable for this account.');
+      if (!disposed) setError('Trusted devices are unavailable for this account.');
     });
     return () => {
       disposed = true;
@@ -246,7 +246,7 @@ export default function EncryptionDevicesPanel({ principal, onClose }: { princip
     <CardContent className="space-y-4">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {status && <p role="status" className="text-sm">{status}</p>}
-      {!registry && !error && <p role="status" className="text-sm">Checking pilot access…</p>}
+      {!registry && !error && <p role="status" className="text-sm">Loading trusted devices…</p>}
       {newCode && <div className="space-y-3 rounded-md border p-3">
         <p className="text-sm">Store this recovery code somewhere private and offline. It can replace all trusted devices.</p>
         <output aria-label="New recovery code" className="block break-all font-mono text-sm">{newCode}</output>
