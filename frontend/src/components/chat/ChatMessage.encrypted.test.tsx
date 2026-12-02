@@ -70,7 +70,8 @@ it("renders an encrypted reaction before the server acknowledges it", async () =
   function Bubble() {
     const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
     return <ChatMessage id="original" text="A private hello" authorId="peer" timestamp="8:51 AM" isOwn={false}
-      messageType="dm" currentUserId="me" reactions={encryptedReactionRows(snapshot, "original", "me")}
+      messageType="dm" currentUserId="me" queryKey={["dm-messages", "thread"]}
+      reactions={encryptedReactionRows(snapshot, "original", "me")}
       onEncryptedReaction={(id, emoji) => { void session.toggleReaction(id, emoji); }} />;
   }
   render(<QueryClientProvider client={client}><MemoryRouter><Bubble /></MemoryRouter></QueryClientProvider>);
