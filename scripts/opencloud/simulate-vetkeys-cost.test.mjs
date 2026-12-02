@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { nativeDelegationDays, replay, simulate } from './simulate-vetkeys-cost.mjs';
+
+test('projections use the configured native delegation lifetime and are repeatable', () => {
+  const report = simulate();
+  assert.equal(report.delegationDays, nativeDelegationDays());
+  assert.deepEqual(report, simulate());
+  assert.equal(report.teams, 10);
+  assert.equal(report.nativeMembers, 149);
+  for (const scenario of report.scenarios) {
+    assert.ok(scenario.candidateDmOnly.paidTotal < scenario.currentDmOnly.paidTotal);
+    assert.ok(scenario.futureAllChats.paid.chat >= scenario.candidateDmOnly.paid.chat);
+    assert.equal(scenario.candidateDmOnly.paid.individualNames, scenario.currentDmOnly.paid.individualNames);
+    assert.equal(scenario.candidateDmOnly.paid.photos, scenario.currentDmOnly.paid.photos);
+  }
+});
+
+test('a native restart can reuse the same session key but a sign-in renewal cannot', () => {
+  const normal = { member: 1, canCache: true, restart: true, renew: false, names: true, dm: true, team: true };
+  const trace = [{ ...normal, day: 0 }, { ...normal, day: 1 }, { ...normal, day: 8, renew: true }];
+  const memory = replay(trace, { allChats: true });
+  const native = replay(trace, { protectNativeKeys: true, allChats: true });
+  assert.deepEqual(memory.paid, { chat: 3, clubNames: 3, individualNames: 0, photos: 0 });
+  assert.deepEqual(native.paid, { chat: 2, clubNames: 2, individualNames: 0, photos: 0 });
+  assert.equal(native.observed.nativeCacheHits, 2);
+});
+
+test('the storage projection counts all clubs sharing one engine', () => {
+  assert.equal(simulate({ clubsPerEngine: 40 }).retainedPhotoGBPerEngineAfterYear, 144);
+  assert.throws(() => simulate({ clubsPerEngine: 0 }), /positive/);
+});

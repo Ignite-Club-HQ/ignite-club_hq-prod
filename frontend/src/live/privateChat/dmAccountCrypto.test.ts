@@ -96,3 +96,26 @@ it('deduplicates a paid sign-in request and rejects its late result after logout
   await expect(first).rejects.toThrow('session ended');
   expect(() => keys.unlock()).toThrow('session ended');
 });
+
+
+it('reuses a verified native key after a restart without a paid request', async () => {
+  const paid = vi.fn(async () => ({ Err: 'Unexpected paid request' }));
+  const verification = vi.fn(async () => ({ Ok: publicKey.publicKeyBytes() }));
+  const save = vi.fn(async () => {});
+  const read = vi.fn(async () => Uint8Array.from(aliceKey.serialize()));
+  const keys = new DmSignInKeys({ get_dm_sign_in_public_key: verification, get_dm_sign_in_vetkey: paid }, alice, { read, save });
+  const [key] = await Promise.all([keys.unlock(), keys.unlock()]);
+  expect(Array.from(key.serialize())).toEqual(Array.from(aliceKey.serialize()));
+  expect(read).toHaveBeenCalledOnce();
+  expect(paid).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it('rejects the wrong principal’s restored key and takes the authenticated relay path', async () => {
+  const paid = vi.fn(async () => ({ Err: 'Fixture relay refused' }));
+  const read = vi.fn(async () => Uint8Array.from(bobKey.serialize()));
+  const verification = vi.fn(async () => ({ Ok: publicKey.publicKeyBytes() }));
+  const keys = new DmSignInKeys({ get_dm_sign_in_public_key: verification, get_dm_sign_in_vetkey: paid }, alice, { read, save: vi.fn() });
+  await expect(keys.unlock()).rejects.toThrow('DM key retrieval rejected');
+  expect(paid).toHaveBeenCalledOnce();
+});

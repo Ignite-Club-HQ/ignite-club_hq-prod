@@ -14,6 +14,7 @@ import { unwrapCandid } from "./features/candid";
 import { readSharedVetKeyMaterialsConcurrently } from "./sharedVetKeyReadParallel";
 import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from "./deviceMediaCache";
 import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
+import { devNativeVetKeySlot, readVerifiedNativeVetKey } from './devNativeVetKeyCache';
 
 /**
  * Client-side vetKeys (IBE) cryptography for pii_access_control.
@@ -138,6 +139,13 @@ export async function fetchClubNameVetKey(
       if (stored) {
         try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
       }
+      const input = piiIbeIdentity(piiId, 'display_name');
+      const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-name', authority: scope.authority.toText(), club: scope.resource });
+      if (nativeSlot) {
+        const saved = await readVerifiedNativeVetKey(nativeSlot, async () => (await getPiiVerificationKey(ctx)).key, input);
+        active();
+        if (saved) return saved;
+      }
       // A club shares ONE name key, and both prerequisites are independent:
       // begin its authenticated relay while the public verification key loads.
       // The protected read of each club-name ciphertext remains mandatory.
@@ -149,9 +157,10 @@ export async function fetchClubNameVetKey(
         }).get_private_profile_club_name_vetkey(subjects, scope, transport.publicKeyBytes()), 'Unlock club names'),
       );
       active();
-      const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, piiIbeIdentity(piiId, 'display_name'));
+      const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, input);
       active();
       saveDeviceKey(cid, principal, slot, key);
+      void nativeSlot?.save(key);
       return key;
     })();
     if (clubNameKeyCache.size >= 64) {

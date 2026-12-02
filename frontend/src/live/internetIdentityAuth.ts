@@ -3,7 +3,7 @@ import type { Identity } from "@icp-sdk/core/agent";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
 import { observePrivateProfilePrincipal, retirePrivateProfileSession } from './privateProfileSession';
 import type { IcpSessionHealth } from "./icpSessionErrors";
-import { opencloudDerivationOrigin } from './opencloudEnvironment';
+import { opencloudDerivationOrigin, opencloudEnvironment } from './opencloudEnvironment';
 // NOTE: icpAgent/piiVetKeys are imported lazily at the call sites below so
 // this module — which sits on the boot path via featureRouter/useAuth — does
 // not drag the ICP agent/candid/vetKeys SDKs into the entry chunk.
@@ -712,7 +712,13 @@ export async function signOutInternetIdentity(): Promise<void> {
   clearPiiVetKeyCache();
   wipeGroupOwnerCache();
   try { localStorage.removeItem("ignite_query_cache_v1"); } catch { /* ignore */ }
-  await client?.signOut();
+  try { await client?.signOut(); }
+  finally {
+    if (opencloudEnvironment() === 'opencloud-dev' && (await import('@capacitor/core')).Capacitor.isNativePlatform()) {
+      const { clearDevNativeVetKeyCache } = await import('./devNativeVetKeyCache');
+      await clearDevNativeVetKeyCache();
+    }
+  }
   client?.dispose?.();
 }
 

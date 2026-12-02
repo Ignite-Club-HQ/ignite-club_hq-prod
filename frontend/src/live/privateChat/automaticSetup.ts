@@ -4,6 +4,8 @@ import { EncryptedScreenSession } from "./screenSession";
 import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
 import { DmSignInKeys } from "./vetkeysDmRetrieval";
+import { devNativeVetKeySlot } from "../devNativeVetKeyCache";
+import { onPrivateProfileSessionRetired } from "../privateProfileSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
 const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
@@ -38,6 +40,8 @@ export function clearDmSession(): void {
   clearEncryptedPreviews();
 }
 
+onPrivateProfileSessionRetired(clearDmSession);
+
 export function retireDmAccount(account: string | null): void {
   if (account && principal === account) clearDmSession();
 }
@@ -69,7 +73,8 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal());
+  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
+    devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
   const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
   return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }

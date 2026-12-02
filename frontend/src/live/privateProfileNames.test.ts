@@ -411,6 +411,27 @@ describe('shared-club names with original-name fallback for missing copies', () 
     expect(mocks.scopedRead).toHaveBeenCalledTimes(1); // one membership-checked read
     expect(mocks.decrypt).toHaveBeenCalledWith('one-club-key');
   });
+  it('waits for an authorised shared copy before requesting a paid key on OpenCloud DEV', async () => {
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES', '1');
+    let finish!: (value: unknown) => void;
+    const ciphertext = new Promise(resolve => { finish = resolve; });
+    mocks.scopedRead.mockReturnValue(ciphertext);
+    mocks.clubKey.mockResolvedValue('one-club-key');
+    try {
+      const pending = hydratePrivateProfileNames(makeCtx(), [{ display_name: g1Reference }], { audience: clubScope });
+      await vi.waitFor(() => expect(mocks.scopedRead).toHaveBeenCalledOnce());
+      expect(mocks.clubKey).not.toHaveBeenCalled();
+      finish({ Ok: [{
+        pii_id: subject, field_id: 'display_name',
+        master_key_id: `vetkey-club-names-v1:${clubScope.resource}`, ciphertext: [9, 8],
+      }] });
+      expect((await pending)[0].display_name).toBe('Paul Cranwell');
+      expect(mocks.clubKey).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('shows the original encrypted name to a regular club member when its shared copy is missing', async () => {
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES','1');
     mocks.scopedRead.mockResolvedValue({Ok:[{
