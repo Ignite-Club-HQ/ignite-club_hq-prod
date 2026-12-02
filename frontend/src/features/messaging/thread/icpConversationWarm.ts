@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { warmLiveLatestMessagesPage } from "@/live/features/messaging";
+import { tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { groupChatReadScope } from "./groupChatScope";
 import { runFewAtATime } from "./icpTeamThreadPage";
 import { ICP_DM_FIRST_PAGE_SIZE } from './chatPageLimits';
@@ -23,11 +24,13 @@ export async function warmIcpConversations(queryClient: QueryClient, userId: str
   const queue = items.filter(item => !queryClient.getQueryData([QUERY_KEY[item.kind], item.id]));
   await runFewAtATime(queue, async item => {
     if (item.kind === "dm") {
-      const [{ tryGetActiveIcpTarget }, { isAutomaticDevTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
-        import("@/live/targetRegistry"), import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
-      ]);
       const target = tryGetActiveIcpTarget();
-      if (target && isAutomaticDevTarget(target)) return warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId));
+      if (target?.networkKind === "cloud_engine") {
+        const [{ isAutomaticDevTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
+          import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
+        ]);
+        if (isAutomaticDevTarget(target)) return warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId));
+      }
     }
     const scope = item.kind === "club" ? { clubId: item.id }
       : item.kind === "group" ? groupChatReadScope(queryClient, userId, item.id, item.clubId)
