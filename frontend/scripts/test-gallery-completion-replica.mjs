@@ -18,8 +18,12 @@ try {
   const setup = (name, idlFactory) => pic.setupCanister({ idlFactory, wasm: resolve(root, `backend/${name}/.mops/.build/${name}.wasm`), sender: governor,
     controllers: [governor], arg: IDL.encode([IDL.Principal], [governor]) });
   const media = await setup('media_metadata', mediaIdl), club = await setup('club_domain', clubIdl);
-  const store = await pic.setupCanister({ idlFactory: ({IDL}) => IDL.Service({get_content_hash: IDL.Func([IDL.Text], [IDL.Opt(IDL.Text)], ['query'])}),
-    wasm: '/tmp/gallery-store.wasm', sender: governor, controllers: [governor] });
+  const store = await pic.setupCanister({ idlFactory: ({IDL}) => IDL.Service({
+    read_vault_blob_evidence: IDL.Func([IDL.Principal, IDL.Text], [IDL.Variant({
+      Ok: IDL.Record({ owner: IDL.Principal, size: IDL.Nat, content_hash: IDL.Text }), Err: IDL.Text,
+    })], []),
+  }), wasm: process.env.GALLERY_STORE_WASM ?? '/tmp/gallery-store.wasm', sender: governor,
+  controllers: [governor], arg: IDL.encode([IDL.Principal], [governor]) });
   const vault = await setup('vault_domain', vaultIdl), queue = await setup('notification_queue', queueIdl);
   for (const x of [media, club, vault, queue]) x.actor.setPrincipal(governor);
   ok(await club.actor.create_club('club-a', 'Local gallery', 'gallery-test', [], []));
@@ -28,11 +32,14 @@ try {
     { user: governor, role: 'club_admin', club: ['club-a'], team: [] },
     { user: member, role: 'member', club: ['club-a'], team: [] },
     { user: staff, role: 'club_admin', club: ['club-a'], team: [] }] }));
-  ok(await media.actor.grant_role(member, 'member', ['club-a'], []));
+  // The notified member has no media-specific role. A stale role for an
+  // unrelated account must not override the owning club's decision.
+  ok(await media.actor.grant_role(outsider, 'member', ['club-a'], []));
   ok(await media.actor.set_gallery_authorities(club.canisterId, vault.canisterId));
   ok(await club.actor.set_gallery_media_authority(media.canisterId));
   ok(await vault.actor.set_gallery_media_authority(media.canisterId));
   ok(await vault.actor.set_club_domain_canister(club.canisterId));
+  ok(await vault.actor.set_vault_stores([store.canisterId]));
   ok(await club.actor.set_notification_queue_canister(queue.canisterId));
   ok(await queue.actor.set_club_domain_canister(club.canisterId));
   const asset = ok(await media.actor.register_asset('club-a', 'photo', 'image/jpeg', 'hash', 'clubs/club-a/gallery/photo', 'club', 99_999_999_999_999n));
@@ -40,16 +47,25 @@ try {
   ok(await media.actor.announce_gallery_asset(asset.id));
   ok(await media.actor.announce_gallery_asset(asset.id));
   queue.actor.setPrincipal(member);
-  assert.equal(ok(await queue.actor.list_inbox(member.toText(), ['club-a'], 20)).filter(n => n.kind === 'photo_uploaded').length, 1);
+  const notices = ok(await queue.actor.list_inbox(member.toText(), ['club-a'], 20)).filter(n => n.kind === 'photo_uploaded');
+  assert.deepEqual(notices.map(n => n.related_id), [[asset.id]]);
   assert.ok('Err' in await queue.actor.fan_out([member.toText()], 'club-a', 'photo_comment', 'fake', 'fake', [asset.id]));
   media.actor.setPrincipal(member);
+  assert.deepEqual(ok(await media.actor.read_account_list_assets_page('club-a', [], 60n)).assets.map(a => a.id), [asset.id]);
+  assert.deepEqual((await media.actor.read_account_list_assets('club-a')).map(a => a.id), [asset.id]);
+  assert.equal((await media.actor.read_account_get_asset(notices[0].related_id[0]))[0]?.id, asset.id);
   assert.equal(ok(await media.actor.record_gallery_view(asset.id)), 1n);
   assert.deepEqual(ok(await media.actor.read_gallery_view_counts([asset.id])), [[asset.id, 1n]]);
   media.actor.setPrincipal(outsider);
+  assert.deepEqual(ok(await media.actor.read_account_list_assets_page('club-a', [], 60n)).assets, []);
+  assert.deepEqual(await media.actor.read_account_get_asset(asset.id), []);
   assert.deepEqual(ok(await media.actor.read_gallery_view_counts([asset.id])), []);
   assert.ok('Err' in await media.actor.record_gallery_view(asset.id));
   media.actor.setPrincipal(member);
   const comment = ok(await media.actor.add_comment_reply(asset.id, 'Nice photo', []));
+  ok(await media.actor.add_reaction(asset.id, 'like', 1n));
+  assert.equal((await media.actor.read_account_list_comments(asset.id))[0]?.id, comment.id);
+  assert.equal((await media.actor.read_account_list_reactions(asset.id))[0]?.kind, 'like');
   media.actor.setPrincipal(governor);
   const reply = ok(await media.actor.add_comment_reply(asset.id, 'Thanks', [comment.id]));
   assert.deepEqual(reply.reply_to_id, [comment.id]);
@@ -82,6 +98,24 @@ try {
   const card = ok(await media.actor.save_gallery_chat_card([], 'club-a', 'team-gallery', [], 'gallery-receipt', [own.id], [], 1, [own.id], false, false));
   assert.equal(ok(await media.actor.save_gallery_chat_card([], 'club-a', 'team-gallery', [], 'gallery-receipt', [own.id], [], 1, [own.id], false, false)).id, card.id);
   assert.ok('Err' in await media.actor.save_gallery_chat_card([], 'club-a', 'foreign-team', [], 'gallery-foreign', [own.id], [], 1, [own.id], false, false));
+  media.actor.setPrincipal(staff);
+  assert.equal((await media.actor.read_account_get_gallery_chat_card(card.id))[0]?.id, card.id);
+  assert.equal((await media.actor.read_account_list_gallery_chat_cards('club-a', 'team-gallery'))[0]?.id, card.id);
+  media.actor.setPrincipal(outsider);
+  assert.deepEqual(await media.actor.read_account_get_gallery_chat_card(card.id), []);
+  assert.deepEqual(await media.actor.read_account_list_comments(asset.id), []);
+  assert.deepEqual(await media.actor.read_account_list_reactions(asset.id), []);
+
+  // Revoking club membership takes effect even if a media role remains.
+  club.actor.setPrincipal(governor);
+  const currentAcl = ok(await club.actor.export_acl());
+  ok(await club.actor.replace_acl(currentAcl.acl_version + 1n, { ...currentAcl.acl, roles: currentAcl.acl.roles.filter(r => r.user.toText() !== member.toText()) }));
+  media.actor.setPrincipal(governor);
+  ok(await media.actor.grant_role(member, 'member', ['club-a'], []));
+  media.actor.setPrincipal(member);
+  assert.deepEqual(await media.actor.read_account_get_asset(asset.id), []);
+  assert.ok(!ok(await media.actor.read_account_list_assets_page('club-a', [], 60n)).assets.some(a => a.id === asset.id));
+  assert.ok('Err' in await media.actor.add_comment_reply(asset.id, 'Revoked', []));
   media.actor.setPrincipal(governor);
   ok(await media.actor.remove_gallery_asset(asset.id, 'feed_only'));
   assert.equal((await media.actor.list_assets('club-a')).filter(a => a.id === asset.id).length, 0);
@@ -91,7 +125,7 @@ try {
   media.actor.setPrincipal(staff);
   assert.equal(ok(await media.actor.remove_gallery_asset(asset.id, 'feed_and_vault')).vault_updated, true);
   vault.actor.setPrincipal(governor);
-  assert.equal(ok(await vault.actor.get_file(registered.id))[0], undefined);
+  assert.equal(ok(await vault.actor.read_account_get_file(registered.id))[0], undefined);
   media.actor.setPrincipal(governor);
   await pic.upgradeCanister({ canisterId: media.canisterId, wasm: resolve(root, 'backend/media_metadata/.mops/.build/media_metadata.wasm'), sender: governor,
     arg: IDL.encode([IDL.Principal], [governor]), upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });

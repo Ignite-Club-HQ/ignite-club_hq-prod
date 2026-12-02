@@ -5,9 +5,11 @@ on:
       - 'backend/club_domain/**'
       - 'backend/pii_access_control/**'
       - 'backend/media_blob_store/**'
+      - 'backend/media_metadata/**'
       - 'backend/shared/Versioned*.mo'
       - 'frontend/src/live/versioned*.ts'
       - 'frontend/scripts/test-versioned-club-pii-replica.mjs'
+      - 'frontend/scripts/test-gallery-*-replica.mjs'
       - '.github/workflows/test-dev-versioned-club-pii.yml'
   workflow_dispatch:
 
@@ -30,7 +32,7 @@ jobs:
           npm install -g ic-mops@3.8.0 --no-audit --no-fund
           node scripts/ensure-frontend-deps.mjs
           (cd frontend && node node_modules/@dfinity/pic/postinstall.mjs)
-          for domain in club_domain pii_access_control media_blob_store; do
+          for domain in club_domain pii_access_control media_blob_store media_metadata notification_queue vault_domain; do
             (cd "backend/$domain" && mops install)
           done
       - name: Check the affected Candid contracts
@@ -52,6 +54,30 @@ jobs:
       - name: Exercise name and photo rotation on the disposable replica
         working-directory: frontend
         run: IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc" node scripts/test-versioned-club-pii-replica.mjs
+      - name: Fetch pinned pre-index gallery fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/blobs/c31adb8d90904a25f4e83b107c7a1941c465a3f0" --jq .content |
+            base64 --decode > "$RUNNER_TEMP/gallery-preindex.wasm"
+      - name: Verify that notified members can open gallery uploads
+        run: |
+          MOC="$HOME/.cache/mops/moc/1.16.1/moc"
+          mkdir -p backend/club_domain/.mops/.build
+          cp "$RUNNER_TEMP/club_domain.wasm" backend/club_domain/.mops/.build/club_domain.wasm
+          for domain in media_metadata notification_queue vault_domain; do
+            (
+              cd "backend/$domain"
+              mkdir -p .mops/.build
+              "$MOC" $(mops sources --no-install) --enhanced-migration src/backend/migrations --idl -o ".mops/.build/$domain.wasm" src/main.mo
+            )
+          done
+          cmp backend/media_metadata/media_metadata.did backend/media_metadata/.mops/.build/media_metadata.did
+          "$MOC" --default-persistent-actors -o "$RUNNER_TEMP/gallery-store.wasm" backend/media_metadata/test/galleryStore.mo
+          cd frontend
+          export POCKET_IC_BIN="$PWD/node_modules/@dfinity/pic/pocket-ic"
+          GALLERY_STORE_WASM="$RUNNER_TEMP/gallery-store.wasm" node scripts/test-gallery-completion-replica.mjs
+          GALLERY_PREINDEX_WASM="$RUNNER_TEMP/gallery-preindex.wasm" node scripts/test-gallery-paging-replica.mjs
       - name: Verify encryption scopes and legacy frontend paths
         working-directory: frontend
         run: npm run test:single -- src/live/accountEncryptionContent.test.ts src/live/devPiiRecovery.test.ts src/live/privateProfileNames.test.ts src/live/versionedClubAudience.test.ts src/components/media/IcpUploadPhotoSheet.navigation.test.tsx
