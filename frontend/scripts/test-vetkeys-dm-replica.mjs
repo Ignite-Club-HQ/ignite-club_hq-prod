@@ -314,6 +314,7 @@ try {
   assert.equal(groupPage.messages[0].sender.toText(), groupSender.toText());
   assert.equal(groupPage.messages[0].body, groupBody.wire);
   assert.deepEqual(groupBody.ciphertext.decrypt(await threadKey(bob, standardGroup, standardEpoch)), groupBody.clear);
+  ok(await as(chat, bob).mark_read(standardGroup, groupReceipt.id));
 
   assert.deepEqual(await as(chat, bob).list_club_admin_threads("thread-fixture"), [], "Listing never creates a member thread");
   const staffThread = ok(await as(chat, clubAdmin).ensure_club_admin_thread("thread-fixture", clubAdmin)).id;
