@@ -14,7 +14,7 @@ vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: vi.
 vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
 vi.mock("@/live/privateChat/automaticSetup", () => ({ isAutomaticDevTarget: () => true, readEncryptedDmPreview: f.preview }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
-import { fetchIcpDirectConversations, prepareOlderEncryptedInboxPreviews } from "./inboxPreviewSources";
+import { fetchIcpDirectConversations } from "./inboxPreviewSources";
 import { filterInboxDirectMessages } from "./inboxFilterPolicy";
 import { buildDirectMessageInboxConversation } from "./inboxConversationBuilders";
 import { withDecryptedInboxPreviews } from "./decryptedInboxPreviews";
@@ -28,38 +28,20 @@ describe("confirmed encrypted DM inbox rows", () => {
     f.inbox.mockResolvedValue({ Ok: [{ conversation_id: "dm", peer: { toText: () => "peer" }, last_message_at_ms: 2_000n, message_count: 1n }] });
   });
 
-  it("waits for the latest saved DM preview on sign-in without caching its text in inbox metadata", async () => {
-    let release!: (message: unknown) => void;
-    f.preview.mockReturnValue(new Promise(resolve => { release = resolve; }));
-    const loaded = vi.fn();
-    const pending = fetchIcpDirectConversations("me", () => []).then(rows => { loaded(); return rows; });
-    await vi.waitFor(() => expect(f.preview).toHaveBeenCalledWith(expect.anything(), "me", "dm"));
-    expect(loaded).not.toHaveBeenCalled();
-    expect(f.recent).not.toHaveBeenCalled();
-    expect(f.latest).not.toHaveBeenCalled();
-    release({ body: "Latest authenticated reply", author: "peer", sentAtMs: 2_000 });
-    const rows = await pending;
-    expect(rows[0]).toMatchObject({ id: "dm", other_user: { id: "peer" },
-      last_message: { text: "", encrypted_preview_loading: true, encrypted_message_count: 1 } });
-    expect(filterInboxDirectMessages({ conversations: rows, query: "", drafts: {}, isSupportUser: () => false })).toEqual(rows);
-  });
-
-  it("keeps the saved DM if this device cannot decrypt its preview", async () => {
-    f.preview.mockRejectedValue(new Error("Verification unavailable"));
-    const [row] = await fetchIcpDirectConversations("me", () => []);
-    expect(row.last_message).toMatchObject({ text: "", author_id: null, encrypted_message_count: 1 });
-    expect(row.updated_at).toBe(new Date(2_000).toISOString());
-  });
-
-  it("unlocks older previews on the full inbox without rereading the activity inventory", async () => {
+  it("loads every authorized saved row without reading or decrypting message bodies", async () => {
+    f.preview.mockReturnValue(new Promise(() => undefined));
     f.inbox.mockResolvedValue({ Ok: Array.from({ length: 10 }, (_, index) => ({
       conversation_id: `dm-${index}`, peer: { toText: () => "peer" }, last_message_at_ms: BigInt(2_000 - index), message_count: 1n,
     })) });
-    const conversations = await fetchIcpDirectConversations("me", () => []);
-    expect(f.preview).toHaveBeenCalledTimes(8);
-    await prepareOlderEncryptedInboxPreviews("me", conversations, () => true);
+    const rows = await fetchIcpDirectConversations("me", () => []);
+    expect(rows).toHaveLength(10);
+    expect(rows[0]).toMatchObject({ id: "dm-0", updated_at: new Date(2_000).toISOString(),
+      other_user: { id: "peer" }, last_message: { text: "", author_id: null, encrypted_message_count: 1 } });
+    expect(filterInboxDirectMessages({ conversations: rows, query: "", drafts: {}, isSupportUser: () => false })).toEqual(rows);
     expect(f.inbox).toHaveBeenCalledOnce();
-    expect(f.preview.mock.calls.slice(8).map(([, , id]) => id)).toEqual(["dm-8", "dm-9"]);
+    expect(f.recent).not.toHaveBeenCalled();
+    expect(f.latest).not.toHaveBeenCalled();
+    expect(f.preview).not.toHaveBeenCalled();
   });
 
   it("renders known text as soon as it is available while retaining the server inbox activity", async () => {

@@ -40,6 +40,14 @@ export const idlFactory = ({ IDL }) => {
     'shredded_at' : IDL.Nat64,
     'key_destroyed' : IDL.Bool,
   });
+  const EncryptionUnlockProof = IDL.Record({
+    'signature' : IDL.Vec(IDL.Nat8),
+    'counter' : IDL.Nat64,
+    'generation' : IDL.Nat64,
+    'device' : IDL.Vec(IDL.Nat8),
+    'revision' : IDL.Nat64,
+    'expires_at' : IDL.Nat64,
+  });
   const EncryptedPii = IDL.Record({
     'master_key_id' : IDL.Text,
     'ciphertext' : IDL.Vec(IDL.Nat8),
@@ -99,6 +107,34 @@ export const idlFactory = ({ IDL }) => {
     'closing' : IDL.Bool,
     'receiver' : IDL.Principal,
   });
+  const Pilot = IDL.Record({
+    'first_day' : IDL.Nat,
+    'club' : IDL.Text,
+    'authority' : IDL.Principal,
+  });
+  const Feature = IDL.Variant({
+    'private_record' : IDL.Null,
+    'account_unlock' : IDL.Null,
+    'scoped_names' : IDL.Null,
+    'private_media' : IDL.Null,
+    'direct_message' : IDL.Null,
+    'thread' : IDL.Null,
+    'club_photos' : IDL.Null,
+    'admin_names' : IDL.Null,
+    'individual_names' : IDL.Null,
+    'club_names' : IDL.Null,
+  });
+  const Attribution = IDL.Variant({
+    'club' : IDL.Null,
+    'unresolved' : IDL.Null,
+  });
+  const Count = IDL.Record({
+    'feature' : Feature,
+    'submitted' : IDL.Nat,
+    'confirmed' : IDL.Nat,
+    'attribution' : Attribution,
+  });
+  const Day = IDL.Record({ 'day' : IDL.Nat, 'counts' : IDL.Vec(Count) });
   const Main = IDL.Service({
     'activate_private_name_preparation' : IDL.Func(
         [Request],
@@ -115,6 +151,11 @@ export const idlFactory = ({ IDL }) => {
     'complete_private_name_release_fence' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : Receipt__3, 'Err' : IDL.Text })],
+        [],
+      ),
+    'configure_vetkeys_cost_pilot' : IDL.Func(
+        [IDL.Text, IDL.Principal, IDL.Nat],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'cycles_balance' : IDL.Func([], [IDL.Nat], ['query']),
@@ -146,6 +187,24 @@ export const idlFactory = ({ IDL }) => {
     'freeze_private_name_preparation' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_account_unlock_verification_key' : IDL.Func(
+        [],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_account_unlock_vetkey' : IDL.Func(
+        [IDL.Vec(IDL.Nat8), EncryptionUnlockProof],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'account_id' : IDL.Text,
+              'encrypted_key' : IDL.Vec(IDL.Nat8),
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
         [],
       ),
     'get_club_media_vetkey' : IDL.Func(
@@ -306,6 +365,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : ClubMediaAuthority, 'Err' : IDL.Text })],
         [],
       ),
+    'read_dev_cached_pii_audience_access' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Bool],
+        [],
+      ),
     'read_dev_private_club_name_replica_coverage' : IDL.Func(
         [IDL.Vec(IDL.Principal), IDL.Text],
         [
@@ -375,6 +439,19 @@ export const idlFactory = ({ IDL }) => {
     'read_removed_private_club_name_receipt' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Opt(Receipt__1), 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_vetkeys_cost_pilot' : IDL.Func(
+        [IDL.Nat, IDL.Nat],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'pilot' : IDL.Opt(Pilot),
+              'daily' : IDL.Vec(Day),
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
         [],
       ),
     'refresh_private_app_admin_name_lifecycle' : IDL.Func(

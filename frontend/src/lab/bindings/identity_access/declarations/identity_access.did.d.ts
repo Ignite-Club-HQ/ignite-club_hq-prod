@@ -148,6 +148,19 @@ export interface Cursor {
 export type DenialReason = { 'Erased' : null } |
   { 'Rekeyed' : null } |
   { 'Unlinked' : null };
+export type DeviceChange = { 'Add' : { 'device' : Uint8Array } } |
+  { 'RotateRecovery' : { 'new_recovery_key' : Uint8Array } } |
+  { 'Revoke' : { 'device' : Uint8Array } } |
+  { 'Initialize' : { 'recovery_key' : Uint8Array, 'device' : Uint8Array } } |
+  { 'Recover' : { 'device' : Uint8Array, 'new_recovery_key' : Uint8Array } };
+export interface DeviceChangeProof {
+  'signature' : Uint8Array,
+  'device_signature' : [] | [Uint8Array],
+  'signer' : Uint8Array,
+  'change' : DeviceChange,
+  'revision' : bigint,
+  'expires_at' : bigint,
+}
 export interface DirectoryAcceptanceCheck {
   'verified_current' : boolean,
   'snapshot_verified' : boolean,
@@ -168,6 +181,11 @@ export interface DirectoryConfigurationReadback {
   'sources' : Array<[string, Principal]>,
   'app_enabled' : boolean,
 }
+export interface DmEncryptionRecipient {
+  'principal' : Principal,
+  'generation' : bigint,
+  'account' : string,
+}
 export interface Domain { 'domain' : string, 'canister' : Principal }
 export interface DomainPlacement {
   'domain' : string,
@@ -186,6 +204,32 @@ export interface Draft {
 }
 export type EligibilityDecision = { 'Eligible' : null } |
   { 'Denied' : null };
+export interface EncryptionDevice {
+  'public_key' : Uint8Array,
+  'enrolled_by' : Principal,
+  'unlock_counter' : bigint,
+}
+export interface EncryptionDevices {
+  'key_generation' : bigint,
+  'recovery_key' : [] | [Uint8Array],
+  'revision' : bigint,
+  'devices' : Array<EncryptionDevice>,
+}
+export interface EncryptionUnlockLease {
+  'account_id' : string,
+  'account_version' : bigint,
+  'pilot_revision' : bigint,
+  'revision' : bigint,
+  'expires_at' : bigint,
+}
+export interface EncryptionUnlockProof {
+  'signature' : Uint8Array,
+  'counter' : bigint,
+  'generation' : bigint,
+  'device' : Uint8Array,
+  'revision' : bigint,
+  'expires_at' : bigint,
+}
 /**
  * A Pro entitlement granted to a principal from an IAP (App Store) receipt
  * or a governor/verifier write. `transaction_id` is the Apple transaction
@@ -290,6 +334,11 @@ export interface MemoryStats {
   'memory_bytes' : bigint,
   'stable_bytes' : bigint,
   'heap_bytes' : bigint,
+}
+export interface MyEncryptionDevices {
+  'account_id' : string,
+  'pilot_revision' : bigint,
+  'registry' : EncryptionDevices,
 }
 export interface OpenCloudAccountNameDiagnostic {
   'account_id' : string,
@@ -483,103 +532,111 @@ export type Result_11 = { 'Ok' : Intent_1 } |
   { 'Err' : string };
 export type Result_12 = { 'Ok' : ExternalSiteBinding } |
   { 'Err' : string };
-export type Result_13 = { 'Ok' : boolean } |
+export type Result_13 = { 'Ok' : EncryptionDevices } |
   { 'Err' : string };
-export type Result_14 = { 'Ok' : DirectoryAcceptanceCheck } |
+export type Result_14 = { 'Ok' : boolean } |
   { 'Err' : string };
-export type Result_15 = { 'Ok' : Receipt_2 } |
+export type Result_15 = { 'Ok' : DirectoryAcceptanceCheck } |
   { 'Err' : string };
-export type Result_16 = { 'Ok' : Completion } |
+export type Result_16 = { 'Ok' : Receipt_2 } |
   { 'Err' : string };
-export type Result_17 = { 'Ok' : Array<SourceBinding> } |
+export type Result_17 = { 'Ok' : Completion } |
   { 'Err' : string };
-export type Result_18 = { 'Ok' : Profile } |
+export type Result_18 = { 'Ok' : Array<SourceBinding> } |
   { 'Err' : string };
-export type Result_19 = { 'Ok' : State } |
+export type Result_19 = { 'Ok' : EncryptionUnlockLease } |
   { 'Err' : string };
 export type Result_2 = { 'Ok' : null } |
   { 'Err' : string };
-export type Result_20 = { 'Ok' : Array<ExternalSiteBinding> } |
+export type Result_20 = { 'Ok' : Profile } |
   { 'Err' : string };
-export type Result_21 = { 'Ok' : Array<Entitlement> } |
+export type Result_21 = { 'Ok' : State } |
   { 'Err' : string };
-export type Result_22 = { 'Ok' : [] | [TermsAcceptance] } |
+export type Result_22 = { 'Ok' : Array<ExternalSiteBinding> } |
   { 'Err' : string };
-export type Result_23 = { 'Ok' : AdminAccountPage } |
+export type Result_23 = { 'Ok' : Array<Entitlement> } |
   { 'Err' : string };
-export type Result_24 = { 'Ok' : ConversionPage } |
+export type Result_24 = { 'Ok' : [] | [TermsAcceptance] } |
   { 'Err' : string };
-export type Result_25 = { 'Ok' : Array<RoleGrant> } |
+export type Result_25 = { 'Ok' : AdminAccountPage } |
   { 'Err' : string };
-export type Result_26 = { 'Ok' : Ticket } |
+export type Result_26 = { 'Ok' : ConversionPage } |
   { 'Err' : string };
-export type Result_27 = { 'Ok' : Uint8Array } |
+export type Result_27 = { 'Ok' : Array<RoleGrant> } |
   { 'Err' : string };
-export type Result_28 = { 'Ok' : Draft } |
+export type Result_28 = { 'Ok' : Ticket } |
   { 'Err' : string };
-export type Result_29 = { 'Ok' : Array<ProfileSearchResult> } |
+export type Result_29 = { 'Ok' : Uint8Array } |
   { 'Err' : string };
 export type Result_3 = { 'Ok' : Receipt } |
   { 'Err' : string };
-export type Result_30 = { 'Ok' : Evidence } |
+export type Result_30 = { 'Ok' : Draft } |
   { 'Err' : string };
-export type Result_31 = { 'Ok' : Array<[string, string]> } |
+export type Result_31 = { 'Ok' : Array<ProfileSearchResult> } |
   { 'Err' : string };
-export type Result_32 = { 'Ok' : GuardianProfilePage } |
+export type Result_32 = { 'Ok' : [] | [Array<DmEncryptionRecipient>] } |
   { 'Err' : string };
-export type Result_33 = { 'Ok' : MemberAdmission } |
+export type Result_33 = { 'Ok' : Evidence } |
   { 'Err' : string };
-export type Result_34 = { 'Ok' : DirectoryConfigurationReadback } |
+export type Result_34 = { 'Ok' : Array<[string, string]> } |
   { 'Err' : string };
-export type Result_35 = { 'Ok' : ReleasedReply } |
+export type Result_35 = { 'Ok' : GuardianProfilePage } |
   { 'Err' : string };
-export type Result_36 = { 'Ok' : Reply } |
+export type Result_36 = { 'Ok' : MemberAdmission } |
   { 'Err' : string };
-export type Result_37 = { 'Ok' : Array<OpenCloudAccountNameDiagnostic> } |
+export type Result_37 = { 'Ok' : DirectoryConfigurationReadback } |
   { 'Err' : string };
-export type Result_38 = { 'Ok' : Array<PrincipalEligibility> } |
+export type Result_38 = { 'Ok' : MyEncryptionDevices } |
   { 'Err' : string };
-export type Result_39 = { 'Ok' : PrincipalEligibility } |
+export type Result_39 = { 'Ok' : ReleasedReply } |
   { 'Err' : string };
 export type Result_4 = { 'Ok' : OwnershipProgress } |
   { 'Err' : string };
-export type Result_40 = { 'Ok' : AccountInventoryPage } |
+export type Result_40 = { 'Ok' : Reply } |
   { 'Err' : string };
-export type Result_41 = { 'Ok' : [] | [ApprovalReceipt] } |
+export type Result_41 = { 'Ok' : Array<OpenCloudAccountNameDiagnostic> } |
   { 'Err' : string };
-export type Result_42 = { 'Ok' : WriterReceipt } |
+export type Result_42 = { 'Ok' : Array<PrincipalEligibility> } |
   { 'Err' : string };
-export type Result_43 = { 'Ok' : RemovalInventory } |
+export type Result_43 = { 'Ok' : PrincipalEligibility } |
   { 'Err' : string };
-export type Result_44 = { 'Ok' : State_1 } |
+export type Result_44 = { 'Ok' : AccountInventoryPage } |
   { 'Err' : string };
-export type Result_45 = { 'Ok' : ProductionCommissioningEvidence } |
+export type Result_45 = { 'Ok' : [] | [ApprovalReceipt] } |
   { 'Err' : string };
-export type Result_46 = { 'Ok' : Lifecycle } |
+export type Result_46 = { 'Ok' : WriterReceipt } |
   { 'Err' : string };
-export type Result_47 = { 'Ok' : RemovalHistoryManifest } |
+export type Result_47 = { 'Ok' : RemovalInventory } |
   { 'Err' : string };
-export type Result_48 = { 'Ok' : RemovalHistoryPage } |
+export type Result_48 = { 'Ok' : State_1 } |
   { 'Err' : string };
-export type Result_49 = { 'Ok' : Principal } |
+export type Result_49 = { 'Ok' : ProductionCommissioningEvidence } |
   { 'Err' : string };
 export type Result_5 = { 'Ok' : Progress } |
   { 'Err' : string };
-export type Result_50 = { 'Ok' : DirectoryCleanup } |
+export type Result_50 = { 'Ok' : Lifecycle } |
   { 'Err' : string };
-export type Result_51 = { 'Ok' : number } |
+export type Result_51 = { 'Ok' : RemovalHistoryManifest } |
   { 'Err' : string };
-export type Result_52 = { 'Ok' : Entitlement } |
+export type Result_52 = { 'Ok' : RemovalHistoryPage } |
   { 'Err' : string };
-export type Result_53 = { 'Ok' : PrivacyConsent } |
+export type Result_53 = { 'Ok' : Principal } |
   { 'Err' : string };
-export type Result_54 = { 'Ok' : TermsAcceptance } |
+export type Result_54 = { 'Ok' : DirectoryCleanup } |
   { 'Err' : string };
-export type Result_55 = { 'Ok' : SoftDeletion } |
+export type Result_55 = { 'Ok' : number } |
   { 'Err' : string };
-export type Result_56 = { 'Ok' : Array<Receipt> } |
+export type Result_56 = { 'Ok' : Entitlement } |
+  { 'Err' : string };
+export type Result_57 = { 'Ok' : PrivacyConsent } |
+  { 'Err' : string };
+export type Result_58 = { 'Ok' : TermsAcceptance } |
+  { 'Err' : string };
+export type Result_59 = { 'Ok' : SoftDeletion } |
   { 'Err' : string };
 export type Result_6 = { 'Ok' : WriteWindow } |
+  { 'Err' : string };
+export type Result_60 = { 'Ok' : Array<Receipt> } |
   { 'Err' : string };
 export type Result_7 = { 'Ok' : CleanupAccount } |
   { 'Err' : string };
@@ -822,15 +879,16 @@ export interface _SERVICE {
   'begin_private_name_write_window' : ActorMethod<[string, bigint], Result_6>,
   'bind_external_site' : ActorMethod<[string, string, string], Result_12>,
   'cancel_account_deletion' : ActorMethod<[string], Result_2>,
-  'check_field_access' : ActorMethod<[string, string], Result_13>,
+  'change_my_encryption_devices' : ActorMethod<[DeviceChangeProof], Result_13>,
+  'check_field_access' : ActorMethod<[string, string], Result_14>,
   /**
    * Governor-only real acceptance check. Two separated complete consensus
    * revision scans bracket a shared snapshot instant; independent management
    * history rejects upgrade/restore ABA, including restoration of identity.
    */
-  'check_membership_directory_acceptance' : ActorMethod<[], Result_14>,
+  'check_membership_directory_acceptance' : ActorMethod<[], Result_15>,
   'close_private_name_write_window' : ActorMethod<[string], Result_6>,
-  'commission_fresh_opencloud_dev' : ActorMethod<[Expectation], Result_15>,
+  'commission_fresh_opencloud_dev' : ActorMethod<[Expectation], Result_16>,
   /**
    * Existing-account PROD commissioning is deliberately narrower than the
    * mainnet signed inventory protocol: it releases ordinary admission only.
@@ -839,17 +897,21 @@ export interface _SERVICE {
    * Accounts, profiles, roles, aliases and PII are never reset or inspected as
    * commissioning evidence, so the three existing accounts remain intact.
    */
-  'commission_opencloud_prod_admission' : ActorMethod<[Expectation], Result_15>,
+  'commission_opencloud_prod_admission' : ActorMethod<[Expectation], Result_16>,
   'commit_account_deletion' : ActorMethod<[string], Result_2>,
   'commit_private_name_suspension' : ActorMethod<[string], Result_11>,
   /**
    * Terminal fencing evidence only. Retain all data, intent, subject fences,
    * placement locks and recovery history. This endpoint remains rehearsal-only.
    */
-  'complete_account_removal_fencing' : ActorMethod<[string], Result_16>,
+  'complete_account_removal_fencing' : ActorMethod<[string], Result_17>,
   'complete_private_name_suspension_sink' : ActorMethod<
     [string, Principal],
     Result_11
+  >,
+  'configure_encryption_device_pilot' : ActorMethod<
+    [string, Principal, boolean],
+    Result_2
   >,
   /**
    * Configures transport only. Does not enable a public reader or certify
@@ -857,14 +919,22 @@ export interface _SERVICE {
    */
   'configure_membership_directory' : ActorMethod<
     [Binding, Array<Principal>, bigint],
-    Result_17
+    Result_18
+  >,
+  'confirm_encryption_unlock' : ActorMethod<
+    [Principal, EncryptionUnlockLease],
+    Result_2
+  >,
+  'consume_encryption_unlock' : ActorMethod<
+    [Principal, Uint8Array, EncryptionUnlockProof],
+    Result_19
   >,
   /**
    * Publishes a verified PII reference over a plaintext display name. Runs only
    * inside the coordinated writer window so the privacy locks are held while
    * names move; bumps removal history so retained readbacks re-verify.
    */
-  'convert_profile_name' : ActorMethod<[string, string], Result_18>,
+  'convert_profile_name' : ActorMethod<[string, string], Result_20>,
   /**
    * Public: remaining cycles (shown in admin settings).
    */
@@ -883,21 +953,21 @@ export interface _SERVICE {
    * Release permission is identity-owned, not a browser flag or saved report.
    * Repeating an acknowledged release is safe; a different release is refused.
    */
-  'enable_membership_directory' : ActorMethod<[string], Result_14>,
+  'enable_membership_directory' : ActorMethod<[string], Result_15>,
   'erase_account' : ActorMethod<[string], Result_2>,
-  'export_state' : ActorMethod<[], Result_19>,
+  'export_state' : ActorMethod<[], Result_21>,
   'finish_private_name_preparation' : ActorMethod<[Request_1], Result_2>,
   'freeze_private_name_preparation' : ActorMethod<[Request_1], Result_2>,
-  'get_external_bindings' : ActorMethod<[string], Result_20>,
+  'get_external_bindings' : ActorMethod<[string], Result_22>,
   /**
    * The caller's own entitlement records (active and expired).
    */
-  'get_my_entitlements' : ActorMethod<[], Result_21>,
-  'get_privacy_consent' : ActorMethod<[string, string], Result_13>,
+  'get_my_entitlements' : ActorMethod<[], Result_23>,
+  'get_privacy_consent' : ActorMethod<[string, string], Result_14>,
   /**
    * The caller's own profile, or an error when none has been set yet.
    */
-  'get_profile' : ActorMethod<[], Result_18>,
+  'get_profile' : ActorMethod<[], Result_20>,
   /**
    * Batch profile lookup by account id (principal text / user id), used by
    * the frontend profile cache to resolve many ids in one round trip.
@@ -908,7 +978,7 @@ export interface _SERVICE {
    * The terms acceptance record for an arbitrary account: the account owner
    * or the governor only.
    */
-  'get_terms_acceptance' : ActorMethod<[string], Result_22>,
+  'get_terms_acceptance' : ActorMethod<[string], Result_24>,
   'grant_role' : ActorMethod<
     [string, string, [] | [string], [] | [string]],
     Result_2
@@ -928,13 +998,13 @@ export interface _SERVICE {
    * True when `principal` holds any non-expired Pro entitlement. Callable by
    * any authenticated principal (boolean only, no entitlement detail leaked).
    */
-  'is_pro' : ActorMethod<[Principal], Result_13>,
+  'is_pro' : ActorMethod<[Principal], Result_14>,
   /**
    * Bounded authenticated admin directory; full export stays governor-only.
    */
   'list_admin_accounts' : ActorMethod<
     [string, [] | [string], number],
-    Result_23
+    Result_25
   >,
   /**
    * Bounded governor paging over every profile, sorted by account id with an
@@ -943,7 +1013,7 @@ export interface _SERVICE {
    */
   'list_profiles_for_conversion' : ActorMethod<
     [[] | [string], number],
-    Result_24
+    Result_26
   >,
   /**
    * Public: live memory reading for the admin health page.
@@ -952,31 +1022,31 @@ export interface _SERVICE {
   /**
    * Every role grant held by the caller, across all clubs/teams.
    */
-  'my_roles' : ActorMethod<[], Result_25>,
+  'my_roles' : ActorMethod<[], Result_27>,
   /**
    * The caller's own terms acceptance record, or `None` when they have never
    * accepted (used by the legal re-acceptance gate for Internet Identity
    * users).
    */
-  'my_terms_acceptance' : ActorMethod<[], Result_22>,
+  'my_terms_acceptance' : ActorMethod<[], Result_24>,
   'open_private_name_writer_window' : ActorMethod<[Request_1], Result_2>,
   /**
    * Separate governor-only trust pin for the already-released deletion timing
    * protocol. Existing history/lifecycle gates remain unchanged.
    */
   'pin_owner_test_deletion_registry' : ActorMethod<[Binding], Result_2>,
-  'prepare_account_deletion' : ActorMethod<[string, bigint], Result_26>,
+  'prepare_account_deletion' : ActorMethod<[string, bigint], Result_28>,
   'prepare_private_name_suspension_sink' : ActorMethod<
     [string, Principal],
     Result_11
   >,
   'production_account_approval_encoding' : ActorMethod<
     [ApprovalBody_1],
-    Result_27
+    Result_29
   >,
   'production_account_approval_signing_bytes' : ActorMethod<
     [ApprovalBody_1],
-    Result_27
+    Result_29
   >,
   /**
    * Signed closed-only inventory bootstrap: inspect candidate pins before any write.
@@ -985,42 +1055,46 @@ export interface _SERVICE {
     [SignedApproval_1],
     Result_8
   >,
-  'publish_approved_private_name' : ActorMethod<[string, string], Result_18>,
-  'read_account_removal_completion' : ActorMethod<[string], Result_16>,
+  'publish_approved_private_name' : ActorMethod<[string, string], Result_20>,
+  'read_account_removal_completion' : ActorMethod<[string], Result_17>,
   'read_account_removal_intent' : ActorMethod<[string], Result_9>,
   /**
    * Fresh governor-only commissioning readback; stored approval alone is not
    * effectiveness. Authenticate all receiver modes and the independent witness.
    */
-  'read_active_production_account_protection' : ActorMethod<[], Result_28>,
+  'read_active_production_account_protection' : ActorMethod<[], Result_30>,
   /**
    * Additive candidate reader for scoped client-side name matching. It does not
    * enable a privacy cutover or use the unreleased membership directory index.
    */
   'read_club_profiles' : ActorMethod<
     [Principal, string, Array<Principal>],
-    Result_29
+    Result_31
   >,
-  'read_fresh_opencloud_dev_commissioning' : ActorMethod<[], Result_15>,
-  'read_group_inventory_evidence' : ActorMethod<[bigint], Result_30>,
+  'read_dev_dm_encryption_recipients' : ActorMethod<
+    [Principal, Principal],
+    Result_32
+  >,
+  'read_fresh_opencloud_dev_commissioning' : ActorMethod<[], Result_16>,
+  'read_group_inventory_evidence' : ActorMethod<[bigint], Result_33>,
   /**
    * Governor-only narrow opening evidence, not a lifecycle release or grant.
    */
-  'read_group_opening_configuration' : ActorMethod<[], Result_31>,
+  'read_group_opening_configuration' : ActorMethod<[], Result_34>,
   /**
    * Exact-child bounded directory traversal for device-side encrypted matching.
    * Rehearsal only until the PII guardian audience and release acceptance pass.
    */
   'read_guardian_profile_candidates' : ActorMethod<
     [Principal, string, [] | [Cursor]],
-    Result_32
+    Result_35
   >,
   /**
    * Final retained-match readback, without rescanning or deriving keys twice.
    */
   'read_guardian_profiles' : ActorMethod<
     [Principal, string, Array<Principal>, bigint],
-    Result_29
+    Result_31
   >,
   /**
    * Only configured canisters may ask for another caller's links. No browser
@@ -1033,11 +1107,12 @@ export interface _SERVICE {
    * await so suspensions, deletion tickets and unlink fences remain current.
    * Missing account aliases never turn a denied eligibility into an admission.
    */
-  'read_member_admission' : ActorMethod<[Principal], Result_33>,
-  'read_membership_directory_configuration' : ActorMethod<[], Result_34>,
+  'read_member_admission' : ActorMethod<[Principal], Result_36>,
+  'read_membership_directory_configuration' : ActorMethod<[], Result_37>,
+  'read_my_encryption_devices' : ActorMethod<[], Result_38>,
   'read_my_membership_directory' : ActorMethod<
     [bigint, [] | [Token]],
-    Result_35
+    Result_39
   >,
   /**
    * Caller-private diagnostic, not the release/current reader. The actor never
@@ -1046,9 +1121,9 @@ export interface _SERVICE {
    */
   'read_my_membership_directory_diagnostic' : ActorMethod<
     [bigint, [] | [Token]],
-    Result_36
+    Result_40
   >,
-  'read_opencloud_prod_admission_commissioning' : ActorMethod<[], Result_15>,
+  'read_opencloud_prod_admission_commissioning' : ActorMethod<[], Result_16>,
   /**
    * Governor-only, bounded PROD diagnostics for incomplete sign-ups. It returns
    * no plaintext, ciphertext, vetKey or avatar and never registers a profile.
@@ -1057,68 +1132,68 @@ export interface _SERVICE {
    */
   'read_opencloud_prod_name_diagnostics' : ActorMethod<
     [Array<string>],
-    Result_37
+    Result_41
   >,
   /**
    * Only the pinned router may check a human before owner-test creation. This
    * narrow predicate neither registers a reader nor releases global admission.
    */
-  'read_owner_test_creation_eligible' : ActorMethod<[Principal], Result_13>,
-  'read_principal_eligibilities' : ActorMethod<[Array<Principal>], Result_38>,
+  'read_owner_test_creation_eligible' : ActorMethod<[Principal], Result_14>,
+  'read_principal_eligibilities' : ActorMethod<[Array<Principal>], Result_42>,
   /**
    * Consensus reads; never create an account or grant resource permissions.
    * Versions are account-scoped evidence, NOT globally atomic access tokens.
    */
-  'read_principal_eligibility' : ActorMethod<[Principal], Result_39>,
+  'read_principal_eligibility' : ActorMethod<[Principal], Result_43>,
   'read_private_name_account_inventory' : ActorMethod<
     [string, Request_1, [] | [AccountInventoryCursor], number],
-    Result_40
+    Result_44
   >,
   'read_private_name_cleanup_account' : ActorMethod<[Principal], Result_7>,
-  'read_private_name_conversion_approval' : ActorMethod<[string], Result_41>,
-  'read_private_name_preparation' : ActorMethod<[Request_1], Result_42>,
-  'read_private_name_preparation_topology' : ActorMethod<[], Result_43>,
-  'read_private_name_source_digest' : ActorMethod<[string], Result_27>,
+  'read_private_name_conversion_approval' : ActorMethod<[string], Result_45>,
+  'read_private_name_preparation' : ActorMethod<[Request_1], Result_46>,
+  'read_private_name_preparation_topology' : ActorMethod<[], Result_47>,
+  'read_private_name_source_digest' : ActorMethod<[string], Result_29>,
   'read_private_name_suspension' : ActorMethod<[string], Result_11>,
   'read_private_name_write_window' : ActorMethod<[string], Result_6>,
-  'read_private_name_writer_window' : ActorMethod<[Request_1], Result_42>,
+  'read_private_name_writer_window' : ActorMethod<[Request_1], Result_46>,
   'read_private_profile_name_authorization' : ActorMethod<
     [Principal, Array<Principal>, Scope],
-    Result_29
+    Result_31
   >,
-  'read_production_account_authorization' : ActorMethod<[], Result_44>,
+  'read_production_account_authorization' : ActorMethod<[], Result_48>,
   'read_production_account_history_revision' : ActorMethod<[], Result_8>,
   'read_production_account_removal_generation' : ActorMethod<[], Result_8>,
   'read_production_account_runtime_version' : ActorMethod<[], Result_8>,
   /**
    * Bounded, governor-only commissioning evidence; never grants recovery or reads.
    */
-  'read_production_commissioning_evidence' : ActorMethod<[], Result_45>,
+  'read_production_commissioning_evidence' : ActorMethod<[], Result_49>,
   /**
    * Governor-only management lifecycle read; no control mutation or user data.
    */
-  'read_production_receiver_lifecycle' : ActorMethod<[Principal], Result_46>,
+  'read_production_receiver_lifecycle' : ActorMethod<[Principal], Result_50>,
   /**
    * Local-only consensus recovery evidence. Reader lists/club receipts are NOT
    * a complete deployment inventory or an in-flight drain acknowledgement.
    */
-  'read_removal_history_manifest' : ActorMethod<[], Result_47>,
+  'read_removal_history_manifest' : ActorMethod<[], Result_51>,
   'read_removal_history_page' : ActorMethod<
     [bigint, RemovalHistoryCursor, number],
-    Result_48
+    Result_52
   >,
-  'read_removal_inventory_evidence' : ActorMethod<[bigint], Result_43>,
+  'read_removal_inventory_evidence' : ActorMethod<[bigint], Result_47>,
   /**
    * Authenticated consensus capability: returns only the operator-pinned own-name
    * authority, never a browser-selected sink or authorization for other people.
    */
-  'read_secure_name_authority' : ActorMethod<[], Result_49>,
+  'read_secure_name_authority' : ActorMethod<[], Result_53>,
   /**
    * Subject-bound consensus ownership read; never implicitly registers an account.
    */
   'read_service_account' : ActorMethod<[Principal], Result>,
-  'reclaim_membership_directory' : ActorMethod<[], Result_50>,
-  'reconcile_pending_recovery_records' : ActorMethod<[number], Result_51>,
+  'reclaim_membership_directory' : ActorMethod<[], Result_54>,
+  'reconcile_pending_recovery_records' : ActorMethod<[number], Result_55>,
   /**
    * Caller-authenticated: redeems a signed attestation minted by the
    * session-free IAP verification endpoint after it confirms an Apple
@@ -1134,7 +1209,7 @@ export interface _SERVICE {
    */
   'redeem_entitlement' : ActorMethod<
     [string, string, bigint, string, string],
-    Result_52
+    Result_56
   >,
   'register_account' : ActorMethod<[], Result>,
   /**
@@ -1170,7 +1245,7 @@ export interface _SERVICE {
    */
   'review_production_account_inventory' : ActorMethod<
     [Expectation, bigint],
-    Result_28
+    Result_30
   >,
   /**
    * Governor-only production authorization draft. Never stores reader grants or
@@ -1178,7 +1253,7 @@ export interface _SERVICE {
    */
   'review_production_account_protection' : ActorMethod<
     [Expectation, bigint],
-    Result_28
+    Result_30
   >,
   'revoke' : ActorMethod<[Principal, bigint], Result>,
   /**
@@ -1202,7 +1277,7 @@ export interface _SERVICE {
    */
   'search_guardian_profiles' : ActorMethod<
     [Principal, string, string, number],
-    Result_29
+    Result_31
   >,
   /**
    * Case-insensitive substring search over display names — the ICP-mode
@@ -1212,7 +1287,7 @@ export interface _SERVICE {
    * can grant roles without a second lookup. Profiles without an account or
    * with a blank name are skipped.
    */
-  'search_profiles' : ActorMethod<[string, number], Result_29>,
+  'search_profiles' : ActorMethod<[string, number], Result_31>,
   /**
    * Admin-gated (governor or an account holding the `app_admin` role):
    * suspends or reactivates an account. `Suspended` accounts are rejected by
@@ -1232,7 +1307,7 @@ export interface _SERVICE {
    * it stays dismissed across devices. Creates a blank profile entry if the
    * caller has never called `set_profile`.
    */
-  'set_club_switcher_hint_seen' : ActorMethod<[], Result_18>,
+  'set_club_switcher_hint_seen' : ActorMethod<[], Result_20>,
   /**
    * Governor- or verifier-only: records a Pro entitlement for an arbitrary
    * principal. Used by a trusted server-side writer; client-submitted IAP
@@ -1240,7 +1315,7 @@ export interface _SERVICE {
    */
   'set_entitlement' : ActorMethod<
     [Principal, string, string, bigint, string],
-    Result_52
+    Result_56
   >,
   'set_exclusion' : ActorMethod<[string, string, [] | [string]], Result_2>,
   'set_exclusion_scoped' : ActorMethod<
@@ -1249,8 +1324,8 @@ export interface _SERVICE {
   >,
   'set_family' : ActorMethod<[string, string], Result_2>,
   'set_group_inventory_binding' : ActorMethod<[Binding, bigint], Result_2>,
-  'set_privacy_consent' : ActorMethod<[string, string, boolean], Result_53>,
-  'set_profile' : ActorMethod<[string, [] | [string]], Result_18>,
+  'set_privacy_consent' : ActorMethod<[string, string, boolean], Result_57>,
+  'set_profile' : ActorMethod<[string, [] | [string]], Result_20>,
   'set_removal_supplemental_inventory' : ActorMethod<
     [Array<Supplemental>, bigint],
     Result_2
@@ -1262,24 +1337,24 @@ export interface _SERVICE {
    * caller's currently recorded version is rejected, so a stale client can
    * never roll the recorded acceptance backwards.
    */
-  'set_terms_acceptance' : ActorMethod<[number], Result_54>,
+  'set_terms_acceptance' : ActorMethod<[number], Result_58>,
   /**
    * Sets (or clears) the caller's UI theme preference, so it follows the
    * account across devices. Creates a blank profile entry if the caller has
    * never called `set_profile`.
    */
-  'set_theme_preference' : ActorMethod<[[] | [string]], Result_18>,
+  'set_theme_preference' : ActorMethod<[[] | [string]], Result_20>,
   'settle_account_deletion' : ActorMethod<[string], Result_2>,
   /**
    * Admin-gated recoverable deletion: keeps every record, holds the account
    * suspended, and is reversible with `restore_deleted_account`.
    */
-  'soft_delete_account' : ActorMethod<[string], Result_55>,
+  'soft_delete_account' : ActorMethod<[string], Result_59>,
   /**
    * Fresh, authenticated full-inventory seal verification. This does not erase
    * data, release registry locks, restore histories or activate a group.
    */
-  'verify_account_removal_seals' : ActorMethod<[string], Result_56>,
+  'verify_account_removal_seals' : ActorMethod<[string], Result_60>,
   'verify_private_name_preparation' : ActorMethod<[string], Result_6>,
   'whoami' : ActorMethod<[], Result>,
   'write_approved_private_name' : ActorMethod<

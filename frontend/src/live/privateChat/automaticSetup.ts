@@ -1,7 +1,7 @@
 import type { FeatureBackendContext } from "../featureRouter";
 import type { IcpTargetConfig } from "../targetRegistry";
 import { EncryptedScreenSession } from "./screenSession";
-import { DmAccessError, VetKeysDmTransport } from "./vetkeysDmTransport";
+import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
@@ -20,7 +20,6 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
 
 let principal: string | undefined;
 let generation = 0;
-let previewAuthorization = 0;
 const keySessions = new Map<string, VetKeysDmSession>();
 const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
 
@@ -40,7 +39,6 @@ export function retireDmAccount(account: string | null): void {
 
 export function invalidateDmConversation(account: string, conversationId: string): void {
   if (principal !== account) return;
-  previewAuthorization++;
   for (const session of keySessions.values()) session.invalidate(conversationId);
   for (const { session } of active.values()) {
     if (session.scope.conversationId === conversationId) session.invalidate();
@@ -52,9 +50,10 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   const { target, identity } = ctx;
   if (!isAutomaticDevTarget(target) || identity.getPrincipal().toText() !== userId) throw new Error("Encrypted DM authority unavailable");
   const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
-  const [messaging, pii] = await Promise.all([
+  const [messaging, pii, { DmAccountCrypto }] = await Promise.all([
     connectLiveMessagingDomain(target, identity),
     connectLivePiiAccessControl(target, identity),
+    import('./dmAccountCrypto'),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const authority = messaging.canisterId;
@@ -64,16 +63,16 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
+  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId);
+  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
 
-async function connection(userId: string, conversationId: string, ctx?: FeatureBackendContext) {
+async function connection(userId: string, conversationId: string) {
   if (principal !== userId) {
     if (principal !== undefined) throw new Error("Encrypted DM session ended");
     principal = userId;
   }
   const request = generation;
-  if (ctx) return connectDm(ctx, userId, conversationId, request);
   const { withFeatureBackend } = await import("../featureRouter");
   return withFeatureBackend("messaging", {
     supabase: async () => { throw new Error("Encrypted DM requires Internet Identity"); },
@@ -83,8 +82,9 @@ async function connection(userId: string, conversationId: string, ctx?: FeatureB
 
 export async function openEncryptedDm(userId: string, conversationId: string) {
   const request = generation;
-  const { mailbox, transport } = await connection(userId, conversationId);
+  const { mailbox, keys, transport } = await connection(userId, conversationId);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  keys.warmVerificationKey();
   const key = JSON.stringify([mailbox, conversationId]);
   const releaseIfIdle = () => {
     const entry = active.get(key);
@@ -106,22 +106,4 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
     thread.views--;
     releaseIfIdle();
   } };
-}
-
-export async function readEncryptedDmPreview(ctx: FeatureBackendContext, userId: string, conversationId: string) {
-  const authorizedAt = previewAuthorization;
-  const request = generation;
-  const { mailbox, keys, transport } = await connection(userId, conversationId, ctx);
-  keys.warmVerificationKey();
-  try {
-    const page = await transport.readPage({ latest: null }, 1);
-    if (request !== generation || authorizedAt !== previewAuthorization) return undefined;
-    return page.messages[0];
-  } catch (error) {
-    if (request === generation && authorizedAt === previewAuthorization && error instanceof DmAccessError) {
-      transport.invalidate();
-      clearEncryptedPreview(mailbox, conversationId);
-    }
-    throw error;
-  }
 }

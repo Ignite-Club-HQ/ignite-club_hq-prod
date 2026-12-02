@@ -6,7 +6,7 @@ import type { EncryptedDmMessage } from "./vetkeysDmTransport";
  * Never written to disk (no plaintext cache); scoped to the signed-in account and
  * lost on reload or account change. Why: the server only holds ciphertext.
  */
-export type EncryptedPreview = Readonly<{ text: string; sentAtMs: number; authorId: string; count?: number }>;
+export type EncryptedPreview = Readonly<{ text: string; sentAtMs: number; authorId: string }>;
 const listeners = new Set<() => void>();
 const EMPTY_PREVIEWS: ReadonlyMap<string, EncryptedPreview> = new Map();
 const previews = new Map<string, ReadonlyMap<string, EncryptedPreview>>();
@@ -25,14 +25,9 @@ export function rememberEncryptedPreview(mailbox: string, conversationId: string
   const current = readEncryptedInboxPreviews(mailbox);
   const prev = current.get(conversationId);
   if (prev && prev.sentAtMs > preview.sentAtMs) return;
-  if (prev && prev.sentAtMs === preview.sentAtMs && prev.text === preview.text && prev.authorId === preview.authorId &&
-      (prev.count === preview.count || preview.count === undefined)) return;
+  if (prev && prev.sentAtMs === preview.sentAtMs && prev.text === preview.text && prev.authorId === preview.authorId) return;
   previews.set(mailbox, new Map(current).set(conversationId, preview));
   notifyPreviews();
-}
-
-export function readEncryptedPreview(mailbox: string, conversationId: string): EncryptedPreview | undefined {
-  return readEncryptedInboxPreviews(mailbox).get(conversationId);
 }
 
 export function clearEncryptedPreviews(): void {

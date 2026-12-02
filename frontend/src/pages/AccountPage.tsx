@@ -1,5 +1,5 @@
 import { supabaseOrigin } from "@/lib/supabaseEndpoint";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, FileText, Shield, DatabaseBackup, Download, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -10,9 +10,12 @@ import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { requireAccessToken, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "@/lib/requireAccessToken";
-import { resolveAuthBackend } from "@/live/authBackendMode";
+import { isIcpProviderMounted, isSignedInWithEmail, resolveAuthBackend } from "@/live/authBackendMode";
+import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { Capacitor } from "@capacitor/core";
 import { downloadTextReport } from "@/lib/reportExport";
+
+const EncryptionDevicesPanel = lazy(() => import("@/components/account/EncryptionDevicesPanel"));
 
 export default function AccountPage() {
   const { user, signOut } = useAuth();
@@ -21,6 +24,8 @@ export default function AccountPage() {
   const { toast } = useToast();
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [exportingData, setExportingData] = useState(false);
+  const [encryptionDevicePrincipal, setEncryptionDevicePrincipal] = useState<string>();
+  const canOpenEncryptionDevices = useIcpLab && isIcpProviderMounted() && !isSignedInWithEmail() && opencloudEnvironment() === "opencloud-dev";
 
   const handleDeleteAccountIcp = async () => {
     if (deletingAccount) return;
@@ -287,6 +292,15 @@ export default function AccountPage() {
           </button>
         </CardContent>
       </Card>
+
+      {canOpenEncryptionDevices && user?.id && (encryptionDevicePrincipal === user.id ? (
+        <Suspense fallback={<p role="status" className="text-sm">Loading encryption devices…</p>}>
+          <EncryptionDevicesPanel key={user.id} principal={user.id} onClose={() => setEncryptionDevicePrincipal(undefined)} />
+        </Suspense>
+      ) : <Card>
+        <CardHeader><CardTitle>Encryption devices</CardTitle></CardHeader>
+        <CardContent><Button variant="outline" onClick={() => setEncryptionDevicePrincipal(user.id)}>Manage encryption devices</Button></CardContent>
+      </Card>)}
 
       {/* Export Data Card — Supabase edge function for email users, identity_access export for Internet Identity */}
       <Card>

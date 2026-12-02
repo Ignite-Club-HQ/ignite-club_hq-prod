@@ -117,6 +117,7 @@ import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 
 const MESSAGES_PER_PAGE = ICP_DM_FIRST_PAGE_SIZE;
+const EncryptedDmScheduleDialog = React.lazy(() => import('@/components/chat/EncryptedDmScheduleDialog'));
 
 interface DirectMessage {
   encryptedDelivery?: "sending" | "failed";
@@ -321,7 +322,10 @@ function DirectMessageThread() {
   const scheduleTarget: ScheduleTarget | null = conversationId && !encryptedDm
     ? { chat_type: "direct", conversation_id: conversationId }
     : null;
-  const { hasAccess: hasSchedulePro, isLoading: scheduleProLoading } = useScheduleProAccess(scheduleTarget);
+  const accountScheduleTarget: ScheduleTarget | null = conversationId && encryptedDm && encSession?.canScheduleAccountDm?.()
+    ? { chat_type: 'direct', conversation_id: conversationId }
+    : null;
+  const { hasAccess: hasSchedulePro, isLoading: scheduleProLoading } = useScheduleProAccess(scheduleTarget ?? accountScheduleTarget);
   const [legacyReply, setLegacyReply] = useChatDraftReply<DirectMessage>(encryptedDm ? undefined : conversationId);
   const [encryptedReplyDraft, setEncryptedReplyDraft] = useState<{ mailbox: string; chat: string; message: DirectMessage }>();
   const currentReplyDraft = encSnapshot.phase === "ready" && encryptedReplyDraft?.mailbox === mailbox &&
@@ -1898,9 +1902,9 @@ function DirectMessageThread() {
             <ChatHeaderMenu
               onRefresh={handleManualRefresh}
               isRefreshing={isAnyRefreshing}
-              onScheduleMessage={scheduleTarget ? () => setScheduleDialogOpen(true) : undefined}
+              onScheduleMessage={scheduleTarget || accountScheduleTarget ? () => setScheduleDialogOpen(true) : undefined}
               scheduleMessageLocked={!scheduleProLoading && !hasSchedulePro}
-              onSummarizeMessages={(!scheduleProLoading && hasSchedulePro && !aiCatchUpDisabled) ? () => summarizeTriggerRef.current?.() : undefined}
+              onSummarizeMessages={(!encryptedDm && !scheduleProLoading && hasSchedulePro && !aiCatchUpDisabled) ? () => summarizeTriggerRef.current?.() : undefined}
               dmDeletion={conversationId ? {
                 conversationId,
                 displayName: isIgniteSupportConversation ? "Ignite Support" : otherUser?.display_name || rememberedThreadLabel?.title || "this member",
@@ -1918,8 +1922,10 @@ function DirectMessageThread() {
 
       {(encryption.status === "error" || encSnapshot.phase === "error") && (
         <div role="status" className="shrink-0 border-b border-border/30 bg-muted/40 px-4 py-2 text-center text-xs text-muted-foreground">
-          Encrypted chat unavailable.
-          <Button variant="outline" size="sm" className="ml-2" onClick={encryption.status === "error" ? encryption.retry : () => void encSession?.refresh()}>Try again</Button>
+          {encSnapshot.requiresTrustedDevice ? 'Unlock a trusted device to open this chat.' : 'Encrypted chat unavailable.'}
+          {encSnapshot.requiresTrustedDevice
+            ? <Button variant="outline" size="sm" className="ml-2" onClick={() => navigate('/account')}>Account & Privacy</Button>
+            : <Button variant="outline" size="sm" className="ml-2" onClick={encryption.status === "error" ? encryption.retry : () => void encSession?.refresh()}>Try again</Button>}
         </div>
       )}
 
@@ -2068,6 +2074,11 @@ function DirectMessageThread() {
           />
         )}
       </div>
+
+      {scheduleDialogOpen && accountScheduleTarget && encSession && hasSchedulePro && <React.Suspense fallback={null}>
+        <EncryptedDmScheduleDialog key={conversationId} session={encSession} initialMessage={message} replyTo={replyTo?.id}
+          onClose={() => setScheduleDialogOpen(false)} onScheduled={() => { setMessage(''); setReplyTo(null); }} />
+      </React.Suspense>}
 
       <DirectMessageComposerFooter
         composerRef={composerRef}

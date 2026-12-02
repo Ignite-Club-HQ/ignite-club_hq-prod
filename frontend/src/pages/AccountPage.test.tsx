@@ -9,6 +9,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 const icp = vi.hoisted(() => ({ identity: vi.fn(), erase: vi.fn(), export: vi.fn() }));
+const encryption = vi.hoisted(() => ({ mounted: false, email: false, env: null as null | 'opencloud-dev' | 'opencloud-prod', lazyPanel: vi.fn() }));
 const nativeExport = vi.hoisted(() => ({ native: false, write: vi.fn(), share: vi.fn() }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => nativeExport.native } }));
 vi.mock("@capacitor/filesystem", () => ({
@@ -17,7 +18,14 @@ vi.mock("@capacitor/filesystem", () => ({
 vi.mock("@capacitor/share", () => ({ Share: { share: nativeExport.share } }));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: icp.identity }));
 vi.mock("@/live/accountData", () => ({ eraseMyIcpAccount: icp.erase, exportMyIcpAccountData: icp.export }));
-vi.mock("@/live/authBackendMode", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/live/authBackendMode")>()), resolveAuthBackend: () => process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase" }));
+vi.mock("@/live/authBackendMode", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/live/authBackendMode")>()), resolveAuthBackend: () => process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase",
+  isIcpProviderMounted: () => encryption.mounted, isSignedInWithEmail: () => encryption.email,
+}));
+vi.mock('@/live/opencloudEnvironment', async importOriginal => ({ ...(await importOriginal<typeof import('@/live/opencloudEnvironment')>()), opencloudEnvironment: () => encryption.env }));
+vi.mock('@/components/account/EncryptionDevicesPanel', () => {
+  encryption.lazyPanel();
+  return { default: () => <div>DEV device panel opened</div> };
+});
 
 // ---- mocks ----------------------------------------------------------------
 const toastFn = vi.fn();
@@ -73,6 +81,9 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  encryption.mounted = false;
+  encryption.email = false;
+  encryption.env = null;
   nativeExport.native = false;
   nativeExport.write.mockReset().mockResolvedValue({ uri: "file:///cache/export.json" });
   nativeExport.share.mockReset().mockResolvedValue({});
@@ -92,6 +103,24 @@ beforeEach(() => {
 });
 
 const supabaseMode = process.env.IGNITE_TEST_BACKEND_MODE !== "icp";
+
+it('never opens DEV encryption settings for an active email session', () => {
+  encryption.mounted = true;
+  encryption.email = true;
+  encryption.env = 'opencloud-dev';
+  renderPage();
+  expect(screen.queryByRole('button', { name: 'Manage encryption devices' })).toBeNull();
+  expect(encryption.lazyPanel).not.toHaveBeenCalled();
+});
+
+it.runIf(!supabaseMode)('opens the DEV device panel only after an explicit account action', async () => {
+  encryption.mounted = true;
+  encryption.env = 'opencloud-dev';
+  renderPage();
+  expect(screen.queryByText('DEV device panel opened')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Manage encryption devices' }));
+  expect(await screen.findByText('DEV device panel opened')).toBeInTheDocument();
+});
 
 describe.runIf(!supabaseMode)("AccountPage — ICP erasure", () => {
   async function confirmDeletion() {

@@ -47,6 +47,12 @@ type PrivateNameScope =
    profile_revision: nat64;
    resource: text;
  };
+type Pilot =
+ record {
+   authority: principal;
+   club: text;
+   first_day: nat;
+ };
 type PiiDeleteResult =
  record {
    key_destroyed: bool;
@@ -71,6 +77,12 @@ type Main =
        Err: text;
        Ok: Receipt__3;
      });
+   /// One club per measurement window, configured on both pinned DEV PII shards.
+   configure_vetkeys_cost_pilot: (club: text, authority: principal,
+    first_day: nat) -> (variant {
+                          Err: text;
+                          Ok;
+                        });
    /// Public: remaining cycles (shown in admin settings).
    cycles_balance: () -> (nat) query;
    delete_pii: (pii_id: text, field_id: text) ->
@@ -105,6 +117,19 @@ type Main =
     (variant {
        Err: text;
        Ok;
+     });
+   get_account_unlock_verification_key: () -> (variant {
+                                                 Err: text;
+                                                 Ok: blob;
+                                               });
+   get_account_unlock_vetkey: (transport: blob, proof:
+    EncryptionUnlockProof) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             account_id: text;
+             encrypted_key: blob;
+           };
      });
    get_club_media_vetkey: (club_id: text, transport_public_key: blob) ->
     (variant {
@@ -240,6 +265,7 @@ type Main =
        Err: text;
        Ok: ClubMediaAuthority;
      });
+   read_dev_cached_pii_audience_access: (kind: text, scope: text) -> (bool);
    read_dev_private_club_name_replica_coverage: (subjects: vec principal,
     club: text) ->
     (variant {
@@ -304,6 +330,14 @@ type Main =
                      Err: text;
                      Ok: opt Receipt__1;
                    });
+   read_vetkeys_cost_pilot: (first_day: nat, days: nat) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             daily: vec Day;
+             pilot: opt Pilot;
+           };
+     });
    refresh_private_app_admin_name_lifecycle: (subject: principal,
     originalCiphertext: vec nat8, ciphertext: vec nat8) ->
     (variant {
@@ -413,6 +447,28 @@ type Main =
        Ok: bool;
      });
  };
+type Feature =
+ variant {
+   account_unlock;
+   admin_names;
+   club_names;
+   club_photos;
+   direct_message;
+   individual_names;
+   private_media;
+   private_record;
+   scoped_names;
+   thread;
+ };
+type EncryptionUnlockProof =
+ record {
+   counter: nat64;
+   device: blob;
+   expires_at: nat64;
+   generation: nat64;
+   revision: nat64;
+   signature: blob;
+ };
 type EncryptedPii =
  record {
    ciphertext: vec nat8;
@@ -420,6 +476,18 @@ type EncryptedPii =
    master_key_id: text;
    nonce: vec nat8;
    pii_id: text;
+ };
+type Day =
+ record {
+   counts: vec Count;
+   day: nat;
+ };
+type Count =
+ record {
+   attribution: Attribution;
+   confirmed: nat;
+   feature: Feature;
+   submitted: nat;
  };
 type Configuration =
  record {
@@ -453,6 +521,11 @@ type AuditFilter =
    opt_pii_id: opt text;
    opt_principal: opt principal;
    opt_to_ts: opt nat64;
+ };
+type Attribution =
+ variant {
+   club;
+   unresolved;
  };
 type AppAdminNamePreparation =
  record {

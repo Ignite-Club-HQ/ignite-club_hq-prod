@@ -4,6 +4,11 @@ type WsAppMessage = variant {
                          conversation_id: text;
                          sequence: nat64;
                        };};
+type Wrap =
+ record {
+   ciphertext: blob;
+   recipient: Recipient;
+ };
 type WebsocketMessage =
  record {
    client_key: ClientKey;
@@ -43,6 +48,13 @@ type TypingPing =
    name: text;
    user: principal;
  };
+type Status =
+ variant {
+   Cancelled;
+   Pending;
+   Reencrypt;
+   Sent;
+ };
 type State =
  record {
    attachmentMetadata: vec AttachmentMetadata;
@@ -64,7 +76,7 @@ type State =
    pollVotes: vec PollVote;
    polls: vec Poll;
    reactions: vec Reaction;
-   receipts: vec Receipt__3;
+   receipts: vec Receipt__4;
    roles: vec RoleGrant;
    scheduledMessages: vec ScheduledMessage;
    schema: nat32;
@@ -124,6 +136,12 @@ type Reference =
    store: opt text;
    url: text;
  };
+type Recipient =
+ record {
+   account: text;
+   generation: nat64;
+   "principal": principal;
+ };
 type RecentConversation =
  record {
    conversation_id: text;
@@ -131,20 +149,26 @@ type RecentConversation =
    last_message_at_ms: opt nat64;
    last_message_sequence: nat64;
  };
-type Receipt__3 =
+type Receipt__4 =
  record {
    conversation_id: text;
    message_id: text;
    read: bool;
    user: principal;
  };
-type Receipt__2 =
+type Receipt__3 =
  record {
    active: nat;
    closing: bool;
    receiver: principal;
    request: Request;
    sealed: bool;
+ };
+type Receipt__2 =
+ record {
+   at: nat64;
+   message_id: text;
+   status: Status;
  };
 type Receipt__1 =
  record {
@@ -200,6 +224,12 @@ type Poll =
    options: vec text;
    question: text;
  };
+type Plan =
+ record {
+   current: opt nat64;
+   previous: nat64;
+   recipients: vec Recipient;
+ };
 type PinnedMessage =
  record {
    conversation_id: text;
@@ -207,6 +237,13 @@ type PinnedMessage =
    id: text;
    message_id: text;
    pinned_by: principal;
+ };
+type PersonalWrap =
+ record {
+   account: text;
+   ciphertext: blob;
+   epoch: nat64;
+   generation: nat64;
  };
 type Page__1 =
  record {
@@ -291,6 +328,11 @@ type Main =
        Ok: BroadcastResult;
      });
    can_dm_user: (other: principal) -> (bool) query;
+   cancel_account_dm_schedule: (id: text, message: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    close_poll: (poll_id: text) -> (variant {
                                      Err: text;
                                      Ok: Poll;
@@ -530,7 +572,7 @@ type Main =
    list_broadcast_message_readers: (message_ids: vec text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__3;
+       Ok: vec Receipt__4;
      });
    list_club_admin_threads: (club_id: text) ->
     (vec record {
@@ -598,6 +640,14 @@ type Main =
                  Err: text;
                  Ok: MessagePage;
                });
+   list_my_account_dm_schedules: (id: text, after: opt text) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             next: opt text;
+             rows: vec Receipt__2;
+           };
+     });
    list_open_groups: (club_id: text) ->
     (variant {
        Err: text;
@@ -623,7 +673,7 @@ type Main =
    list_read_receipts: (conversation_id: text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__3;
+       Ok: vec Receipt__4;
      });
    list_typing: (conversation_id: text) ->
     (variant {
@@ -633,7 +683,7 @@ type Main =
    mark_read: (conversation_id: text, message_id: text) ->
     (variant {
        Err: text;
-       Ok: Receipt__3;
+       Ok: Receipt__4;
      });
    memory_stats: () ->
     (record {
@@ -688,6 +738,11 @@ type Main =
        Err: text;
        Ok: PinnedMessage;
      });
+   plan_dm_account_audience: (id: text) ->
+    (variant {
+       Err: text;
+       Ok: opt Plan;
+     });
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -697,6 +752,11 @@ type Main =
                                                   Err: text;
                                                   Ok;
                                                 });
+   publish_dm_account_audience: (id: text, previous: nat64, wrapped:
+    vec Wrap) -> (variant {
+                    Err: text;
+                    Ok: PersonalWrap;
+                  });
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
@@ -837,7 +897,7 @@ type Main =
    read_account_list_read_receipts: (conversation_id: text) ->
     (variant {
        Err: text;
-       Ok: vec Receipt__3;
+       Ok: vec Receipt__4;
      });
    read_account_list_typing: (conversation_id: text) ->
     (variant {
@@ -913,6 +973,11 @@ type Main =
        Err: text;
        Ok: opt text;
      });
+   read_dm_account_audience: (id: text, epoch: nat64, message_id:
+    opt text) -> (variant {
+                    Err: text;
+                    Ok: PersonalWrap;
+                  });
    read_dm_vetkeys: (id: text, cursor: Cursor, limit: nat) ->
     (variant {
        Err: text;
@@ -939,6 +1004,11 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_my_account_dm_schedule: (id: text, message: text) ->
+    (variant {
+       Err: text;
+       Ok: Receipt__2;
+     });
    read_my_vetkeys_dm_inbox: (limit: nat16) ->
     (variant {
        Err: text;
@@ -956,12 +1026,12 @@ type Main =
    read_private_name_preparation: (request: Request) ->
     (variant {
        Err: text;
-       Ok: Receipt__2;
+       Ok: Receipt__3;
      });
    read_private_name_writer_window: (request: Request) ->
     (variant {
        Err: text;
-       Ok: Receipt__2;
+       Ok: Receipt__3;
      });
    read_profile_broadcast_batch: (requester: principal, message_id: text,
     subjects: vec principal, expected: opt nat) ->
@@ -1056,6 +1126,11 @@ type Main =
    run_chat_photo_gallery_reminders: (now_ms: nat64, window_start_hours:
     nat32, window_end_hours: nat32, cooldown_days: nat32) ->
     (ChatPhotoReminderResult);
+   schedule_account_dm: (id: text, at: nat64, envelope: Envelope) ->
+    (variant {
+       Err: text;
+       Ok: Receipt__2;
+     });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;

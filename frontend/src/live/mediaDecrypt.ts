@@ -3,7 +3,7 @@ import { hasOwnerTestRouting, readOwnerTestRouteCached } from './ownerTestRoutin
 import { getCurrentInternetIdentityConfirmed } from "./internetIdentityAuth";
 import { getActiveIcpTarget } from "./targetRegistry";
 import { blobAssetUrl, listBlobStoreCanisterIds } from "./mediaStorage";
-import { clubIdFromMediaPath, decryptClubMediaWithSavedKey, decryptPiiValue, parseSharedCiphertext, prewarmClubMediaKey, tryDecryptClubMedia, tryDecryptShared } from "./piiVetKeys";
+import { clubIdFromMediaPath, decryptClubMediaWithSavedKey, decryptPiiValue, parseSharedCiphertext, tryDecryptClubMedia, tryDecryptShared } from "./piiVetKeys";
 import { readCachedPhoto, writeCachedPhoto } from "./deviceMediaCache";
 import type { IcpTargetConfig } from "./targetRegistry";
 
@@ -189,9 +189,6 @@ async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | nu
     const cached = await openSavedPhoto(principal, match.canisterId, match.path);
     if (cached) return cached;
   }
-  const earlyClubId = clubIdFromMediaPath(match.path);
-  // Overlap the club key (normally already warm) with the download.
-  if (earlyClubId) prewarmClubMediaKey({ identity, target }, earlyClubId);
   // Always fetch via the routable raw subdomain, whatever form was stored.
   // Keep persisted blob references canonical for existing chat/vault contracts.
   // Engine deployments serve encrypted bytes through the icp.net gateway.
@@ -218,8 +215,9 @@ async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | nu
   // Club photos: try the shared per-club key first (one derivation per club
   // per session); photos locked before the change fall back to their own key.
   const clubId = clubIdFromMediaPath(match.path);
-  const sharedPlain = parseSharedCiphertext(ciphertext) ? await tryDecryptShared(ctx, ciphertext) : null;
-  if (parseSharedCiphertext(ciphertext) && !sharedPlain) throw new Error("You don't have access to this file.");
+  const shared = parseSharedCiphertext(ciphertext);
+  const sharedPlain = shared ? await tryDecryptShared(ctx, ciphertext) : null;
+  if (shared && !sharedPlain) throw new Error("You don't have access to this file.");
   const clubPlain = sharedPlain ?? (clubId ? await tryDecryptClubMedia(ctx, clubId, ciphertext) : null);
   const plaintext = clubPlain ?? (await decryptPiiValue(ctx, match.path, MEDIA_BLOB_PII_FIELD, ciphertext));
   // Copy into a plain ArrayBuffer — BlobPart rejects views over a

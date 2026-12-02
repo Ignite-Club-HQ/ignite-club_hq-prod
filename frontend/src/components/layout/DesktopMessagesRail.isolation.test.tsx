@@ -54,8 +54,6 @@ describe("desktop encrypted DM previews", () => {
     state.dms = [{ id: "dm-1", updated_at: age, other_user: peer,
       last_message: { text: "", created_at: age, encrypted_message_count: 2, encrypted_preview_loading: true } }];
     render(<DesktopMessagesRail />);
-    const options = state.queries.find(q => q.queryKey[0] === "dm-conversations");
-    expect(options.refetchOnMount({ state: { data: state.dms } })).toBe("always");
     expect(screen.queryByText("Encrypted message")).toBeNull();
     expect(screen.getByRole("button", { name: /Bob/ })).toBeTruthy();
     act(() => rememberEncryptedPreview(mailbox(), "dm-1", { text: "Previous reply", sentAtMs: 1_000, authorId: "bob" }));

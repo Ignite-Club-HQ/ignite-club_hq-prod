@@ -53,14 +53,14 @@ function record_opt_to_undefined<T>(arg: T | null): T | undefined {
 }
 export type Result_32 = {
     __kind__: "Ok";
-    Ok: GuardianProfilePage;
+    Ok: Array<DmEncryptionRecipient> | null;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_52 = {
     __kind__: "Ok";
-    Ok: Entitlement;
+    Ok: RemovalHistoryPage;
 } | {
     __kind__: "Err";
     Err: string;
@@ -114,11 +114,16 @@ export interface RemovalHistoryManifest {
 }
 export type Result_40 = {
     __kind__: "Ok";
-    Ok: AccountInventoryPage;
+    Ok: Reply;
 } | {
     __kind__: "Err";
     Err: string;
 };
+export interface EncryptionDevice {
+    public_key: Uint8Array;
+    enrolled_by: Principal;
+    unlock_counter: bigint;
+}
 export interface Intent {
     account_id: string;
     account_version: bigint;
@@ -143,6 +148,13 @@ export interface RemovalHistoryPage {
     revision: bigint;
     receipts: Array<[string, Receipt]>;
 }
+export type Result_59 = {
+    __kind__: "Ok";
+    Ok: SoftDeletion;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export interface State {
     privacy_consents: Array<PrivacyConsent>;
     schema: number;
@@ -201,7 +213,7 @@ export interface AdminAccountPage {
 }
 export type Result_34 = {
     __kind__: "Ok";
-    Ok: DirectoryConfigurationReadback;
+    Ok: Array<[string, string]>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -231,7 +243,14 @@ export interface MediaEvidence {
 }
 export type Result_48 = {
     __kind__: "Ok";
-    Ok: RemovalHistoryPage;
+    Ok: State_1;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_57 = {
+    __kind__: "Ok";
+    Ok: PrivacyConsent;
 } | {
     __kind__: "Err";
     Err: string;
@@ -245,7 +264,7 @@ export interface WriterReceipt {
 }
 export type Result_26 = {
     __kind__: "Ok";
-    Ok: Ticket;
+    Ok: ConversionPage;
 } | {
     __kind__: "Err";
     Err: string;
@@ -312,7 +331,7 @@ export interface MediaRegistry {
 }
 export type Result_55 = {
     __kind__: "Ok";
-    Ok: SoftDeletion;
+    Ok: number;
 } | {
     __kind__: "Err";
     Err: string;
@@ -329,28 +348,28 @@ export interface Account {
 }
 export type Result_44 = {
     __kind__: "Ok";
-    Ok: State_1;
+    Ok: AccountInventoryPage;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_56 = {
     __kind__: "Ok";
-    Ok: Array<Receipt>;
+    Ok: Entitlement;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_13 = {
     __kind__: "Ok";
-    Ok: boolean;
+    Ok: EncryptionDevices;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_25 = {
     __kind__: "Ok";
-    Ok: Array<RoleGrant>;
+    Ok: AdminAccountPage;
 } | {
     __kind__: "Err";
     Err: string;
@@ -389,7 +408,7 @@ export interface MemberAdmission {
 }
 export type Result_39 = {
     __kind__: "Ok";
-    Ok: PrincipalEligibility;
+    Ok: ReleasedReply;
 } | {
     __kind__: "Err";
     Err: string;
@@ -409,11 +428,18 @@ export type Result_11 = {
 };
 export type Result_27 = {
     __kind__: "Ok";
-    Ok: Uint8Array;
+    Ok: Array<RoleGrant>;
 } | {
     __kind__: "Err";
     Err: string;
 };
+export interface EncryptionUnlockLease {
+    account_id: string;
+    account_version: bigint;
+    pilot_revision: bigint;
+    revision: bigint;
+    expires_at: bigint;
+}
 export type RemovalHistoryCursor = {
     __kind__: "ErasedAccounts";
     ErasedAccounts: string | null;
@@ -441,7 +467,7 @@ export type RemovalHistoryCursor = {
 };
 export type Result_46 = {
     __kind__: "Ok";
-    Ok: Lifecycle;
+    Ok: WriterReceipt;
 } | {
     __kind__: "Err";
     Err: string;
@@ -462,7 +488,7 @@ export interface OwnershipProgress {
 }
 export type Result_54 = {
     __kind__: "Ok";
-    Ok: TermsAcceptance;
+    Ok: DirectoryCleanup;
 } | {
     __kind__: "Err";
     Err: string;
@@ -503,7 +529,7 @@ export interface ApprovalReceipt {
 }
 export type Result_21 = {
     __kind__: "Ok";
-    Ok: Array<Entitlement>;
+    Ok: State;
 } | {
     __kind__: "Err";
     Err: string;
@@ -512,27 +538,34 @@ export interface ClubCopy {
     ciphertext: Uint8Array;
     club: string;
 }
+export interface EncryptionUnlockProof {
+    signature: Uint8Array;
+    counter: bigint;
+    generation: bigint;
+    device: Uint8Array;
+    revision: bigint;
+    expires_at: bigint;
+}
 export type Result_36 = {
     __kind__: "Ok";
-    Ok: Reply;
+    Ok: MemberAdmission;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_18 = {
     __kind__: "Ok";
-    Ok: Profile;
+    Ok: Array<SourceBinding>;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export type Result_3 = {
-    __kind__: "Ok";
-    Ok: Receipt;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
+export interface EncryptionDevices {
+    key_generation: bigint;
+    recovery_key?: Uint8Array;
+    revision: bigint;
+    devices: Array<EncryptionDevice>;
+}
 export interface Access {
     account_id: string;
     app_admin: boolean;
@@ -540,13 +573,21 @@ export interface Access {
     guardian: boolean;
     team_member: boolean;
 }
-export type Result_42 = {
+export type Result_3 = {
     __kind__: "Ok";
-    Ok: WriterReceipt;
+    Ok: Receipt;
 } | {
     __kind__: "Err";
     Err: string;
 };
+export interface DeviceChangeProof {
+    signature: Uint8Array;
+    device_signature?: Uint8Array;
+    signer: Uint8Array;
+    change: DeviceChange;
+    revision: bigint;
+    expires_at: bigint;
+}
 export interface Progress {
     source: string;
     scanned: bigint;
@@ -555,21 +596,14 @@ export interface Progress {
 }
 export type Result_15 = {
     __kind__: "Ok";
-    Ok: Receipt_2;
+    Ok: DirectoryAcceptanceCheck;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_23 = {
     __kind__: "Ok";
-    Ok: AdminAccountPage;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type Result_38 = {
-    __kind__: "Ok";
-    Ok: Array<PrincipalEligibility>;
+    Ok: Array<Entitlement>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -579,9 +613,23 @@ export interface DomainPlacement {
     subnet: Principal;
     canister: Principal;
 }
+export type Result_38 = {
+    __kind__: "Ok";
+    Ok: MyEncryptionDevices;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_42 = {
+    __kind__: "Ok";
+    Ok: Array<PrincipalEligibility>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export type Result_51 = {
     __kind__: "Ok";
-    Ok: number;
+    Ok: RemovalHistoryManifest;
 } | {
     __kind__: "Err";
     Err: string;
@@ -683,7 +731,7 @@ export type Result_5 = {
 };
 export type Result_50 = {
     __kind__: "Ok";
-    Ok: DirectoryCleanup;
+    Ok: Lifecycle;
 } | {
     __kind__: "Err";
     Err: string;
@@ -700,7 +748,7 @@ export interface Intent_1 {
 }
 export type Result_31 = {
     __kind__: "Ok";
-    Ok: Array<[string, string]>;
+    Ok: Array<ProfileSearchResult>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -714,7 +762,7 @@ export type Result_7 = {
 };
 export type Result_41 = {
     __kind__: "Ok";
-    Ok: ApprovalReceipt | null;
+    Ok: Array<OpenCloudAccountNameDiagnostic>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -736,17 +784,27 @@ export interface Snapshot {
 }
 export type Result_28 = {
     __kind__: "Ok";
-    Ok: Draft;
+    Ok: Ticket;
 } | {
     __kind__: "Err";
     Err: string;
 };
+export interface MyEncryptionDevices {
+    account_id: string;
+    pilot_revision: bigint;
+    registry: EncryptionDevices;
+}
 export interface CleanupAccount {
     account_id: string;
     account_version: bigint;
     original_authority: OriginalNameAuthority;
     principals: Array<Principal>;
     revision: bigint;
+}
+export interface DmEncryptionRecipient {
+    principal: Principal;
+    generation: bigint;
+    account: string;
 }
 export interface Receipt_1 {
     request: Request_1;
@@ -779,6 +837,13 @@ export interface WriterRequest {
     generation: bigint;
     operation_id: string;
 }
+export type Result_58 = {
+    __kind__: "Ok";
+    Ok: TermsAcceptance;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export interface Evidence {
     snapshot: Snapshot;
     binding: Binding;
@@ -786,7 +851,7 @@ export interface Evidence {
 }
 export type Result_30 = {
     __kind__: "Ok";
-    Ok: Evidence;
+    Ok: Draft;
 } | {
     __kind__: "Err";
     Err: string;
@@ -819,7 +884,7 @@ export interface Reply {
 }
 export type Result_37 = {
     __kind__: "Ok";
-    Ok: Array<OpenCloudAccountNameDiagnostic>;
+    Ok: DirectoryConfigurationReadback;
 } | {
     __kind__: "Err";
     Err: string;
@@ -832,7 +897,7 @@ export interface GuardianProfilePage {
 }
 export type Result_17 = {
     __kind__: "Ok";
-    Ok: Array<SourceBinding>;
+    Ok: Completion;
 } | {
     __kind__: "Err";
     Err: string;
@@ -844,10 +909,38 @@ export interface SoftDeletion {
 }
 export type Result_47 = {
     __kind__: "Ok";
-    Ok: RemovalHistoryManifest;
+    Ok: RemovalInventory;
 } | {
     __kind__: "Err";
     Err: string;
+};
+export type DeviceChange = {
+    __kind__: "Add";
+    Add: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "RotateRecovery";
+    RotateRecovery: {
+        new_recovery_key: Uint8Array;
+    };
+} | {
+    __kind__: "Revoke";
+    Revoke: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Initialize";
+    Initialize: {
+        recovery_key: Uint8Array;
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Recover";
+    Recover: {
+        device: Uint8Array;
+        new_recovery_key: Uint8Array;
+    };
 };
 export type OriginalNameAuthority = {
     __kind__: "NoName";
@@ -871,21 +964,28 @@ export type Result_1 = {
 };
 export type Result_16 = {
     __kind__: "Ok";
-    Ok: Completion;
+    Ok: Receipt_2;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_22 = {
     __kind__: "Ok";
-    Ok: TermsAcceptance | null;
+    Ok: Array<ExternalSiteBinding>;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_53 = {
     __kind__: "Ok";
-    Ok: PrivacyConsent;
+    Ok: Principal;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_60 = {
+    __kind__: "Ok";
+    Ok: Array<Receipt>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -903,14 +1003,14 @@ export interface Completion {
 }
 export type Result_19 = {
     __kind__: "Ok";
-    Ok: State;
+    Ok: EncryptionUnlockLease;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_29 = {
     __kind__: "Ok";
-    Ok: Array<ProfileSearchResult>;
+    Ok: Uint8Array;
 } | {
     __kind__: "Err";
     Err: string;
@@ -923,7 +1023,7 @@ export interface Exclusion {
 }
 export type Result_24 = {
     __kind__: "Ok";
-    Ok: ConversionPage;
+    Ok: TermsAcceptance | null;
 } | {
     __kind__: "Err";
     Err: string;
@@ -943,14 +1043,14 @@ export interface ConversionPage {
 }
 export type Result_14 = {
     __kind__: "Ok";
-    Ok: DirectoryAcceptanceCheck;
+    Ok: boolean;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_49 = {
     __kind__: "Ok";
-    Ok: Principal;
+    Ok: ProductionCommissioningEvidence;
 } | {
     __kind__: "Err";
     Err: string;
@@ -994,14 +1094,14 @@ export interface Placement {
 }
 export type Result_33 = {
     __kind__: "Ok";
-    Ok: MemberAdmission;
+    Ok: Evidence;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_43 = {
     __kind__: "Ok";
-    Ok: RemovalInventory;
+    Ok: PrincipalEligibility;
 } | {
     __kind__: "Err";
     Err: string;
@@ -1022,14 +1122,14 @@ export interface PrincipalEligibility {
 }
 export type Result_35 = {
     __kind__: "Ok";
-    Ok: ReleasedReply;
+    Ok: GuardianProfilePage;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_45 = {
     __kind__: "Ok";
-    Ok: ProductionCommissioningEvidence;
+    Ok: ApprovalReceipt | null;
 } | {
     __kind__: "Err";
     Err: string;
@@ -1047,7 +1147,7 @@ export interface WriteWindow {
 }
 export type Result_20 = {
     __kind__: "Ok";
-    Ok: Array<ExternalSiteBinding>;
+    Ok: Profile;
 } | {
     __kind__: "Err";
     Err: string;
@@ -1109,129 +1209,135 @@ export interface identity_accessInterface {
     begin_private_name_write_window(arg0: string, arg1: bigint): Promise<Result_6>;
     bind_external_site(arg0: string, arg1: string, arg2: string): Promise<Result_12>;
     cancel_account_deletion(arg0: string): Promise<Result_2>;
-    check_field_access(arg0: string, arg1: string): Promise<Result_13>;
-    check_membership_directory_acceptance(): Promise<Result_14>;
+    change_my_encryption_devices(arg0: DeviceChangeProof): Promise<Result_13>;
+    check_field_access(arg0: string, arg1: string): Promise<Result_14>;
+    check_membership_directory_acceptance(): Promise<Result_15>;
     close_private_name_write_window(arg0: string): Promise<Result_6>;
-    commission_fresh_opencloud_dev(arg0: Expectation): Promise<Result_15>;
-    commission_opencloud_prod_admission(arg0: Expectation): Promise<Result_15>;
+    commission_fresh_opencloud_dev(arg0: Expectation): Promise<Result_16>;
+    commission_opencloud_prod_admission(arg0: Expectation): Promise<Result_16>;
     commit_account_deletion(arg0: string): Promise<Result_2>;
     commit_private_name_suspension(arg0: string): Promise<Result_11>;
-    complete_account_removal_fencing(arg0: string): Promise<Result_16>;
+    complete_account_removal_fencing(arg0: string): Promise<Result_17>;
     complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
-    configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_17>;
-    convert_profile_name(arg0: string, arg1: string): Promise<Result_18>;
+    configure_encryption_device_pilot(arg0: string, arg1: Principal, arg2: boolean): Promise<Result_2>;
+    configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_18>;
+    confirm_encryption_unlock(arg0: Principal, arg1: EncryptionUnlockLease): Promise<Result_2>;
+    consume_encryption_unlock(arg0: Principal, arg1: Uint8Array, arg2: EncryptionUnlockProof): Promise<Result_19>;
+    convert_profile_name(arg0: string, arg1: string): Promise<Result_20>;
     cycles_balance(): Promise<bigint>;
     dev_reopen_moved_principal(arg0: Principal, arg1: boolean): Promise<Result_8>;
     disable_group2_admission(): Promise<Result_2>;
     disable_membership_directory(): Promise<Result_2>;
     disable_production_account_readers(): Promise<Result_8>;
-    enable_membership_directory(arg0: string): Promise<Result_14>;
+    enable_membership_directory(arg0: string): Promise<Result_15>;
     erase_account(arg0: string): Promise<Result_2>;
-    export_state(): Promise<Result_19>;
+    export_state(): Promise<Result_21>;
     finish_private_name_preparation(arg0: Request_1): Promise<Result_2>;
     freeze_private_name_preparation(arg0: Request_1): Promise<Result_2>;
-    get_external_bindings(arg0: string): Promise<Result_20>;
-    get_my_entitlements(): Promise<Result_21>;
-    get_privacy_consent(arg0: string, arg1: string): Promise<Result_13>;
-    get_profile(): Promise<Result_18>;
+    get_external_bindings(arg0: string): Promise<Result_22>;
+    get_my_entitlements(): Promise<Result_23>;
+    get_privacy_consent(arg0: string, arg1: string): Promise<Result_14>;
+    get_profile(): Promise<Result_20>;
     get_profiles_by_ids(arg0: Array<string>): Promise<Array<Profile>>;
-    get_terms_acceptance(arg0: string): Promise<Result_22>;
+    get_terms_acceptance(arg0: string): Promise<Result_24>;
     grant_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_2>;
     grant_role_scoped(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: string | null): Promise<Result_2>;
     invalidate_membership_directory_source(arg0: SourceBinding, arg1: bigint): Promise<Result_2>;
-    is_pro(arg0: Principal): Promise<Result_13>;
-    list_admin_accounts(arg0: string, arg1: string | null, arg2: number): Promise<Result_23>;
-    list_profiles_for_conversion(arg0: string | null, arg1: number): Promise<Result_24>;
+    is_pro(arg0: Principal): Promise<Result_14>;
+    list_admin_accounts(arg0: string, arg1: string | null, arg2: number): Promise<Result_25>;
+    list_profiles_for_conversion(arg0: string | null, arg1: number): Promise<Result_26>;
     memory_stats(): Promise<MemoryStats>;
-    my_roles(): Promise<Result_25>;
-    my_terms_acceptance(): Promise<Result_22>;
+    my_roles(): Promise<Result_27>;
+    my_terms_acceptance(): Promise<Result_24>;
     open_private_name_writer_window(arg0: Request_1): Promise<Result_2>;
     pin_owner_test_deletion_registry(arg0: Binding): Promise<Result_2>;
-    prepare_account_deletion(arg0: string, arg1: bigint): Promise<Result_26>;
+    prepare_account_deletion(arg0: string, arg1: bigint): Promise<Result_28>;
     prepare_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
-    production_account_approval_encoding(arg0: ApprovalBody_1): Promise<Result_27>;
-    production_account_approval_signing_bytes(arg0: ApprovalBody_1): Promise<Result_27>;
+    production_account_approval_encoding(arg0: ApprovalBody_1): Promise<Result_29>;
+    production_account_approval_signing_bytes(arg0: ApprovalBody_1): Promise<Result_29>;
     provision_production_account_inventory(arg0: SignedApproval_1): Promise<Result_8>;
-    publish_approved_private_name(arg0: string, arg1: string): Promise<Result_18>;
-    read_account_removal_completion(arg0: string): Promise<Result_16>;
+    publish_approved_private_name(arg0: string, arg1: string): Promise<Result_20>;
+    read_account_removal_completion(arg0: string): Promise<Result_17>;
     read_account_removal_intent(arg0: string): Promise<Result_9>;
-    read_active_production_account_protection(): Promise<Result_28>;
-    read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_29>;
-    read_fresh_opencloud_dev_commissioning(): Promise<Result_15>;
-    read_group_inventory_evidence(arg0: bigint): Promise<Result_30>;
-    read_group_opening_configuration(): Promise<Result_31>;
-    read_guardian_profile_candidates(arg0: Principal, arg1: string, arg2: Cursor | null): Promise<Result_32>;
-    read_guardian_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint): Promise<Result_29>;
+    read_active_production_account_protection(): Promise<Result_30>;
+    read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31>;
+    read_dev_dm_encryption_recipients(arg0: Principal, arg1: Principal): Promise<Result_32>;
+    read_fresh_opencloud_dev_commissioning(): Promise<Result_16>;
+    read_group_inventory_evidence(arg0: bigint): Promise<Result_33>;
+    read_group_opening_configuration(): Promise<Result_34>;
+    read_guardian_profile_candidates(arg0: Principal, arg1: string, arg2: Cursor | null): Promise<Result_35>;
+    read_guardian_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint): Promise<Result_31>;
     read_linked_account(arg0: Principal): Promise<Result>;
-    read_member_admission(arg0: Principal): Promise<Result_33>;
-    read_membership_directory_configuration(): Promise<Result_34>;
-    read_my_membership_directory(arg0: bigint, arg1: Token | null): Promise<Result_35>;
-    read_my_membership_directory_diagnostic(arg0: bigint, arg1: Token | null): Promise<Result_36>;
-    read_opencloud_prod_admission_commissioning(): Promise<Result_15>;
-    read_opencloud_prod_name_diagnostics(arg0: Array<string>): Promise<Result_37>;
-    read_owner_test_creation_eligible(arg0: Principal): Promise<Result_13>;
-    read_principal_eligibilities(arg0: Array<Principal>): Promise<Result_38>;
-    read_principal_eligibility(arg0: Principal): Promise<Result_39>;
-    read_private_name_account_inventory(arg0: string, arg1: Request_1, arg2: AccountInventoryCursor | null, arg3: number): Promise<Result_40>;
+    read_member_admission(arg0: Principal): Promise<Result_36>;
+    read_membership_directory_configuration(): Promise<Result_37>;
+    read_my_encryption_devices(): Promise<Result_38>;
+    read_my_membership_directory(arg0: bigint, arg1: Token | null): Promise<Result_39>;
+    read_my_membership_directory_diagnostic(arg0: bigint, arg1: Token | null): Promise<Result_40>;
+    read_opencloud_prod_admission_commissioning(): Promise<Result_16>;
+    read_opencloud_prod_name_diagnostics(arg0: Array<string>): Promise<Result_41>;
+    read_owner_test_creation_eligible(arg0: Principal): Promise<Result_14>;
+    read_principal_eligibilities(arg0: Array<Principal>): Promise<Result_42>;
+    read_principal_eligibility(arg0: Principal): Promise<Result_43>;
+    read_private_name_account_inventory(arg0: string, arg1: Request_1, arg2: AccountInventoryCursor | null, arg3: number): Promise<Result_44>;
     read_private_name_cleanup_account(arg0: Principal): Promise<Result_7>;
-    read_private_name_conversion_approval(arg0: string): Promise<Result_41>;
-    read_private_name_preparation(arg0: Request_1): Promise<Result_42>;
-    read_private_name_preparation_topology(): Promise<Result_43>;
-    read_private_name_source_digest(arg0: string): Promise<Result_27>;
+    read_private_name_conversion_approval(arg0: string): Promise<Result_45>;
+    read_private_name_preparation(arg0: Request_1): Promise<Result_46>;
+    read_private_name_preparation_topology(): Promise<Result_47>;
+    read_private_name_source_digest(arg0: string): Promise<Result_29>;
     read_private_name_suspension(arg0: string): Promise<Result_11>;
     read_private_name_write_window(arg0: string): Promise<Result_6>;
-    read_private_name_writer_window(arg0: Request_1): Promise<Result_42>;
-    read_private_profile_name_authorization(arg0: Principal, arg1: Array<Principal>, arg2: Scope): Promise<Result_29>;
-    read_production_account_authorization(): Promise<Result_44>;
+    read_private_name_writer_window(arg0: Request_1): Promise<Result_46>;
+    read_private_profile_name_authorization(arg0: Principal, arg1: Array<Principal>, arg2: Scope): Promise<Result_31>;
+    read_production_account_authorization(): Promise<Result_48>;
     read_production_account_history_revision(): Promise<Result_8>;
     read_production_account_removal_generation(): Promise<Result_8>;
     read_production_account_runtime_version(): Promise<Result_8>;
-    read_production_commissioning_evidence(): Promise<Result_45>;
-    read_production_receiver_lifecycle(arg0: Principal): Promise<Result_46>;
-    read_removal_history_manifest(): Promise<Result_47>;
-    read_removal_history_page(arg0: bigint, arg1: RemovalHistoryCursor, arg2: number): Promise<Result_48>;
-    read_removal_inventory_evidence(arg0: bigint): Promise<Result_43>;
-    read_secure_name_authority(): Promise<Result_49>;
+    read_production_commissioning_evidence(): Promise<Result_49>;
+    read_production_receiver_lifecycle(arg0: Principal): Promise<Result_50>;
+    read_removal_history_manifest(): Promise<Result_51>;
+    read_removal_history_page(arg0: bigint, arg1: RemovalHistoryCursor, arg2: number): Promise<Result_52>;
+    read_removal_inventory_evidence(arg0: bigint): Promise<Result_47>;
+    read_secure_name_authority(): Promise<Result_53>;
     read_service_account(arg0: Principal): Promise<Result>;
-    reclaim_membership_directory(): Promise<Result_50>;
-    reconcile_pending_recovery_records(arg0: number): Promise<Result_51>;
-    redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_52>;
+    reclaim_membership_directory(): Promise<Result_54>;
+    reconcile_pending_recovery_records(arg0: number): Promise<Result_55>;
+    redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_56>;
     register_account(): Promise<Result>;
     rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<Result_8>;
     remove_verifier(arg0: Principal): Promise<Result_2>;
     reset_disposable_dev_membership_directory(arg0: bigint, arg1: bigint, arg2: string): Promise<Result_2>;
     restore_deleted_account(arg0: string): Promise<Result>;
-    review_production_account_inventory(arg0: Expectation, arg1: bigint): Promise<Result_28>;
-    review_production_account_protection(arg0: Expectation, arg1: bigint): Promise<Result_28>;
+    review_production_account_inventory(arg0: Expectation, arg1: bigint): Promise<Result_30>;
+    review_production_account_protection(arg0: Expectation, arg1: bigint): Promise<Result_30>;
     revoke(arg0: Principal, arg1: bigint): Promise<Result>;
     revoke_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_2>;
     revoke_role_scoped(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: string | null): Promise<Result_2>;
     seal_private_name_writer_window(arg0: Request_1): Promise<Result_2>;
-    search_guardian_profiles(arg0: Principal, arg1: string, arg2: string, arg3: number): Promise<Result_29>;
-    search_profiles(arg0: string, arg1: number): Promise<Result_29>;
+    search_guardian_profiles(arg0: Principal, arg1: string, arg2: string, arg3: number): Promise<Result_31>;
+    search_profiles(arg0: string, arg1: number): Promise<Result_31>;
     set_account_status(arg0: string, arg1: AccountStatus): Promise<Result>;
     set_attestation_secret(arg0: Uint8Array): Promise<Result_2>;
     set_club_authorities(arg0: Array<Principal>): Promise<Result_2>;
-    set_club_switcher_hint_seen(): Promise<Result_18>;
-    set_entitlement(arg0: Principal, arg1: string, arg2: string, arg3: bigint, arg4: string): Promise<Result_52>;
+    set_club_switcher_hint_seen(): Promise<Result_20>;
+    set_entitlement(arg0: Principal, arg1: string, arg2: string, arg3: bigint, arg4: string): Promise<Result_56>;
     set_exclusion(arg0: string, arg1: string, arg2: string | null): Promise<Result_2>;
     set_exclusion_scoped(arg0: string, arg1: string | null, arg2: string, arg3: string | null): Promise<Result_2>;
     set_family(arg0: string, arg1: string): Promise<Result_2>;
     set_group_inventory_binding(arg0: Binding, arg1: bigint): Promise<Result_2>;
-    set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_53>;
-    set_profile(arg0: string, arg1: string | null): Promise<Result_18>;
+    set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_57>;
+    set_profile(arg0: string, arg1: string | null): Promise<Result_20>;
     set_removal_supplemental_inventory(arg0: Array<Supplemental>, arg1: bigint): Promise<Result_2>;
     set_service_authorities(arg0: Array<Principal>): Promise<Result_2>;
-    set_terms_acceptance(arg0: number): Promise<Result_54>;
-    set_theme_preference(arg0: string | null): Promise<Result_18>;
+    set_terms_acceptance(arg0: number): Promise<Result_58>;
+    set_theme_preference(arg0: string | null): Promise<Result_20>;
     settle_account_deletion(arg0: string): Promise<Result_2>;
-    soft_delete_account(arg0: string): Promise<Result_55>;
-    verify_account_removal_seals(arg0: string): Promise<Result_56>;
+    soft_delete_account(arg0: string): Promise<Result_59>;
+    verify_account_removal_seals(arg0: string): Promise<Result_60>;
     verify_private_name_preparation(arg0: string): Promise<Result_6>;
     whoami(): Promise<Result>;
     write_approved_private_name(arg0: string, arg1: string, arg2: string | null): Promise<Result_2>;
 }
-import type { Access as _Access, Account as _Account, AccountInventoryCursor as _AccountInventoryCursor, AccountInventoryPage as _AccountInventoryPage, AccountInventoryRow as _AccountInventoryRow, AccountStatus as _AccountStatus, AdminAccountPage as _AdminAccountPage, AdminAccountRow as _AdminAccountRow, ApprovalBody_1 as _ApprovalBody_1, ApprovalReceipt as _ApprovalReceipt, Binding as _Binding, CleanupAccount as _CleanupAccount, Completion as _Completion, ConversionPage as _ConversionPage, ConversionProfileRow as _ConversionProfileRow, Cursor as _Cursor, DenialReason as _DenialReason, DirectoryAcceptanceCheck as _DirectoryAcceptanceCheck, DirectoryCleanup as _DirectoryCleanup, DirectoryConfigurationReadback as _DirectoryConfigurationReadback, Draft as _Draft, EligibilityDecision as _EligibilityDecision, Entitlement as _Entitlement, Evidence as _Evidence, Exclusion as _Exclusion, Expectation as _Expectation, ExternalSiteBinding as _ExternalSiteBinding, FamilyLink as _FamilyLink, GuardianProfilePage as _GuardianProfilePage, Intent as _Intent, Intent_1 as _Intent_1, Lifecycle as _Lifecycle, LinkChallenge as _LinkChallenge, MemberAdmission as _MemberAdmission, OpenCloudAccountNameDiagnostic as _OpenCloudAccountNameDiagnostic, OriginalNameAuthority as _OriginalNameAuthority, OwnershipProgress as _OwnershipProgress, Phase as _Phase, PrincipalDenial as _PrincipalDenial, PrincipalEligibility as _PrincipalEligibility, PrivacyConsent as _PrivacyConsent, ProductionCommissioningEvidence as _ProductionCommissioningEvidence, Profile as _Profile, ProfileSearchResult as _ProfileSearchResult, Progress as _Progress, Receipt as _Receipt, Receipt_1 as _Receipt_1, Receipt_2 as _Receipt_2, ReceiverConfiguration as _ReceiverConfiguration, ReleasedReply as _ReleasedReply, RemovalHistoryCursor as _RemovalHistoryCursor, RemovalHistoryManifest as _RemovalHistoryManifest, RemovalHistoryPage as _RemovalHistoryPage, RemovalInventory as _RemovalInventory, Reply as _Reply, Request_1 as _Request_1, Result as _Result, Result_1 as _Result_1, Result_10 as _Result_10, Result_11 as _Result_11, Result_12 as _Result_12, Result_13 as _Result_13, Result_14 as _Result_14, Result_15 as _Result_15, Result_16 as _Result_16, Result_17 as _Result_17, Result_18 as _Result_18, Result_19 as _Result_19, Result_2 as _Result_2, Result_20 as _Result_20, Result_21 as _Result_21, Result_22 as _Result_22, Result_23 as _Result_23, Result_24 as _Result_24, Result_25 as _Result_25, Result_26 as _Result_26, Result_27 as _Result_27, Result_28 as _Result_28, Result_29 as _Result_29, Result_3 as _Result_3, Result_30 as _Result_30, Result_31 as _Result_31, Result_32 as _Result_32, Result_33 as _Result_33, Result_34 as _Result_34, Result_35 as _Result_35, Result_36 as _Result_36, Result_37 as _Result_37, Result_38 as _Result_38, Result_39 as _Result_39, Result_4 as _Result_4, Result_40 as _Result_40, Result_41 as _Result_41, Result_42 as _Result_42, Result_43 as _Result_43, Result_44 as _Result_44, Result_45 as _Result_45, Result_46 as _Result_46, Result_47 as _Result_47, Result_48 as _Result_48, Result_49 as _Result_49, Result_5 as _Result_5, Result_50 as _Result_50, Result_51 as _Result_51, Result_52 as _Result_52, Result_53 as _Result_53, Result_54 as _Result_54, Result_55 as _Result_55, Result_56 as _Result_56, Result_6 as _Result_6, Result_7 as _Result_7, Result_8 as _Result_8, Result_9 as _Result_9, RoleGrant as _RoleGrant, Row as _Row, SignedApproval_1 as _SignedApproval_1, Snapshot as _Snapshot, SoftDeletion as _SoftDeletion, SourceBinding as _SourceBinding, State as _State, State_1 as _State_1, TermsAcceptance as _TermsAcceptance, Ticket as _Ticket, Token as _Token, UnlinkIntent as _UnlinkIntent, WritePhase as _WritePhase, WriteWindow as _WriteWindow, WriterReceipt as _WriterReceipt } from "./declarations/identity_access.did";
+import type { Access as _Access, Account as _Account, AccountInventoryCursor as _AccountInventoryCursor, AccountInventoryPage as _AccountInventoryPage, AccountInventoryRow as _AccountInventoryRow, AccountStatus as _AccountStatus, AdminAccountPage as _AdminAccountPage, AdminAccountRow as _AdminAccountRow, ApprovalBody_1 as _ApprovalBody_1, ApprovalReceipt as _ApprovalReceipt, Binding as _Binding, CleanupAccount as _CleanupAccount, Completion as _Completion, ConversionPage as _ConversionPage, ConversionProfileRow as _ConversionProfileRow, Cursor as _Cursor, DenialReason as _DenialReason, DeviceChange as _DeviceChange, DeviceChangeProof as _DeviceChangeProof, DirectoryAcceptanceCheck as _DirectoryAcceptanceCheck, DirectoryCleanup as _DirectoryCleanup, DirectoryConfigurationReadback as _DirectoryConfigurationReadback, DmEncryptionRecipient as _DmEncryptionRecipient, Draft as _Draft, EligibilityDecision as _EligibilityDecision, EncryptionDevice as _EncryptionDevice, EncryptionDevices as _EncryptionDevices, EncryptionUnlockLease as _EncryptionUnlockLease, Entitlement as _Entitlement, Evidence as _Evidence, Exclusion as _Exclusion, Expectation as _Expectation, ExternalSiteBinding as _ExternalSiteBinding, FamilyLink as _FamilyLink, GuardianProfilePage as _GuardianProfilePage, Intent as _Intent, Intent_1 as _Intent_1, Lifecycle as _Lifecycle, LinkChallenge as _LinkChallenge, MemberAdmission as _MemberAdmission, MyEncryptionDevices as _MyEncryptionDevices, OpenCloudAccountNameDiagnostic as _OpenCloudAccountNameDiagnostic, OriginalNameAuthority as _OriginalNameAuthority, OwnershipProgress as _OwnershipProgress, Phase as _Phase, PrincipalDenial as _PrincipalDenial, PrincipalEligibility as _PrincipalEligibility, PrivacyConsent as _PrivacyConsent, ProductionCommissioningEvidence as _ProductionCommissioningEvidence, Profile as _Profile, ProfileSearchResult as _ProfileSearchResult, Progress as _Progress, Receipt as _Receipt, Receipt_1 as _Receipt_1, Receipt_2 as _Receipt_2, ReceiverConfiguration as _ReceiverConfiguration, ReleasedReply as _ReleasedReply, RemovalHistoryCursor as _RemovalHistoryCursor, RemovalHistoryManifest as _RemovalHistoryManifest, RemovalHistoryPage as _RemovalHistoryPage, RemovalInventory as _RemovalInventory, Reply as _Reply, Request_1 as _Request_1, Result as _Result, Result_1 as _Result_1, Result_10 as _Result_10, Result_11 as _Result_11, Result_12 as _Result_12, Result_13 as _Result_13, Result_14 as _Result_14, Result_15 as _Result_15, Result_16 as _Result_16, Result_17 as _Result_17, Result_18 as _Result_18, Result_19 as _Result_19, Result_2 as _Result_2, Result_20 as _Result_20, Result_21 as _Result_21, Result_22 as _Result_22, Result_23 as _Result_23, Result_24 as _Result_24, Result_25 as _Result_25, Result_26 as _Result_26, Result_27 as _Result_27, Result_28 as _Result_28, Result_29 as _Result_29, Result_3 as _Result_3, Result_30 as _Result_30, Result_31 as _Result_31, Result_32 as _Result_32, Result_33 as _Result_33, Result_34 as _Result_34, Result_35 as _Result_35, Result_36 as _Result_36, Result_37 as _Result_37, Result_38 as _Result_38, Result_39 as _Result_39, Result_4 as _Result_4, Result_40 as _Result_40, Result_41 as _Result_41, Result_42 as _Result_42, Result_43 as _Result_43, Result_44 as _Result_44, Result_45 as _Result_45, Result_46 as _Result_46, Result_47 as _Result_47, Result_48 as _Result_48, Result_49 as _Result_49, Result_5 as _Result_5, Result_50 as _Result_50, Result_51 as _Result_51, Result_52 as _Result_52, Result_53 as _Result_53, Result_54 as _Result_54, Result_55 as _Result_55, Result_56 as _Result_56, Result_57 as _Result_57, Result_58 as _Result_58, Result_59 as _Result_59, Result_6 as _Result_6, Result_60 as _Result_60, Result_7 as _Result_7, Result_8 as _Result_8, Result_9 as _Result_9, RoleGrant as _RoleGrant, Row as _Row, SignedApproval_1 as _SignedApproval_1, Snapshot as _Snapshot, SoftDeletion as _SoftDeletion, SourceBinding as _SourceBinding, State as _State, State_1 as _State_1, TermsAcceptance as _TermsAcceptance, Ticket as _Ticket, Token as _Token, UnlinkIntent as _UnlinkIntent, WritePhase as _WritePhase, WriteWindow as _WriteWindow, WriterReceipt as _WriterReceipt } from "./declarations/identity_access.did";
 export class Identity_access implements identity_accessInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async accept_link(arg0: bigint): Promise<Result> {
@@ -1326,25 +1432,29 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.cancel_account_deletion(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async check_field_access(arg0: string, arg1: string): Promise<Result_13> {
-        const result = await this.actor.check_field_access(arg0, arg1);
-        return from_candid_Result_13_n53(result);
+    async change_my_encryption_devices(arg0: DeviceChangeProof): Promise<Result_13> {
+        const result = await this.actor.change_my_encryption_devices(to_candid_DeviceChangeProof_n53(arg0));
+        return from_candid_Result_13_n57(result);
     }
-    async check_membership_directory_acceptance(): Promise<Result_14> {
+    async check_field_access(arg0: string, arg1: string): Promise<Result_14> {
+        const result = await this.actor.check_field_access(arg0, arg1);
+        return from_candid_Result_14_n62(result);
+    }
+    async check_membership_directory_acceptance(): Promise<Result_15> {
         const result = await this.actor.check_membership_directory_acceptance();
-        return from_candid_Result_14_n55(result);
+        return from_candid_Result_15_n64(result);
     }
     async close_private_name_write_window(arg0: string): Promise<Result_6> {
         const result = await this.actor.close_private_name_write_window(arg0);
         return from_candid_Result_6_n18(result);
     }
-    async commission_fresh_opencloud_dev(arg0: Expectation): Promise<Result_15> {
+    async commission_fresh_opencloud_dev(arg0: Expectation): Promise<Result_16> {
         const result = await this.actor.commission_fresh_opencloud_dev(arg0);
-        return from_candid_Result_15_n57(result);
+        return from_candid_Result_16_n66(result);
     }
-    async commission_opencloud_prod_admission(arg0: Expectation): Promise<Result_15> {
+    async commission_opencloud_prod_admission(arg0: Expectation): Promise<Result_16> {
         const result = await this.actor.commission_opencloud_prod_admission(arg0);
-        return from_candid_Result_15_n57(result);
+        return from_candid_Result_16_n66(result);
     }
     async commit_account_deletion(arg0: string): Promise<Result_2> {
         const result = await this.actor.commit_account_deletion(arg0);
@@ -1354,21 +1464,33 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.commit_private_name_suspension(arg0);
         return from_candid_Result_11_n45(result);
     }
-    async complete_account_removal_fencing(arg0: string): Promise<Result_16> {
+    async complete_account_removal_fencing(arg0: string): Promise<Result_17> {
         const result = await this.actor.complete_account_removal_fencing(arg0);
-        return from_candid_Result_16_n59(result);
+        return from_candid_Result_17_n68(result);
     }
     async complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11> {
         const result = await this.actor.complete_private_name_suspension_sink(arg0, arg1);
         return from_candid_Result_11_n45(result);
     }
-    async configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_17> {
-        const result = await this.actor.configure_membership_directory(arg0, arg1, arg2);
-        return from_candid_Result_17_n61(result);
+    async configure_encryption_device_pilot(arg0: string, arg1: Principal, arg2: boolean): Promise<Result_2> {
+        const result = await this.actor.configure_encryption_device_pilot(arg0, arg1, arg2);
+        return from_candid_Result_2_n10(result);
     }
-    async convert_profile_name(arg0: string, arg1: string): Promise<Result_18> {
+    async configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_18> {
+        const result = await this.actor.configure_membership_directory(arg0, arg1, arg2);
+        return from_candid_Result_18_n70(result);
+    }
+    async confirm_encryption_unlock(arg0: Principal, arg1: EncryptionUnlockLease): Promise<Result_2> {
+        const result = await this.actor.confirm_encryption_unlock(arg0, arg1);
+        return from_candid_Result_2_n10(result);
+    }
+    async consume_encryption_unlock(arg0: Principal, arg1: Uint8Array, arg2: EncryptionUnlockProof): Promise<Result_19> {
+        const result = await this.actor.consume_encryption_unlock(arg0, arg1, arg2);
+        return from_candid_Result_19_n72(result);
+    }
+    async convert_profile_name(arg0: string, arg1: string): Promise<Result_20> {
         const result = await this.actor.convert_profile_name(arg0, arg1);
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
     async cycles_balance(): Promise<bigint> {
         const result = await this.actor.cycles_balance();
@@ -1390,17 +1512,17 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.disable_production_account_readers();
         return from_candid_Result_8_n39(result);
     }
-    async enable_membership_directory(arg0: string): Promise<Result_14> {
+    async enable_membership_directory(arg0: string): Promise<Result_15> {
         const result = await this.actor.enable_membership_directory(arg0);
-        return from_candid_Result_14_n55(result);
+        return from_candid_Result_15_n64(result);
     }
     async erase_account(arg0: string): Promise<Result_2> {
         const result = await this.actor.erase_account(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async export_state(): Promise<Result_19> {
+    async export_state(): Promise<Result_21> {
         const result = await this.actor.export_state();
-        return from_candid_Result_19_n69(result);
+        return from_candid_Result_21_n80(result);
     }
     async finish_private_name_preparation(arg0: Request_1): Promise<Result_2> {
         const result = await this.actor.finish_private_name_preparation(arg0);
@@ -1410,29 +1532,29 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.freeze_private_name_preparation(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async get_external_bindings(arg0: string): Promise<Result_20> {
+    async get_external_bindings(arg0: string): Promise<Result_22> {
         const result = await this.actor.get_external_bindings(arg0);
-        return from_candid_Result_20_n81(result);
+        return from_candid_Result_22_n92(result);
     }
-    async get_my_entitlements(): Promise<Result_21> {
+    async get_my_entitlements(): Promise<Result_23> {
         const result = await this.actor.get_my_entitlements();
-        return from_candid_Result_21_n83(result);
+        return from_candid_Result_23_n94(result);
     }
-    async get_privacy_consent(arg0: string, arg1: string): Promise<Result_13> {
+    async get_privacy_consent(arg0: string, arg1: string): Promise<Result_14> {
         const result = await this.actor.get_privacy_consent(arg0, arg1);
-        return from_candid_Result_13_n53(result);
+        return from_candid_Result_14_n62(result);
     }
-    async get_profile(): Promise<Result_18> {
+    async get_profile(): Promise<Result_20> {
         const result = await this.actor.get_profile();
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
     async get_profiles_by_ids(arg0: Array<string>): Promise<Array<Profile>> {
         const result = await this.actor.get_profiles_by_ids(arg0);
-        return from_candid_vec_n77(result);
+        return from_candid_vec_n88(result);
     }
-    async get_terms_acceptance(arg0: string): Promise<Result_22> {
+    async get_terms_acceptance(arg0: string): Promise<Result_24> {
         const result = await this.actor.get_terms_acceptance(arg0);
-        return from_candid_Result_22_n85(result);
+        return from_candid_Result_24_n96(result);
     }
     async grant_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_2> {
         const result = await this.actor.grant_role(arg0, arg1, to_candid_opt_n7(arg2), to_candid_opt_n7(arg3));
@@ -1446,29 +1568,29 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.invalidate_membership_directory_source(arg0, arg1);
         return from_candid_Result_2_n10(result);
     }
-    async is_pro(arg0: Principal): Promise<Result_13> {
+    async is_pro(arg0: Principal): Promise<Result_14> {
         const result = await this.actor.is_pro(arg0);
-        return from_candid_Result_13_n53(result);
+        return from_candid_Result_14_n62(result);
     }
-    async list_admin_accounts(arg0: string, arg1: string | null, arg2: number): Promise<Result_23> {
+    async list_admin_accounts(arg0: string, arg1: string | null, arg2: number): Promise<Result_25> {
         const result = await this.actor.list_admin_accounts(arg0, to_candid_opt_n7(arg1), arg2);
-        return from_candid_Result_23_n88(result);
+        return from_candid_Result_25_n99(result);
     }
-    async list_profiles_for_conversion(arg0: string | null, arg1: number): Promise<Result_24> {
+    async list_profiles_for_conversion(arg0: string | null, arg1: number): Promise<Result_26> {
         const result = await this.actor.list_profiles_for_conversion(to_candid_opt_n7(arg0), arg1);
-        return from_candid_Result_24_n99(result);
+        return from_candid_Result_26_n110(result);
     }
     async memory_stats(): Promise<MemoryStats> {
         const result = await this.actor.memory_stats();
         return result;
     }
-    async my_roles(): Promise<Result_25> {
+    async my_roles(): Promise<Result_27> {
         const result = await this.actor.my_roles();
-        return from_candid_Result_25_n103(result);
+        return from_candid_Result_27_n114(result);
     }
-    async my_terms_acceptance(): Promise<Result_22> {
+    async my_terms_acceptance(): Promise<Result_24> {
         const result = await this.actor.my_terms_acceptance();
-        return from_candid_Result_22_n85(result);
+        return from_candid_Result_24_n96(result);
     }
     async open_private_name_writer_window(arg0: Request_1): Promise<Result_2> {
         const result = await this.actor.open_private_name_writer_window(arg0);
@@ -1478,129 +1600,137 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.pin_owner_test_deletion_registry(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async prepare_account_deletion(arg0: string, arg1: bigint): Promise<Result_26> {
+    async prepare_account_deletion(arg0: string, arg1: bigint): Promise<Result_28> {
         const result = await this.actor.prepare_account_deletion(arg0, arg1);
-        return from_candid_Result_26_n105(result);
+        return from_candid_Result_28_n116(result);
     }
     async prepare_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11> {
         const result = await this.actor.prepare_private_name_suspension_sink(arg0, arg1);
         return from_candid_Result_11_n45(result);
     }
-    async production_account_approval_encoding(arg0: ApprovalBody_1): Promise<Result_27> {
+    async production_account_approval_encoding(arg0: ApprovalBody_1): Promise<Result_29> {
         const result = await this.actor.production_account_approval_encoding(to_candid_ApprovalBody_1_n32(arg0));
-        return from_candid_Result_27_n109(result);
+        return from_candid_Result_29_n120(result);
     }
-    async production_account_approval_signing_bytes(arg0: ApprovalBody_1): Promise<Result_27> {
+    async production_account_approval_signing_bytes(arg0: ApprovalBody_1): Promise<Result_29> {
         const result = await this.actor.production_account_approval_signing_bytes(to_candid_ApprovalBody_1_n32(arg0));
-        return from_candid_Result_27_n109(result);
+        return from_candid_Result_29_n120(result);
     }
     async provision_production_account_inventory(arg0: SignedApproval_1): Promise<Result_8> {
         const result = await this.actor.provision_production_account_inventory(to_candid_SignedApproval_1_n30(arg0));
         return from_candid_Result_8_n39(result);
     }
-    async publish_approved_private_name(arg0: string, arg1: string): Promise<Result_18> {
+    async publish_approved_private_name(arg0: string, arg1: string): Promise<Result_20> {
         const result = await this.actor.publish_approved_private_name(arg0, arg1);
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
-    async read_account_removal_completion(arg0: string): Promise<Result_16> {
+    async read_account_removal_completion(arg0: string): Promise<Result_17> {
         const result = await this.actor.read_account_removal_completion(arg0);
-        return from_candid_Result_16_n59(result);
+        return from_candid_Result_17_n68(result);
     }
     async read_account_removal_intent(arg0: string): Promise<Result_9> {
         const result = await this.actor.read_account_removal_intent(arg0);
         return from_candid_Result_9_n41(result);
     }
-    async read_active_production_account_protection(): Promise<Result_28> {
+    async read_active_production_account_protection(): Promise<Result_30> {
         const result = await this.actor.read_active_production_account_protection();
-        return from_candid_Result_28_n111(result);
+        return from_candid_Result_30_n122(result);
     }
-    async read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_29> {
+    async read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31> {
         const result = await this.actor.read_club_profiles(arg0, arg1, arg2);
-        return from_candid_Result_29_n119(result);
+        return from_candid_Result_31_n130(result);
     }
-    async read_fresh_opencloud_dev_commissioning(): Promise<Result_15> {
+    async read_dev_dm_encryption_recipients(arg0: Principal, arg1: Principal): Promise<Result_32> {
+        const result = await this.actor.read_dev_dm_encryption_recipients(arg0, arg1);
+        return from_candid_Result_32_n135(result);
+    }
+    async read_fresh_opencloud_dev_commissioning(): Promise<Result_16> {
         const result = await this.actor.read_fresh_opencloud_dev_commissioning();
-        return from_candid_Result_15_n57(result);
+        return from_candid_Result_16_n66(result);
     }
-    async read_group_inventory_evidence(arg0: bigint): Promise<Result_30> {
+    async read_group_inventory_evidence(arg0: bigint): Promise<Result_33> {
         const result = await this.actor.read_group_inventory_evidence(arg0);
-        return from_candid_Result_30_n124(result);
+        return from_candid_Result_33_n138(result);
     }
-    async read_group_opening_configuration(): Promise<Result_31> {
+    async read_group_opening_configuration(): Promise<Result_34> {
         const result = await this.actor.read_group_opening_configuration();
-        return from_candid_Result_31_n126(result);
+        return from_candid_Result_34_n140(result);
     }
-    async read_guardian_profile_candidates(arg0: Principal, arg1: string, arg2: Cursor | null): Promise<Result_32> {
-        const result = await this.actor.read_guardian_profile_candidates(arg0, arg1, to_candid_opt_n128(arg2));
-        return from_candid_Result_32_n129(result);
+    async read_guardian_profile_candidates(arg0: Principal, arg1: string, arg2: Cursor | null): Promise<Result_35> {
+        const result = await this.actor.read_guardian_profile_candidates(arg0, arg1, to_candid_opt_n142(arg2));
+        return from_candid_Result_35_n143(result);
     }
-    async read_guardian_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint): Promise<Result_29> {
+    async read_guardian_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint): Promise<Result_31> {
         const result = await this.actor.read_guardian_profiles(arg0, arg1, arg2, arg3);
-        return from_candid_Result_29_n119(result);
+        return from_candid_Result_31_n130(result);
     }
     async read_linked_account(arg0: Principal): Promise<Result> {
         const result = await this.actor.read_linked_account(arg0);
         return from_candid_Result_n1(result);
     }
-    async read_member_admission(arg0: Principal): Promise<Result_33> {
+    async read_member_admission(arg0: Principal): Promise<Result_36> {
         const result = await this.actor.read_member_admission(arg0);
-        return from_candid_Result_33_n134(result);
+        return from_candid_Result_36_n148(result);
     }
-    async read_membership_directory_configuration(): Promise<Result_34> {
+    async read_membership_directory_configuration(): Promise<Result_37> {
         const result = await this.actor.read_membership_directory_configuration();
-        return from_candid_Result_34_n143(result);
-    }
-    async read_my_membership_directory(arg0: bigint, arg1: Token | null): Promise<Result_35> {
-        const result = await this.actor.read_my_membership_directory(arg0, to_candid_opt_n145(arg1));
-        return from_candid_Result_35_n146(result);
-    }
-    async read_my_membership_directory_diagnostic(arg0: bigint, arg1: Token | null): Promise<Result_36> {
-        const result = await this.actor.read_my_membership_directory_diagnostic(arg0, to_candid_opt_n145(arg1));
-        return from_candid_Result_36_n155(result);
-    }
-    async read_opencloud_prod_admission_commissioning(): Promise<Result_15> {
-        const result = await this.actor.read_opencloud_prod_admission_commissioning();
-        return from_candid_Result_15_n57(result);
-    }
-    async read_opencloud_prod_name_diagnostics(arg0: Array<string>): Promise<Result_37> {
-        const result = await this.actor.read_opencloud_prod_name_diagnostics(arg0);
         return from_candid_Result_37_n157(result);
     }
-    async read_owner_test_creation_eligible(arg0: Principal): Promise<Result_13> {
-        const result = await this.actor.read_owner_test_creation_eligible(arg0);
-        return from_candid_Result_13_n53(result);
-    }
-    async read_principal_eligibilities(arg0: Array<Principal>): Promise<Result_38> {
-        const result = await this.actor.read_principal_eligibilities(arg0);
+    async read_my_encryption_devices(): Promise<Result_38> {
+        const result = await this.actor.read_my_encryption_devices();
         return from_candid_Result_38_n159(result);
     }
-    async read_principal_eligibility(arg0: Principal): Promise<Result_39> {
-        const result = await this.actor.read_principal_eligibility(arg0);
-        return from_candid_Result_39_n162(result);
+    async read_my_membership_directory(arg0: bigint, arg1: Token | null): Promise<Result_39> {
+        const result = await this.actor.read_my_membership_directory(arg0, to_candid_opt_n163(arg1));
+        return from_candid_Result_39_n164(result);
     }
-    async read_private_name_account_inventory(arg0: string, arg1: Request_1, arg2: AccountInventoryCursor | null, arg3: number): Promise<Result_40> {
-        const result = await this.actor.read_private_name_account_inventory(arg0, arg1, to_candid_opt_n164(arg2), arg3);
-        return from_candid_Result_40_n167(result);
+    async read_my_membership_directory_diagnostic(arg0: bigint, arg1: Token | null): Promise<Result_40> {
+        const result = await this.actor.read_my_membership_directory_diagnostic(arg0, to_candid_opt_n163(arg1));
+        return from_candid_Result_40_n173(result);
+    }
+    async read_opencloud_prod_admission_commissioning(): Promise<Result_16> {
+        const result = await this.actor.read_opencloud_prod_admission_commissioning();
+        return from_candid_Result_16_n66(result);
+    }
+    async read_opencloud_prod_name_diagnostics(arg0: Array<string>): Promise<Result_41> {
+        const result = await this.actor.read_opencloud_prod_name_diagnostics(arg0);
+        return from_candid_Result_41_n175(result);
+    }
+    async read_owner_test_creation_eligible(arg0: Principal): Promise<Result_14> {
+        const result = await this.actor.read_owner_test_creation_eligible(arg0);
+        return from_candid_Result_14_n62(result);
+    }
+    async read_principal_eligibilities(arg0: Array<Principal>): Promise<Result_42> {
+        const result = await this.actor.read_principal_eligibilities(arg0);
+        return from_candid_Result_42_n177(result);
+    }
+    async read_principal_eligibility(arg0: Principal): Promise<Result_43> {
+        const result = await this.actor.read_principal_eligibility(arg0);
+        return from_candid_Result_43_n180(result);
+    }
+    async read_private_name_account_inventory(arg0: string, arg1: Request_1, arg2: AccountInventoryCursor | null, arg3: number): Promise<Result_44> {
+        const result = await this.actor.read_private_name_account_inventory(arg0, arg1, to_candid_opt_n182(arg2), arg3);
+        return from_candid_Result_44_n185(result);
     }
     async read_private_name_cleanup_account(arg0: Principal): Promise<Result_7> {
         const result = await this.actor.read_private_name_cleanup_account(arg0);
         return from_candid_Result_7_n24(result);
     }
-    async read_private_name_conversion_approval(arg0: string): Promise<Result_41> {
+    async read_private_name_conversion_approval(arg0: string): Promise<Result_45> {
         const result = await this.actor.read_private_name_conversion_approval(arg0);
-        return from_candid_Result_41_n177(result);
+        return from_candid_Result_45_n195(result);
     }
-    async read_private_name_preparation(arg0: Request_1): Promise<Result_42> {
+    async read_private_name_preparation(arg0: Request_1): Promise<Result_46> {
         const result = await this.actor.read_private_name_preparation(arg0);
-        return from_candid_Result_42_n180(result);
+        return from_candid_Result_46_n198(result);
     }
-    async read_private_name_preparation_topology(): Promise<Result_43> {
+    async read_private_name_preparation_topology(): Promise<Result_47> {
         const result = await this.actor.read_private_name_preparation_topology();
-        return from_candid_Result_43_n182(result);
+        return from_candid_Result_47_n200(result);
     }
-    async read_private_name_source_digest(arg0: string): Promise<Result_27> {
+    async read_private_name_source_digest(arg0: string): Promise<Result_29> {
         const result = await this.actor.read_private_name_source_digest(arg0);
-        return from_candid_Result_27_n109(result);
+        return from_candid_Result_29_n120(result);
     }
     async read_private_name_suspension(arg0: string): Promise<Result_11> {
         const result = await this.actor.read_private_name_suspension(arg0);
@@ -1610,17 +1740,17 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.read_private_name_write_window(arg0);
         return from_candid_Result_6_n18(result);
     }
-    async read_private_name_writer_window(arg0: Request_1): Promise<Result_42> {
+    async read_private_name_writer_window(arg0: Request_1): Promise<Result_46> {
         const result = await this.actor.read_private_name_writer_window(arg0);
-        return from_candid_Result_42_n180(result);
+        return from_candid_Result_46_n198(result);
     }
-    async read_private_profile_name_authorization(arg0: Principal, arg1: Array<Principal>, arg2: Scope): Promise<Result_29> {
+    async read_private_profile_name_authorization(arg0: Principal, arg1: Array<Principal>, arg2: Scope): Promise<Result_31> {
         const result = await this.actor.read_private_profile_name_authorization(arg0, arg1, arg2);
-        return from_candid_Result_29_n119(result);
+        return from_candid_Result_31_n130(result);
     }
-    async read_production_account_authorization(): Promise<Result_44> {
+    async read_production_account_authorization(): Promise<Result_48> {
         const result = await this.actor.read_production_account_authorization();
-        return from_candid_Result_44_n184(result);
+        return from_candid_Result_48_n202(result);
     }
     async read_production_account_history_revision(): Promise<Result_8> {
         const result = await this.actor.read_production_account_history_revision();
@@ -1634,45 +1764,45 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.read_production_account_runtime_version();
         return from_candid_Result_8_n39(result);
     }
-    async read_production_commissioning_evidence(): Promise<Result_45> {
+    async read_production_commissioning_evidence(): Promise<Result_49> {
         const result = await this.actor.read_production_commissioning_evidence();
-        return from_candid_Result_45_n193(result);
+        return from_candid_Result_49_n211(result);
     }
-    async read_production_receiver_lifecycle(arg0: Principal): Promise<Result_46> {
+    async read_production_receiver_lifecycle(arg0: Principal): Promise<Result_50> {
         const result = await this.actor.read_production_receiver_lifecycle(arg0);
-        return from_candid_Result_46_n197(result);
+        return from_candid_Result_50_n215(result);
     }
-    async read_removal_history_manifest(): Promise<Result_47> {
+    async read_removal_history_manifest(): Promise<Result_51> {
         const result = await this.actor.read_removal_history_manifest();
-        return from_candid_Result_47_n199(result);
+        return from_candid_Result_51_n217(result);
     }
-    async read_removal_history_page(arg0: bigint, arg1: RemovalHistoryCursor, arg2: number): Promise<Result_48> {
-        const result = await this.actor.read_removal_history_page(arg0, to_candid_RemovalHistoryCursor_n201(arg1), arg2);
-        return from_candid_Result_48_n203(result);
+    async read_removal_history_page(arg0: bigint, arg1: RemovalHistoryCursor, arg2: number): Promise<Result_52> {
+        const result = await this.actor.read_removal_history_page(arg0, to_candid_RemovalHistoryCursor_n219(arg1), arg2);
+        return from_candid_Result_52_n221(result);
     }
-    async read_removal_inventory_evidence(arg0: bigint): Promise<Result_43> {
+    async read_removal_inventory_evidence(arg0: bigint): Promise<Result_47> {
         const result = await this.actor.read_removal_inventory_evidence(arg0);
-        return from_candid_Result_43_n182(result);
+        return from_candid_Result_47_n200(result);
     }
-    async read_secure_name_authority(): Promise<Result_49> {
+    async read_secure_name_authority(): Promise<Result_53> {
         const result = await this.actor.read_secure_name_authority();
-        return from_candid_Result_49_n215(result);
+        return from_candid_Result_53_n233(result);
     }
     async read_service_account(arg0: Principal): Promise<Result> {
         const result = await this.actor.read_service_account(arg0);
         return from_candid_Result_n1(result);
     }
-    async reclaim_membership_directory(): Promise<Result_50> {
+    async reclaim_membership_directory(): Promise<Result_54> {
         const result = await this.actor.reclaim_membership_directory();
-        return from_candid_Result_50_n217(result);
+        return from_candid_Result_54_n235(result);
     }
-    async reconcile_pending_recovery_records(arg0: number): Promise<Result_51> {
+    async reconcile_pending_recovery_records(arg0: number): Promise<Result_55> {
         const result = await this.actor.reconcile_pending_recovery_records(arg0);
-        return from_candid_Result_51_n219(result);
+        return from_candid_Result_55_n237(result);
     }
-    async redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_52> {
+    async redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_56> {
         const result = await this.actor.redeem_entitlement(arg0, arg1, arg2, arg3, arg4);
-        return from_candid_Result_52_n221(result);
+        return from_candid_Result_56_n239(result);
     }
     async register_account(): Promise<Result> {
         const result = await this.actor.register_account();
@@ -1694,13 +1824,13 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.restore_deleted_account(arg0);
         return from_candid_Result_n1(result);
     }
-    async review_production_account_inventory(arg0: Expectation, arg1: bigint): Promise<Result_28> {
+    async review_production_account_inventory(arg0: Expectation, arg1: bigint): Promise<Result_30> {
         const result = await this.actor.review_production_account_inventory(arg0, arg1);
-        return from_candid_Result_28_n111(result);
+        return from_candid_Result_30_n122(result);
     }
-    async review_production_account_protection(arg0: Expectation, arg1: bigint): Promise<Result_28> {
+    async review_production_account_protection(arg0: Expectation, arg1: bigint): Promise<Result_30> {
         const result = await this.actor.review_production_account_protection(arg0, arg1);
-        return from_candid_Result_28_n111(result);
+        return from_candid_Result_30_n122(result);
     }
     async revoke(arg0: Principal, arg1: bigint): Promise<Result> {
         const result = await this.actor.revoke(arg0, arg1);
@@ -1718,16 +1848,16 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.seal_private_name_writer_window(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async search_guardian_profiles(arg0: Principal, arg1: string, arg2: string, arg3: number): Promise<Result_29> {
+    async search_guardian_profiles(arg0: Principal, arg1: string, arg2: string, arg3: number): Promise<Result_31> {
         const result = await this.actor.search_guardian_profiles(arg0, arg1, arg2, arg3);
-        return from_candid_Result_29_n119(result);
+        return from_candid_Result_31_n130(result);
     }
-    async search_profiles(arg0: string, arg1: number): Promise<Result_29> {
+    async search_profiles(arg0: string, arg1: number): Promise<Result_31> {
         const result = await this.actor.search_profiles(arg0, arg1);
-        return from_candid_Result_29_n119(result);
+        return from_candid_Result_31_n130(result);
     }
     async set_account_status(arg0: string, arg1: AccountStatus): Promise<Result> {
-        const result = await this.actor.set_account_status(arg0, to_candid_AccountStatus_n223(arg1));
+        const result = await this.actor.set_account_status(arg0, to_candid_AccountStatus_n241(arg1));
         return from_candid_Result_n1(result);
     }
     async set_attestation_secret(arg0: Uint8Array): Promise<Result_2> {
@@ -1738,13 +1868,13 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.set_club_authorities(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async set_club_switcher_hint_seen(): Promise<Result_18> {
+    async set_club_switcher_hint_seen(): Promise<Result_20> {
         const result = await this.actor.set_club_switcher_hint_seen();
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
-    async set_entitlement(arg0: Principal, arg1: string, arg2: string, arg3: bigint, arg4: string): Promise<Result_52> {
+    async set_entitlement(arg0: Principal, arg1: string, arg2: string, arg3: bigint, arg4: string): Promise<Result_56> {
         const result = await this.actor.set_entitlement(arg0, arg1, arg2, arg3, arg4);
-        return from_candid_Result_52_n221(result);
+        return from_candid_Result_56_n239(result);
     }
     async set_exclusion(arg0: string, arg1: string, arg2: string | null): Promise<Result_2> {
         const result = await this.actor.set_exclusion(arg0, arg1, to_candid_opt_n7(arg2));
@@ -1762,13 +1892,13 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.set_group_inventory_binding(arg0, arg1);
         return from_candid_Result_2_n10(result);
     }
-    async set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_53> {
+    async set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_57> {
         const result = await this.actor.set_privacy_consent(arg0, arg1, arg2);
-        return from_candid_Result_53_n225(result);
+        return from_candid_Result_57_n243(result);
     }
-    async set_profile(arg0: string, arg1: string | null): Promise<Result_18> {
+    async set_profile(arg0: string, arg1: string | null): Promise<Result_20> {
         const result = await this.actor.set_profile(arg0, to_candid_opt_n7(arg1));
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
     async set_removal_supplemental_inventory(arg0: Array<Supplemental>, arg1: bigint): Promise<Result_2> {
         const result = await this.actor.set_removal_supplemental_inventory(arg0, arg1);
@@ -1778,25 +1908,25 @@ export class Identity_access implements identity_accessInterface {
         const result = await this.actor.set_service_authorities(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async set_terms_acceptance(arg0: number): Promise<Result_54> {
+    async set_terms_acceptance(arg0: number): Promise<Result_58> {
         const result = await this.actor.set_terms_acceptance(arg0);
-        return from_candid_Result_54_n227(result);
+        return from_candid_Result_58_n245(result);
     }
-    async set_theme_preference(arg0: string | null): Promise<Result_18> {
+    async set_theme_preference(arg0: string | null): Promise<Result_20> {
         const result = await this.actor.set_theme_preference(to_candid_opt_n7(arg0));
-        return from_candid_Result_18_n63(result);
+        return from_candid_Result_20_n74(result);
     }
     async settle_account_deletion(arg0: string): Promise<Result_2> {
         const result = await this.actor.settle_account_deletion(arg0);
         return from_candid_Result_2_n10(result);
     }
-    async soft_delete_account(arg0: string): Promise<Result_55> {
+    async soft_delete_account(arg0: string): Promise<Result_59> {
         const result = await this.actor.soft_delete_account(arg0);
-        return from_candid_Result_55_n229(result);
+        return from_candid_Result_59_n247(result);
     }
-    async verify_account_removal_seals(arg0: string): Promise<Result_56> {
+    async verify_account_removal_seals(arg0: string): Promise<Result_60> {
         const result = await this.actor.verify_account_removal_seals(arg0);
-        return from_candid_Result_56_n231(result);
+        return from_candid_Result_60_n249(result);
     }
     async verify_private_name_preparation(arg0: string): Promise<Result_6> {
         const result = await this.actor.verify_private_name_preparation(arg0);
@@ -1811,14 +1941,14 @@ export class Identity_access implements identity_accessInterface {
         return from_candid_Result_2_n10(result);
     }
 }
-function from_candid_AccountInventoryCursor_n172(value: _AccountInventoryCursor): AccountInventoryCursor {
-    return from_candid_record_n173(value);
+function from_candid_AccountInventoryCursor_n190(value: _AccountInventoryCursor): AccountInventoryCursor {
+    return from_candid_record_n191(value);
 }
-function from_candid_AccountInventoryPage_n169(value: _AccountInventoryPage): AccountInventoryPage {
-    return from_candid_record_n170(value);
+function from_candid_AccountInventoryPage_n187(value: _AccountInventoryPage): AccountInventoryPage {
+    return from_candid_record_n188(value);
 }
-function from_candid_AccountInventoryRow_n175(value: _AccountInventoryRow): AccountInventoryRow {
-    return from_candid_record_n176(value);
+function from_candid_AccountInventoryRow_n193(value: _AccountInventoryRow): AccountInventoryRow {
+    return from_candid_record_n194(value);
 }
 function from_candid_AccountStatus_n5(value: _AccountStatus): AccountStatus {
     return from_candid_variant_n6(value);
@@ -1826,41 +1956,47 @@ function from_candid_AccountStatus_n5(value: _AccountStatus): AccountStatus {
 function from_candid_Account_n3(value: _Account): Account {
     return from_candid_record_n4(value);
 }
-function from_candid_AdminAccountPage_n90(value: _AdminAccountPage): AdminAccountPage {
-    return from_candid_record_n91(value);
+function from_candid_AdminAccountPage_n101(value: _AdminAccountPage): AdminAccountPage {
+    return from_candid_record_n102(value);
 }
-function from_candid_AdminAccountRow_n93(value: _AdminAccountRow): AdminAccountRow {
-    return from_candid_record_n94(value);
+function from_candid_AdminAccountRow_n104(value: _AdminAccountRow): AdminAccountRow {
+    return from_candid_record_n105(value);
 }
-function from_candid_ApprovalBody_1_n191(value: _ApprovalBody_1): ApprovalBody_1 {
-    return from_candid_record_n192(value);
+function from_candid_ApprovalBody_1_n209(value: _ApprovalBody_1): ApprovalBody_1 {
+    return from_candid_record_n210(value);
 }
 function from_candid_CleanupAccount_n26(value: _CleanupAccount): CleanupAccount {
     return from_candid_record_n27(value);
 }
-function from_candid_ConversionPage_n101(value: _ConversionPage): ConversionPage {
-    return from_candid_record_n102(value);
+function from_candid_ConversionPage_n112(value: _ConversionPage): ConversionPage {
+    return from_candid_record_n113(value);
 }
-function from_candid_DenialReason_n211(value: _DenialReason): DenialReason {
-    return from_candid_variant_n212(value);
+function from_candid_DenialReason_n229(value: _DenialReason): DenialReason {
+    return from_candid_variant_n230(value);
 }
-function from_candid_Draft_n113(value: _Draft): Draft {
-    return from_candid_record_n114(value);
+function from_candid_Draft_n124(value: _Draft): Draft {
+    return from_candid_record_n125(value);
 }
-function from_candid_EligibilityDecision_n140(value: _EligibilityDecision): EligibilityDecision {
-    return from_candid_variant_n141(value);
+function from_candid_EligibilityDecision_n154(value: _EligibilityDecision): EligibilityDecision {
+    return from_candid_variant_n155(value);
 }
-function from_candid_Exclusion_n75(value: _Exclusion): Exclusion {
-    return from_candid_record_n76(value);
+function from_candid_EncryptionDevices_n59(value: _EncryptionDevices): EncryptionDevices {
+    return from_candid_record_n60(value);
 }
-function from_candid_GuardianProfilePage_n131(value: _GuardianProfilePage): GuardianProfilePage {
-    return from_candid_record_n132(value);
+function from_candid_Exclusion_n86(value: _Exclusion): Exclusion {
+    return from_candid_record_n87(value);
+}
+function from_candid_GuardianProfilePage_n145(value: _GuardianProfilePage): GuardianProfilePage {
+    return from_candid_record_n146(value);
 }
 function from_candid_Intent_1_n47(value: _Intent_1): Intent_1 {
     return from_candid_record_n48(value);
 }
-function from_candid_MemberAdmission_n136(value: _MemberAdmission): MemberAdmission {
-    return from_candid_record_n137(value);
+function from_candid_MemberAdmission_n150(value: _MemberAdmission): MemberAdmission {
+    return from_candid_record_n151(value);
+}
+function from_candid_MyEncryptionDevices_n161(value: _MyEncryptionDevices): MyEncryptionDevices {
+    return from_candid_record_n162(value);
 }
 function from_candid_OriginalNameAuthority_n28(value: _OriginalNameAuthority): OriginalNameAuthority {
     return from_candid_variant_n29(value);
@@ -1868,35 +2004,35 @@ function from_candid_OriginalNameAuthority_n28(value: _OriginalNameAuthority): O
 function from_candid_Phase_n49(value: _Phase): Phase {
     return from_candid_variant_n50(value);
 }
-function from_candid_PrincipalDenial_n209(value: _PrincipalDenial): PrincipalDenial {
-    return from_candid_record_n210(value);
+function from_candid_PrincipalDenial_n227(value: _PrincipalDenial): PrincipalDenial {
+    return from_candid_record_n228(value);
 }
-function from_candid_PrincipalEligibility_n138(value: _PrincipalEligibility): PrincipalEligibility {
-    return from_candid_record_n139(value);
+function from_candid_PrincipalEligibility_n152(value: _PrincipalEligibility): PrincipalEligibility {
+    return from_candid_record_n153(value);
 }
-function from_candid_ProductionCommissioningEvidence_n195(value: _ProductionCommissioningEvidence): ProductionCommissioningEvidence {
-    return from_candid_record_n196(value);
+function from_candid_ProductionCommissioningEvidence_n213(value: _ProductionCommissioningEvidence): ProductionCommissioningEvidence {
+    return from_candid_record_n214(value);
 }
-function from_candid_ProfileSearchResult_n122(value: _ProfileSearchResult): ProfileSearchResult {
-    return from_candid_record_n123(value);
+function from_candid_ProfileSearchResult_n133(value: _ProfileSearchResult): ProfileSearchResult {
+    return from_candid_record_n134(value);
 }
-function from_candid_Profile_n65(value: _Profile): Profile {
-    return from_candid_record_n66(value);
+function from_candid_Profile_n76(value: _Profile): Profile {
+    return from_candid_record_n77(value);
 }
-function from_candid_ReceiverConfiguration_n116(value: _ReceiverConfiguration): ReceiverConfiguration {
-    return from_candid_record_n117(value);
+function from_candid_ReceiverConfiguration_n127(value: _ReceiverConfiguration): ReceiverConfiguration {
+    return from_candid_record_n128(value);
 }
-function from_candid_ReleasedReply_n148(value: _ReleasedReply): ReleasedReply {
-    return from_candid_record_n149(value);
+function from_candid_ReleasedReply_n166(value: _ReleasedReply): ReleasedReply {
+    return from_candid_record_n167(value);
 }
-function from_candid_RemovalHistoryCursor_n213(value: _RemovalHistoryCursor): RemovalHistoryCursor {
-    return from_candid_variant_n214(value);
+function from_candid_RemovalHistoryCursor_n231(value: _RemovalHistoryCursor): RemovalHistoryCursor {
+    return from_candid_variant_n232(value);
 }
-function from_candid_RemovalHistoryPage_n205(value: _RemovalHistoryPage): RemovalHistoryPage {
-    return from_candid_record_n206(value);
+function from_candid_RemovalHistoryPage_n223(value: _RemovalHistoryPage): RemovalHistoryPage {
+    return from_candid_record_n224(value);
 }
-function from_candid_Reply_n150(value: _Reply): Reply {
-    return from_candid_record_n151(value);
+function from_candid_Reply_n168(value: _Reply): Reply {
+    return from_candid_record_n169(value);
 }
 function from_candid_Result_10_n43(value: _Result_10): Result_10 {
     return from_candid_variant_n44(value);
@@ -1907,83 +2043,83 @@ function from_candid_Result_11_n45(value: _Result_11): Result_11 {
 function from_candid_Result_12_n51(value: _Result_12): Result_12 {
     return from_candid_variant_n52(value);
 }
-function from_candid_Result_13_n53(value: _Result_13): Result_13 {
-    return from_candid_variant_n54(value);
-}
-function from_candid_Result_14_n55(value: _Result_14): Result_14 {
-    return from_candid_variant_n56(value);
-}
-function from_candid_Result_15_n57(value: _Result_15): Result_15 {
+function from_candid_Result_13_n57(value: _Result_13): Result_13 {
     return from_candid_variant_n58(value);
 }
-function from_candid_Result_16_n59(value: _Result_16): Result_16 {
-    return from_candid_variant_n60(value);
+function from_candid_Result_14_n62(value: _Result_14): Result_14 {
+    return from_candid_variant_n63(value);
 }
-function from_candid_Result_17_n61(value: _Result_17): Result_17 {
-    return from_candid_variant_n62(value);
+function from_candid_Result_15_n64(value: _Result_15): Result_15 {
+    return from_candid_variant_n65(value);
 }
-function from_candid_Result_18_n63(value: _Result_18): Result_18 {
-    return from_candid_variant_n64(value);
+function from_candid_Result_16_n66(value: _Result_16): Result_16 {
+    return from_candid_variant_n67(value);
 }
-function from_candid_Result_19_n69(value: _Result_19): Result_19 {
-    return from_candid_variant_n70(value);
+function from_candid_Result_17_n68(value: _Result_17): Result_17 {
+    return from_candid_variant_n69(value);
+}
+function from_candid_Result_18_n70(value: _Result_18): Result_18 {
+    return from_candid_variant_n71(value);
+}
+function from_candid_Result_19_n72(value: _Result_19): Result_19 {
+    return from_candid_variant_n73(value);
 }
 function from_candid_Result_1_n8(value: _Result_1): Result_1 {
     return from_candid_variant_n9(value);
 }
-function from_candid_Result_20_n81(value: _Result_20): Result_20 {
-    return from_candid_variant_n82(value);
+function from_candid_Result_20_n74(value: _Result_20): Result_20 {
+    return from_candid_variant_n75(value);
 }
-function from_candid_Result_21_n83(value: _Result_21): Result_21 {
-    return from_candid_variant_n84(value);
+function from_candid_Result_21_n80(value: _Result_21): Result_21 {
+    return from_candid_variant_n81(value);
 }
-function from_candid_Result_22_n85(value: _Result_22): Result_22 {
-    return from_candid_variant_n86(value);
+function from_candid_Result_22_n92(value: _Result_22): Result_22 {
+    return from_candid_variant_n93(value);
 }
-function from_candid_Result_23_n88(value: _Result_23): Result_23 {
-    return from_candid_variant_n89(value);
+function from_candid_Result_23_n94(value: _Result_23): Result_23 {
+    return from_candid_variant_n95(value);
 }
-function from_candid_Result_24_n99(value: _Result_24): Result_24 {
+function from_candid_Result_24_n96(value: _Result_24): Result_24 {
+    return from_candid_variant_n97(value);
+}
+function from_candid_Result_25_n99(value: _Result_25): Result_25 {
     return from_candid_variant_n100(value);
 }
-function from_candid_Result_25_n103(value: _Result_25): Result_25 {
-    return from_candid_variant_n104(value);
+function from_candid_Result_26_n110(value: _Result_26): Result_26 {
+    return from_candid_variant_n111(value);
 }
-function from_candid_Result_26_n105(value: _Result_26): Result_26 {
-    return from_candid_variant_n106(value);
+function from_candid_Result_27_n114(value: _Result_27): Result_27 {
+    return from_candid_variant_n115(value);
 }
-function from_candid_Result_27_n109(value: _Result_27): Result_27 {
-    return from_candid_variant_n110(value);
+function from_candid_Result_28_n116(value: _Result_28): Result_28 {
+    return from_candid_variant_n117(value);
 }
-function from_candid_Result_28_n111(value: _Result_28): Result_28 {
-    return from_candid_variant_n112(value);
-}
-function from_candid_Result_29_n119(value: _Result_29): Result_29 {
-    return from_candid_variant_n120(value);
+function from_candid_Result_29_n120(value: _Result_29): Result_29 {
+    return from_candid_variant_n121(value);
 }
 function from_candid_Result_2_n10(value: _Result_2): Result_2 {
     return from_candid_variant_n11(value);
 }
-function from_candid_Result_30_n124(value: _Result_30): Result_30 {
-    return from_candid_variant_n125(value);
+function from_candid_Result_30_n122(value: _Result_30): Result_30 {
+    return from_candid_variant_n123(value);
 }
-function from_candid_Result_31_n126(value: _Result_31): Result_31 {
-    return from_candid_variant_n127(value);
+function from_candid_Result_31_n130(value: _Result_31): Result_31 {
+    return from_candid_variant_n131(value);
 }
-function from_candid_Result_32_n129(value: _Result_32): Result_32 {
-    return from_candid_variant_n130(value);
+function from_candid_Result_32_n135(value: _Result_32): Result_32 {
+    return from_candid_variant_n136(value);
 }
-function from_candid_Result_33_n134(value: _Result_33): Result_33 {
-    return from_candid_variant_n135(value);
+function from_candid_Result_33_n138(value: _Result_33): Result_33 {
+    return from_candid_variant_n139(value);
 }
-function from_candid_Result_34_n143(value: _Result_34): Result_34 {
+function from_candid_Result_34_n140(value: _Result_34): Result_34 {
+    return from_candid_variant_n141(value);
+}
+function from_candid_Result_35_n143(value: _Result_35): Result_35 {
     return from_candid_variant_n144(value);
 }
-function from_candid_Result_35_n146(value: _Result_35): Result_35 {
-    return from_candid_variant_n147(value);
-}
-function from_candid_Result_36_n155(value: _Result_36): Result_36 {
-    return from_candid_variant_n156(value);
+function from_candid_Result_36_n148(value: _Result_36): Result_36 {
+    return from_candid_variant_n149(value);
 }
 function from_candid_Result_37_n157(value: _Result_37): Result_37 {
     return from_candid_variant_n158(value);
@@ -1991,68 +2127,80 @@ function from_candid_Result_37_n157(value: _Result_37): Result_37 {
 function from_candid_Result_38_n159(value: _Result_38): Result_38 {
     return from_candid_variant_n160(value);
 }
-function from_candid_Result_39_n162(value: _Result_39): Result_39 {
-    return from_candid_variant_n163(value);
+function from_candid_Result_39_n164(value: _Result_39): Result_39 {
+    return from_candid_variant_n165(value);
 }
 function from_candid_Result_3_n12(value: _Result_3): Result_3 {
     return from_candid_variant_n13(value);
 }
-function from_candid_Result_40_n167(value: _Result_40): Result_40 {
-    return from_candid_variant_n168(value);
+function from_candid_Result_40_n173(value: _Result_40): Result_40 {
+    return from_candid_variant_n174(value);
 }
-function from_candid_Result_41_n177(value: _Result_41): Result_41 {
+function from_candid_Result_41_n175(value: _Result_41): Result_41 {
+    return from_candid_variant_n176(value);
+}
+function from_candid_Result_42_n177(value: _Result_42): Result_42 {
     return from_candid_variant_n178(value);
 }
-function from_candid_Result_42_n180(value: _Result_42): Result_42 {
+function from_candid_Result_43_n180(value: _Result_43): Result_43 {
     return from_candid_variant_n181(value);
 }
-function from_candid_Result_43_n182(value: _Result_43): Result_43 {
-    return from_candid_variant_n183(value);
+function from_candid_Result_44_n185(value: _Result_44): Result_44 {
+    return from_candid_variant_n186(value);
 }
-function from_candid_Result_44_n184(value: _Result_44): Result_44 {
-    return from_candid_variant_n185(value);
+function from_candid_Result_45_n195(value: _Result_45): Result_45 {
+    return from_candid_variant_n196(value);
 }
-function from_candid_Result_45_n193(value: _Result_45): Result_45 {
-    return from_candid_variant_n194(value);
+function from_candid_Result_46_n198(value: _Result_46): Result_46 {
+    return from_candid_variant_n199(value);
 }
-function from_candid_Result_46_n197(value: _Result_46): Result_46 {
-    return from_candid_variant_n198(value);
+function from_candid_Result_47_n200(value: _Result_47): Result_47 {
+    return from_candid_variant_n201(value);
 }
-function from_candid_Result_47_n199(value: _Result_47): Result_47 {
-    return from_candid_variant_n200(value);
+function from_candid_Result_48_n202(value: _Result_48): Result_48 {
+    return from_candid_variant_n203(value);
 }
-function from_candid_Result_48_n203(value: _Result_48): Result_48 {
-    return from_candid_variant_n204(value);
-}
-function from_candid_Result_49_n215(value: _Result_49): Result_49 {
-    return from_candid_variant_n216(value);
+function from_candid_Result_49_n211(value: _Result_49): Result_49 {
+    return from_candid_variant_n212(value);
 }
 function from_candid_Result_4_n14(value: _Result_4): Result_4 {
     return from_candid_variant_n15(value);
 }
-function from_candid_Result_50_n217(value: _Result_50): Result_50 {
-    return from_candid_variant_n218(value);
+function from_candid_Result_50_n215(value: _Result_50): Result_50 {
+    return from_candid_variant_n216(value);
 }
-function from_candid_Result_51_n219(value: _Result_51): Result_51 {
-    return from_candid_variant_n220(value);
+function from_candid_Result_51_n217(value: _Result_51): Result_51 {
+    return from_candid_variant_n218(value);
 }
 function from_candid_Result_52_n221(value: _Result_52): Result_52 {
     return from_candid_variant_n222(value);
 }
-function from_candid_Result_53_n225(value: _Result_53): Result_53 {
-    return from_candid_variant_n226(value);
+function from_candid_Result_53_n233(value: _Result_53): Result_53 {
+    return from_candid_variant_n234(value);
 }
-function from_candid_Result_54_n227(value: _Result_54): Result_54 {
-    return from_candid_variant_n228(value);
+function from_candid_Result_54_n235(value: _Result_54): Result_54 {
+    return from_candid_variant_n236(value);
 }
-function from_candid_Result_55_n229(value: _Result_55): Result_55 {
-    return from_candid_variant_n230(value);
+function from_candid_Result_55_n237(value: _Result_55): Result_55 {
+    return from_candid_variant_n238(value);
 }
-function from_candid_Result_56_n231(value: _Result_56): Result_56 {
-    return from_candid_variant_n232(value);
+function from_candid_Result_56_n239(value: _Result_56): Result_56 {
+    return from_candid_variant_n240(value);
+}
+function from_candid_Result_57_n243(value: _Result_57): Result_57 {
+    return from_candid_variant_n244(value);
+}
+function from_candid_Result_58_n245(value: _Result_58): Result_58 {
+    return from_candid_variant_n246(value);
+}
+function from_candid_Result_59_n247(value: _Result_59): Result_59 {
+    return from_candid_variant_n248(value);
 }
 function from_candid_Result_5_n16(value: _Result_5): Result_5 {
     return from_candid_variant_n17(value);
+}
+function from_candid_Result_60_n249(value: _Result_60): Result_60 {
+    return from_candid_variant_n250(value);
 }
 function from_candid_Result_6_n18(value: _Result_6): Result_6 {
     return from_candid_variant_n19(value);
@@ -2069,23 +2217,23 @@ function from_candid_Result_9_n41(value: _Result_9): Result_9 {
 function from_candid_Result_n1(value: _Result): Result {
     return from_candid_variant_n2(value);
 }
-function from_candid_RoleGrant_n79(value: _RoleGrant): RoleGrant {
-    return from_candid_record_n80(value);
+function from_candid_RoleGrant_n90(value: _RoleGrant): RoleGrant {
+    return from_candid_record_n91(value);
 }
-function from_candid_SignedApproval_1_n189(value: _SignedApproval_1): SignedApproval_1 {
-    return from_candid_record_n190(value);
+function from_candid_SignedApproval_1_n207(value: _SignedApproval_1): SignedApproval_1 {
+    return from_candid_record_n208(value);
 }
-function from_candid_SoftDeletion_n96(value: _SoftDeletion): SoftDeletion {
-    return from_candid_record_n97(value);
-}
-function from_candid_State_1_n186(value: _State_1): State_1 {
-    return from_candid_record_n187(value);
-}
-function from_candid_State_n71(value: _State): State {
-    return from_candid_record_n72(value);
-}
-function from_candid_Ticket_n107(value: _Ticket): Ticket {
+function from_candid_SoftDeletion_n107(value: _SoftDeletion): SoftDeletion {
     return from_candid_record_n108(value);
+}
+function from_candid_State_1_n204(value: _State_1): State_1 {
+    return from_candid_record_n205(value);
+}
+function from_candid_State_n82(value: _State): State {
+    return from_candid_record_n83(value);
+}
+function from_candid_Ticket_n118(value: _Ticket): Ticket {
+    return from_candid_record_n119(value);
 }
 function from_candid_WritePhase_n22(value: _WritePhase): WritePhase {
     return from_candid_variant_n23(value);
@@ -2093,43 +2241,100 @@ function from_candid_WritePhase_n22(value: _WritePhase): WritePhase {
 function from_candid_WriteWindow_n20(value: _WriteWindow): WriteWindow {
     return from_candid_record_n21(value);
 }
-function from_candid_opt_n118(value: [] | [Principal]): Principal | null {
+function from_candid_opt_n106(value: [] | [_SoftDeletion]): SoftDeletion | null {
+    return value.length === 0 ? null : from_candid_SoftDeletion_n107(value[0]);
+}
+function from_candid_opt_n109(value: [] | [_Profile]): Profile | null {
+    return value.length === 0 ? null : from_candid_Profile_n76(value[0]);
+}
+function from_candid_opt_n129(value: [] | [Principal]): Principal | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n133(value: [] | [_Cursor]): Cursor | null {
+function from_candid_opt_n137(value: [] | [Array<_DmEncryptionRecipient>]): Array<DmEncryptionRecipient> | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n142(value: [] | [_Account]): Account | null {
+function from_candid_opt_n147(value: [] | [_Cursor]): Cursor | null {
+    return value.length === 0 ? null : value[0];
+}
+function from_candid_opt_n156(value: [] | [_Account]): Account | null {
     return value.length === 0 ? null : from_candid_Account_n3(value[0]);
 }
-function from_candid_opt_n152(value: [] | [_Token]): Token | null {
+function from_candid_opt_n170(value: [] | [_Token]): Token | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n171(value: [] | [_AccountInventoryCursor]): AccountInventoryCursor | null {
-    return value.length === 0 ? null : from_candid_AccountInventoryCursor_n172(value[0]);
+function from_candid_opt_n189(value: [] | [_AccountInventoryCursor]): AccountInventoryCursor | null {
+    return value.length === 0 ? null : from_candid_AccountInventoryCursor_n190(value[0]);
 }
-function from_candid_opt_n179(value: [] | [_ApprovalReceipt]): ApprovalReceipt | null {
+function from_candid_opt_n197(value: [] | [_ApprovalReceipt]): ApprovalReceipt | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n188(value: [] | [_SignedApproval_1]): SignedApproval_1 | null {
-    return value.length === 0 ? null : from_candid_SignedApproval_1_n189(value[0]);
+function from_candid_opt_n206(value: [] | [_SignedApproval_1]): SignedApproval_1 | null {
+    return value.length === 0 ? null : from_candid_SignedApproval_1_n207(value[0]);
 }
-function from_candid_opt_n67(value: [] | [bigint]): bigint | null {
+function from_candid_opt_n61(value: [] | [Uint8Array]): Uint8Array | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n68(value: [] | [string]): string | null {
+function from_candid_opt_n78(value: [] | [bigint]): bigint | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n87(value: [] | [_TermsAcceptance]): TermsAcceptance | null {
+function from_candid_opt_n79(value: [] | [string]): string | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n95(value: [] | [_SoftDeletion]): SoftDeletion | null {
-    return value.length === 0 ? null : from_candid_SoftDeletion_n96(value[0]);
-}
-function from_candid_opt_n98(value: [] | [_Profile]): Profile | null {
-    return value.length === 0 ? null : from_candid_Profile_n65(value[0]);
+function from_candid_opt_n98(value: [] | [_TermsAcceptance]): TermsAcceptance | null {
+    return value.length === 0 ? null : value[0];
 }
 function from_candid_record_n102(value: {
+    next: [] | [string];
+    items: Array<_AdminAccountRow>;
+}): {
+    next?: string;
+    items: Array<AdminAccountRow>;
+} {
+    return {
+        next: record_opt_to_undefined(from_candid_opt_n79(value.next)),
+        items: from_candid_vec_n103(value.items)
+    };
+}
+function from_candid_record_n105(value: {
+    account_id: string;
+    status: _AccountStatus;
+    deleted: [] | [_SoftDeletion];
+    principals: Array<Principal>;
+    roles: Array<_RoleGrant>;
+    profile: [] | [_Profile];
+}): {
+    account_id: string;
+    status: AccountStatus;
+    deleted?: SoftDeletion;
+    principals: Array<Principal>;
+    roles: Array<RoleGrant>;
+    profile?: Profile;
+} {
+    return {
+        account_id: value.account_id,
+        status: from_candid_AccountStatus_n5(value.status),
+        deleted: record_opt_to_undefined(from_candid_opt_n106(value.deleted)),
+        principals: value.principals,
+        roles: from_candid_vec_n89(value.roles),
+        profile: record_opt_to_undefined(from_candid_opt_n109(value.profile))
+    };
+}
+function from_candid_record_n108(value: {
+    previous_status: _AccountStatus;
+    deleted_by: Principal;
+    deleted_at_ns: bigint;
+}): {
+    previous_status: AccountStatus;
+    deleted_by: Principal;
+    deleted_at_ns: bigint;
+} {
+    return {
+        previous_status: from_candid_AccountStatus_n5(value.previous_status),
+        deleted_by: value.deleted_by,
+        deleted_at_ns: value.deleted_at_ns
+    };
+}
+function from_candid_record_n113(value: {
     next: [] | [string];
     rows: Array<_ConversionProfileRow>;
 }): {
@@ -2137,11 +2342,11 @@ function from_candid_record_n102(value: {
     rows: Array<ConversionProfileRow>;
 } {
     return {
-        next: record_opt_to_undefined(from_candid_opt_n68(value.next)),
+        next: record_opt_to_undefined(from_candid_opt_n79(value.next)),
         rows: value.rows
     };
 }
-function from_candid_record_n108(value: {
+function from_candid_record_n119(value: {
     binding: _Binding;
     account: _Account;
 }): {
@@ -2153,7 +2358,7 @@ function from_candid_record_n108(value: {
         account: from_candid_Account_n3(value.account)
     };
 }
-function from_candid_record_n114(value: {
+function from_candid_record_n125(value: {
     inventory: _RemovalInventory;
     recovery_accepted: boolean;
     configurations: Array<_ReceiverConfiguration>;
@@ -2175,7 +2380,7 @@ function from_candid_record_n114(value: {
     return {
         inventory: value.inventory,
         recovery_accepted: value.recovery_accepted,
-        configurations: from_candid_vec_n115(value.configurations),
+        configurations: from_candid_vec_n126(value.configurations),
         eligibility_readers: value.eligibility_readers,
         targets: value.targets,
         account_readers: value.account_readers,
@@ -2183,7 +2388,7 @@ function from_candid_record_n114(value: {
         release_authorized: value.release_authorized
     };
 }
-function from_candid_record_n117(value: {
+function from_candid_record_n128(value: {
     protocol: number;
     admission_required: boolean;
     removal_enabled: boolean;
@@ -2202,12 +2407,12 @@ function from_candid_record_n117(value: {
         protocol: value.protocol,
         admission_required: value.admission_required,
         removal_enabled: value.removal_enabled,
-        authority: record_opt_to_undefined(from_candid_opt_n118(value.authority)),
+        authority: record_opt_to_undefined(from_candid_opt_n129(value.authority)),
         receiver: value.receiver,
         rehearsal: value.rehearsal
     };
 }
-function from_candid_record_n123(value: {
+function from_candid_record_n134(value: {
     account_id: string;
     principal: Principal;
     avatar_ref: [] | [string];
@@ -2221,11 +2426,11 @@ function from_candid_record_n123(value: {
     return {
         account_id: value.account_id,
         principal: value.principal,
-        avatar_ref: record_opt_to_undefined(from_candid_opt_n68(value.avatar_ref)),
+        avatar_ref: record_opt_to_undefined(from_candid_opt_n79(value.avatar_ref)),
         display_name: value.display_name
     };
 }
-function from_candid_record_n132(value: {
+function from_candid_record_n146(value: {
     next: [] | [_Cursor];
     rows: Array<_ProfileSearchResult>;
     scanned: number;
@@ -2237,13 +2442,13 @@ function from_candid_record_n132(value: {
     revision: bigint;
 } {
     return {
-        next: record_opt_to_undefined(from_candid_opt_n133(value.next)),
-        rows: from_candid_vec_n121(value.rows),
+        next: record_opt_to_undefined(from_candid_opt_n147(value.next)),
+        rows: from_candid_vec_n132(value.rows),
         scanned: value.scanned,
         revision: value.revision
     };
 }
-function from_candid_record_n137(value: {
+function from_candid_record_n151(value: {
     eligibility: _PrincipalEligibility;
     account: [] | [_Account];
 }): {
@@ -2251,11 +2456,11 @@ function from_candid_record_n137(value: {
     account?: Account;
 } {
     return {
-        eligibility: from_candid_PrincipalEligibility_n138(value.eligibility),
-        account: record_opt_to_undefined(from_candid_opt_n142(value.account))
+        eligibility: from_candid_PrincipalEligibility_n152(value.eligibility),
+        account: record_opt_to_undefined(from_candid_opt_n156(value.account))
     };
 }
-function from_candid_record_n139(value: {
+function from_candid_record_n153(value: {
     account_version: [] | [bigint];
     decision: _EligibilityDecision;
     subject: Principal;
@@ -2267,13 +2472,28 @@ function from_candid_record_n139(value: {
     denied_through_version?: bigint;
 } {
     return {
-        account_version: record_opt_to_undefined(from_candid_opt_n67(value.account_version)),
-        decision: from_candid_EligibilityDecision_n140(value.decision),
+        account_version: record_opt_to_undefined(from_candid_opt_n78(value.account_version)),
+        decision: from_candid_EligibilityDecision_n154(value.decision),
         subject: value.subject,
-        denied_through_version: record_opt_to_undefined(from_candid_opt_n67(value.denied_through_version))
+        denied_through_version: record_opt_to_undefined(from_candid_opt_n78(value.denied_through_version))
     };
 }
-function from_candid_record_n149(value: {
+function from_candid_record_n162(value: {
+    account_id: string;
+    pilot_revision: bigint;
+    registry: _EncryptionDevices;
+}): {
+    account_id: string;
+    pilot_revision: bigint;
+    registry: EncryptionDevices;
+} {
+    return {
+        account_id: value.account_id,
+        pilot_revision: value.pilot_revision,
+        registry: from_candid_EncryptionDevices_n59(value.registry)
+    };
+}
+function from_candid_record_n167(value: {
     page: _Reply;
     release: string;
     instance: bigint;
@@ -2287,14 +2507,14 @@ function from_candid_record_n149(value: {
     registry: Snapshot;
 } {
     return {
-        page: from_candid_Reply_n150(value.page),
+        page: from_candid_Reply_n168(value.page),
         release: value.release,
         instance: value.instance,
-        photo_stores: from_candid_vec_n153(value.photo_stores),
+        photo_stores: from_candid_vec_n171(value.photo_stores),
         registry: value.registry
     };
 }
-function from_candid_record_n151(value: {
+function from_candid_record_n169(value: {
     account_version: bigint;
     inventory_digest: Uint8Array;
     registry_revision: bigint;
@@ -2318,13 +2538,13 @@ function from_candid_record_n151(value: {
         inventory_digest: value.inventory_digest,
         registry_revision: value.registry_revision,
         verified_current: value.verified_current,
-        next: record_opt_to_undefined(from_candid_opt_n152(value.next)),
+        next: record_opt_to_undefined(from_candid_opt_n170(value.next)),
         rows: value.rows,
         generation: value.generation,
         caller: value.caller
     };
 }
-function from_candid_record_n170(value: {
+function from_candid_record_n188(value: {
     request: _Request_1;
     next: [] | [_AccountInventoryCursor];
     rows: Array<_AccountInventoryRow>;
@@ -2339,13 +2559,13 @@ function from_candid_record_n170(value: {
 } {
     return {
         request: value.request,
-        next: record_opt_to_undefined(from_candid_opt_n171(value.next)),
-        rows: from_candid_vec_n174(value.rows),
+        next: record_opt_to_undefined(from_candid_opt_n189(value.next)),
+        rows: from_candid_vec_n192(value.rows),
         scanned: value.scanned,
         revision: value.revision
     };
 }
-function from_candid_record_n173(value: {
+function from_candid_record_n191(value: {
     after: [] | [string];
     phase: number;
     revision: bigint;
@@ -2355,12 +2575,12 @@ function from_candid_record_n173(value: {
     revision: bigint;
 } {
     return {
-        after: record_opt_to_undefined(from_candid_opt_n68(value.after)),
+        after: record_opt_to_undefined(from_candid_opt_n79(value.after)),
         phase: value.phase,
         revision: value.revision
     };
 }
-function from_candid_record_n176(value: {
+function from_candid_record_n194(value: {
     original_authority: _OriginalNameAuthority;
     account: _Account;
     source_digest: Uint8Array;
@@ -2375,10 +2595,10 @@ function from_candid_record_n176(value: {
         original_authority: from_candid_OriginalNameAuthority_n28(value.original_authority),
         account: from_candid_Account_n3(value.account),
         source_digest: value.source_digest,
-        profile: record_opt_to_undefined(from_candid_opt_n98(value.profile))
+        profile: record_opt_to_undefined(from_candid_opt_n109(value.profile))
     };
 }
-function from_candid_record_n187(value: {
+function from_candid_record_n205(value: {
     generation: bigint;
     approval: [] | [_SignedApproval_1];
 }): {
@@ -2387,10 +2607,10 @@ function from_candid_record_n187(value: {
 } {
     return {
         generation: value.generation,
-        approval: record_opt_to_undefined(from_candid_opt_n188(value.approval))
+        approval: record_opt_to_undefined(from_candid_opt_n206(value.approval))
     };
 }
-function from_candid_record_n190(value: {
+function from_candid_record_n208(value: {
     signature: Uint8Array;
     body: _ApprovalBody_1;
 }): {
@@ -2399,91 +2619,7 @@ function from_candid_record_n190(value: {
 } {
     return {
         signature: value.signature,
-        body: from_candid_ApprovalBody_1_n191(value.body)
-    };
-}
-function from_candid_record_n192(value: {
-    review: _Draft;
-    fenced_recovery_evidence: Uint8Array;
-    operator: Principal;
-    kind: string;
-    generation: bigint;
-    original_inventory_evidence: Uint8Array;
-    expectation: _Expectation;
-    runtime_evidence: Uint8Array;
-    identity: Principal;
-    expires_at_ns: bigint;
-    recovery_epoch: bigint;
-}): {
-    review: Draft;
-    fenced_recovery_evidence: Uint8Array;
-    operator: Principal;
-    kind: string;
-    generation: bigint;
-    original_inventory_evidence: Uint8Array;
-    expectation: Expectation;
-    runtime_evidence: Uint8Array;
-    identity: Principal;
-    expires_at_ns: bigint;
-    recovery_epoch: bigint;
-} {
-    return {
-        review: from_candid_Draft_n113(value.review),
-        fenced_recovery_evidence: value.fenced_recovery_evidence,
-        operator: value.operator,
-        kind: value.kind,
-        generation: value.generation,
-        original_inventory_evidence: value.original_inventory_evidence,
-        expectation: value.expectation,
-        runtime_evidence: value.runtime_evidence,
-        identity: value.identity,
-        expires_at_ns: value.expires_at_ns,
-        recovery_epoch: value.recovery_epoch
-    };
-}
-function from_candid_record_n196(value: {
-    inventory_approval: [] | [_SignedApproval_1];
-    history: _RemovalHistoryManifest;
-}): {
-    inventory_approval?: SignedApproval_1;
-    history: RemovalHistoryManifest;
-} {
-    return {
-        inventory_approval: record_opt_to_undefined(from_candid_opt_n188(value.inventory_approval)),
-        history: value.history
-    };
-}
-function from_candid_record_n206(value: {
-    completions: Array<[string, _Completion]>;
-    barriers: Array<[string, _Intent]>;
-    pending: Array<_UnlinkIntent>;
-    subjects: Array<[string, string]>;
-    denials: Array<[string, _PrincipalDenial]>;
-    erased: Array<[string, bigint]>;
-    next: _RemovalHistoryCursor;
-    revision: bigint;
-    receipts: Array<[string, _Receipt]>;
-}): {
-    completions: Array<[string, Completion]>;
-    barriers: Array<[string, Intent]>;
-    pending: Array<UnlinkIntent>;
-    subjects: Array<[string, string]>;
-    denials: Array<[string, PrincipalDenial]>;
-    erased: Array<[string, bigint]>;
-    next: RemovalHistoryCursor;
-    revision: bigint;
-    receipts: Array<[string, Receipt]>;
-} {
-    return {
-        completions: value.completions,
-        barriers: value.barriers,
-        pending: value.pending,
-        subjects: value.subjects,
-        denials: from_candid_vec_n207(value.denials),
-        erased: value.erased,
-        next: from_candid_RemovalHistoryCursor_n213(value.next),
-        revision: value.revision,
-        receipts: value.receipts
+        body: from_candid_ApprovalBody_1_n209(value.body)
     };
 }
 function from_candid_record_n21(value: {
@@ -2520,6 +2656,90 @@ function from_candid_record_n21(value: {
     };
 }
 function from_candid_record_n210(value: {
+    review: _Draft;
+    fenced_recovery_evidence: Uint8Array;
+    operator: Principal;
+    kind: string;
+    generation: bigint;
+    original_inventory_evidence: Uint8Array;
+    expectation: _Expectation;
+    runtime_evidence: Uint8Array;
+    identity: Principal;
+    expires_at_ns: bigint;
+    recovery_epoch: bigint;
+}): {
+    review: Draft;
+    fenced_recovery_evidence: Uint8Array;
+    operator: Principal;
+    kind: string;
+    generation: bigint;
+    original_inventory_evidence: Uint8Array;
+    expectation: Expectation;
+    runtime_evidence: Uint8Array;
+    identity: Principal;
+    expires_at_ns: bigint;
+    recovery_epoch: bigint;
+} {
+    return {
+        review: from_candid_Draft_n124(value.review),
+        fenced_recovery_evidence: value.fenced_recovery_evidence,
+        operator: value.operator,
+        kind: value.kind,
+        generation: value.generation,
+        original_inventory_evidence: value.original_inventory_evidence,
+        expectation: value.expectation,
+        runtime_evidence: value.runtime_evidence,
+        identity: value.identity,
+        expires_at_ns: value.expires_at_ns,
+        recovery_epoch: value.recovery_epoch
+    };
+}
+function from_candid_record_n214(value: {
+    inventory_approval: [] | [_SignedApproval_1];
+    history: _RemovalHistoryManifest;
+}): {
+    inventory_approval?: SignedApproval_1;
+    history: RemovalHistoryManifest;
+} {
+    return {
+        inventory_approval: record_opt_to_undefined(from_candid_opt_n206(value.inventory_approval)),
+        history: value.history
+    };
+}
+function from_candid_record_n224(value: {
+    completions: Array<[string, _Completion]>;
+    barriers: Array<[string, _Intent]>;
+    pending: Array<_UnlinkIntent>;
+    subjects: Array<[string, string]>;
+    denials: Array<[string, _PrincipalDenial]>;
+    erased: Array<[string, bigint]>;
+    next: _RemovalHistoryCursor;
+    revision: bigint;
+    receipts: Array<[string, _Receipt]>;
+}): {
+    completions: Array<[string, Completion]>;
+    barriers: Array<[string, Intent]>;
+    pending: Array<UnlinkIntent>;
+    subjects: Array<[string, string]>;
+    denials: Array<[string, PrincipalDenial]>;
+    erased: Array<[string, bigint]>;
+    next: RemovalHistoryCursor;
+    revision: bigint;
+    receipts: Array<[string, Receipt]>;
+} {
+    return {
+        completions: value.completions,
+        barriers: value.barriers,
+        pending: value.pending,
+        subjects: value.subjects,
+        denials: from_candid_vec_n225(value.denials),
+        erased: value.erased,
+        next: from_candid_RemovalHistoryCursor_n231(value.next),
+        revision: value.revision,
+        receipts: value.receipts
+    };
+}
+function from_candid_record_n228(value: {
     account_id: string;
     reauthorized_version: [] | [bigint];
     rekey_destination: [] | [Principal];
@@ -2534,10 +2754,10 @@ function from_candid_record_n210(value: {
 } {
     return {
         account_id: value.account_id,
-        reauthorized_version: record_opt_to_undefined(from_candid_opt_n67(value.reauthorized_version)),
-        rekey_destination: record_opt_to_undefined(from_candid_opt_n118(value.rekey_destination)),
+        reauthorized_version: record_opt_to_undefined(from_candid_opt_n78(value.reauthorized_version)),
+        rekey_destination: record_opt_to_undefined(from_candid_opt_n129(value.rekey_destination)),
         version: value.version,
-        reason: from_candid_DenialReason_n211(value.reason)
+        reason: from_candid_DenialReason_n229(value.reason)
     };
 }
 function from_candid_record_n27(value: {
@@ -2609,7 +2829,25 @@ function from_candid_record_n48(value: {
         profile_revision: value.profile_revision
     };
 }
-function from_candid_record_n66(value: {
+function from_candid_record_n60(value: {
+    key_generation: bigint;
+    recovery_key: [] | [Uint8Array];
+    revision: bigint;
+    devices: Array<_EncryptionDevice>;
+}): {
+    key_generation: bigint;
+    recovery_key?: Uint8Array;
+    revision: bigint;
+    devices: Array<EncryptionDevice>;
+} {
+    return {
+        key_generation: value.key_generation,
+        recovery_key: record_opt_to_undefined(from_candid_opt_n61(value.recovery_key)),
+        revision: value.revision,
+        devices: value.devices
+    };
+}
+function from_candid_record_n77(value: {
     account_id: string;
     club_switcher_hint_seen_at: [] | [bigint];
     avatar_ref: [] | [string];
@@ -2626,14 +2864,14 @@ function from_candid_record_n66(value: {
 } {
     return {
         account_id: value.account_id,
-        club_switcher_hint_seen_at: record_opt_to_undefined(from_candid_opt_n67(value.club_switcher_hint_seen_at)),
-        avatar_ref: record_opt_to_undefined(from_candid_opt_n68(value.avatar_ref)),
+        club_switcher_hint_seen_at: record_opt_to_undefined(from_candid_opt_n78(value.club_switcher_hint_seen_at)),
+        avatar_ref: record_opt_to_undefined(from_candid_opt_n79(value.avatar_ref)),
         updated_at_ns: value.updated_at_ns,
         display_name: value.display_name,
-        theme_preference: record_opt_to_undefined(from_candid_opt_n68(value.theme_preference))
+        theme_preference: record_opt_to_undefined(from_candid_opt_n79(value.theme_preference))
     };
 }
-function from_candid_record_n72(value: {
+function from_candid_record_n83(value: {
     privacy_consents: Array<_PrivacyConsent>;
     schema: number;
     verifiers: Array<Principal>;
@@ -2671,20 +2909,20 @@ function from_candid_record_n72(value: {
         schema: value.schema,
         verifiers: value.verifiers,
         attestation_secret: value.attestation_secret,
-        accounts: from_candid_vec_n73(value.accounts),
+        accounts: from_candid_vec_n84(value.accounts),
         governor: value.governor,
-        exclusions: from_candid_vec_n74(value.exclusions),
+        exclusions: from_candid_vec_n85(value.exclusions),
         external_bindings: value.external_bindings,
         entitlements: value.entitlements,
         families: value.families,
         challenges: value.challenges,
-        profiles: from_candid_vec_n77(value.profiles),
-        roles: from_candid_vec_n78(value.roles),
+        profiles: from_candid_vec_n88(value.profiles),
+        roles: from_candid_vec_n89(value.roles),
         terms_acceptances: value.terms_acceptances,
         next_challenge: value.next_challenge
     };
 }
-function from_candid_record_n76(value: {
+function from_candid_record_n87(value: {
     account_id: string;
     club: string;
     team: [] | [string];
@@ -2698,11 +2936,11 @@ function from_candid_record_n76(value: {
     return {
         account_id: value.account_id,
         club: value.club,
-        team: record_opt_to_undefined(from_candid_opt_n68(value.team)),
-        site_id: record_opt_to_undefined(from_candid_opt_n68(value.site_id))
+        team: record_opt_to_undefined(from_candid_opt_n79(value.team)),
+        site_id: record_opt_to_undefined(from_candid_opt_n79(value.site_id))
     };
 }
-function from_candid_record_n80(value: {
+function from_candid_record_n91(value: {
     account_id: string;
     club: [] | [string];
     role: string;
@@ -2717,127 +2955,38 @@ function from_candid_record_n80(value: {
 } {
     return {
         account_id: value.account_id,
-        club: record_opt_to_undefined(from_candid_opt_n68(value.club)),
+        club: record_opt_to_undefined(from_candid_opt_n79(value.club)),
         role: value.role,
-        team: record_opt_to_undefined(from_candid_opt_n68(value.team)),
-        site_id: record_opt_to_undefined(from_candid_opt_n68(value.site_id))
+        team: record_opt_to_undefined(from_candid_opt_n79(value.team)),
+        site_id: record_opt_to_undefined(from_candid_opt_n79(value.site_id))
     };
 }
-function from_candid_record_n91(value: {
-    next: [] | [string];
-    items: Array<_AdminAccountRow>;
-}): {
-    next?: string;
-    items: Array<AdminAccountRow>;
-} {
-    return {
-        next: record_opt_to_undefined(from_candid_opt_n68(value.next)),
-        items: from_candid_vec_n92(value.items)
-    };
-}
-function from_candid_record_n94(value: {
-    account_id: string;
-    status: _AccountStatus;
-    deleted: [] | [_SoftDeletion];
-    principals: Array<Principal>;
-    roles: Array<_RoleGrant>;
-    profile: [] | [_Profile];
-}): {
-    account_id: string;
-    status: AccountStatus;
-    deleted?: SoftDeletion;
-    principals: Array<Principal>;
-    roles: Array<RoleGrant>;
-    profile?: Profile;
-} {
-    return {
-        account_id: value.account_id,
-        status: from_candid_AccountStatus_n5(value.status),
-        deleted: record_opt_to_undefined(from_candid_opt_n95(value.deleted)),
-        principals: value.principals,
-        roles: from_candid_vec_n78(value.roles),
-        profile: record_opt_to_undefined(from_candid_opt_n98(value.profile))
-    };
-}
-function from_candid_record_n97(value: {
-    previous_status: _AccountStatus;
-    deleted_by: Principal;
-    deleted_at_ns: bigint;
-}): {
-    previous_status: AccountStatus;
-    deleted_by: Principal;
-    deleted_at_ns: bigint;
-} {
-    return {
-        previous_status: from_candid_AccountStatus_n5(value.previous_status),
-        deleted_by: value.deleted_by,
-        deleted_at_ns: value.deleted_at_ns
-    };
-}
-function from_candid_tuple_n154(value: [string, [] | [Principal]]): [string, Principal | null] {
+function from_candid_tuple_n172(value: [string, [] | [Principal]]): [string, Principal | null] {
     return [
         value[0],
-        from_candid_opt_n118(value[1])
+        from_candid_opt_n129(value[1])
     ];
 }
-function from_candid_tuple_n208(value: [string, _PrincipalDenial]): [string, PrincipalDenial] {
+function from_candid_tuple_n226(value: [string, _PrincipalDenial]): [string, PrincipalDenial] {
     return [
         value[0],
-        from_candid_PrincipalDenial_n209(value[1])
+        from_candid_PrincipalDenial_n227(value[1])
     ];
 }
 function from_candid_variant_n100(value: {
-    Ok: _ConversionPage;
+    Ok: _AdminAccountPage;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: ConversionPage;
+    Ok: AdminAccountPage;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_ConversionPage_n101(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n104(value: {
-    Ok: Array<_RoleGrant>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<RoleGrant>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_vec_n78(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n106(value: {
-    Ok: _Ticket;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Ticket;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_Ticket_n107(value.Ok)
+        Ok: from_candid_AdminAccountPage_n101(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2862,7 +3011,64 @@ function from_candid_variant_n11(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n110(value: {
+function from_candid_variant_n111(value: {
+    Ok: _ConversionPage;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: ConversionPage;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_ConversionPage_n112(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n115(value: {
+    Ok: Array<_RoleGrant>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<RoleGrant>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_vec_n89(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n117(value: {
+    Ok: _Ticket;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Ticket;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_Ticket_n118(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n121(value: {
     Ok: Uint8Array;
 } | {
     Err: string;
@@ -2881,7 +3087,7 @@ function from_candid_variant_n110(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n112(value: {
+function from_candid_variant_n123(value: {
     Ok: _Draft;
 } | {
     Err: string;
@@ -2894,64 +3100,7 @@ function from_candid_variant_n112(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Draft_n113(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n120(value: {
-    Ok: Array<_ProfileSearchResult>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<ProfileSearchResult>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_vec_n121(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n125(value: {
-    Ok: _Evidence;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Evidence;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n127(value: {
-    Ok: Array<[string, string]>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<[string, string]>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
+        Ok: from_candid_Draft_n124(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2976,58 +3125,51 @@ function from_candid_variant_n13(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n130(value: {
-    Ok: _GuardianProfilePage;
+function from_candid_variant_n131(value: {
+    Ok: Array<_ProfileSearchResult>;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: GuardianProfilePage;
+    Ok: Array<ProfileSearchResult>;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_GuardianProfilePage_n131(value.Ok)
+        Ok: from_candid_vec_n132(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n135(value: {
-    Ok: _MemberAdmission;
+function from_candid_variant_n136(value: {
+    Ok: [] | [Array<_DmEncryptionRecipient>];
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: MemberAdmission;
+    Ok: Array<DmEncryptionRecipient> | null;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_MemberAdmission_n136(value.Ok)
+        Ok: from_candid_opt_n137(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n141(value: {
-    Eligible: null;
-} | {
-    Denied: null;
-}): EligibilityDecision {
-    return "Eligible" in value ? EligibilityDecision.Eligible : "Denied" in value ? EligibilityDecision.Denied : value;
-}
-function from_candid_variant_n144(value: {
-    Ok: _DirectoryConfigurationReadback;
+function from_candid_variant_n139(value: {
+    Ok: _Evidence;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: DirectoryConfigurationReadback;
+    Ok: Evidence;
 } | {
     __kind__: "Err";
     Err: string;
@@ -3040,20 +3182,58 @@ function from_candid_variant_n144(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n147(value: {
-    Ok: _ReleasedReply;
+function from_candid_variant_n141(value: {
+    Ok: Array<[string, string]>;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: ReleasedReply;
+    Ok: Array<[string, string]>;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_ReleasedReply_n148(value.Ok)
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n144(value: {
+    Ok: _GuardianProfilePage;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: GuardianProfilePage;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_GuardianProfilePage_n145(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n149(value: {
+    Ok: _MemberAdmission;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: MemberAdmission;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_MemberAdmission_n150(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -3078,32 +3258,20 @@ function from_candid_variant_n15(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n156(value: {
-    Ok: _Reply;
+function from_candid_variant_n155(value: {
+    Eligible: null;
 } | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Reply;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_Reply_n150(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
+    Denied: null;
+}): EligibilityDecision {
+    return "Eligible" in value ? EligibilityDecision.Eligible : "Denied" in value ? EligibilityDecision.Denied : value;
 }
 function from_candid_variant_n158(value: {
-    Ok: Array<_OpenCloudAccountNameDiagnostic>;
+    Ok: _DirectoryConfigurationReadback;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: Array<OpenCloudAccountNameDiagnostic>;
+    Ok: DirectoryConfigurationReadback;
 } | {
     __kind__: "Err";
     Err: string;
@@ -3117,57 +3285,38 @@ function from_candid_variant_n158(value: {
     } : value;
 }
 function from_candid_variant_n160(value: {
-    Ok: Array<_PrincipalEligibility>;
+    Ok: _MyEncryptionDevices;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: Array<PrincipalEligibility>;
+    Ok: MyEncryptionDevices;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_vec_n161(value.Ok)
+        Ok: from_candid_MyEncryptionDevices_n161(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n163(value: {
-    Ok: _PrincipalEligibility;
+function from_candid_variant_n165(value: {
+    Ok: _ReleasedReply;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: PrincipalEligibility;
+    Ok: ReleasedReply;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_PrincipalEligibility_n138(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n168(value: {
-    Ok: _AccountInventoryPage;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: AccountInventoryPage;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_AccountInventoryPage_n169(value.Ok)
+        Ok: from_candid_ReleasedReply_n166(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -3192,77 +3341,96 @@ function from_candid_variant_n17(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n178(value: {
-    Ok: [] | [_ApprovalReceipt];
+function from_candid_variant_n174(value: {
+    Ok: _Reply;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: ApprovalReceipt | null;
+    Ok: Reply;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n179(value.Ok)
+        Ok: from_candid_Reply_n168(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n176(value: {
+    Ok: Array<_OpenCloudAccountNameDiagnostic>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<OpenCloudAccountNameDiagnostic>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n178(value: {
+    Ok: Array<_PrincipalEligibility>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<PrincipalEligibility>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_vec_n179(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
 function from_candid_variant_n181(value: {
-    Ok: _WriterReceipt;
+    Ok: _PrincipalEligibility;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: WriterReceipt;
+    Ok: PrincipalEligibility;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: value.Ok
+        Ok: from_candid_PrincipalEligibility_n152(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n183(value: {
-    Ok: _RemovalInventory;
+function from_candid_variant_n186(value: {
+    Ok: _AccountInventoryPage;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: RemovalInventory;
+    Ok: AccountInventoryPage;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n185(value: {
-    Ok: _State_1;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: State_1;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_State_1_n186(value.Ok)
+        Ok: from_candid_AccountInventoryPage_n187(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -3287,32 +3455,32 @@ function from_candid_variant_n19(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n194(value: {
-    Ok: _ProductionCommissioningEvidence;
+function from_candid_variant_n196(value: {
+    Ok: [] | [_ApprovalReceipt];
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: ProductionCommissioningEvidence;
+    Ok: ApprovalReceipt | null;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_ProductionCommissioningEvidence_n195(value.Ok)
+        Ok: from_candid_opt_n197(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n198(value: {
-    Ok: _Lifecycle;
+function from_candid_variant_n199(value: {
+    Ok: _WriterReceipt;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: Lifecycle;
+    Ok: WriterReceipt;
 } | {
     __kind__: "Err";
     Err: string;
@@ -3344,7 +3512,83 @@ function from_candid_variant_n2(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n200(value: {
+function from_candid_variant_n201(value: {
+    Ok: _RemovalInventory;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: RemovalInventory;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n203(value: {
+    Ok: _State_1;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: State_1;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_State_1_n204(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n212(value: {
+    Ok: _ProductionCommissioningEvidence;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: ProductionCommissioningEvidence;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_ProductionCommissioningEvidence_n213(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n216(value: {
+    Ok: _Lifecycle;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Lifecycle;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n218(value: {
     Ok: _RemovalHistoryManifest;
 } | {
     Err: string;
@@ -3363,7 +3607,7 @@ function from_candid_variant_n200(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n204(value: {
+function from_candid_variant_n222(value: {
     Ok: _RemovalHistoryPage;
 } | {
     Err: string;
@@ -3376,13 +3620,32 @@ function from_candid_variant_n204(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_RemovalHistoryPage_n205(value.Ok)
+        Ok: from_candid_RemovalHistoryPage_n223(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n212(value: {
+function from_candid_variant_n23(value: {
+    Opening: null;
+} | {
+    Done: null;
+} | {
+    Releasing: null;
+} | {
+    Closing: null;
+} | {
+    Fencing: null;
+} | {
+    Writing: null;
+} | {
+    Preparing: null;
+} | {
+    AwaitingApproval: null;
+}): WritePhase {
+    return "Opening" in value ? WritePhase.Opening : "Done" in value ? WritePhase.Done : "Releasing" in value ? WritePhase.Releasing : "Closing" in value ? WritePhase.Closing : "Fencing" in value ? WritePhase.Fencing : "Writing" in value ? WritePhase.Writing : "Preparing" in value ? WritePhase.Preparing : "AwaitingApproval" in value ? WritePhase.AwaitingApproval : value;
+}
+function from_candid_variant_n230(value: {
     Erased: null;
 } | {
     Rekeyed: null;
@@ -3391,7 +3654,7 @@ function from_candid_variant_n212(value: {
 }): DenialReason {
     return "Erased" in value ? DenialReason.Erased : "Rekeyed" in value ? DenialReason.Rekeyed : "Unlinked" in value ? DenialReason.Unlinked : value;
 }
-function from_candid_variant_n214(value: {
+function from_candid_variant_n232(value: {
     ErasedAccounts: [] | [string];
 } | {
     RemovalSubjects: [] | [string];
@@ -3434,10 +3697,10 @@ function from_candid_variant_n214(value: {
 } {
     return "ErasedAccounts" in value ? {
         __kind__: "ErasedAccounts",
-        ErasedAccounts: from_candid_opt_n68(value.ErasedAccounts)
+        ErasedAccounts: from_candid_opt_n79(value.ErasedAccounts)
     } : "RemovalSubjects" in value ? {
         __kind__: "RemovalSubjects",
-        RemovalSubjects: from_candid_opt_n68(value.RemovalSubjects)
+        RemovalSubjects: from_candid_opt_n79(value.RemovalSubjects)
     } : "Done" in value ? {
         __kind__: "Done",
         Done: value.Done
@@ -3446,19 +3709,19 @@ function from_candid_variant_n214(value: {
         PendingIntents: value.PendingIntents
     } : "RemovalReceipts" in value ? {
         __kind__: "RemovalReceipts",
-        RemovalReceipts: from_candid_opt_n68(value.RemovalReceipts)
+        RemovalReceipts: from_candid_opt_n79(value.RemovalReceipts)
     } : "RemovalCompletions" in value ? {
         __kind__: "RemovalCompletions",
-        RemovalCompletions: from_candid_opt_n68(value.RemovalCompletions)
+        RemovalCompletions: from_candid_opt_n79(value.RemovalCompletions)
     } : "PrincipalDenials" in value ? {
         __kind__: "PrincipalDenials",
-        PrincipalDenials: from_candid_opt_n68(value.PrincipalDenials)
+        PrincipalDenials: from_candid_opt_n79(value.PrincipalDenials)
     } : "RemovalBarriers" in value ? {
         __kind__: "RemovalBarriers",
-        RemovalBarriers: from_candid_opt_n68(value.RemovalBarriers)
+        RemovalBarriers: from_candid_opt_n79(value.RemovalBarriers)
     } : value;
 }
-function from_candid_variant_n216(value: {
+function from_candid_variant_n234(value: {
     Ok: Principal;
 } | {
     Err: string;
@@ -3477,7 +3740,7 @@ function from_candid_variant_n216(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n218(value: {
+function from_candid_variant_n236(value: {
     Ok: _DirectoryCleanup;
 } | {
     Err: string;
@@ -3496,7 +3759,7 @@ function from_candid_variant_n218(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n220(value: {
+function from_candid_variant_n238(value: {
     Ok: number;
 } | {
     Err: string;
@@ -3515,7 +3778,7 @@ function from_candid_variant_n220(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n222(value: {
+function from_candid_variant_n240(value: {
     Ok: _Entitlement;
 } | {
     Err: string;
@@ -3534,7 +3797,7 @@ function from_candid_variant_n222(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n226(value: {
+function from_candid_variant_n244(value: {
     Ok: _PrivacyConsent;
 } | {
     Err: string;
@@ -3553,7 +3816,7 @@ function from_candid_variant_n226(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n228(value: {
+function from_candid_variant_n246(value: {
     Ok: _TermsAcceptance;
 } | {
     Err: string;
@@ -3572,26 +3835,7 @@ function from_candid_variant_n228(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n23(value: {
-    Opening: null;
-} | {
-    Done: null;
-} | {
-    Releasing: null;
-} | {
-    Closing: null;
-} | {
-    Fencing: null;
-} | {
-    Writing: null;
-} | {
-    Preparing: null;
-} | {
-    AwaitingApproval: null;
-}): WritePhase {
-    return "Opening" in value ? WritePhase.Opening : "Done" in value ? WritePhase.Done : "Releasing" in value ? WritePhase.Releasing : "Closing" in value ? WritePhase.Closing : "Fencing" in value ? WritePhase.Fencing : "Writing" in value ? WritePhase.Writing : "Preparing" in value ? WritePhase.Preparing : "AwaitingApproval" in value ? WritePhase.AwaitingApproval : value;
-}
-function from_candid_variant_n230(value: {
+function from_candid_variant_n248(value: {
     Ok: _SoftDeletion;
 } | {
     Err: string;
@@ -3604,26 +3848,7 @@ function from_candid_variant_n230(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_SoftDeletion_n96(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n232(value: {
-    Ok: Array<_Receipt>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<Receipt>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
+        Ok: from_candid_SoftDeletion_n107(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -3643,6 +3868,25 @@ function from_candid_variant_n25(value: {
     return "Ok" in value ? {
         __kind__: "Ok",
         Ok: from_candid_CleanupAccount_n26(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n250(value: {
+    Ok: Array<_Receipt>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<Receipt>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -3785,7 +4029,33 @@ function from_candid_variant_n52(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n54(value: {
+function from_candid_variant_n58(value: {
+    Ok: _EncryptionDevices;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: EncryptionDevices;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_EncryptionDevices_n59(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n6(value: {
+    Active: null;
+} | {
+    Suspended: null;
+}): AccountStatus {
+    return "Active" in value ? AccountStatus.Active : "Suspended" in value ? AccountStatus.Suspended : value;
+}
+function from_candid_variant_n63(value: {
     Ok: boolean;
 } | {
     Err: string;
@@ -3804,7 +4074,7 @@ function from_candid_variant_n54(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n56(value: {
+function from_candid_variant_n65(value: {
     Ok: _DirectoryAcceptanceCheck;
 } | {
     Err: string;
@@ -3823,7 +4093,7 @@ function from_candid_variant_n56(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n58(value: {
+function from_candid_variant_n67(value: {
     Ok: _Receipt_2;
 } | {
     Err: string;
@@ -3842,14 +4112,7 @@ function from_candid_variant_n58(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n6(value: {
-    Active: null;
-} | {
-    Suspended: null;
-}): AccountStatus {
-    return "Active" in value ? AccountStatus.Active : "Suspended" in value ? AccountStatus.Suspended : value;
-}
-function from_candid_variant_n60(value: {
+function from_candid_variant_n69(value: {
     Ok: _Completion;
 } | {
     Err: string;
@@ -3868,7 +4131,7 @@ function from_candid_variant_n60(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n62(value: {
+function from_candid_variant_n71(value: {
     Ok: Array<_SourceBinding>;
 } | {
     Err: string;
@@ -3887,7 +4150,26 @@ function from_candid_variant_n62(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n64(value: {
+function from_candid_variant_n73(value: {
+    Ok: _EncryptionUnlockLease;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: EncryptionUnlockLease;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n75(value: {
     Ok: _Profile;
 } | {
     Err: string;
@@ -3900,13 +4182,13 @@ function from_candid_variant_n64(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Profile_n65(value.Ok)
+        Ok: from_candid_Profile_n76(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n70(value: {
+function from_candid_variant_n81(value: {
     Ok: _State;
 } | {
     Err: string;
@@ -3919,83 +4201,7 @@ function from_candid_variant_n70(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_State_n71(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n82(value: {
-    Ok: Array<_ExternalSiteBinding>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<ExternalSiteBinding>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n84(value: {
-    Ok: Array<_Entitlement>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<Entitlement>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n86(value: {
-    Ok: [] | [_TermsAcceptance];
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: TermsAcceptance | null;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_opt_n87(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n89(value: {
-    Ok: _AdminAccountPage;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: AdminAccountPage;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_AdminAccountPage_n90(value.Ok)
+        Ok: from_candid_State_n82(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -4020,47 +4226,110 @@ function from_candid_variant_n9(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_vec_n115(value: Array<_ReceiverConfiguration>): Array<ReceiverConfiguration> {
-    return value.map((x)=>from_candid_ReceiverConfiguration_n116(x));
+function from_candid_variant_n93(value: {
+    Ok: Array<_ExternalSiteBinding>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<ExternalSiteBinding>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
 }
-function from_candid_vec_n121(value: Array<_ProfileSearchResult>): Array<ProfileSearchResult> {
-    return value.map((x)=>from_candid_ProfileSearchResult_n122(x));
+function from_candid_variant_n95(value: {
+    Ok: Array<_Entitlement>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<Entitlement>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
 }
-function from_candid_vec_n153(value: Array<[string, [] | [Principal]]>): Array<[string, Principal | null]> {
-    return value.map((x)=>from_candid_tuple_n154(x));
+function from_candid_variant_n97(value: {
+    Ok: [] | [_TermsAcceptance];
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: TermsAcceptance | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_opt_n98(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
 }
-function from_candid_vec_n161(value: Array<_PrincipalEligibility>): Array<PrincipalEligibility> {
-    return value.map((x)=>from_candid_PrincipalEligibility_n138(x));
+function from_candid_vec_n103(value: Array<_AdminAccountRow>): Array<AdminAccountRow> {
+    return value.map((x)=>from_candid_AdminAccountRow_n104(x));
 }
-function from_candid_vec_n174(value: Array<_AccountInventoryRow>): Array<AccountInventoryRow> {
-    return value.map((x)=>from_candid_AccountInventoryRow_n175(x));
+function from_candid_vec_n126(value: Array<_ReceiverConfiguration>): Array<ReceiverConfiguration> {
+    return value.map((x)=>from_candid_ReceiverConfiguration_n127(x));
 }
-function from_candid_vec_n207(value: Array<[string, _PrincipalDenial]>): Array<[string, PrincipalDenial]> {
-    return value.map((x)=>from_candid_tuple_n208(x));
+function from_candid_vec_n132(value: Array<_ProfileSearchResult>): Array<ProfileSearchResult> {
+    return value.map((x)=>from_candid_ProfileSearchResult_n133(x));
 }
-function from_candid_vec_n73(value: Array<_Account>): Array<Account> {
+function from_candid_vec_n171(value: Array<[string, [] | [Principal]]>): Array<[string, Principal | null]> {
+    return value.map((x)=>from_candid_tuple_n172(x));
+}
+function from_candid_vec_n179(value: Array<_PrincipalEligibility>): Array<PrincipalEligibility> {
+    return value.map((x)=>from_candid_PrincipalEligibility_n152(x));
+}
+function from_candid_vec_n192(value: Array<_AccountInventoryRow>): Array<AccountInventoryRow> {
+    return value.map((x)=>from_candid_AccountInventoryRow_n193(x));
+}
+function from_candid_vec_n225(value: Array<[string, _PrincipalDenial]>): Array<[string, PrincipalDenial]> {
+    return value.map((x)=>from_candid_tuple_n226(x));
+}
+function from_candid_vec_n84(value: Array<_Account>): Array<Account> {
     return value.map((x)=>from_candid_Account_n3(x));
 }
-function from_candid_vec_n74(value: Array<_Exclusion>): Array<Exclusion> {
-    return value.map((x)=>from_candid_Exclusion_n75(x));
+function from_candid_vec_n85(value: Array<_Exclusion>): Array<Exclusion> {
+    return value.map((x)=>from_candid_Exclusion_n86(x));
 }
-function from_candid_vec_n77(value: Array<_Profile>): Array<Profile> {
-    return value.map((x)=>from_candid_Profile_n65(x));
+function from_candid_vec_n88(value: Array<_Profile>): Array<Profile> {
+    return value.map((x)=>from_candid_Profile_n76(x));
 }
-function from_candid_vec_n78(value: Array<_RoleGrant>): Array<RoleGrant> {
-    return value.map((x)=>from_candid_RoleGrant_n79(x));
+function from_candid_vec_n89(value: Array<_RoleGrant>): Array<RoleGrant> {
+    return value.map((x)=>from_candid_RoleGrant_n90(x));
 }
-function from_candid_vec_n92(value: Array<_AdminAccountRow>): Array<AdminAccountRow> {
-    return value.map((x)=>from_candid_AdminAccountRow_n93(x));
+function to_candid_AccountInventoryCursor_n183(value: AccountInventoryCursor): _AccountInventoryCursor {
+    return to_candid_record_n184(value);
 }
-function to_candid_AccountInventoryCursor_n165(value: AccountInventoryCursor): _AccountInventoryCursor {
-    return to_candid_record_n166(value);
-}
-function to_candid_AccountStatus_n223(value: AccountStatus): _AccountStatus {
-    return to_candid_variant_n224(value);
+function to_candid_AccountStatus_n241(value: AccountStatus): _AccountStatus {
+    return to_candid_variant_n242(value);
 }
 function to_candid_ApprovalBody_1_n32(value: ApprovalBody_1): _ApprovalBody_1 {
     return to_candid_record_n33(value);
+}
+function to_candid_DeviceChangeProof_n53(value: DeviceChangeProof): _DeviceChangeProof {
+    return to_candid_record_n54(value);
+}
+function to_candid_DeviceChange_n55(value: DeviceChange): _DeviceChange {
+    return to_candid_variant_n56(value);
 }
 function to_candid_Draft_n34(value: Draft): _Draft {
     return to_candid_record_n35(value);
@@ -4068,25 +4337,25 @@ function to_candid_Draft_n34(value: Draft): _Draft {
 function to_candid_ReceiverConfiguration_n37(value: ReceiverConfiguration): _ReceiverConfiguration {
     return to_candid_record_n38(value);
 }
-function to_candid_RemovalHistoryCursor_n201(value: RemovalHistoryCursor): _RemovalHistoryCursor {
-    return to_candid_variant_n202(value);
+function to_candid_RemovalHistoryCursor_n219(value: RemovalHistoryCursor): _RemovalHistoryCursor {
+    return to_candid_variant_n220(value);
 }
 function to_candid_SignedApproval_1_n30(value: SignedApproval_1): _SignedApproval_1 {
     return to_candid_record_n31(value);
 }
-function to_candid_opt_n128(value: Cursor | null): [] | [_Cursor] {
+function to_candid_opt_n142(value: Cursor | null): [] | [_Cursor] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n145(value: Token | null): [] | [_Token] {
+function to_candid_opt_n163(value: Token | null): [] | [_Token] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n164(value: AccountInventoryCursor | null): [] | [_AccountInventoryCursor] {
-    return value === null ? candid_none() : candid_some(to_candid_AccountInventoryCursor_n165(value));
+function to_candid_opt_n182(value: AccountInventoryCursor | null): [] | [_AccountInventoryCursor] {
+    return value === null ? candid_none() : candid_some(to_candid_AccountInventoryCursor_n183(value));
 }
 function to_candid_opt_n7(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_record_n166(value: {
+function to_candid_record_n184(value: {
     after?: string;
     phase: number;
     revision: bigint;
@@ -4206,7 +4475,31 @@ function to_candid_record_n38(value: {
         rehearsal: value.rehearsal
     };
 }
-function to_candid_variant_n202(value: {
+function to_candid_record_n54(value: {
+    signature: Uint8Array;
+    device_signature?: Uint8Array;
+    signer: Uint8Array;
+    change: DeviceChange;
+    revision: bigint;
+    expires_at: bigint;
+}): {
+    signature: Uint8Array;
+    device_signature: [] | [Uint8Array];
+    signer: Uint8Array;
+    change: _DeviceChange;
+    revision: bigint;
+    expires_at: bigint;
+} {
+    return {
+        signature: value.signature,
+        device_signature: value.device_signature ? candid_some(value.device_signature) : candid_none(),
+        signer: value.signer,
+        change: to_candid_DeviceChange_n55(value.change),
+        revision: value.revision,
+        expires_at: value.expires_at
+    };
+}
+function to_candid_variant_n220(value: {
     __kind__: "ErasedAccounts";
     ErasedAccounts: string | null;
 } | {
@@ -4265,7 +4558,7 @@ function to_candid_variant_n202(value: {
         RemovalBarriers: value.RemovalBarriers ? candid_some(value.RemovalBarriers) : candid_none()
     } : value;
 }
-function to_candid_variant_n224(value: AccountStatus): {
+function to_candid_variant_n242(value: AccountStatus): {
     Active: null;
 } | {
     Suspended: null;
@@ -4274,6 +4567,68 @@ function to_candid_variant_n224(value: AccountStatus): {
         Active: null
     } : value == AccountStatus.Suspended ? {
         Suspended: null
+    } : value;
+}
+function to_candid_variant_n56(value: {
+    __kind__: "Add";
+    Add: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "RotateRecovery";
+    RotateRecovery: {
+        new_recovery_key: Uint8Array;
+    };
+} | {
+    __kind__: "Revoke";
+    Revoke: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Initialize";
+    Initialize: {
+        recovery_key: Uint8Array;
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Recover";
+    Recover: {
+        device: Uint8Array;
+        new_recovery_key: Uint8Array;
+    };
+}): {
+    Add: {
+        device: Uint8Array;
+    };
+} | {
+    RotateRecovery: {
+        new_recovery_key: Uint8Array;
+    };
+} | {
+    Revoke: {
+        device: Uint8Array;
+    };
+} | {
+    Initialize: {
+        recovery_key: Uint8Array;
+        device: Uint8Array;
+    };
+} | {
+    Recover: {
+        device: Uint8Array;
+        new_recovery_key: Uint8Array;
+    };
+} {
+    return value.__kind__ === "Add" ? {
+        Add: value.Add
+    } : value.__kind__ === "RotateRecovery" ? {
+        RotateRecovery: value.RotateRecovery
+    } : value.__kind__ === "Revoke" ? {
+        Revoke: value.Revoke
+    } : value.__kind__ === "Initialize" ? {
+        Initialize: value.Initialize
+    } : value.__kind__ === "Recover" ? {
+        Recover: value.Recover
     } : value;
 }
 function to_candid_vec_n36(value: Array<ReceiverConfiguration>): Array<_ReceiverConfiguration> {

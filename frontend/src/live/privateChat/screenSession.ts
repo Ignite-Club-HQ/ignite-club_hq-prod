@@ -1,5 +1,6 @@
 import { DmAccessError, type EncryptedDmMessage, type EncryptedDmReaction, type VetKeysDmTransport } from "./vetkeysDmTransport";
 import { trackEncryptedSend } from "./sendLogout";
+import { DmTrustedDeviceRequired } from './encryptedDmContent';
 
 export type ScreenSnapshot = Readonly<{
   phase: "locked" | "loading" | "ready" | "error" | "closed";
@@ -7,6 +8,7 @@ export type ScreenSnapshot = Readonly<{
   reactions: ReadonlyMap<string, readonly EncryptedDmReaction[]>;
   hasOlder: boolean;
   loadingOlder: boolean;
+  requiresTrustedDevice?: boolean;
 }>;
 
 export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = { phase: "locked", messages: [], reactions: new Map(), hasOlder: false, loadingOlder: false };
@@ -31,6 +33,22 @@ export class EncryptedScreenSession {
   ) {}
 
   get sending(): boolean { return this.sends > 0; }
+  canScheduleAccountDm(): boolean { return !this.closed && this.transport.canScheduleAccountDm(); }
+
+  async scheduleAccountDm(id: string, body: string, when: bigint, replyTo?: string) {
+    if (!this.canScheduleAccountDm() || !body.trim()) throw new Error('A trusted device and a message are required.');
+    return this.transport.schedule(id, body, when, replyTo);
+  }
+
+  async listAccountDmSchedules(after?: string) {
+    if (!this.canScheduleAccountDm()) throw new Error('Unlock a trusted device first.');
+    return this.transport.scheduled(after);
+  }
+
+  async cancelAccountDmSchedule(id: string) {
+    if (!this.canScheduleAccountDm()) throw new Error('Unlock a trusted device first.');
+    return this.transport.cancelScheduled(id);
+  }
 
   getSnapshot = () => this.snapshot;
   subscribe = (listener: () => void): (() => void) => {
@@ -75,7 +93,7 @@ export class EncryptedScreenSession {
 
   private fail(error: unknown) {
     if (error instanceof DmAccessError) this.invalidate();
-    this.publish({ phase: "error" });
+    this.publish({ phase: "error", requiresTrustedDevice: error instanceof DmTrustedDeviceRequired });
   }
 
   refresh(): Promise<void> {
@@ -101,7 +119,7 @@ export class EncryptedScreenSession {
           }
           this.merge(page.messages);
           this.mergeReactions(page.reactions);
-          this.publish({ phase: "ready", hasOlder: this.backward !== undefined });
+          this.publish({ phase: "ready", hasOlder: this.backward !== undefined, requiresTrustedDevice: false });
           // A fixed number of catch-up pages per wake keeps reads bounded
           // after a long disconnect. Older rows remain available by scroll.
           if (!first && page.next !== undefined) {
@@ -173,7 +191,7 @@ export class EncryptedScreenSession {
       return false;
     } catch (error) {
       if (current()) {
-        if (error instanceof DmAccessError) this.fail(error);
+        if (error instanceof DmAccessError || error instanceof DmTrustedDeviceRequired) this.fail(error);
         else await this.readReactions(id);
       }
       return false;
@@ -220,7 +238,7 @@ export class EncryptedScreenSession {
         onConfirmed?.(confirmed);
         return true;
       } catch (error) {
-        if (current() && error instanceof DmAccessError) this.fail(error);
+        if (current() && (error instanceof DmAccessError || error instanceof DmTrustedDeviceRequired)) this.fail(error);
         return false;
       }
     }).finally(() => {
@@ -232,6 +250,7 @@ export class EncryptedScreenSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.transport.closeAccountState?.();
     this.publish({ ...EMPTY_DM_SNAPSHOT, phase: "closed" });
     this.listeners.clear();
   }

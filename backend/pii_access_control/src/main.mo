@@ -1,4 +1,5 @@
 import VetKeysDmScope "VetKeysDmScope";
+import VetKeysCostMeter "VetKeysCostMeter";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
@@ -277,6 +278,8 @@ persistent actor class Main(governorInit : Principal) = this {
   var mediaAuthEpoch : Nat;
   var establishedVetkdKeyName : ?Text;
   var establishedVetkdRoute : ?{ #Direct; #Proxy : Principal };
+  var vetkeys_cost_pilot : ?VetKeysCostMeter.Pilot;
+  var vetkeys_cost_ledger : VetKeysCostMeter.Ledger;
   var privateMediaAuthorities : Map.Map<Text, { competition : ?Principal; revision : Nat; move_id : Text }>;
   // A legacy upgrade captures its existing environment key, so the operator
   // must attest it matches the original deployment BEFORE that first upgrade.
@@ -302,11 +305,88 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?p) await EngineVetKd.publicKey(p, context, key)
     }
   };
-  func encryptionDeriveKey<system>(input : Blob, context : Blob, key : ManagementCanister.VetKdKeyid, transport : Blob) : async Blob {
-    switch (encryptionProxy<system>()) {
+  func utcDay() : Nat = Int.abs(Time.now()) / 86_400_000_000_000;
+
+  func isDevCostPilotAuthority() : Bool {
+    accountAdmissionEnabled and DevDmAuthorities.messagingFor(Principal.fromActor(this)) != null and
+      accountAdmissionAuthority == ?DevDmAuthorities.identity()
+  };
+
+  /// One club per measurement window, configured on both pinned DEV PII shards.
+  public shared ({ caller }) func configure_vetkeys_cost_pilot(club : Text, authority : Principal, first_day : Nat) : async { #Ok; #Err : Text } {
+    if (not isDevCostPilotAuthority() or not isGovernor(caller)) return #Err("DEV pilot governor required");
+    if (club.size() == 0 or club.size() > 64) return #Err("Invalid club identifier");
+    if (not ["him2v-zqaaa-aaac5-aadta-cai", "ed2mw-7iaaa-aaac5-aadzq-cai"].any(func id = id == authority.toText())) {
+      return #Err("Exact OpenCloud DEV club authority required");
+    };
+    let pilot = { club; authority; first_day };
+    switch (vetkeys_cost_pilot) {
+      case (?existing) { if (existing == pilot) return #Ok };
+      case null {};
+    };
+    let today = utcDay();
+    if (first_day < today or first_day > today + 7) return #Err("Pilot must start within the next seven days");
+    switch (vetkeys_cost_pilot) {
+      case (?existing) {
+        if (today < existing.first_day + VetKeysCostMeter.windowDays) return #Err("A measurement window is already configured");
+      };
+      case null {};
+    };
+    vetkeys_cost_pilot := ?pilot;
+    #Ok
+  };
+
+  public shared ({ caller }) func read_vetkeys_cost_pilot(first_day : Nat, days : Nat) : async {
+    #Ok : { pilot : ?VetKeysCostMeter.Pilot; daily : [VetKeysCostMeter.Day] }; #Err : Text
+  } {
+    if (not isDevCostPilotAuthority() or not isGovernor(caller)) return #Err("DEV pilot governor required");
+    if (days == 0 or days > VetKeysCostMeter.windowDays) return #Err("Invalid measurement range");
+    let ?pilot = vetkeys_cost_pilot else return #Ok({ pilot = null; daily = [] });
+    if (first_day < pilot.first_day or first_day + days > pilot.first_day + VetKeysCostMeter.windowDays) {
+      return #Err("Measurement range is outside the configured window");
+    };
+    #Ok({ pilot = ?pilot; daily = VetKeysCostMeter.range(vetkeys_cost_ledger, first_day, days) })
+  };
+
+  type PilotAttribution = { pilot : VetKeysCostMeter.Pilot; kind : VetKeysCostMeter.Attribution };
+
+  func pilotAttribution(caller : Principal) : async* ?PilotAttribution {
+    let ?pilot = vetkeys_cost_pilot else return null;
+    if (not isDevCostPilotAuthority() or not VetKeysCostMeter.active(pilot, utcDay())) return null;
+    let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(pilot.authority.toText());
+    try {
+      if (await (with timeout = 3) club.read_has_club_membership(caller, pilot.club)) {
+        ?{ pilot; kind = #club }
+      } else null
+    } catch (_) { ?{ pilot; kind = #unresolved } }
+  };
+
+  func encryptionDeriveKey<system>(input : Blob, context : Blob, key : ManagementCanister.VetKdKeyid, transport : Blob,
+    attribution : ?PilotAttribution, feature : VetKeysCostMeter.Feature) : async Blob {
+    let proxy = encryptionProxy<system>();
+    let day = utcDay();
+    let measurement : ?VetKeysCostMeter.Label = switch (attribution) {
+      case (?a) {
+        if (vetkeys_cost_pilot == ?a.pilot and VetKeysCostMeter.active(a.pilot, day)) {
+          ?{ day; attribution = a.kind; feature }
+        } else null
+      };
+      case null null;
+    };
+    switch (measurement) { case (?entry) VetKeysCostMeter.record(vetkeys_cost_ledger, entry, false); case null {} };
+    let bytes = switch (proxy) {
       case null await ManagementCanister.vetKdDeriveKey(input, context, key, transport);
       case (?p) await EngineVetKd.derive(p, input, context, key, transport)
-    }
+    };
+    // A rejection, timeout, or interrupted settlement remains submitted but
+    // unconfirmed. The pilot counts it conservatively until billing readback.
+    switch (measurement, attribution) {
+      case (?entry, ?a) {
+        if (vetkeys_cost_pilot == ?a.pilot) VetKeysCostMeter.record(vetkeys_cost_ledger, entry, true);
+      };
+      case _ {};
+    };
+    bytes
   };
 
   // ==================== Helper Functions ====================
@@ -665,6 +745,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (pii_ids.size() > 25) return #Err("Batch too large");
     if (transport_public_key.size() == 0) return #Err("Invalid transport key");
     if (pii_ids.any(func(id) = reservedMediaIdentity(id, field_id))) return #Err("Reserved or invalid PII identity");
+    let costAttribution = await* pilotAttribution(caller);
     let epoch = mediaAuthEpoch;
     // A directly owned set of exact child-name records needs no unrelated
     // club-staff, competition or team-audience check: the owner is already
@@ -675,6 +756,8 @@ persistent actor class Main(governorInit : Principal) = this {
     let allowedCompetitions = if (ownerChildNames) [] else await resolveAllowedCompetitions(caller, pii_ids, field_id);
     let teamChildNames = if (ownerChildNames) [] else await verifiedTeamChildNames(caller, pii_ids, field_id);
     if (epoch != mediaAuthEpoch) return #Err("PII authorization changed");
+    let feature : VetKeysCostMeter.Feature = if (field_id == "blob") #private_media
+      else if (field_id == "name" or field_id == "display_name") #individual_names else #private_record;
     var out : [?Blob] = [];
     for (pii_id in pii_ids.values()) {
       switch (pii_records.find(func(r) = r.pii_id == pii_id and r.field_id == field_id)) {
@@ -685,7 +768,7 @@ persistent actor class Main(governorInit : Principal) = this {
           log_audit(caller, pii_id, field_id, "vetkey_derive", allowed, "PII vetKey derivation");
           if (allowed) {
             let encryptedKey = await encryptionDeriveKey<system>(
-              ibeIdentity(pii_id, field_id), vetkdContext(), vetkdKeyId<system>(), transport_public_key
+              ibeIdentity(pii_id, field_id), vetkdContext(), vetkdKeyId<system>(), transport_public_key, costAttribution, feature
             );
             // Never return a key authorized by a revoked record, stale club
             // role, removed guardian, changed authority or intervening fence.
@@ -901,6 +984,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
       await admitAccount(caller); auth(caller);
       if (transport.size() != 48) return #Err("Invalid transport key");
+      let costAttribution = await* pilotAttribution(caller);
       let epoch = mediaAuthEpoch;
       let first = await authorizePrivateNames(caller, ids, scope);
       var out : [?Blob] = [];
@@ -910,7 +994,7 @@ persistent actor class Main(governorInit : Principal) = this {
             return #Err("Existing club name copy requires shared-key relay");
           };
         };
-        let key = await encryptionDeriveKey<system>(ibeIdentity(id, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport);
+        let key = await encryptionDeriveKey<system>(ibeIdentity(id, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport, costAttribution, #individual_names);
         if (epoch != mediaAuthEpoch or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
         out := out.concat([?key]);
       };
@@ -1162,6 +1246,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name release fenced or not configured");
     if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
     try {
+      let costAttribution = await* pilotAttribution(caller);
       await admitAccount(caller); auth(caller);
       let epoch = mediaAuthEpoch;
       let direct = directG2ClubNames(scope);
@@ -1170,7 +1255,7 @@ persistent actor class Main(governorInit : Principal) = this {
         let r = pii_records.find(func r = r.pii_id == id and r.field_id == clubNameField(scope.resource)) ?? return #Err("Club name replica not found");
         if (r.master_key_id != clubNameScheme(scope.resource) or r.domain_owner.toText() != id) return #Err("Invalid club name replica");
       };
-      let key = await encryptionDeriveKey<system>(ibeIdentity("clubnames:" # scope.resource, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport);
+      let key = await encryptionDeriveKey<system>(ibeIdentity("clubnames:" # scope.resource, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport, costAttribution, #club_names);
       if (not direct) {
         await admitAccount(caller);
         let final = await authorizePrivateNames(caller, ids, scope);
@@ -1270,6 +1355,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name release fenced or not configured");
     if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
     try {
+      let costAttribution = await* pilotAttribution(caller);
       await admitAccount(caller); auth(caller);
       let epoch = mediaAuthEpoch;
       let first = await authorizePrivateNames(caller, ids, scope);
@@ -1277,7 +1363,7 @@ persistent actor class Main(governorInit : Principal) = this {
         let copy = appAdminCopy(id) ?? return #Err("App-admin name copy not backfilled");
         if (copy.domain_owner.toText() != id or not AppAdminNames.isCurrent(copy.master_key_id, generation) or copy.ciphertext.size() == 0 or copy.ciphertext.size() > 4096) return #Err("App-admin name copy is not current")
       };
-      let key = await encryptionDeriveKey<system>(ibeIdentity(AppAdminNames.piiId(generation), "display_name"), vetkdContext(), vetkdKeyId<system>(), transport);
+      let key = await encryptionDeriveKey<system>(ibeIdentity(AppAdminNames.piiId(generation), "display_name"), vetkdContext(), vetkdKeyId<system>(), transport, costAttribution, #admin_names);
       await admitAccount(caller);
       let final = await authorizePrivateNames(caller, ids, scope);
       if (epoch != mediaAuthEpoch or first != final or generation != app_admin_name_generation or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
@@ -1349,6 +1435,32 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  // A trusted device may reuse a protected local key only after an
+  // authoritative membership read. This path never derives or returns a key.
+  public shared ({ caller }) func read_dev_cached_pii_audience_access(kind : Text, scope : Text) : async Bool {
+    if (not isDevCostPilotAuthority() or caller.isAnonymous() or scope == "" or scope.size() > 512) return false;
+    if (not removalReceiver.enter(caller)) return false;
+    try {
+      await admitAccount(caller);
+      let initial = mediaAuthEpoch;
+      let configured = club_domain_canister;
+      let allowed = if (kind == "club_media") {
+        if (not validMediaClub(scope) or isFenced(scope)) return false;
+        let binding = mediaAuthority(scope);
+        let ?id = (switch (binding.authority) { case (?authority) ?authority; case null configured }) else return false;
+        let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(id.toText());
+        let member = await (with timeout = 8) club.read_has_club_membership(caller, scope);
+        member and not isFenced(scope) and mediaAuthority(scope) == binding
+      } else {
+        if (kind != "clubchildren" and kind != "teamnames" and kind != "vaultrole") return false;
+        let ?id = configured else return false;
+        let club : actor { read_has_pii_audience : shared (Principal, Text, Text) -> async Bool } = actor(id.toText());
+        await (with timeout = 8) club.read_has_pii_audience(caller, kind, scope)
+      };
+      allowed and not removalReceiver.denied(caller) and mediaAuthEpoch == initial and configured == club_domain_canister
+    } catch (_) { false } finally { removalReceiver.leave(caller) }
+  };
+
   public shared ({ caller }) func get_club_media_vetkey(
     club_id : Text,
     transport_public_key : Blob
@@ -1360,6 +1472,7 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (not validMediaClub(club_id)) return #Err("Invalid club");
     if (transport_public_key.size() != 48) return #Err("Invalid transport key");
+    let costAttribution = await* pilotAttribution(caller);
     let binding = mediaAuthority(club_id);
     let configured = club_domain_canister;
     let epoch = mediaAuthEpoch;
@@ -1382,7 +1495,7 @@ persistent actor class Main(governorInit : Principal) = this {
     log_audit(caller, pii_id, "blob", "vetkey_derive", allowed, "Club media vetKey derivation");
     if (not allowed) return #Err("Not a member of this club");
     let encryptedKey = await encryptionDeriveKey<system>(
-      ibeIdentity(pii_id, "blob"), vetkdContext(), vetkdKeyId<system>(), transport_public_key
+      ibeIdentity(pii_id, "blob"), vetkdContext(), vetkdKeyId<system>(), transport_public_key, costAttribution, #club_photos
     );
     await admitAccount(caller);
     if (not isGovernor(caller)) {
@@ -1411,6 +1524,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let prefix = if (kind == "clubchildren") "clubchildren:" else if (kind == "teamnames") "teamnames:" else if (kind == "vaultrole") "vaultrole:" else return #Err("Invalid audience");
     if (scope == "" or scope.size() > 512) return #Err("Invalid audience scope");
     if (transport_public_key.size() != 48) return #Err("Invalid transport key");
+    let costAttribution = await* pilotAttribution(caller);
     let configured = club_domain_canister;
     let cid = switch (configured) { case (?id) id; case null return #Err("Club authority unavailable") };
     let clubDomain : actor { read_has_pii_audience : shared (Principal, Text, Text) -> async Bool } = actor (cid.toText());
@@ -1423,7 +1537,7 @@ persistent actor class Main(governorInit : Principal) = this {
     log_audit(caller, pii_id, "shared", "vetkey_derive", allowed, "Shared audience vetKey derivation");
     if (not allowed or club_domain_canister != configured) return #Err("Not in this audience");
     let encryptedKey = await encryptionDeriveKey<system>(
-      ibeIdentity(pii_id, "shared"), vetkdContext(), vetkdKeyId<system>(), transport_public_key
+      ibeIdentity(pii_id, "shared"), vetkdContext(), vetkdKeyId<system>(), transport_public_key, costAttribution, if (kind == "vaultrole") #private_media else #scoped_names
     );
     await admitAccount(caller);
     if (not (await ask())) return #Err("Audience membership changed");
@@ -1458,12 +1572,65 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
       let messaging : actor { authorize_dm_vetkey : shared (Principal, Text) -> async Bool } = actor(Principal.toText(authority));
       await admitAccount(caller);
+      let costAttribution = await* pilotAttribution(caller);
       if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation))) return #Err("DM key access denied");
-      let encrypted = await encryptionDeriveKey<system>(input, VetKeysDmScope.context(), vetkdKeyId<system>(), transport);
+      let encrypted = await encryptionDeriveKey<system>(input, VetKeysDmScope.context(), vetkdKeyId<system>(), transport, costAttribution, #direct_message);
       await admitAccount(caller);
       if (not (await (with timeout = 10) messaging.authorize_dm_vetkey(caller, conversation)) or removalReceiver.denied(caller)) return #Err("DM key access changed");
       #Ok(encrypted)
     } catch (_) { #Err("DM key service unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
+  type EncryptionUnlockProof = {
+    revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob;
+  };
+  type EncryptionUnlockLease = {
+    account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64;
+  };
+
+  func isDevAccountUnlockAuthority() : Bool {
+    isDevCostPilotAuthority() and Principal.fromActor(this).toText() == "ekzhk-jaaaa-aaac5-aadya-cai"
+  };
+
+  func accountUnlockContext() : Blob = "ignite-opencloud-dev-account-unlock-v1";
+
+  public shared ({ caller }) func get_account_unlock_verification_key() : async { #Ok : Blob; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or caller.isAnonymous()) return #Err("DEV account unlock unavailable");
+    try {
+      await admitAccount(caller);
+      #Ok(await encryptionPublicKey<system>(null, accountUnlockContext(), vetkdKeyId<system>()))
+    } catch (_) { #Err("DEV account verification key unavailable") }
+  };
+
+  // A device proof covers this exact fresh transport key, account generation,
+  // and counter. The pinned identity service consumes it before the paid call
+  // and rechecks the lease after the derivation. No privileged bypass.
+  public shared ({ caller }) func get_account_unlock_vetkey(transport : Blob, proof : EncryptionUnlockProof) : async { #Ok : { encrypted_key : Blob; account_id : Text }; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or caller.isAnonymous() or transport.size() != 48 or proof.device.size() != 32 or proof.signature.size() != 64) {
+      return #Err("DEV account unlock unavailable");
+    };
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      let identity : actor {
+        consume_encryption_unlock : shared (Principal, Blob, EncryptionUnlockProof) -> async { #Ok : EncryptionUnlockLease; #Err : Text };
+        confirm_encryption_unlock : shared (Principal, EncryptionUnlockLease) -> async { #Ok; #Err : Text };
+      } = actor(DevDmAuthorities.identity().toText());
+      await admitAccount(caller);
+      let attribution = await* pilotAttribution(caller);
+      let lease = switch (await (with timeout = 10) identity.consume_encryption_unlock(caller, transport, proof)) {
+        case (#Ok(value)) value;
+        case (#Err(_)) return #Err("Account unlock proof refused");
+      };
+      let input = Text.encodeUtf8(lease.account_id # "\u{1f}" # Nat64.toText(proof.generation));
+      let encrypted_key = await encryptionDeriveKey<system>(input, accountUnlockContext(), vetkdKeyId<system>(), transport, attribution, #account_unlock);
+      await admitAccount(caller);
+      switch (await (with timeout = 10) identity.confirm_encryption_unlock(caller, lease)) {
+        case (#Err(_)) return #Err("Account unlock authorization changed");
+        case (#Ok) {};
+      };
+      if (removalReceiver.denied(caller)) return #Err("Account unlock authorization changed");
+      #Ok({ encrypted_key; account_id = lease.account_id })
+    } catch (_) { #Err("DEV account unlock unavailable") } finally { removalReceiver.leave(caller) }
   };
 
   // ==================== Public Methods ====================

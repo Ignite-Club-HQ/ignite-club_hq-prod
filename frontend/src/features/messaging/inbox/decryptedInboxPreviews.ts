@@ -4,12 +4,6 @@ import type { buildDirectMessageInboxConversation } from "./inboxConversationBui
 
 type DirectConversation = Parameters<typeof buildDirectMessageInboxConversation>[0]["conversation"];
 
-export function needsColdEncryptedInboxRefresh(
-  cached: readonly DirectConversation[] | undefined, previews: ReadonlyMap<string, EncryptedPreview>,
-): boolean {
-  return !previews.size && !!cached?.some(conversation => conversation.last_message?.encrypted_message_count);
-}
-
 /** Update visible text immediately while the parent inbox retains its settled row order. */
 export function withDecryptedInboxPreviews(
   rows: InboxConversation[], previews: ReadonlyMap<string, EncryptedPreview>, userId: string,

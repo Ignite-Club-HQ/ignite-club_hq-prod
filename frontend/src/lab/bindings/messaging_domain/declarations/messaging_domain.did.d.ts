@@ -216,6 +216,11 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
+  'cancel_account_dm_schedule' : ActorMethod<
+    [string, string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'close_poll' : ActorMethod<[string], { 'Ok' : Poll } | { 'Err' : string }>,
   'create_conversation' : ActorMethod<
     [string, [] | [string], Array<Principal>],
@@ -436,7 +441,7 @@ export interface Main {
   'list_blocked_users' : ActorMethod<[], Array<Principal>>,
   'list_broadcast_message_readers' : ActorMethod<
     [Array<string>],
-    { 'Ok' : Array<Receipt__3> } |
+    { 'Ok' : Array<Receipt__4> } |
       { 'Err' : string }
   >,
   'list_club_admin_threads' : ActorMethod<
@@ -503,6 +508,11 @@ export interface Main {
     { 'Ok' : MessagePage } |
       { 'Err' : string }
   >,
+  'list_my_account_dm_schedules' : ActorMethod<
+    [string, [] | [string]],
+    { 'Ok' : { 'next' : [] | [string], 'rows' : Array<Receipt__2> } } |
+      { 'Err' : string }
+  >,
   'list_open_groups' : ActorMethod<
     [string],
     {
@@ -529,7 +539,7 @@ export interface Main {
   >,
   'list_read_receipts' : ActorMethod<
     [string],
-    { 'Ok' : Array<Receipt__3> } |
+    { 'Ok' : Array<Receipt__4> } |
       { 'Err' : string }
   >,
   'list_typing' : ActorMethod<
@@ -539,7 +549,7 @@ export interface Main {
   >,
   'mark_read' : ActorMethod<
     [string, string],
-    { 'Ok' : Receipt__3 } |
+    { 'Ok' : Receipt__4 } |
       { 'Err' : string }
   >,
   'memory_stats' : ActorMethod<
@@ -596,6 +606,11 @@ export interface Main {
     { 'Ok' : PinnedMessage } |
       { 'Err' : string }
   >,
+  'plan_dm_account_audience' : ActorMethod<
+    [string],
+    { 'Ok' : [] | [Plan] } |
+      { 'Err' : string }
+  >,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -604,6 +619,11 @@ export interface Main {
   'presence_heartbeat' : ActorMethod<
     [[] | [string]],
     { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'publish_dm_account_audience' : ActorMethod<
+    [string, bigint, Array<Wrap>],
+    { 'Ok' : PersonalWrap } |
       { 'Err' : string }
   >,
   'purge_club_snapshot' : ActorMethod<
@@ -743,7 +763,7 @@ export interface Main {
   >,
   'read_account_list_read_receipts' : ActorMethod<
     [string],
-    { 'Ok' : Array<Receipt__3> } |
+    { 'Ok' : Array<Receipt__4> } |
       { 'Err' : string }
   >,
   'read_account_list_typing' : ActorMethod<
@@ -823,6 +843,11 @@ export interface Main {
     { 'Ok' : [] | [string] } |
       { 'Err' : string }
   >,
+  'read_dm_account_audience' : ActorMethod<
+    [string, bigint, [] | [string]],
+    { 'Ok' : PersonalWrap } |
+      { 'Err' : string }
+  >,
   'read_dm_vetkeys' : ActorMethod<
     [string, Cursor, bigint],
     { 'Ok' : Page } |
@@ -849,6 +874,11 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_my_account_dm_schedule' : ActorMethod<
+    [string, string],
+    { 'Ok' : Receipt__2 } |
+      { 'Err' : string }
+  >,
   'read_my_vetkeys_dm_inbox' : ActorMethod<
     [number],
     {
@@ -866,12 +896,12 @@ export interface Main {
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
-    { 'Ok' : Receipt__2 } |
+    { 'Ok' : Receipt__3 } |
       { 'Err' : string }
   >,
   'read_private_name_writer_window' : ActorMethod<
     [Request],
-    { 'Ok' : Receipt__2 } |
+    { 'Ok' : Receipt__3 } |
       { 'Err' : string }
   >,
   'read_profile_broadcast_batch' : ActorMethod<
@@ -959,6 +989,11 @@ export interface Main {
   'run_chat_photo_gallery_reminders' : ActorMethod<
     [bigint, number, number, number],
     ChatPhotoReminderResult
+  >,
+  'schedule_account_dm' : ActorMethod<
+    [string, bigint, Envelope],
+    { 'Ok' : Receipt__2 } |
+      { 'Err' : string }
   >,
   'seal_account_removal' : ActorMethod<
     [Request__1],
@@ -1221,12 +1256,23 @@ export interface Page__1 {
   'scanned' : bigint,
   'revision' : bigint,
 }
+export interface PersonalWrap {
+  'ciphertext' : Uint8Array,
+  'generation' : bigint,
+  'epoch' : bigint,
+  'account' : string,
+}
 export interface PinnedMessage {
   'id' : string,
   'pinned_by' : Principal,
   'conversation_id' : string,
   'created_at_ms' : bigint,
   'message_id' : string,
+}
+export interface Plan {
+  'previous' : bigint,
+  'recipients' : Array<Recipient>,
+  'current' : [] | [bigint],
 }
 export interface Poll {
   'id' : string,
@@ -1272,13 +1318,18 @@ export interface Receipt__1 {
   'receiver' : Principal,
 }
 export interface Receipt__2 {
+  'at' : bigint,
+  'status' : Status,
+  'message_id' : string,
+}
+export interface Receipt__3 {
   'active' : bigint,
   'request' : Request,
   'sealed' : boolean,
   'closing' : boolean,
   'receiver' : Principal,
 }
-export interface Receipt__3 {
+export interface Receipt__4 {
   'conversation_id' : string,
   'read' : boolean,
   'user' : Principal,
@@ -1289,6 +1340,11 @@ export interface RecentConversation {
   'conversation_id' : string,
   'kind' : string,
   'last_message_at_ms' : [] | [bigint],
+}
+export interface Recipient {
+  'principal' : Principal,
+  'generation' : bigint,
+  'account' : string,
 }
 export interface Reference {
   'url' : string,
@@ -1358,11 +1414,15 @@ export interface State {
   'attachmentMetadata' : Array<AttachmentMetadata>,
   'dmLinks' : Array<DmLink>,
   'userMessagingSettings' : Array<UserMessagingSettings>,
-  'receipts' : Array<Receipt__3>,
+  'receipts' : Array<Receipt__4>,
   'reactions' : Array<Reaction>,
   'roles' : Array<RoleGrant>,
   'competitionAdmins' : Array<CompetitionAdmin>,
 }
+export type Status = { 'Sent' : null } |
+  { 'Cancelled' : null } |
+  { 'Reencrypt' : null } |
+  { 'Pending' : null };
 export interface TypingPing {
   'conversation_id' : string,
   'name' : string,
@@ -1393,6 +1453,7 @@ export interface WebsocketMessage {
   'timestamp' : bigint,
   'is_service_message' : boolean,
 }
+export interface Wrap { 'ciphertext' : Uint8Array, 'recipient' : Recipient }
 export type WsAppMessage = {
     'chat_poke' : { 'conversation_id' : string, 'sequence' : bigint }
   };
