@@ -172,6 +172,7 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
   const existing = active.get(key);
   if (existing?.expiresAt !== undefined && existing.expiresAt <= Date.now()) dropThread(key, existing);
   const releaseIfIdle = () => {
+    if (thread.session.reacting) return;
     const entry = active.get(key);
     if (!entry || entry !== thread || entry.views || entry.session.sending) return;
     const readAt = entry.session.firstPageReadTime();

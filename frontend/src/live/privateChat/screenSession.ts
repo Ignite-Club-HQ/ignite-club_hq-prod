@@ -5,12 +5,27 @@ export type ScreenSnapshot = Readonly<{
   phase: "locked" | "loading" | "ready" | "error" | "closed";
   messages: readonly EncryptedDmMessage[];
   reactions: ReadonlyMap<string, readonly EncryptedDmReaction[]>;
+  pendingReactions: ReadonlyMap<string, string | null>;
   hasOlder: boolean;
   loadingOlder: boolean;
   hasDeviceProtectedHistory?: boolean;
 }>;
 
-export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = { phase: "locked", messages: [], reactions: new Map(), hasOlder: false, loadingOlder: false };
+export const EMPTY_DM_SNAPSHOT: ScreenSnapshot = {
+  phase: "locked", messages: [], reactions: new Map(), pendingReactions: new Map(), hasOlder: false, loadingOlder: false,
+};
+
+/** Display the current member's pending intent without changing confirmed revisions. */
+export function encryptedReactionRows(snapshot: ScreenSnapshot, id: string, principal: string) {
+  const pending = snapshot.pendingReactions.get(id);
+  const rows = (snapshot.reactions.get(id) ?? []).flatMap(row =>
+    row.emoji && (pending === undefined || row.author !== principal)
+      ? [{ id: row.author, user_id: row.author, reaction_type: row.emoji }] : []);
+  if (pending) rows.push({ id: principal, user_id: principal, reaction_type: pending });
+  return rows;
+}
+
+type ReactionWrite = { emoji: string | null; visible: boolean };
 
 export class EncryptedScreenSession {
   private snapshot = EMPTY_DM_SNAPSHOT;
@@ -24,14 +39,17 @@ export class EncryptedScreenSession {
   private refreshing?: Promise<void>;
   private needsRefresh = false;
   private sends = 0;
-  private readonly reactionWrites = new Set<string>();
+  private readonly reactionWrites = new Map<string, ReactionWrite>();
 
   constructor(
     readonly scope: Readonly<{ principal: string; conversationId: string; mailbox: string }>,
     private readonly transport: VetKeysDmTransport,
     private readonly onRefusal: () => void,
-    private readonly onSendIdle?: () => void,
+    private readonly onWriteIdle?: () => void,
   ) {}
+
+  get reacting(): boolean { return this.reactionWrites.size > 0; }
+  private get hasPendingWrites(): boolean { return this.sending || this.reacting; }
 
   get sending(): boolean { return this.sends > 0; }
   firstPageReadTime(): number | undefined {
@@ -68,6 +86,7 @@ export class EncryptedScreenSession {
 
   invalidate(): void {
     if (this.closed) return;
+    this.reactionWrites.clear();
     this.revision++;
     this.forward = undefined;
     this.backward = undefined;
@@ -188,40 +207,82 @@ export class EncryptedScreenSession {
     return true;
   }
 
-  private async readReactions(id: string): Promise<void> {
+  private async readReactions(id: string): Promise<boolean> {
     const revision = this.revision;
     try {
       const reactions = await this.transport.readReactions(id);
-      if (!this.closed && revision === this.revision) this.mergeReactions(reactions);
+      if (this.closed || revision !== this.revision) return false;
+      this.mergeReactions(reactions);
+      return true;
     } catch (error) {
       if (!this.closed && revision === this.revision && error instanceof DmAccessError) this.fail(error);
+      return false;
     }
   }
 
+  private ownReaction(id: string) {
+    return this.snapshot.reactions.get(id)?.find(row => row.author === this.scope.principal);
+  }
+
+  private publishPendingReactions() {
+    const pendingReactions = new Map<string, string | null>();
+    for (const [id, intent] of this.reactionWrites) if (intent.visible) pendingReactions.set(id, intent.emoji);
+    this.publish({ pendingReactions });
+  }
+
   async toggleReaction(id: string, emoji: string): Promise<boolean> {
-    if (this.closed || this.snapshot.phase !== "ready" || this.reactionWrites.has(id) ||
+    if (this.closed || this.snapshot.phase !== "ready" ||
       !this.snapshot.messages.some(message => message.id === id)) return false;
-    this.reactionWrites.add(id);
+    const queued = this.reactionWrites.get(id);
+    const displayed = queued?.visible ? queued.emoji : this.ownReaction(id)?.emoji;
+    const desired = displayed === emoji ? null : emoji;
+    if (queued) {
+      queued.emoji = desired;
+      queued.visible = true;
+      this.publishPendingReactions();
+      return true;
+    }
+
+    const write = { emoji: desired, visible: true };
     const revision = this.revision;
     const current = () => !this.closed && revision === this.revision;
-    const previous = this.snapshot.reactions.get(id)?.find(row => row.author === this.scope.principal);
+    this.reactionWrites.set(id, write);
+    this.publishPendingReactions();
     try {
-      const reaction = await this.transport.setReaction(id, (previous?.revision ?? 0n) + 1n, previous?.emoji === emoji ? null : emoji);
-      if (!current()) return false;
-      if (reaction) {
-        this.mergeReactions([reaction]);
-        return true;
-      }
-      await this.readReactions(id);
-      return false;
-    } catch (error) {
-      if (current()) {
-        if (error instanceof DmAccessError) this.fail(error);
-        else await this.readReactions(id);
+      while (current()) {
+        const requested = write.emoji;
+        const previous = this.ownReaction(id);
+        if ((previous?.emoji ?? null) === requested) return true;
+        let saved: EncryptedDmReaction | undefined;
+        try {
+          saved = await this.transport.setReaction(id, (previous?.revision ?? 0n) + 1n, requested);
+        } catch (error) {
+          if (!current()) return false;
+          if (error instanceof DmAccessError) { this.fail(error); return false; }
+        }
+        if (!current()) return false;
+        if (saved) {
+          this.mergeReactions([saved]);
+          if (write.emoji === requested) return true;
+          continue;
+        }
+
+        // Roll back the refused intent while retaining other members' live updates.
+        // A newer tap can still be applied after this targeted reconciliation.
+        if (write.emoji === requested) {
+          write.visible = false;
+          this.publishPendingReactions();
+        }
+        if (!await this.readReactions(id) || !current()) return false;
+        if (!write.visible) return (this.ownReaction(id)?.emoji ?? null) === requested;
       }
       return false;
     } finally {
-      this.reactionWrites.delete(id);
+      if (this.reactionWrites.get(id) === write) {
+        this.reactionWrites.delete(id);
+        if (write.visible) this.publishPendingReactions();
+      }
+      if (!this.hasPendingWrites) this.onWriteIdle?.();
     }
   }
 
@@ -268,13 +329,14 @@ export class EncryptedScreenSession {
       }
     }).finally(() => {
       this.sends--;
-      if (!this.sending) this.onSendIdle?.();
+      if (!this.hasPendingWrites) this.onWriteIdle?.();
     });
   }
 
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.reactionWrites.clear();
     this.transport.closeAccountState?.();
     this.publish({ ...EMPTY_DM_SNAPSHOT, phase: "closed" });
     this.listeners.clear();
