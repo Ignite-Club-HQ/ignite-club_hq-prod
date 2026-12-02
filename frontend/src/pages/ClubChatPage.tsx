@@ -1915,6 +1915,7 @@ export default function ClubChatPage() {
       {/* Header */}
       <ChatHeaderShell
         type="club"
+        showEncryptionStatus
         name={clubDisplayName || "Club"}
         sublabel={clubHeaderSublabel}
         avatarUrl={clubAvatarUrl}

@@ -1,6 +1,6 @@
 import { useRealtimeReactionSync } from "@/hooks/useRealtimeReactionSync";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
-import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useId } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
 import { resolveChatJumpTarget } from "@/lib/resolveChatJumpTarget";
 import { filterChatMessagesForSearch } from "@/features/messaging/thread/chatSearchPresentation";
@@ -24,6 +24,7 @@ import { useClubProAccess } from "@/hooks/useClubProAccess";
 import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Users, Search, RefreshCw } from "lucide-react";
 import { ChatBackButton } from "@/components/chat/ChatBackButton";
+import { ChatEncryptionLabel, sharedChatEncryptionEnabled } from "@/components/chat/ChatEncryptionLabel";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { PageLoading } from "@/components/ui/page-loading";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
@@ -170,6 +171,8 @@ function SupabaseClubAdminChatPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, profile, initialized } = useAuth();
+  const encryptionLabelId = useId();
+  const encrypted = sharedChatEncryptionEnabled();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
@@ -1407,6 +1410,7 @@ function SupabaseClubAdminChatPage() {
             onClick={() => setParticipantsOpen(true)}
             className="flex items-center gap-2 min-w-0 flex-1 text-left active:opacity-70 transition-opacity touch-manipulation"
             aria-label="View participants"
+            aria-describedby={encrypted ? encryptionLabelId : undefined}
           >
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={isMember ? (club?.logo_url || undefined) : (resolvedMemberAvatar || undefined)} />
@@ -1420,6 +1424,7 @@ function SupabaseClubAdminChatPage() {
                 <Users className="h-4 w-4 text-muted-foreground shrink-0" />
               </h1>
               <p className="text-xs text-muted-foreground truncate">{chatSubtitle}</p>
+              {encrypted && <ChatEncryptionLabel id={encryptionLabelId} />}
             </div>
           </button>
         </div>

@@ -1,8 +1,19 @@
 import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { ChatHeaderShell } from "./ChatHeaderShell";
+
+vi.mock("@/live/loadBackendRouting", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/live/loadBackendRouting")>(),
+  isFeatureRoutedToIcp: vi.fn(),
+}));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
 
 function renderHeader() {
   return render(
@@ -36,6 +47,46 @@ describe("ChatHeaderShell slot composition", () => {
     const details = screen.getByRole("button", { name: "Open chat details for Riverside" });
     expect(details).toHaveTextContent("Riverside");
     expect(screen.getByRole("button", { name: "Menu action" })).toBeInTheDocument();
+  });
+});
+
+describe("ChatHeaderShell encryption status", () => {
+  const label = "New messages encrypted";
+
+  function renderEncryptionHeader(showEncryptionStatus = true) {
+    return render(
+      <MemoryRouter>
+        <ChatHeaderShell type="team" name="U10 Rockets" sublabel="Riverside Club"
+          onOpenDetails={vi.fn()} showEncryptionStatus={showEncryptionStatus} />
+      </MemoryRouter>,
+    );
+  }
+
+  it("labels new messages and preserves the club subtitle for encrypted DEV chats", () => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");
+    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", "1");
+    vi.mocked(isFeatureRoutedToIcp).mockReturnValue(true);
+    renderEncryptionHeader();
+
+    expect(isFeatureRoutedToIcp).toHaveBeenCalledWith("messaging");
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText("Riverside Club")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Open chat details for U10 Rockets" }))
+      .toHaveAccessibleDescription(label);
+  });
+
+  it.each([
+    ["an email chat", "opencloud-dev", "1", false, true],
+    ["a PROD chat", "opencloud-prod", "1", true, true],
+    ["a DEV build with encryption disabled", "opencloud-dev", "0", true, true],
+    ["a header that owns its own status", "opencloud-dev", "1", true, false],
+  ])("omits the shared label for %s", (_name, environment, flag, icp, showEncryptionStatus) => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", environment);
+    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", flag);
+    vi.mocked(isFeatureRoutedToIcp).mockReturnValue(icp);
+    renderEncryptionHeader(showEncryptionStatus);
+
+    expect(screen.queryByText(label)).not.toBeInTheDocument();
   });
 });
 

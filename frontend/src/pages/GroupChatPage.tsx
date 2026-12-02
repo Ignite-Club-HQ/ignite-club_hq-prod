@@ -1765,6 +1765,7 @@ export default function GroupChatPage() {
       {/* Header */}
       <ChatHeaderShell
         type={group.team_id || group.club_id ? "group" : "group"}
+        showEncryptionStatus
         name={group.name}
         sublabel={groupHeaderSublabel}
         onOpenDetails={() => setMembersOpen(true)}
