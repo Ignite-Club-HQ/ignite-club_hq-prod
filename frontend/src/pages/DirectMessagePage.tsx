@@ -44,6 +44,7 @@ import { Button } from "@/components/ui/button";
 import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ChatHeaderMenu } from "@/components/chat/ChatHeaderMenu";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { markChatOpened } from "@/hooks/useChatCatchUp";
@@ -1980,7 +1981,13 @@ function DirectMessageThread() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {showLoading && encryptedDm ? (
+          <div aria-busy="true" aria-label="Loading messages" role="status" className="mt-auto space-y-3 px-3 py-4">
+            <Skeleton className="h-10 w-2/3 rounded-2xl" />
+            <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
+            <Skeleton className="h-10 w-1/3 rounded-2xl" />
+          </div>
+        ) : showLoading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>

@@ -148,8 +148,10 @@ export class EncryptedScreenSession {
         do {
           this.needsRefresh = false;
           const first = this.forward === undefined;
+          const firstPaint = first && this.snapshot.phase !== "ready";
           const previousMessages = first ? this.snapshot.messages : undefined;
           const page = await this.transport.readPage(first ? { latest: null } : { after: this.forward! });
+          const readyReactions = firstPaint ? undefined : await page.reactions;
           if (!current()) return;
           this.lastReadAt = Date.now();
           this.forward = page.lastSequence ?? this.forward ?? 0n;
@@ -159,9 +161,15 @@ export class EncryptedScreenSession {
                 row.sequence > (page.lastSequence ?? 0n) && !previousMessages.some(prior => prior.id === row.id))
             : [];
           this.merge([...page.messages, ...deliveredDuringRead], first);
-          this.mergeReactions(page.reactions);
+          this.mergeReactions(readyReactions);
           this.publish({ phase: "ready", hasOlder: this.backward !== undefined,
             hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || (!first && this.snapshot.hasDeviceProtectedHistory) });
+          // A cold page is readable as soon as its messages are authenticated.
+          if (firstPaint && page.reactions) {
+            const reactions = await page.reactions;
+            if (!current()) return;
+            this.mergeReactions(reactions);
+          }
           // A fixed number of catch-up pages per wake keeps reads bounded
           // after a long disconnect. Older rows remain available by scroll.
           if (!first && page.next !== undefined) {
@@ -186,10 +194,11 @@ export class EncryptedScreenSession {
     this.publish({ loadingOlder: true });
     try {
       const page = await this.transport.readPage({ before: cursor });
+      const reactions = await page.reactions;
       if (this.closed || revision !== this.revision) return;
       this.backward = page.next;
       this.merge(page.messages);
-      this.mergeReactions(page.reactions);
+      this.mergeReactions(reactions);
       this.publish({ hasOlder: page.next !== undefined,
         hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || this.snapshot.hasDeviceProtectedHistory });
     } catch (error) {

@@ -65,6 +65,7 @@ try {
       var photoMember : Bool = true;
       var bobChatMember : Bool = true;
       var bobGeneration : Nat64 = 1;
+      var eligibilityBatches : Nat = 0;
       type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
       type Lease = { account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64 };
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
@@ -132,13 +133,21 @@ try {
       public shared func read_account_is_app_admin(subject : Principal) : async Bool {
         subject == Principal.fromText("${alice.toText()}")
       };
-      public shared func read_principal_eligibility(subject : Principal) : async {
-        #Ok : { subject : Principal; decision : { #Eligible; #Denied }; account_version : ?Nat64;
-          denied_through_version : ?Nat64 }; #Err : Text
-      } {
-        #Ok({ subject; decision = if (refused == ?subject) #Denied else #Eligible;
-          account_version = ?1; denied_through_version = null })
+      type Eligibility = { subject : Principal; decision : { #Eligible; #Denied }; account_version : ?Nat64;
+        denied_through_version : ?Nat64 };
+      func eligibility(subject : Principal) : Eligibility {
+        { subject; decision = if (refused == ?subject) #Denied else #Eligible;
+          account_version = ?1; denied_through_version = null }
       };
+      public shared func read_principal_eligibility(subject : Principal) : async { #Ok : Eligibility; #Err : Text } {
+        #Ok(eligibility(subject))
+      };
+      public shared ({ caller }) func read_principal_eligibilities(subjects : [Principal]) : async { #Ok : [Eligibility]; #Err : Text } {
+        if (caller.toText() != "${messagingId.toText()}" or subjects.size() != 2 or subjects[0] == subjects[1]) return #Err("Invalid DM eligibility batch");
+        eligibilityBatches += 1;
+        #Ok(subjects.map(eligibility))
+      };
+      public query func eligibility_batch_count() : async Nat { eligibilityBatches };
     };
   `);
 
@@ -260,6 +269,7 @@ try {
     fixture_enable_general_dm: I.Func([], [], []),
   }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({
+    eligibility_batch_count: I.Func([], [I.Nat], ["query"]),
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
     remove_photo_membership: I.Func([], [], []),
     remove_bob_chat_membership: I.Func([], [], []),
@@ -412,7 +422,9 @@ try {
   assert.equal(await fixture.fixture_retired_dm_rows(), 0n);
   const history = ok(await as(chat, alice).read_account_list_latest_messages_page(conversation, [], 1));
   assert.equal(history.messages[0].body, legacyBody, "Retirement preserves unrelated legacy history");
+  const batchesBeforeOpen = await admission.eligibility_batch_count();
   assert.deepEqual(ok(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 1n)).records, []);
+  assert.equal(await admission.eligibility_batch_count(), batchesBeforeOpen + 1n, "A first page checks both participants in one admission call");
 
   const verification = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_vetkey_public_key())));
   const domain = "ignite-dm-message-v1";

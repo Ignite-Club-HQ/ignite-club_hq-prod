@@ -7272,13 +7272,20 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func authorizeVetKeysDm(subject : Principal, id : Text) : async* Types.Conversation {
-    if (not dmConfigured or not dm_legacy_retired) throw Error.reject("Encrypted DM is unavailable");
+    if (not dmConfigured or not dm_legacy_retired or not AccountProtection.valid(accountProtectionMode))
+      throw Error.reject("Encrypted DM is unavailable");
     let opening = dmPair(subject, id) ?? throw Error.reject("Exact participant-only DM required");
     let peer = opening.participants.find(func p = p != subject) ?? throw Error.reject("DM peer unavailable");
     if (not removalReceiver.enter(peer)) throw Error.reject("Account fenced");
     try {
-      await admitAccount(subject);
-      await admitAccount(peer);
+      // One consensus snapshot from the same pinned admission authority.
+      let identity : actor {
+        read_principal_eligibilities : shared ([Principal]) -> async { #Ok : [AccountAdmission.Evidence]; #Err : Text }
+      } = actor(DevDmAuthorities.identity().toText());
+      let proof = await (with timeout = 10) identity.read_principal_eligibilities([subject, peer]);
+      let #Ok(evidence) = proof else throw Error.reject("Account admission denied or unavailable");
+      if (evidence.size() != 2 or not AccountAdmission.matches(subject, evidence[0]) or not AccountAdmission.matches(peer, evidence[1]))
+        throw Error.reject("Account admission denied or unavailable");
       let closing = dmPair(subject, id) ?? throw Error.reject("DM access changed");
       if (closing.participants != opening.participants) throw Error.reject("DM participants changed");
       closing
