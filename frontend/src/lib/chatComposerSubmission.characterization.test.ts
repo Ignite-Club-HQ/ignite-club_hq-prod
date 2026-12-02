@@ -24,4 +24,11 @@ describe("chat composer submission preparation", () => {
     expect(source).not.toContain("prepareChatComposerSubmission");
     expect(source).toContain('window.dispatchEvent(new Event("chat:message-sent"))');
   });
+
+  it("sends group messages with the same bounded key for routing and delivery", () => {
+    const source = page("GroupChatPage.tsx");
+    expect(source).toContain("const sendKey = crypto.randomUUID();");
+    expect(source).toContain("sendLiveMessage(ctx, groupId, text, sendKey, attachment, reply_to_id)");
+    expect(source).toContain("{ conversationId: groupId, writeKey: sendKey, attempts: 1 }");
+  });
 });

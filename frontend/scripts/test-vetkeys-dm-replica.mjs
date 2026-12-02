@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,6 +18,8 @@ const compiler = process.env.IGNITE_MOC ?? "moc";
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
 const [governor, alice, bob, outsider, admin, pushSender, clubAdmin] = [1, 2, 3, 4, 5, 6, 7].map(person);
+const groupSender = Principal.selfAuthenticating(Uint8Array.of(8));
+const groupClubId = "994b22c9-f889-4967-b918-822b7d1b46ce";
 const legacyBody = "Synthetic pre-cutover history";
 const message = "Synthetic encrypted direct message";
 const as = (actor, caller) => { actor.setPrincipal(caller); return actor; };
@@ -93,6 +96,7 @@ try {
       };
       public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
         if (club == "thread-fixture") return chatMember(subject);
+        if (club == "${groupClubId}") return standardGroupMember(subject);
         if (subject == Principal.fromText("${bob.toText()}")) throw Error.reject("Fixture cohort authority unavailable");
         subject == Principal.fromText("${alice.toText()}") and (club == "cost-pilot" or (club == "recovery-fixture" and photoMember))
       };
@@ -103,8 +107,13 @@ try {
         p.toText() == "${alice.toText()}" or p.toText() == "${clubAdmin.toText()}" or
           (p.toText() == "${bob.toText()}" and bobChatMember)
       };
+      func standardGroupMember(p : Principal) : Bool {
+        p.toText() == "${groupSender.toText()}" or p.toText() == "${bob.toText()}"
+      };
       public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, _owner : ?Principal, candidates : [Principal]) : async ?[Principal] {
-        if (caller.toText() != "${messagingId.toText()}" or club != "thread-fixture" or (team != null and team != ?"team-fixture")) return null;
+        if (caller.toText() != "${messagingId.toText()}") return null;
+        if (club == "${groupClubId}" and team == null) return ?candidates.filter(standardGroupMember);
+        if (club != "thread-fixture" or (team != null and team != ?"team-fixture")) return null;
         ?candidates.filter(chatMember)
       };
       public shared func read_account_read_competition_team_access(team : Text, subject : Principal) : async {
@@ -116,7 +125,8 @@ try {
         #Ok : { clubs : [(Text, Bool)]; teams : [(Text, Text, Bool)] }; #Err : Text
       } {
         if (caller.toText() != "${messagingId.toText()}") return #Err("Untrusted caller");
-        #Ok({ clubs = clubs.map(func c = (c, c == "thread-fixture" and chatMember(subject)));
+        #Ok({ clubs = clubs.map(func c = (c, (c == "thread-fixture" and chatMember(subject)) or
+          (c == "${groupClubId}" and standardGroupMember(subject))));
           teams = teams.map(func (c, t) = (c, t, c == "thread-fixture" and t == "team-fixture" and chatMember(subject))) })
       };
       public shared func read_account_is_app_admin(subject : Principal) : async Bool {
@@ -282,6 +292,30 @@ try {
     const ciphertext = IbeCiphertext.encrypt(threadPublic, IbeIdentity.fromBytes(threadInput(thread, epoch)), clear, IbeSeed.random());
     return { clear, ciphertext, wire: `ignite-thread-v1:${epoch}:${Buffer.from(ciphertext.serialize()).toString("base64url")}` };
   };
+  const standardGroup = ok(await as(chat, governor).ensure_default_club_chat(groupClubId, "club_committee", [], [
+    [governor, "owner"], [groupSender, "member"], [bob, "member"],
+  ])).conversation_id;
+  const standardEpoch = ok(await as(chat, groupSender).read_thread_encryption_epoch(standardGroup));
+  const legacyGroupKey = `${standardGroup}:${groupSender.toText()}:${Date.now()}`;
+  assert.ok(legacyGroupKey.length > 128, "The old composer key exceeds the canister limit for a standard group and a full-length principal");
+  const groupText = "Synthetic encrypted committee message";
+  const legacyGroupBody = sealThread(standardGroup, standardEpoch, legacyGroupKey, groupText, null, groupSender);
+  assert.deepEqual(await as(chat, groupSender).send_thread_message(standardGroup, legacyGroupBody.wire, legacyGroupKey, [], [], []), { Err: "Invalid message" });
+
+  const groupKey = randomUUID();
+  denied(await as(chat, groupSender).send_message(standardGroup, groupText, groupKey, [], []));
+  const groupBody = sealThread(standardGroup, standardEpoch, groupKey, groupText, null, groupSender);
+  const sendStandardGroup = () => as(chat, groupSender).send_thread_message(standardGroup, groupBody.wire, groupKey, [], [], []);
+  const groupReceipt = ok(await sendStandardGroup());
+  assert.equal(ok(await sendStandardGroup()).id, groupReceipt.id);
+  const groupPage = ok(await as(chat, bob).read_account_list_latest_messages_page(standardGroup, [], 20));
+  assert.equal(groupPage.messages.length, 1);
+  assert.equal(groupPage.messages[0].id, groupReceipt.id);
+  assert.equal(groupPage.messages[0].sender.toText(), groupSender.toText());
+  assert.equal(groupPage.messages[0].body, groupBody.wire);
+  assert.deepEqual(groupBody.ciphertext.decrypt(await threadKey(bob, standardGroup, standardEpoch)), groupBody.clear);
+  ok(await as(chat, bob).mark_read(standardGroup, groupReceipt.id));
+
   assert.deepEqual(await as(chat, bob).list_club_admin_threads("thread-fixture"), [], "Listing never creates a member thread");
   const staffThread = ok(await as(chat, clubAdmin).ensure_club_admin_thread("thread-fixture", clubAdmin)).id;
   const bobAdminThread = ok(await as(chat, bob).ensure_club_admin_thread("thread-fixture", bob)).id;
