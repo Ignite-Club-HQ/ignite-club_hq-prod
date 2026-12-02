@@ -63,15 +63,19 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
     ...new Set((adminRoles || []).map((r) => r.club_id).filter(Boolean) as string[]),
   ];
   const filtered = clubFilter ? adminClubIds.filter((id) => id === clubFilter) : adminClubIds;
-  if (filtered.length === 0) return [];
-
-  const { data: convs } = await supabase
+  const selectThreads = () => supabase
     .from("club_admin_conversations")
-    .select("id, club_id, member_user_id, updated_at")
-    .in("club_id", filtered)
-    .order("updated_at", { ascending: false });
+    .select("id, club_id, member_user_id, updated_at");
+  const own = selectThreads().eq("member_user_id", userId);
+  const [ownResult, adminResult] = await Promise.all([
+    clubFilter ? own.eq("club_id", clubFilter) : own,
+    filtered.length ? selectThreads().in("club_id", filtered) : null,
+  ]);
+  if (ownResult.error) throw ownResult.error;
+  if (adminResult?.error) throw adminResult.error;
+  const convs = [...new Map([...(ownResult.data ?? []), ...(adminResult?.data ?? [])].map(row => [row.id, row])).values()];
 
-  if (!convs?.length) return [];
+  if (!convs.length) return [];
 
   const clubIds = [...new Set(convs.map((c) => c.club_id))];
   const memberIds = [...new Set(convs.map((c) => c.member_user_id))];
@@ -129,12 +133,8 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
 }
 
 /**
- * ICP counterpart of fetchClubAdminConversations: the caller's club_admin
- * grants from club_domain, their member admin threads from messaging_domain,
- * and each thread's latest message for the preview. Mirrors the Supabase
- * branch's rules — deleted/inactive clubs are dropped and threads with no
- * messages are hidden. Per-club failures skip that club instead of blanking
- * the whole inbox.
+ * Use current club membership to locate authorized admin threads and their
+ * previews. Deleted/inactive clubs and empty threads are omitted.
  */
 async function fetchLiveClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
   const sessionActive = capturePrivateProfileSession();
@@ -145,8 +145,8 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
     icp: async (ctx) => {
       if (ctx.identity.getPrincipal().toText() !== userId) throw new Error("Club admin inbox account changed");
       const grants = await getLiveMyRoleGrants(ctx);
-      const adminClubIds = deriveLiveMemberships(grants).clubAdminClubIds;
-      const clubIds = clubFilter ? adminClubIds.filter((id) => id === clubFilter) : adminClubIds;
+      const { clubIds: memberships } = deriveLiveMemberships(grants);
+      const clubIds = clubFilter ? memberships.filter((id) => id === clubFilter) : memberships;
       if (clubIds.length === 0) return [];
 
       // Club names/logos; drop soft-deleted or inactive clubs (grants survive
@@ -168,8 +168,7 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
       );
       if (clubById.size === 0) return [];
 
-      // Every member thread per club, with its newest message. Raw candid
-      // message: snake_case fields, opt values as [] | [v].
+      // The canister restricts each result to the caller's current club role.
       type LiveMessage = Awaited<ReturnType<typeof listLiveLatestMessagesPage>>["messages"][number];
       const threads: Array<{ id: string; clubId: string; member: string; last: LiveMessage }> = [];
       await Promise.all(
@@ -202,7 +201,7 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
         const memberIdsByClub = new Map<string, Set<string>>();
         for (const thread of threads) {
           const ids = memberIdsByClub.get(thread.clubId) ?? new Set<string>();
-          ids.add(thread.member);
+          if (thread.member !== userId) ids.add(thread.member);
           const sender = thread.last.sender.toText();
           if (sender !== userId) ids.add(sender);
           memberIdsByClub.set(thread.clubId, ids);
@@ -255,9 +254,7 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
 }
 
 /**
- * Lists incoming "Contact Club Admin" conversations for users who are a
- * club_admin of one or more clubs. Lets admins reply to messages members
- * sent via the home-screen "Contact Club" button.
+ * Displays sent Contact Club Admin threads and threads received as a club admin.
  */
 export default function ClubAdminInboxList({ clubFilter, withSectionHeader = false, conversations: providedConversations }: ClubAdminInboxListProps) {
   const { user } = useAuth();
@@ -288,6 +285,9 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
         </div>
       )}
       {conversations.map((conv) => {
+        const ownThread = conv.member_user_id === user?.id;
+        const title = ownThread ? `${conv.club_name} Admin` : conv.member_name;
+        const avatar = ownThread ? conv.club_logo : conv.member_avatar;
         const preview = conv.last_text?.trim()
           ? conv.last_text
           : conv.last_image
@@ -303,9 +303,9 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
               <CardContent className="flex items-center gap-3 p-3">
                 <div className="relative shrink-0">
                   <Avatar className="h-10 w-10">
-                    <AvatarImage src={conv.member_avatar || undefined} />
+                    <AvatarImage src={avatar || undefined} />
                     <AvatarFallback className="bg-secondary text-secondary-foreground">
-                      {conv.member_name.charAt(0).toUpperCase()}
+                      {title.charAt(0).toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                   <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-full bg-primary flex items-center justify-center border-2 border-background">
@@ -315,7 +315,7 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="truncate text-[15px] leading-tight font-semibold">
-                      {conv.member_name}
+                      {title}
                     </h3>
                     {conv.last_created_at && (
                       <span className="text-xs text-muted-foreground shrink-0">

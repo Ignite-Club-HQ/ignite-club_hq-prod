@@ -74,6 +74,7 @@ interface AdminConversationRow {
   member_user_id?: string;
   member_avatar?: string | null;
   club_name?: string | null;
+  club_logo?: string | null;
   last_text?: string | null;
   last_image?: string | null;
   last_created_at?: string | null;
@@ -204,6 +205,7 @@ export function buildUnifiedInboxConversations(options: {
   adminRows.forEach((conversation) => rows.push(buildClubAdminInboxConversation({
     conversation,
     currentUserId: options.currentUserId,
+    unreadCount: options.unreadCounts?.groups?.[conversation.id],
   })));
 
   const supportAlreadyPresent = options.directMessages.some((conversation) =>

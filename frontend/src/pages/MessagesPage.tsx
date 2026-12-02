@@ -287,9 +287,7 @@ export default function MessagesPage() {
 
   const { data: clubAdminConversations = [] } = useQuery({
     queryKey: clubAdminInboxQueryKey(user?.id, effectiveClubFilter),
-    // Enabled in ICP mode too — fetchClubAdminConversations routes to the
-    // canisters there (club_admin grants from club_domain, threads and
-    // previews from messaging_domain).
+    // Includes outgoing member threads and incoming club-admin threads.
     enabled: !!user && initialized,
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,

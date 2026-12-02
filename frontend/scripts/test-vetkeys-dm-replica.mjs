@@ -16,7 +16,7 @@ const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
-const [governor, alice, bob, outsider, admin, pushSender] = [1, 2, 3, 4, 5, 6].map(person);
+const [governor, alice, bob, outsider, admin, pushSender, clubAdmin] = [1, 2, 3, 4, 5, 6, 7].map(person);
 const legacyBody = "Synthetic pre-cutover history";
 const message = "Synthetic encrypted direct message";
 const as = (actor, caller) => { actor.setPrincipal(caller); return actor; };
@@ -96,8 +96,12 @@ try {
         if (subject == Principal.fromText("${bob.toText()}")) throw Error.reject("Fixture cohort authority unavailable");
         subject == Principal.fromText("${alice.toText()}") and (club == "cost-pilot" or (club == "recovery-fixture" and photoMember))
       };
+      public query func list_club_admins(club : Text) : async [Principal] {
+        if (club == "thread-fixture") [Principal.fromText("${clubAdmin.toText()}")] else []
+      };
       func chatMember(p : Principal) : Bool {
-        p.toText() == "${alice.toText()}" or (p.toText() == "${bob.toText()}" and bobChatMember)
+        p.toText() == "${alice.toText()}" or p.toText() == "${clubAdmin.toText()}" or
+          (p.toText() == "${bob.toText()}" and bobChatMember)
       };
       public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, _owner : ?Principal, candidates : [Principal]) : async ?[Principal] {
         if (caller.toText() != "${messagingId.toText()}" or club != "thread-fixture" or (team != null and team != ?"team-fixture")) return null;
@@ -264,11 +268,28 @@ try {
   const teamThread = ok(await as(chat, governor).ensure_conversation("thread-fixture", ["team-fixture"], members)).id;
   const groupThread = ok(await as(chat, alice).create_group_with_roles("thread-fixture", [], "Fixture Group", "group", [[alice, "admin"], [bob, "member"]])).conversation_id;
   const broadcastThread = ok(await as(chat, alice).ensure_broadcast_conversation()).id;
-  const sealThread = (thread, epoch, token, body, reply = null) => {
-    const clear = encoder.encode(JSON.stringify([thread, alice.toText(), token, reply, body]));
+  const sealThread = (thread, epoch, token, body, reply = null, sender = alice) => {
+    const clear = encoder.encode(JSON.stringify([thread, sender.toText(), token, reply, body]));
     const ciphertext = IbeCiphertext.encrypt(threadPublic, IbeIdentity.fromBytes(threadInput(thread, epoch)), clear, IbeSeed.random());
     return { clear, ciphertext, wire: `ignite-thread-v1:${epoch}:${Buffer.from(ciphertext.serialize()).toString("base64url")}` };
   };
+  assert.deepEqual(await as(chat, bob).list_club_admin_threads("thread-fixture"), [], "Listing never creates a member thread");
+  const staffThread = ok(await as(chat, clubAdmin).ensure_club_admin_thread("thread-fixture", clubAdmin)).id;
+  const bobAdminThread = ok(await as(chat, bob).ensure_club_admin_thread("thread-fixture", bob)).id;
+  const memberEpoch = ok(await as(chat, bob).read_thread_encryption_epoch(bobAdminThread));
+  const contact = sealThread(bobAdminThread, memberEpoch, "contact-admin", "Fixture message to club admins", null, bob);
+  ok(await as(chat, bob).send_thread_message(bobAdminThread, contact.wire, "contact-admin", [], [], []));
+  const ownAdminThreads = await as(chat, bob).list_club_admin_threads("thread-fixture");
+  assert.deepEqual(ownAdminThreads.map(row => [row.id, row.member.toText()]), [[bobAdminThread, bob.toText()]]);
+  assert.deepEqual((await as(chat, clubAdmin).list_club_admin_threads("thread-fixture")).map(row => row.id).sort(), [staffThread, bobAdminThread].sort());
+  assert.deepEqual(await as(chat, alice).list_club_admin_threads("thread-fixture"), [], "Other club members cannot discover the thread");
+  await assert.rejects(as(chat, outsider).list_club_admin_threads("thread-fixture"), /Club chat access forbidden/);
+  for (const reader of [bob, clubAdmin]) {
+    const page = ok(await as(chat, reader).read_account_list_latest_messages_page(bobAdminThread, [], 1));
+    assert.equal(page.messages[0].body, contact.wire);
+    assert.deepEqual(contact.ciphertext.decrypt(await threadKey(reader, bobAdminThread, memberEpoch)), contact.clear);
+  }
+  denied(await as(pii, alice).get_thread_vetkey(messagingId, bobAdminThread, memberEpoch, TransportSecretKey.random().publicKeyBytes()));
   assert.equal(await as(chat, governor).authorize_thread_vetkey(alice, groupThread, 1n), false);
   for (const thread of [clubThread, teamThread, groupThread, broadcastThread]) {
     const epoch = ok(await as(chat, alice).read_thread_encryption_epoch(thread));
@@ -322,6 +343,7 @@ try {
   assert.equal(newest.body, scheduledThreadBody.wire);
   assert.equal(newest.idempotency_key, `sched:shared-fixture:${slot}`);
   await as(admission, governor).remove_bob_chat_membership();
+  await assert.rejects(as(chat, bob).list_club_admin_threads("thread-fixture"), /Club chat access forbidden/);
   assert.equal(ok(await as(chat, alice).read_thread_encryption_epoch(teamThread)), 2n);
   denied(await as(pii, bob).get_thread_vetkey(messagingId, teamThread, 1n, TransportSecretKey.random().publicKeyBytes()));
   denied(await as(pii, bob).read_thread_key_copy(messagingId, teamThread, 1n));

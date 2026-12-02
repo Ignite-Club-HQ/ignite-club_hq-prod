@@ -90,7 +90,7 @@ function invalidateChatFromPush(queryClient: QueryClient, userId: string | undef
         ['member-clubs-with-messages', userId],
         ['my-chat-groups-with-messages', userId],
         ['dm-conversations', userId],
-        ['club-admin-conversations', userId],
+        ['club-admin-inbox', userId],
       );
     }
     keys.push(['latest-broadcast']);
