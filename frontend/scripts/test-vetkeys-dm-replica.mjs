@@ -267,6 +267,15 @@ try {
   const clubThread = ok(await as(chat, governor).ensure_conversation("thread-fixture", [], members)).id;
   const teamThread = ok(await as(chat, governor).ensure_conversation("thread-fixture", ["team-fixture"], members)).id;
   const groupThread = ok(await as(chat, alice).create_group_with_roles("thread-fixture", [], "Fixture Group", "group", [[alice, "admin"], [bob, "member"]])).conversation_id;
+  const [clubMeta, teamMeta, groupMeta] = ok(await as(chat, bob).read_account_get_group_metadata_multi([clubThread, teamThread, groupThread]));
+  assert.deepEqual([clubMeta.kind, clubMeta.club_id, clubMeta.team_id], ["club", ["thread-fixture"], []]);
+  assert.deepEqual([teamMeta.kind, teamMeta.club_id, teamMeta.team_id], ["team", ["thread-fixture"], ["team-fixture"]]);
+  assert.equal(groupMeta.name, "Fixture Group");
+  for (const [id, metadata] of [[clubThread, clubMeta], [teamThread, teamMeta]]) {
+    assert.deepEqual(ok(await as(chat, bob).read_account_get_group_metadata(id)), metadata);
+    await assert.rejects(as(chat, outsider).read_account_get_group_metadata(id), /access forbidden|membership revoked/i);
+    await assert.rejects(as(chat, outsider).read_account_get_group_metadata_multi([id]), /access forbidden|membership revoked/i);
+  }
   const broadcastThread = ok(await as(chat, alice).ensure_broadcast_conversation()).id;
   const sealThread = (thread, epoch, token, body, reply = null, sender = alice) => {
     const clear = encoder.encode(JSON.stringify([thread, sender.toText(), token, reply, body]));
@@ -302,6 +311,10 @@ try {
     assert.equal(page.messages.length, 1);
     assert.equal(page.messages[0].body, body);
     assert.equal(page.messages[0].sender.toText(), alice.toText());
+    // The recipient's private profile reader uses this same authenticated
+    // metadata to resolve the stored sender against the owning club.
+    const metadata = [clubMeta, teamMeta, groupMeta].find(row => row.conversation_id === thread);
+    if (metadata) assert.ok(metadata.members.some(member => member.toText() === page.messages[0].sender.toText()));
     const bobKey = await threadKey(bob, thread, epoch);
     assert.deepEqual(ciphertext.decrypt(bobKey), clear);
     const wrongAudience = IbeCiphertext.encrypt(threadPublic, IbeIdentity.fromBytes(threadInput(thread, epoch + 1n)), clear, IbeSeed.random());
@@ -348,6 +361,7 @@ try {
   denied(await as(pii, bob).get_thread_vetkey(messagingId, teamThread, 1n, TransportSecretKey.random().publicKeyBytes()));
   denied(await as(pii, bob).read_thread_key_copy(messagingId, teamThread, 1n));
   assert.ok(await threadKey(alice, teamThread, 1n));
+  await assert.rejects(as(chat, bob).read_account_get_group_metadata(teamThread), /access forbidden|membership revoked/i);
   ok(await as(chat, alice).soft_delete_group(groupThread));
   denied(await as(pii, alice).get_thread_vetkey(messagingId, groupThread, 1n, TransportSecretKey.random().publicKeyBytes()));
 
