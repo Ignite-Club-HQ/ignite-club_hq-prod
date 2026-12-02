@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   addMessageToCache,
   cacheMessages,
@@ -10,17 +10,33 @@ import {
 import { selectHistoryChatPlaceholderSource } from "@/lab/chatThreadCacheHydration";
 import { runFewAtATime } from "@/features/messaging/thread/icpTeamThreadPage";
 
+const settings = vi.hoisted(() => ({ protectHistory: false }));
+vi.mock("@/live/threadEncryptionMode", async original => ({
+  ...await original<typeof import("@/live/threadEncryptionMode")>(),
+  privateThreadStorage: () => settings.protectHistory,
+}));
+
 const row = (id: string): CachedMessage => ({
   id, text: id, author_id: "u", created_at: "2026-10-29T00:00:00.000Z",
   image_url: null, reply_to_id: null, profiles: null,
 });
 
-afterEach(() => { clearMessageCache("group", "g-saved"); clearMessageCache("team", "t-stub"); });
+afterEach(() => {
+  settings.protectHistory = false;
+  clearMessageCache("group", "g-saved");
+  clearMessageCache("team", "t-stub");
+});
 
 describe("saved chat copies open straight away", () => {
   it("an empty chat read is saved as a complete copy", () => {
     cacheMessages("group", "g-saved", []);
     expect(isCachedThreadComplete("group", "g-saved")).toBe(true);
+  });
+
+  it("ignores a legacy empty completion marker when encrypted history is active", () => {
+    cacheMessages("group", "g-saved", []);
+    settings.protectHistory = true;
+    expect(isCachedThreadComplete("group", "g-saved")).toBe(false);
   });
 
   it("a lone notification preload is never a complete copy", () => {

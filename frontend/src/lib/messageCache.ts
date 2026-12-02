@@ -218,6 +218,7 @@ function clearOldCaches(): void {
 /** The saved copy came from a real thread read, so it can paint immediately
  * even when it holds zero or one message (an empty chat stays empty). */
 export function isCachedThreadComplete(type: ChatType, targetId: string): boolean {
+  if (privateThreadStorage()) return false;
   return ensureLoaded(getCacheKey(type, targetId))?.complete === true;
 }
 

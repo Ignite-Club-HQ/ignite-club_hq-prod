@@ -7,6 +7,7 @@ import { unwrapCandid } from "./features/candid";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./privateProfileSession";
 import { isAutomaticDevTarget } from "./privateChat/automaticSetup";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
+import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
 const copyDomain = "ignite-opencloud-dev-thread-key-copy-v1";
 const encoder = new TextEncoder();
@@ -16,12 +17,10 @@ type KeySlot = { work: Promise<VetKey>; ready?: VetKey; expiry?: ReturnType<type
 export class InvalidThreadCiphertext extends Error {}
 let publicKeys = new Map<string, Promise<DerivedPublicKey>>();
 const dataKeys = new Map<string, KeySlot>();
-const previews = new Map<string, { sequence: bigint; body: string }>();
 onPrivateProfileSessionRetired(() => {
   publicKeys = new Map();
   for (const slot of dataKeys.values()) clearTimeout(slot.expiry);
   dataKeys.clear();
-  previews.clear();
 });
 
 export function encryptsSharedThreads(ctx: FeatureBackendContext): boolean {
@@ -174,32 +173,22 @@ export async function decryptThreadText(ctx: FeatureBackendContext, authority: P
   finally { clear?.fill(0); }
 }
 
-export type ChatRecord = { conversation_id: string; sender: Principal; idempotency_key: string; reply_to_id: [] | [string]; body: string; sequence: bigint };
-function threadPreviewSlot(ctx: FeatureBackendContext, authority: Principal, conversation: string) {
-  return JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, authority.toText(), conversation]);
-}
-export function rememberThreadPreview(ctx: FeatureBackendContext, authority: Principal, conversation: string, sequence: bigint, body: string) {
-  const slot = threadPreviewSlot(ctx, authority, conversation);
-  const previous = previews.get(slot);
-  if (!body || (previous && previous.sequence > sequence)) return;
-  previews.delete(slot);
-  previews.set(slot, { sequence, body: body.slice(0, 300) });
-  if (previews.size > 100) previews.delete(previews.keys().next().value!);
-}
+export type ChatRecord = { conversation_id: string; sender: Principal; idempotency_key: string; reply_to_id: [] | [string]; body: string; sequence: bigint; edited_at_ms?: [] | [bigint] };
 
 export async function decryptThreadRecord<T extends ChatRecord>(ctx: FeatureBackendContext, authority: Principal, row: T, previewOnly = false): Promise<T> {
   if (!isEncryptedThreadBody(row.body)) return row;
+  const active = capturePrivateProfileSession();
   const binding = {
     conversation: row.conversation_id, author: row.sender, key: row.idempotency_key, reply: row.reply_to_id[0],
   };
-  const previewSlot = threadPreviewSlot(ctx, authority, row.conversation_id);
+  const preview = () => readThreadPreview(threadPreviewRef(ctx, row));
   try {
     const body = await decryptThreadText(ctx, authority, binding, row.body, previewOnly);
-    rememberThreadPreview(ctx, authority, row.conversation_id, row.sequence, body);
-    const lastLoaded = previewOnly ? previews.get(previewSlot) : undefined;
-    return { ...row, body: body || lastLoaded?.body || "" };
+    active();
+    rememberThreadPreview(ctx, row, body);
+    return { ...row, body: body || (previewOnly ? preview() ?? "" : "") };
   } catch (error) {
     if (!(error instanceof InvalidThreadCiphertext)) throw error;
-    return { ...row, body: previewOnly ? previews.get(previewSlot)?.body ?? "" : "Message unavailable" };
+    return { ...row, body: previewOnly ? preview() ?? "" : "Message unavailable" };
   }
 }

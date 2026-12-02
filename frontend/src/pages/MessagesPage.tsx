@@ -21,6 +21,7 @@ import { isFeatureRoutedToIcp, tryGetActiveIcpTarget } from "@/live/loadBackendR
 import { encryptedDmMailbox, readEncryptedInboxPreviews, readEncryptedOutgoingThreads, retireConfirmedEncryptedSends, subscribeEncryptedPreviews, subscribePendingEncryptedSends } from "@/live/privateChat/encryptedPreviewMemory";
 import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOutgoingInbox";
 import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
 import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -696,19 +697,22 @@ export default function MessagesPage() {
 
   // ICP: quietly preload the newest club chats, group chats and DMs (the
   // slowest cold opens) so tapping one shows messages straight away.
+  const protectedSharedChats = privateThreadStorage();
   const conversationWarmIds = useMemo(() => {
     const at = (v: any) => String(v?.created_at ?? "");
     const clubLatest = (memberClubsWithMessages?.latestMessages ?? {}) as Record<string, any>;
     const groupLatest = (chatGroupsWithMessages?.latestMessages ?? {}) as Record<string, any>;
     const pick = <T,>(rows: T[], when: (r: T) => string, n: number) => rows.slice().sort((a, b) => when(b).localeCompare(when(a))).slice(0, n);
-    const clubs = pick((memberClubsWithMessages?.clubs ?? []) as any[], (c) => at(clubLatest[c.id]), 3).map((c) => `club|${c.id}|`);
-    const groups = pick((chatGroupsWithMessages?.groups ?? []) as any[], (g) => at(groupLatest[g.id]), 4).map((g) => `group|${g.id}|${g.club_id ?? ""}`);
+    const clubRows = ((memberClubsWithMessages?.clubs ?? []) as any[]).filter(c => !protectedSharedChats || clubLatest[c.id]);
+    const groupRows = ((chatGroupsWithMessages?.groups ?? []) as any[]).filter(g => !protectedSharedChats || groupLatest[g.id]);
+    const clubs = pick(clubRows, (c) => at(clubLatest[c.id]), protectedSharedChats ? 1 : 3).map((c) => `club|${c.id}|`);
+    const groups = pick(groupRows, (g) => at(groupLatest[g.id]), protectedSharedChats ? 1 : 4).map((g) => `group|${g.id}|${g.club_id ?? ""}`);
     const dms = nativeDmInbox ? [] : pick((dmConversations ?? []) as any[], (d) => at(d.last_message) || String(d.updated_at ?? ""), 4).map((d) => `dm|${d.id}|`);
     // Interleave so each kind gets an early slot.
     const out: string[] = [];
     for (let i = 0; i < 4; i++) for (const list of [clubs, groups, dms]) if (list[i]) out.push(list[i]);
     return out.join(",");
-  }, [memberClubsWithMessages, chatGroupsWithMessages, dmConversations, nativeDmInbox]);
+  }, [memberClubsWithMessages, chatGroupsWithMessages, dmConversations, nativeDmInbox, protectedSharedChats]);
   useEffect(() => {
     if (!conversationWarmIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
     const userId = user.id;
@@ -718,9 +722,9 @@ export default function MessagesPage() {
           const [kind, id, clubId] = row.split("|");
           return { kind, id, clubId: clubId || null } as any;
         }))).catch(() => undefined);
-    }, 2500);
+    }, protectedSharedChats ? 0 : 2500);
     return () => window.clearTimeout(timer);
-  }, [conversationWarmIds, user?.id, queryClient]);
+  }, [conversationWarmIds, user?.id, queryClient, protectedSharedChats]);
 
   // Fetch hidden DM conversations (with hidden_at so they can resurface on new messages)
   const { data: hiddenDMMap } = useQuery({

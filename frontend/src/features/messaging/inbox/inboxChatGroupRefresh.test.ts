@@ -14,7 +14,7 @@ vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: asyn
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ host: "https://icp-api.io", canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.roles, listLiveMembershipTeams: vi.fn() }));
-vi.mock("@/live/features/messaging", () => ({ listLiveGroupsByClub: mocks.list, listLiveLatestMessagesPage: mocks.latest }));
+vi.mock("@/live/features/messaging", () => ({ listLiveGroupsByClub: mocks.list, readLiveInboxMessagePreview: mocks.latest }));
 vi.mock("@/live/crossGroupClubs", () => ({ readClubsInOwnGroups: mocks.clubs, settleAll: vi.fn() }));
 vi.mock("@/live/contentRouting", () => ({ readContentInScope: async (ctx: unknown, _feature: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
 vi.mock("@/live/membershipRouting", () => ({ readMembershipInScope: vi.fn() }));
@@ -34,7 +34,7 @@ beforeEach(() => {
   mocks.clubs.mockResolvedValue({ values: [{ id: "riverdogs", name: "Riverdogs" }] });
   mocks.list.mockResolvedValue([chat]);
   mocks.upkeep.mockResolvedValue([]);
-  mocks.latest.mockResolvedValue({ messages: [] });
+  mocks.latest.mockResolvedValue(null);
 });
 
 describe("ICP inbox directory refresh", () => {

@@ -25,6 +25,7 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 // Lazy import to avoid cycle if MessagePreview imports something heavy.
 import { MessagePreview } from "@/components/chat/MessagePreview";
 import { DmDeletionActions } from "@/components/chat/DmDeletionActions";
+import type { InboxPreviewMessage } from "@/features/messaging/inbox/inboxReadModel";
 
 
 export interface UnifiedConversationLike {
@@ -35,7 +36,7 @@ export interface UnifiedConversationLike {
   avatarUrl?: string | null;
   link: string;
   lastActivity: string;
-  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean; encrypted_preview_loading?: boolean };
+  lastMessage?: InboxPreviewMessage;
   unreadCount: number;
   isMuted: boolean;
   isLocked?: boolean;
@@ -417,6 +418,7 @@ function ConversationRowImpl({
                   author={item.lastMessage?.author}
                   hasUnread={hasUnread}
                   fallback="No messages yet"
+                  encryptedThreadPreview={item.lastMessage?.encrypted_thread_preview}
                   eventTitles={eventTitleMap as any}
                   vaultFolderNames={vaultFolderNameMap as any}
                   vaultFileNames={vaultFileNameMap as any}
@@ -485,6 +487,7 @@ function ConversationRowImpl({
                   author={item.lastMessage?.author}
                   hasUnread={hasUnread}
                   fallback={item.type === 'club' ? "Club-wide announcements" : "No messages yet"}
+                  encryptedThreadPreview={item.lastMessage?.encrypted_thread_preview}
                   isAnnouncement={(item.lastMessage as any)?.is_announcement}
                   eventTitles={eventTitleMap as any}
                   vaultFolderNames={vaultFolderNameMap as any}
@@ -555,6 +558,7 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       al.author !== bl.author ||
       al.created_at !== bl.created_at ||
       al.image_url !== bl.image_url ||
+      al.encrypted_thread_preview !== bl.encrypted_thread_preview ||
       al.is_announcement !== bl.is_announcement
     ) return false;
   }
