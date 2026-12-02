@@ -51,7 +51,7 @@ describe("ChatHeaderShell slot composition", () => {
 });
 
 describe("ChatHeaderShell encryption status", () => {
-  const label = "New messages encrypted";
+  const label = "Encrypted";
 
   function renderEncryptionHeader(showEncryptionStatus = true) {
     return render(
