@@ -982,6 +982,11 @@ export const idlFactory = ({ IDL }) => {
     'read_account_removal_completion' : IDL.Func([IDL.Text], [Result_17], []),
     'read_account_removal_intent' : IDL.Func([IDL.Text], [Result_9], []),
     'read_active_production_account_protection' : IDL.Func([], [Result_30], []),
+    'read_club_linked_profile_refs' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Vec(IDL.Principal)],
+        [Result_31],
+        [],
+      ),
     'read_club_profiles' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Vec(IDL.Principal)],
         [Result_31],

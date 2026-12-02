@@ -28,6 +28,8 @@ export function createIdentityAccessClient(actor: _SERVICE) {
       call(() => actor.read_guardian_profiles(authority, childId, subjects, revision)),
     readClubProfiles: (authority: Parameters<_SERVICE['read_club_profiles']>[0], clubId: string, subjects: Parameters<_SERVICE['read_club_profiles']>[2]) =>
       call(() => actor.read_club_profiles(authority, clubId, subjects)),
+    readClubLinkedProfileRefs: (authority: Parameters<_SERVICE['read_club_linked_profile_refs']>[0], clubId: string, subjects: Parameters<_SERVICE['read_club_linked_profile_refs']>[2]) =>
+      call(() => actor.read_club_linked_profile_refs(authority, clubId, subjects)),
     getProfilesByIds: (ids: string[]) => actor.get_profiles_by_ids(ids),
     myTermsAcceptance: () => call(() => actor.my_terms_acceptance()),
     getTermsAcceptance: (accountId: string) => call(() => actor.get_terms_acceptance(accountId)),

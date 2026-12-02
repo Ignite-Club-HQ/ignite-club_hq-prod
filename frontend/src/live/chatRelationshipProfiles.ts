@@ -7,6 +7,7 @@ import { getLiveMiniLeague } from './features/miniLeagues';
 import { listLiveCompetitionCards, listLiveOfficialChats } from './features/competitions';
 import { capturePrivateProfileSession } from './privateProfileSession';
 import { privateClubNameDisplaysEnabled } from './privateClubNameDisplayMode';
+import { opencloudEnvironment } from './opencloudEnvironment';
 
 export type ChatProfile = { id: string; display_name: string | null; avatar_url: string | null };
 
@@ -39,7 +40,7 @@ export async function readDirectChatProfiles(owner: FeatureBackendContext, conve
       icp: async clubOwner => {
         active();
         if (clubOwner.identity !== identity) throw new Error('Direct name reader identity changed.');
-        const rows = await readRelationshipProfiles(clubOwner, ids, { kind: 'club', resource: clubId }, signal);
+        const rows = await readChatClubProfiles(clubOwner, ids, { kind: 'club', resource: clubId }, signal);
         active();
         return rows;
       },
@@ -144,7 +145,7 @@ export async function readChatRelationshipProfiles(
   const profiles: Awaited<ReturnType<typeof readRelationshipProfiles>> = [];
   for (let index = 0; index < ids.length; index += 25) {
     active();
-    profiles.push(...await readRelationshipProfiles(owner, ids.slice(index, index + 25), relationship, signal));
+    profiles.push(...await readChatClubProfiles(owner, ids.slice(index, index + 25), relationship, signal));
     active();
   }
   await confirmResource();
@@ -158,4 +159,11 @@ export async function readChatRelationshipProfiles(
     out.set(row.account_id, { id: row.account_id, display_name: row.display_name, avatar_url: row.avatar_ref[0] ?? null });
   }
   return out;
+}
+
+function readChatClubProfiles(owner: FeatureBackendContext, ids: readonly string[], relationship: ProfileRelationship, signal?: AbortSignal) {
+  if (relationship.kind === 'club' && opencloudEnvironment() === 'opencloud-dev') {
+    return readRelationshipProfiles(owner, ids, relationship, signal, { resolveLinkedSenders: true });
+  }
+  return readRelationshipProfiles(owner, ids, relationship, signal);
 }

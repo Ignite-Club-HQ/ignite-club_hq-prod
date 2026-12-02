@@ -1353,6 +1353,11 @@ export interface identity_accessInterface {
      */
     read_active_production_account_protection(): Promise<Result_30>;
     /**
+     * Exact DEV club and known linked sender aliases. Returns opaque name
+     * references only after current viewer and subject membership checks.
+     */
+    read_club_linked_profile_refs(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31>;
+    /**
      * Additive candidate reader for scoped client-side name matching. It does not
      * enable a privacy cutover or use the unreleased membership directory index.
      */
