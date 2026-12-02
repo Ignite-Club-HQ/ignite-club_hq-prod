@@ -28,7 +28,7 @@ The replay assumes ten teams, 150 active accounts (149 native), a fixed seed, an
 | Scenario | Current DM-only architecture | Prior delegation-only cache | DEV PII prototype, encrypted DMs | DEV PII prototype, future all-chat model |
 | --- | ---: | ---: | ---: | ---: |
 | Light | 1,219 keys / A$74–76 | 1,075 keys / A$66–68 | 517 keys / A$37–39 | 761 keys / A$50–52 |
-| Typical | 2,118 keys / A$122–123 | 1,481 keys / A$88–90 | 724 keys / A$48–50 | 970 keys / A$61–63 |
+| Typical | 2,118 keys / A$121.5–123.5 | 1,481 keys / A$88–90 | 724 keys / A$48–50 | 970 keys / A$61–63 |
 | Busy | 3,391 keys / A$189–191 | 1,940 keys / A$112–114 | 999 keys / A$62–64 | 1,303 keys / A$78–80 |
 
 The amounts include modelled vetKeys billing, shared node rent and photo bandwidth. The default uses 25 clubs per engine and the earlier ICP and AUD pricing inputs. Changing the command argument changes the hosting share and storage projection. The report includes paid counts by category, native cache hits, renewed sign-ins, device vault resets and photo capacity. The replay assumes one shared name and one shared photo audience per club, so more clubs or more restricted audiences per person can raise the estimates. It conservatively assigns no savings to the new own-name cache because the baseline groups individual-name requests together.

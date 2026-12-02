@@ -38,10 +38,13 @@ vi.mock('@icp-sdk/vetkeys', () => ({
 }));
 
 const principal = Principal.fromText('rrkah-fqaaa-aaaaa-aaaaq-cai');
-const renewedContext = () => ({
-  identity: { getPrincipal: () => principal },
-  target: { host: 'https://synthetic.example', canisterIds: { pii_access_control: principal.toText() } },
-}) as FeatureBackendContext;
+const renewedContext = (): FeatureBackendContext => ({
+  identity: { getPrincipal: () => principal, transformRequest: async request => request },
+  target: {
+    provider: 'icp', alias: 'synthetic', networkKind: 'cloud_engine',
+    host: 'https://synthetic.example', canisterIds: { pii_access_control: principal.toText() },
+  },
+});
 const relayKey = { serialize: () => new Uint8Array(48).fill(7) };
 
 beforeEach(() => {
