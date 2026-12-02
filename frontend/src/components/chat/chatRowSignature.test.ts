@@ -30,6 +30,14 @@ describe("chat row height signature", () => {
     expect(signature(base, [base], "user-1")).not.toBe(signature(base, [base], "user-2"));
   });
 
+  it("refreshes a DM row when delivery fails or completes", () => {
+    const sending = signature({ ...base, encryptedDelivery: "sending" });
+    const failed = signature({ ...base, encryptedDelivery: "failed" });
+    expect(failed).not.toBe(sending);
+    expect(signature(base)).not.toBe(failed);
+    expect(signature(base)).not.toBe(sending);
+  });
+
   it("changes when a preceding row creates or removes a date separator", () => {
     const sameDayPrevious = { ...base, id: "previous", created_at: "2026-08-06T09:00:00.000Z" };
     const priorDayPrevious = { ...sameDayPrevious, created_at: "2026-08-05T09:00:00.000Z" };

@@ -1263,6 +1263,7 @@ function ChatMessageInner({
           currentUserId={currentUserId}
           onReactionClick={handleReactionClick}
           isOwn={isOwn}
+          showOwnReactionImmediately={!!onEncryptedReaction}
         />
         
         {/* Per-bubble timestamp / inline read-state. Hidden on grouped

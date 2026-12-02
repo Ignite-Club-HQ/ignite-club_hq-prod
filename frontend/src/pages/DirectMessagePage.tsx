@@ -122,6 +122,7 @@ const EncryptedDmScheduleDialog = React.lazy(() => import('@/components/chat/Enc
 
 interface DirectMessage {
   encryptedDelivery?: "sending" | "failed";
+  encryptedActionsDisabled?: boolean;
   id: string;
   text: string;
   image_url: string | null;
@@ -1778,12 +1779,14 @@ function DirectMessageThread() {
     ...encSnapshot.messages.map(m => ({
       id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
       author_id: m.author, conversation_id: conversationId!, reply_to_id: m.replyTo ?? null,
+      encryptedActionsDisabled: encSnapshot.phase !== "ready",
       reactions: encryptedReactionRows(encSnapshot, m.id, encUser?.id ?? ""),
     })),
     ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
       id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
       author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: item.replyTo ?? null,
       encryptedDelivery: item.status === "confirmed" ? undefined : item.status,
+      encryptedActionsDisabled: true,
     })),
   ], [encSnapshot, encOptimistic, encUser?.id, conversationId]);
   const encryptedMessagesById = useMemo(() => new Map(encryptedMessages.map(message => [message.id, message])), [encryptedMessages]);
@@ -2020,7 +2023,7 @@ function DirectMessageThread() {
                     }`}
                   >
                     <ChatMessage
-                      actionsDisabled={encryptedDm && (!!msg.encryptedDelivery || encSnapshot.phase !== "ready")}
+                      actionsDisabled={msg.encryptedActionsDisabled}
                       onEncryptedReaction={encryptedDm ? handleEncryptedReaction : undefined}
                       isPending={encryptedDm && !!msg.encryptedDelivery}
                       id={msg.id}
