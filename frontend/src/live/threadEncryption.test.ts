@@ -1,4 +1,5 @@
 import { webcrypto } from "node:crypto";
+import { AnonymousIdentity } from "@icp-sdk/core/agent";
 import { Principal } from "@icp-sdk/core/principal";
 import { DerivedPublicKey } from "@icp-sdk/vetkeys";
 import { bls12_381 } from "@noble/curves/bls12-381.js";
@@ -20,16 +21,20 @@ vi.mock("./threadEncryptionMode", async importOriginal => ({
 }));
 
 const [alice, bob, messaging, relay] = [1, 2, 3, 4].map(n => Principal.fromUint8Array(Uint8Array.of(n, 1)));
-const context = (who: Principal) => ({
-  identity: { getPrincipal: () => who },
-  target: { host: "https://fixture.invalid", canisterIds: { messaging_domain: messaging.toText(), pii_access_control: relay.toText() } },
-}) as FeatureBackendContext;
+const context = (who: Principal): FeatureBackendContext => ({
+  identity: new class extends AnonymousIdentity { override getPrincipal() { return who; } }(),
+  target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
+    host: "https://fixture.invalid", canisterIds: { messaging_domain: messaging.toText(), pii_access_control: relay.toText() } },
+});
 const binding = { conversation: "team-1", author: alice, key: "message-1", reply: "previous" };
 const scalar = 42n;
 const publicKey = DerivedPublicKey.deserialize(bls12_381.G2.Point.BASE.multiply(scalar).toBytes());
 const domain = "BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_AUG_";
 const input = new TextEncoder().encode([messaging.toText(), binding.conversation, "1"].join("\u001f"));
-const signature = () => bls12_381.G1.hashToCurve(new Uint8Array([...publicKey.publicKeyBytes(), ...input]), { DST: domain }).multiply(scalar).toBytes();
+const signature = () => {
+  const point = bls12_381.G1.hashToCurve(new Uint8Array([...publicKey.publicKeyBytes(), ...input]), { DST: domain }).multiply(scalar);
+  return bls12_381.G1.Point.fromAffine(point.toAffine()).toBytes();
+};
 const saved = vi.fn(async () => ({ Ok: [new Uint8Array(84)] }));
 const derive = vi.fn(async () => ({ Err: "fixture access denied" }));
 
