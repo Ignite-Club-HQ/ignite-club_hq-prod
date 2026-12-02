@@ -5,7 +5,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEncryptedAudience } from '../accountEncryptionContent';
 import { DmAccountCrypto, dmAudienceRecord } from './dmAccountCrypto';
 import { DmSignInKeys } from './vetkeysDmRetrieval';
-import type { _SERVICE } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 
 const devices = vi.hoisted(() => new Map<string, unknown>());
 vi.mock('../trustedEncryptionDevice', () => ({ getTrustedEncryptionDevice: (principal: string) => devices.get(principal) }));
@@ -20,7 +19,8 @@ const [alice, bob, authority] = [1, 2, 3].map(n => Principal.fromUint8Array(Uint
 const record = { purpose: 'message' as const, id: 'message-1', revision: 1n };
 const text = new TextEncoder().encode('sealed');
 const signIn = (key: VetKey) => ({ publicKey: vi.fn(async () => publicKey), unlock: vi.fn(async () => key) });
-const service = (mock: Partial<_SERVICE>) => mock as _SERVICE;
+type Service = ConstructorParameters<typeof DmAccountCrypto>[2];
+const service = (mock: Partial<Service>) => mock as Service;
 
 beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => { devices.clear(); vi.unstubAllGlobals(); });
@@ -37,7 +37,7 @@ it('fails closed without an audience and does not derive a key', async () => {
 it('publishes one epoch and decrypts for an offline peer on a fresh sign-in without any registered devices', async () => {
   const recipients = [alice, bob].map(principal => ({ principal, account: principal.toText(), generation: 1n }));
   const saved: Array<{ epoch: bigint; account: string; generation: bigint; ciphertext: Uint8Array | number[] }> = [];
-  const publish: _SERVICE['publish_dm_sign_in_audience'] = vi.fn(async (_id, _previous, wraps) => {
+  const publish = vi.fn<Service['publish_dm_sign_in_audience']>(async (_id, _previous, wraps) => {
     for (const { recipient, ciphertext } of wraps) saved.push({ epoch: 1n, account: recipient.account, generation: recipient.generation, ciphertext });
     return { Ok: saved[0] };
   });

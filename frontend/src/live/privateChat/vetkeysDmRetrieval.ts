@@ -1,6 +1,7 @@
 import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/vetkeys";
 import type { Principal } from "@icp-sdk/core/principal";
 import type { _SERVICE } from "@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
+import type { ActorCalls } from "../features/candid";
 
 export type DmKeyService = Pick<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
 
@@ -26,7 +27,7 @@ export async function retrieveDmKeyMaterial(
   return await verified.asDerivedKeyMaterial();
 }
 
-export type DmSignInRelay = Pick<_SERVICE, "get_dm_sign_in_public_key" | "get_dm_sign_in_vetkey">;
+export type DmSignInRelay = ActorCalls<_SERVICE, "get_dm_sign_in_public_key" | "get_dm_sign_in_vetkey">;
 
 /** Shared by all open DMs in one authenticated session. No device state or
  * persistent storage is involved, and the paid request is lazy. */

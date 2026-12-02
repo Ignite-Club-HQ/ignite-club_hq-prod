@@ -5,7 +5,7 @@ import type { DeviceChange, DeviceChangeProof, MyEncryptionDevices, _SERVICE as 
 import type { EncryptionUnlockProof, _SERVICE as PiiService } from '@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js';
 import { idlFactory as identityIdl } from '@/lab/bindings/identity_access/declarations/identity_access.did.js';
 import type { FeatureBackendContext } from './featureRouter';
-import { unwrapCandid } from './features/candid';
+import { unwrapCandid, type ActorCalls } from './features/candid';
 import { createLiveActor } from './icpAgent';
 import { connectLivePiiAccessControl } from './domains';
 import { opencloudEnvironment, opencloudPinnedTarget } from './opencloudEnvironment';
@@ -15,9 +15,6 @@ import { installProtectedPiiDeviceVault, retireProtectedPiiDeviceVault } from '.
 
 const encoder = new TextEncoder();
 type Signer = Pick<Ed25519KeyIdentity, 'getPublicKey' | 'sign'>;
-type ActorCalls<Service, Name extends keyof Service> = {
-  [Key in Name]: Service[Key] extends (...args: infer Args) => infer Result ? (...args: Args) => Result : never;
-};
 type Identity = ActorCalls<IdentityService, 'read_my_encryption_devices' | 'change_my_encryption_devices'>;
 type Relay = ActorCalls<PiiService, 'get_account_unlock_verification_key' | 'get_account_unlock_vetkey'>;
 type Scope = { identity: Principal; relay: Principal; principal: Principal };

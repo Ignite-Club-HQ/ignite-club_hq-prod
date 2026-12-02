@@ -1,12 +1,12 @@
 import type { Principal } from '@icp-sdk/core/principal';
 import type { _SERVICE } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { createEncryptedAudience, openEncryptedAudience, type EncryptedContentRecord } from '../accountEncryptionContent';
-import { unwrapCandid } from '../features/candid';
+import { unwrapCandid, type ActorCalls } from '../features/candid';
 import { getTrustedEncryptionDevice } from '../trustedEncryptionDevice';
 import { DmTrustedDeviceRequired } from './encryptedDmContent';
 import type { DmSignInKeys } from './vetkeysDmRetrieval';
 
-type Service = Pick<_SERVICE, 'plan_dm_sign_in_audience' | 'publish_dm_sign_in_audience' | 'read_dm_sign_in_audience' | 'read_dm_account_audience'>;
+type Service = ActorCalls<_SERVICE, 'plan_dm_sign_in_audience' | 'publish_dm_sign_in_audience' | 'read_dm_sign_in_audience' | 'read_dm_account_audience'>;
 type Device = NonNullable<ReturnType<typeof getTrustedEncryptionDevice>>;
 type Cipher = Awaited<ReturnType<typeof openEncryptedAudience>>;
 type Wrap = Extract<Awaited<ReturnType<Service['read_dm_sign_in_audience']>>, { Ok: unknown }>['Ok'];
