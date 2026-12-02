@@ -119,7 +119,10 @@ try {
       const file = join(actor, "main.mo");
       const source = readFileSync(file, "utf8");
       assert.ok(source.includes("  func dmPair("), "Expected production fixture insertion point");
-      writeFileSync(file, source.replace("  func dmPair(", `
+      const releaseGate = "transient let dmAccountEncryption = dmConfigured;";
+      assert.ok(source.includes(releaseGate), "Pinned DEV messaging enables account encryption by default");
+      // Model an upgrade so an old client can first seed version 1 and 2 history.
+      writeFileSync(file, source.replace(releaseGate, "transient var dmAccountEncryption = false;").replace("  func dmPair(", `
         public shared ({ caller }) func fixture_seed_retired_dm(id : Text, peer : Principal) : async () {
           if (not isGovernor(caller)) Runtime.trap("Fixture governor only");
           let ?conversation = conversations.find(func c = c.id == id) else Runtime.trap("Fixture DM missing");
@@ -144,6 +147,10 @@ try {
           if (not isGovernor(caller)) Runtime.trap("Fixture governor only");
           let ?conversation = conversations.find(func c = c.id == id) else Runtime.trap("Fixture DM missing");
           vetkeys_dm_audiences.add(id, conversation.participants.map(func p = if (p == replaced) previous else p));
+        };
+        public shared ({ caller }) func fixture_enable_general_dm() : async () {
+          if (not isGovernor(caller)) Runtime.trap("Fixture governor only");
+          dmAccountEncryption := dmConfigured;
         };
         func dmPair(`));
     }
@@ -170,7 +177,7 @@ try {
   const env = (name, value) => ({ name, value });
   const common = [env("IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
-  const chatEnv = [...common, env("IGNITE_DM_PII_AUTHORITY", piiId.toText()), env("IGNITE_DM_ACCOUNT_VETKEYS_DEV", "1")];
+  const chatEnv = [...common, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
   await replica.updateCanisterSettings({ ...owner, canisterId: messagingId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: unknownId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: piiId, environmentVariables: [
@@ -210,6 +217,7 @@ try {
     fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
     fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
     fixture_pin_prior_audience: I.Func([I.Text, I.Principal, I.Principal], [], []),
+    fixture_enable_general_dm: I.Func([], [], []),
   }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
@@ -390,7 +398,13 @@ try {
     return wire;
   };
   const makeWraps = recipients => recipients.map((recipient, at) => ({ recipient, ciphertext: new Uint8Array(200).fill(at + 1) }));
+  await as(fixture, governor).fixture_enable_general_dm();
   const [first] = ok(await as(chat, alice).plan_dm_account_audience(reopened));
+  assert.match((await as(chat, alice).send_dm_vetkeys(reopened, {
+    ...envelope, message_id: 'legacy-after-rollout', ciphertext: newCiphertext,
+  })).Err, /Account-encrypted DM required/);
+  assert.deepEqual(ok(await as(chat, alice).send_dm_vetkeys(reopened, { ...envelope, ciphertext: newCiphertext })), newMessage);
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, id)), [newMessage]);
   assert.deepEqual(first.current, []);
   assert.deepEqual(first.recipients.map(row => row.principal.toText()).sort(), [alice.toText(), bob.toText()].sort());
   const signed = makeWraps(first.recipients);

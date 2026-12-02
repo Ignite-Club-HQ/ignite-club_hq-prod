@@ -868,11 +868,6 @@ export const idlFactory = ({ IDL }) => {
         [Result_11],
         [],
       ),
-    'configure_encryption_device_pilot' : IDL.Func(
-        [IDL.Text, IDL.Principal, IDL.Bool],
-        [Result_2],
-        [],
-      ),
     'configure_membership_directory' : IDL.Func(
         [Binding, IDL.Vec(IDL.Principal), IDL.Nat64],
         [Result_18],

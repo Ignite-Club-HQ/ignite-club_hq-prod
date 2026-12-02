@@ -909,10 +909,6 @@ export interface _SERVICE {
     [string, Principal],
     Result_11
   >,
-  'configure_encryption_device_pilot' : ActorMethod<
-    [string, Principal, boolean],
-    Result_2
-  >,
   /**
    * Configures transport only. Does not enable a public reader or certify
    * legacy club ownership, source freshness, recovery or directory cutover.

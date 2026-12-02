@@ -20,6 +20,18 @@ const [alice, bob, authority] = [1, 2, 3].map(n => Principal.fromUint8Array(Uint
 beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => { devices.clear(); vi.unstubAllGlobals(); });
 
+it('requires a trusted device before planning new encryption and fails closed without an audience', async () => {
+  const plan = vi.fn(async () => ({ Ok: [] }));
+  const writer = new DmAccountCrypto(authority, alice, { plan_dm_account_audience: plan } as unknown as _SERVICE, 'dm-1');
+  const record = { purpose: 'message' as const, id: 'message-1', revision: 1n };
+  const text = new TextEncoder().encode('sealed');
+  await expect(writer.encrypt(record, text)).rejects.toThrow('trusted device');
+  expect(plan).not.toHaveBeenCalled();
+  devices.set(alice.toText(), { signer: {}, pilot: {} });
+  await expect(writer.encrypt(record, text)).rejects.toThrow('Account encryption is unavailable');
+  expect(plan).toHaveBeenCalledOnce();
+});
+
 it('publishes a single DM epoch, decrypts for an offline peer later and refuses a retired device', async () => {
   const recipients = [{ principal: alice, account: 'fixture-alice', generation: 1n }, { principal: bob, account: 'fixture-bob', generation: 1n }];
   const saved: Array<{ epoch: bigint; account: string; generation: bigint; ciphertext: Uint8Array }> = [];
@@ -43,18 +55,18 @@ it('publishes a single DM epoch, decrypts for an offline peer later and refuses 
   const record = { purpose: 'message' as const, id: 'message-1', revision: 1n };
   const text = new TextEncoder().encode('sealed');
   const [first] = await Promise.all([writer.encrypt(record, text), writer.encrypt({ ...record, id: 'message-2' }, text)]);
-  expect(first && dmAccountEpoch(first)).toBe(1n);
+  expect(dmAccountEpoch(first)).toBe(1n);
   expect(publish).toHaveBeenCalledTimes(1);
   expect(aliceUnlock).toHaveBeenCalledTimes(1);
 
   const read = vi.fn(async () => ({ Ok: saved[1] }));
   const reader = new DmAccountCrypto(authority, bob, { read_dm_account_audience: read } as unknown as _SERVICE, 'dm-1');
-  await expect(reader.decrypt({ ...record, author: alice }, first!)).rejects.toThrow('trusted device');
+  await expect(reader.decrypt({ ...record, author: alice }, first)).rejects.toThrow('trusted device');
   const bobUnlock = attachDevice(1);
-  expect(new TextDecoder().decode(await reader.decrypt({ ...record, author: alice }, first!))).toBe('sealed');
-  await expect(reader.decrypt({ ...record, author: bob }, first!)).rejects.toThrow();
+  expect(new TextDecoder().decode(await reader.decrypt({ ...record, author: alice }, first))).toBe('sealed');
+  await expect(reader.decrypt({ ...record, author: bob }, first)).rejects.toThrow();
   expect(read).toHaveBeenCalledWith('dm-1', 1n, ['message-1']);
   expect(bobUnlock).toHaveBeenCalledTimes(1);
   devices.delete(bob.toText());
-  await expect(reader.decrypt({ ...record, author: alice }, first!)).rejects.toThrow('trusted device');
+  await expect(reader.decrypt({ ...record, author: alice }, first)).rejects.toThrow('trusted device');
 });

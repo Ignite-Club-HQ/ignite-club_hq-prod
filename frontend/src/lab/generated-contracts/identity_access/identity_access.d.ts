@@ -1238,7 +1238,6 @@ export interface identity_accessInterface {
      */
     complete_account_removal_fencing(arg0: string): Promise<Result_17>;
     complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
-    configure_encryption_device_pilot(arg0: string, arg1: Principal, arg2: boolean): Promise<Result_2>;
     /**
      * Configures transport only. Does not enable a public reader or certify
      * legacy club ownership, source freshness, recovery or directory cutover.

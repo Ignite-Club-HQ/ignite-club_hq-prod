@@ -4,23 +4,15 @@ use super::*;
 use ed25519_dalek::{Signature, VerifyingKey};
 
 const REGISTRY_MEMORY: u8 = 42;
-const PILOT_MEMORY: u8 = 43;
+// Stable memory 43 belongs to the retired club pilot. Keep it reserved.
+// Retain the signed transcript and wire field name used by existing devices.
+const DEVICE_POLICY_REVISION: u64 = 1;
 const MAX_DEVICES: usize = 8;
 const PROOF_TTL_SECONDS: u64 = 120;
 
 thread_local! {
     static REGISTRIES: RefCell<StableBTreeMap<String, Vec<u8>, Memory>> =
         RefCell::new(StableBTreeMap::init(memory(REGISTRY_MEMORY)));
-    static PILOT: RefCell<StableCell<Vec<u8>, Memory>> =
-        RefCell::new(StableCell::init(memory(PILOT_MEMORY), encode(&None::<DevicePilot>)));
-}
-
-#[derive(Clone, Debug, CandidType, Serialize, Deserialize, PartialEq, Eq)]
-struct DevicePilot {
-    club: String,
-    authority: Principal,
-    active: bool,
-    revision: u64,
 }
 
 #[derive(Clone, Debug, CandidType, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,10 +95,6 @@ fn trusted_relay() -> Outcome<Principal> {
     Ok(caller)
 }
 
-fn pilot() -> Option<DevicePilot> {
-    PILOT.with(|cell| decode(cell.borrow().get()))
-}
-
 fn load(account_id: &str) -> EncryptionDevices {
     REGISTRIES.with(|map| map.borrow().get(&account_id.to_string()))
         .map(|bytes| decode(&bytes))
@@ -134,70 +122,29 @@ fn eligible_account(subject: Principal) -> Outcome<Account> {
     account_for_write(subject)
 }
 
-async fn approved_member(subject: Principal) -> Outcome<(Account, DevicePilot)> {
-    if !on_dev() { return Err("Encryption device pilot unavailable".into()); }
-    let config = pilot().filter(|pilot| pilot.active).ok_or("Encryption device pilot unavailable")?;
-    let first = eligible_account(subject)?;
-    let response = ic_cdk::call::Call::bounded_wait(config.authority, "read_has_club_membership")
-        .change_timeout(5).with_args(&(subject, &config.club)).await
-        .map_err(|_| "Encryption club membership unavailable")?;
-    let member: bool = response.candid().map_err(|_| "Invalid encryption club membership")?;
-    let current = eligible_account(subject)?;
-    if first.id != current.id || first.version != current.version || pilot().as_ref() != Some(&config) {
-        return Err("Encryption account or pilot changed".into());
-    }
-    if !member { return Err("Current pilot club membership required".into()); }
-    Ok((current, config))
+fn approved_dev_account(subject: Principal) -> Outcome<Account> {
+    if !on_dev() { return Err("DEV encryption devices unavailable".into()); }
+    eligible_account(subject)
 }
 
 #[ic_cdk::update]
-fn configure_encryption_device_pilot(club: String, authority: Principal, active: bool) -> Outcome<()> {
-    if !on_dev() || ic_cdk::api::msg_caller() != state().governor {
-        return Err("DEV encryption pilot governor required".into());
-    }
-    if club.is_empty() || club.len() > 64 || !matches!(authority.to_text().as_str(),
-        "him2v-zqaaa-aaac5-aadta-cai" | "ed2mw-7iaaa-aaac5-aadzq-cai") {
-        return Err("Exact DEV club and authority required".into());
-    }
-    let previous = pilot();
-    if let Some(existing) = &previous {
-        if existing.authority != authority || existing.club != club {
-            return Err("The encryption device pilot's club is already pinned".into());
-        }
-        if existing.active == active { return Ok(()); }
-    }
-    let revision = next(previous.map_or(0, |value| value.revision))?;
-    PILOT.with(|cell| cell.borrow_mut().set(encode(&Some(DevicePilot { club, authority, active, revision }))));
-    Ok(())
-}
-
-#[ic_cdk::update]
-async fn read_my_encryption_devices() -> Outcome<MyEncryptionDevices> {
-    let (account, config) = approved_member(ic_cdk::api::msg_caller()).await?;
-    Ok(MyEncryptionDevices { registry: load(&account.id), pilot_revision: config.revision, account_id: account.id })
+fn read_my_encryption_devices() -> Outcome<MyEncryptionDevices> {
+    let account = approved_dev_account(ic_cdk::api::msg_caller())?;
+    Ok(MyEncryptionDevices { registry: load(&account.id), pilot_revision: DEVICE_POLICY_REVISION, account_id: account.id })
 }
 
 // Only the two exact DEV messaging authorities may resolve their DM roster.
 // This gives a writer a public encryption identity even for an offline peer
 // who's yet to enroll. No private device information or key is returned.
 #[ic_cdk::update]
-async fn read_dev_dm_encryption_recipients(first: Principal, second: Principal) -> Outcome<Option<Vec<DmEncryptionRecipient>>> {
+fn read_dev_dm_encryption_recipients(first: Principal, second: Principal) -> Outcome<Option<Vec<DmEncryptionRecipient>>> {
     if !on_dev() || !matches!(ic_cdk::api::msg_caller().to_text().as_str(),
         "gzgek-byaaa-aaac5-aadwq-cai" | "f4s7b-4qaaa-aaac5-aad5a-cai") || first == second {
         return Err("Pinned DEV DM authority and two distinct participants required".into());
     }
-    let (a, config) = match approved_member(first).await {
-        Err(error) if error == "Current pilot club membership required" || error == "Encryption device pilot unavailable" => return Ok(None),
-        result => result?,
-    };
-    let (b, second_config) = match approved_member(second).await {
-        Err(error) if error == "Current pilot club membership required" => return Ok(None),
-        result => result?,
-    };
-    let current = eligible_account(first)?;
-    if a.id == b.id || current.id != a.id || current.version != a.version || config != second_config {
-        return Err("DM encryption audience changed".into());
-    }
+    let a = approved_dev_account(first)?;
+    let b = approved_dev_account(second)?;
+    if a.id == b.id { return Err("DM encryption requires distinct accounts".into()); }
     Ok(Some(vec![
         DmEncryptionRecipient { principal: first, generation: load(&a.id).key_generation.max(1), account: a.id },
         DmEncryptionRecipient { principal: second, generation: load(&b.id).key_generation.max(1), account: b.id },
@@ -328,11 +275,11 @@ fn apply_change(
 }
 
 #[ic_cdk::update]
-async fn change_my_encryption_devices(proof: DeviceChangeProof) -> Outcome<EncryptionDevices> {
+fn change_my_encryption_devices(proof: DeviceChangeProof) -> Outcome<EncryptionDevices> {
     let subject = ic_cdk::api::msg_caller();
-    let (account, config) = approved_member(subject).await?;
+    let account = approved_dev_account(subject)?;
     let active = |principal| eligible_account(principal).is_ok_and(|member| member.id == account.id);
-    let scope = ProofScope { authority: ic_cdk::api::canister_self(), subject, account_id: &account.id, pilot_revision: config.revision };
+    let scope = ProofScope { authority: ic_cdk::api::canister_self(), subject, account_id: &account.id, pilot_revision: DEVICE_POLICY_REVISION };
     let registry = apply_change(load(&account.id), &scope, now(), &proof, active)?;
     save(account.id, &registry);
     Ok(registry)
@@ -346,12 +293,12 @@ fn unlock_message(scope: &ProofScope<'_>, relay: Principal,
 }
 
 #[ic_cdk::update]
-async fn consume_encryption_unlock(subject: Principal, transport: Vec<u8>, proof: EncryptionUnlockProof) -> Outcome<EncryptionUnlockLease> {
+fn consume_encryption_unlock(subject: Principal, transport: Vec<u8>, proof: EncryptionUnlockProof) -> Outcome<EncryptionUnlockLease> {
     let relay = trusted_relay()?;
     if transport.len() != 48 || proof.device.len() != 32 || proof.signature.len() != 64 {
         return Err("Invalid encryption unlock proof".into());
     }
-    let (account, config) = approved_member(subject).await?;
+    let account = approved_dev_account(subject)?;
     let mut registry = load(&account.id);
     if registry.revision != proof.revision || proof.generation == 0 || proof.generation > registry.key_generation || !valid_expiry(proof.expires_at, now()) {
         return Err("Expired unlock or encryption registry changed".into());
@@ -359,21 +306,21 @@ async fn consume_encryption_unlock(subject: Principal, transport: Vec<u8>, proof
     let device = registry.devices.iter_mut().find(|device| device.public_key == proof.device && device.enrolled_by == subject)
         .ok_or("Trusted device required for this sign-in")?;
     if proof.counter <= device.unlock_counter { return Err("Encryption unlock proof already used".into()); }
-    let scope = ProofScope { authority: ic_cdk::api::canister_self(), subject, account_id: &account.id, pilot_revision: config.revision };
+    let scope = ProofScope { authority: ic_cdk::api::canister_self(), subject, account_id: &account.id, pilot_revision: DEVICE_POLICY_REVISION };
     verifies(&device.public_key, &unlock_message(&scope, relay, &transport, &proof), &proof.signature)?;
     device.unlock_counter = proof.counter;
     save(account.id.clone(), &registry);
     Ok(EncryptionUnlockLease {
         account_id: account.id, account_version: account.version,
-        revision: proof.revision, pilot_revision: config.revision, expires_at: proof.expires_at,
+        revision: proof.revision, pilot_revision: DEVICE_POLICY_REVISION, expires_at: proof.expires_at,
     })
 }
 
 #[ic_cdk::update]
-async fn confirm_encryption_unlock(subject: Principal, lease: EncryptionUnlockLease) -> Outcome<()> {
+fn confirm_encryption_unlock(subject: Principal, lease: EncryptionUnlockLease) -> Outcome<()> {
     trusted_relay()?;
-    let (account, config) = approved_member(subject).await?;
-    if account.id != lease.account_id || account.version != lease.account_version || config.revision != lease.pilot_revision
+    let account = approved_dev_account(subject)?;
+    if account.id != lease.account_id || account.version != lease.account_version || DEVICE_POLICY_REVISION != lease.pilot_revision
         || load(&account.id).revision != lease.revision || now() >= lease.expires_at {
         return Err("Encryption unlock authorization changed".into());
     }
@@ -400,6 +347,19 @@ mod tests {
     }
 
     fn public(signer: &SigningKey) -> Vec<u8> { signer.verifying_key().to_bytes().to_vec() }
+
+    #[test]
+    fn device_eligibility_requires_an_active_account_without_a_club_grant() {
+        let member = Principal::from_slice(&[56, 1]);
+        assert!(eligible_account(Principal::anonymous()).is_err());
+        assert!(eligible_account(member).is_err());
+        let account_id = ensure_account(member).unwrap();
+        let mut account = eligible_account(member).unwrap();
+        assert_eq!(account.id, account_id);
+        account.status = AccountStatus::Suspended;
+        put_account(&account);
+        assert!(eligible_account(member).is_err());
+    }
 
     #[test]
     fn additions_and_recovery_require_current_proof_and_replace_old_authority() {
