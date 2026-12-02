@@ -3,6 +3,7 @@ import Text "mo:core/Text";
 import Principal "mo:core/Principal";
 import Nat "mo:core/Nat";
 import Array "mo:core/Array";
+import DevFreeClubPolicy "../../shared/DevFreeClubPolicy";
 
 module {
   public type Usage = { count : Nat; bytes : Nat; pending_count : Nat; pending_bytes : Nat };
@@ -100,6 +101,9 @@ module {
   };
   public func status(ledger : Ledger, store : Principal, token : Text) : ?Reservation { Map.get(ledger.reservations, Text.compare, reservationKey(store, token)) };
   public func reserve(ledger : Ledger, store : Principal, token : Text, club : Text, category : Text, bytes : Nat, cycle : Nat, pro : Bool) : Result {
+    reserveForPlan(ledger, store, token, club, category, bytes, cycle, pro, false)
+  };
+  public func reserveForPlan(ledger : Ledger, store : Principal, token : Text, club : Text, category : Text, bytes : Nat, cycle : Nat, pro : Bool, devFree : Bool) : Result {
     if (not validId(token) or not validId(club) or not validCategory(category) or bytes > 10_551_296) return #Err("Invalid reservation");
     let key = reservationKey(store, token);
     switch (Map.get(ledger.reservations, Text.compare, key)) {
@@ -113,7 +117,14 @@ module {
     let uKey = usageKey(club, category, cycle);
     let row = usage(ledger, uKey);
     if (row.pending_count >= 64) return #Err("Too many pending club uploads");
-    if (not pro) {
+    if (not pro and devFree) {
+      let gallery = getUsage(ledger, club, "gallery_photo", cycle);
+      let chat = getUsage(ledger, club, "chat_photo", cycle);
+      switch (DevFreeClubPolicy.uploadError(category, bytes, gallery.count + gallery.pending_count + chat.count + chat.pending_count)) {
+        case (?error) return #Err(error);
+        case null {}
+      }
+    } else if (not pro) {
       if (row.count + row.pending_count + 1 > 10) return #Err("FreeLimitReached:" # category);
       if ((category == "vault" or category == "chat_file") and row.bytes + row.pending_bytes + bytes > 26_214_400) return #Err("FreeLimitReached:" # category);
     };

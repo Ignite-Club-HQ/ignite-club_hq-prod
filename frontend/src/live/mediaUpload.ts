@@ -93,7 +93,7 @@ export async function tryUploadMediaToBlobStore(args: {
   if (!args.context && pathClub) {
     return readContentInScope(ctx, "media", writeOnce({ clubId: pathClub }), scoped => tryUploadMediaToBlobStore({ ...args, context: scoped }));
   }
-  await checkLivePhotoUpload(ctx, args.storagePath);
+  await checkLivePhotoUpload(ctx, args.storagePath, 1, { size: args.file.size, mime: args.mime });
   const bytes = new Uint8Array(await args.file.arrayBuffer());
   if (versionedGalleryClub(args.storagePath)) {
     if (args.competitionId || args.lock === "own" || args.audience) throw new Error("Versioned gallery requires a shared club photo");

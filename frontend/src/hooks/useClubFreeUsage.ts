@@ -28,6 +28,8 @@ export const FREE_POLLS_PER_CYCLE = 2;
 
 export interface ClubFreeUsage {
   isPro: boolean;
+  sharedFreePhotoLimit?: boolean;
+  privateUploadsRequirePro?: boolean;
   cycleStart: Date | null;
   cycleEnd: Date | null;
   photo: {
@@ -150,11 +152,13 @@ export function useClubFreeUsage(clubId: string | null | undefined) {
 
         // Media caps are enforced by the photo-store canister per 30-day
         // cycle; polls are not capped on-chain.
-        const { isPro, media } = live;
+        const { isPro, sharedFreeLimit, media } = live;
         const count = (c: string) => media[c]?.count ?? 0;
         const bytes = (c: string) => media[c]?.bytes ?? 0;
-        const photoUsed = count("gallery_photo");
-        const chatPhotoUsed = count("chat_photo");
+        const gallery = count("gallery_photo");
+        const chat = count("chat_photo");
+        const photoUsed = sharedFreeLimit ? gallery + chat : gallery;
+        const chatPhotoUsed = sharedFreeLimit ? photoUsed : chat;
         const fileUsed = count("vault");
         const fileBytes = bytes("vault");
         const chatFileUsed = count("chat_file");
@@ -165,12 +169,14 @@ export function useClubFreeUsage(clubId: string | null | undefined) {
         const chatFileStoreCap = !isPro && chatFileBytes >= FREE_CHAT_FILE_STORAGE_BYTES;
         return {
           isPro,
+          sharedFreePhotoLimit: sharedFreeLimit,
+          privateUploadsRequirePro: sharedFreeLimit,
           cycleStart: null,
           cycleEnd: null,
           photo: { used: photoUsed, limit: FREE_PHOTO_UPLOADS_PER_CYCLE, atCountCap: !isPro && photoUsed >= FREE_PHOTO_UPLOADS_PER_CYCLE, atCap: !isPro && photoUsed >= FREE_PHOTO_UPLOADS_PER_CYCLE },
           chatPhoto: { used: chatPhotoUsed, limit: FREE_CHAT_PHOTOS_PER_CYCLE, atCap: !isPro && chatPhotoUsed >= FREE_CHAT_PHOTOS_PER_CYCLE },
-          file: { used: fileUsed, limit: FREE_FILE_COUNT, storageUsed: fileBytes, storageLimit: FREE_FILE_STORAGE_BYTES, atCountCap: fileCountCap, atStorageCap: fileStoreCap, atCap: fileCountCap || fileStoreCap },
-          chatFile: { used: chatFileUsed, limit: FREE_CHAT_FILE_COUNT, storageUsed: chatFileBytes, storageLimit: FREE_CHAT_FILE_STORAGE_BYTES, atCountCap: chatFileCountCap, atStorageCap: chatFileStoreCap, atCap: chatFileCountCap || chatFileStoreCap },
+          file: { used: fileUsed, limit: FREE_FILE_COUNT, storageUsed: fileBytes, storageLimit: FREE_FILE_STORAGE_BYTES, atCountCap: fileCountCap, atStorageCap: fileStoreCap, atCap: sharedFreeLimit || fileCountCap || fileStoreCap },
+          chatFile: { used: chatFileUsed, limit: FREE_CHAT_FILE_COUNT, storageUsed: chatFileBytes, storageLimit: FREE_CHAT_FILE_STORAGE_BYTES, atCountCap: chatFileCountCap, atStorageCap: chatFileStoreCap, atCap: sharedFreeLimit || chatFileCountCap || chatFileStoreCap },
           poll: { used: 0, limit: FREE_POLLS_PER_CYCLE, atCap: false },
         };
       }

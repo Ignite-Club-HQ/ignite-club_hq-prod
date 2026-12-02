@@ -23,6 +23,7 @@ import Nat64 "mo:core/Nat64";
 import Principal "mo:core/Principal";
 import Map "mo:core/Map";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
+import DevFreeClubPolicy "../../shared/DevFreeClubPolicy";
 import BroadcastRelay "broadcastRelay";
 import EmailOutbox "../../shared/EmailOutbox";
 import Random "mo:core/Random";
@@ -1324,10 +1325,28 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func teamCapacityError(club : Text, additions : Nat) : ?Text {
+    teamCapacityErrorWithRestorations(club, additions, [])
+  };
+
+  func teamCapacityErrorWithRestorations(club : Text, additions : Nat, restoring : [Types.ClubTeam]) : ?Text {
     if (club == "") return null;
-    let cap = SubscriptionPolicy.limit(clubSubscriptions.find(func(s) = s.club_id == club), nowMs());
-    let used = teams.filter(func(t) = t.club_id == club and t.deleted_at_ms == null).size();
-    if (used + additions > cap) ?"TeamLimitReached: Upgrade your club plan or pay for additional teams before adding another team." else null
+    let sub = clubSubscriptions.find(func(s) = s.club_id == club);
+    let now = nowMs();
+    let activeTeams = teams.filter(func(t) = t.club_id == club and t.deleted_at_ms == null);
+    let cap = if (DevFreeClubPolicy.enabled(accountAdmissionAuthority) and not SubscriptionPolicy.premium(sub, now)) {
+      // One free seat plus active teams with an existing verified team entitlement.
+      let paidTeams = activeTeams.concat(restoring).filter(func(team) {
+        switch (teamSubscriptions.find(func(s) = s.team_id == team.id)) {
+          case null false;
+          case (?raw) {
+            let s = effectiveTeamSub(raw);
+            s.is_pro or s.is_pro_football or s.admin_pro_override or s.admin_pro_football_override
+          }
+        }
+      }).size();
+      DevFreeClubPolicy.teamLimit(paidTeams)
+    } else SubscriptionPolicy.limit(sub, now);
+    if (activeTeams.size() + additions > cap) ?"TeamLimitReached: Upgrade your club plan or pay for additional teams before adding another team." else null
   };
 
   public shared ({ caller }) func save_team(team : Types.ClubTeam) : async { #Ok : Types.ClubTeam; #Err : Text } {
@@ -5039,7 +5058,7 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not isAdmin(caller, team.club_id)) return #Err("Club admin required");
         if (isTransferFenced(team.club_id)) return #Err("Club is temporarily locked for a transfer");
         if (team.club_id != "" and not profiles.any(func p = p.id == team.club_id and p.deleted_at_ms == null)) return #Err("Restore the club before restoring its teams");
-        if (team.deleted_at_ms != null) { switch (teamCapacityError(team.club_id, 1)) { case (?error) return #Err(error); case null {} } };
+        if (team.deleted_at_ms != null) { switch (teamCapacityErrorWithRestorations(team.club_id, 1, [team])) { case (?error) return #Err(error); case null {} } };
         let updated : Types.ClubTeam = { team with deleted_at_ms = null };
         bumpMembershipDiscovery();
         teams := teams.map(func(t) = if (t.id == id) updated else t);
@@ -5144,8 +5163,8 @@ persistent actor class Main(governorInit : Principal) = this {
         if (isTransferFenced(id)) return #Err("Club is temporarily locked for a transfer");
         if (club.slug != "" and profiles.any(func p = p.id != id and p.deleted_at_ms == null and p.slug == club.slug)) return #Err("Another active club now uses this club's web address");
         if (cascade_teams) {
-          let count = teams.filter(func(t) = t.club_id == id and t.deleted_at_ms != null and t.deleted_at_ms == deletedAt).size();
-          switch (teamCapacityError(id, count)) { case (?error) return #Err(error); case null {} }
+          let restoring = teams.filter(func(t) = t.club_id == id and t.deleted_at_ms != null and t.deleted_at_ms == deletedAt);
+          switch (teamCapacityErrorWithRestorations(id, restoring.size(), restoring)) { case (?error) return #Err(error); case null {} }
         };
         let updated : Types.ClubProfile = { club with deleted_at_ms = null };
         bumpMembershipDiscovery();
@@ -8148,7 +8167,9 @@ persistent actor class Main(governorInit : Principal) = this {
       }; case null {}
     };
     let teamScoped = not clubPro and teamPro;
-    let base = if (teamScoped) 1_073_741_824 else SubscriptionPolicy.mediaBase(sub, now);
+    let base = if (teamScoped) 1_073_741_824
+      else if (not clubPro and DevFreeClubPolicy.enabled(accountAdmissionAuthority)) DevFreeClubPolicy.retainedBytes
+      else SubscriptionPolicy.mediaBase(sub, now);
     #Ok({ base_bytes = base; limit_bytes = base + (if (teamScoped) 0 else clubStorageGb(club_id).toNat() * 1_073_741_824); team_scoped = teamScoped; premium = clubPro or teamPro })
   };
 
@@ -8460,8 +8481,13 @@ persistent actor class Main(governorInit : Principal) = this {
     // After terminal retirement, delayed old requests cannot allocate again.
     if (MediaQuota.status(mediaQuotaCutover.ledger, caller, token) == null and cycle != Int.abs(Time.now()) / MediaQuota.cycleNs) return #Err("Stale reservation cycle");
     if (not profiles.any(func(p) = p.id == club_id)) return #Err("Unknown club");
-    let pro = clubSubscriptions.any(func(s) = s.club_id == club_id and (s.is_pro or s.admin_pro_override or s.is_pro_football or s.admin_pro_football_override or s.is_trial));
-    MediaQuota.reserve(mediaQuotaCutover.ledger, caller, token, club_id, category, bytes, cycle, pro)
+    if (DevFreeClubPolicy.enabled(accountAdmissionAuthority)) {
+      let sub = clubSubscriptions.find(func(s) = s.club_id == club_id);
+      MediaQuota.reserveForPlan(mediaQuotaCutover.ledger, caller, token, club_id, category, bytes, cycle, SubscriptionPolicy.premium(sub, nowMs()), true)
+    } else {
+      let pro = clubSubscriptions.any(func(s) = s.club_id == club_id and (s.is_pro or s.admin_pro_override or s.is_pro_football or s.admin_pro_football_override or s.is_trial));
+      MediaQuota.reserve(mediaQuotaCutover.ledger, caller, token, club_id, category, bytes, cycle, pro)
+    }
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
