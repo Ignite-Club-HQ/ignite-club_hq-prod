@@ -9,6 +9,11 @@ on:
       - 'frontend/src/live/privateChat/**'
       - 'frontend/src/live/accountEncryption*.ts'
       - 'frontend/src/live/protectedPiiDeviceCache*.ts'
+      - 'frontend/src/live/devNativeVetKeyCache*.ts'
+      - 'frontend/src/live/devPiiRecovery*.ts'
+      - 'frontend/src/live/accountWrappingKey.ts'
+      - 'frontend/src/live/piiVetKeys*.ts'
+      - 'frontend/src/live/privateProfileNames*.ts'
       - 'frontend/src/live/trustedEncryptionDevice.ts'
       - 'frontend/src/components/account/EncryptionDevicesPanel.tsx'
       - 'frontend/src/pages/AccountPage*'
@@ -16,6 +21,7 @@ on:
       - 'frontend/src/pages/DirectMessagePage.tsx'
       - 'frontend/scripts/test-vetkeys-dm-replica.mjs'
       - 'scripts/opencloud/dev-vetkeys-cost-readback*.mjs'
+      - 'scripts/opencloud/simulate-vetkeys-cost*.mjs'
       - 'supabase/functions/icp-dev-push-sender/**'
       - '.github/workflows/test-vetkeys-dm.yml'
   workflow_dispatch:
@@ -55,7 +61,7 @@ jobs:
           done
           node frontend/scripts/check-candid-drift.mjs
           node --test scripts/opencloud/dev-dm-cutover-policy.test.mjs
-          node --test scripts/opencloud/dev-vetkeys-cost-readback.test.mjs
+          node --test scripts/opencloud/dev-vetkeys-cost-readback.test.mjs scripts/opencloud/simulate-vetkeys-cost.test.mjs
           node --test frontend/scripts/generated-contract-syntax.test.mjs
       - name: Run Motoko storage and authorization regressions
         working-directory: backend/messaging_domain
@@ -63,9 +69,12 @@ jobs:
           for test in test/vetKeysDm*.test.mo src/directConversationDeletion.test.mo src/broadcastReadPolicy.test.mo; do
             "$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) -r "$test"
           done
-      - name: Test DEV relay cost accounting
+      - name: Test DEV relay cost accounting and PII wrap storage
         working-directory: backend/pii_access_control
-        run: '"$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) -r test/vetKeysCostMeter.test.mo'
+        run: |
+          for test in test/vetKeysCostMeter.test.mo test/piiRecoveryWraps.test.mo; do
+            "$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) -r "$test"
+          done
       - name: Run the disposable replica and frontend regressions
         working-directory: frontend
         env:
@@ -74,5 +83,6 @@ jobs:
           export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
           node scripts/test-vetkeys-dm-replica.mjs
           node scripts/test-messaging-completion-replica.mjs
-          npm run test:single -- src/live/privateChat src/live/accountEncryptionPilot.test.ts src/live/accountEncryptionDeviceVault.test.ts src/live/accountEncryptionContent.test.ts src/live/protectedPiiDeviceCache.test.ts src/pages/AccountPage.test.tsx src/live/authBackendMode.emailAuthChoice.test.ts src/live/backendRouting.emailAuthClubs.test.ts src/live/icpPushMode.test.ts src/live/icpNativePush.test.ts src/test/icpDevNativeAuthority.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/features/messaging/inbox/encryptedOutgoingInbox.test.ts src/components/layout/DesktopMessagesRail.isolation.test.tsx src/components/chat/ChatMessage.encrypted.test.tsx src/components/chat/ConversationRow.encrypted.test.tsx src/components/chat/MessageActionSheet.characterization.test.tsx src/hooks/useAuth.logout.test.tsx src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts src/live/internetIdentitySessionHealth.test.ts
+          npm run test:single -- src/live/devPiiRecovery.test.ts
+          npm run test:single -- src/live/privateChat src/live/accountEncryptionPilot.test.ts src/live/accountEncryptionDeviceVault.test.ts src/live/accountEncryptionContent.test.ts src/live/protectedPiiDeviceCache.test.ts src/live/devNativeVetKeyCache.test.ts src/live/privateProfileNames.test.ts src/pages/AccountPage.test.tsx src/live/authBackendMode.emailAuthChoice.test.ts src/live/backendRouting.emailAuthClubs.test.ts src/live/icpPushMode.test.ts src/live/icpNativePush.test.ts src/test/icpDevNativeAuthority.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/features/messaging/inbox/encryptedOutgoingInbox.test.ts src/components/layout/DesktopMessagesRail.isolation.test.tsx src/components/chat/ChatMessage.encrypted.test.tsx src/components/chat/ConversationRow.encrypted.test.tsx src/components/chat/MessageActionSheet.characterization.test.tsx src/hooks/useAuth.logout.test.tsx src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts src/live/piiVetKeys.nativePhotos.test.ts src/live/internetIdentitySessionHealth.test.ts
           IGNITE_TEST_BACKEND_MODE=icp npm run test:single -- src/pages/AccountPage.test.tsx

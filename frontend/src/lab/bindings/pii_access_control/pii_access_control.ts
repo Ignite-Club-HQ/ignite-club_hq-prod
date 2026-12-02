@@ -161,6 +161,20 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    get_dev_pii_recovery_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    get_dev_pii_recovery_vetkey(transport: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     get_dm_sign_in_public_key(): Promise<{
         __kind__: "Ok";
         Ok: Uint8Array;
@@ -353,6 +367,13 @@ export interface MainInterface {
         Err: string;
     }>;
     read_dev_cached_pii_audience_access(kind: string, scope: string): Promise<boolean>;
+    read_dev_pii_recovery_wrap(scope: Scope, proof: PiiRecoveryNameProof | null): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array | null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     read_dev_private_club_name_replica_coverage(subjects: Array<Principal>, club: string): Promise<{
         __kind__: "Ok";
         Ok: Array<{
@@ -518,6 +539,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    save_dev_pii_recovery_wrap(scope: Scope, proof: PiiRecoveryNameProof | null, ciphertext: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     seal_account_removal(request: Request__1): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
@@ -620,6 +648,10 @@ export interface Receipt__1 {
     original_retained: boolean;
     replica_absent: boolean;
 }
+export interface PiiRecoveryNameProof {
+    ids: Array<string>;
+    profile_revision: bigint;
+}
 export interface EncryptionUnlockProof {
     signature: Uint8Array;
     counter: bigint;
@@ -627,13 +659,6 @@ export interface EncryptionUnlockProof {
     device: Uint8Array;
     revision: bigint;
     expires_at: bigint;
-}
-export interface AuditFilter {
-    opt_from_ts?: bigint;
-    opt_to_ts?: bigint;
-    opt_pii_id?: string;
-    opt_principal?: Principal;
-    opt_field_id?: string;
 }
 export interface Request {
     inventory_digest: Uint8Array;
@@ -695,6 +720,26 @@ export interface EncryptedPii {
     nonce: Uint8Array;
     field_id: string;
 }
+export type Scope = {
+    __kind__: "club_photo";
+    club_photo: string;
+} | {
+    __kind__: "own_display_name";
+    own_display_name: null;
+} | {
+    __kind__: "club_name";
+    club_name: {
+        club: string;
+        authority: Principal;
+    };
+};
+export interface AuditFilter {
+    opt_from_ts?: bigint;
+    opt_to_ts?: bigint;
+    opt_pii_id?: string;
+    opt_principal?: Principal;
+    opt_field_id?: string;
+}
 export interface AppAdminNamePreparation {
     copy?: EncryptedPii;
     generation: bigint;
@@ -717,7 +762,7 @@ export enum Feature {
 }
 export interface pii_access_controlInterface extends MainInterface {
 }
-import type { AppAdminNameKey as _AppAdminNameKey, AppAdminNamePreparation as _AppAdminNamePreparation, Attribution as _Attribution, AuditFilter as _AuditFilter, ClubMediaAuthority as _ClubMediaAuthority, Configuration as _Configuration, Count as _Count, Day as _Day, EncryptedPii as _EncryptedPii, Feature as _Feature, PiiDeleteResult as _PiiDeleteResult, Pilot as _Pilot, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3 } from "./declarations/pii_access_control.did";
+import type { AppAdminNameKey as _AppAdminNameKey, AppAdminNamePreparation as _AppAdminNamePreparation, Attribution as _Attribution, AuditFilter as _AuditFilter, ClubMediaAuthority as _ClubMediaAuthority, Configuration as _Configuration, Count as _Count, Day as _Day, EncryptedPii as _EncryptedPii, Feature as _Feature, PiiDeleteResult as _PiiDeleteResult, PiiRecoveryNameProof as _PiiRecoveryNameProof, Pilot as _Pilot, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3, Scope as _Scope } from "./declarations/pii_access_control.did";
 export class Pii_access_control implements pii_access_controlInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async activate_private_name_preparation(arg0: Request): Promise<{
@@ -863,6 +908,26 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.get_club_media_vetkey(arg0, arg1);
+        return from_candid_variant_n7(result);
+    }
+    async get_dev_pii_recovery_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dev_pii_recovery_public_key();
+        return from_candid_variant_n7(result);
+    }
+    async get_dev_pii_recovery_vetkey(arg0: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dev_pii_recovery_vetkey(arg0);
         return from_candid_variant_n7(result);
     }
     async get_dm_sign_in_public_key(): Promise<{
@@ -1153,6 +1218,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.read_dev_cached_pii_audience_access(arg0, arg1);
         return result;
     }
+    async read_dev_pii_recovery_wrap(arg0: Scope, arg1: PiiRecoveryNameProof | null): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array | null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_dev_pii_recovery_wrap(to_candid_Scope_n25(arg0), to_candid_opt_n27(arg1));
+        return from_candid_variant_n28(result);
+    }
     async read_dev_private_club_name_replica_coverage(arg0: Array<Principal>, arg1: string): Promise<{
         __kind__: "Ok";
         Ok: Array<{
@@ -1164,7 +1239,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_dev_private_club_name_replica_coverage(arg0, arg1);
-        return from_candid_variant_n25(result);
+        return from_candid_variant_n29(result);
     }
     async read_group_opening_configuration(): Promise<Array<[string, string]>> {
         const result = await this.actor.read_group_opening_configuration();
@@ -1178,7 +1253,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_app_admin_name_lifecycle(arg0, arg1);
-        return from_candid_variant_n26(result);
+        return from_candid_variant_n30(result);
     }
     async read_private_club_name_lifecycle(arg0: Principal, arg1: string, arg2: Uint8Array | null): Promise<{
         __kind__: "Ok";
@@ -1187,8 +1262,8 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.read_private_club_name_lifecycle(arg0, arg1, to_candid_opt_n30(arg2));
-        return from_candid_variant_n31(result);
+        const result = await this.actor.read_private_club_name_lifecycle(arg0, arg1, to_candid_opt_n34(arg2));
+        return from_candid_variant_n35(result);
     }
     async read_private_club_name_preparation(arg0: Principal, arg1: string): Promise<{
         __kind__: "Ok";
@@ -1198,7 +1273,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_club_name_preparation(arg0, arg1);
-        return from_candid_variant_n32(result);
+        return from_candid_variant_n36(result);
     }
     async read_private_media_authority(arg0: string): Promise<{
         __kind__: "Ok";
@@ -1212,7 +1287,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_media_authority(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n37(result);
     }
     async read_private_name_cleanup_absence(arg0: Array<Principal>, arg1: string | null): Promise<{
         __kind__: "Ok";
@@ -1221,8 +1296,8 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.read_private_name_cleanup_absence(arg0, to_candid_opt_n35(arg1));
-        return from_candid_variant_n36(result);
+        const result = await this.actor.read_private_name_cleanup_absence(arg0, to_candid_opt_n39(arg1));
+        return from_candid_variant_n40(result);
     }
     async read_private_name_preparation(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -1232,7 +1307,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_preparation(arg0);
-        return from_candid_variant_n37(result);
+        return from_candid_variant_n41(result);
     }
     async read_private_name_release_fence(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -1252,7 +1327,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_writer_window(arg0);
-        return from_candid_variant_n37(result);
+        return from_candid_variant_n41(result);
     }
     async read_removed_private_club_name_receipt(arg0: string, arg1: string, arg2: Principal): Promise<{
         __kind__: "Ok";
@@ -1262,7 +1337,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_removed_private_club_name_receipt(arg0, arg1, arg2);
-        return from_candid_variant_n38(result);
+        return from_candid_variant_n42(result);
     }
     async read_vetkeys_cost_pilot(arg0: bigint, arg1: bigint): Promise<{
         __kind__: "Ok";
@@ -1275,7 +1350,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_vetkeys_cost_pilot(arg0, arg1);
-        return from_candid_variant_n40(result);
+        return from_candid_variant_n44(result);
     }
     async refresh_private_app_admin_name_lifecycle(arg0: Principal, arg1: Uint8Array, arg2: Uint8Array): Promise<{
         __kind__: "Ok";
@@ -1285,7 +1360,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.refresh_private_app_admin_name_lifecycle(arg0, arg1, arg2);
-        return from_candid_variant_n26(result);
+        return from_candid_variant_n30(result);
     }
     async refresh_private_club_name_lifecycle(arg0: Principal, arg1: string, arg2: Uint8Array, arg3: Uint8Array): Promise<{
         __kind__: "Ok";
@@ -1304,7 +1379,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.register_conversion_name(arg0, arg1, to_candid_opt_n35(arg2), arg3);
+        const result = await this.actor.register_conversion_name(arg0, arg1, to_candid_opt_n39(arg2), arg3);
         return from_candid_variant_n1(result);
     }
     async register_pii(arg0: string, arg1: string, arg2: Uint8Array, arg3: Principal): Promise<{
@@ -1315,7 +1390,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.register_pii(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n32(result);
+        return from_candid_variant_n36(result);
     }
     async register_private_club_name(arg0: Principal, arg1: string, arg2: Uint8Array): Promise<{
         __kind__: "Ok";
@@ -1325,7 +1400,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.register_private_club_name(arg0, arg1, arg2);
-        return from_candid_variant_n32(result);
+        return from_candid_variant_n36(result);
     }
     async rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<{
         __kind__: "ok";
@@ -1387,6 +1462,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.rotate_app_admin_name_key(arg0);
         return from_candid_variant_n14(result);
     }
+    async save_dev_pii_recovery_wrap(arg0: Scope, arg1: PiiRecoveryNameProof | null, arg2: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.save_dev_pii_recovery_wrap(to_candid_Scope_n25(arg0), to_candid_opt_n27(arg1), arg2);
+        return from_candid_variant_n1(result);
+    }
     async seal_account_removal(arg0: Request__1): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
@@ -1424,7 +1509,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_club_media_authority(arg0, to_candid_opt_n53(arg1), arg2, arg3);
+        const result = await this.actor.set_club_media_authority(arg0, to_candid_opt_n57(arg1), arg2, arg3);
         return from_candid_variant_n22(result);
     }
     async set_competition_domain_canister(arg0: Principal): Promise<{
@@ -1448,8 +1533,8 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_private_media_authority(arg0, to_candid_opt_n53(arg1), arg2, arg3);
-        return from_candid_variant_n33(result);
+        const result = await this.actor.set_private_media_authority(arg0, to_candid_opt_n57(arg1), arg2, arg3);
+        return from_candid_variant_n37(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
         __kind__: "Ok";
@@ -1479,14 +1564,14 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.verify_secure_profile_name(arg0);
-        return from_candid_variant_n36(result);
+        return from_candid_variant_n40(result);
     }
 }
-function from_candid_AppAdminNamePreparation_n27(value: _AppAdminNamePreparation): AppAdminNamePreparation {
-    return from_candid_record_n28(value);
+function from_candid_AppAdminNamePreparation_n31(value: _AppAdminNamePreparation): AppAdminNamePreparation {
+    return from_candid_record_n32(value);
 }
-function from_candid_Attribution_n51(value: _Attribution): Attribution {
-    return from_candid_variant_n52(value);
+function from_candid_Attribution_n55(value: _Attribution): Attribution {
+    return from_candid_variant_n56(value);
 }
 function from_candid_ClubMediaAuthority_n23(value: _ClubMediaAuthority): ClubMediaAuthority {
     return from_candid_record_n24(value);
@@ -1494,14 +1579,14 @@ function from_candid_ClubMediaAuthority_n23(value: _ClubMediaAuthority): ClubMed
 function from_candid_Configuration_n18(value: _Configuration): Configuration {
     return from_candid_record_n19(value);
 }
-function from_candid_Count_n47(value: _Count): Count {
-    return from_candid_record_n48(value);
+function from_candid_Count_n51(value: _Count): Count {
+    return from_candid_record_n52(value);
 }
-function from_candid_Day_n44(value: _Day): Day {
-    return from_candid_record_n45(value);
+function from_candid_Day_n48(value: _Day): Day {
+    return from_candid_record_n49(value);
 }
-function from_candid_Feature_n49(value: _Feature): Feature {
-    return from_candid_variant_n50(value);
+function from_candid_Feature_n53(value: _Feature): Feature {
+    return from_candid_variant_n54(value);
 }
 function from_candid_opt_n12(value: [] | [Uint8Array]): Uint8Array | null {
     return value.length === 0 ? null : value[0];
@@ -1509,13 +1594,13 @@ function from_candid_opt_n12(value: [] | [Uint8Array]): Uint8Array | null {
 function from_candid_opt_n20(value: [] | [Principal]): Principal | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n29(value: [] | [_EncryptedPii]): EncryptedPii | null {
+function from_candid_opt_n33(value: [] | [_EncryptedPii]): EncryptedPii | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n39(value: [] | [_Receipt__1]): Receipt__1 | null {
+function from_candid_opt_n43(value: [] | [_Receipt__1]): Receipt__1 | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n42(value: [] | [_Pilot]): Pilot | null {
+function from_candid_opt_n46(value: [] | [_Pilot]): Pilot | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_record_n19(value: {
@@ -1557,7 +1642,7 @@ function from_candid_record_n24(value: {
         revision: value.revision
     };
 }
-function from_candid_record_n28(value: {
+function from_candid_record_n32(value: {
     copy: [] | [_EncryptedPii];
     generation: bigint;
 }): {
@@ -1565,11 +1650,11 @@ function from_candid_record_n28(value: {
     generation: bigint;
 } {
     return {
-        copy: record_opt_to_undefined(from_candid_opt_n29(value.copy)),
+        copy: record_opt_to_undefined(from_candid_opt_n33(value.copy)),
         generation: value.generation
     };
 }
-function from_candid_record_n34(value: {
+function from_candid_record_n38(value: {
     move_id: string;
     competition: [] | [Principal];
     revision: bigint;
@@ -1584,7 +1669,7 @@ function from_candid_record_n34(value: {
         revision: value.revision
     };
 }
-function from_candid_record_n41(value: {
+function from_candid_record_n45(value: {
     pilot: [] | [_Pilot];
     daily: Array<_Day>;
 }): {
@@ -1592,11 +1677,11 @@ function from_candid_record_n41(value: {
     daily: Array<Day>;
 } {
     return {
-        pilot: record_opt_to_undefined(from_candid_opt_n42(value.pilot)),
-        daily: from_candid_vec_n43(value.daily)
+        pilot: record_opt_to_undefined(from_candid_opt_n46(value.pilot)),
+        daily: from_candid_vec_n47(value.daily)
     };
 }
-function from_candid_record_n45(value: {
+function from_candid_record_n49(value: {
     day: bigint;
     counts: Array<_Count>;
 }): {
@@ -1605,10 +1690,10 @@ function from_candid_record_n45(value: {
 } {
     return {
         day: value.day,
-        counts: from_candid_vec_n46(value.counts)
+        counts: from_candid_vec_n50(value.counts)
     };
 }
-function from_candid_record_n48(value: {
+function from_candid_record_n52(value: {
     feature: _Feature;
     submitted: bigint;
     confirmed: bigint;
@@ -1620,10 +1705,10 @@ function from_candid_record_n48(value: {
     attribution: Attribution;
 } {
     return {
-        feature: from_candid_Feature_n49(value.feature),
+        feature: from_candid_Feature_n53(value.feature),
         submitted: value.submitted,
         confirmed: value.confirmed,
-        attribution: from_candid_Attribution_n51(value.attribution)
+        attribution: from_candid_Attribution_n55(value.attribution)
     };
 }
 function from_candid_variant_n1(value: {
@@ -1797,7 +1882,26 @@ function from_candid_variant_n22(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n25(value: {
+function from_candid_variant_n28(value: {
+    Ok: [] | [Uint8Array];
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Uint8Array | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_opt_n12(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n29(value: {
     Ok: Array<{
         subject: Principal;
         state: string;
@@ -1822,7 +1926,7 @@ function from_candid_variant_n25(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n26(value: {
+function from_candid_variant_n30(value: {
     Ok: _AppAdminNamePreparation;
 } | {
     Err: string;
@@ -1835,13 +1939,13 @@ function from_candid_variant_n26(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_AppAdminNamePreparation_n27(value.Ok)
+        Ok: from_candid_AppAdminNamePreparation_n31(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n31(value: {
+function from_candid_variant_n35(value: {
     Ok: [] | [_EncryptedPii];
 } | {
     Err: string;
@@ -1854,13 +1958,13 @@ function from_candid_variant_n31(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n29(value.Ok)
+        Ok: from_candid_opt_n33(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n32(value: {
+function from_candid_variant_n36(value: {
     Ok: _EncryptedPii;
 } | {
     Err: string;
@@ -1879,7 +1983,7 @@ function from_candid_variant_n32(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n33(value: {
+function from_candid_variant_n37(value: {
     Ok: {
         move_id: string;
         competition: [] | [Principal];
@@ -1900,64 +2004,7 @@ function from_candid_variant_n33(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_record_n34(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n36(value: {
-    Ok: boolean;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: boolean;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n37(value: {
-    Ok: _Receipt__2;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Receipt__2;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n38(value: {
-    Ok: [] | [_Receipt__1];
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Receipt__1 | null;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_opt_n39(value.Ok)
+        Ok: from_candid_record_n38(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -1983,6 +2030,63 @@ function from_candid_variant_n4(value: {
     } : value;
 }
 function from_candid_variant_n40(value: {
+    Ok: boolean;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: boolean;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n41(value: {
+    Ok: _Receipt__2;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Receipt__2;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n42(value: {
+    Ok: [] | [_Receipt__1];
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Receipt__1 | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_opt_n43(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n44(value: {
     Ok: {
         pilot: [] | [_Pilot];
         daily: Array<_Day>;
@@ -2001,7 +2105,7 @@ function from_candid_variant_n40(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_record_n41(value.Ok)
+        Ok: from_candid_record_n45(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2026,7 +2130,7 @@ function from_candid_variant_n5(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n50(value: {
+function from_candid_variant_n54(value: {
     private_record: null;
 } | {
     account_unlock: null;
@@ -2049,7 +2153,7 @@ function from_candid_variant_n50(value: {
 }): Feature {
     return "private_record" in value ? Feature.private_record : "account_unlock" in value ? Feature.account_unlock : "scoped_names" in value ? Feature.scoped_names : "private_media" in value ? Feature.private_media : "direct_message" in value ? Feature.direct_message : "thread" in value ? Feature.thread : "club_photos" in value ? Feature.club_photos : "admin_names" in value ? Feature.admin_names : "individual_names" in value ? Feature.individual_names : "club_names" in value ? Feature.club_names : value;
 }
-function from_candid_variant_n52(value: {
+function from_candid_variant_n56(value: {
     club: null;
 } | {
     unresolved: null;
@@ -2141,22 +2245,28 @@ function from_candid_variant_n9(value: {
 function from_candid_vec_n11(value: Array<[] | [Uint8Array]>): Array<Uint8Array | null> {
     return value.map((x)=>from_candid_opt_n12(x));
 }
-function from_candid_vec_n43(value: Array<_Day>): Array<Day> {
-    return value.map((x)=>from_candid_Day_n44(x));
+function from_candid_vec_n47(value: Array<_Day>): Array<Day> {
+    return value.map((x)=>from_candid_Day_n48(x));
 }
-function from_candid_vec_n46(value: Array<_Count>): Array<Count> {
-    return value.map((x)=>from_candid_Count_n47(x));
+function from_candid_vec_n50(value: Array<_Count>): Array<Count> {
+    return value.map((x)=>from_candid_Count_n51(x));
 }
 function to_candid_AuditFilter_n2(value: AuditFilter): _AuditFilter {
     return to_candid_record_n3(value);
 }
-function to_candid_opt_n30(value: Uint8Array | null): [] | [Uint8Array] {
+function to_candid_Scope_n25(value: Scope): _Scope {
+    return to_candid_variant_n26(value);
+}
+function to_candid_opt_n27(value: PiiRecoveryNameProof | null): [] | [_PiiRecoveryNameProof] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n35(value: string | null): [] | [string] {
+function to_candid_opt_n34(value: Uint8Array | null): [] | [Uint8Array] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n53(value: Principal | null): [] | [Principal] {
+function to_candid_opt_n39(value: string | null): [] | [string] {
+    return value === null ? candid_none() : candid_some(value);
+}
+function to_candid_opt_n57(value: Principal | null): [] | [Principal] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_record_n3(value: {
@@ -2179,6 +2289,36 @@ function to_candid_record_n3(value: {
         opt_principal: value.opt_principal ? candid_some(value.opt_principal) : candid_none(),
         opt_field_id: value.opt_field_id ? candid_some(value.opt_field_id) : candid_none()
     };
+}
+function to_candid_variant_n26(value: {
+    __kind__: "club_photo";
+    club_photo: string;
+} | {
+    __kind__: "own_display_name";
+    own_display_name: null;
+} | {
+    __kind__: "club_name";
+    club_name: {
+        club: string;
+        authority: Principal;
+    };
+}): {
+    club_photo: string;
+} | {
+    own_display_name: null;
+} | {
+    club_name: {
+        club: string;
+        authority: Principal;
+    };
+} {
+    return value.__kind__ === "club_photo" ? {
+        club_photo: value.club_photo
+    } : value.__kind__ === "own_display_name" ? {
+        own_display_name: value.own_display_name
+    } : value.__kind__ === "club_name" ? {
+        club_name: value.club_name
+    } : value;
 }
 export interface CreateActorOptions {
     agent?: Agent;

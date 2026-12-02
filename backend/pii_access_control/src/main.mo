@@ -1,5 +1,6 @@
 import VetKeysDmScope "VetKeysDmScope";
 import VetKeysCostMeter "VetKeysCostMeter";
+import PiiRecoveryWraps "PiiRecoveryWraps";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
@@ -1383,7 +1384,7 @@ persistent actor class Main(governorInit : Principal) = this {
   public query func club_media_lock_version() : async Nat { 1 };
 
   func validMediaClub(club : Text) : Bool {
-    club.size() > 0 and club.size() <= 64 and not Text.contains(club, #char '\u{1F}') and not Text.contains(club, #char '/')
+    PiiRecoveryWraps.validClub(club)
   };
   func mediaAuthority(club : Text) : ClubMediaAuthority {
     clubMediaAuthorities.get(club) ?? ({ authority = null; revision = 0; move_id = "" })
@@ -1445,12 +1446,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let initial = mediaAuthEpoch;
       let configured = club_domain_canister;
       let allowed = if (kind == "club_media") {
-        if (not validMediaClub(scope) or isFenced(scope)) return false;
-        let binding = mediaAuthority(scope);
-        let ?id = (switch (binding.authority) { case (?authority) ?authority; case null configured }) else return false;
-        let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(id.toText());
-        let member = await (with timeout = 8) club.read_has_club_membership(caller, scope);
-        member and not isFenced(scope) and mediaAuthority(scope) == binding
+        await* checkDevPhotoMember(caller, scope, configured)
       } else {
         if (kind != "clubchildren" and kind != "teamnames" and kind != "vaultrole") return false;
         let ?id = configured else return false;
@@ -1459,6 +1455,82 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       allowed and not removalReceiver.denied(caller) and mediaAuthEpoch == initial and configured == club_domain_canister
     } catch (_) { false } finally { removalReceiver.leave(caller) }
+  };
+
+  func checkDevPhotoMember(caller : Principal, clubId : Text, configured : ?Principal) : async* Bool {
+    if (not validMediaClub(clubId) or isFenced(clubId)) return false;
+    let binding = mediaAuthority(clubId);
+    let ?id = (switch (binding.authority) { case (?authority) ?authority; case null configured }) else return false;
+    let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(id.toText());
+    let member = await (with timeout = 8) club.read_has_club_membership(caller, clubId);
+    member and not isFenced(clubId) and mediaAuthority(clubId) == binding
+  };
+
+  type PiiRecoveryNameProof = { ids : [Text]; profile_revision : Nat64 };
+  var dev_pii_recovery_wraps : Map.Map<Principal, [PiiRecoveryWraps.Entry]>;
+
+  func authorizePiiRecovery(caller : Principal, scope : PiiRecoveryWraps.Scope, proof : ?PiiRecoveryNameProof) : async* Bool {
+    let epoch = mediaAuthEpoch;
+    let configured = club_domain_canister;
+    let allowed = switch (scope) {
+      case (#club_photo(club)) {
+        if (proof != null) return false;
+        await* checkDevPhotoMember(caller, club, configured)
+      };
+      case (#club_name(name)) {
+        let ?p = proof else return false;
+        let release = private_name_release_epoch;
+        if (p.ids.size() == 0 or configured != ?name.authority) return false;
+        let scope : PrivateNameScope = {
+          kind = "club"; authority = name.authority; resource = name.club; profile_revision = p.profile_revision;
+        };
+        if (not canReleasePrivateName(release, scope)) return false;
+        if (directG2ClubNames(scope)) await authorizeDirectG2ClubNames(caller, p.ids, scope)
+        else {
+          let first = await authorizePrivateNames(caller, p.ids, scope);
+          await admitAccount(caller);
+          if (first != (await authorizePrivateNames(caller, p.ids, scope))) return false;
+        };
+        canReleasePrivateName(release, scope) and p.ids.values().all(func id {
+          switch (pii_records.find(func row = row.pii_id == id and row.field_id == clubNameField(name.club))) {
+            case (?r) r.domain_owner.toText() == id and r.master_key_id == clubNameScheme(name.club);
+            case null false;
+          }
+        })
+      };
+      case (#own_display_name) {
+        proof == null and pii_records.values().any(func row =
+          row.pii_id == caller.toText() and row.domain_owner == caller and row.field_id == "display_name" and row.master_key_id == vetkeySchemeId()
+        )
+      };
+    };
+    allowed and epoch == mediaAuthEpoch and configured == club_domain_canister and not removalReceiver.denied(caller)
+  };
+
+  // Opaque copies are account-owned and confer no access. A read and a write
+  // both recheck the exact original audience on its owning PII authority.
+  public shared ({ caller }) func read_dev_pii_recovery_wrap(scope : PiiRecoveryWraps.Scope, proof : ?PiiRecoveryNameProof) : async { #Ok : ?Blob; #Err : Text } {
+    if (not isDevCostPilotAuthority() or caller.isAnonymous() or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
+      return #Err("PII recovery unavailable");
+    try {
+      await admitAccount(caller);
+      if (PiiRecoveryWraps.read(dev_pii_recovery_wraps.get(caller) ?? [], scope) == null) return #Ok(null);
+      if (not (await* authorizePiiRecovery(caller, scope, proof))) return #Err("PII recovery access denied");
+      // Re-read the owner's current slot after all authorization awaits.
+      #Ok(PiiRecoveryWraps.read(dev_pii_recovery_wraps.get(caller) ?? [], scope))
+    } catch (_) { #Err("PII recovery unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func save_dev_pii_recovery_wrap(scope : PiiRecoveryWraps.Scope, proof : ?PiiRecoveryNameProof, ciphertext : Blob) : async { #Ok; #Err : Text } {
+    if (not isDevCostPilotAuthority() or caller.isAnonymous() or ciphertext.size() != PiiRecoveryWraps.ciphertextSize or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
+      return #Err("PII recovery unavailable");
+    try {
+      await admitAccount(caller);
+      if (not (await* authorizePiiRecovery(caller, scope, proof))) return #Err("PII recovery access denied");
+      let ?next = PiiRecoveryWraps.store(dev_pii_recovery_wraps.get(caller) ?? [], scope, ciphertext) else return #Err("PII recovery storage unavailable");
+      dev_pii_recovery_wraps.add(caller, next);
+      #Ok
+    } catch (_) { #Err("PII recovery unavailable") } finally { removalReceiver.leave(caller) }
   };
 
   public shared ({ caller }) func get_club_media_vetkey(
@@ -1603,6 +1675,34 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func dmSignInContext() : Blob = "ignite-opencloud-dev-dm-sign-in-v1";
+
+  func piiRecoveryContext() : Blob = "ignite-opencloud-dev-pii-recovery-v1";
+
+  public shared ({ caller }) func get_dev_pii_recovery_public_key() : async { #Ok : Blob; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or caller.isAnonymous()) return #Err("PII recovery unavailable");
+    try {
+      await admitAccount(caller);
+      let key = await encryptionPublicKey<system>(null, piiRecoveryContext(), vetkdKeyId<system>());
+      await admitAccount(caller);
+      #Ok(key)
+    } catch (_) { #Err("PII recovery verification key unavailable") }
+  };
+
+  // The transport can request only the authenticated caller's PII recovery
+  // key. Conversation wrapping keys use a separate derivation context.
+  public shared ({ caller }) func get_dev_pii_recovery_vetkey(transport : Blob) : async { #Ok : Blob; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or caller.isAnonymous() or transport.size() != 48 or not removalReceiver.enter(caller))
+      return #Err("PII recovery unavailable");
+    try {
+      await admitAccount(caller);
+      let attribution = await* pilotAttribution(caller);
+      if (removalReceiver.denied(caller)) return #Err("PII recovery unavailable");
+      let input = Text.encodeUtf8(caller.toText() # "\u{1f}1");
+      let key = await encryptionDeriveKey<system>(input, piiRecoveryContext(), vetkdKeyId<system>(), transport, attribution, #account_unlock);
+      await admitAccount(caller);
+      #Ok(key)
+    } catch (_) { #Err("PII recovery unavailable") } finally { removalReceiver.leave(caller) }
+  };
 
   public shared ({ caller }) func get_dm_sign_in_public_key() : async { #Ok : Blob; #Err : Text } {
     if (not isDevAccountUnlockAuthority() or dmMessagingAuthority == null or caller.isAnonymous()) return #Err("DM sign-in key unavailable");
@@ -2234,6 +2334,7 @@ persistent actor class Main(governorInit : Principal) = this {
     // complete erasure.
     mediaAuthEpoch += 1;
     pii_records := [];
+    dev_pii_recovery_wraps := Map.empty<Principal, [PiiRecoveryWraps.Entry]>();
     audit_log := [];
     mediaAuthEpoch += 1;
     guardian_relationships := [];
@@ -2384,6 +2485,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not dry_run) {
       mediaAuthEpoch += 1;
       pii_records := newPiiRecords;
+      dev_pii_recovery_wraps.remove(old);
       audit_log := newAuditLog;
       mediaAuthEpoch += 1;
       guardian_relationships := newGuardianRelationships;
@@ -2463,7 +2565,13 @@ persistent actor class Main(governorInit : Principal) = this {
     let fresh = removal_intents.get(request.account_id) == null;
     switch (removalReceiver.prepare(caller, request)) {
       case (#Err(message)) #Err(message);
-      case (#Ok) { if (fresh) mediaAuthEpoch += 1; #Ok }
+      case (#Ok) {
+        if (fresh) {
+          mediaAuthEpoch += 1;
+          for (subject in request.subjects.values()) dev_pii_recovery_wraps.remove(subject);
+        };
+        #Ok
+      }
     }
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };

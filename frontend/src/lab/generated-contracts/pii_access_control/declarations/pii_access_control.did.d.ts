@@ -158,6 +158,16 @@ export interface Main {
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
+  'get_dev_pii_recovery_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dev_pii_recovery_vetkey' : ActorMethod<
+    [Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
   'get_dm_sign_in_public_key' : ActorMethod<
     [],
     { 'Ok' : Uint8Array } |
@@ -300,6 +310,11 @@ export interface Main {
     [string, string],
     boolean
   >,
+  'read_dev_pii_recovery_wrap' : ActorMethod<
+    [Scope, [] | [PiiRecoveryNameProof]],
+    { 'Ok' : [] | [Uint8Array] } |
+      { 'Err' : string }
+  >,
   'read_dev_private_club_name_replica_coverage' : ActorMethod<
     [Array<Principal>, string],
     { 'Ok' : Array<{ 'subject' : Principal, 'state' : string }> } |
@@ -417,6 +432,11 @@ export interface Main {
     { 'Ok' : bigint } |
       { 'Err' : string }
   >,
+  'save_dev_pii_recovery_wrap' : ActorMethod<
+    [Scope, [] | [PiiRecoveryNameProof], Uint8Array],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'seal_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : Receipt } |
@@ -473,6 +493,10 @@ export interface PiiDeleteResult {
   'shredded_at' : bigint,
   'key_destroyed' : boolean,
 }
+export interface PiiRecoveryNameProof {
+  'ids' : Array<string>,
+  'profile_revision' : bigint,
+}
 export interface Pilot {
   'first_day' : bigint,
   'club' : string,
@@ -520,6 +544,9 @@ export interface Request__1 {
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
+export type Scope = { 'club_photo' : string } |
+  { 'own_display_name' : null } |
+  { 'club_name' : { 'club' : string, 'authority' : Principal } };
 export interface _SERVICE extends Main {}
 export declare const idlFactory: IDL.InterfaceFactory;
 export declare const init: (args: { IDL: typeof IDL }) => IDL.Type[];

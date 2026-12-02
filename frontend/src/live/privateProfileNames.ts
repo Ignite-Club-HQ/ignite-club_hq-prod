@@ -1,3 +1,4 @@
+import { opencloudEnvironment } from './opencloudEnvironment';
 import { Principal } from "@icp-sdk/core/principal";
 import { IbeCiphertext } from "@icp-sdk/vetkeys";
 import type { FeatureBackendContext } from "./featureRouter";
@@ -372,7 +373,8 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // The server still checks membership on both requests; a refused early
   // fetch falls back to the normal ordered fetch below.
   if (audience?.kind === 'app_admin') prewarmPiiVerificationKey(ctx);
-  const earlyClubKey = audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
+  // On OpenCloud DEV, request the paid key only for a returned shared copy.
+  const earlyClubKey = opencloudEnvironment() !== 'opencloud-dev' && audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
     ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, subjects, audience, active)).catch(() => undefined)
     : undefined;
   // Unlike a club, a directory can mix current shared copies with originals.

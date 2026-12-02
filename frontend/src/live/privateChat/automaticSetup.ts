@@ -4,6 +4,8 @@ import { EncryptedScreenSession } from "./screenSession";
 import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
 import { DmSignInKeys } from "./vetkeysDmRetrieval";
+import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
+import { onPrivateProfileSessionRetired } from "../privateProfileSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
 const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
@@ -23,20 +25,28 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
 let principal: string | undefined;
 let generation = 0;
 let signInKeys: DmSignInKeys | undefined;
+let signInDelegation: string | undefined;
 const keySessions = new Map<string, VetKeysDmSession>();
 const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
 
 export function clearDmSession(): void {
   generation++;
   principal = undefined;
+  releaseDmSessions();
+}
+
+function releaseDmSessions(): void {
   for (const { session } of active.values()) session.close();
   active.clear();
   for (const session of keySessions.values()) session.close();
   keySessions.clear();
   signInKeys?.close();
   signInKeys = undefined;
+  signInDelegation = undefined;
   clearEncryptedPreviews();
 }
+
+onPrivateProfileSessionRetired(clearDmSession);
 
 export function retireDmAccount(account: string | null): void {
   if (account && principal === account) clearDmSession();
@@ -62,6 +72,16 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     connectLiveMessagingDomain(target, identity), piiConnection, signInRelay, import('./dmAccountCrypto'),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  const delegation = activeDelegationId(identity);
+  if (signInKeys && signInDelegation !== delegation) {
+    const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
+    const current = await getCurrentInternetIdentity();
+    const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
+    if (request !== generation || !isCurrent) {
+      throw new Error("Encrypted DM session ended");
+    }
+    if (signInKeys && signInDelegation !== delegation) releaseDmSessions();
+  }
   const authority = messaging.canisterId;
   const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
   let keys = keySessions.get(key);
@@ -69,7 +89,9 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal());
+  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
+    devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
+  signInDelegation = delegation;
   const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
   return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
