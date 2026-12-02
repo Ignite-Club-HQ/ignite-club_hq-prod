@@ -92,6 +92,7 @@ import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { sendLiveMessage, updateLiveMessage, ensureLiveClubAdminThread, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
 import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, type ClubAdminMessage } from "@/features/messaging/thread/clubAdminMessageRow";
+import type { ClubAdminConversationRow } from "@/components/chat/ClubAdminInboxList";
 import { getLiveClubProfile } from "@/live/features/club";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
@@ -332,8 +333,8 @@ function SupabaseClubAdminChatPage() {
   // name on first paint instead of flashing "Member" for ~1s while the
   // conversation→profile network round-trip resolves.
   const inboxFallback = useMemo(() => {
-    if (!conversationId) return null;
-    const inboxQueries = queryClient.getQueriesData<any[]>({ queryKey: ["club-admin-inbox"] });
+    if (!conversationId || !user?.id) return null;
+    const inboxQueries = queryClient.getQueriesData<ClubAdminConversationRow[]>({ queryKey: ["club-admin-inbox", user.id] });
     for (const [, rows] of inboxQueries) {
       const match = Array.isArray(rows) ? rows.find((r) => r?.id === conversationId) : null;
       if (match)
@@ -346,7 +347,7 @@ function SupabaseClubAdminChatPage() {
         };
     }
     return null;
-  }, [conversationId, queryClient, conversation?.member_user_id]);
+  }, [conversationId, queryClient, user?.id, conversation?.member_user_id]);
 
 
   const cachedMemberProfile = useMemo(() => {
@@ -413,8 +414,9 @@ function SupabaseClubAdminChatPage() {
               } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
               byMessage.set(r.message_id, list);
             }
-            const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-            const messages = page.messages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
+            const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+            const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+            const messages = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
             return { messages, hasOlderMessages: icpOlderCursorRef.current !== null };
           },
         }, clubAdminThreadScope(conversationId));
@@ -1054,8 +1056,9 @@ function SupabaseClubAdminChatPage() {
             } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
             byMessage.set(r.message_id, list);
           }
-          const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-          const older = page.messages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
+          const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+          const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+          const older = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
           return { older, nextCursor };
         },
       }, clubAdminThreadScope(conversationId));
