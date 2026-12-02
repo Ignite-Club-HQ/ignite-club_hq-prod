@@ -8,7 +8,7 @@ import { readVersionedClubNames, saveVersionedClubName, versionedClubNameScope }
 import { unwrapCandid } from "./features/candid";
 import type { PrivateProfileAuthorityResolver } from "./privateProfileAuthority";
 import type { PrivateProfileAudience } from './privateProfileAudience';
-import { capturePrivateProfileSession } from './privateProfileSession';
+import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 import { privateProfileSearchRehearsalEnabled } from './privateProfileSearchMode';
 import { isLoopbackRehearsalHost } from './accountReadAdapter.mjs';
 import { privateClubNameDisplaysEnabled } from './privateClubNameDisplayMode';
@@ -22,6 +22,52 @@ const FIELD = "display_name";
 export const NAME_NOT_SHARED_YET = 'Club name copy not saved yet.';
 const BATCH_SIZE = 100;
 const READ_TIMEOUT_MS = 6000;
+const CLUB_NAME_FALLBACK_TTL_MS = 5 * 60_000;
+const MAX_RECENT_CLUB_NAMES = 512;
+type RecentClubName = { name: string; ciphertext: Uint8Array; expiresAt: number };
+let recentClubNames = new WeakMap<FeatureBackendContext['identity'], Map<string, RecentClubName>>();
+onPrivateProfileSessionRetired(() => { recentClubNames = new WeakMap(); });
+
+/** Called only after the canister has authorised the exact audience and
+ * returned the current ciphertext. Reuse a display result, never a grant or
+ * another person's key. Restrict this to the OpenCloud DEV club read path. */
+function devClubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileAudience | undefined, field: string) {
+  if (field !== FIELD || audience?.kind !== 'club' || opencloudEnvironment() !== 'opencloud-dev'
+    || !devClubNameReleaseTarget(ctx.target)) return;
+  let entries = recentClubNames.get(ctx.identity);
+  if (!entries) {
+    entries = new Map();
+    recentClubNames.set(ctx.identity, entries);
+  }
+  const slot = JSON.stringify([
+    ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.pii_access_control,
+    audience.authority.toText(), audience.resource, audience.profile_revision.toString(),
+  ]);
+  const names = entries;
+  return {
+    read(subject: string, ciphertext: Uint8Array | number[]) {
+      const key = JSON.stringify([slot, subject]);
+      const stored = names.get(key);
+      if (!stored) return;
+      if (stored.expiresAt <= Date.now() || ciphertext.length !== stored.ciphertext.length ||
+          !ciphertext.every((byte, index) => byte === stored.ciphertext[index])) {
+        names.delete(key);
+        return;
+      }
+      return stored.name;
+    },
+    save(subject: string, ciphertext: Uint8Array | number[], name: string) {
+      if (!name || ciphertext.length === 0 || ciphertext.length > 4096) return;
+      const key = JSON.stringify([slot, subject]);
+      names.delete(key);
+      if (names.size >= MAX_RECENT_CLUB_NAMES) {
+        const oldest = names.keys().next().value;
+        if (oldest !== undefined) names.delete(oldest);
+      }
+      names.set(key, { name, ciphertext: Uint8Array.from(ciphertext), expiresAt: Date.now() + CLUB_NAME_FALLBACK_TTL_MS });
+    },
+  };
+}
 
 async function prepareOwnField(ctx: FeatureBackendContext, value: string): Promise<string> {
   const authority = ctx.target.canisterIds.pii_access_control;
@@ -106,7 +152,9 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     const name = names.get(ref.subject);
     if (!name) throw new Error('Private display name could not be unlocked yet.');
     if (ref.subject === caller) {
-      (await import('./ownPrivateName')).rememberOwnPrivateName(caller, name);
+      const { rememberOwnPrivateName } = await import('./ownPrivateName');
+      guard();
+      rememberOwnPrivateName(caller, name);
       if (options.scheduleBackfill !== false) {
         schedulePrivateOwnClubNameBackfill(ctx, caller, name);
         scheduleOwnAdminNameBackfill(ctx, caller, name);
@@ -345,7 +393,11 @@ export async function refreshPrivateOwnClubNames(
   // The original must decrypt to the exact owner-supplied name BEFORE
   // creating any missing copies. A saved copy is never a reason to infer
   // plaintext or forge a personal key for someone else.
-  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, assertActive: active });
+  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, {
+    fresh: true,
+    assertActive: active,
+    ...(opencloudEnvironment() === 'opencloud-dev' ? { retainOwnKey: true } : {}),
+  });
   active();
   const key = keys.get(subject);
   if (!key || new TextDecoder('utf-8', { fatal: true }).decode(IbeCiphertext.deserialize(Uint8Array.from(originalBytes)).decrypt(key)) !== value) throw new Error('Original private name changed.');
@@ -414,7 +466,16 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   const out = v2Scope?.authority.toText() === audience?.authority.toText() && v2Scope && audience
     ? await readVersionedClubNames(ctx, subjects, audience, active) : new Map<string, string>();
   active();
-  const validRows = rows.filter(row => !out.has(row.pii_id));
+  const fallbackCache = rows.some(row => row.master_key_id === 'vetkey-ibe-v1' && !out.has(row.pii_id))
+    ? devClubFallbackCache(ctx, audience, field) : undefined;
+  const validRows = rows.filter(row => {
+    if (out.has(row.pii_id)) return false;
+    if (row.master_key_id !== 'vetkey-ibe-v1') return true;
+    const name = fallbackCache?.read(row.pii_id, row.ciphertext);
+    if (!name) return true;
+    out.set(row.pii_id, name);
+    return false;
+  });
   if (!validRows.length) return out;
   const clubRows = validRows.filter(row => row.master_key_id?.startsWith('vetkey-club-names-'));
   if (clubRows.length && (!audience || audience.kind !== 'club' || field !== FIELD || clubRows.some(row => row.master_key_id !== `${CLUB_NAME_SCHEME_PREFIX}${audience.resource}`))) throw new Error('Invalid club name key scope.');
@@ -478,6 +539,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     try {
       const name = decoder.decode(IbeCiphertext.deserialize(Uint8Array.from(row.ciphertext)).decrypt(key));
       out.set(row.pii_id, name);
+      if (row.master_key_id === 'vetkey-ibe-v1') fallbackCache?.save(row.pii_id, row.ciphertext, name);
     } catch {
       // A malformed/wrong-key record is never displayed as ciphertext or a ref.
     }
@@ -710,7 +772,7 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
 const ownAdminNameBackfills = new Set<string>();
 /** In-flight passes; `rerun` records a request (e.g. a club join) that arrived
  * after discovery began, so it is never dropped. */
-const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean }>();
+const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean; name: string }>();
 /** In-place repeats of one owner request when the network drops it. */
 export const OWN_CLUB_NAME_IN_PLACE_RETRY_MS = [750, 2500, 6000] as const;
 /** Server refusals that repeating the identical request cannot change. */
@@ -747,13 +809,12 @@ function ownClubNameBackfillEnabled(ctx: FeatureBackendContext): boolean {
 function bindOwnClubNameHooks(): void {
   if (ownClubHooksBound) return;
   ownClubHooksBound = true;
-  void import('./privateProfileSession').then(({ onPrivateProfileSessionRetired }) => {
-    onPrivateProfileSessionRetired(() => {
-      lastOwnClubBackfill = undefined;
-      for (const timer of ownClubRetryTimers.values()) clearTimeout(timer);
-      ownClubRetryTimers.clear();
-    });
-  }).catch(() => {});
+  onPrivateProfileSessionRetired(() => {
+    lastOwnClubBackfill = undefined;
+    ownClubNameBackfills.clear();
+    for (const timer of ownClubRetryTimers.values()) clearTimeout(timer);
+    ownClubRetryTimers.clear();
+  });
   // Joining a club (invite, join link, new club) must share the person's
   // name with that club without needing another sign-in.
   void import('./roleGrantsMemo').then(({ onRoleGrantsChanged }) => {
@@ -782,22 +843,26 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
   const slot = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control}|${caller}`;
   lastOwnClubBackfill = { ctx, caller, name, at: Date.now() };
   const inFlight = ownClubNameBackfills.get(slot);
-  if (inFlight) { if (inFlight.started) inFlight.rerun = true; return; }
+  if (inFlight) {
+    if (inFlight.started) inFlight.rerun = true;
+    else inFlight.name = name;
+    return;
+  }
   const pendingRetry = ownClubRetryTimers.get(slot);
   if (pendingRetry) { clearTimeout(pendingRetry); ownClubRetryTimers.delete(slot); }
-  const pass = { started: false, rerun: false };
+  const pass = { started: false, rerun: false, name };
   ownClubNameBackfills.set(slot, pass);
-  let sessionActive: () => void = () => {};
-  try { sessionActive = capturePrivateProfileSession(); } catch { ownClubNameBackfills.delete(slot); return; }
+  const sessionActive = capturePrivateProfileSession();
   setTimeout(() => {
+    if (ownClubNameBackfills.get(slot) !== pass) return;
     pass.started = true;
-    void refreshPrivateOwnClubNames(ctx, name, async () => {
+    void refreshPrivateOwnClubNames(ctx, pass.name, async () => {
       const [{ getLiveMyRoleGrants }, { grantClubId }] = await Promise.all([
         import('./features/membership'), import('./crossGroupClubs'),
       ]);
       const grants = (await getLiveMyRoleGrants(ctx)) as unknown as Parameters<typeof grantClubId>[0][];
       return [...new Set(grants.map(grantClubId).filter((club): club is string => !!club))];
-    }).catch(error => {
+    }, sessionActive).catch(error => {
       console.warn('[profile] club name backfill skipped', error);
       // A changed sign-in never retries; the new session schedules its own.
       try { sessionActive(); } catch { return; }
@@ -806,10 +871,11 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
       if (wait === undefined) return;
       const timer = setTimeout(() => {
         ownClubRetryTimers.delete(slot);
-        runOwnClubNameBackfill(ctx, caller, name, attempt + 1, 0);
+        runOwnClubNameBackfill(ctx, caller, pass.name, attempt + 1, 0);
       }, wait);
       ownClubRetryTimers.set(slot, timer);
     }).finally(() => {
+      if (ownClubNameBackfills.get(slot) !== pass) return;
       ownClubNameBackfills.delete(slot);
       if (!pass.rerun) return;
       try { sessionActive(); } catch { return; }
