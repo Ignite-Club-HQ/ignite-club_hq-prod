@@ -36,7 +36,8 @@ it('fails closed without an audience and does not derive a key', async () => {
 
 it('publishes one epoch and decrypts for an offline peer on a fresh sign-in without any registered devices', async () => {
   const recipients = [alice, bob].map(principal => ({ principal, account: principal.toText(), generation: 1n }));
-  const saved: Array<{ epoch: bigint; account: string; generation: bigint; ciphertext: Uint8Array | number[] }> = [];
+  type SavedWrap = Extract<Awaited<ReturnType<Service['publish_dm_sign_in_audience']>>, { Ok: unknown }>['Ok'];
+  const saved: SavedWrap[] = [];
   const publish = vi.fn<Service['publish_dm_sign_in_audience']>(async (_id, _previous, wraps) => {
     for (const { recipient, ciphertext } of wraps) saved.push({ epoch: 1n, account: recipient.account, generation: recipient.generation, ciphertext });
     return { Ok: saved[0] };
