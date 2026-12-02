@@ -34,7 +34,13 @@ describe.runIf(process.env.IGNITE_NAME_EDIT_REPLICA === '1')('linked chat sender
       const context = (user: Principal) => ({
         identity: { getPrincipal: () => user },
         target: { alias: 'disposable-club-display', host: 'http://127.0.0.1:4943', networkKind: 'public_mainnet',
-          canisterIds: Object.fromEntries(Object.entries(services).map(([id, service]) => [id, service.canisterId.toText()])),
+          canisterIds: {
+            club_domain: services.club_domain.canisterId.toText(),
+            identity_access: services.identity_access.canisterId.toText(),
+            messaging_domain: services.messaging_domain.canisterId.toText(),
+            pii_access_control: services.pii_access_control.canisterId.toText(),
+            shard_router: services.shard_router.canisterId.toText(),
+          },
         },
       }) as unknown as FeatureBackendContext;
       const author = connect('identity_access', owner).actor;
