@@ -94,6 +94,18 @@ it('a pinned OpenCloud (DEV or PROD) save refreshes club name copies without a b
   expect(mocks.refresh).toHaveBeenCalledOnce();
   expect(mocks.refresh.mock.calls[0][1]).toBe('After');
 });
+it('queues an OpenCloud DEV name repair only after the encrypted profile is confirmed', async () => {
+  vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.clubActive.mockReturnValue(true);
+  const dev = { ...target, alias: 'opencloud-dev' };
+  mocks.set.mockRejectedValueOnce(Error('Profile write failed'));
+  await expect(saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, dev)).rejects.toThrow('publication');
+  expect(mocks.schedule).not.toHaveBeenCalled();
+  await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, dev);
+  expect(mocks.schedule).toHaveBeenCalledWith({ identity, target: dev }, subject, 'After');
+  expect(mocks.refresh).not.toHaveBeenCalled();
+});
 it('a failed club-copy refresh queues a fresh owner-authorized reconciliation', async () => {
   mocks.rehearsal.mockReturnValue(false);
   vi.stubEnv('IGNITE_LIVE_PRIVATE_CLUB_NAME_DISPLAYS', '1');
