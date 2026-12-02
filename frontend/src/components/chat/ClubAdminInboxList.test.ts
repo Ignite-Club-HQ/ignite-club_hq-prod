@@ -3,14 +3,16 @@ import { fetchClubAdminConversations } from "./ClubAdminInboxList";
 import { buildClubAdminInboxConversation } from "@/features/messaging/inbox/inboxConversationBuilders";
 
 const mock = vi.hoisted(() => ({
-  scope: vi.fn(), club: vi.fn(), threads: vi.fn(), latest: vi.fn(), profiles: vi.fn(), legacy: vi.fn(),
+  scope: vi.fn(), club: vi.fn(), memberships: vi.fn(), threads: vi.fn(), latest: vi.fn(), profiles: vi.fn(), legacy: vi.fn(),
+  icp: vi.fn(), from: vi.fn(),
 }));
-vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => true }));
+vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: mock.icp }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: { from: mock.from } }));
 vi.mock("@/live/privateClubNameDisplayMode", () => ({ privateClubNameDisplaysEnabled: () => true }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: mock.scope }));
 vi.mock("@/live/features/club", () => ({ getLiveClubProfile: mock.club }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: async () => [] }));
-vi.mock("@/live/features/homeFeed", () => ({ deriveLiveMemberships: () => ({ clubAdminClubIds: ["north", "south"] }) }));
+vi.mock("@/live/features/homeFeed", () => ({ deriveLiveMemberships: mock.memberships }));
 vi.mock("@/live/features/messaging", () => ({ listLiveClubAdminThreads: mock.threads, listLiveLatestMessagesPage: mock.latest }));
 vi.mock("@/live/relationshipProfileRead", () => ({ readRelationshipProfiles: mock.profiles }));
 vi.mock("@/lib/profileCache", () => ({ fetchProfilesWithCache: mock.legacy }));
@@ -19,7 +21,9 @@ const scope = { target: {}, identity: { getPrincipal: () => ({ toText: () => "vi
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.icp.mockReturnValue(true);
   mock.scope.mockImplementation((_feature, providers) => providers.icp(scope));
+  mock.memberships.mockReturnValue({ clubIds: ["north", "south"], clubAdminClubIds: ["north", "south"] });
   mock.club.mockImplementation(async (_ctx, id) => [{ name: id, logo_url: [] }]);
   mock.threads.mockImplementation(async (_ctx, club) => [{ id: `${club}-thread`, member: "member" }]);
   mock.latest.mockImplementation(async (_ctx, id) => ({
@@ -53,4 +57,59 @@ it("keeps the message and a neutral label if a club's name read is denied", asyn
   const south = rows.find(row => row.club_id === "south")!;
   expect(buildClubAdminInboxConversation({ conversation: south, currentUserId: "viewer" }).lastMessage?.author).toBe("Club admin");
   expect(mock.legacy).not.toHaveBeenCalled();
+});
+
+it("shows a non-admin member's sent thread with the club as the recipient", async () => {
+  mock.memberships.mockReturnValue({ clubIds: ["north"], clubAdminClubIds: [] });
+  mock.club.mockResolvedValue([{ name: "North Football Club", logo_url: ["club-logo"] }]);
+  mock.threads.mockResolvedValue([{ id: "north-own-thread", member: "viewer" }]);
+  mock.latest.mockResolvedValue({ messages: [{
+    sender: { toText: () => "viewer" }, body: "Can you help?", created_at_ms: 1_700_000_000_000n, attachment: [],
+  }] });
+  const [thread] = await fetchClubAdminConversations("viewer");
+  expect(mock.threads).toHaveBeenCalledExactlyOnceWith(scope, "north");
+  expect(mock.profiles).not.toHaveBeenCalled();
+  expect(buildClubAdminInboxConversation({ conversation: thread, currentUserId: "viewer" })).toMatchObject({
+    id: "north-own-thread", name: "North Football Club Admin", avatarUrl: "club-logo",
+    lastMessage: { text: "Can you help?", author: "You" },
+  });
+});
+
+it("omits an untouched club-admin thread from the member's inbox", async () => {
+  mock.memberships.mockReturnValue({ clubIds: ["north"], clubAdminClubIds: [] });
+  mock.threads.mockResolvedValue([{ id: "north-own-thread", member: "viewer" }]);
+  mock.latest.mockResolvedValue({ messages: [] });
+  expect(await fetchClubAdminConversations("viewer")).toEqual([]);
+});
+
+it("uses the existing email database policies to find a member's own club-admin message", async () => {
+  mock.icp.mockReturnValue(false);
+  mock.legacy.mockResolvedValue(new Map());
+  const date = "2026-11-20T18:00:00Z";
+  const rows: Record<string, Record<string, unknown>[]> = {
+    user_roles: [],
+    club_admin_conversations: [
+      { id: "mine", club_id: "north", member_user_id: "viewer", updated_at: date },
+      { id: "other", club_id: "north", member_user_id: "someone-else", updated_at: date },
+      { id: "outside-club-filter", club_id: "south", member_user_id: "viewer", updated_at: date },
+    ],
+    clubs: [{ id: "north", name: "North FC" }],
+    club_admin_messages: [{ conversation_id: "mine", author_id: "viewer", text: "Hello", created_at: date }],
+  };
+  mock.from.mockImplementation((table: string) => {
+    let records = rows[table];
+    const query = {
+      select: () => query,
+      eq: (key: string, value: string) => { records = records.filter(record => record[key] === value); return query; },
+      in: (key: string, values: string[]) => { records = records.filter(record => values.includes(String(record[key]))); return query; },
+      is: () => query,
+      order: async () => ({ data: records, error: null }),
+      then: (resolve: (value: { data: typeof records; error: null }) => void) => resolve({ data: records, error: null }),
+    };
+    return query;
+  });
+  const threads = await fetchClubAdminConversations("viewer", "north");
+  expect(threads.map(thread => thread.id)).toEqual(["mine"]);
+  expect(buildClubAdminInboxConversation({ conversation: threads[0], currentUserId: "viewer" }).name).toBe("North FC Admin");
+  expect(mock.scope).not.toHaveBeenCalled();
 });

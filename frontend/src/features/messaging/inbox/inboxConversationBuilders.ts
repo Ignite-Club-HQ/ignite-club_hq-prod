@@ -43,6 +43,8 @@ interface ClubAdminConversationSource {
   updated_at: string;
   member_name: string;
   member_avatar?: string | null;
+  club_name?: string | null;
+  club_logo?: string | null;
   last_text?: string | null;
   last_image?: string | null;
   last_created_at?: string | null;
@@ -190,13 +192,15 @@ export function buildDirectMessageInboxConversation<T extends DirectMessageSourc
 export function buildClubAdminInboxConversation(options: {
   conversation: ClubAdminConversationSource;
   currentUserId?: string;
+  unreadCount?: number;
 }): InboxConversation {
   const conversation = options.conversation;
+  const ownThread = !!options.currentUserId && conversation.member_user_id === options.currentUserId;
   return {
     type: "admin_group",
     ...inboxConversationIdentity("admin_group", conversation.id),
-    name: conversation.member_name,
-    avatarUrl: conversation.member_avatar,
+    name: ownThread ? `${conversation.club_name || "Club"} Admin` : conversation.member_name,
+    avatarUrl: ownThread ? conversation.club_logo : conversation.member_avatar,
     lastActivity: conversation.last_created_at || conversation.updated_at || "",
     lastMessage: conversation.last_created_at
       ? {
@@ -204,13 +208,13 @@ export function buildClubAdminInboxConversation(options: {
           author:
             conversation.last_author_id === options.currentUserId
               ? "You"
-              : conversation.last_author_name ?? (conversation.last_author_name === null && conversation.last_author_id !== conversation.member_user_id
+              : conversation.last_author_name ?? (ownThread || (conversation.last_author_name === null && conversation.last_author_id !== conversation.member_user_id)
                 ? "Club admin" : conversation.member_name),
           created_at: conversation.last_created_at,
           image_url: conversation.last_image,
         }
       : undefined,
-    unreadCount: 0,
+    unreadCount: options.unreadCount ?? 0,
     isMuted: false,
     category: "Admin Groups",
   };

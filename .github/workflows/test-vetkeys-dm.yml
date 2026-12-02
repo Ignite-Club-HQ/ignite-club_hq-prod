@@ -23,6 +23,8 @@ on:
       - 'frontend/src/pages/AccountPage*'
       - 'backend/identity_access/src/encryption_devices.rs'
       - 'frontend/src/pages/DirectMessagePage.tsx'
+      - 'frontend/src/pages/ClubAdminChatPage.tsx'
+      - 'frontend/src/components/chat/ClubAdminInboxList*'
       - 'frontend/scripts/test-vetkeys-dm-replica.mjs'
       - 'scripts/opencloud/dev-vetkeys-cost-readback*.mjs'
       - 'scripts/opencloud/dev-dm-cutover-policy*.mjs'
@@ -91,5 +93,6 @@ jobs:
           node scripts/test-vetkeys-dm-replica.mjs
           node scripts/test-messaging-completion-replica.mjs
           npm run test:single -- src/live/devPiiRecovery.test.ts src/live/threadEncryption.test.ts
+          npm run test:single -- src/components/chat/ClubAdminInboxList.test.ts src/features/messaging/inbox/inboxConversationBuilders.test.ts src/features/messaging/inbox/inboxUnifiedComposition.test.ts src/features/messaging/thread/clubAdminMessageRow.test.ts
           npm run test:single -- src/live/privateChat src/live/accountEncryptionPilot.test.ts src/live/accountEncryptionDeviceVault.test.ts src/live/accountEncryptionContent.test.ts src/live/protectedPiiDeviceCache.test.ts src/live/devNativeVetKeyCache.test.ts src/live/privateProfileNames.test.ts src/pages/AccountPage.test.tsx src/live/authBackendMode.emailAuthChoice.test.ts src/live/backendRouting.emailAuthClubs.test.ts src/live/icpPushMode.test.ts src/live/icpNativePush.test.ts src/test/icpDevNativeAuthority.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/features/messaging/inbox/encryptedOutgoingInbox.test.ts src/components/layout/DesktopMessagesRail.isolation.test.tsx src/components/chat/ChatMessage.encrypted.test.tsx src/components/chat/ConversationRow.encrypted.test.tsx src/components/chat/MessageActionSheet.characterization.test.tsx src/hooks/useAuth.logout.test.tsx src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts src/live/piiVetKeys.nativePhotos.test.ts src/live/internetIdentitySessionHealth.test.ts
           IGNITE_TEST_BACKEND_MODE=icp npm run test:single -- src/pages/AccountPage.test.tsx

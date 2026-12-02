@@ -953,7 +953,10 @@ function SupabaseClubAdminChatPage() {
     },
 
     onSuccess: (newMessage, variables, context) => {
-      if (isConfirmedDelivery(newMessage)) syncSendToVault(variables);
+      if (isConfirmedDelivery(newMessage)) {
+        syncSendToVault(variables);
+        void queryClient.invalidateQueries({ queryKey: ["club-admin-inbox", user?.id] });
+      }
       const sentReply = context?.previousReplyTarget;
       const row: ClubAdminMessage = {
         ...newMessage,

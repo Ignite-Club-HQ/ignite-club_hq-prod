@@ -1194,36 +1194,35 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  // The club's admin inbox: every member thread in the club, each paired with
-  // its owner (participants[0], the invariant ensure_club_admin_thread keeps).
-  // Only that club's admins (or the governor) get the list; everyone else
-  // receives an empty one.
+  // Club admins see inbox threads for their club. Other current members can
+  // discover only their own existing thread, without creating one on read.
   public shared ({ caller }) func list_club_admin_threads(club_id : Text) : async [{ id : Text; member : Principal }] {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
-    await admitAccount(caller);
-    auth(caller);
-    if (not valid(club_id)) return [];
-    let clubDomain = await clubDomainRef();
-    switch (clubDomain) {
-      case null { [] };
-      case (?cd) {
-        let configured = clubDomainCanister;
-        let admins = await cd.list_club_admins(club_id);
-        await admitAccount(caller);
-        if (configured != clubDomainCanister or isFenced(club_id)) Runtime.trap("Club authorization changed");
-        if (not admins.any(func(p) = p.equal(caller)) and not isGovernor(caller)) return [];
-        let prefix = clubAdminConversationId(club_id) # "-";
-        var out : [{ id : Text; member : Principal }] = [];
-        for (c in conversations.values()) {
-          if (Text.startsWith(c.id, #text prefix) and c.participants.size() > 0) {
-            out := out.concat([{ id = c.id; member = c.participants[0] }]);
+    if (not valid(club_id) or caller.isAnonymous() or not removalReceiver.enter(caller)) return [];
+    try {
+      await admitAccount(caller);
+      let configured = clubDomainCanister;
+      let ?cd = await clubDomainRef() else return [];
+      let admins = await (with timeout = 10) cd.list_club_admins(club_id);
+      await* requireChatClubMember(caller, club_id);
+      if (configured != clubDomainCanister or isFenced(club_id) or removalReceiver.denied(caller))
+        throw Error.reject("Club authorization changed");
+
+      let canListClub = isGovernor(caller) or admins.any(func p = p == caller);
+      let ownId = clubAdminThreadId(club_id, caller);
+      let results = List.empty<{ id : Text; member : Principal }>();
+      for (c in conversations.values()) {
+        if ((canListClub or c.id == ownId) and c.club_id == club_id and c.team_id == null and c.participants.size() > 0) {
+          let owner = c.participants[0];
+          if ((canListClub or owner == caller) and c.id == clubAdminThreadId(club_id, owner) and not isGroupDeleted(c.id)) {
+            List.add(results, { id = c.id; member = owner });
           };
         };
-        out
       };
-    };
+      List.toArray(results)
+    } finally { removalReceiver.leave(caller) };
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
