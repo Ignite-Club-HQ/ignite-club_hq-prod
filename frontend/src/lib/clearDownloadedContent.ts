@@ -14,12 +14,12 @@ export async function clearDownloadedContent(): Promise<void> {
   clearMediaCache();
   clearClubTeamCache();
   forgetSavedQueryCopies();
-  const [photos, queries, signedUrls] = await Promise.all([
+  const [photos, queries, signedUrls, nativeKeys] = await Promise.all([
     import('@/live/deviceMediaCache'), import('./icpQueryCachePersist'),
-    import('@/hooks/useSignedPhotoUrl'),
+    import('@/hooks/useSignedPhotoUrl'), import('@/live/devNativeVetKeyCache'),
   ]);
   signedUrls.clearSignedUrlCache();
   photos.clearStoredDeviceKeys();
-  await Promise.all([photos.clearDeviceCachedPhotos(), queries.clearPersistedIcpQueryCache()]);
+  await Promise.all([photos.clearDeviceCachedPhotos(), queries.clearPersistedIcpQueryCache(), nativeKeys.clearDevNativeVetKeyCache()]);
   clearDeviceReadCacheStorage();
 }

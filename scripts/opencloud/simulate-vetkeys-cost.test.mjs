@@ -13,7 +13,26 @@ test('projections use the configured native delegation lifetime and are repeatab
     assert.ok(scenario.futureAllChats.paid.chat >= scenario.candidateDmOnly.paid.chat);
     assert.equal(scenario.candidateDmOnly.paid.individualNames, scenario.currentDmOnly.paid.individualNames);
     assert.equal(scenario.candidateDmOnly.paid.photos, scenario.currentDmOnly.paid.photos);
+    assert.ok(scenario.nativePiiDmOnly.paidTotal < scenario.candidateDmOnly.paidTotal);
+    assert.equal(scenario.nativePiiDmOnly.paid.chat, scenario.candidateDmOnly.paid.chat);
+    assert.equal(scenario.nativePiiAllChats.paid.chat, scenario.futureAllChats.paid.chat);
+    assert.equal(scenario.nativePiiDmOnly.paid.individualNames, scenario.candidateDmOnly.paid.individualNames);
   }
+});
+
+test('native PII survives renewal; logout, reinstall and expiry require the authenticated relay again', () => {
+  const regular = { member: 1, canCache: true, restart: true, renew: false, names: true, dm: true, photos: true };
+  const trace = [
+    { ...regular, day: 0 },
+    { ...regular, day: 8, renew: true },
+    { ...regular, day: 29 },
+    { ...regular, day: 30 },
+    { ...regular, day: 40, renew: true, reset: true },
+  ];
+  const result = replay(trace, { protectNativeKeys: true, preserveNativePii: true });
+  assert.deepEqual(result.paid, { chat: 3, clubNames: 3, individualNames: 0, photos: 3 });
+  assert.equal(result.observed.deviceVaultResets, 1);
+  assert.equal(result.observed.nativeCacheHits, 6);
 });
 
 test('a native restart can reuse the same session key but a sign-in renewal cannot', () => {

@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   platform: 'ios',
   environment: 'opencloud-dev',
   identity: null as Identity | null,
-  value: null as unknown,
+  values: new Map<string, unknown>(),
   get: vi.fn(),
   set: vi.fn(),
   remove: vi.fn(),
@@ -26,16 +26,20 @@ vi.mock('@aparajita/capacitor-secure-storage', () => ({
   SecureStorage: { get: state.get, set: state.set, remove: state.remove },
 }));
 
-const target = { host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net', canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai' } };
 const relay = 'ekzhk-jaaaa-aaac5-aadya-cai';
+const target = { host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net', canisterIds: {
+  identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', pii_access_control: relay,
+} };
 const dm = { kind: 'dm-sign-in' as const };
 const names = { kind: 'club-name' as const, authority: 'him2v-zqaaa-aaac5-aadta-cai', club: 'test-club' };
+const photos = { kind: 'club-photo' as const, club: names.club };
+const ownName = { kind: 'own-display-name' as const };
 const syntheticKey = { serialize: () => new Uint8Array(48).fill(23) } as VetKey;
 const root = Ed25519KeyIdentity.generate(new Uint8Array(32).fill(1));
 
-async function login(expires = new Date(Date.now() + 120_000)) {
+async function login(expires = new Date(Date.now() + 120_000), account = root) {
   const signer = Ed25519KeyIdentity.generate();
-  const chain = await DelegationChain.create(root, signer.getPublicKey(), expires);
+  const chain = await DelegationChain.create(account, signer.getPublicKey(), expires);
   const identity = DelegationIdentity.fromDelegation(signer, chain);
   state.identity = identity;
   return { identity, signer, chain };
@@ -46,10 +50,11 @@ beforeEach(() => {
   state.platform = 'ios';
   state.environment = 'opencloud-dev';
   state.identity = null;
-  state.value = null;
-  state.get.mockReset().mockImplementation(async () => state.value);
-  state.set.mockReset().mockImplementation(async (_key, value) => { state.value = value; });
-  state.remove.mockReset().mockImplementation(async () => { state.value = null; });
+  localStorage.clear();
+  state.values.clear();
+  state.get.mockReset().mockImplementation(async (key: string) => state.values.get(key));
+  state.set.mockReset().mockImplementation(async (key: string, value) => { state.values.set(key, value); });
+  state.remove.mockReset().mockImplementation(async (key: string) => { state.values.delete(key); });
 });
 afterEach(async () => {
   state.platform = 'ios';
@@ -87,8 +92,48 @@ describe('DEV native vetKey cache', () => {
     retirePrivateProfileSession();
     await pending;
     await clearDevNativeVetKeyCache();
-    expect(state.value).toBeNull();
+    expect(state.values.size).toBe(0);
     expect(state.set).toHaveBeenCalledOnce();
+  });
+
+  it.each(['ios', 'android'])('restores only matching PII across routine delegation renewal on %s', async platform => {
+    state.platform = platform;
+    const { identity } = await login();
+    for (const purpose of [dm, names, photos, ownName]) {
+      await devNativeVetKeySlot(identity, target, relay, purpose)!.save(syntheticKey);
+    }
+    const renewed = (await login()).identity;
+    for (const purpose of [names, photos, ownName]) {
+      await expect(devNativeVetKeySlot(renewed, target, relay, purpose)!.read()).resolves.toEqual(syntheticKey.serialize());
+    }
+    await expect(devNativeVetKeySlot(renewed, target, relay, dm)!.read()).resolves.toBeUndefined();
+    await expect(devNativeVetKeySlot(renewed, target, relay, { ...photos, club: 'other-club' })!.read()).resolves.toBeUndefined();
+    expect(devNativeVetKeySlot(renewed, target, relay, { ...names, authority: 'ed2mw-7iaaa-aaac5-aadzq-cai' })).toBeUndefined();
+    expect(devNativeVetKeySlot(renewed, target, 'fjvom-5yaaa-aaac5-aad6q-cai', photos)).toBeUndefined();
+    const other = (await login(undefined, Ed25519KeyIdentity.generate())).identity;
+    await expect(devNativeVetKeySlot(other, target, relay, photos)!.read()).resolves.toBeUndefined();
+  });
+
+  it('blocks reuse after explicit retirement even if native deletion fails', async () => {
+    const { identity } = await login();
+    await devNativeVetKeySlot(identity, target, relay, photos)!.save(syntheticKey);
+    state.remove.mockRejectedValue(new Error('Storage unavailable'));
+    retirePrivateProfileSession();
+    expect(state.values.size).toBe(1);
+    const relogin = (await login()).identity;
+    const slot = devNativeVetKeySlot(relogin, target, relay, photos)!;
+    await expect(slot.read()).resolves.toBeUndefined();
+    await slot.save(syntheticKey);
+    await expect(slot.read()).resolves.toEqual(syntheticKey.serialize());
+  });
+
+  it('expires a PII copy 30 days after derivation even with a valid new delegation', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { identity } = await login();
+    await devNativeVetKeySlot(identity, target, relay, names)!.save(syntheticKey);
+    vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const renewed = (await login()).identity;
+    await expect(devNativeVetKeySlot(renewed, target, relay, names)!.read()).resolves.toBeUndefined();
   });
 
   it('fails safely for expired sessions, browser, PROD, and unknown authority', async () => {

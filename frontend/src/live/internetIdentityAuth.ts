@@ -587,6 +587,7 @@ export async function resumeInternetIdentitySession(): Promise<InternetIdentityS
  * Feature repositories routed to ICP use this to authenticate canister calls.
  */
 export async function getCurrentInternetIdentity(): Promise<Identity | null> {
+  if (signOutRequested) return null;
   if (!activeClient) {
     // Cold start: home/chat screens can ask for the identity before the
     // warm-up effect has finished building the auth client. When this device
@@ -615,8 +616,9 @@ export async function getCurrentInternetIdentity(): Promise<Identity | null> {
     // getIdentity() waits for the client's async restore from storage;
     // checking isAuthenticated() first can answer "no" during that window and
     // make a perfectly valid session look expired.
-    const identity = await activeClient.getIdentity();
-    if (!activeClient.isAuthenticated()) return null;
+    const client = activeClient;
+    const identity = await client.getIdentity();
+    if (signOutRequested || activeClient !== client || !client.isAuthenticated()) return null;
     const principal = identity.getPrincipal();
     if (principal.isAnonymous() || principal.toText() === "2vxsx-fae") return null;
     observePrivateProfilePrincipal(principal.toText());
