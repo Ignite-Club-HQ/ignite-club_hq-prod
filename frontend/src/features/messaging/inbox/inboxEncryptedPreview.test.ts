@@ -6,7 +6,7 @@ vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: asyn
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: async () => [], listLiveMembershipTeams: vi.fn() }));
-vi.mock("@/live/features/messaging", () => ({ listLiveLatestMessagesPage: f.latest, readMyRecentLiveConversations: f.recent,
+vi.mock("@/live/features/messaging", () => ({ readLiveInboxMessagePreview: f.latest, readMyRecentLiveConversations: f.recent,
   getLiveDirectConversation: vi.fn() }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) =>
   handlers.icp({ target: { canisterIds: {} }, identity: { getPrincipal: () => ({ toText: () => "me" }) } }) }));

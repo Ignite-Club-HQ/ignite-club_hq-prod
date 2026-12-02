@@ -5,6 +5,9 @@ import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
 import type { ChatRecord } from "../threadEncryption";
+import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
+import { capturePrivateProfileSession } from "../privateProfileSession";
+import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
 import {
   traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
@@ -16,9 +19,11 @@ async function openThreadRows<T extends ChatRecord>(
   ctx: FeatureBackendContext, rows: T[], previewOnly = false,
 ): Promise<T[]> {
   if (!threadEncryptionBuild() || !rows.some(row => isEncryptedThreadBody(row.body))) return rows;
+  const active = capturePrivateProfileSession();
   const [{ decryptThreadRecord }, { canisterId }] = await Promise.all([
     import("../threadEncryption"), connectLiveMessagingDomain(ctx.target, ctx.identity),
   ]);
+  active();
   return Promise.all(rows.map(row => decryptThreadRecord(ctx, canisterId, row, previewOnly)));
 }
 
@@ -236,6 +241,8 @@ export function warmLiveLatestMessagesPage(ctx: FeatureBackendContext, conversat
   const key = warmKey(ctx, conversationId, limit);
   const hit = warmLatestPages.get(key);
   if (hit && Date.now() - hit.at < WARM_PAGE_TTL_MS) return hit.page;
+  const opening = latestPageInflight.get(`${key}|latest`);
+  if (opening) return opening;
   const page = readLatestMessagesPage(ctx, conversationId, null, limit);
   warmLatestPages.set(key, { at: Date.now(), page });
   if (warmLatestPages.size > 50) warmLatestPages.delete(warmLatestPages.keys().next().value as string);
@@ -244,27 +251,56 @@ export function warmLiveLatestMessagesPage(ctx: FeatureBackendContext, conversat
 }
 export function clearWarmLiveLatestPages(): void { warmLatestPages.clear(); latestPageInflight.clear(); resetLiveOpenFreshness(); }
 
+/** Read one authorized inbox row. Cleartext stays in the session's preview cache. */
+export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, conversationId: string) {
+  const active = capturePrivateProfileSession();
+  const page: MessagePage = await readLatestMessagesPage(ctx, conversationId, null, 1);
+  active();
+  const message = page.messages[0];
+  if (!message) return null;
+  if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
+  if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
+  const ref = threadPreviewRef(ctx, message);
+  return {
+    message: { ...message, body: "" },
+    encrypted_thread_preview: ref,
+    unlock: async () => {
+      active();
+      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message]);
+    },
+  };
+}
+
 export async function listLiveLatestMessagesPage(
   ctx: FeatureBackendContext,
   conversationId: string,
   before: number | null,
   limit: number,
 ) {
+  const active = capturePrivateProfileSession();
+  const open = (page: Awaited<ReturnType<typeof readLatestMessagesPage>>) => {
+    active();
+    return openThreadPage(ctx, page, limit === 1);
+  };
   if (before === null) {
     const key = warmKey(ctx, conversationId, limit);
     const hit = warmLatestPages.get(key);
     warmLatestPages.delete(key);
     if (hit && Date.now() - hit.at < WARM_PAGE_TTL_MS) {
       if (limit > 1) traceReadStart(conversationId);
-      try { const warm = (await hit.page); if (limit > 1) { traceConnected(conversationId); traceReadDone(conversationId, "warm"); } return await openThreadPage(ctx, warm as Awaited<ReturnType<typeof readLatestMessagesPage>>, limit === 1); } catch { /* fall through to a fresh read */ }
+      try {
+        const warm = await hit.page;
+        if (limit > 1) { traceConnected(conversationId); traceReadDone(conversationId, "warm"); }
+        return open(warm as Awaited<ReturnType<typeof readLatestMessagesPage>>);
+      } catch { active(); /* Only a live session may fall through to a fresh read. */ }
     }
   }
   const key = `${warmKey(ctx, conversationId, limit)}|${before ?? 'latest'}`;
   const existing = latestPageInflight.get(key);
-  if (existing) return openThreadPage(ctx, await existing, limit === 1);
+  if (existing) return open(await existing);
   const read = readLatestMessagesPage(ctx, conversationId, before, limit);
   latestPageInflight.set(key, read);
-  try { return await openThreadPage(ctx, await read, limit === 1); }
+  try { return await open(await read); }
   finally { if (latestPageInflight.get(key) === read) latestPageInflight.delete(key); }
 }
 
@@ -418,6 +454,7 @@ async function sendLiveMessageOnce(
   attachment?: LiveMessageAttachment | null,
   replyToId?: string | null,
 ) {
+  const active = capturePrivateProfileSession();
   const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   // The canister rejects an empty body and ids over 128 chars. Photo-only
   // messages send a single space; long photo addresses get a short digest id
@@ -448,7 +485,8 @@ async function sendLiveMessageOnce(
     if (sent.sender.toText() !== ctx.identity.getPrincipal().toText() || sent.conversation_id !== conversationId ||
         sent.idempotency_key !== idempotencyKey) throw new Error("Encrypted send receipt did not match");
     if (sent.body === safeBody) {
-      (await import("../threadEncryption")).rememberThreadPreview(ctx, canisterId, conversationId, sent.sequence, clearBody);
+      active();
+      rememberThreadPreview(ctx, sent, clearBody);
       return { ...sent, body: clearBody };
     }
     const [existing] = await openThreadRows(ctx, [sent]);

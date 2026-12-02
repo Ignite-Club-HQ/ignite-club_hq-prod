@@ -1,3 +1,5 @@
+import type { ThreadPreviewRef } from "@/live/threadPreviewMemory";
+
 export type InboxConversationType =
   | "club"
   | "team"
@@ -17,6 +19,7 @@ export interface InboxPreviewMessage {
   image_url?: string | null;
   is_announcement?: boolean;
   encrypted_preview_loading?: boolean;
+  encrypted_thread_preview?: ThreadPreviewRef;
 }
 
 export interface InboxConversation {

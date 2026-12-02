@@ -13,7 +13,8 @@ import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
-import { listLiveLatestMessagesPage } from "@/live/features/messaging";
+import { readLiveInboxMessagePreview } from "@/live/features/messaging";
+import type { ThreadPreviewRef } from "@/live/threadPreviewMemory";
 import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
@@ -39,16 +40,19 @@ async function getIcpFeatureBackendContext(): Promise<FeatureBackendContext> {
   return { identity, target: getActiveIcpTarget() };
 }
 
-/**
- * Fetches the most recent message body for each club/team-scoped ICP
- * conversation and groups it by the scope id (the conversation id doubles
- * as the club/team id for these conversations — the same convention
- * `useUnreadMessageCounts`/`unreadMessageCounts.ts` rely on for the
- * `my_unread_counts` buckets). `recent_conversations` only reports the
- * latest sequence number, so each scope id's actual message body is fetched
- * with a one-row `list_messages_page` call cursored just before that
- * sequence.
- */
+type LivePreview = NonNullable<Awaited<ReturnType<typeof readLiveInboxMessagePreview>>>;
+
+/** Reuse the ciphertext just read for the latest inbox row. Warm one key per
+ * chat category so a fresh sign-in never unlocks every conversation. */
+function warmLatestEncryptedPreview(previews: Iterable<LivePreview>) {
+  let latest: LivePreview | undefined;
+  for (const row of previews) {
+    if (row.unlock && (!latest || latest.message.created_at_ms < row.message.created_at_ms)) latest = row;
+  }
+  void latest?.unlock?.().catch(() => undefined);
+}
+
+/** Read the newest message for each member club or team from its owning group. */
 async function fetchIcpLatestMessagesByScope(
   ctx: FeatureBackendContext,
   scopeIds: ReadonlySet<string>,
@@ -58,33 +62,22 @@ async function fetchIcpLatestMessagesByScope(
   // Read known member scopes directly: legacy club chats have inferred kinds,
   // and the recent rail is capped. Message reads enforce canister access.
 
-  const latestByScope = new Map<string, { body: string; createdAtMs: number; sender: any; imageUrl: string | null }>();
+  const latestByScope = new Map<string, LivePreview>();
   await Promise.all(
     Array.from(scopeIds).map(async (scopeId) => {
       try {
-        // Newest-first read: the newest message is page[0]. (The old forward
-        // read cursored on the sequence number, which the canister treats as
-        // a different cursor, so it returned nothing and previews vanished.)
-        // Each chat is read from its own club's group.
-        const page: any = await readContentInScope(ctx, "messaging", kind === "team" ? { teamId: scopeId } : { clubId: scopeId },
-          (scoped) => listLiveLatestMessagesPage(scoped, scopeId, null, 1));
-        const message = page.messages?.[0];
-        if (!message) return;
-        const attachment = message.attachment?.[0] ?? null;
-        latestByScope.set(scopeId, {
-          body: (message.body ?? "").trim(),
-          createdAtMs: Number(message.created_at_ms),
-          sender: message.sender,
-          imageUrl: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-        });
+        const preview = await readContentInScope(ctx, "messaging", kind === "team" ? { teamId: scopeId } : { clubId: scopeId },
+          (scoped) => readLiveInboxMessagePreview(scoped, scopeId));
+        if (preview) latestByScope.set(scopeId, preview);
       } catch {
         // One unreadable chat must not blank every other preview.
       }
     }),
   );
+  warmLatestEncryptedPreview(latestByScope.values());
 
   const senderIds = Array.from(new Set(
-    Array.from(latestByScope.values()).map((entry) => entry.sender.toText()),
+    Array.from(latestByScope.values()).map(({ message }) => message.sender.toText()),
   ));
   // Missing sender names must not discard successfully fetched photos.
   const profiles = senderIds.length > 0 ? await listLiveProfilesByIds(ctx, senderIds).catch(() => []) : [];
@@ -95,12 +88,14 @@ async function fetchIcpLatestMessagesByScope(
   }
 
   const latestMessages: Record<string, InboxPreview> = {};
-  for (const [scopeId, entry] of latestByScope) {
+  for (const [scopeId, { message, encrypted_thread_preview }] of latestByScope) {
+    const attachment = message.attachment[0];
     latestMessages[scopeId] = {
-      text: entry.body,
-      author: nameByPrincipal[entry.sender.toText()] ?? "",
-      created_at: new Date(entry.createdAtMs).toISOString(),
-      image_url: entry.imageUrl,
+      text: message.body.trim(),
+      author: nameByPrincipal[message.sender.toText()] ?? "",
+      created_at: new Date(Number(message.created_at_ms)).toISOString(),
+      image_url: attachment?.kind === "image" ? (attachment.url[0] ?? attachment.ref_id) : null,
+      ...(encrypted_thread_preview && { encrypted_thread_preview }),
     };
   }
   return latestMessages;
@@ -134,6 +129,7 @@ type InboxPreview = {
   created_at: string;
   image_url?: string | null;
   is_announcement?: boolean;
+  encrypted_thread_preview?: ThreadPreviewRef;
 };
 
 interface InboxDataClient {
@@ -417,20 +413,24 @@ async function fetchIcpChatGroupsWithMessages() {
   await import("@/live/groupDispatch").then(({ clubDispatch }) =>
     clubDispatch.remember("conversation", groups.map((g) => [g.id, g.club_id] as const))).catch(() => undefined);
   const latestMessages: Record<string, InboxPreview> = {};
+  const protectedPreviews: LivePreview[] = [];
   await Promise.all(groups.map(async (group) => {
     try {
-      const page: any = await readContentInScope(ctx, "messaging", { clubId: group.club_id }, (scoped) => listLiveLatestMessagesPage(scoped, group.id, null, 1));
-      const m = page.messages?.[0];
-      if (!m) return;
-      const att = m.attachment?.[0] ?? null;
+      const preview = await readContentInScope(ctx, "messaging", { clubId: group.club_id }, (scoped) => readLiveInboxMessagePreview(scoped, group.id));
+      if (!preview) return;
+      const { message, encrypted_thread_preview } = preview;
+      if (preview.unlock) protectedPreviews.push(preview);
+      const att = message.attachment[0];
       latestMessages[group.id] = {
-        text: (m.body ?? "").trim(),
-        author_display_name: null,
-        created_at: new Date(Number(m.created_at_ms)).toISOString(),
-        image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
-      } as unknown as InboxPreview;
+        text: message.body.trim(),
+        author: "",
+        created_at: new Date(Number(message.created_at_ms)).toISOString(),
+        image_url: att?.kind === "image" ? (att.url[0] ?? att.ref_id) : null,
+        ...(encrypted_thread_preview && { encrypted_thread_preview }),
+      };
     } catch { /* one unreadable chat must not blank the rest */ }
   }));
+  warmLatestEncryptedPreview(protectedPreviews);
   return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
 }
 

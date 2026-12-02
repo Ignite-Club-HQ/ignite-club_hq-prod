@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FeatureBackendContext } from "./featureRouter";
 import { retirePrivateProfileSession } from "./privateProfileSession";
 import { decryptThreadRecord, decryptThreadText, encryptThreadText } from "./threadEncryption";
+import { readThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
+import { readLiveInboxMessagePreview } from "./features/messaging";
 
 const mocked = vi.hoisted(() => ({
   messaging: vi.fn(), relay: vi.fn(), unwrap: vi.fn(), build: true,
@@ -85,4 +87,29 @@ it("refuses a redirected authority, a claimed sender, and a key released after l
   await assertion;
   mocked.build = false;
   await expect(decryptThreadText(writer, messaging, binding, sealed)).rejects.toThrow("unavailable");
+});
+
+it("warms the inbox using the same authorized ciphertext and reuses its key on thread open", async () => {
+  const body = await encryptThreadText(context(alice), messaging, binding, "latest encrypted text");
+  const row = { conversation_id: binding.conversation, sender: alice, reply_to_id: [binding.reply] as [string],
+    idempotency_key: binding.key, body, sequence: 2n };
+  const open = vi.fn().mockResolvedValue({ Ok: { page: { messages: [row], latest_sequence: [2n] } } });
+  mocked.messaging.mockResolvedValue({ canisterId: messaging, actor: { open_conversation: open } });
+  const reader = context(bob);
+  const preview = await readLiveInboxMessagePreview(reader, binding.conversation);
+  expect(preview?.message.body).toBe("");
+  expect(readThreadPreview(preview?.encrypted_thread_preview)).toBeUndefined();
+  expect(open).toHaveBeenCalledExactlyOnceWith(binding.conversation, 1);
+  expect(saved).not.toHaveBeenCalled();
+  await preview?.unlock?.();
+  expect(readThreadPreview(preview?.encrypted_thread_preview)).toBe("latest encrypted text");
+  expect(readThreadPreview(threadPreviewRef(context(alice), row))).toBeUndefined();
+  expect(readThreadPreview(threadPreviewRef(reader, { ...row, edited_at_ms: [99n] }))).toBeUndefined();
+  await decryptThreadRecord(reader, messaging, row);
+  expect(open).toHaveBeenCalledOnce();
+  expect(saved).toHaveBeenCalledOnce();
+  expect(derive).not.toHaveBeenCalled();
+  retirePrivateProfileSession();
+  expect(readThreadPreview(preview?.encrypted_thread_preview)).toBeUndefined();
+  await expect(preview?.unlock?.()).rejects.toThrow("session retired");
 });
