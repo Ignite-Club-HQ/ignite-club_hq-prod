@@ -11,7 +11,7 @@ import { connectLivePiiAccessControl } from './domains';
 import { opencloudEnvironment, opencloudPinnedTarget } from './opencloudEnvironment';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 import type { DeviceVaultMaterial, EncryptionVaultScope } from './accountEncryptionDeviceVault';
-import { retireProtectedPiiDeviceVault, useProtectedPiiDeviceVault } from './protectedPiiDeviceCache';
+import { installProtectedPiiDeviceVault, retireProtectedPiiDeviceVault } from './protectedPiiDeviceCache';
 
 const encoder = new TextEncoder();
 type Signer = Pick<Ed25519KeyIdentity, 'getPublicKey' | 'sign'>;
@@ -233,7 +233,7 @@ export class AccountEncryptionPilot {
       const active = this.assertActive;
       const principal = this.scope.principal.toText();
       const device = devicePublicKey(signer);
-      useProtectedPiiDeviceVault({ principal, account: state.account_id, generation: state.registry.key_generation, key: wrappingKey,
+      installProtectedPiiDeviceVault({ principal, account: state.account_id, generation: state.registry.key_generation, key: wrappingKey,
         authorize: async () => {
           active();
           const latest = await unwrapCandid(authority.read_my_encryption_devices(), 'Verify saved device');

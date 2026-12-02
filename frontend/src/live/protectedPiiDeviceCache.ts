@@ -12,7 +12,7 @@ type PendingVault = Vault & { pending?: Promise<boolean> };
 let vault: PendingVault | undefined;
 let legacyCleaned = false;
 
-export function useProtectedPiiDeviceVault(next: Vault): void { vault = { ...next }; }
+export function installProtectedPiiDeviceVault(next: Vault): void { vault = { ...next }; }
 export function retireProtectedPiiDeviceVault(): void { vault = undefined; }
 onPrivateProfileSessionRetired(retireProtectedPiiDeviceVault);
 

@@ -2,7 +2,7 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from './deviceMediaCache';
 import { retirePrivateProfileSession } from './privateProfileSession';
-import { useProtectedPiiDeviceVault } from './protectedPiiDeviceCache';
+import { installProtectedPiiDeviceVault } from './protectedPiiDeviceCache';
 
 vi.mock('./opencloudEnvironment', () => ({ opencloudEnvironment: () => 'opencloud-dev' }));
 
@@ -12,7 +12,7 @@ const data = new Uint8Array(48).fill(50);
 
 async function install(authorize = vi.fn(async () => true), generation = 1n) {
   const key = await crypto.subtle.importKey('raw', new Uint8Array(32).fill(4), 'AES-GCM', false, ['encrypt', 'decrypt']);
-  useProtectedPiiDeviceVault({ account: 'account-a', principal: 'principal-a', key, generation, authorize });
+  installProtectedPiiDeviceVault({ account: 'account-a', principal: 'principal-a', key, generation, authorize });
   return authorize;
 }
 

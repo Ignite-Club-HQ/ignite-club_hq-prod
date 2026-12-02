@@ -1294,7 +1294,7 @@ persistent actor class Main(governorInit : Principal) = this {
       vetkeys_dm_threads.remove(id);
       vetkeys_dm_reactions.remove(id);
       dm_account_audiences.remove(id);
-      dm_account_jobs.remove(id);
+      purgeDmSchedules(id);
     };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
@@ -2391,7 +2391,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (conversation in conversations.values()) {
       if (conversation.club_id == "dm" and conversation.team_id == null and conversation.participants.any(func p = p == caller)) {
         dm_account_audiences.remove(conversation.id);
-        dm_account_jobs.remove(conversation.id);
+        purgeDmSchedules(conversation.id);
         switch (vetkeys_dm_threads.get(conversation.id)) {
           case (?thread) {
             removed += thread.rows.size();
@@ -7199,6 +7199,20 @@ persistent actor class Main(governorInit : Principal) = this {
   transient var dmScheduleTimer : ?Nat = null;
   transient var dmScheduleBusy = false;
 
+  func removeDmScheduleReferences(at : Nat64, remove : (DmAccountSchedule.Reference) -> Bool) {
+    let ?queued = dm_account_due.get(at) else return;
+    let rest = queued.filter(func reference = not remove(reference));
+    if (rest.size() == 0) dm_account_due.remove(at) else dm_account_due.add(at, rest)
+  };
+
+  func purgeDmSchedules(conversation : Text) {
+    let ?thread = dm_account_jobs.get(conversation) else return;
+    for ((_, job) in thread.entries()) {
+      if (job.status == #Pending) removeDmScheduleReferences(job.at, func reference = reference.conversation == conversation);
+    };
+    dm_account_jobs.remove(conversation);
+  };
+
   func armDmSchedule<system>() {
     if (not dmAccountTrial or dmScheduleBusy) return;
     switch (dmScheduleTimer) { case (?timer) Timer.cancelTimer(timer); case null {} };
@@ -7231,8 +7245,7 @@ persistent actor class Main(governorInit : Principal) = this {
         thread.add(reference.job_key, { job with status = switch (result) { case (#Ok(_)) #Sent; case (#Err(_)) #Reencrypt } });
       };
     };
-    if (batch.size() == bucket.size()) dm_account_due.remove(at)
-    else dm_account_due.add(at, Iter.toArray(bucket.values().drop(batch.size())))
+    removeDmScheduleReferences(at, func reference = batch.any(func sent = sent == reference))
   };
 
   public shared ({ caller }) func schedule_account_dm(id : Text, at : Nat64, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
@@ -7272,6 +7285,8 @@ persistent actor class Main(governorInit : Principal) = this {
       if (job.status == #Cancelled) return #Ok;
       if (job.status != #Pending) return #Err("Scheduled DM already settled");
       thread.add(key, { job with status = #Cancelled });
+      removeDmScheduleReferences(job.at, func reference = reference.conversation == id and reference.job_key == key);
+      armDmSchedule<system>();
       #Ok
     } catch (_) { #Err("Account-encrypted scheduling denied") } finally { removalReceiver.leave(caller) }
   };
