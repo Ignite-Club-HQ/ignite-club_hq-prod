@@ -1,12 +1,13 @@
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
+import type { ActorCalls } from "../features/candid";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
 import { dmAudienceRecord, type DmAccountCrypto } from './dmAccountCrypto';
 import { decodeDmContent, decodeDmReaction, DmAccessError, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
 export { DmAccessError } from "./encryptedDmContent";
 
-export type VetKeysMessagingService = Pick<_SERVICE,
+export type VetKeysMessagingService = ActorCalls<_SERVICE,
   "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
-  Partial<Pick<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
+  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
 type Cursor = Parameters<VetKeysMessagingService["read_dm_vetkeys"]>[1];
 type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1];
 type Reply<T> = { Ok: T } | { Err: string };
