@@ -84,7 +84,14 @@ describe("SDK message encryption and in-memory key lifetime", () => {
       next_sequence: [],
       reactions: [[{ message_id: "first", sender: authority, revision: 1n, ciphertext: new Uint8Array([2]) }]],
     } });
-    const transport = new VetKeysDmTransport({ read_dm_vetkeys: read } as VetKeysMessagingService, keys, "dm");
+    const messaging: VetKeysMessagingService = {
+      read_dm_vetkeys: read,
+      read_dm_vetkeys_message: vi.fn(),
+      send_dm_vetkeys: vi.fn(),
+      read_dm_vetkeys_reactions: vi.fn(),
+      set_dm_vetkeys_reaction: vi.fn(),
+    };
+    const transport = new VetKeysDmTransport(messaging, keys, "dm");
     const thread = new EncryptedScreenSession({ principal: "alice", conversationId: "dm", mailbox: "test" }, transport, vi.fn());
     const opening = thread.refreshOnOpen();
     await vi.waitFor(() => expect(thread.getSnapshot()).toMatchObject({ phase: "ready", messages: [{ body: "Private" }] }));
