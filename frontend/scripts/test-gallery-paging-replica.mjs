@@ -1,4 +1,4 @@
-// Disposable replica only. Existing main.wasm is the recorded pre-index module.
+// Disposable replica only. Use the pinned module from before gallery paging.
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { PocketIc, PocketIcServer } from '@dfinity/pic';
@@ -12,13 +12,15 @@ const governor = Principal.fromUint8Array(Uint8Array.from([1, 1]));
 const stranger = Principal.fromUint8Array(Uint8Array.from([2, 1]));
 const member = Principal.fromUint8Array(Uint8Array.from([3, 1]));
 const destination = Principal.fromUint8Array(Uint8Array.from([4, 1]));
-const ok = reply => { assert.ok('Ok' in reply); return reply.Ok; };
+const ok = reply => { assert.ok('Ok' in reply, reply.Err); return reply.Ok; };
+const preIndexWasm = process.env.GALLERY_PREINDEX_WASM;
+assert.ok(preIndexWasm, 'Set GALLERY_PREINDEX_WASM to backend/media_metadata/main.wasm from 38d45f606b4a326f8d51be591f0383a6c79eb014');
+const legacyHash = createHash('sha256').update(readFileSync(preIndexWasm)).digest('hex');
+assert.equal(legacyHash, '9e35b10adb835f01fa2b18a35d6b3419fcf7e257021f1ef01a8154402000874b');
 const server = await PocketIcServer.start(); let pic;
 try {
-  const legacyHash = createHash('sha256').update(readFileSync(resolve(root, 'backend/media_metadata/main.wasm'))).digest('hex');
-  console.log('Pre-index fixture SHA-256:', legacyHash);
   pic = await PocketIc.create(server.getUrl());
-  const fixture = await pic.setupCanister({ idlFactory, wasm: resolve(root, 'backend/media_metadata/main.wasm'),
+  const fixture = await pic.setupCanister({ idlFactory, wasm: preIndexWasm,
     sender: governor, controllers: [governor], arg: IDL.encode([IDL.Principal], [governor]) });
   const actor = fixture.actor; actor.setPrincipal(governor);
   const assetIds = [];
@@ -78,7 +80,9 @@ try {
   assert.equal((await drain(destination)).length, 405);
   actor.setPrincipal(governor);
   const beforeScope = ok(await actor.list_assets_page('club', [], 60n));
-  ok(await actor.set_asset_scope(assetIds[0], ['team'], [], [], [], ['Caption'], ['album']));
+  // Page cursors invalidate on scope changes. Keep this snapshot fixture
+  // album-free because the canister only imports registered album references.
+  ok(await actor.set_asset_scope(assetIds[0], ['team'], [], [], [], ['Caption'], []));
   assert.ok('Err' in await actor.list_assets_page('club', beforeScope.next, 60n));
   const beforeBlob = ok(await actor.list_assets_page('club', [], 60n));
   ok(await actor.set_blob_ref(assetIds[0], [{ canister: 'aaaaa-aa', path: 'clubs/club/file', content_hash: 'hash' }]));
