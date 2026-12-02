@@ -35,6 +35,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { subscribePendingEncryptedSends, readPendingEncryptedSends, addPendingEncryptedSend, confirmPendingEncryptedSend, dropPendingEncryptedSend, failPendingEncryptedSend, rememberEncryptedPreview } from "@/live/privateChat/encryptedPreviewMemory";
 import { invalidateDmConversation } from "@/live/privateChat/automaticSetup";
 import { useEncryptedDm, useEncryptedDmSnapshot, isOptimisticSettled, encryptedDmStatusLabel, type OptimisticEncryptedMessage } from "@/live/privateChat/useEncryptedDm";
+import { encryptedReactionRows } from "@/live/privateChat/screenSession";
 import { encodeDmContent } from "@/live/privateChat/encryptedDmContent";
 import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
@@ -1776,16 +1777,14 @@ function DirectMessageThread() {
     ...encSnapshot.messages.map(m => ({
       id: m.id, text: m.body, image_url: null, created_at: new Date(m.sentAtMs).toISOString(),
       author_id: m.author, conversation_id: conversationId!, reply_to_id: m.replyTo ?? null,
-      reactions: encSnapshot.reactions.get(m.id)?.flatMap(row => row.emoji ? [{
-        id: row.author, user_id: row.author, reaction_type: row.emoji,
-      }] : []),
+      reactions: encryptedReactionRows(encSnapshot, m.id, encUser?.id ?? ""),
     })),
     ...encOptimistic.filter(item => !isOptimisticSettled(item, encSnapshot.messages)).map(item => ({
       id: item.id, text: item.body, image_url: null, created_at: new Date(item.sentAtMs).toISOString(),
       author_id: encUser?.id ?? "", conversation_id: conversationId!, reply_to_id: item.replyTo ?? null,
       encryptedDelivery: item.status === "confirmed" ? undefined : item.status,
     })),
-  ], [encSnapshot.messages, encSnapshot.reactions, encOptimistic, encUser?.id, conversationId]);
+  ], [encSnapshot, encOptimistic, encUser?.id, conversationId]);
   const encryptedMessagesById = useMemo(() => new Map(encryptedMessages.map(message => [message.id, message])), [encryptedMessages]);
   const filteredMessages = useMemo(() => filterChatMessagesForSearch(encryptedDm ? encryptedMessages : localMessages, searchQuery),
     [encryptedDm, encryptedMessages, localMessages, searchQuery]);
