@@ -14,6 +14,10 @@ describe('ICP phone alert wording', () => {
 });
 
 describe('ICP chat alert names', () => {
+  it('never sends a private name reference as a phone-alert title', () => {
+    expect(pushText('message_chat', 'pii-display-name:v1:authority:subject\u001fTest')).toEqual({ title: 'New message', body: 'Test' });
+    expect(pushText('message_chat', 'pii-display-name:v1:authority:subject · U12\u001fTest')).toEqual({ title: 'U12', body: 'Test' });
+  });
   it('puts sender and chat name in the title like email mode', () => {
     expect(pushText('message_chat', 'Sam Lee · U12 Riverdogs\u001fSee you at 9')).toEqual({ title: 'Sam Lee · U12 Riverdogs', body: 'See you at 9' });
   });

@@ -178,6 +178,16 @@ describe("getLiveGroupMetadata", () => {
 });
 
 describe("myLiveUnreadCounts", () => {
+  it("places real canister direct-chat totals in the DM bucket", async () => {
+    mocks.my_unread_counts.mockResolvedValueOnce([
+      { conversation_id: "ordinary-dm", kind: "direct", count: 3n },
+      { conversation_id: "encrypted-dm", kind: "direct", count: 1n },
+    ]);
+    expect(await myLiveUnreadCounts(ctx)).toEqual([
+      { conversationId: "ordinary-dm", kind: "dm", count: 3 },
+      { conversationId: "encrypted-dm", kind: "dm", count: 1 },
+    ]);
+  });
   it("maps conversation kinds and coerces bigint counts to numbers", async () => {
     mocks.my_unread_counts.mockResolvedValueOnce([
       { conversation_id: "dm-1", kind: "dm", count: 2n },

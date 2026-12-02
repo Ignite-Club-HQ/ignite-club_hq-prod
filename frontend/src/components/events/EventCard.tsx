@@ -738,7 +738,8 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
       const routedToIcp = await withFeatureBackend("events", {
         supabase: () => false,
         icp: async (ctx) => {
-          await sendLiveEventReminders(ctx, event.id);
+          const count = Number(await sendLiveEventReminders(ctx, event.id));
+          if (count === 0) throw new Error("No eligible non-responders, or already reminded in the last 24 hours");
           return true;
         },
       }, { eventId: event.id });

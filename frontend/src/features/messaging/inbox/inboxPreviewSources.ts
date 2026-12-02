@@ -10,6 +10,7 @@ import { strictIcpActive } from "@/live/strictIcpTransport";
 import type { FeatureBackendContext } from "@/live/featureRouter";
 import { getCurrentInternetIdentity } from "@/live/internetIdentityAuth";
 import { getActiveIcpTarget } from "@/live/targetRegistry";
+import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
 import { listLiveLatestMessagesPage } from "@/live/features/messaging";
@@ -17,7 +18,8 @@ import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { resolveInboxAuthorNames, toInboxPreviewMessage } from "./inboxPreviewHydration";
-import { isRememberedSupportPeer, rememberSupportPeer } from "@/lib/systemUser";
+import { isRememberedSupportPeer } from "@/lib/systemUser";
+import { unwrapCandid } from "@/live/features/candid";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
 
@@ -512,9 +514,12 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
-export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined, warmThreads = false) {
+  const requireCurrentSession = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
+  requireCurrentSession();
   const me = ctx.identity.getPrincipal().toText();
+  if (me !== userId) throw new Error("DM inbox session changed");
   // Started now, awaited only by the name stage, so it overlaps DM discovery.
   const clubIdsPromise = (getLiveMyRoleGrants(ctx) as Promise<any[]>).then((roleGrants) => {
     const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
@@ -523,28 +528,54 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   clubIdsPromise.catch(() => undefined);
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
   const { withFeatureBackend } = await import("@/live/featureRouter");
-  const personal = <T,>(run: (scoped: FeatureBackendContext) => Promise<T>) =>
-    withFeatureBackend<T>("messaging", { supabase: async () => { throw new Error("unreachable"); }, icp: run }, { shared: "person" });
-  // DMs are person-scoped (created with { shared: "person" }), not club-scoped.
-  const rows = await personal((scoped) => readMyRecentLiveConversations(scoped, 100));
-  const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[] }>();
-  await Promise.all(rows.filter((r: any) => r.kind === "direct").map(async (r: any) => {
-    try {
-      const dm = await personal((scoped) => getLiveDirectConversation(scoped, r.conversation_id));
-      const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
-      if (other && other !== me) found.set(dm.id, { clubId: null, other, sharedClubs: [] });
-    } catch { /* not a two-person DM for this caller */ }
-  }));
+  const dm = await import("@/live/privateChat/automaticSetup");
+  const { encryptedInboxPreviewMetadata } = await import("@/live/privateChat/latestInboxPreview");
+  const found = new Map<string, { clubId: string | null; other: string; sharedClubs: string[];
+    activity?: { timestamp: number; count: number } }>();
+  await withFeatureBackend("messaging", {
+    supabase: async () => { throw new Error("Internet Identity session required"); },
+    icp: async scoped => {
+      requireCurrentSession();
+      if (scoped.identity.getPrincipal().toText() !== me) throw new Error("DM inbox session changed");
+      if (dm.isAutomaticDevTarget(scoped.target)) {
+        const { connectLiveMessagingDomain } = await import("@/live/domains");
+        const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
+        const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
+        requireCurrentSession();
+        if (warmThreads) {
+          const { encryptedDmMailbox } = await import("@/live/privateChat/encryptedPreviewMemory");
+          requireCurrentSession();
+          dm.warmRecentEncryptedDms(me, encryptedDmMailbox(scoped.target, me), rows);
+        }
+        for (const row of rows) {
+          const peer = row.peer.toText();
+          if (peer === me) continue;
+          const timestamp = Number(row.last_message_at_ms);
+          const count = Number(row.message_count);
+          found.set(row.conversation_id, { clubId: null, other: peer, sharedClubs: [],
+            activity: { timestamp, count } });
+        }
+        return;
+      }
+      const rows = await readMyRecentLiveConversations(scoped, 100);
+      await Promise.all(rows.filter(row => row.kind === "direct").map(async row => {
+        try {
+          const dm = await getLiveDirectConversation(scoped, row.conversation_id);
+          const other = dm.participant_1 === me ? dm.participant_2 : dm.participant_1;
+          if (other && other !== me) found.set(dm.id, { clubId: null, other, sharedClubs: [] });
+        } catch { /* not a two-person DM for this caller */ }
+      }));
+    },
+  }, { shared: "person" });
+  requireCurrentSession();
   if (!found.size) return [];
   const previousNames = new Map<string, any>();
   getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const names = new Map<string, string>();
-  const welcomeFrom = new Set<string>();
-  // Names stage (rosters → name unlock) runs alongside the message stage below.
-  const nameStage = (async () => {
   const clubIds = await clubIdsPromise.catch(() => [] as string[]);
   // Which of my clubs each peer shares (drives the club filter and name unlock).
   const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
+  requireCurrentSession();
   await Promise.all(clubIds.map(async (clubId) => {
     try {
       const members = new Set((await fetchLiveMessagingCandidates(ctx, [clubId])).map((c) => c.id));
@@ -552,6 +583,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     } catch { /* one unreadable roster must not hide DMs */ }
   }));
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
+  requireCurrentSession();
   const byClub = new Map<string, string[]>();
   for (const v of found.values()) if (v.clubId) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
   await Promise.all([...byClub].map(async ([clubId, ids]) => {
@@ -559,61 +591,14 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   }));
   const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
   if (missing.length) {
+    requireCurrentSession();
     try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
   }
-  })();
-  const messages = new Map<string, any>();
-  const messageStage = (async () => {
-  await Promise.all([
-    ...[...found].map(async ([id, v]) => {
-      try {
-        const page: any = await personal((scoped) => listLiveLatestMessagesPage(scoped, id, null, 1));
-        const m = page.messages?.[0];
-        if (!m) return;
-        const att = m.attachment?.[0] ?? null;
-        // Server-authored welcome: only send_welcome_message posts this key, as
-        // the platform account, to a peer who shares no club with me.
-        if (m.idempotency_key === `welcome:${me}` && (m.sender?.toText?.() ?? "") === v.other) welcomeFrom.add(v.other);
-        messages.set(id, {
-          text: (m.body ?? "").trim(),
-          image_url: att?.kind === "image" ? (att.url?.[0] ?? att.ref_id ?? null) : null,
-          created_at: new Date(Number(m.created_at_ms)).toISOString(),
-          author_id: m.sender?.toText?.() ?? String(m.sender ?? ""),
-        });
-      } catch { /* one unreadable DM must not blank the rest */ }
-    }),
-  ]);
-  // Encrypted DMs (DEV secure sign-in) have no readable server text; list them
-  // from the participant-only activity read so they still appear in the inbox.
-  const withoutText = [...found.keys()].filter((id) => !messages.has(id));
-  if (withoutText.length) {
-    try {
-      const activity: any[] = await personal(async (scoped) => {
-        const { isAutomaticDevTarget } = await import("@/live/privateChat/automaticSetup");
-        if (!isAutomaticDevTarget(scoped.target)) return [];
-        const { connectLiveMessagingDomain } = await import("@/live/domains");
-        const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
-        return (actor as any).read_private_chat_activity(withoutText);
-      });
-      const { readEncryptedPreview } = await import("@/live/privateChat/encryptedPreviewMemory");
-      for (const a of activity ?? []) {
-        const at = a?.last_message_at_ms?.[0];
-        if (!found.has(a?.conversation_id) || at === undefined || messages.has(a.conversation_id)) continue;
-        // Text decrypted on this device (memory only) when it is the latest message.
-        const local = readEncryptedPreview(me, a.conversation_id);
-        if (local && (local.sentAtMs >= Number(at) - 5_000 || (local.count !== undefined && local.count >= Number(a.message_count ?? 0)))) {
-          messages.set(a.conversation_id, { text: local.text, image_url: null, created_at: new Date(Math.max(local.sentAtMs, Number(at))).toISOString(), author_id: local.authorId });
-          continue;
-        }
-        messages.set(a.conversation_id, { text: "🔒 Encrypted message", image_url: null, created_at: new Date(Number(at)).toISOString(), author_id: null });
-      }
-    } catch { /* older service or not released: keep the ordinary list */ }
-  }
-  })();
-  await Promise.all([nameStage, messageStage]);
-  for (const v of found.values()) if (welcomeFrom.has(v.other) && !v.sharedClubs.length) rememberSupportPeer(me, v.other);
+  requireCurrentSession();
   const result = [...found].map(([id, v]) => {
-    const last = messages.get(id) ?? null;
+    const last = v.activity
+      ? encryptedInboxPreviewMetadata(v.activity.timestamp, v.activity.count)
+      : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
     const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
     return {
@@ -623,13 +608,12 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       club_id: v.clubId,
       shared_club_ids: v.sharedClubs,
       created_at: last?.created_at ?? new Date(0).toISOString(),
-      updated_at: last?.created_at ?? new Date(0).toISOString(),
+      updated_at: new Date(v.activity?.timestamp ?? 0).toISOString(),
       created_by: null,
       other_user: { id: v.other, display_name: name, avatar_url: previousNames.get(v.other)?.avatar_url ?? null },
       last_message: last,
     };
   });
-  void userId;
   return result.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
 }
 
@@ -638,13 +622,15 @@ export async function fetchDirectMessageConversations({
   userId,
   cachedData,
   getPreviousConversations,
+  warmThreads,
 }: {
   client: InboxDataClient;
   userId: string;
   cachedData: ReturnType<typeof getCachedMessagesPageData>;
   getPreviousConversations: () => any[] | undefined;
+  warmThreads?: boolean;
 }) {
-  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations);
+  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations, warmThreads);
   const { data: conversations, error } = await client
     .from("direct_conversations")
     .select("*")

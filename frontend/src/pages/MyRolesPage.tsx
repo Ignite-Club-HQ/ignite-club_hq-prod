@@ -172,6 +172,8 @@ function HybridMyRolesPage() {
             .map((t) => [t!.id, t!]),
         );
         return grants
+          // Generic club membership is not a role; it has no label or badge.
+          .filter((g) => g.role !== "member")
           .filter((g) => {
             const club = g.club[0];
             if (!club) return true;

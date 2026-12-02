@@ -3,6 +3,8 @@ import { connectLiveNotificationQueue } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import { unwrapCandid, unwrapCandidOpt } from "./candid";
 import { notificationRecipients } from '../notificationRecipients';
+import { hydrateNotificationNames } from '../notificationNames';
+import { icpNotificationNotice } from '../notificationText';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -77,12 +79,15 @@ export async function fanOutLiveNotifications(
 export async function getLiveNotification(ctx: FeatureBackendContext, notificationId: string) {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const row = unwrapCandidOpt(await actor.get_notification(notificationId), "Get notification");
-  return row ? readableNotification(row) : row;
+  if (!row) return row;
+  const [named] = await hydrateNotificationNames(ctx, [row]);
+  return named ? readableNotification(named) : row;
 }
 
-/** Named alerts are stored as "Title<U+001F>text"; show them as "Title: text". */
-export function readableNotification<T extends { body: string }>(row: T): T {
-  return row.body.includes("\u001f") ? { ...row, body: row.body.replace("\u001f", ": ") } : row;
+/** Turn queue payloads into email-mode-style notices, not message previews. */
+export function readableNotification<T extends { body: string; kind?: string; club?: string }>(row: T): T {
+  const body = icpNotificationNotice(row);
+  return body === row.body ? row : { ...row, body };
 }
 
 /**
@@ -100,10 +105,16 @@ export async function listLiveInbox(
 ) {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const rows = await unwrapCandid(
-    actor.list_inbox(userId, clubId ? [clubId] : [], limit),
+    // Chat alerts store a conversation ID in `club`; passing the selected
+    // club here silently drops every DM/team/group alert before resolution.
+    actor.list_inbox(userId, [], clubId ? 500 : limit),
     "List inbox",
   );
-  return rows.map(readableNotification);
+  const scoped = clubId
+    ? await (await import('../notificationInboxScope')).scopeNotificationInbox(ctx, rows, clubId)
+    : rows;
+  const recent = [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
+  return (await hydrateNotificationNames(ctx, recent)).map(readableNotification);
 }
 
 export async function getLiveScheduleRefreshes(ctx: FeatureBackendContext, clubIds: string[]) {
@@ -346,11 +357,47 @@ export interface LiveScheduleMessageInput {
  * in the ICP branch), matching the rest of this live feature layer until
  * account ids are bound to principals (identity_access).
  */
+function scheduledThread(row: Pick<LiveScheduledMessage, "chatType" | "conversationId" | "clubId" | "teamId" | "groupId">): string {
+  const id = row.chatType === "broadcast" ? "broadcast"
+    : row.chatType === "club" ? row.clubId
+    : row.chatType === "team" ? row.teamId
+    : row.chatType === "group" ? row.groupId
+    : row.conversationId;
+  if (!id) throw new Error("Encrypted schedule needs an exact thread");
+  return id;
+}
+
+async function openScheduledThread(ctx: FeatureBackendContext, row: LiveScheduledMessage): Promise<LiveScheduledMessage> {
+  const { isEncryptedThreadBody, threadEncryptionBuild } = await import("../threadEncryptionMode");
+  if (!threadEncryptionBuild() || !isEncryptedThreadBody(row.body)) return row;
+  const { decryptThreadText } = await import("../threadEncryption");
+  const { connectLiveMessagingDomain } = await import("../domains");
+  const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const body = await decryptThreadText(ctx, canisterId, {
+    conversation: scheduledThread(row), author: ctx.identity.getPrincipal(), key: `sched:${row.id}`, reply: row.replyToId,
+  }, row.body);
+  return { ...row, body };
+}
+
 export async function scheduleLiveMessage(
   ctx: FeatureBackendContext,
   input: LiveScheduleMessageInput,
 ): Promise<LiveScheduledMessage> {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
+  const { threadEncryptionBuild } = await import("../threadEncryptionMode");
+  let body = input.body;
+  if (threadEncryptionBuild()) {
+    const { encryptThreadText } = await import("../threadEncryption");
+    const { connectLiveMessagingDomain } = await import("../domains");
+    const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+    body = await encryptThreadText(ctx, canisterId, {
+      conversation: scheduledThread({
+        chatType: input.chatType, conversationId: input.conversationId ?? null, clubId: input.clubId ?? null,
+        teamId: input.teamId ?? null, groupId: input.groupId ?? null,
+      }),
+      author: ctx.identity.getPrincipal(), key: `sched:${input.id}`, reply: input.replyToId,
+    }, input.body || " ");
+  }
   const result = await unwrapCandid(
     actor.schedule_message(
       input.id,
@@ -360,7 +407,7 @@ export async function scheduleLiveMessage(
       input.clubId ? [input.clubId] : [],
       input.groupId ? [input.groupId] : [],
       input.conversationId ? [input.conversationId] : [],
-      input.body,
+      body,
       input.imageUrl ? [input.imageUrl] : [],
       input.replyToId ? [input.replyToId] : [],
       BigInt(Math.trunc(input.scheduledForMs)),
@@ -369,7 +416,7 @@ export async function scheduleLiveMessage(
     ),
     "Schedule message",
   );
-  return fromCandidScheduledMessage(result);
+  return { ...fromCandidScheduledMessage(result), body: input.body };
 }
 
 /**
@@ -383,8 +430,9 @@ export async function listLiveScheduledMessages(
   author: string,
 ): Promise<LiveScheduledMessage[]> {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
-  const rows = await unwrapCandid(actor.list_scheduled(author, []), "List scheduled messages");
-  return rows.map(fromCandidScheduledMessage);
+  const { threadEncryptionBuild } = await import("../threadEncryptionMode");
+  const rows = await unwrapCandid(threadEncryptionBuild() ? actor.read_account_list_scheduled(author, []) : actor.list_scheduled(author, []), "List scheduled messages");
+  return Promise.all(rows.map(row => openScheduledThread(ctx, fromCandidScheduledMessage(row))));
 }
 
 export async function cancelLiveScheduledMessage(
@@ -394,7 +442,9 @@ export async function cancelLiveScheduledMessage(
 ): Promise<LiveScheduledMessage> {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const result = await unwrapCandid(actor.cancel_scheduled(id, author), "Cancel scheduled message");
-  return fromCandidScheduledMessage(result);
+  const row = fromCandidScheduledMessage(result);
+  const { isEncryptedThreadBody, threadEncryptionBuild } = await import("../threadEncryptionMode");
+  return threadEncryptionBuild() && isEncryptedThreadBody(row.body) ? { ...row, body: "" } : row;
 }
 
 export interface LiveUpdateScheduledMessageInput {
@@ -412,11 +462,25 @@ export async function updateLiveScheduledMessage(
   input: LiveUpdateScheduledMessageInput,
 ): Promise<LiveScheduledMessage> {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
+  const { threadEncryptionBuild } = await import("../threadEncryptionMode");
+  let body = input.body;
+  if (threadEncryptionBuild() && body != null) {
+    const rows = await unwrapCandid(actor.read_account_list_scheduled(input.author, []), "Read schedule edit scope");
+    const match = rows.find(row => row.id === input.id);
+    if (!match) throw new Error("Encrypted schedule unavailable");
+    const row = fromCandidScheduledMessage(match);
+    const { encryptThreadText } = await import("../threadEncryption");
+    const { connectLiveMessagingDomain } = await import("../domains");
+    const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+    body = await encryptThreadText(ctx, canisterId, {
+      conversation: scheduledThread(row), author: ctx.identity.getPrincipal(), key: `sched:${row.id}`, reply: row.replyToId,
+    }, body || " ");
+  }
   const result = await unwrapCandid(
     actor.update_scheduled_message(
       input.id,
       input.author,
-      input.body !== undefined && input.body !== null ? [input.body] : [],
+      body == null ? [] : [body],
       input.imageUrl === undefined ? [] : [input.imageUrl ?? ""],
       input.scheduledForMs != null ? [BigInt(Math.trunc(input.scheduledForMs))] : [],
       input.recurrence != null ? [recurrenceToCandid(input.recurrence)] : [],
@@ -424,7 +488,8 @@ export async function updateLiveScheduledMessage(
     ),
     "Update scheduled message",
   );
-  return fromCandidScheduledMessage(result);
+  return input.body == null ? openScheduledThread(ctx, fromCandidScheduledMessage(result))
+    : { ...fromCandidScheduledMessage(result), body: input.body };
 }
 
 // ---------------------------------------------------------------------------

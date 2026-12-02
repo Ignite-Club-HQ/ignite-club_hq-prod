@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { DmDeletionActions } from "@/components/chat/DmDeletionActions";
 
 interface ChatHeaderMenuProps {
   onRefresh?: () => Promise<void>;
@@ -46,6 +47,7 @@ interface ChatHeaderMenuProps {
   onSummarizeMessages?: () => void;
   /** When true, decorate the Sparkles button with a PRO badge (free tier). */
   summarizeLocked?: boolean;
+  dmDeletion?: { conversationId: string; displayName: string; onDeleted: () => void };
 }
 
 export function ChatHeaderMenu({
@@ -61,11 +63,12 @@ export function ChatHeaderMenu({
   onUnpinVault,
   onSummarizeMessages,
   summarizeLocked = false,
+  dmDeletion,
 }: ChatHeaderMenuProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const hasMoreActions = !!onManagePinnedVault || !!onEditGroup || !!onDeleteGroup;
   const hasDropdownAction =
-    !!onRefresh || !!onScheduleMessage || hasMoreActions;
+    !!onRefresh || !!onScheduleMessage || hasMoreActions || !!dmDeletion;
   const hasAnyAction = hasDropdownAction || !!onSearch;
   if (!hasAnyAction) return null;
 
@@ -77,7 +80,8 @@ export function ChatHeaderMenu({
     && !onSearch
     && !onScheduleMessage
     && !onManagePinnedVault
-    && !onSummarizeMessages;
+    && !onSummarizeMessages
+    && !dmDeletion;
   if (isRefreshOnly) {
     return (
       <Button
@@ -143,6 +147,11 @@ export function ChatHeaderMenu({
                 )}
               </DropdownMenuItem>
             )}
+
+            {dmDeletion && <>
+              <DropdownMenuSeparator />
+              <DmDeletionActions {...dmDeletion} />
+            </>}
 
             {hasMoreActions && (
               <>

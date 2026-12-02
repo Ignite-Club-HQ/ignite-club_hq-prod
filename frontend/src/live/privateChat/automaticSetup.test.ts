@@ -1,113 +1,157 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { acquireAutomaticDevSetup, isAutomaticDevTarget, startAutomaticDevEncryption } from './automaticSetup';
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearDmSession, invalidateDmConversation, openEncryptedDm, warmRecentEncryptedDms } from "./automaticSetup";
+import { encryptedDmMailbox } from "./encryptedPreviewMemory";
+import type { EncryptedDmMessage } from "./vetkeysDmTransport";
 
-const fixture = vi.hoisted(() => ({
-  principal: 'h5lly-yyaaa-aaac5-aadqq-cai',
-  target: { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
-    canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } },
-  rows: [{ kind: 'direct', conversation_id: 'recent-dm' }],
-  instances: [] as { scope: { principal: string; conversationId: string }; close: ReturnType<typeof vi.fn>; refresh: ReturnType<typeof vi.fn>; advance: ReturnType<typeof vi.fn> }[],
-  poke: undefined as ((poke: { conversation_id: string; sequence: bigint }) => void) | undefined,
+const wire = vi.hoisted(() => ({
+  prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
+  target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
+    status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
+    canisterIds: { identity_access: "h5lly-yyaaa-aaac5-aadqq-cai", messaging_domain: "gzgek-byaaa-aaac5-aadwq-cai",
+      pii_access_control: "ekzhk-jaaaa-aaac5-aadya-cai" } } as const,
+}));
+vi.mock("../internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => wire.identity }));
+vi.mock("../wsRealtime", () => ({ subscribeChatPokes: wire.subscribe }));
+vi.mock("./vetkeysDmTransport", () => ({
+  DM_PAGE_SIZE: 32,
+  VetKeysDmTransport: class {
+    prepare = wire.prepare;
+    send = wire.send;
+    invalidate = wire.invalidate;
+    readPage = wire.readPage;
+  },
+  DmAccessError: class extends Error {},
+}));
+vi.mock("../domains", () => ({
+  connectLiveMessagingDomain: async () => ({ canisterId: { toText: () => "messaging" }, actor: {} }),
+  connectLivePiiAccessControl: async () => ({ canisterId: { toText: () => "pii" }, actor: {} }),
+}));
+vi.mock("../featureRouter", () => ({
+  withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) => handlers.icp({
+    identity: wire.identity ?? { getPrincipal: () => ({ toText: () => "alice" }) },
+    target: wire.target,
+  }),
 }));
 
-vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => false } }));
-vi.mock('../wsRealtime', () => ({ subscribeChatPokes: (listener: typeof fixture.poke) => { fixture.poke = listener; return () => { fixture.poke = undefined; }; }, isChatWsHealthy: () => true }));
-vi.mock('../featureRouter', () => ({ withFeatureBackend: async (_feature: string, handlers: { icp(ctx: unknown): unknown }) => handlers.icp({
-  target: fixture.target, identity: { getPrincipal: () => ({ toText: () => fixture.principal }) },
-}) }));
-vi.mock('../domains', () => ({ connectLiveMessagingDomain: async () => ({ actor: {}, canisterId: { toText: () => fixture.target.canisterIds.messaging_domain } }) }));
-vi.mock('../features/messaging', () => ({ readMyRecentLiveConversations: async () => fixture.rows }));
-vi.mock('./browserSetup', () => ({ DevBrowserChatSetup: class {
-  close = vi.fn(); refresh = vi.fn(async () => undefined);
-  advance = vi.fn(async () => ({ kind: 'ready', session: { refresh: this.refresh, getSnapshot: () => ({ phase: 'ready' }) } }));
-  constructor(readonly scope: { principal: string; conversationId: string }) { fixture.instances.push(this); }
-  binding() { return this.scope; }
-  async initializeDevice() {}
-  async inspect() { return { empty: false, session: [{}] }; }
-} }));
-let stop: (() => void) | undefined;
-afterEach(() => { stop?.(); stop = undefined; fixture.instances.length = 0; fixture.principal = 'h5lly-yyaaa-aaac5-aadqq-cai'; });
-const dev = { provider: 'icp', networkKind: 'cloud_engine', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
-  canisterIds: { identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } };
-describe('automatic DEV encryption scope', () => {
-  it('retains the same setup for foreground and background, decrypts off-screen pokes, and closes at sign-out', async () => {
-    stop = startAutomaticDevEncryption(fixture.principal);
-    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
-    const lease = await acquireAutomaticDevSetup(fixture.principal, 'recent-dm');
-    expect(lease).toBeDefined();
-    const retained = fixture.instances.find(instance => instance.scope.conversationId === 'recent-dm');
-    expect(lease?.setup).toBe(retained); lease?.release();
-    fixture.poke?.({ conversation_id: 'recent-dm', sequence: 2n });
-    await vi.waitFor(() => expect(retained?.refresh).toHaveBeenCalledTimes(2));
-    expect(retained?.close).not.toHaveBeenCalled();
-    fixture.poke?.({ conversation_id: 'offscreen-dm', sequence: 1n });
-    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.conversationId === 'offscreen-dm')?.refresh).toHaveBeenCalledTimes(1));
-    expect(retained?.refresh).toHaveBeenCalledTimes(2); // targeted poke never scans every other DM
-    stop(); stop = undefined;
-    expect(retained?.close).toHaveBeenCalledTimes(1); expect(fixture.poke).toBeUndefined();
+const receipt: EncryptedDmMessage = { id: "first", body: "Hello", author: "alice", sentAtMs: 200, sequence: 1n, delivery: "confirmed" };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe("encrypted DM sends across navigation", () => {
+  afterEach(() => { clearDmSession(); wire.identity = null; vi.resetAllMocks(); });
+
+  it("reuses the thread and completes an encrypted send after the original view leaves", async () => {
+    const preparing = deferred<Uint8Array>();
+    const delivering = deferred<EncryptedDmMessage>();
+    wire.prepare.mockReturnValue(preparing.promise);
+    wire.send.mockReturnValue(delivering.promise);
+    const original = await openEncryptedDm("alice", "dm-v2-1");
+    const confirmed = vi.fn();
+    const pending = original.session.send("first", "Hello", false, confirmed);
+    original.close();
+    preparing.resolve(new Uint8Array([1]));
+    const reopened = await openEncryptedDm("alice", "dm-v2-1");
+    expect(reopened.session).toBe(original.session);
+    expect(reopened.session.sending).toBe(true);
+    delivering.resolve(receipt);
+    await expect(pending).resolves.toBe(true);
+    expect(wire.send).toHaveBeenCalledOnce();
+    expect(confirmed).toHaveBeenCalledExactlyOnceWith(receipt);
+    expect(reopened.session.getSnapshot().messages).toEqual([receipt]);
+    reopened.close();
+    expect(reopened.session.getSnapshot().phase).toBe("closed");
   });
 
-  it('refuses another account and does not reuse keys across messaging authorities', async () => {
-    stop = startAutomaticDevEncryption(fixture.principal);
-    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
-    const first = await acquireAutomaticDevSetup(fixture.principal, 'isolated-dm');
-    await expect(acquireAutomaticDevSetup('f4s7b-4qaaa-aaac5-aad5a-cai', 'isolated-dm')).rejects.toMatchObject({ stage: 'session' });
-    fixture.target.canisterIds.messaging_domain = 'f4s7b-4qaaa-aaac5-aad5a-cai';
-    try {
-      const second = await acquireAutomaticDevSetup(fixture.principal, 'isolated-dm');
-      expect(second?.setup).not.toBe(first?.setup); second?.release();
-    } finally { fixture.target.canisterIds.messaging_domain = dev.canisterIds.messaging_domain; first?.release(); }
-  });
-  it('switches A to B to A on one device without retaining the signed-out account connection', async () => {
-    const accountA = fixture.principal;
-    const accountB = 'f4s7b-4qaaa-aaac5-aad5a-cai';
-    stop = startAutomaticDevEncryption(accountA);
-    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.principal === accountA && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
-    const first = await acquireAutomaticDevSetup(accountA, 'one-device-dm');
-    expect(first).toBeDefined();
-    stop(); stop = undefined;
-    expect(first?.setup.close).toHaveBeenCalledTimes(1);
+  it("keeps the thread for an equivalent delegation and retires it after actual renewal", async () => {
+    const root = Ed25519KeyIdentity.generate(new Uint8Array(32).fill(1));
+    const signer = Ed25519KeyIdentity.generate(new Uint8Array(32).fill(2));
+    const expiration = new Date(Date.now() + 60_000);
+    const chain = await DelegationChain.create(root, signer.getPublicKey(), expiration);
+    wire.identity = DelegationIdentity.fromDelegation(signer, chain);
+    const principal = wire.identity.getPrincipal().toText();
+    const first = await openEncryptedDm(principal, "dm-v2-1");
+    wire.identity = DelegationIdentity.fromDelegation(signer, DelegationChain.fromJSON(chain.toJSON()));
+    expect((await openEncryptedDm(principal, "dm-v2-1")).session).toBe(first.session);
 
-    fixture.principal = accountB;
-    stop = startAutomaticDevEncryption(accountB);
-    await vi.waitFor(() => expect(fixture.instances.find(instance => instance.scope.principal === accountB && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
-    const second = await acquireAutomaticDevSetup(accountB, 'one-device-dm');
-    expect(second).toBeDefined();
-    expect(second?.setup.binding().principal).toBe(accountB);
-    expect(second?.setup).not.toBe(first?.setup);
-    await expect(acquireAutomaticDevSetup(accountA, 'one-device-dm')).rejects.toMatchObject({ stage: 'session' });
-    // Late cleanup from A cannot release/discard B's connection.
-    first?.release(); first?.discard();
-    expect(second?.setup.close).not.toHaveBeenCalled();
-    stop(); stop = undefined;
-    expect(second?.setup.close).toHaveBeenCalledTimes(1);
+    const newSigner = Ed25519KeyIdentity.generate(new Uint8Array(32).fill(3));
+    const renewed = await DelegationChain.create(root, newSigner.getPublicKey(), expiration);
+    wire.identity = DelegationIdentity.fromDelegation(newSigner, renewed);
+    const second = await openEncryptedDm(principal, "dm-v2-1");
+    expect(second.session).not.toBe(first.session);
+    expect(first.session.getSnapshot().phase).toBe("closed");
+    second.close();
+  });
 
-    const previousInstances = fixture.instances.length;
-    fixture.principal = accountA;
-    stop = startAutomaticDevEncryption(accountA);
-    await vi.waitFor(() => expect(fixture.instances.slice(previousInstances).find(instance => instance.scope.principal === accountA && instance.scope.conversationId === 'recent-dm')?.refresh).toHaveBeenCalledTimes(1));
-    const restored = await acquireAutomaticDevSetup(accountA, 'one-device-dm');
-    expect(restored).toBeDefined();
-    expect(restored?.setup.binding().principal).toBe(accountA);
-    expect(restored?.setup).not.toBe(first?.setup);
-    expect(restored?.setup).not.toBe(second?.setup);
-    second?.release(); restored?.release();
-  });
-  it('permits only the two pinned DEV messaging authorities', () => {
-    expect(isAutomaticDevTarget(dev)).toBe(true);
-    expect(isAutomaticDevTarget({ ...dev, canisterIds: { ...dev.canisterIds, messaging_domain: 'f4s7b-4qaaa-aaac5-aad5a-cai' } })).toBe(true);
-  });
-  it('activates on the exact PROD deployment, never on a DEV/PROD mix', () => {
-    const prod = { ...dev, canisterIds: { identity_access: 'fyeax-jqaaa-aaac5-aaeaq-cai', messaging_domain: 'e4jpf-qqaaa-aaac5-aaegq-cai' } };
-    expect(isAutomaticDevTarget(prod)).toBe(true);
-    expect(isAutomaticDevTarget({ ...prod, canisterIds: { ...prod.canisterIds, messaging_domain: 'gzgek-byaaa-aaac5-aadwq-cai' } })).toBe(false);
-  });
-  it('never activates on a mixed deployment, mainnet, email or a partial target', () => {
-    for (const target of [
-      { ...dev, canisterIds: { ...dev.canisterIds, identity_access: 'fyeax-jqaaa-aaac5-aaeaq-cai' } },
-      { ...dev, host: 'https://icp-api.io' }, { ...dev, provider: 'supabase' },
-      { ...dev, canisterIds: { identity_access: dev.canisterIds.identity_access } },
-      { ...dev, networkKind: 'mainnet' },
-    ]) expect(isAutomaticDevTarget(target)).toBe(false);
+  it.each(["access change", "account retirement"])("prevents an off-screen send after %s", async (reason) => {
+    const preparing = deferred<Uint8Array>();
+    wire.prepare.mockReturnValue(preparing.promise);
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    const confirmed = vi.fn();
+    const pending = opened.session.send("first", "Hello", false, confirmed);
+    opened.close();
+    if (reason === "access change") invalidateDmConversation("alice", "dm-v2-1");
+    else clearDmSession();
+    preparing.resolve(new Uint8Array([1]));
+    await expect(pending).resolves.toBe(false);
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(wire.send).not.toHaveBeenCalled();
+    expect(opened.session.getSnapshot().phase).toBe("closed");
   });
 });
+
+describe("encrypted DM opens from the inbox", () => {
+  afterEach(() => { clearDmSession(); vi.resetAllMocks(); vi.useRealTimers(); });
+
+  it("joins the prefetched page on tap and immediately shows its confirmed rows on reopen", async () => {
+    const reading = deferred<{ messages: EncryptedDmMessage[]; lastSequence: bigint }>();
+    wire.readPage.mockReturnValueOnce(reading.promise);
+    const mailbox = encryptedDmMailbox(wire.target, "alice");
+    const activity = [{ conversation_id: "dm-v2-1", last_message_at_ms: 200n, message_count: 1n }];
+    warmRecentEncryptedDms("alice", mailbox, activity);
+    warmRecentEncryptedDms("alice", mailbox, activity);
+    await vi.waitFor(() => expect(wire.readPage).toHaveBeenCalledOnce());
+
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    const initialPage = opened.session.refreshOnOpen();
+    expect(wire.readPage).toHaveBeenCalledOnce();
+    reading.resolve({ messages: [receipt], lastSequence: 1n });
+    await initialPage;
+    opened.close();
+
+    const reopened = await openEncryptedDm("alice", "dm-v2-1");
+    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [receipt] });
+    const revalidation = deferred<{ messages: EncryptedDmMessage[] }>();
+    wire.readPage.mockReturnValueOnce(revalidation.promise);
+    const refreshing = reopened.session.refreshOnOpen();
+    expect(reopened.session.getSnapshot().messages).toEqual([receipt]);
+    revalidation.resolve({ messages: [] });
+    await refreshing;
+    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [] });
+    expect(wire.readPage.mock.calls).toEqual([[{ latest: null }], [{ latest: null }]]);
+    reopened.close();
+  });
+
+  it.each(["socket access change", "logout", "expiry"])("retires a retained page on %s", async reason => {
+    vi.useFakeTimers();
+    wire.readPage.mockResolvedValueOnce({ messages: [receipt], lastSequence: 1n });
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    await opened.session.refreshOnOpen();
+    opened.close();
+    if (reason === "logout") clearDmSession();
+    else if (reason === "expiry") await vi.advanceTimersByTimeAsync(60_000);
+    else {
+      await vi.dynamicImportSettled();
+      wire.subscribe.mock.lastCall?.[0]({ sequence: 0n, conversation_id: "dm-v2-1" });
+    }
+    expect(opened.session.getSnapshot()).toMatchObject({ phase: "closed", messages: [] });
+    const reopened = await openEncryptedDm("alice", "dm-v2-1");
+    expect(reopened.session.getSnapshot().messages).toEqual([]);
+    reopened.close();
+  });
+});
+import type { Identity } from "@icp-sdk/core/agent";
+import { DelegationChain, DelegationIdentity, Ed25519KeyIdentity } from "@icp-sdk/core/identity";

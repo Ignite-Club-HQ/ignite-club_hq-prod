@@ -17,32 +17,612 @@ export interface None {
     __kind__: "None";
 }
 export type Option<T> = Some<T> | None;
-export interface Account {
-    id: string;
-    version: bigint;
-    principals: Array<Principal>;
+export type Result_32 = {
+    __kind__: "Ok";
+    Ok: Array<DmEncryptionRecipient> | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_52 = {
+    __kind__: "Ok";
+    Ok: RemovalHistoryPage;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface MemoryStats {
+    memory_bytes: bigint;
+    stable_bytes: bigint;
+    heap_bytes: bigint;
 }
 export type Result_2 = {
     __kind__: "Ok";
-    Ok: LinkChallenge;
+    Ok: null;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ReceiverConfiguration {
+    protocol: number;
+    admission_required: boolean;
+    removal_enabled: boolean;
+    authority?: Principal;
+    receiver: Principal;
+    rehearsal: boolean;
+}
+export interface RoleGrant {
+    account_id: string;
+    club?: string;
+    role: string;
+    team?: string;
+    site_id?: string;
+}
+export type Result_4 = {
+    __kind__: "Ok";
+    Ok: OwnershipProgress;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface RemovalHistoryManifest {
+    removal_receipts: bigint;
+    erased_accounts: bigint;
+    removal_generation: bigint;
+    removal_barriers: bigint;
+    pending_intents: bigint;
+    removal_subjects: bigint;
+    principal_denials: bigint;
+    service_readers: Array<Principal>;
+    revision: bigint;
+    club_authorities: Array<Principal>;
+    removal_completions: bigint;
+}
+export type Result_40 = {
+    __kind__: "Ok";
+    Ok: Reply;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface EncryptionDevice {
+    public_key: Uint8Array;
+    enrolled_by: Principal;
+    unlock_counter: bigint;
+}
+export interface Intent {
+    account_id: string;
+    account_version: bigint;
+    inventory_digest: Uint8Array;
+    subjects: Array<Principal>;
+    inventory: RemovalInventory;
+    generation: bigint;
+    targets: Array<Principal>;
+}
+export interface Token {
+    instance: bigint;
+    sequence: bigint;
+}
+export interface RemovalHistoryPage {
+    completions: Array<[string, Completion]>;
+    barriers: Array<[string, Intent]>;
+    pending: Array<UnlinkIntent>;
+    subjects: Array<[string, string]>;
+    denials: Array<[string, PrincipalDenial]>;
+    erased: Array<[string, bigint]>;
+    next: RemovalHistoryCursor;
+    revision: bigint;
+    receipts: Array<[string, Receipt]>;
+}
+export type Result_59 = {
+    __kind__: "Ok";
+    Ok: SoftDeletion;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface State {
+    privacy_consents: Array<PrivacyConsent>;
+    schema: number;
+    /**
+     * Principals (in addition to the governor) allowed to call
+     * `set_entitlement` directly — e.g. a server-side receipt verifier
+     * identity. Empty by default; only the governor can grow this list.
+     */
+    verifiers: Array<Principal>;
+    /**
+     * Shared HMAC secret used to verify `redeem_entitlement` attestations
+     * minted by the session-free IAP verification endpoint. Empty until the
+     * governor calls `set_attestation_secret`; redemption is rejected while
+     * empty.
+     */
+    attestation_secret: Uint8Array;
+    /**
+     * Empty on schema-5+ slim blobs (accounts live in their own stable map);
+     * `#[serde(default)]` keeps those decodable through the legacy shape.
+     */
+    accounts: Array<Account>;
+    governor: Principal;
+    exclusions: Array<Exclusion>;
+    external_bindings: Array<ExternalSiteBinding>;
+    /**
+     * Pro entitlements granted via IAP receipt verification or governor/
+     * verifier writes (schema 4+); empty on older blobs via serde default.
+     */
+    entitlements: Array<Entitlement>;
+    families: Array<FamilyLink>;
+    challenges: Array<LinkChallenge>;
+    /**
+     * One profile per account. `#[serde(default)]` keeps schema-1 stable
+     * blobs (written before profiles existed) decodable; post_upgrade bumps
+     * the schema marker once decoded.
+     */
+    profiles: Array<Profile>;
+    roles: Array<RoleGrant>;
+    /**
+     * Per-account terms/privacy re-acceptance records (schema 3+); empty
+     * on schema-2 blobs via serde default, decoded then bumped in
+     * post_upgrade. Wiped by erase_account.
+     */
+    terms_acceptances: Array<TermsAcceptance>;
+    next_challenge: bigint;
+}
+export interface Supplemental {
+    domain: string;
+    group_id: string;
+    subnet: Principal;
+    canister: Principal;
+}
+export interface AdminAccountPage {
+    next?: string;
+    items: Array<AdminAccountRow>;
+}
+export type Result_34 = {
+    __kind__: "Ok";
+    Ok: Array<[string, string]>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface AccountInventoryPage {
+    request: Request_1;
+    next?: AccountInventoryCursor;
+    rows: Array<AccountInventoryRow>;
+    scanned: number;
+    revision: bigint;
+}
+export interface OpenCloudNamePresence {
+    subject: Principal;
+    authority: Principal;
+    valid_owned_ciphertext: boolean;
+}
+export type Result_6 = {
+    __kind__: "Ok";
+    Ok: WriteWindow;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface MediaEvidence {
+    club_authority: Principal;
+    registry: MediaRegistry;
+}
+export type Result_48 = {
+    __kind__: "Ok";
+    Ok: State_1;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_57 = {
+    __kind__: "Ok";
+    Ok: PrivacyConsent;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface WriterReceipt {
+    active: bigint;
+    request: Request_1;
+    sealed: boolean;
+    closing: boolean;
+    receiver: Principal;
+}
+export type Result_26 = {
+    __kind__: "Ok";
+    Ok: ConversionPage;
 } | {
     __kind__: "Err";
     Err: string;
 };
 export type Result_12 = {
     __kind__: "Ok";
-    Ok: TermsAcceptance | null;
+    Ok: ExternalSiteBinding;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export type Result_6 = {
+export interface PrincipalDenial {
+    account_id: string;
+    reauthorized_version?: bigint;
+    rekey_destination?: Principal;
+    version: bigint;
+    reason: DenialReason;
+}
+export interface Domain {
+    domain: string;
+    canister: Principal;
+}
+export interface SourceBinding {
+    inventory_digest: Uint8Array;
+    deployment: string;
+    generation: bigint;
+    group: string;
+    identity: Principal;
+    router: Principal;
+}
+export type Result = {
     __kind__: "Ok";
-    Ok: Array<ExternalSiteBinding>;
+    Ok: Account;
 } | {
     __kind__: "Err";
     Err: string;
 };
+export type Result_10 = {
+    __kind__: "Ok";
+    Ok: LinkChallenge;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Expectation {
+    inventory: RemovalInventory;
+    identity: Principal;
+    modules: Array<[Principal, Uint8Array]>;
+}
+export type Result_8 = {
+    __kind__: "Ok";
+    Ok: bigint;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Ticket {
+    binding: Binding;
+    account: Account;
+}
+export interface MediaRegistry {
+    stores: Array<Principal>;
+    active: boolean;
+}
+export type Result_55 = {
+    __kind__: "Ok";
+    Ok: number;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Account {
+    id: string;
+    /**
+     * `#[serde(default)]` keeps accounts stored before this field existed
+     * decodable as `Active`.
+     */
+    status: AccountStatus;
+    version: bigint;
+    principals: Array<Principal>;
+}
+export type Result_44 = {
+    __kind__: "Ok";
+    Ok: AccountInventoryPage;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_56 = {
+    __kind__: "Ok";
+    Ok: Entitlement;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_13 = {
+    __kind__: "Ok";
+    Ok: EncryptionDevices;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_25 = {
+    __kind__: "Ok";
+    Ok: AdminAccountPage;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface RemovalInventory {
+    media: Array<MediaEvidence>;
+    groups: Evidence;
+    supplemental: Array<Supplemental>;
+}
+export interface AccountInventoryCursor {
+    after?: string;
+    phase: number;
+    revision: bigint;
+}
+export interface Group {
+    id: string;
+    domains: Array<Domain>;
+    target_alias: string;
+}
+export interface ApprovalBody_1 {
+    review: Draft;
+    fenced_recovery_evidence: Uint8Array;
+    operator: Principal;
+    kind: string;
+    generation: bigint;
+    original_inventory_evidence: Uint8Array;
+    expectation: Expectation;
+    runtime_evidence: Uint8Array;
+    identity: Principal;
+    expires_at_ns: bigint;
+    recovery_epoch: bigint;
+}
+export interface MemberAdmission {
+    eligibility: PrincipalEligibility;
+    account?: Account;
+}
+export type Result_39 = {
+    __kind__: "Ok";
+    Ok: ReleasedReply;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Request {
+    account_id: string;
+    inventory_digest: Uint8Array;
+    subjects: Array<Principal>;
+    generation: bigint;
+}
+export type Result_11 = {
+    __kind__: "Ok";
+    Ok: Intent_1;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_27 = {
+    __kind__: "Ok";
+    Ok: Array<RoleGrant>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface EncryptionUnlockLease {
+    account_id: string;
+    account_version: bigint;
+    pilot_revision: bigint;
+    revision: bigint;
+    expires_at: bigint;
+}
+export type RemovalHistoryCursor = {
+    __kind__: "ErasedAccounts";
+    ErasedAccounts: string | null;
+} | {
+    __kind__: "RemovalSubjects";
+    RemovalSubjects: string | null;
+} | {
+    __kind__: "Done";
+    Done: null;
+} | {
+    __kind__: "PendingIntents";
+    PendingIntents: bigint;
+} | {
+    __kind__: "RemovalReceipts";
+    RemovalReceipts: string | null;
+} | {
+    __kind__: "RemovalCompletions";
+    RemovalCompletions: string | null;
+} | {
+    __kind__: "PrincipalDenials";
+    PrincipalDenials: string | null;
+} | {
+    __kind__: "RemovalBarriers";
+    RemovalBarriers: string | null;
+};
+export type Result_46 = {
+    __kind__: "Ok";
+    Ok: WriterReceipt;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ProfileSearchResult {
+    account_id: string;
+    principal: Principal;
+    avatar_ref?: string;
+    display_name: string;
+}
+export interface OwnershipProgress {
+    inventory_digest: Uint8Array;
+    verified_current: boolean;
+    clubs: bigint;
+    scanned: bigint;
+    complete: boolean;
+    source_revisions: Array<[string, bigint]>;
+}
+export type Result_54 = {
+    __kind__: "Ok";
+    Ok: DirectoryCleanup;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ExternalSiteBinding {
+    account_id: string;
+    external_user_id: string;
+    linked_at_ns: bigint;
+    site_id: string;
+}
+export interface Receipt_2 {
+    expectation: Expectation;
+    lifecycle: Array<Lifecycle>;
+}
+export interface DirectoryAcceptanceCheck {
+    verified_current: boolean;
+    snapshot_verified: boolean;
+    restoration_guard_verified: boolean;
+    source_revisions: Array<[string, bigint]>;
+    app_enabled: boolean;
+}
+export interface Row {
+    group_id: string;
+    authority: Principal;
+    club_id: string;
+}
+export interface State_1 {
+    generation: bigint;
+    approval?: SignedApproval_1;
+}
+export interface ApprovalReceipt {
+    approval_id: string;
+    plan_hash: string;
+    operator: Principal;
+    request: Request_1;
+    signed_digest: Uint8Array;
+    identity: Principal;
+}
+export type Result_21 = {
+    __kind__: "Ok";
+    Ok: State;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ClubCopy {
+    ciphertext: Uint8Array;
+    club: string;
+}
+export interface EncryptionUnlockProof {
+    signature: Uint8Array;
+    counter: bigint;
+    generation: bigint;
+    device: Uint8Array;
+    revision: bigint;
+    expires_at: bigint;
+}
+export type Result_36 = {
+    __kind__: "Ok";
+    Ok: MemberAdmission;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_18 = {
+    __kind__: "Ok";
+    Ok: Array<SourceBinding>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface EncryptionDevices {
+    key_generation: bigint;
+    recovery_key?: Uint8Array;
+    revision: bigint;
+    devices: Array<EncryptionDevice>;
+}
+export interface Access {
+    account_id: string;
+    app_admin: boolean;
+    club_admin: boolean;
+    guardian: boolean;
+    team_member: boolean;
+}
+export type Result_3 = {
+    __kind__: "Ok";
+    Ok: Receipt;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface DeviceChangeProof {
+    signature: Uint8Array;
+    device_signature?: Uint8Array;
+    signer: Uint8Array;
+    change: DeviceChange;
+    revision: bigint;
+    expires_at: bigint;
+}
+export interface Progress {
+    source: string;
+    scanned: bigint;
+    phase: string;
+    revision: bigint;
+}
+export type Result_15 = {
+    __kind__: "Ok";
+    Ok: DirectoryAcceptanceCheck;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_23 = {
+    __kind__: "Ok";
+    Ok: Array<Entitlement>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface DomainPlacement {
+    domain: string;
+    subnet: Principal;
+    canister: Principal;
+}
+export type Result_38 = {
+    __kind__: "Ok";
+    Ok: MyEncryptionDevices;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_42 = {
+    __kind__: "Ok";
+    Ok: Array<PrincipalEligibility>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_51 = {
+    __kind__: "Ok";
+    Ok: RemovalHistoryManifest;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface AccountInventoryRow {
+    original_authority: OriginalNameAuthority;
+    account: Account;
+    source_digest: Uint8Array;
+    profile?: Profile;
+}
+export interface Entitlement {
+    transaction_id: string;
+    principal: Principal;
+    product_id: string;
+    source: string;
+    granted_at_ms: bigint;
+    expires_at_ms: bigint;
+}
+export interface ApprovalBody {
+    approval_id: string;
+    plan_hash: string;
+    operator: Principal;
+    request: Request_1;
+    kind: string;
+    rows: Array<ApprovedRow>;
+    identity: Principal;
+}
 export interface LinkChallenge {
     id: bigint;
     account_id: string;
@@ -55,11 +635,10 @@ export interface LinkChallenge {
 export interface Init {
     governor: Principal;
 }
-export interface Profile {
-    account_id: string;
-    avatar_ref?: string;
-    updated_at_ns: bigint;
-    display_name: string;
+export interface Lifecycle {
+    canister: Principal;
+    module_hash: Uint8Array;
+    changes: bigint;
 }
 export interface PrivacyConsent {
     account_id: string;
@@ -67,9 +646,312 @@ export interface PrivacyConsent {
     granted: boolean;
     purpose: string;
 }
+export interface Draft {
+    inventory: RemovalInventory;
+    recovery_accepted: boolean;
+    configurations: Array<ReceiverConfiguration>;
+    eligibility_readers: Array<Principal>;
+    targets: Array<Principal>;
+    account_readers: Array<Principal>;
+    lifecycle: Array<Lifecycle>;
+    release_authorized: boolean;
+}
+export interface ApprovedRow {
+    account_id: string;
+    ciphertext: Uint8Array;
+    subject: Principal;
+    clubs: Array<ClubCopy>;
+    sink: Principal;
+    source_digest: Uint8Array;
+}
+export interface Profile {
+    account_id: string;
+    /**
+     * Millisecond timestamp of when the caller dismissed the one-shot club
+     * switcher coach-mark, so the dismissal follows the account across
+     * devices. `#[serde(default)]` keeps older profiles decodable as
+     * `None` (never dismissed).
+     */
+    club_switcher_hint_seen_at?: bigint;
+    avatar_ref?: string;
+    updated_at_ns: bigint;
+    display_name: string;
+    /**
+     * UI theme preference ("light" or "dark"); `#[serde(default)]` keeps
+     * profiles stored before this field existed decodable as `None`
+     * (caller falls back to the local DOM/localStorage theme).
+     */
+    theme_preference?: string;
+}
+export interface Receipt {
+    outstanding: bigint;
+    request: Request;
+    receiver: Principal;
+}
+export type Result_5 = {
+    __kind__: "Ok";
+    Ok: Progress;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_50 = {
+    __kind__: "Ok";
+    Ok: Lifecycle;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Intent_1 {
+    request: Request_1;
+    inventory: RemovalInventory;
+    completed: Array<Receipt_1>;
+    targets: Array<Principal>;
+    account: Account;
+    prepared: Array<Receipt_1>;
+    phase: Phase;
+    profile_revision: bigint;
+}
+export type Result_31 = {
+    __kind__: "Ok";
+    Ok: Array<ProfileSearchResult>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_7 = {
+    __kind__: "Ok";
+    Ok: CleanupAccount;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_41 = {
+    __kind__: "Ok";
+    Ok: Array<OpenCloudAccountNameDiagnostic>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface OpenCloudAccountNameDiagnostic {
+    account_id: string;
+    presence: Array<OpenCloudNamePresence>;
+    opaque_name_reference: boolean;
+    profile_present: boolean;
+}
+export interface SignedApproval {
+    signature: Uint8Array;
+    body: ApprovalBody;
+}
+export interface Snapshot {
+    groups: Array<Group>;
+    placements: Array<Placement>;
+    revision: bigint;
+}
+export type Result_28 = {
+    __kind__: "Ok";
+    Ok: Ticket;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface MyEncryptionDevices {
+    account_id: string;
+    pilot_revision: bigint;
+    registry: EncryptionDevices;
+}
+export interface CleanupAccount {
+    account_id: string;
+    account_version: bigint;
+    original_authority: OriginalNameAuthority;
+    principals: Array<Principal>;
+    revision: bigint;
+}
+export interface DmEncryptionRecipient {
+    principal: Principal;
+    generation: bigint;
+    account: string;
+}
+export interface Receipt_1 {
+    request: Request_1;
+    completed: boolean;
+    release_epoch: bigint;
+    receiver: Principal;
+}
+export type Result_9 = {
+    __kind__: "Ok";
+    Ok: Intent;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ConversionProfileRow {
+    account_id: string;
+    display_name: string;
+    principals: Array<Principal>;
+}
+export interface AdminAccountRow {
+    account_id: string;
+    status: AccountStatus;
+    deleted?: SoftDeletion;
+    principals: Array<Principal>;
+    roles: Array<RoleGrant>;
+    profile?: Profile;
+}
+export interface WriterRequest {
+    inventory_digest: Uint8Array;
+    generation: bigint;
+    operation_id: string;
+}
+export type Result_58 = {
+    __kind__: "Ok";
+    Ok: TermsAcceptance;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Evidence {
+    snapshot: Snapshot;
+    binding: Binding;
+    history_revision: bigint;
+}
+export type Result_30 = {
+    __kind__: "Ok";
+    Ok: Draft;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface ProductionCommissioningEvidence {
+    inventory_approval?: SignedApproval_1;
+    history: RemovalHistoryManifest;
+}
+export interface SignedApproval_1 {
+    signature: Uint8Array;
+    body: ApprovalBody_1;
+}
+export interface DirectoryConfigurationReadback {
+    inventory_digest: Uint8Array;
+    generation: bigint;
+    enabled: boolean;
+    binding: Binding;
+    sources: Array<[string, Principal]>;
+    app_enabled: boolean;
+}
+export interface Reply {
+    account_version: bigint;
+    inventory_digest: Uint8Array;
+    registry_revision: bigint;
+    verified_current: boolean;
+    next?: Token;
+    rows: Array<Row>;
+    generation: bigint;
+    caller: Principal;
+}
+export type Result_37 = {
+    __kind__: "Ok";
+    Ok: DirectoryConfigurationReadback;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface GuardianProfilePage {
+    next?: Cursor;
+    rows: Array<ProfileSearchResult>;
+    scanned: number;
+    revision: bigint;
+}
+export type Result_17 = {
+    __kind__: "Ok";
+    Ok: Completion;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface SoftDeletion {
+    previous_status: AccountStatus;
+    deleted_by: Principal;
+    deleted_at_ns: bigint;
+}
+export type Result_47 = {
+    __kind__: "Ok";
+    Ok: RemovalInventory;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type DeviceChange = {
+    __kind__: "Add";
+    Add: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "RotateRecovery";
+    RotateRecovery: {
+        new_recovery_key: Uint8Array;
+    };
+} | {
+    __kind__: "Revoke";
+    Revoke: {
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Initialize";
+    Initialize: {
+        recovery_key: Uint8Array;
+        device: Uint8Array;
+    };
+} | {
+    __kind__: "Recover";
+    Recover: {
+        device: Uint8Array;
+        new_recovery_key: Uint8Array;
+    };
+};
+export type OriginalNameAuthority = {
+    __kind__: "NoName";
+    NoName: null;
+} | {
+    __kind__: "Existing";
+    Existing: {
+        subject: Principal;
+        sink: Principal;
+    };
+} | {
+    __kind__: "Unresolved";
+    Unresolved: null;
+};
 export type Result_1 = {
     __kind__: "Ok";
     Ok: Access;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_16 = {
+    __kind__: "Ok";
+    Ok: Receipt_2;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_22 = {
+    __kind__: "Ok";
+    Ok: Array<ExternalSiteBinding>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_53 = {
+    __kind__: "Ok";
+    Ok: Principal;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_60 = {
+    __kind__: "Ok";
+    Ok: Array<Receipt>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -79,62 +961,22 @@ export interface TermsAcceptance {
     terms_version: number;
     accepted_at_ms: bigint;
 }
-export interface FamilyLink {
-    account_id: string;
-    child_id: string;
+export interface Completion {
+    account_version: bigint;
+    request: Request;
+    seals: Array<Receipt>;
+    targets: Array<Principal>;
 }
-export type Result_4 = {
+export type Result_19 = {
     __kind__: "Ok";
-    Ok: null;
+    Ok: EncryptionUnlockLease;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export type Result_5 = {
+export type Result_29 = {
     __kind__: "Ok";
-    Ok: ExternalSiteBinding;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type Result_9 = {
-    __kind__: "Ok";
-    Ok: Profile;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type Result = {
-    __kind__: "Ok";
-    Ok: Account;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type Result_3 = {
-    __kind__: "Ok";
-    Ok: State;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export interface Access {
-    account_id: string;
-    app_admin: boolean;
-    club_admin: boolean;
-    guardian: boolean;
-    team_member: boolean;
-}
-export type Result_10 = {
-    __kind__: "Ok";
-    Ok: Array<RoleGrant>;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type Result_8 = {
-    __kind__: "Ok";
-    Ok: boolean;
+    Ok: Uint8Array;
 } | {
     __kind__: "Err";
     Err: string;
@@ -145,73 +987,606 @@ export interface Exclusion {
     team?: string;
     site_id?: string;
 }
-export type Result_7 = {
+export type Result_24 = {
     __kind__: "Ok";
-    Ok: PrivacyConsent;
+    Ok: TermsAcceptance | null;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export type Result_11 = {
+export interface Binding {
+    registry_revision: bigint;
+    host: string;
+    network_kind: string;
+    deployment_revision: bigint;
+    target_alias: string;
+    registry: Principal;
+    deployment_id: string;
+}
+export interface ConversionPage {
+    next?: string;
+    rows: Array<ConversionProfileRow>;
+}
+export type Result_14 = {
     __kind__: "Ok";
-    Ok: TermsAcceptance;
+    Ok: boolean;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export interface ExternalSiteBinding {
-    account_id: string;
-    external_user_id: string;
-    linked_at_ns: bigint;
-    site_id: string;
+export type Result_49 = {
+    __kind__: "Ok";
+    Ok: ProductionCommissioningEvidence;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Scope {
+    resource: string;
+    kind: string;
+    authority: Principal;
+    profile_revision: bigint;
 }
-export interface RoleGrant {
+export interface UnlinkIntent {
     account_id: string;
-    club?: string;
-    role: string;
-    team?: string;
-    site_id?: string;
+    principal: Principal;
+    acknowledged: Array<Principal>;
+    version: bigint;
+    authorities: Array<Principal>;
 }
-export interface State {
-    privacy_consents: Array<PrivacyConsent>;
-    schema: number;
-    accounts: Array<Account>;
-    governor: Principal;
-    exclusions: Array<Exclusion>;
-    external_bindings: Array<ExternalSiteBinding>;
-    families: Array<FamilyLink>;
-    challenges: Array<LinkChallenge>;
-    profiles: Array<Profile>;
-    roles: Array<RoleGrant>;
-    terms_acceptances: Array<TermsAcceptance>;
-    next_challenge: bigint;
+export interface ReleasedReply {
+    page: Reply;
+    release: string;
+    instance: bigint;
+    photo_stores: Array<[string, Principal | null]>;
+    registry: Snapshot;
+}
+export interface Cursor {
+    after: string;
+    binding: Uint8Array;
+    revision: bigint;
+    expires_at_ns: bigint;
+}
+export interface Placement {
+    host: string;
+    network_kind: string;
+    deployment_revision: bigint;
+    approved_subnets: Array<Principal>;
+    additional_subnets_enabled: boolean;
+    group_id: string;
+    domains: Array<DomainPlacement>;
+    deployment_id: string;
+    primary_subnet: Principal;
+}
+export type Result_33 = {
+    __kind__: "Ok";
+    Ok: Evidence;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_43 = {
+    __kind__: "Ok";
+    Ok: PrincipalEligibility;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface DirectoryCleanup {
+    scanned: bigint;
+    complete: boolean;
+}
+export interface FamilyLink {
+    account_id: string;
+    child_id: string;
+}
+export interface PrincipalEligibility {
+    account_version?: bigint;
+    decision: EligibilityDecision;
+    subject: Principal;
+    denied_through_version?: bigint;
+}
+export type Result_35 = {
+    __kind__: "Ok";
+    Ok: GuardianProfilePage;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export type Result_45 = {
+    __kind__: "Ok";
+    Ok: ApprovalReceipt | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface WriteWindow {
+    opened: Array<WriterReceipt>;
+    request: Request_1;
+    inventory: RemovalInventory;
+    completed: Array<Receipt_1>;
+    sealed: Array<WriterReceipt>;
+    sinks: Array<Principal>;
+    prepared: Array<Receipt_1>;
+    writers: Array<Principal>;
+    phase: WritePhase;
+}
+export type Result_20 = {
+    __kind__: "Ok";
+    Ok: Profile;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Request_1 {
+    inventory_digest: Uint8Array;
+    generation: bigint;
+    operation_id: string;
+}
+export enum AccountStatus {
+    Active = "Active",
+    Suspended = "Suspended"
+}
+export enum DenialReason {
+    Erased = "Erased",
+    Rekeyed = "Rekeyed",
+    Unlinked = "Unlinked"
+}
+export enum EligibilityDecision {
+    Eligible = "Eligible",
+    Denied = "Denied"
+}
+export enum Phase {
+    Committed = "Committed",
+    Done = "Done",
+    Preparing = "Preparing"
+}
+export enum WritePhase {
+    Opening = "Opening",
+    Done = "Done",
+    Releasing = "Releasing",
+    Closing = "Closing",
+    Fencing = "Fencing",
+    Writing = "Writing",
+    Preparing = "Preparing",
+    AwaitingApproval = "AwaitingApproval"
 }
 export interface identity_accessInterface {
     accept_link(arg0: bigint): Promise<Result>;
     access(arg0: string | null, arg1: string | null, arg2: string | null): Promise<Result_1>;
     access_scoped(arg0: string | null, arg1: string | null, arg2: string | null, arg3: string | null): Promise<Result_1>;
-    begin_link(arg0: Principal): Promise<Result_2>;
-    bind_external_site(arg0: string, arg1: string, arg2: string): Promise<Result_5>;
-    check_field_access(arg0: string, arg1: string): Promise<Result_8>;
-    erase_account(arg0: string): Promise<Result_4>;
-    export_state(): Promise<Result_3>;
-    get_external_bindings(arg0: string): Promise<Result_6>;
-    get_privacy_consent(arg0: string, arg1: string): Promise<Result_8>;
-    get_profile(): Promise<Result_9>;
-    get_terms_acceptance(arg0: string): Promise<Result_12>;
-    grant_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_4>;
-    grant_role_scoped(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: string | null): Promise<Result_4>;
-    my_roles(): Promise<Result_10>;
-    my_terms_acceptance(): Promise<Result_12>;
+    activate_private_name_preparation(arg0: WriterRequest): Promise<Result_2>;
+    /**
+     * Governor-only: grants an additional verifier principal permitted to call
+     * `set_entitlement` directly (e.g. a trusted server-side receipt verifier
+     * identity, once one is established).
+     */
+    add_verifier(arg0: Principal): Promise<Result_2>;
+    advance_account_removal_receiver(arg0: string, arg1: Principal): Promise<Result_3>;
+    /**
+     * Governor-only bounded ownership acceptance. Every live source status and
+     * complete registry is checked before local acceptance; no observer supplies
+     * club claims or proofs. This never enables the verified-current reader.
+     */
+    advance_membership_directory_ownership(): Promise<Result_4>;
+    /**
+     * One exact source and one bounded unit per invocation; retries preserve
+     * requests/publications. Governor-only until live worker acceptance passes.
+     */
+    advance_membership_directory_source(arg0: string): Promise<Result_5>;
+    advance_private_name_preparation(arg0: string, arg1: Principal): Promise<Result_6>;
+    advance_private_name_write_window(arg0: string, arg1: Principal): Promise<Result_6>;
+    approve_private_name_conversion(arg0: string, arg1: SignedApproval): Promise<Result_2>;
+    /**
+     * Governor-only production repair. Derive readers from the pinned router,
+     * never from a browser-supplied principal list. No lifecycle gate is released.
+     */
+    authorize_group2_admission(arg0: Binding): Promise<Result_2>;
+    /**
+     * Governor-only. Adds one new group's exact 12 readers (derived from two
+     * pinned router reads) to the existing set; never removes or replaces readers.
+     * Re-running for an already-authorized group is a no-op on the reader set.
+     */
+    authorize_group_admission(arg0: string, arg1: Binding): Promise<Result_2>;
+    /**
+     * Original PII alone requests authorization; the registered owning club supplies
+     * the retained operation and atomic all-alias nonmembership, not a browser.
+     */
+    authorize_private_name_removal(arg0: Principal, arg1: string, arg2: Principal, arg3: string): Promise<Result_7>;
+    /**
+     * Exact independent signature + live witnesses, not caller-supplied reader lists.
+     * This installs only an account-read capability, not removal, erasure or routing.
+     */
+    authorize_production_account_readers(arg0: SignedApproval_1): Promise<Result_8>;
+    authorize_production_member_access(arg0: Binding): Promise<Result_2>;
+    begin_account_removal(arg0: string, arg1: bigint): Promise<Result_9>;
+    begin_link(arg0: Principal): Promise<Result_10>;
+    /**
+     * The candidate topology is not account/club data evidence. Close local
+     * admission synchronously, retain the operation, then freeze every candidate
+     * writer before collecting the verified topology under those locks.
+     */
+    begin_private_name_preparation(arg0: string, arg1: bigint, arg2: RemovalInventory): Promise<Result_6>;
+    begin_private_name_suspension(arg0: string, arg1: string, arg2: bigint): Promise<Result_11>;
+    begin_private_name_write_window(arg0: string, arg1: bigint): Promise<Result_6>;
+    bind_external_site(arg0: string, arg1: string, arg2: string): Promise<Result_12>;
+    cancel_account_deletion(arg0: string): Promise<Result_2>;
+    change_my_encryption_devices(arg0: DeviceChangeProof): Promise<Result_13>;
+    check_field_access(arg0: string, arg1: string): Promise<Result_14>;
+    /**
+     * Governor-only real acceptance check. Two separated complete consensus
+     * revision scans bracket a shared snapshot instant; independent management
+     * history rejects upgrade/restore ABA, including restoration of identity.
+     */
+    check_membership_directory_acceptance(): Promise<Result_15>;
+    close_private_name_write_window(arg0: string): Promise<Result_6>;
+    commission_fresh_opencloud_dev(arg0: Expectation): Promise<Result_16>;
+    /**
+     * Existing-account PROD commissioning is deliberately narrower than the
+     * mainnet signed inventory protocol: it releases ordinary admission only.
+     * The governor, immutable 31-backend build pins, two identical closed live
+     * registry inventories and every authenticated receiver are still required.
+     * Accounts, profiles, roles, aliases and PII are never reset or inspected as
+     * commissioning evidence, so the three existing accounts remain intact.
+     */
+    commission_opencloud_prod_admission(arg0: Expectation): Promise<Result_16>;
+    commit_account_deletion(arg0: string): Promise<Result_2>;
+    commit_private_name_suspension(arg0: string): Promise<Result_11>;
+    /**
+     * Terminal fencing evidence only. Retain all data, intent, subject fences,
+     * placement locks and recovery history. This endpoint remains rehearsal-only.
+     */
+    complete_account_removal_fencing(arg0: string): Promise<Result_17>;
+    complete_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
+    /**
+     * Configures transport only. Does not enable a public reader or certify
+     * legacy club ownership, source freshness, recovery or directory cutover.
+     */
+    configure_membership_directory(arg0: Binding, arg1: Array<Principal>, arg2: bigint): Promise<Result_18>;
+    confirm_encryption_unlock(arg0: Principal, arg1: EncryptionUnlockLease): Promise<Result_2>;
+    consume_encryption_unlock(arg0: Principal, arg1: Uint8Array, arg2: EncryptionUnlockProof): Promise<Result_19>;
+    /**
+     * Publishes a verified PII reference over a plaintext display name. Runs only
+     * inside the coordinated writer window so the privacy locks are held while
+     * names move; bumps removal history so retained readbacks re-verify.
+     */
+    convert_profile_name(arg0: string, arg1: string): Promise<Result_20>;
+    /**
+     * Public: remaining cycles (shown in admin settings).
+     */
+    cycles_balance(): Promise<bigint>;
+    /**
+     * DEV only: reopen a sign-in ID that an account move closed, as its OWN new
+     * empty account. The account it was moved to keeps everything and is not
+     * touched; the reopened ID is never reattached to it. Returns 1 when it
+     * reopens (or would reopen when `dry_run`), 0 when already reopened.
+     */
+    dev_reopen_moved_principal(arg0: Principal, arg1: boolean): Promise<Result_8>;
+    disable_group2_admission(): Promise<Result_2>;
+    disable_membership_directory(): Promise<Result_2>;
+    disable_production_account_readers(): Promise<Result_8>;
+    /**
+     * Release permission is identity-owned, not a browser flag or saved report.
+     * Repeating an acknowledged release is safe; a different release is refused.
+     */
+    enable_membership_directory(arg0: string): Promise<Result_15>;
+    erase_account(arg0: string): Promise<Result_2>;
+    export_state(): Promise<Result_21>;
+    finish_private_name_preparation(arg0: Request_1): Promise<Result_2>;
+    freeze_private_name_preparation(arg0: Request_1): Promise<Result_2>;
+    get_external_bindings(arg0: string): Promise<Result_22>;
+    /**
+     * The caller's own entitlement records (active and expired).
+     */
+    get_my_entitlements(): Promise<Result_23>;
+    get_privacy_consent(arg0: string, arg1: string): Promise<Result_14>;
+    /**
+     * The caller's own profile, or an error when none has been set yet.
+     */
+    get_profile(): Promise<Result_20>;
+    /**
+     * Batch profile lookup by account id (principal text / user id), used by
+     * the frontend profile cache to resolve many ids in one round trip.
+     * Unknown ids are skipped rather than causing an error.
+     */
+    get_profiles_by_ids(arg0: Array<string>): Promise<Array<Profile>>;
+    /**
+     * The terms acceptance record for an arbitrary account: the account owner
+     * or the governor only.
+     */
+    get_terms_acceptance(arg0: string): Promise<Result_24>;
+    grant_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_2>;
+    grant_role_scoped(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: string | null): Promise<Result_2>;
+    /**
+     * Only the exact configured source may notify; never accepts raw edges.
+     */
+    invalidate_membership_directory_source(arg0: SourceBinding, arg1: bigint): Promise<Result_2>;
+    /**
+     * True when `principal` holds any non-expired Pro entitlement. Callable by
+     * any authenticated principal (boolean only, no entitlement detail leaked).
+     */
+    is_pro(arg0: Principal): Promise<Result_14>;
+    /**
+     * Bounded authenticated admin directory; full export stays governor-only.
+     */
+    list_admin_accounts(arg0: string, arg1: string | null, arg2: number): Promise<Result_25>;
+    /**
+     * Bounded governor paging over every profile, sorted by account id with an
+     * exclusive cursor. Plaintext names leave the canister only through this
+     * rehearsal gate; the conversion plan hash binds the exact rows seen.
+     */
+    list_profiles_for_conversion(arg0: string | null, arg1: number): Promise<Result_26>;
+    /**
+     * Public: live memory reading for the admin health page.
+     */
+    memory_stats(): Promise<MemoryStats>;
+    /**
+     * Every role grant held by the caller, across all clubs/teams.
+     */
+    my_roles(): Promise<Result_27>;
+    /**
+     * The caller's own terms acceptance record, or `None` when they have never
+     * accepted (used by the legal re-acceptance gate for Internet Identity
+     * users).
+     */
+    my_terms_acceptance(): Promise<Result_24>;
+    open_private_name_writer_window(arg0: Request_1): Promise<Result_2>;
+    /**
+     * Separate governor-only trust pin for the already-released deletion timing
+     * protocol. Existing history/lifecycle gates remain unchanged.
+     */
+    pin_owner_test_deletion_registry(arg0: Binding): Promise<Result_2>;
+    prepare_account_deletion(arg0: string, arg1: bigint): Promise<Result_28>;
+    prepare_private_name_suspension_sink(arg0: string, arg1: Principal): Promise<Result_11>;
+    production_account_approval_encoding(arg0: ApprovalBody_1): Promise<Result_29>;
+    production_account_approval_signing_bytes(arg0: ApprovalBody_1): Promise<Result_29>;
+    /**
+     * Signed closed-only inventory bootstrap: inspect candidate pins before any write.
+     */
+    provision_production_account_inventory(arg0: SignedApproval_1): Promise<Result_8>;
+    publish_approved_private_name(arg0: string, arg1: string): Promise<Result_20>;
+    read_account_removal_completion(arg0: string): Promise<Result_17>;
+    read_account_removal_intent(arg0: string): Promise<Result_9>;
+    /**
+     * Fresh governor-only commissioning readback; stored approval alone is not
+     * effectiveness. Authenticate all receiver modes and the independent witness.
+     */
+    read_active_production_account_protection(): Promise<Result_30>;
+    /**
+     * Additive candidate reader for scoped client-side name matching. It does not
+     * enable a privacy cutover or use the unreleased membership directory index.
+     */
+    read_club_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>): Promise<Result_31>;
+    read_dev_dm_encryption_recipients(arg0: Principal, arg1: Principal): Promise<Result_32>;
+    read_fresh_opencloud_dev_commissioning(): Promise<Result_16>;
+    read_group_inventory_evidence(arg0: bigint): Promise<Result_33>;
+    /**
+     * Governor-only narrow opening evidence, not a lifecycle release or grant.
+     */
+    read_group_opening_configuration(): Promise<Result_34>;
+    /**
+     * Exact-child bounded directory traversal for device-side encrypted matching.
+     * Rehearsal only until the PII guardian audience and release acceptance pass.
+     */
+    read_guardian_profile_candidates(arg0: Principal, arg1: string, arg2: Cursor | null): Promise<Result_35>;
+    /**
+     * Final retained-match readback, without rescanning or deriving keys twice.
+     */
+    read_guardian_profiles(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint): Promise<Result_31>;
+    /**
+     * Only configured canisters may ask for another caller's links. No browser
+     * supplies an account id or a principal list; the index is authoritative.
+     */
+    read_linked_account(arg0: Principal): Promise<Result>;
+    /**
+     * Combine eligibility and the optional linked-account view behind one
+     * existing member-reader inventory verification. Construct after the final
+     * await so suspensions, deletion tickets and unlink fences remain current.
+     * Missing account aliases never turn a denied eligibility into an admission.
+     */
+    read_member_admission(arg0: Principal): Promise<Result_36>;
+    read_membership_directory_configuration(): Promise<Result_37>;
+    read_my_encryption_devices(): Promise<Result_38>;
+    read_my_membership_directory(arg0: bigint, arg1: Token | null): Promise<Result_39>;
+    /**
+     * Caller-private diagnostic, not the release/current reader. The actor never
+     * accepts another account ID or aliases. Source/ownership and fresh account
+     * checks precede every persisted page/replay, with no intervening await.
+     */
+    read_my_membership_directory_diagnostic(arg0: bigint, arg1: Token | null): Promise<Result_40>;
+    read_opencloud_prod_admission_commissioning(): Promise<Result_16>;
+    /**
+     * Governor-only, bounded PROD diagnostics for incomplete sign-ups. It returns
+     * no plaintext, ciphertext, vetKey or avatar and never registers a profile.
+     * Both PII stores are checked so a missing profile cannot be mistaken for a
+     * missing name record; `false` means no valid owned record was found there.
+     */
+    read_opencloud_prod_name_diagnostics(arg0: Array<string>): Promise<Result_41>;
+    /**
+     * Only the pinned router may check a human before owner-test creation. This
+     * narrow predicate neither registers a reader nor releases global admission.
+     */
+    read_owner_test_creation_eligible(arg0: Principal): Promise<Result_14>;
+    read_principal_eligibilities(arg0: Array<Principal>): Promise<Result_42>;
+    /**
+     * Consensus reads; never create an account or grant resource permissions.
+     * Versions are account-scoped evidence, NOT globally atomic access tokens.
+     */
+    read_principal_eligibility(arg0: Principal): Promise<Result_43>;
+    read_private_name_account_inventory(arg0: string, arg1: Request_1, arg2: AccountInventoryCursor | null, arg3: number): Promise<Result_44>;
+    read_private_name_cleanup_account(arg0: Principal): Promise<Result_7>;
+    read_private_name_conversion_approval(arg0: string): Promise<Result_45>;
+    read_private_name_preparation(arg0: Request_1): Promise<Result_46>;
+    read_private_name_preparation_topology(): Promise<Result_47>;
+    read_private_name_source_digest(arg0: string): Promise<Result_29>;
+    read_private_name_suspension(arg0: string): Promise<Result_11>;
+    read_private_name_write_window(arg0: string): Promise<Result_6>;
+    read_private_name_writer_window(arg0: Request_1): Promise<Result_46>;
+    read_private_profile_name_authorization(arg0: Principal, arg1: Array<Principal>, arg2: Scope): Promise<Result_31>;
+    read_production_account_authorization(): Promise<Result_48>;
+    read_production_account_history_revision(): Promise<Result_8>;
+    read_production_account_removal_generation(): Promise<Result_8>;
+    read_production_account_runtime_version(): Promise<Result_8>;
+    /**
+     * Bounded, governor-only commissioning evidence; never grants recovery or reads.
+     */
+    read_production_commissioning_evidence(): Promise<Result_49>;
+    /**
+     * Governor-only management lifecycle read; no control mutation or user data.
+     */
+    read_production_receiver_lifecycle(arg0: Principal): Promise<Result_50>;
+    /**
+     * Local-only consensus recovery evidence. Reader lists/club receipts are NOT
+     * a complete deployment inventory or an in-flight drain acknowledgement.
+     */
+    read_removal_history_manifest(): Promise<Result_51>;
+    read_removal_history_page(arg0: bigint, arg1: RemovalHistoryCursor, arg2: number): Promise<Result_52>;
+    read_removal_inventory_evidence(arg0: bigint): Promise<Result_47>;
+    /**
+     * Authenticated consensus capability: returns only the operator-pinned own-name
+     * authority, never a browser-selected sink or authorization for other people.
+     */
+    read_secure_name_authority(): Promise<Result_53>;
+    /**
+     * Subject-bound consensus ownership read; never implicitly registers an account.
+     */
+    read_service_account(arg0: Principal): Promise<Result>;
+    reclaim_membership_directory(): Promise<Result_54>;
+    reconcile_pending_recovery_records(arg0: number): Promise<Result_55>;
+    /**
+     * Caller-authenticated: redeems a signed attestation minted by the
+     * session-free IAP verification endpoint after it confirms an Apple
+     * receipt/transaction with the App Store. The endpoint has no Internet
+     * Identity session and cannot act as the caller, so instead of writing the
+     * entitlement itself it signs `{principal}|{product_id}|{transaction_id}|
+     * {expires_at_ms}|{source}` with the shared secret and returns that
+     * signature to the client; the client (already authenticated as `principal`
+     * via II) submits it here, where the signature over its *own* principal is
+     * verified before the entitlement is written. A different principal cannot
+     * replay the signature because it is bound to the principal that produced
+     * it (changing the principal changes the signed message).
+     */
+    redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_56>;
     register_account(): Promise<Result>;
+    /**
+     * Governor-only: moves one user's sign-in ID (`old`) to a new one (`new`).
+     * Everything here except entitlements and link challenges is keyed by
+     * account_id, so the move links `new` to the old account (same account_id,
+     * so profile, roles, families, consents and terms follow) and unlinks
+     * `old`. A bare account auto-created for `new` at sign-in is removed first;
+     * any real data on it (profile, roles, ...) refuses the move. Returns the
+     * number of records changed (or that would change when `dry_run`).
+     * Any NEW stored principal / principal-text field must be added here.
+     */
+    rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<Result_8>;
+    /**
+     * Governor-only: revokes a verifier principal.
+     */
+    remove_verifier(arg0: Principal): Promise<Result_2>;
+    /**
+     * Disposable test-only membership DIRECTORY reset for the original DEV
+     * mainnet Identity canister. Not an account reset, data migration or reader
+     * release. Never expose this method on a different canister or as a general
+     * purpose revision-repair API. Governed by exact hard-coded 7 -> 11 scope.
+     */
+    reset_disposable_dev_membership_directory(arg0: bigint, arg1: bigint, arg2: string): Promise<Result_2>;
+    restore_deleted_account(arg0: string): Promise<Result>;
+    /**
+     * No-write bootstrap review: authenticate candidate receiver configuration and
+     * collect management lifecycle evidence before the first inventory signature.
+     * This never pins candidate authorities, stores grants or accepts recovery.
+     */
+    review_production_account_inventory(arg0: Expectation, arg1: bigint): Promise<Result_30>;
+    /**
+     * Governor-only production authorization draft. Never stores reader grants or
+     * changes release state; missing receiver/recovery evidence remains a refusal.
+     */
+    review_production_account_protection(arg0: Expectation, arg1: bigint): Promise<Result_30>;
     revoke(arg0: Principal, arg1: bigint): Promise<Result>;
-    set_exclusion(arg0: string, arg1: string, arg2: string | null): Promise<Result_4>;
-    set_exclusion_scoped(arg0: string, arg1: string | null, arg2: string, arg3: string | null): Promise<Result_4>;
-    set_family(arg0: string, arg1: string): Promise<Result_4>;
-    set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_7>;
-    set_profile(arg0: string, arg1: string | null): Promise<Result_9>;
-    set_terms_acceptance(arg0: number): Promise<Result_11>;
+    /**
+     * Mirrors `grant_role`'s auth (governor-only).
+     */
+    revoke_role(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<Result_2>;
+    /**
+     * Mirrors `grant_role_scoped`'s auth (governor-only).
+     */
+    revoke_role_scoped(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: string | null): Promise<Result_2>;
+    seal_private_name_writer_window(arg0: Request_1): Promise<Result_2>;
+    /**
+     * Purpose-bound full search. Browser-supplied authority IDs are locations,
+     * never permissions: only pinned membership sources may verify this child.
+     */
+    search_guardian_profiles(arg0: Principal, arg1: string, arg2: string, arg3: number): Promise<Result_31>;
+    /**
+     * Case-insensitive substring search over display names — the ICP-mode
+     * counterpart of the Supabase `search_invitable_profiles` RPC, used by the
+     * "add an existing member" pickers. Returns at most `limit` (capped at 25)
+     * matches; each result carries the account's first principal so the caller
+     * can grant roles without a second lookup. Profiles without an account or
+     * with a blank name are skipped.
+     */
+    search_profiles(arg0: string, arg1: number): Promise<Result_31>;
+    /**
+     * Admin-gated (governor or an account holding the `app_admin` role):
+     * suspends or reactivates an account. `Suspended` accounts are rejected by
+     * `account_for_write`-gated self-service writes (see its doc comment);
+     * admin-gated writes on their behalf keep working.
+     */
+    set_account_status(arg0: string, arg1: AccountStatus): Promise<Result>;
+    /**
+     * Governor-only: sets (or rotates) the shared HMAC secret used to verify
+     * `redeem_entitlement` attestations. Must match the secret held by the
+     * session-free IAP verification endpoint (`APPLE_ATTESTATION_HMAC_SECRET`).
+     */
+    set_attestation_secret(arg0: Uint8Array): Promise<Result_2>;
+    set_club_authorities(arg0: Array<Principal>): Promise<Result_2>;
+    /**
+     * Records that the caller has dismissed the club switcher coach-mark, so
+     * it stays dismissed across devices. Creates a blank profile entry if the
+     * caller has never called `set_profile`.
+     */
+    set_club_switcher_hint_seen(): Promise<Result_20>;
+    /**
+     * Governor- or verifier-only: records a Pro entitlement for an arbitrary
+     * principal. Used by a trusted server-side writer; client-submitted IAP
+     * receipts instead go through `redeem_entitlement` below.
+     */
+    set_entitlement(arg0: Principal, arg1: string, arg2: string, arg3: bigint, arg4: string): Promise<Result_56>;
+    set_exclusion(arg0: string, arg1: string, arg2: string | null): Promise<Result_2>;
+    set_exclusion_scoped(arg0: string, arg1: string | null, arg2: string, arg3: string | null): Promise<Result_2>;
+    set_family(arg0: string, arg1: string): Promise<Result_2>;
+    set_group_inventory_binding(arg0: Binding, arg1: bigint): Promise<Result_2>;
+    set_privacy_consent(arg0: string, arg1: string, arg2: boolean): Promise<Result_57>;
+    set_profile(arg0: string, arg1: string | null): Promise<Result_20>;
+    set_removal_supplemental_inventory(arg0: Array<Supplemental>, arg1: bigint): Promise<Result_2>;
+    set_service_authorities(arg0: Array<Principal>): Promise<Result_2>;
+    /**
+     * Sets (records) the caller's acceptance of the current terms/privacy
+     * version. Monotonic per-account: a version lower than (or equal to) the
+     * caller's currently recorded version is rejected, so a stale client can
+     * never roll the recorded acceptance backwards.
+     */
+    set_terms_acceptance(arg0: number): Promise<Result_58>;
+    /**
+     * Sets (or clears) the caller's UI theme preference, so it follows the
+     * account across devices. Creates a blank profile entry if the caller has
+     * never called `set_profile`.
+     */
+    set_theme_preference(arg0: string | null): Promise<Result_20>;
+    settle_account_deletion(arg0: string): Promise<Result_2>;
+    /**
+     * Admin-gated recoverable deletion: keeps every record, holds the account
+     * suspended, and is reversible with `restore_deleted_account`.
+     */
+    soft_delete_account(arg0: string): Promise<Result_59>;
+    /**
+     * Fresh, authenticated full-inventory seal verification. This does not erase
+     * data, release registry locks, restore histories or activate a group.
+     */
+    verify_account_removal_seals(arg0: string): Promise<Result_60>;
+    verify_private_name_preparation(arg0: string): Promise<Result_6>;
     whoami(): Promise<Result>;
+    write_approved_private_name(arg0: string, arg1: string, arg2: string | null): Promise<Result_2>;
 }
 export interface CreateActorOptions {
     agent?: Agent;

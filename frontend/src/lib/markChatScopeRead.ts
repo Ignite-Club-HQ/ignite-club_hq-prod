@@ -1,4 +1,3 @@
-import { acrossVoid } from "@/live/featureScopes";
 import type { QueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -7,6 +6,7 @@ import {
   type UnreadMessageCounts,
 } from "@/lib/unreadMessageCounts";
 import { notificationKeys } from "@/lab/notificationQueryKeys";
+import { matchesChatNotification, updateReadNotificationCaches } from './chatNotificationRead';
 
 type Scope =
   | { kind: "team"; teamId: string }
@@ -100,7 +100,7 @@ export function markChatScopeNotificationsRead({
   }
 
   // 3: background DB UPDATE (fire-and-forget — do NOT await)
-  void (async () => {
+  return (async () => {
     try {
       // Single RPC handles the primary type + reply/mention/reaction/forward
       // sweep correctly. The previous PostgREST update used
@@ -132,9 +132,9 @@ export function markChatScopeNotificationsRead({
             // id, so resolve its fixed (find-or-create) conversation id
             // instead of bailing out — see isIcpBroadcastChatNotification.
             if (!scopeId && scope.kind !== "broadcast") return { data: 0, error: null };
-            const [{ listLiveInbox, markLiveNotificationRead }, { isIcpBroadcastChatNotification }] =
+            const [{ connectLiveNotificationQueue }, { isIcpBroadcastChatNotification }] =
               await Promise.all([
-                import("@/live/features/notifications"),
+                import("@/live/domains"),
                 import("@/lib/broadcastNotificationMatch"),
               ]);
             let broadcastConversationId: string | null = null;
@@ -142,7 +142,10 @@ export function markChatScopeNotificationsRead({
               const { ensureLiveBroadcastConversation } = await import("@/live/features/messaging");
               broadcastConversationId = await ensureLiveBroadcastConversation(ctx).catch(() => null);
             }
-            const inbox = (await listLiveInbox(ctx, userId, null, 500)) as Array<{
+            // Read raw caller-owned rows: marking read never needs name unlocks.
+            const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
+            const { unwrapCandid } = await import('@/live/features/candid');
+            const inbox = (await unwrapCandid(actor.list_inbox(userId, [], 500), 'List chat notifications')) as Array<{
               id: string;
               kind: string;
               read: boolean;
@@ -154,13 +157,24 @@ export function markChatScopeNotificationsRead({
               if (scope.kind === "broadcast") {
                 return isIcpBroadcastChatNotification(n, broadcastConversationId);
               }
-              return (
-                n.kind === "message_chat" &&
-                ((n.club || n.related_id[0]) === scopeId || n.related_id[0] === scopeId)
-              );
+              return scopeId !== null && matchesChatNotification(n, scopeId);
             });
-            await Promise.allSettled(matches.map((n) => markLiveNotificationRead(ctx, n.id)));
-            return { data: matches.length, error: null };
+            const [{ writeOnce }, { markLiveNotificationRead }] = await Promise.all([
+              import('@/live/clubScope'), import('@/live/features/notifications'),
+            ]);
+            const results = await Promise.allSettled(matches.map(async n => {
+              return withFeatureBackend('notifications', {
+                supabase: async () => { throw new Error('ICP notification read required'); },
+                icp: async owner => {
+                  await markLiveNotificationRead(owner, n.id);
+                  return n.id;
+                },
+              }, writeOnce({ notificationId: n.id }));
+            }));
+            const acknowledged = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+            updateReadNotificationCaches(queryClient, userId, acknowledged);
+            const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason] : []);
+            return { data: acknowledged.length, error: failures.length ? Object.assign(new Error('Some chat notifications could not be marked read'), { errors: failures }) : null };
           },
         },
         { everyGroup: true, merge: (parts: Array<{ data: unknown; error: unknown }>) => {
@@ -197,6 +211,7 @@ export function markChatScopeNotificationsRead({
     queryClient.invalidateQueries({ queryKey: notificationKeys.messageUnreadFor(userId) });
     queryClient.invalidateQueries({ queryKey: notificationKeys.chatGroupUnreadFor(userId) });
     queryClient.invalidateQueries({ queryKey: notificationKeys.recent });
+    queryClient.invalidateQueries({ queryKey: notificationKeys.lists });
     const post = queryClient.getQueryData<UnreadMessageCounts>(cacheKey);
     if (post) {
       void getTotalUnreadMessageCount(post);

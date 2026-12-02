@@ -1,4 +1,5 @@
 import { PUBLIC_INVITE_ORIGIN } from "@/lib/inviteLinks";
+import { inviteEmailOutcome } from "@/lib/inviteEmailOutcome";
 import { writeOnce } from "@/live/clubScope";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { useRef } from "react";
@@ -138,10 +139,6 @@ export function useAddPendingTeamMemberMutation({
       }));
     }
     const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${invite.id}`;
-    if (emailDelivery && typeof emailDelivery === "object" && "failed" in emailDelivery) {
-      const { toast } = await import("sonner");
-      toast.warning(`Invite created, but the email didn't send: ${(emailDelivery as { failed: string }).failed}`);
-    }
 
     // Short invite link, same as the Supabase path's short_code: shorter,
     // friendlier URL for sharing (email/internal still use the full link).
@@ -160,6 +157,7 @@ export function useAddPendingTeamMemberMutation({
 
     return {
       backend: "icp" as const,
+      emailDelivery,
       link,
       shareLink,
       email: customEmail.trim(),
@@ -462,8 +460,12 @@ export function useAddPendingTeamMemberMutation({
       secondParentOutcomeToast();
 
       if (result.backend === "icp" || resolveAuthBackend() === "icp") {
-        setInviteSent(false);
-        void toastInviteSuccess({ title: "Invite created", description: "Share the invitation link." });
+        const outcome = inviteEmailOutcome(result.emailDelivery);
+        setInviteSent(outcome.sent);
+        // Failures are already shown by the shared sender, including family invites.
+        if (!result.emailDelivery || typeof result.emailDelivery !== "object") {
+          void toastInviteSuccess({ title: outcome.title, description: outcome.description });
+        }
         return;
       }
 

@@ -52,8 +52,13 @@ describe('dedicated app-admin name keys', () => {
   it('re-derives only when ciphertext proves a rotated generation', async () => {
     await fetchAppAdminNameVetKey(ctx, ['one'], scope, () => {});
     mocks.derive.mockResolvedValue({ Ok: { generation: 2n, encrypted_key: [2] } });
-    const rotated = await fetchAppAdminNameVetKey(ctx, ['one'], scope, () => {}, 2n);
+    const [rotated, alsoRotated] = await Promise.all([
+      fetchAppAdminNameVetKey(ctx, ['one'], scope, () => {}, 2n),
+      fetchAppAdminNameVetKey(ctx, ['two'], scope, () => {}, 2n),
+    ]);
     expect(rotated.generation).toBe(2n);
+    expect(rotated).toBe(alsoRotated);
+    await expect(fetchAppAdminNameVetKey(ctx, ['one'], scope, () => {}, 1n)).rejects.toThrow('generation changed');
     expect(mocks.derive).toHaveBeenCalledTimes(2);
     expect(mocks.decrypt.mock.calls[1][2]).toEqual(new TextEncoder().encode('appadminnames:2\u001fdisplay_name'));
   });

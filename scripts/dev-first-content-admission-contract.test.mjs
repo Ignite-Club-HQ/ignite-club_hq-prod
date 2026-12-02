@@ -22,7 +22,12 @@ test('only three caller-scoped first-content reads use the new path; generic adm
     assert.match(body, /removalReceiver\.enter\(caller\)/);
   }
   assert.match(club, /func admitAccount\(subject : Principal\) : async \(\)/);
-  const original = between('func admitAccount(subject : Principal)', 'func admitAccountForFirstContent(');
+  const wrapper = between('func admitAccount(subject : Principal)', 'func admitAccountForFirstContent(');
+  assert.match(wrapper, /await\* admitAccountCurrent\(subject\)/);
+  const original = between('func admitAccountCurrent(subject : Principal)', 'func admitAccount(subject : Principal)');
+  assert.match(original, /removalReceiver\.denied\(subject\) or not eligible/);
+  assert.match(original, /authority != accountAdmissionAuthority or epoch != membershipEpoch\(\)/);
+  assert.match(original, /AccountUnlinkFence\.rejects\(/);
   assert.match(original, /await accountAdmission\.eligible\(subject\);/);
   assert.match(original, /await accountAdmission\.account\(subject\);/);
 });

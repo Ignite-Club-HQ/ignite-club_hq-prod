@@ -70,6 +70,36 @@
       "sha256": "84c18a5ef114c16816e4380487a4403292961a1e5919cb4fe51976f903b4ea21",
       "finding": "Function expression public.is_competition_admin: requires separate review",
       "occurrences": 3
+    },
+    {
+      "file": "20261130112839_a3dcaa85-212d-4c84-9b80-b4ca75473e46.sql",
+      "sha256": "3a2535ef4fed0cea10141c40d0df066f11f8eb7d60f22d2cccf55ddbff10f472",
+      "finding": "SubLink: release-time query requires separate review",
+      "occurrences": 2
+    },
+    {
+      "file": "20261130112839_a3dcaa85-212d-4c84-9b80-b4ca75473e46.sql",
+      "sha256": "3a2535ef4fed0cea10141c40d0df066f11f8eb7d60f22d2cccf55ddbff10f472",
+      "finding": "SelectStmt: release-time query requires separate review",
+      "occurrences": 2
+    },
+    {
+      "file": "20261130112959_42498a7b-0603-46ca-a7c2-c0fee295098a.sql",
+      "sha256": "4ae6314d35fd211fcb0127df929c2c9b95d8669cfbf50fbb80fb7c00c05bb9b6",
+      "finding": "Function expression public.has_role: requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261130113842_e6c28c89-6330-4e33-aa66-2254b086d29c.sql",
+      "sha256": "543c84c4ab19bd869e38d39475ec84fa47fbec07099189a78f8ff41e0bc3070d",
+      "finding": "SubLink: release-time query requires separate review",
+      "occurrences": 2
+    },
+    {
+      "file": "20261130113842_e6c28c89-6330-4e33-aa66-2254b086d29c.sql",
+      "sha256": "543c84c4ab19bd869e38d39475ec84fa47fbec07099189a78f8ff41e0bc3070d",
+      "finding": "SelectStmt: release-time query requires separate review",
+      "occurrences": 2
     }
   ]
 }

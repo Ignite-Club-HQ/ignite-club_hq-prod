@@ -173,6 +173,30 @@ beforeEach(() => {
 const inviteInserts = () => calls.inserts.filter((i) => i.table === "pending_invites");
 const sentAtUpdates = () => calls.updates.filter((u) => u.values?.email_sent_at);
 
+describe("ICP guardian invitation acknowledgement", () => {
+  it("keeps a refused email as failed and never calls email-mode delivery", async () => {
+    backendMocks.mode = "icp";
+    backendMocks.getLiveTeam.mockResolvedValue([{ id: "team-1", club_id: "club-1" }]);
+    backendMocks.createLivePendingInvite.mockResolvedValue({ invite: { id: "invite-1" }, emailDelivery: { failed: "Email sending is not set up yet" } });
+    renderSheet();
+    await fillAndSubmit({ email: "redacted@example.invalid" });
+    await waitFor(() => expect(backendMocks.createLivePendingInvite).toHaveBeenCalledTimes(1));
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(calls.updates).toHaveLength(0);
+  });
+  it("share-only invitations do not request email delivery", async () => {
+    backendMocks.mode = "icp";
+    backendMocks.getLiveTeam.mockResolvedValue([{ id: "team-1", club_id: "club-1" }]);
+    backendMocks.createLivePendingInvite.mockResolvedValue({ invite: { id: "invite-1" }, emailDelivery: "not_requested" });
+    renderSheet();
+    await fillAndSubmit();
+    await waitFor(() => expect(backendMocks.createLivePendingInvite).toHaveBeenCalledWith(
+      expect.anything(), expect.objectContaining({ email: "", kind: "guardian" }),
+    ));
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("child-bound ICP guardian search", () => {
   it("passes the specific child rather than calling an unrestricted search", async () => {
     backendMocks.mode = "icp";
@@ -414,7 +438,7 @@ describe.runIf(!supabaseMode)("ICP guardian invite creation", () => {
     expect(calls.inserts).toHaveLength(0);
   });
 
-  it("stores a normalized email on the canister invite without claiming email delivery", async () => {
+  it("requests a normalized email once without email-mode fallback when acknowledgement is absent", async () => {
     backendMocks.getLiveTeam.mockResolvedValue({ id: "team-1", club_id: "club-1" });
     backendMocks.createLivePendingInvite.mockResolvedValue({ invite: { id: "pending-icp-2" } });
 
@@ -425,8 +449,7 @@ describe.runIf(!supabaseMode)("ICP guardian invite creation", () => {
       expect.anything(),
       expect.objectContaining({ email: "parent@example.invalid" }),
     ));
-    expect(await screen.findByText(/invite link created — share it with them/i)).toBeInTheDocument();
-    expect(screen.queryByText(/invite sent to/i)).not.toBeInTheDocument();
+    expect(backendMocks.createLivePendingInvite).toHaveBeenCalledTimes(1);
     expect(calls.inserts).toHaveLength(0);
     expect(invokeMock).not.toHaveBeenCalled();
   });

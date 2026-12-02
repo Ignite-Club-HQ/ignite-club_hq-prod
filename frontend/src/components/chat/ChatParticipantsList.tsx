@@ -1,3 +1,4 @@
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 import { writeOnce } from "@/live/clubScope";
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
@@ -42,23 +43,11 @@ import {
   removeLiveRoleGrant,
 } from "@/live/features/membership";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
+import { ROLE_PRIORITY, primaryRolesByAccount } from "@/components/chat/participantRoles";
 import {
   refreshChatManagedTeamMembership,
   refreshChatRemovedTeamMember,
 } from "@/lab/teamMembershipCacheCompletion";
-
-// Highest-privilege first. App admin sinks to the end (internal-only).
-const ROLE_PRIORITY: string[] = [
-  "club_admin",
-  "league_admin",
-  "committee_member",
-  "team_admin",
-  "coach",
-  "parent",
-  "player",
-  "basic_user",
-  "app_admin",
-];
 
 const ROLE_LABEL_SHORT: Record<string, string> = {
   app_admin: "App Admin",
@@ -258,7 +247,7 @@ export function ChatParticipantsList({
         .maybeSingle();
       return data?.club_id ?? null;
     },
-    enabled: enabled && !useIcpLab && !!effectiveTeamId,
+    enabled: enabled && !!effectiveTeamId && !clubId,
     staleTime: 1000 * 60 * 30,
   });
 
@@ -371,7 +360,7 @@ export function ChatParticipantsList({
                   // Pre-deploy canisters lack list_team_role_grants.
                 }
                 if (grants) {
-                  const roles = new Map<string, string>(grants.map((g) => [g.account_id, g.role] as [string, string]));
+                  const roles = primaryRolesByAccount(grants, chatId);
                   const profileMap = await profilesFor([...roles.keys()]);
                   return toMembers([...roles.keys()], roles, profileMap);
                 }
@@ -380,18 +369,25 @@ export function ChatParticipantsList({
               // Group/club chats (and the team fallback): the chat's own
               // member list on the messaging canister is the source of truth.
               const meta = await getLiveGroupMetadata(ctx, chatId).catch(() => null);
+              // Club chats: roles come from the club's grants (club-admin
+              // gated; others simply see no role label).
+              const clubGrants = chatType === "club"
+                ? await listLiveRoleGrants(ctx, chatId).then(grants => grants.map(grant => ({ account_id: grant.account_id, role: grant.role, team: grant.team[0] ?? null }))).catch(() => [])
+                : [];
               if (meta) {
                 const ids = meta.members.map((p) => p.toText());
                 const profileMap = await profilesFor(ids);
-                return toMembers(ids, undefined, profileMap);
+                const roles = primaryRolesByAccount(clubGrants);
+                // Grants may be keyed "principal:<text>"; chat members are bare principals.
+                for (const [id, role] of [...roles]) {
+                  if (id.startsWith("principal:") && !roles.has(id.slice(10))) roles.set(id.slice(10), role);
+                }
+                return toMembers(ids, roles, profileMap);
               }
               if (chatType === "club") {
                 // Club-admin-gated roster; regular members keep an empty
                 // list until the club conversation exists on the canister.
-                const grants = await listLiveRoleGrants(ctx, chatId).catch(
-                  () => [] as Array<{ account_id: string; role: string }>,
-                );
-                const roles = new Map<string, string>(grants.map((g) => [g.account_id, g.role] as [string, string]));
+                const roles = primaryRolesByAccount(clubGrants);
                 const profileMap = await profilesFor([...roles.keys()]);
                 return toMembers([...roles.keys()], roles, profileMap);
               }
@@ -564,23 +560,30 @@ export function ChatParticipantsList({
     staleTime: 1000 * 60 * 5,
   });
 
+  // Other members' protected names unlock through their shared club copy,
+  // so every club-linked chat passes its club (club chats use their own id).
+  const nameClubId = clubId ?? (chatType === "club" ? chatId : resolvedClubId) ?? null;
   const icpProfileIds = useMemo(
     () => (useIcpLab ? [...new Set((rawMembers ?? []).map((m) => m.id))].sort() : []),
     [useIcpLab, rawMembers],
   );
   const { data: icpMemberProfiles } = useQuery({
-    queryKey: ["chat-members-profiles", chatId, icpProfileIds],
+    queryKey: ["chat-members-profiles", chatId, nameClubId, icpProfileIds],
     queryFn: () =>
       withFeatureBackend("messaging", {
         supabase: async () => new Map<string, any>(),
         icp: async (ctx) => {
-          const profiles = await listLiveProfilesByIds(ctx, icpProfileIds, resolvedClubId ? { clubId: resolvedClubId } : undefined).catch(() => []);
+          const profiles = await listLiveProfilesByIds(ctx, icpProfileIds, nameClubId ? { clubId: nameClubId } : undefined).catch(() => []);
           return new Map<string, any>((profiles as any[]).map((p: any) => [p.account_id, p] as [string, any]));
         },
       }, { conversationId: chatId }),
-    enabled: enabled && useIcpLab && icpProfileIds.length > 0,
+    enabled: enabled && useIcpLab && icpProfileIds.length > 0 && (!effectiveTeamId || !!clubId || resolvedClubId !== undefined),
     staleTime: 10 * 60_000,
     placeholderData: (prev) => prev,
+    refetchInterval: (query) => {
+      const found = query.state.data;
+      return found && icpProfileIds.some((pid) => !found.get(pid)?.display_name) ? MISSING_NAME_RECHECK_MS : false;
+    },
   });
   const members = useMemo(() => {
     if (!useIcpLab || !rawMembers) return rawMembers;

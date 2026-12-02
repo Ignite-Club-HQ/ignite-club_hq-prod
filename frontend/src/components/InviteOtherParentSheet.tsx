@@ -207,10 +207,10 @@ export default function InviteOtherParentSheet({
     if (!clubId) throw new InviteScopeResolutionError();
 
     const trimmedEmail = parentEmail.trim().toLowerCase();
-    const { invite } = await createLivePendingInvite(ctx, {
+    const { invite, emailDelivery: acknowledgement } = await createLivePendingInvite(ctx, {
       kind: "guardian",
       clubId,
-      email: trimmedEmail,
+      email: effectiveDelivery === "email" ? trimmedEmail : "",
       teamId,
       childId,
       role: "parent",
@@ -220,7 +220,8 @@ export default function InviteOtherParentSheet({
     setResolvedTeamName("");
 
     const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${invite.id}`;
-    const delivery: EmailDeliveryState = effectiveDelivery === "email" && trimmedEmail ? "not_requested" : "not_requested";
+    const delivery: EmailDeliveryState = effectiveDelivery !== "email" || !trimmedEmail
+      ? "not_requested" : acknowledgement === "sent" ? "sent" : "failed";
     return { link, delivery, email: trimmedEmail || null };
   };
 

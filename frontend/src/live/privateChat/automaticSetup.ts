@@ -1,154 +1,247 @@
-import { DevBrowserChatSetup } from './browserSetup';
-import { PrivateChatError, releasedEnvironmentFor, scopeKey, type PrivateChatScope } from './scope';
-import { subscribeChatPokes, isChatWsHealthy } from '../wsRealtime';
-import { RetainedConnections } from './retainedConnections';
-import { rememberEncryptedPreview, rememberEncryptedThread } from './encryptedPreviewMemory';
+import type { FeatureBackendContext } from "../featureRouter";
+import type { IcpTargetConfig } from "../targetRegistry";
+import { EncryptedScreenSession } from "./screenSession";
+import { VetKeysDmTransport } from "./vetkeysDmTransport";
+import { VetKeysDmSession } from "./vetkeysDmSession";
+import { DmSignInKeys } from "./vetkeysDmRetrieval";
+import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
+import { onPrivateProfileSessionRetired } from "../privateProfileSession";
+import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox, rememberEncryptedPreview } from "./encryptedPreviewMemory";
+import { lastConfirmedEncryptedPreview } from "./latestInboxPreview";
 
-export type AutomaticConnection = { setup: DevBrowserChatSetup; release(): void; discard(): void };
-let accountRuntime: { principal: string; connections: RetainedConnections<DevBrowserChatSetup> } | undefined;
-let accountGeneration = 0;
+const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
+const devPiiByMessaging: Readonly<Record<string, string>> = {
+  "gzgek-byaaa-aaac5-aadwq-cai": baseDevPii,
+  "f4s7b-4qaaa-aaac5-aad5a-cai": "fjvom-5yaaa-aaac5-aad6q-cai",
+};
 
-export function isAutomaticDevTarget(target: { host: string; provider: string; networkKind?: string; canisterIds: Record<string, string | undefined> }): boolean {
-  return target.provider === 'icp' && target.networkKind === 'cloud_engine' &&
-    releasedEnvironmentFor(target.host, target.canisterIds.identity_access, target.canisterIds.messaging_domain) !== undefined;
+export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
+  const { messaging_domain, pii_access_control, identity_access } = target.canisterIds;
+  return target.provider === "icp" && target.networkKind === "cloud_engine" && target.status === "active" &&
+    target.host === "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" &&
+    identity_access === "h5lly-yyaaa-aaac5-aadqq-cai" && !!messaging_domain && !!pii_access_control &&
+    devPiiByMessaging[messaging_domain] === pii_access_control;
 }
 
-export async function createAutomaticDevSetup(principal: string, conversationId: string): Promise<DevBrowserChatSetup | undefined> {
-  const { withFeatureBackend } = await import('../featureRouter');
-  return withFeatureBackend('messaging', {
-    supabase: async () => undefined,
-    icp: async ctx => {
-      if (!isAutomaticDevTarget(ctx.target)) return undefined;
-      const environment = releasedEnvironmentFor(ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.messaging_domain)!;
-      const scope: PrivateChatScope = { environment, host: ctx.target.host,
-        identityCanister: ctx.target.canisterIds.identity_access ?? '', messagingCanister: ctx.target.canisterIds.messaging_domain ?? '',
-        principal, deviceId: 'browser-setup-slot', conversationId };
-      scopeKey(scope);
-      if (ctx.target.status === 'disabled' || ctx.identity.getPrincipal().toText() !== principal) throw new PrivateChatError('session');
-      const { connectLiveMessagingDomain } = await import('../domains');
-      const connection = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-      if (connection.canisterId.toText() !== scope.messagingCanister) throw new PrivateChatError('scope');
-      return new DevBrowserChatSetup(scope, connection.actor, undefined, true);
-    },
-  }, { shared: 'person' });
+let principal: string | undefined;
+let generation = 0;
+let signInKeys: DmSignInKeys | undefined;
+let signInDelegation: string | undefined;
+const keySessions = new Map<string, VetKeysDmSession>();
+type Thread = { session: EncryptedScreenSession; views: number; idle?: ReturnType<typeof setTimeout>; expiresAt?: number };
+const active = new Map<string, Thread>();
+const idleThreads = new Set<string>();
+const pendingConnections = new Map<string, ReturnType<typeof routeDm>>();
+const warmedActivity = new Map<string, string>();
+const warming = new Map<string, object>();
+const idleLifetimeMs = 60_000;
+const idleLimit = 3;
+let stopIdleAccessUpdates: (() => void) | undefined;
+
+function dropThread(key: string, thread: Thread): void {
+  if (active.get(key) !== thread) return;
+  clearTimeout(thread.idle);
+  idleThreads.delete(key);
+  active.delete(key);
+  thread.session.close();
 }
 
-export async function acquireAutomaticDevSetup(principal: string, conversationId: string): Promise<AutomaticConnection | undefined> {
-  const generation = accountGeneration;
-  const initial = accountRuntime;
-  if (initial && initial.principal !== principal) throw new PrivateChatError('session');
-  // Resolve the current authority on each acquire; a changed deployment cannot
-  // reuse an old actor/key even when the principal and conversation match.
-  const candidate = await createAutomaticDevSetup(principal, conversationId);
-  if (generation !== accountGeneration) { candidate?.close(); throw new PrivateChatError('session'); }
-  if (!candidate) return undefined;
-  // A route can mount before the sign-in effect finishes importing this module.
-  // Only the current, server-bound identity check above can create that runtime.
-  const runtime = accountRuntime ?? { principal, connections: new RetainedConnections<DevBrowserChatSetup>() };
-  if (runtime.principal !== principal) { candidate.close(); throw new PrivateChatError('session'); }
-  accountRuntime = runtime;
-  try {
-    const lease = runtime.connections.acquire(scopeKey(candidate.binding()), () => candidate);
-    if (lease.value !== candidate) candidate.close();
-    return { setup: lease.value, release: lease.release, discard: lease.discard };
-  } catch (error) { candidate.close(); throw error; }
+export function clearDmSession(): void {
+  generation++;
+  principal = undefined;
+  releaseDmSessions();
 }
 
-// Session-scoped background enrollment, never a sign-in blocker or key export.
-export function startAutomaticDevEncryption(principal: string): () => void {
-  if (accountRuntime?.principal !== principal) { accountRuntime?.connections.close(); accountGeneration++; }
-  const runtime = accountRuntime?.principal === principal ? accountRuntime : { principal, connections: new RetainedConnections<DevBrowserChatSetup>() };
-  accountRuntime = runtime;
-  const lifetime = new AbortController();
-  let active: DevBrowserChatSetup | undefined;
-  let connection: AutomaticConnection | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let scanning = false;
-  let armed = false;
-  let queued = false;
-  const pokedConversations = new Set<string>();
-  let unsubscribe: (() => void) | undefined;
-  const wake = () => {
-    if (!armed || lifetime.signal.aborted || document.visibilityState === 'hidden') return;
-    if (scanning) { queued = true; return; }
-    clearTimeout(timer); void scan();
-  };
-  const onPoke = (poke: { conversation_id: string }) => {
-    if (pokedConversations.size < 10) pokedConversations.add(poke.conversation_id);
-    wake();
-  };
-  const stop = () => {
-    lifetime.abort(); clearTimeout(timer); active?.close(); connection?.release(); unsubscribe?.();
-    runtime.connections.close();
-    if (accountRuntime === runtime) { accountRuntime = undefined; accountGeneration++; }
-    window.removeEventListener('focus', wake); document.removeEventListener('visibilitychange', wake);
-  };
-  const scan = async () => {
-    if (scanning || lifetime.signal.aborted) return;
-    scanning = true;
-    let pending = false;
-    try {
-      if (lifetime.signal.aborted || document.visibilityState === 'hidden') return;
-      let rows: { kind: string; conversation_id: string }[];
-      if (pokedConversations.size > 0) {
-        // A socket poke is only a hint: acquire/inspect/view still authorize the
-        // exact conversation. Do not rescan every chat for one incoming message.
-        rows = [...pokedConversations].map(conversation_id => ({ kind: 'direct', conversation_id }));
-        pokedConversations.clear();
-      } else {
-        const { withFeatureBackend } = await import('../featureRouter');
-        const { readMyRecentLiveConversations } = await import('../features/messaging');
-        rows = await withFeatureBackend('messaging', { supabase: async () => [], icp: async ctx => {
-          if (!isAutomaticDevTarget(ctx.target) || ctx.identity.getPrincipal().toText() !== principal) throw new PrivateChatError('session');
-          return readMyRecentLiveConversations(ctx, 20);
-        } }, { shared: 'person' });
+function releaseDmSessions(): void {
+  for (const [key, thread] of active) dropThread(key, thread);
+  pendingConnections.clear();
+  warmedActivity.clear();
+  warming.clear();
+  stopIdleAccessUpdates?.();
+  stopIdleAccessUpdates = undefined;
+  for (const session of keySessions.values()) session.close();
+  keySessions.clear();
+  signInKeys?.close();
+  signInKeys = undefined;
+  signInDelegation = undefined;
+  clearEncryptedPreviews();
+}
+
+onPrivateProfileSessionRetired(clearDmSession);
+
+export function retireDmAccount(account: string | null): void {
+  if (account && principal === account) clearDmSession();
+}
+
+export function invalidateDmConversation(account: string, conversationId: string): void {
+  if (principal !== account) return;
+  for (const session of keySessions.values()) session.invalidate(conversationId);
+  for (const [key, thread] of active) {
+    if (thread.session.scope.conversationId !== conversationId) continue;
+    thread.session.invalidate();
+    if (!thread.views && !thread.session.sending) dropThread(key, thread);
+  }
+  clearEncryptedThread(account, conversationId);
+}
+
+async function connectDm(ctx: FeatureBackendContext, userId: string, conversationId: string, request: number) {
+  const { target, identity } = ctx;
+  if (!isAutomaticDevTarget(target) || identity.getPrincipal().toText() !== userId) throw new Error("Encrypted DM authority unavailable");
+  const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
+  const piiConnection = connectLivePiiAccessControl(target, identity);
+  const signInRelay = target.canisterIds.pii_access_control === baseDevPii ? piiConnection :
+    connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity);
+  const [messaging, pii, wrappingRelay, { DmAccountCrypto }] = await Promise.all([
+    connectLiveMessagingDomain(target, identity), piiConnection, signInRelay, import('./dmAccountCrypto'),
+  ]);
+  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  const delegation = activeDelegationId(identity);
+  if (signInKeys && signInDelegation !== delegation) {
+    const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
+    const current = await getCurrentInternetIdentity();
+    const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
+    if (request !== generation || !isCurrent) {
+      throw new Error("Encrypted DM session ended");
+    }
+    if (signInKeys && signInDelegation !== delegation) releaseDmSessions();
+  }
+  const authority = messaging.canisterId;
+  const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
+  let keys = keySessions.get(key);
+  if (!keys) {
+    keys = new VetKeysDmSession(authority, userId, pii.actor);
+    keySessions.set(key, keys);
+  }
+  signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
+    devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
+  signInDelegation = delegation;
+  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
+  return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
+}
+
+async function routeDm(userId: string, conversationId: string, request: number) {
+  const { withFeatureBackend } = await import("../featureRouter");
+  return withFeatureBackend("messaging", {
+    supabase: async () => { throw new Error("Encrypted DM requires Internet Identity"); },
+    icp: scoped => connectDm(scoped, userId, conversationId, request),
+  }, { shared: "person", attempts: 1 });
+}
+
+function connection(userId: string, conversationId: string) {
+  if (principal !== userId) {
+    if (principal !== undefined) throw new Error("Encrypted DM session ended");
+    principal = userId;
+  }
+  const key = JSON.stringify([userId, conversationId]);
+  let pending = pendingConnections.get(key);
+  if (!pending) {
+    const request = routeDm(userId, conversationId, generation);
+    pending = request.finally(() => {
+      if (pendingConnections.get(key) === pending) pendingConnections.delete(key);
+    });
+    pendingConnections.set(key, pending);
+  }
+  return pending;
+}
+
+function watchIdleDmAccess(): void {
+  if (stopIdleAccessUpdates) return;
+  let stop: (() => void) | undefined;
+  let retired = false;
+  stopIdleAccessUpdates = () => { retired = true; stop?.(); };
+  void import("../wsRealtime").then(({ subscribeChatPokes }) => {
+    if (retired) return;
+    stop = subscribeChatPokes(poke => {
+      if (poke.sequence !== 0n || !principal) return;
+      for (const key of idleThreads) {
+        const thread = active.get(key);
+        if (thread?.session.scope.conversationId === poke.conversation_id) {
+          invalidateDmConversation(principal, poke.conversation_id);
+          break;
+        }
       }
-      for (const row of rows.filter(r => r.kind === 'direct').slice(0, 10)) {
-        if (lifetime.signal.aborted) return;
-        try {
-          connection = await acquireAutomaticDevSetup(principal, row.conversation_id);
-          if (lifetime.signal.aborted) { connection?.release(); return; }
-          if (connection) {
-            const state = await connection.setup.inspect();
-            if (state.empty || state.session.length > 0) {
-              const progress = await connection.setup.advance();
-              if (progress.kind === 'ready') {
-                await progress.session.refresh();
-                const snap = progress.session.getSnapshot();
-                if (snap.phase === 'error') connection.discard();
-                else {
-                  // Memory-only previews so Messages shows real text, not a lock label.
-                  const last = snap.messages[snap.messages.length - 1];
-                  if (snap.phase !== 'locked') rememberEncryptedThread(principal, row.conversation_id, snap.messages);
-                  if (last) rememberEncryptedPreview(principal, row.conversation_id, { text: last.body, sentAtMs: last.sentAtMs, authorId: last.author, count: snap.messages.length });
-                }
-              }
-              else pending = true;
-            }
-          }
-        } catch { /* refused/unknown setup stays locked; release only, so an open chat mid-send keeps its connection */ }
-        finally { connection?.release(); connection = undefined; }
-      }
-    } catch { console.warn('[private-chat] background DEV setup is unavailable'); }
-    finally {
-      scanning = false;
-      // No endless per-DM scans when the socket is healthy and setup is done.
-      if (!lifetime.signal.aborted && queued) { queued = false; timer = setTimeout(wake, 0); }
-      else if (!lifetime.signal.aborted && (pending || !isChatWsHealthy())) timer = setTimeout(wake, pending ? 15_000 : 60_000);
+    });
+  }).catch(() => undefined);
+}
+
+export async function openEncryptedDm(userId: string, conversationId: string) {
+  const request = generation;
+  const { mailbox, transport } = await connection(userId, conversationId);
+  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  const key = JSON.stringify([mailbox, conversationId]);
+  const existing = active.get(key);
+  if (existing?.expiresAt !== undefined && existing.expiresAt <= Date.now()) dropThread(key, existing);
+  const releaseIfIdle = () => {
+    if (thread.session.reacting) return;
+    const entry = active.get(key);
+    if (!entry || entry !== thread || entry.views || entry.session.sending) return;
+    const readAt = entry.session.firstPageReadTime();
+    const expiresAt = readAt === undefined ? 0 : readAt + idleLifetimeMs;
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) { dropThread(key, entry); return; }
+    entry.expiresAt = expiresAt;
+    entry.idle = setTimeout(() => dropThread(key, entry), remaining);
+    idleThreads.add(key);
+    watchIdleDmAccess();
+    for (const oldest of idleThreads) {
+      if (idleThreads.size <= idleLimit) break;
+      const idle = active.get(oldest);
+      if (idle) dropThread(oldest, idle);
     }
   };
-  void (async () => {
+  const thread = active.get(key) ?? {
+    session: new EncryptedScreenSession({ principal: userId, conversationId, mailbox }, transport,
+      () => clearEncryptedPreview(mailbox, conversationId), releaseIfIdle),
+    views: 0,
+  };
+  active.set(key, thread);
+  clearTimeout(thread.idle);
+  thread.expiresAt = undefined;
+  idleThreads.delete(key);
+  thread.views++;
+  let released = false;
+  return { session: thread.session, close: () => {
+    if (released) return;
+    released = true;
+    thread.views--;
+    releaseIfIdle();
+  } };
+}
+
+export async function warmEncryptedDm(userId: string, id: string, mailbox: string): Promise<void> {
+  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
+  const key = JSON.stringify([mailbox, id]);
+  if (warming.has(key) || warming.size >= 2) return;
+  const request = {};
+  warming.set(key, request);
+  try {
+    const { session, close } = await openEncryptedDm(userId, id);
     try {
-      active = await createAutomaticDevSetup(principal, 'device-bootstrap');
-      if (lifetime.signal.aborted) { active?.close(); return; }
-      if (!active) return;
-      await active.initializeDevice(); active.close(); active = undefined;
-      if (!lifetime.signal.aborted) {
-        armed = true; unsubscribe = subscribeChatPokes(onPoke);
-        window.addEventListener('focus', wake); document.addEventListener('visibilitychange', wake);
-        await scan();
-      }
-    } catch { console.warn('[private-chat] automatic DEV device registration is unavailable'); active?.close(); active = undefined; }
-  })();
-  return stop;
+      if (session.scope.mailbox !== mailbox || session.getSnapshot().phase === "ready") return;
+      await session.refreshOnOpen();
+      if (session.getSnapshot().phase !== "ready") return;
+      const preview = lastConfirmedEncryptedPreview(session.getSnapshot().messages);
+      if (preview) rememberEncryptedPreview(mailbox, id, preview);
+    } finally { close(); }
+  } catch { /* The selected thread can retry the read on open. */ }
+  finally { if (warming.get(key) === request) warming.delete(key); }
+}
+
+/** Warm a bounded set of authorized inbox rows, once per observed activity. */
+export function warmRecentEncryptedDms(userId: string, mailbox: string,
+  threads: readonly { conversation_id: string; last_message_at_ms: bigint; message_count: bigint }[]): void {
+  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
+  for (const { conversation_id: id, last_message_at_ms, message_count } of threads.filter(row => row.message_count > 0n).slice(0, 2)) {
+    if (warming.size >= 2) break;
+    const key = JSON.stringify([mailbox, id]);
+    const activity = `${last_message_at_ms}:${message_count}`;
+    if (warming.has(key) || warmedActivity.get(key) === activity) continue;
+    warmedActivity.delete(key);
+    warmedActivity.set(key, activity);
+    if (warmedActivity.size > 12) {
+      const oldest = warmedActivity.keys().next().value;
+      if (oldest !== undefined) warmedActivity.delete(oldest);
+    }
+    void warmEncryptedDm(userId, id, mailbox);
+  }
 }

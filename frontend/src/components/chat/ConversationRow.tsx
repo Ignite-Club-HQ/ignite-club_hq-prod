@@ -1,6 +1,9 @@
 import { memo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield } from "lucide-react";
+import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
+
+/** Legacy cached labels from older builds; never shown as a preview. */
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -21,6 +24,7 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 
 // Lazy import to avoid cycle if MessagePreview imports something heavy.
 import { MessagePreview } from "@/components/chat/MessagePreview";
+import { DmDeletionActions } from "@/components/chat/DmDeletionActions";
 
 
 export interface UnifiedConversationLike {
@@ -31,7 +35,7 @@ export interface UnifiedConversationLike {
   avatarUrl?: string | null;
   link: string;
   lastActivity: string;
-  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean };
+  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean; encrypted_preview_loading?: boolean };
   unreadCount: number;
   isMuted: boolean;
   isLocked?: boolean;
@@ -51,7 +55,6 @@ interface Props {
   eventTitleMap: Map<string, string> | Record<string, string>;
   vaultFolderNameMap: Map<string, string> | Record<string, string>;
   vaultFileNameMap: Map<string, string> | Record<string, string>;
-  onHideDM?: (id: string) => void;
   onHideGroup?: (id: string) => void;
 }
 
@@ -64,7 +67,6 @@ function ConversationRowImpl({
   eventTitleMap,
   vaultFolderNameMap,
   vaultFileNameMap,
-  onHideDM,
   onHideGroup,
 }: Props) {
   const navigate = useNavigate();
@@ -95,8 +97,9 @@ function ConversationRowImpl({
 
   // ICP: start loading the chat the moment a finger touches the row, so the
   // canister read is already underway when the chat page opens.
+  const encryptedSendStatus = item.dmData?.last_message?.encrypted_send_status;
   const handleWarm = useCallback(() => {
-    if (!user?.id || !isFeatureRoutedToIcp("messaging")) return;
+    if (!user?.id || encryptedSendStatus || !isFeatureRoutedToIcp("messaging")) return;
     const userId = user.id;
     if (item.type === "team") {
       void import("@/features/messaging/thread/icpTeamThreadPage")
@@ -109,7 +112,7 @@ function ConversationRowImpl({
     void import("@/features/messaging/thread/icpConversationWarm")
       .then(({ warmIcpConversations }) => warmIcpConversations(queryClient, userId, [{ kind, id: item.id } as never]))
       .catch(() => undefined);
-  }, [user?.id, item.type, item.id, queryClient]);
+  }, [user?.id, item.type, item.id, queryClient, encryptedSendStatus]);
 
   if (item.type === 'broadcast') {
     return (
@@ -228,6 +231,7 @@ function ConversationRowImpl({
 
   if (item.type === 'dm') {
     const conv = item.dmData;
+    const preview = directMessagePreview(conv?.last_message);
     const isOwn = conv?.last_message?.author_id === currentUserId;
     const isSupport = isIgniteSupportPeer(currentUserId, conv?.other_user?.id);
 
@@ -265,7 +269,8 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
+                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
@@ -273,30 +278,39 @@ function ConversationRowImpl({
                   </span>
                 ) : (
                   <span className="flex items-center gap-1.5">
-                    {isOwn && <span className="text-muted-foreground">You:</span>}
+                    {isOwn && (preview.text || conv?.last_message?.image_url) && <span className="text-muted-foreground">You:</span>}
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
-                      {conv?.last_message?.text ? stripMentionFormatting(conv.last_message.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : "Start a conversation"}
+                      {preview.text ? stripMentionFormatting(preview.text, eventTitleMap as any) :
+                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "" : "Start a conversation"}
                     </span>
+                    {conv?.last_message?.encrypted_send_status === "failed" && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        Send failed
+                      </span>
+                    )}
                   </span>
                 )}
-              </p>
+              </p>}
             </div>
           </CardContent>
         </Card>
       </Link>
     );
 
-    if (!item.canHide || !onHideDM) return dmCard;
+    if (!item.canHide) return dmCard;
     return (
       <ContextMenu>
         <ContextMenuTrigger asChild>{dmCard}</ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onSelect={() => onHideDM(item.id)}>
-            <EyeOff className="h-4 w-4 mr-2" />
-            Hide conversation
-          </ContextMenuItem>
+          <DmDeletionActions variant="context" conversationId={item.id} displayName={item.name} onDeleted={() => {
+            if (user?.id) {
+              queryClient.setQueryData(["dm-conversations", user.id], (old: { id: string }[] | undefined) =>
+                Array.isArray(old) ? old.filter(conversation => conversation.id !== item.id) : old);
+              void queryClient.invalidateQueries({ queryKey: ["dm-conversations", user.id] });
+            }
+            void refreshUnreadCount();
+          }} />
         </ContextMenuContent>
       </ContextMenu>
     );
@@ -503,7 +517,6 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
   if (a.vaultFileNameMap !== b.vaultFileNameMap) return false;
   if (a.currentUserId !== b.currentUserId) return false;
   if (a.typeLabel !== b.typeLabel) return false;
-  if (a.onHideDM !== b.onHideDM) return false;
   if (a.onHideGroup !== b.onHideGroup) return false;
   // Style objects are recreated each render in the parent — compare by value.
   const styleEq = (x?: React.CSSProperties, y?: React.CSSProperties) => {
@@ -553,7 +566,10 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       ai.dmData?.other_user?.avatar_url !== bi.dmData?.other_user?.avatar_url ||
       ad?.author_id !== bd?.author_id ||
       ad?.text !== bd?.text ||
-      ad?.image_url !== bd?.image_url
+      ad?.image_url !== bd?.image_url ||
+      ad?.encrypted_send_status !== bd?.encrypted_send_status ||
+      ad?.encrypted_message_count !== bd?.encrypted_message_count ||
+      ad?.encrypted_preview_loading !== bd?.encrypted_preview_loading
     ) return false;
   }
   return true;

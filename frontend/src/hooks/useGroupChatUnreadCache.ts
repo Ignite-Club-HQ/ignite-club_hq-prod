@@ -41,6 +41,7 @@ export function useGroupChatUnreadCache(userId: string | null | undefined) {
     queryKey: key,
     enabled: !!userId,
     staleTime: 5 * 60 * 1000,
+    refetchOnMount: isFeatureRoutedToIcp("messaging") ? "always" : true,
     initialData: {} as UnreadMap,
     initialDataUpdatedAt: 0,
     refetchInterval: isFeatureRoutedToIcp("messaging")
@@ -52,11 +53,11 @@ export function useGroupChatUnreadCache(userId: string | null | undefined) {
           const { data, error } = await supabase
             .from("chat_group_unread")
             .select("group_id, unread_count")
-            .eq("user_id", userId!)
+            .eq("user_id", userId ?? "")
             .gt("unread_count", 0);
           if (error) throw error;
           const map: UnreadMap = {};
-          (data ?? []).forEach((row: any) => {
+          (data ?? []).forEach((row) => {
             if (row.group_id) map[row.group_id] = Number(row.unread_count) || 0;
           });
           return map;
@@ -65,7 +66,7 @@ export function useGroupChatUnreadCache(userId: string | null | undefined) {
           const summaries = await myLiveUnreadCounts(ctx);
           const map: UnreadMap = {};
           for (const s of summaries) {
-            if (s.kind === "group" && s.count > 0) map[s.conversationId] = s.count;
+            if (["group", "competition", "competition_admin"].includes(s.kind) && s.count > 0) map[s.conversationId] = s.count;
           }
           return map;
         },
@@ -94,7 +95,7 @@ export function useGroupChatUnreadCache(userId: string | null | undefined) {
         (payload) => {
           queryClient.setQueryData<UnreadMap>(key, (prev) => {
             const next: UnreadMap = { ...(prev ?? {}) };
-            const row: any = payload.new ?? payload.old;
+            const row = (payload.new ?? payload.old) as { group_id?: string; unread_count?: number };
             const groupId: string | undefined = row?.group_id;
             if (!groupId) return prev ?? {};
 
@@ -102,7 +103,7 @@ export function useGroupChatUnreadCache(userId: string | null | undefined) {
               delete next[groupId];
               return next;
             }
-            const count = Number((payload.new as any)?.unread_count) || 0;
+            const count = Number((payload.new as { unread_count?: number })?.unread_count) || 0;
             if (count > 0) {
               next[groupId] = count;
             } else {

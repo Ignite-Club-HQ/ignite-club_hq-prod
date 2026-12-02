@@ -3,6 +3,7 @@ import {
   type InboxConversation,
   type InboxPreviewMessage,
 } from "./inboxReadModel";
+import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 
 interface NamedInboxSource {
   id: string;
@@ -30,11 +31,15 @@ interface DirectMessageSource {
     created_at: string;
     author_id?: string | null;
     image_url?: string | null;
+    encrypted_preview_loading?: boolean;
+    encrypted_message_count?: number;
+    encrypted_send_status?: "sending" | "failed";
   } | null;
 }
 
 interface ClubAdminConversationSource {
   id: string;
+  member_user_id?: string;
   updated_at: string;
   member_name: string;
   member_avatar?: string | null;
@@ -42,6 +47,7 @@ interface ClubAdminConversationSource {
   last_image?: string | null;
   last_created_at?: string | null;
   last_author_id?: string | null;
+  last_author_name?: string | null;
 }
 
 interface SystemMessageSource {
@@ -157,16 +163,21 @@ export function buildDirectMessageInboxConversation<T extends DirectMessageSourc
     ...inboxConversationIdentity("dm", conversation.id),
     name: options.isSupport ? "Ignite Support" : otherName,
     avatarUrl: conversation.other_user?.avatar_url,
-    lastActivity: conversation.last_message?.created_at || conversation.updated_at || "",
+    lastActivity: conversation.last_message?.encrypted_preview_loading
+      ? conversation.updated_at || conversation.last_message.created_at
+      : conversation.last_message?.created_at || conversation.updated_at || "",
     lastMessage: conversation.last_message
       ? {
-          text: conversation.last_message.text,
+          text: options.isSupport
+            ? welcomeMessageForDisplay(conversation.last_message.text)
+            : conversation.last_message.text,
           author:
             conversation.last_message.author_id === options.currentUserId
               ? "You"
               : conversation.other_user?.display_name || "",
           created_at: conversation.last_message.created_at,
           image_url: conversation.last_message.image_url,
+          encrypted_preview_loading: conversation.last_message.encrypted_preview_loading,
         }
       : undefined,
     unreadCount: options.unreadCount,
@@ -193,7 +204,8 @@ export function buildClubAdminInboxConversation(options: {
           author:
             conversation.last_author_id === options.currentUserId
               ? "You"
-              : conversation.member_name,
+              : conversation.last_author_name ?? (conversation.last_author_name === null && conversation.last_author_id !== conversation.member_user_id
+                ? "Club admin" : conversation.member_name),
           created_at: conversation.last_created_at,
           image_url: conversation.last_image,
         }
@@ -213,7 +225,7 @@ export function buildSupportInboxConversation(
     name: "Ignite Support",
     lastActivity: message.created_at || "",
     lastMessage: {
-      text: `${message.text.substring(0, 60)}...`,
+      text: `${welcomeMessageForDisplay(message.text).substring(0, 60)}...`,
       author: "",
       created_at: message.created_at,
     },

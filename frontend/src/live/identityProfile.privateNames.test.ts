@@ -1,17 +1,18 @@
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Principal } from '@icp-sdk/core/principal';
 import type { Identity } from '@icp-sdk/core/agent';
 import type { IcpTargetConfig } from './targetRegistry';
 
-const mocks = vi.hoisted(() => ({ authority: vi.fn(), get: vi.fn(), set: vi.fn(), dispose: vi.fn(), cache: vi.fn(), rehearsal: vi.fn(), prepare: vi.fn(), refresh: vi.fn(), hydrate: vi.fn(), grants: vi.fn(), evidence: vi.fn(), resolve: vi.fn(), confirm: vi.fn() }));
+const mocks = vi.hoisted(() => ({ authority: vi.fn(), get: vi.fn(), set: vi.fn(), dispose: vi.fn(), cache: vi.fn(), rehearsal: vi.fn(), prepare: vi.fn(), refresh: vi.fn(), readOwn: vi.fn(), schedule: vi.fn(), hydrate: vi.fn(), grants: vi.fn(), evidence: vi.fn(), resolve: vi.fn(), confirm: vi.fn(), clubActive: vi.fn(() => false) }));
+vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: mocks.clubActive }));
 vi.mock('./privateProfileEvidence', () => ({ readPrivateProfileEvidence: mocks.evidence }));
 vi.mock('./privateProfileAuthority', () => ({ createLivePrivateProfileAuthorityResolver: () => mocks.resolve }));
-vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true, connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { readSecureNameAuthority: mocks.authority, getProfile: mocks.get, setProfile: mocks.set, dispose: mocks.dispose } }) }));
+vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true, connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { readSecureNameAuthority: mocks.authority, getProfile: mocks.get, myRoles: vi.fn(async () => []), setProfile: mocks.set, dispose: mocks.dispose } }) }));
 vi.mock('./identityProfileCache', () => ({ cacheIcpIdentityProfile: mocks.cache, getCachedIcpIdentityProfile: () => null }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: mocks.rehearsal }));
-vi.mock('./privateProfileNames', () => ({ preparePrivateOwnProfileName: mocks.prepare, refreshPrivateOwnClubNames: mocks.refresh, hydratePrivateProfileNames: mocks.hydrate, privateProfileNameReference: (authority: string, subject: string) => `pii-display-name:v1:${authority}:${subject}` }));
+vi.mock('./privateProfileNames', () => ({ preparePrivateOwnProfileName: mocks.prepare, refreshPrivateOwnClubNames: mocks.refresh, readPrivateOwnProfileName: mocks.readOwn, schedulePrivateOwnClubNameBackfill: mocks.schedule, hydratePrivateProfileNames: mocks.hydrate, privateProfileNameReference: (authority: string, subject: string) => `pii-display-name:v1:${authority}:${subject}` }));
 vi.mock('./features/membership', () => ({ getLiveMyRoleGrants: mocks.grants }));
-import { saveIcpIdentityProfile } from './identityProfile';
+import { saveIcpIdentityProfile, fetchIcpIdentityProfile } from './identityProfile';
 import { retirePrivateProfileSession } from './privateProfileSession';
 
 const subject = Principal.fromUint8Array(Uint8Array.of(3, 1)).toText();
@@ -24,10 +25,22 @@ beforeEach(() => {
   vi.resetAllMocks(); mocks.rehearsal.mockReturnValue(true);
   mocks.authority.mockResolvedValue(Principal.fromText(sink));
   mocks.get.mockResolvedValue({ display_name: reference }); mocks.hydrate.mockResolvedValue([{ display_name: 'Before' }]);
+  mocks.readOwn.mockResolvedValue('Before');
   mocks.prepare.mockResolvedValue(reference); mocks.grants.mockResolvedValue([{ club: ['club-1'] }]);
   mocks.refresh.mockImplementation(async (_ctx, _name, discover) => { await discover(); });
   mocks.set.mockImplementation(async name => ({ display_name: name, avatar_ref: [] }));
 });
+it('sign-in converts an older plaintext own-name and shares it with the club without manual re-saving', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.clubActive.mockReturnValue(true);
+  mocks.get.mockResolvedValue({ display_name: 'Before', avatar_ref: [] });
+  const result = await fetchIcpIdentityProfile(identity, subject, target);
+  expect(result.displayName).toBe('Before');
+  await vi.waitFor(() => expect(mocks.set).toHaveBeenCalledWith(reference, undefined));
+  expect(mocks.prepare).toHaveBeenCalledWith({ identity, target }, 'Before');
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+});
+
 it('shared converted-name saves maintain copies and never replace the reference with plaintext', async () => {
   const result = await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
   expect(mocks.prepare).toHaveBeenCalledOnce(); expect(mocks.refresh).toHaveBeenCalledOnce();
@@ -48,11 +61,46 @@ it('foreign original authority refuses before any profile or private-name mutati
   await expect(saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target)).rejects.toThrow('authority');
   expect(mocks.prepare).not.toHaveBeenCalled(); expect(mocks.set).not.toHaveBeenCalled();
 });
+afterEach(() => vi.unstubAllEnvs());
+
 it('production saves publish only a verified encrypted reference without enabling rehearsal or membership writes', async () => {
   mocks.rehearsal.mockReturnValue(false);
   await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, { ...target, host: 'https://icp-api.io' });
-  expect(mocks.authority).toHaveBeenCalledOnce(); expect(mocks.get).not.toHaveBeenCalled(); expect(mocks.set).toHaveBeenCalledWith(reference, undefined); expect(mocks.prepare).toHaveBeenCalledOnce();
+  expect(mocks.authority).toHaveBeenCalledOnce(); expect(mocks.get).toHaveBeenCalledOnce(); expect(mocks.set).toHaveBeenCalledWith(reference, undefined); expect(mocks.prepare).toHaveBeenCalledOnce();
+  expect(mocks.readOwn).toHaveBeenCalledWith({ identity, target: { ...target, host: 'https://icp-api.io' } }, reference, { scheduleBackfill: false });
   expect(mocks.refresh).not.toHaveBeenCalled(); expect(mocks.grants).not.toHaveBeenCalled(); expect(mocks.cache.mock.calls[0][1].displayName).toBe('After');
+});
+it('an unchanged production name keeps its original ciphertext and existing club copies', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  const result = await saveIcpIdentityProfile(identity, subject, { displayName: 'Before', avatarRef: 'new-avatar' }, target);
+  expect(mocks.readOwn).toHaveBeenCalledWith({ identity, target }, reference, { scheduleBackfill: false });
+  expect(mocks.prepare).not.toHaveBeenCalled();
+  expect(mocks.set).toHaveBeenCalledWith(reference, 'new-avatar');
+  expect(result.displayName).toBe('Before');
+});
+it('a first production profile save still works when no profile exists yet', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.get.mockRejectedValue(Error('Profile not set'));
+  await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
+  expect(mocks.readOwn).not.toHaveBeenCalled();
+  expect(mocks.prepare).toHaveBeenCalledOnce();
+  expect(mocks.set).toHaveBeenCalledWith(reference, undefined);
+});
+it('a pinned OpenCloud (DEV or PROD) save refreshes club name copies without a build flag', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  mocks.clubActive.mockReturnValueOnce(true);
+  mocks.refresh.mockResolvedValue(undefined);
+  await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
+  expect(mocks.refresh).toHaveBeenCalledOnce();
+  expect(mocks.refresh.mock.calls[0][1]).toBe('After');
+});
+it('a failed club-copy refresh queues a fresh owner-authorized reconciliation', async () => {
+  mocks.rehearsal.mockReturnValue(false);
+  vi.stubEnv('IGNITE_LIVE_PRIVATE_CLUB_NAME_DISPLAYS', '1');
+  mocks.refresh.mockRejectedValue(Error('Connection lost'));
+  await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
+  expect(mocks.schedule).toHaveBeenCalledWith({ identity, target }, subject, 'After');
+  expect(mocks.set).toHaveBeenCalledWith(reference, undefined);
 });
 it('unreleased production saving uses the canister plain save (canister decides) with no PII side copy', async () => {
   mocks.rehearsal.mockReturnValue(false); mocks.authority.mockRejectedValue(Error('Secure personal-name saving is not released'));

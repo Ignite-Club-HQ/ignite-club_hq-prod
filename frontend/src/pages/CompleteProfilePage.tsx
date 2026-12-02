@@ -619,10 +619,7 @@ function SupabaseCompleteProfilePage() {
               console.log("[CompleteProfile] Welcome DM sent successfully");
             }
           }),
-        icp: (ctx) =>
-          sendLiveWelcomeMessage(ctx, welcomeMessage).then(() => {
-            console.log("[CompleteProfile] Welcome DM sent successfully");
-          }),
+        icp: (ctx) => sendLiveWelcomeMessage(ctx, welcomeMessage),
       }, { shared: "person" })).catch(err => {
         console.warn("[CompleteProfile] Error calling welcome DM function:", err);
       });

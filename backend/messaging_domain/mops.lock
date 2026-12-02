@@ -1,6 +1,6 @@
 {
   "version": 3,
-  "mopsTomlDepsHash": "6613955be8d6f1d1b631b667742139273840af825fd35e1a23fdfab2833cae23",
+  "mopsTomlDepsHash": "dcc5361d8b97d2cae95572c6030704c0b78270757fc8a65d1c9afe629ed142dd",
   "deps": {
     "base": "0.14.14",
     "base@0": "0.16.0",
@@ -14,7 +14,6 @@
     "ic-websocket-cdk": "0.4.1",
     "sha2": "0.1.0",
     "sha2@0": "0.1.6",
-    "tweetnacl": "1.1.2",
     "xtended-numbers": "0.3.1",
     "xtended-numbers@2": "2.1.0"
   },
@@ -72,7 +71,6 @@
     "sha2@0.1.6": {
       "base": "0.14.14"
     },
-    "tweetnacl@1.1.2": {},
     "xtended-numbers@0.3.1": {
       "base": "0.11.1"
     },
@@ -376,13 +374,6 @@
       "sha2@0.1.6/mops.toml": "d4383b37c01088088e7f3ee9153411a8a653e98949779d7805436da8e012ba6a",
       "sha2@0.1.6/src/Sha256.mo": "dc0d0e5a5950f7786648eee417d1a1a3b8d0e48d1faf48ce4af6378fee6f8453",
       "sha2@0.1.6/src/Sha512.mo": "9983910bc2e8e92dffb58d89607f62cc35a243d6cb5f1bd13076f377d0d8d261"
-    },
-    "tweetnacl@1.1.2": {
-      "tweetnacl@1.1.2/LICENSE": "daba9a54e99601bad54955baacff8256c965652c43debc905ac75f458140063e",
-      "tweetnacl@1.1.2/README.md": "50ca6a2e705575403259978ff1192dad870f1742db995e390fe878893c274aad",
-      "tweetnacl@1.1.2/mops.toml": "c4fa05fe9d930014486f39e62d7095051f94394fa93f9c5b1caa9068b61ab1a7",
-      "tweetnacl@1.1.2/src/lib.mo": "ab86c7559e7bd23a24aff0365412a194f19179e13db775fbfe3616850fa5f40c",
-      "tweetnacl@1.1.2/src/tweetnacl.mo": "d92c67b2173cae3966c54bcc47ebe5599649a0cda1fb16e3f121c53f2c3ecdd7"
     },
     "xtended-numbers@0.3.1": {
       "xtended-numbers@0.3.1/LICENSE": "7caf02fc1ac48db886244237e0fa148cea6c360daabcbccd3e6d26da422bb06b",

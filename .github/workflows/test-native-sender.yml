@@ -7,11 +7,15 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "commission or wake"
+        description: "Legacy TEST commission, OpenCloud DEV DM commission, or wake"
         required: true
         default: wake
         type: choice
-        options: [wake, commission]
+        options: [wake, commission, commission-opencloud-dev-dms]
+      confirmation:
+        description: "For OpenCloud only, enter ENABLE OPENCLOUD DEV DM PUSH"
+        required: false
+        type: string
   schedule:
     - cron: "*/5 * * * *"
 
@@ -65,3 +69,28 @@ jobs:
           icp canister call "$QUEUE" native_push_configuration '()' -n ic --query
           curl -sSf -m 60 "$SENDER_URL" | grep -q '"commissioned":true' || { echo "::error::Sender does not see its permission yet."; exit 1; }
           echo "TEST sender commissioned."
+
+  commission-opencloud-dev-dms:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'commission-opencloud-dev-dms' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.12.0' }
+      - run: node scripts/ensure-frontend-deps.mjs
+      - name: Commission the published sender on the two OpenCloud DEV queues
+        env:
+          PEM_IN: ${{ secrets.GOVERNOR_PEM }}
+          DM_PUSH_CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          umask 077
+          pem="$RUNNER_TEMP/opencloud-dev-dm-push.pem"
+          trap 'rm -f "$pem"' EXIT
+          node scripts/normalize-dev-engine-publisher-pem.mjs > "$pem"
+          unset PEM_IN
+          GOVERNOR_PEM_FILE="$pem" node scripts/opencloud/dev-dm-push-commission.mjs

@@ -25,16 +25,17 @@ import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { getLiveClubBranding, createLivePendingInvite } from "@/live/features/club";
+import { inviteEmailOutcome } from "@/lib/inviteEmailOutcome";
 import {
   listLiveRoleGrants,
   addLiveRoleGrant,
-  searchLiveInvitableProfiles,
 } from "@/live/features/membership";
 import { enqueueLiveNotification } from "@/live/features/notifications";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useDebounce } from "@/hooks/useDebounce";
 import { useNativeKeyboardBottomInset } from "@/hooks/useNativeKeyboardBottomInset";
+import { hasClubAssignment, searchClubMembersByName } from "@/live/clubMemberSearch";
 
 type ClubRole = "club_admin" | "committee_member";
 
@@ -78,15 +79,11 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
   const debouncedSearch = useDebounce(customName, 300);
   const nativeKbHeight = useNativeKeyboardBottomInset();
 
-  // In ICP mode all three lookups run against the canisters: club-wide role
-  // grants + branding from club_domain, fuzzy name search from
-  // identity_access. Email delivery works in both modes — the send-email
-  // edge function is anon-key callable, so Internet Identity sessions can
-  // send invite emails too.
+  // ICP member search reuses the roster's exact-club authorized names.
 
   // Fetch existing club admins
   const { data: existingMembers } = useQuery({
-    queryKey: ["club-roles", clubId],
+    queryKey: ["club-invite-existing-assignments", user?.id, clubId],
     queryFn: () =>
       withFeatureBackend("membership", {
         supabase: async () => {
@@ -95,16 +92,14 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
             .select("user_id")
             .eq("club_id", clubId)
             .is("team_id", null);
-          return data?.map(m => m.user_id) || [];
+          return { ids: data?.map(m => m.user_id) || [], grants: [] as Array<{ account_id: string; role: string; team: string[] }> };
         },
         icp: async (ctx) => {
           // Club-wide grants only (team-scoped grants don't make someone a
           // club admin); match by account_id, which is what the ICP search
           // results carry.
           const grants = await listLiveRoleGrants(ctx, clubId);
-          return grants
-            .filter((g) => g.team.length === 0)
-            .map((g) => g.account_id);
+          return { ids: grants.filter(g => g.team.length === 0).map(g => g.account_id), grants };
         },
       }, { clubId: clubId! }),
     enabled: !!clubId,
@@ -136,17 +131,18 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
   });
 
   // Search for existing users
-  const { data: searchResults = [], isLoading: isSearching } = useQuery({
+  const { data: searchResults = [], isLoading: isSearching, isError: searchFailed, refetch: retrySearch } = useQuery({
     queryKey: ["user-search-club-admin", user?.id, debouncedSearch, clubId],
     queryFn: ({ signal }) =>
       withFeatureBackend("membership", {
         supabase: async () => {
           if (debouncedSearch.length < 2) return [];
-          const { data } = await supabase.rpc("search_invitable_profiles", {
+          const { data, error } = await supabase.rpc("search_invitable_profiles", {
             _query: debouncedSearch,
             _limit: 8,
             _club_id: clubId ?? null,
           });
+          if (error) throw error;
           return (data || []) as Array<{
             id: string;
             display_name: string | null;
@@ -157,32 +153,24 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
         },
         icp: async (ctx) => {
           if (debouncedSearch.length < 2) return [];
-          // identity_access search: id is the account's principal (the role-
-          // grant target), account_id is the notification target. II profiles
-          // have no email and avatar_ref is a media blob ref, so those map
-          // to null here.
-          const results = await searchLiveInvitableProfiles(ctx, debouncedSearch, 8, { clubId, signal });
-          return results.map((r) => ({
-            id: r.id,
-            display_name: r.display_name,
-            avatar_url: null as string | null,
-            masked_email: null as string | null,
-            account_id: r.account_id,
-          }));
+          return searchClubMembersByName(ctx, clubId, debouncedSearch, signal);
         },
       }, { clubId }),
     enabled: open && debouncedSearch.length >= 2,
   });
 
-  // Filter out existing members (account_id in ICP mode, user id otherwise)
+  // Email mode retains its existing filter. ICP must include ordinary club
+  // members: membership alone is not the selected administrative assignment.
   const filteredResults = searchResults.filter(
-    user => !existingMembers?.includes(user.account_id ?? user.id)
+    result => result.account_id || !existingMembers?.ids.includes(result.id)
   );
+  const alreadyAssigned = (result: { id: string; account_id?: string | null }) => hasClubAssignment(existingMembers?.grants ?? [], [result.id, result.account_id ?? result.id], selectedRole);
 
   // Add existing user directly to club
   const addExistingUserMutation = useMutation({
     mutationFn: async () => {
       if (!selectedUser) throw new Error("No user selected");
+      if (alreadyAssigned(selectedUser)) throw new Error("This member already has the selected role.");
       const userToAdd = selectedUser;
 
       return withFeatureBackend("membership", {
@@ -233,6 +221,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["club-roles", clubId] });
+      queryClient.invalidateQueries({ queryKey: ["club-invite-existing-assignments", user?.id, clubId] });
       queryClient.invalidateQueries({ queryKey: ["club-members-roles", clubId] });
       toast({
         title: "Member added",
@@ -254,7 +243,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
     mutationFn: async () => {
       if (!customName.trim()) throw new Error("Please enter a name");
 
-      return withFeatureBackend("membership", {
+      return withFeatureBackend<{ link: string; email: string; inviteToken: string; emailDelivery: unknown; backend: "supabase" | "icp" }>("membership", {
         supabase: async () => {
           // Create a unique token for this specific pending invite
           const inviteToken = crypto.randomUUID();
@@ -274,26 +263,34 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
 
           // Use the pending invite token for name-restricted link
           const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${inviteToken}`;
-          return { link, email: customEmail.trim(), inviteToken };
+          return { link, email: customEmail.trim(), inviteToken: String(inviteToken), emailDelivery: undefined, backend: "supabase" as const };
         },
         icp: async (ctx) => {
           // club_domain pending invite — the invite id doubles as the
           // /join/p/<id> share token. The canister record has no label/note
           // field, so the entered name is only used for the confirmation UI.
-          const { invite } = await createLivePendingInvite(ctx, {
+          const { invite, emailDelivery } = await createLivePendingInvite(ctx, {
             kind: "club",
             clubId,
             email: customEmail.trim().toLowerCase(),
             role: selectedRole,
           });
           const link = `${PUBLIC_INVITE_ORIGIN}/join/p/${invite.id}`;
-          return { link, email: customEmail.trim(), inviteToken: invite.id };
+          return { link, email: customEmail.trim(), inviteToken: invite.id, emailDelivery, backend: "icp" as const };
         },
       }, writeOnce({ clubId: clubId! }));
     },
-    onSuccess: async ({ link, email, inviteToken }) => {
+    onSuccess: async (result) => {
+      const { link, email, inviteToken } = result;
       setInviteLink(link);
       queryClient.invalidateQueries({ queryKey: ["pending-invites"] });
+
+      if ("backend" in result && result.backend === "icp") {
+        const outcome = inviteEmailOutcome(result.emailDelivery);
+        setInviteSent(outcome.sent);
+        toast({ title: outcome.title, description: outcome.description });
+        return;
+      }
 
       // Auto-send email notification if email was provided. The send-email
       // edge function is anon-key callable, so this works for Internet
@@ -401,7 +398,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
       <SheetTrigger asChild>
         <Button size="sm">
           <UserPlus className="h-4 w-4 mr-2" />
-          Invite to Team
+          Invite to Club
         </Button>
       </SheetTrigger>
       <SheetContent
@@ -603,11 +600,19 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
                     <div className="flex items-center justify-center py-4">
                       <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                     </div>
+                  ) : searchFailed ? (
+                    <div role="alert" className="p-2 text-sm text-muted-foreground">
+                      <p>Member search couldn’t load. Please try again.</p>
+                      <Button type="button" variant="ghost" size="sm" onClick={() => void retrySearch()}>Try again</Button>
+                    </div>
                   ) : filteredResults.length > 0 ? (
                     filteredResults.map((result) => (
-                      <div
+                      <Button
                         key={result.id}
-                        className="flex items-center gap-3 p-2.5 rounded-lg cursor-pointer hover:bg-background border border-transparent hover:border-border transition-all"
+                        type="button"
+                        variant="ghost"
+                        disabled={alreadyAssigned(result)}
+                        className="w-full h-auto flex items-center gap-3 p-2.5 text-left whitespace-normal"
                         onClick={() => {
                           setSelectedUser(result);
                           setCustomName(result.display_name || "");
@@ -625,10 +630,10 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
                             <span className="text-xs text-muted-foreground truncate">{(result as any).masked_email}</span>
                           )}
                         </div>
-                        <Badge variant="outline" className="ml-auto text-[10px] px-1.5 py-0 shrink-0">Existing</Badge>
-                      </div>
+                        <Badge variant="outline" className="ml-auto text-[10px] px-1.5 py-0 shrink-0">{alreadyAssigned(result) ? `Already ${roleConfig[selectedRole].label}` : "Existing"}</Badge>
+                      </Button>
                     ))
-                  ) : null}
+                  ) : <p className="p-2 text-sm text-muted-foreground">No matching members found.</p>}
                 </div>
               )}
             </div>
@@ -716,6 +721,7 @@ export default function AddClubAdminSheet({ clubId, clubName }: AddClubAdminShee
               }}
               disabled={
                 (!customName.trim() && !selectedUser) ||
+                (selectedUser ? alreadyAssigned(selectedUser) : false) ||
                 (!selectedUser && deliveryMethod === "email" && !customEmail.trim()) ||
                 addPendingMemberMutation.isPending ||
                 addExistingUserMutation.isPending ||

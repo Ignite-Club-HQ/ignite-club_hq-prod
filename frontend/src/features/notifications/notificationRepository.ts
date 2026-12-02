@@ -1,4 +1,5 @@
 import { acrossLists } from "@/live/featureScopes";
+import { groupNotificationsByRead } from "./notificationOrder";
 import { writeOnce } from "@/live/clubScope";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -39,7 +40,7 @@ export async function listNotifications(
   activeClubId: string | null,
   client: IgniteSupabaseClient = supabase,
 ): Promise<NotificationListItem[]> {
-  return withFeatureBackend("notifications", {
+  const rows = await withFeatureBackend("notifications", {
     supabase: async () => {
       let query = client
         .from("notifications")
@@ -75,6 +76,8 @@ export async function listNotifications(
       }));
     },
   }, acrossLists);
+  const grouped = groupNotificationsByRead(rows);
+  return [...grouped.unread, ...grouped.read];
 }
 
 export async function markNotificationRead(

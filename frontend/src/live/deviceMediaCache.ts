@@ -14,6 +14,7 @@
  */
 
 import { VIEWED_PHOTO_CACHE_BYTES } from '@/lib/deviceCacheBudget';
+import { readProtectedPiiDeviceKey, removeUnprotectedDevDeviceKeys, usesProtectedPiiDeviceCache, writeProtectedPiiDeviceKey } from './protectedPiiDeviceCache';
 
 const CLUB_KEY_PREFIX = "ignite.clubkey.v1:";
 export const CLUB_KEY_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -40,6 +41,8 @@ function clubKeyName(canisterId: string, principal: string, clubId: string): str
 }
 
 export function loadStoredClubKey(canisterId: string, principal: string, clubId: string): Uint8Array | null {
+  // The DEV pilot must go through the asynchronously authenticated vault.
+  if (usesProtectedPiiDeviceCache(canisterId)) return null;
   try {
     const raw = localStorage.getItem(clubKeyName(canisterId, principal, clubId));
     if (!raw) return null;
@@ -73,6 +76,7 @@ function boundRecordKeys(canisterId: string, principal: string): void {
 }
 
 export function storeClubKey(canisterId: string, principal: string, clubId: string, key: Uint8Array): void {
+  if (usesProtectedPiiDeviceCache(canisterId)) return;
   try {
     if (clubId.startsWith("pii:")) boundRecordKeys(canisterId, principal);
     localStorage.setItem(
@@ -82,6 +86,19 @@ export function storeClubKey(canisterId: string, principal: string, clubId: stri
   } catch {
     /* storage full / private mode — session cache still works */
   }
+}
+
+export async function loadAuthorizedDevicePiiKey(canisterId: string, principal: string, id: string): Promise<Uint8Array | null> {
+  if (!usesProtectedPiiDeviceCache(canisterId)) return loadStoredClubKey(canisterId, principal, id);
+  removeUnprotectedDevDeviceKeys();
+  return readProtectedPiiDeviceKey(principal, clubKeyName(canisterId, principal, id));
+}
+
+export async function storeAuthorizedDevicePiiKey(canisterId: string, principal: string, id: string, key: Uint8Array): Promise<void> {
+  if (!usesProtectedPiiDeviceCache(canisterId)) return storeClubKey(canisterId, principal, id, key);
+  try { if (id.startsWith('pii:')) boundRecordKeys(canisterId, principal); }
+  catch { return; }
+  await writeProtectedPiiDeviceKey(principal, clubKeyName(canisterId, principal, id), key, Date.now() + CLUB_KEY_TTL_MS);
 }
 
 export function forgetStoredClubKey(canisterId: string, principal: string, clubId: string): void {

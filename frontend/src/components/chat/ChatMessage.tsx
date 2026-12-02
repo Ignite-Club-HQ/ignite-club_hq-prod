@@ -90,8 +90,10 @@ export interface ChatMessageProps {
    *  follows the sender's tail even after replies arrive. */
   isLastOwnMessage?: boolean;
   isPending?: boolean;
-  /** Same look, no message actions (encrypted chats: reactions, forwards, edits etc. would go through unencrypted paths). */
+  /** Pending messages may not have a server record to act on. */
   actionsDisabled?: boolean;
+  /** Encrypted threads own their reaction state and never use the general chat API. */
+  onEncryptedReaction?: (messageId: string, emoji: string) => void;
   /** True when the message text was edited after sending. */
   isEdited?: boolean;
   isSystemMessage?: boolean;
@@ -148,6 +150,7 @@ function ChatMessageInner({
   isLastOwnMessage = false,
   isPending = false,
   actionsDisabled = false,
+  onEncryptedReaction,
   isEdited = false,
   isSystemMessage = false,
   isClubAnnouncement = false,
@@ -181,6 +184,7 @@ function ChatMessageInner({
   const [showTapHint, setShowTapHint] = useState(false);
   const tapHintTimer = useRef<NodeJS.Timeout | null>(null);
   const [optimisticReactions, setOptimisticReactions] = useState<Reaction[]>(reactions);
+  const visibleReactions = onEncryptedReaction ? reactions : optimisticReactions;
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const touchStartPos = useRef<{ x: number; y: number } | null>(null);
   const bubbleRef = useRef<HTMLDivElement>(null);
@@ -213,10 +217,10 @@ function ChatMessageInner({
   }, []);
 
   useEffect(() => {
-    if (isReactionMutatingRef.current) return;
+    if (onEncryptedReaction || isReactionMutatingRef.current) return;
     optimisticReactionsRef.current = reactions;
     setOptimisticReactions(reactions);
-  }, [reactions]);
+  }, [onEncryptedReaction, reactions]);
 
  useEffect(() => observeChatElementHeight(rowRef.current), []);
 
@@ -254,12 +258,12 @@ function ChatMessageInner({
     }
   };
   
-  const canDelete = isOwn || isAdmin;
+  const canDelete = !onEncryptedReaction && (isOwn || isAdmin);
   const isPendingMessage = id.startsWith("temp-") || id.startsWith("queued-");
-  const canReply = !!onReply && !isPendingMessage;
   // Not yet confirmed by the server: show "Sending…" instead of "Sent" and
   // keep reactions closed so members can't react to a row that doesn't exist yet.
   const isUnconfirmed = isPending || isPendingMessage;
+  const canReply = !!onReply && !isUnconfirmed && !actionsDisabled;
 
   const updateReactionMessages = useCallback((updater: (messages: any[]) => any[]) => {
     queryClient.setQueryData(queryKey, (old: any) => {
@@ -414,7 +418,7 @@ function ChatMessageInner({
         // call; refresh the thread from the canister after toggling.
         await withFeatureBackend("messaging", {
           supabase: async () => {},
-          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType); },
+          icp: async (ctx) => { await toggleLiveReaction(ctx, id, reactionType, existingReaction?.reaction_type === reactionType); },
         }, chatWrite(currentChatScope()));
         void queryClient.invalidateQueries({ queryKey });
         return;
@@ -530,7 +534,7 @@ function ChatMessageInner({
         if (existing) {
           await withFeatureBackend("messaging", {
             supabase: async () => {},
-            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type); },
+            icp: async (ctx) => { await toggleLiveReaction(ctx, id, existing.reaction_type, true); },
           }, chatWrite(currentChatScope()));
         }
         void queryClient.invalidateQueries({ queryKey });
@@ -753,10 +757,14 @@ function ChatMessageInner({
     // (e.g. avatar) after the picker closes is suppressed by preventIfGuarded.
     armDismissGuard();
     setShowReactionPicker(false);
-    if (isPendingMessage) return;
+    if (isUnconfirmed || actionsDisabled) return;
     setShowMenu(false);
     setShowActionSheet(false);
 
+    if (onEncryptedReaction) {
+      onEncryptedReaction(id, type);
+      return;
+    }
     if (existingReactionId) {
       removeReactionMutation.mutate(existingReactionId);
       return;
@@ -768,7 +776,8 @@ function ChatMessageInner({
       reactionType: type,
       existingReaction,
     });
-  }, [addReactionMutation, armDismissGuard, removeReactionMutation, getLatestReactions, currentUserId, isPendingMessage]);
+  }, [addReactionMutation, armDismissGuard, removeReactionMutation, getLatestReactions, currentUserId,
+    id, isUnconfirmed, actionsDisabled, onEncryptedReaction]);
 
   const closeReactionPicker = useCallback(() => {
     clearDismissGuard();
@@ -1085,10 +1094,15 @@ function ChatMessageInner({
                 />
               </div>
               <MessageReactionsPopover
-                reactions={optimisticReactions}
+                reactions={visibleReactions}
                 currentUserId={currentUserId}
                 onReact={(type) => handleReactionClick(type)}
                 onRemove={(reactionId) => {
+                  if (onEncryptedReaction) {
+                    const reaction = visibleReactions.find(row => row.id === reactionId && row.user_id === currentUserId);
+                    if (reaction) handleReactionClick(reaction.reaction_type, reactionId);
+                    return;
+                  }
                   removeReactionMutation.mutate(reactionId);
                 }}
                 isMutating={false}
@@ -1185,14 +1199,14 @@ function ChatMessageInner({
           }}
           isOwn={isOwn}
           canReply={canReply}
-          canEdit={isOwn}
+          canEdit={isOwn && !onEncryptedReaction}
           canDelete={canDelete}
           isSystemMessage={isSystemMessage}
           messageText={text}
           onReply={handleReply}
           onEdit={handleStartEdit}
           onDelete={handleDelete}
-          onReport={() => setShowReportDialog(true)}
+          onReport={onEncryptedReaction ? undefined : () => setShowReportDialog(true)}
           onBlock={() => setShowBlockDialog(true)}
           hasImage={!!imageUrl}
           onViewImage={() => setShowFullscreenImage(true)}
@@ -1207,10 +1221,10 @@ function ChatMessageInner({
           onPublishToGallery={
             onPublishToGallery && imageUrl ? () => onPublishToGallery(id, imageUrl) : undefined
           }
-          canForward={!isSystemMessage && !isPendingMessage}
+          canForward={!onEncryptedReaction && !isSystemMessage && !isPendingMessage}
           onForward={() => setShowForwardSheet(true)}
         />
-        <ForwardMessageSheet
+        {!onEncryptedReaction && <ForwardMessageSheet
           open={showForwardSheet}
           onOpenChange={setShowForwardSheet}
           source={{
@@ -1229,7 +1243,7 @@ function ChatMessageInner({
                       : null,
             messageId: id,
           }}
-        />
+        />}
         {/* Fullscreen image viewer triggered from action sheet */}
         {showFullscreenImage && imageUrl && (
           <FullscreenImageViewer
@@ -1245,7 +1259,7 @@ function ChatMessageInner({
         
         <MessageReactionsDisplay
           messageId={id}
-          reactions={optimisticReactions}
+          reactions={visibleReactions}
           currentUserId={currentUserId}
           onReactionClick={handleReactionClick}
           isOwn={isOwn}
@@ -1396,6 +1410,7 @@ function arePropsEqual(prev: ChatMessageProps, next: ChatMessageProps) {
     prev.isLastOwnMessage !== next.isLastOwnMessage ||
     prev.isPending !== next.isPending ||
     prev.actionsDisabled !== next.actionsDisabled ||
+    prev.onEncryptedReaction !== next.onEncryptedReaction ||
     prev.isSystemMessage !== next.isSystemMessage ||
     prev.isClubAnnouncement !== next.isClubAnnouncement ||
     prev.contextId !== next.contextId ||

@@ -1,4 +1,4 @@
-import { isClubSubscriptionActive } from "@/lib/proEntitlement";
+import { readEmailPickerAccess, readEmailPickerMembers } from "@/features/messaging/emailRecipientPicker";
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -41,6 +41,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useKeyboardOpen } from "@/hooks/useKeyboardOpen";
+import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 
 interface DMableUser {
@@ -157,9 +158,11 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
 
   // Auto-select club filter when in club mode
   useEffect(() => {
-    if (activeClubFilter && isOpen) {
-      setSelectedClubId(activeClubFilter);
-    }
+    if (!isOpen) return;
+    setSelectedClubId(activeClubFilter ?? "all");
+    setSelectedTeamId("all");
+    setRoleFilter("all");
+    setSelectedUsers([]);
   }, [activeClubFilter, isOpen]);
 
   // Keep category picker collapsed unless a non-default category is already chosen.
@@ -171,134 +174,21 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     }
   }, [isOpen]);
 
-  // Check if user has Pro access for DMs
   const isIcpMessaging = isFeatureRoutedToIcp("messaging");
-
-  const { data: hasProAccess, isLoading: checkingPro } = useQuery({
-    queryKey: ["has-pro-for-dm", user?.id, isIcpMessaging],
-    queryFn: async () => {
-      if (isFeatureRoutedToIcp("messaging")) return true;
-      // Get clubs user is a member of
-      const { data: roles } = await supabase
-        .from("user_roles")
-        .select("club_id")
-        .eq("user_id", user!.id)
-        .not("club_id", "is", null);
-
-      if (!roles?.length) return false;
-
-      const clubIds = [...new Set(roles.map(r => r.club_id).filter(Boolean))];
-
-      // Check if any of these clubs have Pro
-      const { data: subs } = await supabase
-        .from("club_subscriptions")
-        .select("club_id, is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at")
-        .in("club_id", clubIds);
-
-      return subs?.some(sub => 
-        isClubSubscriptionActive(sub)
-      ) ?? false;
-    },
-    enabled: !!user,
+  const { data: emailAccess, isLoading: checkingAccess, isError: accessError, refetch: refetchAccess } = useQuery({
+    queryKey: ["can-send-dms", user?.id, activeClubFilter, isIcpMessaging],
+    queryFn: ({ signal }) => isFeatureRoutedToIcp("messaging")
+      ? Promise.resolve({ clubIds: [], canSend: true })
+      : readEmailPickerAccess(supabase, user!.id, activeClubFilter ?? null, signal),
+    enabled: isOpen && !!user && !isIcpMessaging,
     staleTime: 5 * 60 * 1000,
   });
-
-  // Check if current user can send DMs (has admin role or allowed by club settings)
-  const { data: canSendDMs, isLoading: checkingCanSend } = useQuery({
-    queryKey: ["can-send-dms", user?.id, isIcpMessaging],
-    queryFn: async () => {
-      if (isFeatureRoutedToIcp("messaging")) return { canSend: true, reason: null };
-      // First check if user is app_admin - they can always DM
-      const { data: isAppAdmin } = await supabase
-        .from("user_roles")
-        .select("id")
-        .eq("user_id", user!.id)
-        .eq("role", "app_admin")
-        .maybeSingle();
-      
-      if (isAppAdmin) return { canSend: true, reason: null };
-
-      // Get user's club memberships with their roles
-      const { data: userRoles } = await supabase
-        .from("user_roles")
-        .select("club_id, team_id, role")
-        .eq("user_id", user!.id);
-
-      if (!userRoles?.length) return { canSend: false, reason: "no_membership" };
-
-      // Get unique club IDs from direct club roles
-      const directClubIds = userRoles.filter(r => r.club_id).map(r => r.club_id);
-      
-      // Also get club IDs from team memberships
-      const teamIds = userRoles.filter(r => r.team_id).map(r => r.team_id);
-      let teamClubIds: string[] = [];
-      if (teamIds.length > 0) {
-        const { data: teams } = await supabase
-          .from("teams")
-          .select("id, club_id")
-          .in("id", teamIds);
-        teamClubIds = (teams || []).map(t => t.club_id);
-      }
-
-      const allClubIds = [...new Set([...directClubIds, ...teamClubIds].filter(Boolean))] as string[];
-      if (allClubIds.length === 0) return { canSend: false, reason: "no_membership" };
-
-      // Check Pro status of these clubs
-      const { data: proClubs } = await supabase
-        .from("club_subscriptions")
-        .select("club_id")
-        .in("club_id", allClubIds)
-        .or("is_pro.eq.true,is_pro_football.eq.true,admin_pro_override.eq.true,admin_pro_football_override.eq.true");
-
-      const proClubIds = proClubs?.map(c => c.club_id) || [];
-      if (proClubIds.length === 0) return { canSend: false, reason: "no_pro" };
-
-      // Get DM settings for Pro clubs
-      const { data: dmSettings } = await supabase
-        .from("club_dm_settings")
-        .select("club_id, dm_enabled, allowed_roles")
-        .in("club_id", proClubIds);
-
-      // Check if user has permission in any Pro club
-      for (const clubId of proClubIds) {
-        const settings = dmSettings?.find(s => s.club_id === clubId);
-        const dmEnabled = settings?.dm_enabled ?? true;
-        const allowedRoles = settings?.allowed_roles ?? ['app_admin', 'club_admin', 'team_admin'];
-
-        if (!dmEnabled) continue;
-
-        // Check if user has an allowed role in this club
-        const userClubRoles = userRoles.filter(r => r.club_id === clubId).map(r => r.role);
-        if (userClubRoles.some(role => allowedRoles.includes(role))) {
-          return { canSend: true, reason: null };
-        }
-
-        // Check if user has an allowed role in any team of this club
-        const clubTeamIds = teamIds.filter(tid => {
-          const teamRole = userRoles.find(r => r.team_id === tid);
-          if (!teamRole) return false;
-          // Check if this team belongs to the club
-          return teamClubIds.includes(clubId);
-        });
-        
-        const userTeamRoles = userRoles
-          .filter(r => clubTeamIds.includes(r.team_id as string))
-          .map(r => r.role);
-        
-        if (userTeamRoles.some(role => allowedRoles.includes(role))) {
-          return { canSend: true, reason: null };
-        }
-      }
-
-      return { canSend: false, reason: "not_admin" };
-    },
-    enabled: !!user && hasProAccess === true,
-    staleTime: 5 * 60 * 1000,
-  });
+  const hasProAccess = isIcpMessaging || !!emailAccess?.clubIds.length;
+  const canSendDMs = isIcpMessaging || emailAccess?.canSend === true;
 
   // Fetch users that can be DMed (members of shared Pro clubs + mini-league parents) excluding app admins
   const { data: dmData, isLoading: loadingUsers, isError: usersError, refetch: refetchUsers } = useQuery({
-    queryKey: ["dmable-users-with-filters", user?.id, activeClubFilter, isIcpMessaging],
+    queryKey: ["dmable-users-with-filters", user?.id, activeClubFilter, isIcpMessaging, emailAccess?.clubIds],
     // A stalled club read must end with a retry option, never spin forever.
     retry: isIcpMessaging ? 1 : 3,
     queryFn: async ({ signal }) => {
@@ -323,170 +213,14 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
           },
         }, activeClubFilter ? { clubId: activeClubFilter } : { shared: "app" }), "Club members", 20_000, signal);
       }
-      // Get Pro clubs user is a member of
-      const { data: userRoles } = await supabase
-        .from("user_roles")
-        .select("club_id, team_id")
-        .eq("user_id", user!.id)
-        .not("club_id", "is", null);
-
-      if (!userRoles?.length) return { users: [], clubs: [], teams: [] };
-
-      let clubIds = [...new Set(userRoles.map(r => r.club_id).filter(Boolean))] as string[];
-
-      // If in club mode, filter to only the active club
-      if (activeClubFilter) {
-        clubIds = clubIds.filter(id => id === activeClubFilter);
-      }
-
-      if (clubIds.length === 0) return { users: [], clubs: [], teams: [] };
-
-      // Filter to Pro clubs only
-      const { data: proClubs } = await supabase
-        .from("club_subscriptions")
-        .select("club_id")
-        .in("club_id", clubIds)
-        .or("is_pro.eq.true,is_pro_football.eq.true,admin_pro_override.eq.true,admin_pro_football_override.eq.true");
-
-      const proClubIds = proClubs?.map(c => c.club_id) || [];
-      if (proClubIds.length === 0) return { users: [], clubs: [], teams: [] };
-
-      // Fetch clubs, teams, club members, mini-leagues, and app admins in parallel
-      const [clubsResult, teamsResult, clubMembersResult, miniLeaguesResult, appAdminsResult] = await Promise.all([
-        supabase.from("clubs").select("id, name").in("id", proClubIds),
-        supabase.from("teams").select("id, name, club_id").in("club_id", proClubIds),
-        supabase.from("user_roles").select("user_id, club_id, team_id, role").in("club_id", proClubIds).neq("user_id", user!.id),
-        supabase.from("mini_leagues").select("id, club_id").in("club_id", proClubIds),
-        supabase.from("user_roles").select("user_id").eq("role", "app_admin"),
-      ]);
-
-      const clubs = (clubsResult.data || []) as ClubInfo[];
-      const teams = (teamsResult.data || []) as TeamInfo[];
-      const clubMembers = clubMembersResult.data || [];
-      const miniLeagues = miniLeaguesResult.data || [];
-      const appAdminIds = new Set((appAdminsResult.data || []).map(a => a.user_id));
-
-      const clubNameMap = new Map(clubs.map(c => [c.id, c.name]));
-
-      // Get mini-league parents
-      let miniLeagueParents: { parent_user_id: string; mini_league_id: string }[] = [];
-      if (miniLeagues.length > 0) {
-        const miniLeagueIds = miniLeagues.map(ml => ml.id);
-        const { data: mlPlayers } = await supabase
-          .from("mini_league_players")
-          .select("parent_user_id, mini_league_id")
-          .in("mini_league_id", miniLeagueIds)
-          .not("parent_user_id", "is", null);
-        miniLeagueParents = (mlPlayers || []).filter(p => p.parent_user_id !== user!.id);
-      }
-
-      // Build a map of mini-league to club
-      const miniLeagueClubMap = new Map(miniLeagues.map(ml => [ml.id, ml.club_id]));
-
-      // Group by user and collect their clubs, teams, and roles
-      const userClubMap = new Map<string, Set<string>>();
-      const userTeamMap = new Map<string, Set<string>>();
-      const userClubNameMap = new Map<string, string[]>();
-      const userRoleMap = new Map<string, Set<string>>();
-      
-      // Process club members (excluding app_admin role users)
-      clubMembers.forEach((member: { user_id: string; club_id: string; team_id: string | null; role: string }) => {
-        // Skip app admins
-        if (appAdminIds.has(member.user_id)) return;
-
-        if (!userClubMap.has(member.user_id)) {
-          userClubMap.set(member.user_id, new Set());
-          userTeamMap.set(member.user_id, new Set());
-          userClubNameMap.set(member.user_id, []);
-          userRoleMap.set(member.user_id, new Set());
-        }
-        if (member.club_id) {
-          userClubMap.get(member.user_id)!.add(member.club_id);
-          const clubName = clubNameMap.get(member.club_id);
-          if (clubName && !userClubNameMap.get(member.user_id)!.includes(clubName)) {
-            userClubNameMap.get(member.user_id)!.push(clubName);
-          }
-        }
-        if (member.team_id) {
-          userTeamMap.get(member.user_id)!.add(member.team_id);
-        }
-        if (member.role) userRoleMap.get(member.user_id)!.add(member.role);
-      });
-
-      // Process mini-league parents (they might not have user_roles entries)
-      miniLeagueParents.forEach((mlParent) => {
-        // Skip app admins
-        if (appAdminIds.has(mlParent.parent_user_id)) return;
-
-        const clubId = miniLeagueClubMap.get(mlParent.mini_league_id);
-        if (!clubId) return;
-
-        if (!userClubMap.has(mlParent.parent_user_id)) {
-          userClubMap.set(mlParent.parent_user_id, new Set());
-          userTeamMap.set(mlParent.parent_user_id, new Set());
-          userClubNameMap.set(mlParent.parent_user_id, []);
-          userRoleMap.set(mlParent.parent_user_id, new Set());
-        }
-        userClubMap.get(mlParent.parent_user_id)!.add(clubId);
-        userRoleMap.get(mlParent.parent_user_id)!.add("parent");
-        const clubName = clubNameMap.get(clubId);
-        if (clubName && !userClubNameMap.get(mlParent.parent_user_id)!.includes(clubName)) {
-          userClubNameMap.get(mlParent.parent_user_id)!.push(clubName);
-        }
-      });
-
-      const uniqueUserIds = [...userClubMap.keys()];
-
-      if (uniqueUserIds.length === 0) return { users: [], clubs, teams };
-
-      // Fetch profiles, children (parent's kids), and prior DM partners in parallel
-      const [profilesResult, childrenResult, dmResult] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("id, display_name, avatar_url, last_seen_at")
-          .in("id", uniqueUserIds),
-        supabase
-          .from("children")
-          .select("name, parent_id")
-          .in("parent_id", uniqueUserIds),
-        supabase
-          .from("direct_conversations")
-          .select("participant_1, participant_2")
-          .or(`participant_1.eq.${user!.id},participant_2.eq.${user!.id}`),
-      ]);
-
-      const profiles = profilesResult.data || [];
-      const childRows = (childrenResult.data || []) as { name: string; parent_id: string }[];
-      const dmRows = (dmResult.data || []) as { participant_1: string; participant_2: string }[];
-
-      const childrenByParent = new Map<string, string[]>();
-      childRows.forEach(c => {
-        if (!c.parent_id || !c.name) return;
-        const list = childrenByParent.get(c.parent_id) || [];
-        list.push(c.name);
-        childrenByParent.set(c.parent_id, list);
-      });
-
-      const priorDMPartners = new Set<string>();
-      dmRows.forEach(d => {
-        const other = d.participant_1 === user!.id ? d.participant_2 : d.participant_1;
-        if (other) priorDMPartners.add(other);
-      });
-
-      const users = profiles.map(p => ({
-        ...p,
-        shared_clubs: userClubNameMap.get(p.id) || [],
-        club_ids: [...(userClubMap.get(p.id) || [])],
-        team_ids: [...(userTeamMap.get(p.id) || [])],
-        role_label: pickTopRole([...(userRoleMap.get(p.id) || [])]),
-        children_names: childrenByParent.get(p.id) || [],
-        has_prior_dm: priorDMPartners.has(p.id),
-        last_seen_at: (p as { last_seen_at?: string | null }).last_seen_at ?? null,
-      })) as DMableUser[];
-
-      return { users, clubs, teams };
+      if (!emailAccess?.canSend) return { users: [], clubs: [], teams: [] };
+      const result = await readEmailPickerMembers(supabase, user!.id, emailAccess.clubIds, signal);
+      return {
+        ...result,
+        users: result.users.map(({ roles, ...member }) => ({ ...member, role_label: pickTopRole(roles) })),
+      };
     },
-    enabled: !!user && hasProAccess === true,
+    enabled: !!user && (isIcpMessaging || (isOpen && canSendDMs)),
     staleTime: 2 * 60 * 1000,
   });
 
@@ -518,11 +252,14 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
     }
     return merged;
   }, [icpNameScopes, user?.id]);
-  const { data: icpNameResult, isFetching: loadingNames, refetch: refetchNames } = useQuery({
+  const { data: icpNameResult, isFetching: loadingNames, refetch: refetchNames } = useQuery<{ names: Map<string, string>; reasons: Map<string, TeamRosterFailureCode> }>({
     queryKey: ["dm-candidate-names", user?.id, isIcpMessaging, icpNameScopes],
     enabled: !!user && isIcpMessaging && icpNameScopes.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
+    // A member's name appears once their own device shares it with the club;
+    // keep checking quietly while the picker is open instead of needing a tap.
+    refetchInterval: (query) => (query.state.data?.reasons?.size ? MISSING_NAME_RECHECK_MS : false),
     queryFn: async ({ signal }) => {
       const merged = new Map<string, string>();
       const reasons = new Map<string, TeamRosterFailureCode>();
@@ -898,7 +635,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
   const selectedPrimaryName = selectedUsers[0]?.display_name?.trim() || "selected member";
   const dmActionLabel = `Message ${selectedPrimaryName.split(" ")[0] || selectedPrimaryName}`;
 
-  const canPickPeople = !!hasProAccess && !!canSendDMs?.canSend;
+  const canPickPeople = hasProAccess && canSendDMs;
   const activeFilterLabel =
     selectedTeamId !== "all"
       ? teamNameById.get(selectedTeamId) ?? "Team"
@@ -1061,9 +798,14 @@ undefined
           }
         >
 
-          {(checkingPro && hasProAccess === undefined) || (checkingCanSend && canSendDMs === undefined) ? (
+          {!isIcpMessaging && checkingAccess ? (
             <div className="flex justify-center py-8 flex-1 items-center">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : !isIcpMessaging && accessError ? (
+            <div className="py-8 text-center text-muted-foreground space-y-2">
+              <p>Couldn't check which club members you can message.</p>
+              <Button size="sm" variant="outline" onClick={() => void refetchAccess()}>Try again</Button>
             </div>
           ) : !hasProAccess ? (
             <div className="flex flex-col items-center py-8 text-center gap-3 flex-1 justify-center">
@@ -1077,7 +819,7 @@ undefined
                 </p>
               </div>
             </div>
-          ) : !canSendDMs?.canSend ? (
+          ) : !canSendDMs ? (
             <div className="flex flex-col items-center py-8 text-center gap-3 flex-1 justify-center">
               <div className="p-3 rounded-full bg-muted">
                 <Lock className="h-6 w-6 text-muted-foreground" />

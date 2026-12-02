@@ -5,6 +5,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useUnreadMessageCounts } from "@/hooks/useUnreadMessageCounts";
 import { useSuppressedChatScopes } from "@/lib/pushTapSuppression";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { getTotalUnreadMessageCount } from "@/lib/unreadMessageCounts";
 
 /**
  * Club-filtered Messages badge count shared by the mobile bottom nav and
@@ -161,9 +162,9 @@ export function useNavMessagesBadgeCount(): number {
         const peerByConv = new Map<string, string>();
         await Promise.all(unreadDmConversationIds.map(async (id) => {
           try {
-            const meta = await readContentInScope(ctx, "messaging", { conversationId: id },
-              (scoped) => messaging.getLiveGroupMetadata(scoped, id));
-            const other = meta.members.map((p) => p.toText()).find((p) => p !== myPrincipal);
+            const direct = await readContentInScope(ctx, "messaging", { conversationId: id },
+              (scoped) => messaging.getLiveDirectConversation(scoped, id));
+            const other = [direct.participant_1, direct.participant_2].find((p) => p !== myPrincipal);
             if (other) peerByConv.set(id, other);
           } catch {
             // Best-effort: a DM whose metadata can't be read is left out of
@@ -192,7 +193,7 @@ export function useNavMessagesBadgeCount(): number {
         .select("id, participant_1, participant_2")
         .in("id", unreadDmConversationIds);
       const peerByConv = new Map<string, string>();
-      (convs || []).forEach((c: any) => {
+      (convs || []).forEach((c) => {
         const other = c.participant_1 === user.id ? c.participant_2 : c.participant_1;
         if (other) peerByConv.set(c.id, other);
       });
@@ -203,7 +204,7 @@ export function useNavMessagesBadgeCount(): number {
         .select("user_id")
         .eq("club_id", activeClubFilter)
         .in("user_id", peerIds);
-      const inClub = new Set((roles || []).map((r: any) => r.user_id));
+      const inClub = new Set((roles || []).map((r) => r.user_id));
       return Array.from(peerByConv.entries())
         .filter(([, uid]) => inClub.has(uid))
         .map(([cid]) => cid);
@@ -239,7 +240,7 @@ export function useNavMessagesBadgeCount(): number {
     const sumRecord = (rec: Record<string, number>, keys: string[], skip: Set<string>) =>
       keys.reduce((acc, k) => acc + (skip.has(k) ? 0 : (rec[k] || 0)), 0);
     return (
-      (suppressBroadcast ? 0 : Math.min(clubBroadcastUnread, counts.broadcast)) +
+      (suppressBroadcast ? 0 : messagingOnIcp ? counts.broadcast : Math.min(clubBroadcastUnread, counts.broadcast)) +
       (suppressedClubs.has(activeClubFilter) ? 0 : (counts.clubs[activeClubFilter] || 0)) +
       sumRecord(counts.teams, activeClubTeamIds, suppressedTeams) +
       sumRecord(counts.groups, Array.from(clubGroupIds), suppressedGroups)
@@ -248,7 +249,7 @@ export function useNavMessagesBadgeCount(): number {
 
   const unreadMessagesCount = activeClubFilter
     ? clubMessagesCount + clubDmUnreadCount
-    : Math.max(0, globalMessagesCount - suppressionDelta);
+    : Math.max(0, (messagingOnIcp && counts ? getTotalUnreadMessageCount(counts) : globalMessagesCount) - suppressionDelta);
 
   return unreadMessagesCount;
 }

@@ -38,7 +38,7 @@ test('only OpenCloud DEV permits WASM compilation, without JavaScript eval or fo
       const policy = headers.split('\n').find(line => line.includes('Content-Security-Policy:'));
       assert.ok(policy);
       const script = policy.split(';').find(directive => directive.includes('script-src'));
-      assert.equal(script?.trim(), target.environment === 'opencloud-dev' ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'");
+      assert.equal(script?.trim(), ['opencloud-dev', 'opencloud-prod'].includes(target.environment) ? "script-src 'self' 'wasm-unsafe-eval'" : "script-src 'self'");
       assert.ok(!policy.includes("'unsafe-eval'"));
       assert.ok(policy.includes("worker-src 'self'"));
     } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -363,6 +363,30 @@
       "sha256": "523383ace274be747f181d72828bdd556675769c3be80b48ccef3a46ffa318a0",
       "disposition": "hold",
       "reason": "Onboarding security repair is pinned to the DEV database system identifier; requires separately reviewed PROD-specific structural SQL and authorization, never automatic replay"
+    },
+    {
+      "file": "20261130112839_a3dcaa85-212d-4c84-9b80-b4ca75473e46.sql",
+      "sha256": "3a2535ef4fed0cea10141c40d0df066f11f8eb7d60f22d2cccf55ddbff10f472",
+      "disposition": "candidate",
+      "reason": "DM deletion (delete for me / app-admin delete for everyone); owner-approved for PROD by Paul Cranwell 2026-11-30"
+    },
+    {
+      "file": "20261130112959_42498a7b-0603-46ca-a7c2-c0fee295098a.sql",
+      "sha256": "4ae6314d35fd211fcb0127df929c2c9b95d8669cfbf50fbb80fb7c00c05bb9b6",
+      "disposition": "candidate",
+      "reason": "DM deletion (delete for me / app-admin delete for everyone); owner-approved for PROD by Paul Cranwell 2026-11-30"
+    },
+    {
+      "file": "20261130113138_3886c60d-3a49-4344-b488-3e2ef46ebfc6.sql",
+      "sha256": "4e4e04e826b6e8efc628e41707e21fc51dbd811d66f769a0ef4a6963435294d8",
+      "disposition": "candidate",
+      "reason": "DM deletion (delete for me / app-admin delete for everyone); owner-approved for PROD by Paul Cranwell 2026-11-30"
+    },
+    {
+      "file": "20261130113842_e6c28c89-6330-4e33-aa66-2254b086d29c.sql",
+      "sha256": "543c84c4ab19bd869e38d39475ec84fa47fbec07099189a78f8ff41e0bc3070d",
+      "disposition": "candidate",
+      "reason": "DM deletion (delete for me / app-admin delete for everyone); owner-approved for PROD by Paul Cranwell 2026-11-30"
     }
   ]
 }

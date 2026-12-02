@@ -1124,6 +1124,8 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_thread_encryption_admins(competition_id: string, member: Principal): Promise<Array<Principal> | null>;
+    read_thread_encryption_officials(conversation: string, club: string): Promise<Array<Principal> | null>;
     read_token_club(token: string): Promise<{
         __kind__: "Ok";
         Ok: string | null;
@@ -2905,6 +2907,14 @@ export class Competition_domain implements competition_domainInterface {
         const result = await this.actor.read_resource_club(arg0, arg1);
         return from_candid_variant_n102(result);
     }
+    async read_thread_encryption_admins(arg0: string, arg1: Principal): Promise<Array<Principal> | null> {
+        const result = await this.actor.read_thread_encryption_admins(arg0, arg1);
+        return from_candid_opt_n121(result);
+    }
+    async read_thread_encryption_officials(arg0: string, arg1: string): Promise<Array<Principal> | null> {
+        const result = await this.actor.read_thread_encryption_officials(arg0, arg1);
+        return from_candid_opt_n121(result);
+    }
     async read_token_club(arg0: string): Promise<{
         __kind__: "Ok";
         Ok: string | null;
@@ -2973,7 +2983,7 @@ export class Competition_domain implements competition_domainInterface {
         err: string;
     }> {
         const result = await this.actor.rekey_principal(arg0, arg1, arg2);
-        return from_candid_variant_n121(result);
+        return from_candid_variant_n122(result);
     }
     async removeBulkAccessPrincipal(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -3093,7 +3103,7 @@ export class Competition_domain implements competition_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.send_competition_broadcast(arg0, arg1, arg2);
-        return from_candid_variant_n122(result);
+        return from_candid_variant_n123(result);
     }
     async set_chat_settings(arg0: string, arg1: boolean, arg2: boolean, arg3: bigint): Promise<{
         __kind__: "Ok";
@@ -3137,7 +3147,7 @@ export class Competition_domain implements competition_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_division_hide_ladder(arg0, arg1, arg2);
-        return from_candid_variant_n123(result);
+        return from_candid_variant_n124(result);
     }
     async set_email_workers(arg0: Array<Principal>): Promise<{
         __kind__: "Ok";
@@ -3206,7 +3216,7 @@ export class Competition_domain implements competition_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_score_privacy(arg0, to_candid_opt_n10(arg1), to_candid_opt_n124(arg2));
+        const result = await this.actor.set_score_privacy(arg0, to_candid_opt_n10(arg1), to_candid_opt_n125(arg2));
         return from_candid_variant_n9(result);
     }
     async set_season_divisions(arg0: string, arg1: string, arg2: Array<string>): Promise<{
@@ -3256,7 +3266,7 @@ export class Competition_domain implements competition_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.submit_public_eoi(arg0, arg1, arg2, arg3, to_candid_opt_n10(arg4), arg5, to_candid_opt_n10(arg6), to_candid_opt_n10(arg7), to_candid_opt_n10(arg8), to_candid_opt_n10(arg9), to_candid_opt_n125(arg10), arg11, arg12, to_candid_opt_n10(arg13), arg14);
+        const result = await this.actor.submit_public_eoi(arg0, arg1, arg2, arg3, to_candid_opt_n10(arg4), arg5, to_candid_opt_n10(arg6), to_candid_opt_n10(arg7), to_candid_opt_n10(arg8), to_candid_opt_n10(arg9), to_candid_opt_n126(arg10), arg11, arg12, to_candid_opt_n10(arg13), arg14);
         return from_candid_variant_n25(result);
     }
     async suggest_eoi_teams(arg0: string): Promise<{
@@ -3267,7 +3277,7 @@ export class Competition_domain implements competition_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.suggest_eoi_teams(arg0);
-        return from_candid_variant_n126(result);
+        return from_candid_variant_n127(result);
     }
     async sync_my_competition_access(arg0: string): Promise<{
         __kind__: "Ok";
@@ -3346,7 +3356,7 @@ export class Competition_domain implements competition_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.update_match_details(arg0, arg1, arg2, to_candid_opt_n10(arg3), to_candid_opt_n127(arg4), to_candid_opt_n10(arg5), to_candid_opt_n10(arg6), to_candid_opt_n125(arg7), to_candid_opt_n125(arg8), to_candid_opt_n125(arg9), to_candid_opt_n10(arg10), arg11);
+        const result = await this.actor.update_match_details(arg0, arg1, arg2, to_candid_opt_n10(arg3), to_candid_opt_n128(arg4), to_candid_opt_n10(arg5), to_candid_opt_n10(arg6), to_candid_opt_n126(arg7), to_candid_opt_n126(arg8), to_candid_opt_n126(arg9), to_candid_opt_n10(arg10), arg11);
         return from_candid_variant_n41(result);
     }
     async write_history_match_result(arg0: string, arg1: string, arg2: Principal, arg3: number, arg4: number): Promise<{
@@ -3422,6 +3432,9 @@ function from_candid_opt_n105(value: [] | [{
 }
 function from_candid_opt_n107(value: [] | [_Receipt__2]): Receipt__2 | null {
     return value.length === 0 ? null : from_candid_Receipt__2_n108(value[0]);
+}
+function from_candid_opt_n121(value: [] | [Array<Principal>]): Array<Principal> | null {
+    return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n14(value: [] | [Principal]): Principal | null {
     return value.length === 0 ? null : value[0];
@@ -4410,7 +4423,7 @@ function from_candid_variant_n120(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n121(value: {
+function from_candid_variant_n122(value: {
     ok: bigint;
 } | {
     err: string;
@@ -4429,7 +4442,7 @@ function from_candid_variant_n121(value: {
         err: value.err
     } : value;
 }
-function from_candid_variant_n122(value: {
+function from_candid_variant_n123(value: {
     Ok: _Broadcast;
 } | {
     Err: string;
@@ -4448,7 +4461,7 @@ function from_candid_variant_n122(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n123(value: {
+function from_candid_variant_n124(value: {
     Ok: _DivisionSetting;
 } | {
     Err: string;
@@ -4467,7 +4480,7 @@ function from_candid_variant_n123(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n126(value: {
+function from_candid_variant_n127(value: {
     Ok: Array<_EoiTeamSuggestion>;
 } | {
     Err: string;
@@ -5487,13 +5500,13 @@ function to_candid_opt_n10(value: string | null): [] | [string] {
 function to_candid_opt_n119(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n124(value: boolean | null): [] | [boolean] {
+function to_candid_opt_n125(value: boolean | null): [] | [boolean] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n125(value: number | null): [] | [number] {
+function to_candid_opt_n126(value: number | null): [] | [number] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n127(value: bigint | null): [] | [bigint] {
+function to_candid_opt_n128(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_record_n40(value: {

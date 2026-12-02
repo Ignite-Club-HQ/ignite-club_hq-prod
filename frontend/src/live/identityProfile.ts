@@ -86,15 +86,38 @@ export async function saveIcpIdentityProfile(
     if (!privateProfileSearchRehearsalEnabled() && authorityText !== null) {
       const authority = authorityText;
       if (authority !== target.canisterIds.pii_access_control) throw Error('The original secure name authority is not configured in this app; no name was changed.');
-      const { preparePrivateOwnProfileName } = await import('./privateProfileNames');
+      const { preparePrivateOwnProfileName, privateProfileNameReference, readPrivateOwnProfileName } = await import('./privateProfileNames');
       stage = 'encrypted-name';
-      nameToSave = await preparePrivateOwnProfileName({ identity, target }, input.displayName);
+      // Avatar-only and unchanged-name saves must not replace the original
+      // ciphertext: register_pii deliberately invalidates every club/admin
+      // copy when the original changes. Confirm the existing plaintext first
+      // and retain its exact reference when the name has not changed.
+      let currentProfile: CanisterProfile | null = null;
+      try {
+        currentProfile = await client.getProfile();
+      } catch (error) {
+        if (!/profile not set/i.test(String(error instanceof Error ? error.message : error))) throw error;
+      }
       active();
-      const { refreshPrivateOwnClubNames } = await import('./privateProfileNames');
-      const { privateClubNameDisplaysEnabled } = await import('./privateClubNameDisplayMode');
+      const existingReference = currentProfile?.display_name === privateProfileNameReference(authority, caller)
+        ? currentProfile.display_name : null;
+      const previousName = existingReference
+        ? await readPrivateOwnProfileName({ identity, target }, existingReference, { scheduleBackfill: false })
+        : null;
+      active();
+      nameToSave = existingReference && previousName === input.displayName.trim()
+        ? existingReference
+        : await preparePrivateOwnProfileName({ identity, target }, input.displayName);
+      active();
+      const { refreshPrivateOwnClubNames, schedulePrivateOwnClubNameBackfill } = await import('./privateProfileNames');
+      const [{ privateClubNameDisplaysEnabled }, { clubNameDisplaysActive }] = await Promise.all([
+        import('./privateClubNameDisplayMode'), import('./devCrossGroupTeamNameRoute'),
+      ]);
       // Club-readable copy is best-effort: the own name is already saved and
-      // verified; a club copy failure must not fail the whole save.
-      if (privateClubNameDisplaysEnabled()) {
+      // verified; a club copy failure must not fail the whole save. Queue a
+      // fresh readback/reconcile pass so a transient failure does not leave
+      // every club surface showing "Unknown User" until the next sign-in.
+      if (privateClubNameDisplaysEnabled() || clubNameDisplaysActive(target)) {
         try {
           await refreshPrivateOwnClubNames({ identity, target }, input.displayName, async () => {
             const { getLiveMyRoleGrants } = await import('./features/membership');
@@ -103,7 +126,8 @@ export async function saveIcpIdentityProfile(
             return grants.flatMap(grant => grant.club ?? []);
           }, active);
         } catch (error) {
-          console.warn('[profile] club name copy not refreshed', error);
+          console.warn('[profile] club name copy not refreshed; reconciliation queued', error);
+          schedulePrivateOwnClubNameBackfill({ identity, target }, caller, input.displayName);
         }
       }
       active();
@@ -181,6 +205,46 @@ export async function saveIcpIdentityProfile(
   }
 }
 
+const legacyNameConversions = new Map<string, Promise<void>>();
+
+/** Existing plaintext profiles predate secure-name saving. App admins can
+ * still read those directly, but ordinary club readers correctly require an
+ * encrypted club copy. Convert the caller's OWN unchanged name through the
+ * normal verified save path after sign-in; never convert another person or
+ * publish plaintext. The profile reference is published only after the
+ * original ciphertext readback and club-copy maintenance have completed. */
+function scheduleLegacyPlaintextNameConversion(
+  identity: Identity,
+  principal: string,
+  displayName: string,
+  avatarRef: string | null,
+  target: IcpTargetConfig,
+): void {
+  const name = displayName.trim();
+  if (!name || name.startsWith('pii-display-name:') || privateProfileSearchRehearsalEnabled()) return;
+  const slot = `${target.host}|${principal}`;
+  if (legacyNameConversions.has(slot)) return;
+  const sessionActive = capturePrivateProfileSession();
+  const pending = (async () => {
+    const { clubNameDisplaysActive } = await import('./devCrossGroupTeamNameRoute');
+    if (!clubNameDisplaysActive(target)) return;
+    // Check the release before calling the general save helper: on legacy
+    // targets its exact "not released" fallback is a plaintext save, which
+    // would be a pointless write rather than the required conversion.
+    const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
+    try {
+      const authority = await client.readSecureNameAuthority();
+      sessionActive();
+      if (authority.toText() !== target.canisterIds.pii_access_control || identity.getPrincipal().toText() !== principal) return;
+    } finally { client.dispose(); }
+    sessionActive();
+    await saveIcpIdentityProfile(identity, principal, { displayName: name, avatarRef }, target);
+  })().catch(error => {
+    console.warn('[profile] legacy secure-name conversion deferred', error);
+  }).finally(() => { legacyNameConversions.delete(slot); });
+  legacyNameConversions.set(slot, pending);
+}
+
 export async function fetchIcpIdentityProfile(
   identity: Identity,
   principal: string,
@@ -237,6 +301,9 @@ export async function fetchIcpIdentityProfile(
     // Cache the unlocked own name on this device (per account, wiped on
     // sign-out) so returning to the app shows the name immediately.
     cacheIcpIdentityProfile(principal, resolved);
+    if (canisterProfile && displayName && !savedRef) {
+      scheduleLegacyPlaintextNameConversion(identity, principal, displayName, resolved.avatarRef, target);
+    }
     return resolved;
   } finally {
     client.dispose();

@@ -71,11 +71,13 @@ interface AdminConversationRow {
   id: string;
   updated_at: string;
   member_name: string;
+  member_user_id?: string;
   member_avatar?: string | null;
   club_name?: string | null;
   last_text?: string | null;
   last_image?: string | null;
   last_created_at?: string | null;
+  last_author_name?: string | null;
   last_author_id?: string | null;
 }
 

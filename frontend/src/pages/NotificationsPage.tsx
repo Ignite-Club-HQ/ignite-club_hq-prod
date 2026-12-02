@@ -1,4 +1,5 @@
 import { acrossLists } from "@/live/featureScopes";
+import { groupNotificationsByRead } from "@/features/notifications/notificationOrder";
 import { writeOnce } from "@/live/clubScope";
 import { useEffect, useCallback, useState, useRef } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -265,14 +266,14 @@ export default function NotificationsPage() {
     setIsPulling(false);
   }, [pullDistance, isRefreshing, handleRefresh]);
 
-  const { data: notifications, isLoading } = useQuery({
+  const { data: notifications, isLoading } = useQuery<Notification[]>({
     queryKey: notificationKeys.list(user?.id, activeClubFilter),
     queryFn: async () => {
       if (useIcpLab && user?.id) {
         return fixtureData.getLocalLabNotifications(user.id);
       }
 
-      return withFeatureBackend("notifications", {
+      return withFeatureBackend<Notification[]>("notifications", {
         supabase: async () => {
           const { data, error } = await supabase
             .from("notifications")
@@ -330,8 +331,7 @@ export default function NotificationsPage() {
   // Split into unread (newest first) and earlier/read (newest first) BEFORE
   // paginating, so unread rows are never hidden behind the "load more" cut-off
   // (which made the bell show unread while the page showed only "Earlier").
-  const allUnread = notifications?.filter((n) => !n.read) || [];
-  const allEarlier = notifications?.filter((n) => n.read) || [];
+  const { unread: allUnread, read: allEarlier } = groupNotificationsByRead(notifications ?? []);
   const unreadNotifications = allUnread;
   const earlierNotifications = allEarlier.slice(0, Math.max(0, displayCount - allUnread.length));
   const displayedNotifications = [...unreadNotifications, ...earlierNotifications];
@@ -474,8 +474,15 @@ export default function NotificationsPage() {
         { queryKey: notificationKeys.list(user?.id, activeClubFilter) },
         (old) => old?.map(n => n.id === id ? { ...n, read: true } : n) || []
       );
+      // The header bell counts its own cached inbox; mark the row read there too.
+      queryClient.setQueriesData<any[]>(
+        { queryKey: notificationKeys.recent },
+        (old) => Array.isArray(old) ? old.map((n) => n?.id === id ? { ...n, is_read: true } : n) : old
+      );
     },
+    onError: () => { invalidateNotificationSurfaces(queryClient); refreshUnreadCount(); },
     onSuccess: () => {
+      invalidateNotificationSurfaces(queryClient);
       refreshUnreadCount();
     },
   });
@@ -1332,7 +1339,7 @@ export default function NotificationsPage() {
           {earlierNotifications.length > 0 && (
             <section className="space-y-3">
               <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1">
-                Earlier
+                Read
               </h2>
               {earlierNotifications.map((notification) => (
                 <NotificationListCard

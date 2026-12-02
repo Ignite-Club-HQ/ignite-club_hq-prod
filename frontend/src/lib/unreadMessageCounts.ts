@@ -45,10 +45,10 @@ export async function fetchUnreadMessageCounts(userId: string): Promise<UnreadMe
           counts.teams[s.conversationId] = s.count;
         } else if (s.kind === "club") {
           counts.clubs[s.conversationId] = s.count;
-        } else if (s.kind === "group" || s.kind === "competition") {
-          counts.groups[s.conversationId] = s.count;
         } else if (s.kind === "dm") {
           counts.dms[s.conversationId] = s.count;
+        } else {
+          counts.groups[s.conversationId] = s.count;
         }
       }
       return counts;
@@ -64,7 +64,13 @@ async function fetchUnreadMessageCountsSupabase(userId: string): Promise<UnreadM
       _user_id: userId,
     });
     if (!error && data && typeof data === "object") {
-      const d = data as any;
+      const d = data as unknown as Partial<{
+        broadcast: number | string;
+        teams: Record<string, number>;
+        clubs: Record<string, number>;
+        groups: Record<string, number>;
+        dms: Record<string, number>;
+      }>;
       return {
         broadcast: Number(d.broadcast) || 0,
         teams: (d.teams as Record<string, number>) || {},

@@ -1,0 +1,32 @@
+import Runtime "mo:core/Runtime";
+import Principal "mo:core/Principal";
+import Nat "mo:core/Nat";
+import Store "../src/VetKeysDmStore";
+import Envelope "../src/VetKeysDmEnvelope";
+
+let alice = Principal.fromText("rrkah-fqaaa-aaaaa-aaaaq-cai");
+let bob = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
+let thread = Store.empty();
+assert Store.page(thread, null, #latest, 32).records.size() == 0;
+let ciphertext : Blob = "IC GCMv2\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00";
+for (i in Nat.range(1, 10_241)) {
+  let envelope : Envelope.Envelope = { version = 1; message_id = i.toText(); ciphertext };
+  let record = Store.append(thread, envelope, if (i % 2 == 0) alice else bob, Nat.toNat64(i));
+  assert Envelope.valid(envelope);
+  assert Envelope.matches(record, record.sender, envelope);
+};
+assert not Envelope.valid({ version = 1; message_id = "1"; ciphertext = "not an SDK ciphertext" });
+let ?first = Store.byId(thread, "1") else Runtime.trap("Missing first receipt");
+assert not Envelope.matches(first, alice, first.envelope);
+assert Store.byId(thread, "missing") == null;
+let after = Store.page(thread, null, #after(256), 32);
+assert after.records[0].sequence == 257 and after.next_sequence == ?288;
+let latest = Store.page(thread, null, #latest, 32);
+assert latest.records[31].sequence == 10_240 and latest.next_sequence == ?10_209;
+let older = Store.page(thread, null, #before(10_209), 32);
+assert older.records[31].sequence == 10_208 and older.next_sequence == ?10_177;
+let bounded = Store.page(thread, ?10_215, #before(10_220), 32);
+assert bounded.records.size() == 4 and bounded.records[0].sequence == 10_216 and bounded.next_sequence == null;
+assert Store.visibleCount(thread, ?10_215) == 25;
+assert Store.unread(thread, alice, 10_000, ?10_215) == 12;
+assert Store.unread(thread, bob, 10_214, null) == 13;

@@ -22,6 +22,7 @@ import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
 import Principal "mo:core/Principal";
 import Map "mo:core/Map";
+import DevDmAuthorities "../../shared/DevDmAuthorities";
 import BroadcastRelay "broadcastRelay";
 import EmailOutbox "../../shared/EmailOutbox";
 import Random "mo:core/Random";
@@ -88,7 +89,7 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let privateNameWriterGate = PrivateNameWriterWindow.Gate(Runtime.envVar<system>("IGNITE_PRIVATE_NAME_WRITER_REHEARSAL") == ?"1", accountAdmissionAuthority, private_name_writer_intents, 4096);
   include PrivateNameWriterEndpoints(privateNameWriterGate, Principal.fromActor(this));
 
-  func admitAccount(subject : Principal) : async () {
+  func admitAccountCurrent(subject : Principal) : async* () {
     if (not AccountProtection.valid(accountProtectionMode)) throw Error.reject("Conflicting account protection configuration");
     if (nameCleanup.locked()) throw Error.reject("Name cleanup pending; membership changes remain locked");
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
@@ -119,6 +120,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
   };
+  func admitAccount(subject : Principal) : async () { await* admitAccountCurrent(subject) };
   // Read-only DEV first-content fast path: the existing trusted Identity
   // read_service_account gives the same subject-bound active account plus
   // freshly filtered aliases. It is stronger than eligibility alone, so a
@@ -4041,6 +4043,37 @@ persistent actor class Main(governorInit : Principal) = this {
         #Ok({ clubs; teams = teamProofs })
       } finally { removalReceiver.leave(user) };
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  // Only the paired DEV messaging service can check a stored thread roster.
+  public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, adminThreadOwner : ?Principal, candidates : [Principal]) : async ?[Principal] {
+    let expected = switch (Principal.fromActor(this).toText()) {
+      case ("him2v-zqaaa-aaac5-aadta-cai") "gzgek-byaaa-aaac5-aadwq-cai";
+      case ("ed2mw-7iaaa-aaac5-aadzq-cai") "f4s7b-4qaaa-aaac5-aad5a-cai";
+      case (_) return null;
+    };
+    if (caller.toText() != expected or messagingDomainCanister != ?caller or
+        accountAdmissionAuthority != ?DevDmAuthorities.identity() or nameCleanup.locked() or
+        isTransferFenced(club) or not profiles.any(func p = p.id == club and p.deleted_at_ms == null)) return null;
+    let teamMembers = switch (team) {
+      case (?id) {
+        if (liveTeamClub(id) != ?club) return null;
+        ?teamChatParticipants(club, id)
+      };
+      case null null;
+    };
+    ?candidates.filter(func p {
+      if (p.isAnonymous() or removalReceiver.denied(p) or isExcluded(p, club) or not isMember(p, club)) return false;
+      switch (adminThreadOwner) {
+        case (?owner) { if (p != owner and not acl.roles.any(func grant = grant.user == p and grant.role == "club_admin" and
+            grant.club == ?club and roleEffective(grant.club, grant.team))) return false };
+        case null {};
+      };
+      switch (team, teamMembers) {
+        case (?id, ?grants) isOnTeam(p, id) or grants.any(func member = member == p);
+        case _ true;
+      }
+    })
   };
 
   // Shared-key private-detail audiences, asked only by the configured PII
@@ -9781,7 +9814,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(user)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
-    await admitAccount(user);
+    await* admitAccountCurrent(user);
     if (user.equal(Principal.anonymous())) return false;
     acl.roles.any(func(grant) = ownsMembershipPrincipal(user, grant.user) and RoleGrantPolicy.platform(grant.role, grant.club, grant.team))
   

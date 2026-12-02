@@ -18,6 +18,8 @@ export interface AppAdminNamePreparation {
   'copy' : [] | [EncryptedPii],
   'generation' : bigint,
 }
+export type Attribution = { 'club' : null } |
+  { 'unresolved' : null };
 export interface AuditFilter {
   'opt_from_ts' : [] | [bigint],
   'opt_to_ts' : [] | [bigint],
@@ -47,6 +49,13 @@ export interface Configuration {
   'receiver' : Principal,
   'rehearsal' : boolean,
 }
+export interface Count {
+  'feature' : Feature,
+  'submitted' : bigint,
+  'confirmed' : bigint,
+  'attribution' : Attribution,
+}
+export interface Day { 'day' : bigint, 'counts' : Array<Count> }
 export interface EncryptedPii {
   'master_key_id' : string,
   'ciphertext' : Uint8Array,
@@ -54,6 +63,24 @@ export interface EncryptedPii {
   'nonce' : Uint8Array,
   'field_id' : string,
 }
+export interface EncryptionUnlockProof {
+  'signature' : Uint8Array,
+  'counter' : bigint,
+  'generation' : bigint,
+  'device' : Uint8Array,
+  'revision' : bigint,
+  'expires_at' : bigint,
+}
+export type Feature = { 'private_record' : null } |
+  { 'account_unlock' : null } |
+  { 'scoped_names' : null } |
+  { 'private_media' : null } |
+  { 'direct_message' : null } |
+  { 'thread' : null } |
+  { 'club_photos' : null } |
+  { 'admin_names' : null } |
+  { 'individual_names' : null } |
+  { 'club_names' : null };
 export interface Main {
   'activate_private_name_preparation' : ActorMethod<
     [Request],
@@ -70,6 +97,14 @@ export interface Main {
   'complete_private_name_release_fence' : ActorMethod<
     [Request],
     { 'Ok' : Receipt__3 } |
+      { 'Err' : string }
+  >,
+  /**
+   * / One club per measurement window, configured on both pinned DEV PII shards.
+   */
+  'configure_vetkeys_cost_pilot' : ActorMethod<
+    [string, Principal, bigint],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   /**
@@ -108,8 +143,48 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'get_account_unlock_verification_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_account_unlock_vetkey' : ActorMethod<
+    [Uint8Array, EncryptionUnlockProof],
+    { 'Ok' : { 'account_id' : string, 'encrypted_key' : Uint8Array } } |
+      { 'Err' : string }
+  >,
   'get_club_media_vetkey' : ActorMethod<
     [string, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dev_pii_recovery_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dev_pii_recovery_vetkey' : ActorMethod<
+    [Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_sign_in_public_key' : ActorMethod<
+    [],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_sign_in_vetkey' : ActorMethod<
+    [Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_vetkey' : ActorMethod<
+    [Principal, string, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_dm_vetkey_public_key' : ActorMethod<
+    [],
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
@@ -145,6 +220,16 @@ export interface Main {
   >,
   'get_shared_audience_vetkey' : ActorMethod<
     [string, string, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_thread_vetkey' : ActorMethod<
+    [Principal, string, bigint, Uint8Array],
+    { 'Ok' : Uint8Array } |
+      { 'Err' : string }
+  >,
+  'get_thread_vetkey_public_key' : ActorMethod<
+    [],
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
@@ -231,6 +316,15 @@ export interface Main {
     { 'Ok' : ClubMediaAuthority } |
       { 'Err' : string }
   >,
+  'read_dev_cached_pii_audience_access' : ActorMethod<
+    [string, string],
+    boolean
+  >,
+  'read_dev_pii_recovery_wrap' : ActorMethod<
+    [Scope, [] | [PiiRecoveryNameProof]],
+    { 'Ok' : [] | [Uint8Array] } |
+      { 'Err' : string }
+  >,
   'read_dev_private_club_name_replica_coverage' : ActorMethod<
     [Array<Principal>, string],
     { 'Ok' : Array<{ 'subject' : Principal, 'state' : string }> } |
@@ -288,6 +382,16 @@ export interface Main {
     { 'Ok' : [] | [Receipt__1] } |
       { 'Err' : string }
   >,
+  'read_thread_key_copy' : ActorMethod<
+    [Principal, string, bigint],
+    { 'Ok' : [] | [Uint8Array] } |
+      { 'Err' : string }
+  >,
+  'read_vetkeys_cost_pilot' : ActorMethod<
+    [bigint, bigint],
+    { 'Ok' : { 'pilot' : [] | [Pilot], 'daily' : Array<Day> } } |
+      { 'Err' : string }
+  >,
   'refresh_private_app_admin_name_lifecycle' : ActorMethod<
     [Principal, Uint8Array, Uint8Array],
     { 'Ok' : AppAdminNamePreparation } |
@@ -341,6 +445,16 @@ export interface Main {
   'rotate_app_admin_name_key' : ActorMethod<
     [bigint],
     { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
+  'save_dev_pii_recovery_wrap' : ActorMethod<
+    [Scope, [] | [PiiRecoveryNameProof], Uint8Array],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'save_thread_key_copy' : ActorMethod<
+    [Principal, string, bigint, Uint8Array],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   'seal_account_removal' : ActorMethod<
@@ -399,6 +513,15 @@ export interface PiiDeleteResult {
   'shredded_at' : bigint,
   'key_destroyed' : boolean,
 }
+export interface PiiRecoveryNameProof {
+  'ids' : Array<string>,
+  'profile_revision' : bigint,
+}
+export interface Pilot {
+  'first_day' : bigint,
+  'club' : string,
+  'authority' : Principal,
+}
 export interface PrivateNameScope {
   'resource' : string,
   'kind' : string,
@@ -441,6 +564,9 @@ export interface Request__1 {
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
+export type Scope = { 'club_photo' : string } |
+  { 'own_display_name' : null } |
+  { 'club_name' : { 'club' : string, 'authority' : Principal } };
 export interface _SERVICE extends Main {}
 export declare const idlFactory: IDL.InterfaceFactory;
 export declare const init: (args: { IDL: typeof IDL }) => IDL.Type[];

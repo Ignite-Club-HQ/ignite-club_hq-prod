@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useMemo, useState, useRef } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -8,6 +8,8 @@ import { writeOnce } from "@/live/clubScope";
 import { markLiveConversationRead, listLiveReadReceipts, listLiveBroadcastMessageReaders } from "@/live/features/messaging";
 import { privateProfileSearchRehearsalEnabled } from "@/live/privateProfileSearchMode";
 import { selectCachedProfilesByIds, selectCachedProfileById } from "@/lib/profileCache";
+import { notificationKeys } from '@/lab/notificationQueryKeys';
+import { markChatScopeNotificationsRead } from '@/lib/markChatScopeRead';
 
 type MessageType = "team" | "club" | "group" | "broadcast" | "dm" | "club_admin";
 
@@ -128,6 +130,7 @@ export function useMessageReads(
   messageIds: string[],
   currentUserId?: string
 ) {
+  const queryClient = useQueryClient();
   const messageIdField = getMessageIdField(messageType);
 
   useEffect(() => {
@@ -316,6 +319,31 @@ export function useMessageReads(
         }
         return updated;
       });
+    },
+    onSuccess: () => {
+      if (!currentUserId || !isFeatureRoutedToIcp('messaging')) return;
+      // Opening the page may clear alerts before encrypted history loads.
+      // Reconcile both indicators only after the visible-message frontier saves.
+      const scope = messageType === 'broadcast' ? { kind: 'broadcast' as const }
+        : messageType === 'dm' ? { kind: 'dm' as const, conversationId: contextId }
+        : messageType === 'team' ? { kind: 'team' as const, teamId: contextId }
+        : messageType === 'club' ? { kind: 'club' as const, clubId: contextId }
+        : { kind: 'group' as const, groupId: contextId };
+      void markChatScopeNotificationsRead({
+        userId: currentUserId, scope, queryClient,
+        decrementUnreadCount: () => {},
+        refreshUnreadCount: () => {
+          void queryClient.invalidateQueries({ queryKey: notificationKeys.globalUnreadFor(currentUserId) });
+          void queryClient.invalidateQueries({ queryKey: notificationKeys.clubUnread });
+        },
+      });
+    },
+    onError: (_error, ids) => {
+      if (!currentUserId || !isFeatureRoutedToIcp('messaging')) return;
+      for (const id of ids) markedAsReadCache.delete(`${currentUserId}:${messageType}:${id}`);
+      console.warn('[useMessageReads] Could not save chat read state');
+      void queryClient.invalidateQueries({ queryKey: notificationKeys.messageUnreadFor(currentUserId) });
+      void reconcileRef.current();
     },
   });
 

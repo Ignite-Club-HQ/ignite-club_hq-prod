@@ -1,3 +1,12 @@
+type Scope =
+ variant {
+   club_name: record {
+                authority: principal;
+                club: text;
+              };
+   club_photo: text;
+   own_display_name;
+ };
 type Request__1 =
  record {
    account_id: text;
@@ -47,6 +56,17 @@ type PrivateNameScope =
    profile_revision: nat64;
    resource: text;
  };
+type Pilot =
+ record {
+   authority: principal;
+   club: text;
+   first_day: nat;
+ };
+type PiiRecoveryNameProof =
+ record {
+   ids: vec text;
+   profile_revision: nat64;
+ };
 type PiiDeleteResult =
  record {
    key_destroyed: bool;
@@ -71,6 +91,12 @@ type Main =
        Err: text;
        Ok: Receipt__3;
      });
+   /// One club per measurement window, configured on both pinned DEV PII shards.
+   configure_vetkeys_cost_pilot: (club: text, authority: principal,
+    first_day: nat) -> (variant {
+                          Err: text;
+                          Ok;
+                        });
    /// Public: remaining cycles (shown in admin settings).
    cycles_balance: () -> (nat) query;
    delete_pii: (pii_id: text, field_id: text) ->
@@ -106,11 +132,51 @@ type Main =
        Err: text;
        Ok;
      });
+   get_account_unlock_verification_key: () -> (variant {
+                                                 Err: text;
+                                                 Ok: blob;
+                                               });
+   get_account_unlock_vetkey: (transport: blob, proof:
+    EncryptionUnlockProof) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             account_id: text;
+             encrypted_key: blob;
+           };
+     });
    get_club_media_vetkey: (club_id: text, transport_public_key: blob) ->
     (variant {
        Err: text;
        Ok: blob;
      });
+   get_dev_pii_recovery_public_key: () -> (variant {
+                                             Err: text;
+                                             Ok: blob;
+                                           });
+   get_dev_pii_recovery_vetkey: (transport: blob) ->
+    (variant {
+       Err: text;
+       Ok: blob;
+     });
+   get_dm_sign_in_public_key: () -> (variant {
+                                       Err: text;
+                                       Ok: blob;
+                                     });
+   get_dm_sign_in_vetkey: (transport: blob) ->
+    (variant {
+       Err: text;
+       Ok: blob;
+     });
+   get_dm_vetkey: (authority: principal, conversation: text, transport:
+    blob) -> (variant {
+                Err: text;
+                Ok: blob;
+              });
+   get_dm_vetkey_public_key: () -> (variant {
+                                      Err: text;
+                                      Ok: blob;
+                                    });
    get_encrypted_pii_batch: (pii_ids: vec text, field_id: text, operation:
     text, purpose: text) -> (variant {
                                Err: text;
@@ -148,6 +214,15 @@ type Main =
                                       Err: text;
                                       Ok: blob;
                                     });
+   get_thread_vetkey: (authority: principal, id: text, epoch: nat64,
+    transport: blob) -> (variant {
+                           Err: text;
+                           Ok: blob;
+                         });
+   get_thread_vetkey_public_key: () -> (variant {
+                                          Err: text;
+                                          Ok: blob;
+                                        });
    grant_pii_read: (pii_id: text, field_id: text, reader: principal) ->
     (variant {
        Err: text;
@@ -174,11 +249,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    my_guardian_children: () -> (vec text) composite_query;
    open_private_name_writer_window: (request: Request) ->
     (variant {
@@ -231,6 +306,12 @@ type Main =
        Err: text;
        Ok: ClubMediaAuthority;
      });
+   read_dev_cached_pii_audience_access: (kind: text, scope: text) -> (bool);
+   read_dev_pii_recovery_wrap: (scope: Scope, proof:
+    opt PiiRecoveryNameProof) -> (variant {
+                                    Err: text;
+                                    Ok: opt blob;
+                                  });
    read_dev_private_club_name_replica_coverage: (subjects: vec principal,
     club: text) ->
     (variant {
@@ -295,6 +376,19 @@ type Main =
                      Err: text;
                      Ok: opt Receipt__1;
                    });
+   read_thread_key_copy: (authority: principal, id: text, epoch: nat64) ->
+    (variant {
+       Err: text;
+       Ok: opt blob;
+     });
+   read_vetkeys_cost_pilot: (first_day: nat, days: nat) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             daily: vec Day;
+             pilot: opt Pilot;
+           };
+     });
    refresh_private_app_admin_name_lifecycle: (subject: principal,
     originalCiphertext: vec nat8, ciphertext: vec nat8) ->
     (variant {
@@ -322,11 +416,11 @@ type Main =
                     Err: text;
                     Ok: EncryptedPii;
                   });
-   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    remove_guardian_relationship: (guardian: principal, child_id: text) ->
     (variant {
        Err: text;
@@ -352,6 +446,16 @@ type Main =
        Err: text;
        Ok: nat;
      });
+   save_dev_pii_recovery_wrap: (scope: Scope, proof:
+    opt PiiRecoveryNameProof, ciphertext: blob) -> (variant {
+                                                      Err: text;
+                                                      Ok;
+                                                    });
+   save_thread_key_copy: (authority: principal, id: text, epoch: nat64,
+    ciphertext: blob) -> (variant {
+                            Err: text;
+                            Ok;
+                          });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -404,6 +508,28 @@ type Main =
        Ok: bool;
      });
  };
+type Feature =
+ variant {
+   account_unlock;
+   admin_names;
+   club_names;
+   club_photos;
+   direct_message;
+   individual_names;
+   private_media;
+   private_record;
+   scoped_names;
+   thread;
+ };
+type EncryptionUnlockProof =
+ record {
+   counter: nat64;
+   device: blob;
+   expires_at: nat64;
+   generation: nat64;
+   revision: nat64;
+   signature: blob;
+ };
 type EncryptedPii =
  record {
    ciphertext: vec nat8;
@@ -411,6 +537,18 @@ type EncryptedPii =
    master_key_id: text;
    nonce: vec nat8;
    pii_id: text;
+ };
+type Day =
+ record {
+   counts: vec Count;
+   day: nat;
+ };
+type Count =
+ record {
+   attribution: Attribution;
+   confirmed: nat;
+   feature: Feature;
+   submitted: nat;
  };
 type Configuration =
  record {
@@ -444,6 +582,11 @@ type AuditFilter =
    opt_pii_id: opt text;
    opt_principal: opt principal;
    opt_to_ts: opt nat64;
+ };
+type Attribution =
+ variant {
+   club;
+   unresolved;
  };
 type AppAdminNamePreparation =
  record {

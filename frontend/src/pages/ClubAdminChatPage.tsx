@@ -60,7 +60,7 @@ import { createSendTempId, splitPollMarkup, restoreFailedSendComposer, authorita
 import { deliveredSend, queuedSend, isConfirmedDelivery } from "@/lib/chatSendResult";
 import { useChatVaultDeliverySync } from "@/hooks/useChatVaultDeliverySync";
 
-import { format, isSameDay } from "date-fns";
+import { isSameDay } from "date-fns";
 import { ChatDateSeparator } from "@/components/chat/ChatDateSeparator";
 import { fetchProfilesWithCache, getProfileFromCache, selectCachedProfileById } from "@/lib/profileCache";
 import { queueMessage } from "@/lib/messageQueue";
@@ -91,37 +91,14 @@ import { Capacitor } from "@capacitor/core";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { sendLiveMessage, updateLiveMessage, ensureLiveClubAdminThread, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
+import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, type ClubAdminMessage } from "@/features/messaging/thread/clubAdminMessageRow";
+import type { ClubAdminConversationRow } from "@/components/chat/ClubAdminInboxList";
 import { getLiveClubProfile } from "@/live/features/club";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { noteChatMount, noteChatUnmount } from "@/lib/chatPerfDiagnostics";
 import { startChatRealtimeChannel } from "@/features/messaging/thread/chatRealtimeChannelLifecycle";
 const MESSAGES_PER_PAGE = 15;
-
-interface ClubAdminMessage {
-  id: string;
-  text: string;
-  image_url: string | null;
-  created_at: string;
-  author_id: string;
-  conversation_id: string;
-  reply_to_id: string | null;
-  author?: {
-    display_name: string | null;
-    avatar_url: string | null;
-  };
-  reply_to?: {
-    text: string;
-    author?: {
-      display_name: string | null;
-    };
-  } | null;
-  reactions?: {
-    id: string;
-    user_id: string;
-    reaction_type: string;
-  }[];
-}
 
 const getCachedClubAdminMessages = (conversationId: string): ClubAdminMessage[] =>
   getCachedMessages("club_admin", conversationId).map((m) => ({
@@ -149,7 +126,7 @@ const getCachedClubAdminMessages = (conversationId: string): ClubAdminMessage[] 
       user_id: r.user_id,
       reaction_type: r.reaction_type,
     })),
-  }));
+  })).filter(isClubAdminDisplayRow);
 
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -175,6 +152,13 @@ function parseIcpClubAdminThreadId(threadId: string | undefined): { clubId: stri
   return { clubId, member };
 }
 
+
+/** Club admin threads live in their club's group: route by club, not by an
+ * owner lookup of a thread id that may not exist yet. */
+function clubAdminThreadScope(threadId: string | undefined): { clubId: string } | { conversationId: string } {
+  const parsed = parseIcpClubAdminThreadId(threadId);
+  return parsed ? { clubId: parsed.clubId } : { conversationId: threadId ?? "" };
+}
 
 function SupabaseClubAdminChatPage() {
   // [chat-perf-diag] track mount/unmount lifetime
@@ -216,8 +200,6 @@ function SupabaseClubAdminChatPage() {
 
   const profileRef = useRef(profile);
   profileRef.current = profile;
-  const replyToRef = useRef(replyTo);
-  replyToRef.current = replyTo;
   // Legacy DOM refs kept declared so non-scroll code paths still compile.
   // Virtuoso owns scroll end-to-end via virtualHandleRef.
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -351,8 +333,8 @@ function SupabaseClubAdminChatPage() {
   // name on first paint instead of flashing "Member" for ~1s while the
   // conversation→profile network round-trip resolves.
   const inboxFallback = useMemo(() => {
-    if (!conversationId) return null;
-    const inboxQueries = queryClient.getQueriesData<any[]>({ queryKey: ["club-admin-inbox"] });
+    if (!conversationId || !user?.id) return null;
+    const inboxQueries = queryClient.getQueriesData<ClubAdminConversationRow[]>({ queryKey: ["club-admin-inbox", user.id] });
     for (const [, rows] of inboxQueries) {
       const match = Array.isArray(rows) ? rows.find((r) => r?.id === conversationId) : null;
       if (match)
@@ -365,7 +347,7 @@ function SupabaseClubAdminChatPage() {
         };
     }
     return null;
-  }, [conversationId, queryClient, conversation?.member_user_id]);
+  }, [conversationId, queryClient, user?.id, conversation?.member_user_id]);
 
 
   const cachedMemberProfile = useMemo(() => {
@@ -432,26 +414,12 @@ function SupabaseClubAdminChatPage() {
               } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
               byMessage.set(r.message_id, list);
             }
-            const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-            const messages = page.messages.map((m) => {
-              // Raw candid message: snake_case fields, opt values as [] | [v].
-              const attachment = m.attachment?.[0];
-              const replyToId: string | null = m.reply_to_id?.[0] ?? null;
-              return {
-                id: m.id,
-                conversation_id: conversationId,
-                author_id: m.sender.toText(),
-                text: m.body,
-                image_url: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-                reply_to_id: replyToId,
-                reply_to: replyToId ? { id: replyToId, text: textById.get(replyToId) ?? "" } : null,
-                created_at: new Date(Number(m.created_at_ms)).toISOString(),
-                reactions: byMessage.get(m.id) ?? [],
-              };
-            }) as unknown as ClubAdminMessage[];
+            const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+            const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+            const messages = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
             return { messages, hasOlderMessages: icpOlderCursorRef.current !== null };
           },
-        }, { conversationId: conversationId });
+        }, clubAdminThreadScope(conversationId));
       }
 
       // 15s wall budget (mirrors TeamChatPage) so a socket left half-dead by an
@@ -595,7 +563,7 @@ function SupabaseClubAdminChatPage() {
   const fetchedCount = useMemo<number | null>(() => {
     if (!messagesData) return null;
     const list = Array.isArray(messagesData) ? messagesData : (messagesData as any).messages;
-    return Array.isArray(list) ? list.length : null;
+    return Array.isArray(list) ? list.filter(isClubAdminDisplayRow).length : null;
   }, [messagesData]);
 
   useEffect(() => {
@@ -674,7 +642,7 @@ function SupabaseClubAdminChatPage() {
     const msgList = Array.isArray(messagesData)
       ? messagesData
       : (messagesData as any).messages || [];
-    const sorted = sortChatMessagesChronologically(msgList);
+    const sorted = sortChatMessagesChronologically(Array.isArray(msgList) ? msgList.filter(isClubAdminDisplayRow) : []);
     // Re-apply realtime edits/soft-deletes so a stale in-flight fetch cannot
     // restore pre-edit text or resurrect a deleted row.
     return (reconcileMessages(reconcileScope, sorted) ?? []) as ClubAdminMessage[];
@@ -932,10 +900,15 @@ function SupabaseClubAdminChatPage() {
                 if (news) return { kind: "news", refId: news[1], url: null };
                 return null;
               })();
-          inserted = await sendLiveMessage(ctx, conversationId!, text, `${conversationId}:${user!.id}:${Date.now()}`, attachment, replyToId ?? null);
+          // First message: make sure the thread exists (and its admin list is
+          // current) on the canister before posting into it.
+          const parsedThread = parseIcpClubAdminThreadId(conversationId);
+          if (parsedThread) await ensureLiveClubAdminThread(ctx, parsedThread.clubId, parsedThread.member);
+          const committed = await sendLiveMessage(ctx, conversationId!, text, `ca:${crypto.randomUUID()}`, attachment, replyToId ?? null);
+          inserted = clubAdminLiveRow(committed);
           void recordLiveMessageSent(ctx, conversationId!, user!.id).catch(() => { /* best-effort engagement counter */ });
         },
-      }, { conversationId: conversationId! });
+      }, clubAdminThreadScope(conversationId));
       return { ...inserted, ...deliveredSend() };
     },
     onMutate: async ({ text, imageUrl: optImageUrl, replyToId }) => {
@@ -979,33 +952,23 @@ function SupabaseClubAdminChatPage() {
       } satisfies FailedSendContext<typeof previousReplyTo>;
     },
 
-    onSuccess: (newMessage, variables) => {
+    onSuccess: (newMessage, variables, context) => {
       if (isConfirmedDelivery(newMessage)) syncSendToVault(variables);
-      const currentReplyTo = replyToRef.current;
-      queryClient.setQueryData(
-        queryKey,
-        (oldData: { messages: ClubAdminMessage[]; hasOlderMessages: boolean } | undefined) => {
-          if (!oldData) {
-            return {
-              messages: [{
-                ...newMessage,
-                author: { display_name: profileRef.current?.display_name || null, avatar_url: profileRef.current?.avatar_url || null },
-                reactions: [],
-                reply_to: currentReplyTo ? { text: currentReplyTo.text, author: currentReplyTo.author } : null,
-              }],
-              hasOlderMessages: false,
-            };
-          }
-          const updatedMessages = dropSupersededOptimisticRow(oldData.messages, newMessage)
-            .concat({
-              ...newMessage,
-              author: { display_name: profileRef.current?.display_name || null, avatar_url: profileRef.current?.avatar_url || null },
-              reactions: [],
-              reply_to: currentReplyTo ? { text: currentReplyTo.text, author: currentReplyTo.author } : null,
-            });
-          return { ...oldData, messages: updatedMessages };
-        }
-      );
+      const sentReply = context?.previousReplyTarget;
+      const row: ClubAdminMessage = {
+        ...newMessage,
+        author: { display_name: privateChatNames ? null : profileRef.current?.display_name || null, avatar_url: privateChatNames ? null : profileRef.current?.avatar_url || null },
+        reactions: [],
+        reply_to: sentReply && sentReply.id === variables.replyToId ? { text: sentReply.text, author: sentReply.author } : null,
+      };
+      const acknowledge = (rows: ClubAdminMessage[] = []) => {
+        const pending = rows.filter(message => isClubAdminDisplayRow(message) && message.id !== context?.tempId);
+        return pending.some(message => message.id === row.id) ? pending : [...pending, row];
+      };
+      setLocalMessages(acknowledge);
+      queryClient.setQueryData(queryKey, (oldData: { messages: ClubAdminMessage[]; hasOlderMessages: boolean } | undefined) => ({
+        messages: acknowledge(oldData?.messages), hasOlderMessages: oldData?.hasOlderMessages ?? false,
+      }));
     },
     onError: (err, variables, context) => {
       // Offline sends are queued, not failed — leave the optimistic row alone.
@@ -1093,26 +1056,12 @@ function SupabaseClubAdminChatPage() {
             } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
             byMessage.set(r.message_id, list);
           }
-          const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-          const older = page.messages.map((m) => {
-            // Raw candid message: snake_case fields, opt values as [] | [v].
-            const attachment = m.attachment?.[0];
-            const replyToId: string | null = m.reply_to_id?.[0] ?? null;
-            return {
-              id: m.id,
-              conversation_id: conversationId,
-              author_id: m.sender.toText(),
-              text: m.body,
-              image_url: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-              reply_to_id: replyToId,
-              reply_to: replyToId ? { id: replyToId, text: textById.get(replyToId) ?? "" } : null,
-              created_at: new Date(Number(m.created_at_ms)).toISOString(),
-              reactions: byMessage.get(m.id) ?? [],
-            };
-          }) as unknown as ClubAdminMessage[];
+          const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+          const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+          const older = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
           return { older, nextCursor };
         },
-      }, { conversationId: conversationId });
+      }, clubAdminThreadScope(conversationId));
       icpOlderCursorRef.current = result.nextCursor;
       setHasOlderMessages(result.nextCursor !== null);
       // Merge by id (existing state wins on boundary duplicates) and keep
@@ -1177,7 +1126,7 @@ function SupabaseClubAdminChatPage() {
         icp: async (ctx) => {
           await updateLiveMessage(ctx, editingMessage.id, message.trim());
         },
-      }, writeOnce({ conversationId: conversationId! }));
+      }, writeOnce(clubAdminThreadScope(conversationId)));
     },
     onSuccess: () => {
       setMessage("");
@@ -1538,18 +1487,20 @@ function SupabaseClubAdminChatPage() {
             onVisibleMessageIds={privateChatNames ? privateWorkset.onVisibleMessageIds : undefined}
             privateProfileRevision={privateChatNames ? getPrivateProfile : undefined}
             initialBottomPinned={!targetMessageId}
+            initialTargetMessageId={targetMessageId}
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;
-              const showDateSeparator = !prevMessage ||
-                !isSameDay(new Date(msg.created_at), new Date(prevMessage.created_at));
-              const groupedWithPrev = !showDateSeparator && shouldGroupWithPrev(msg, prevMessage);
-              const groupedWithNext = nextMessage
-                ? isSameDay(new Date(msg.created_at), new Date(nextMessage.created_at)) && shouldGroupWithPrev(nextMessage, msg)
-                : false;
+              const date = clubAdminDate(msg.created_at);
+              const prevDate = clubAdminDate(prevMessage?.created_at);
+              const nextDate = clubAdminDate(nextMessage?.created_at);
+              const sameDayAsPrev = !!date && !!prevDate && isSameDay(date, prevDate);
+              const groupedWithPrev = sameDayAsPrev && shouldGroupWithPrev(msg, prevMessage);
+              const groupedWithNext = !!date && !!nextDate && !!nextMessage &&
+                isSameDay(date, nextDate) && shouldGroupWithPrev(nextMessage, msg);
               return (
                 <>
-                  {showDateSeparator && <ChatDateSeparator date={new Date(msg.created_at)} />}
+                  {date && !sameDayAsPrev && <ChatDateSeparator date={date} />}
                   <div
                     id={`message-${msg.id}`}
                     className={`transition-colors duration-500 ${
@@ -1563,7 +1514,7 @@ function SupabaseClubAdminChatPage() {
                       authorId={msg.author_id}
                       authorName={getProfile(msg.author_id)?.display_name || (privateChatNames ? null : msg.author?.display_name) || null}
                       authorAvatar={getProfile(msg.author_id)?.avatar_url || (privateChatNames ? null : msg.author?.avatar_url) || null}
-                      timestamp={format(new Date(msg.created_at), "h:mm a")}
+                      timestamp={clubAdminTimeLabel(date)}
                       isOwn={msg.author_id === user?.id}
                       isAdmin={false}
                       reactions={msg.reactions || []}
@@ -1580,7 +1531,7 @@ function SupabaseClubAdminChatPage() {
                           : null
                       }
                       hasReply={!!msg.reply_to_id}
-                      isEdited={!!(msg as any).edited_at}
+                      isEdited={!!msg.edited_at}
                       onReply={() => {
                         setReplyTo(msg);
                         setTimeout(() => virtualHandleRef.current?.scrollToBottom("auto"), 100);

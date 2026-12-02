@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Principal } from '@icp-sdk/core/principal';
 import type { FeatureBackendContext } from './featureRouter';
-const mocks = vi.hoisted(() => ({ enabled: true, direct: vi.fn(), metadata: vi.fn(), league: vi.fn(), cards: vi.fn(), chats: vi.fn(), profiles: vi.fn(), legacy: vi.fn(), routing: vi.fn(), clubOwner: undefined as unknown }));
+const mocks = vi.hoisted(() => ({ enabled: true, clubActive: false, direct: vi.fn(), metadata: vi.fn(), league: vi.fn(), cards: vi.fn(), chats: vi.fn(), profiles: vi.fn(), legacy: vi.fn(), routing: vi.fn(), clubOwner: undefined as unknown }));
+vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: () => mocks.clubActive }));
 vi.mock('./featureRouter', () => ({ withFeatureBackend: async (_feature: string, providers: any, scope: unknown) => { mocks.routing(scope); return providers.icp(mocks.clubOwner); } }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: () => mocks.enabled }));
 vi.mock('./features/messaging', () => ({ getLiveGroupMetadata: mocks.metadata, getLiveDirectConversation: mocks.direct }));
@@ -15,7 +16,7 @@ const identity = { getPrincipal: () => Principal.fromText('rrkah-fqaaa-aaaaa-aaa
 const context = () => ({ identity, target: { alias: 'g2' } }) as unknown as FeatureBackendContext;
 const metadata = () => ({ conversationId: 'chat', kind: 'group', clubId: 'club', teamId: null, members: [identity.getPrincipal()] });
 beforeEach(() => {
-  vi.resetAllMocks(); mocks.enabled = true;
+  vi.resetAllMocks(); mocks.enabled = true; mocks.clubActive = false;
   mocks.clubOwner = context();
   mocks.metadata.mockResolvedValue(metadata());
   mocks.profiles.mockResolvedValue([{ account_id: 'person', display_name: 'Private name', avatar_ref: [] }]);
@@ -183,10 +184,17 @@ describe('rehearsal chat relationship names', () => {
     mocks.profiles.mockResolvedValue([{ account_id: 'foreign', display_name: 'Hidden', avatar_ref: [] }]);
     await expect(readChatRelationshipProfiles(context(), 'chat', ['person'])).rejects.toThrow('subject mismatch');
   });
-  it('preserves existing hosted names while rehearsal is disabled', async () => {
+  it('preserves existing hosted names while rehearsal and club display are disabled', async () => {
     mocks.enabled = false;
     await readChatRelationshipProfiles(context(), 'chat', ['person']);
     expect(mocks.legacy).toHaveBeenCalledWith(['person']); expect(mocks.metadata).not.toHaveBeenCalled();
+  });
+  it('uses PROD club-scoped chat names when the pinned target release is active without the old flag', async () => {
+    mocks.enabled = false; mocks.clubActive = true;
+    const owner = context();
+    const result = await readChatRelationshipProfiles(owner, 'chat', ['person']);
+    expect(result.get('person')?.display_name).toBe('Private name');
+    expect(mocks.legacy).not.toHaveBeenCalled();
   });
   it('bounds author batches before any private read and honors cancellation', async () => {
     await expect(readChatRelationshipProfiles(context(), 'chat', Array.from({ length: 101 }, (_, i) => String(i)))).rejects.toThrow('too large');
