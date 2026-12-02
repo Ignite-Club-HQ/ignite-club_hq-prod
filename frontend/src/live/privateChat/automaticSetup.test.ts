@@ -1,14 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearDmSession, invalidateDmConversation, openEncryptedDm } from "./automaticSetup";
+import { clearDmSession, invalidateDmConversation, openEncryptedDm, warmRecentEncryptedDms } from "./automaticSetup";
+import { encryptedDmMailbox } from "./encryptedPreviewMemory";
 import type { EncryptedDmMessage } from "./vetkeysDmTransport";
 
-const wire = vi.hoisted(() => ({ prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), identity: null as Identity | null }));
+const wire = vi.hoisted(() => ({
+  prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
+  target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
+    status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
+    canisterIds: { identity_access: "h5lly-yyaaa-aaac5-aadqq-cai", messaging_domain: "gzgek-byaaa-aaac5-aadwq-cai",
+      pii_access_control: "ekzhk-jaaaa-aaac5-aadya-cai" } } as const,
+}));
 vi.mock("../internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => wire.identity }));
+vi.mock("../wsRealtime", () => ({ subscribeChatPokes: wire.subscribe }));
 vi.mock("./vetkeysDmTransport", () => ({
+  DM_PAGE_SIZE: 32,
   VetKeysDmTransport: class {
     prepare = wire.prepare;
     send = wire.send;
     invalidate = wire.invalidate;
+    readPage = wire.readPage;
   },
   DmAccessError: class extends Error {},
 }));
@@ -19,9 +29,7 @@ vi.mock("../domains", () => ({
 vi.mock("../featureRouter", () => ({
   withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) => handlers.icp({
     identity: wire.identity ?? { getPrincipal: () => ({ toText: () => "alice" }) },
-    target: { provider: "icp", networkKind: "cloud_engine", status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
-      canisterIds: { identity_access: "h5lly-yyaaa-aaac5-aadqq-cai", messaging_domain: "gzgek-byaaa-aaac5-aadwq-cai",
-        pii_access_control: "ekzhk-jaaaa-aaac5-aadya-cai" } },
+    target: wire.target,
   }),
 }));
 
@@ -92,6 +100,57 @@ describe("encrypted DM sends across navigation", () => {
     expect(confirmed).not.toHaveBeenCalled();
     expect(wire.send).not.toHaveBeenCalled();
     expect(opened.session.getSnapshot().phase).toBe("closed");
+  });
+});
+
+describe("encrypted DM opens from the inbox", () => {
+  afterEach(() => { clearDmSession(); vi.resetAllMocks(); vi.useRealTimers(); });
+
+  it("joins the prefetched page on tap and immediately shows its confirmed rows on reopen", async () => {
+    const reading = deferred<{ messages: EncryptedDmMessage[]; lastSequence: bigint }>();
+    wire.readPage.mockReturnValueOnce(reading.promise);
+    const mailbox = encryptedDmMailbox(wire.target, "alice");
+    const activity = [{ conversation_id: "dm-v2-1", last_message_at_ms: 200n, message_count: 1n }];
+    warmRecentEncryptedDms("alice", mailbox, activity);
+    warmRecentEncryptedDms("alice", mailbox, activity);
+    await vi.waitFor(() => expect(wire.readPage).toHaveBeenCalledOnce());
+
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    const initialPage = opened.session.refreshOnOpen();
+    expect(wire.readPage).toHaveBeenCalledOnce();
+    reading.resolve({ messages: [receipt], lastSequence: 1n });
+    await initialPage;
+    opened.close();
+
+    const reopened = await openEncryptedDm("alice", "dm-v2-1");
+    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [receipt] });
+    const revalidation = deferred<{ messages: EncryptedDmMessage[] }>();
+    wire.readPage.mockReturnValueOnce(revalidation.promise);
+    const refreshing = reopened.session.refreshOnOpen();
+    expect(reopened.session.getSnapshot().messages).toEqual([receipt]);
+    revalidation.resolve({ messages: [] });
+    await refreshing;
+    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [] });
+    expect(wire.readPage.mock.calls).toEqual([[{ latest: null }], [{ latest: null }]]);
+    reopened.close();
+  });
+
+  it.each(["socket access change", "logout", "expiry"])("retires a retained page on %s", async reason => {
+    vi.useFakeTimers();
+    wire.readPage.mockResolvedValueOnce({ messages: [receipt], lastSequence: 1n });
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    await opened.session.refreshOnOpen();
+    opened.close();
+    if (reason === "logout") clearDmSession();
+    else if (reason === "expiry") await vi.advanceTimersByTimeAsync(60_000);
+    else {
+      await vi.dynamicImportSettled();
+      wire.subscribe.mock.lastCall?.[0]({ sequence: 0n, conversation_id: "dm-v2-1" });
+    }
+    expect(opened.session.getSnapshot()).toMatchObject({ phase: "closed", messages: [] });
+    const reopened = await openEncryptedDm("alice", "dm-v2-1");
+    expect(reopened.session.getSnapshot().messages).toEqual([]);
+    reopened.close();
   });
 });
 import type { Identity } from "@icp-sdk/core/agent";

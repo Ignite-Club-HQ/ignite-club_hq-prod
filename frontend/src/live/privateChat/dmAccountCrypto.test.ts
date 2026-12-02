@@ -4,6 +4,7 @@ import { DerivedPublicKey, VetKey } from '@icp-sdk/vetkeys';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEncryptedAudience } from '../accountEncryptionContent';
 import { DmAccountCrypto, dmAudienceRecord } from './dmAccountCrypto';
+import { DmAccessError } from './encryptedDmContent';
 import { DmSignInKeys } from './vetkeysDmRetrieval';
 
 const devices = vi.hoisted(() => new Map<string, unknown>());
@@ -81,6 +82,21 @@ it('preserves historical device protection without falling back to the sign-in k
   expect(bobSession.unlock).not.toHaveBeenCalled();
   devices.clear();
   await expect(reader.decrypt({ ...record, author: alice }, frame)).rejects.toThrow('trusted device');
+});
+
+it('overlaps the account unlock with the history wrap read and still requires the authorised wrap', async () => {
+  type Reply = Awaited<ReturnType<Service['read_dm_sign_in_audience']>>;
+  let finish!: (reply: Reply) => void;
+  const wrap = new Promise<Reply>(resolve => { finish = resolve; });
+  const keys = signIn(bobKey);
+  const reader = new DmAccountCrypto(authority, bob, service({ read_dm_sign_in_audience: () => wrap }), 'dm-1', keys);
+  const frame = new Uint8Array(44);
+  frame.set(new TextEncoder().encode('IG DMEv2'));
+  new DataView(frame.buffer).setBigUint64(8, 1n);
+  const opened = reader.decrypt({ ...record, author: alice }, frame);
+  expect(keys.unlock).toHaveBeenCalledOnce();
+  finish({ Err: 'Access denied' });
+  await expect(opened).rejects.toBeInstanceOf(DmAccessError);
 });
 
 it('deduplicates a paid sign-in request and rejects its late result after logout', async () => {

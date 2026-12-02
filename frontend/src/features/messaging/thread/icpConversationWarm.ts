@@ -22,6 +22,13 @@ const QUERY_KEY: Record<WarmConversation["kind"], string> = { club: "club-messag
 export async function warmIcpConversations(queryClient: QueryClient, userId: string, items: ReadonlyArray<WarmConversation>) {
   const queue = items.filter(item => !queryClient.getQueryData([QUERY_KEY[item.kind], item.id]));
   await runFewAtATime(queue, async item => {
+    if (item.kind === "dm") {
+      const [{ tryGetActiveIcpTarget }, { isAutomaticDevTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
+        import("@/live/targetRegistry"), import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
+      ]);
+      const target = tryGetActiveIcpTarget();
+      if (target && isAutomaticDevTarget(target)) return warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId));
+    }
     const scope = item.kind === "club" ? { clubId: item.id }
       : item.kind === "group" ? groupChatReadScope(queryClient, userId, item.id, item.clubId)
       : { shared: "person" as const };
