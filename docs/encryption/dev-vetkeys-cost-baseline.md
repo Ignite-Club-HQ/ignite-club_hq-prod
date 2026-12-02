@@ -35,11 +35,24 @@ The amounts include modelled vetKeys billing, shared node rent and photo bandwid
 
 The typical DEV PII prototype avoids 757 paid requests compared with the earlier cache. Shared club names fall from 543 to 162 requests and club photos from 490 to 114. The 724 remaining requests include 298 DM unlocks and 150 individual-name requests. Achieving either budget target would require further changes. The reported costs use synthetic activity.
 
+### Account recovery replay
+
+| Typical 30-day window | Paid requests | Modelled direct cost |
+| --- | ---: | ---: |
+| Encrypted DMs and portable PII copies, initial month | 788 | A$51–53 |
+| Encrypted DMs and portable PII copies, steady month | 263 | A$24–26 |
+| Versioned PII and all chat types encrypted, initial month | 369 | A$29–31 |
+| Versioned PII and all chat types encrypted, steady month | 130 | A$17–19 |
+
+The first scenario includes ordinary paid PII derivations to create the portable copies. The steady forecast assumes supported native devices have already created those copies and staggers the 180-day account-key expiry. It still pays for individual-name fallbacks. The last two rows require a versioned format and complete migration, including individual names, plus an account-key path for desktop. No chat-type switch is part of this forecast. The typical steady forecast meets the A$20 model total after migration and still exceeds the 94-request encryption budget. Unsupported secure storage and browser sessions accounted for 69 of the 130 projected requests in that scenario, so device availability and browser behaviour materially affect the result.
+
 ### DEV native cache acceptance
 
 The DEV native prototype stores only verified vetKeys for shared club display names, the signed-in user's original display name and shared club photos for up to 30 days from derivation. It uses iOS Keychain's device-only passcode-set class and Android Keystore-backed encryption. The local copy is scoped to the installation, principal, exact DEV relay and audience. Each use requires a valid sign-in for that account. Club-name decryption continues to use a freshly authorised and scope-checked ciphertext response. A restored club-photo key requires a live membership check before the app will use it. The in-memory photo grant for that sign-in is reusable for up to 60 seconds, and a new photo-key unlock after that checks membership again. Denials stop reuse. Previously disclosed ciphertext and keys can outlive application access.
 
-An explicit sign-out, an observed principal switch or clearing saved content removes a local reset marker before native deletion. A new install, missing/corrupt copy or storage unavailable during enrolment uses the ordinary authenticated relay for each independent audience. Existing ciphertext keeps its original format, so the prototype cannot rotate a shared audience key cryptographically after member removal. Implementing audience epochs and migrating ciphertext is a separate requirement for such rotation. DM keys remain in their separate, delegation-limited slot. The prototype uses the pinned DEV apps and reuses the existing authorities and endpoints. External browser and email flows keep their existing paths.
+An explicit sign-out, an observed principal switch or clearing saved content removes a local reset marker before native deletion. The same signed-in account can reuse its independently scoped DM and PII recovery keys for up to 180 days after derivation. Conversation keys stay in memory, and the messaging canister supplies only the caller's authorised conversation wrap. The PII recovery key can open portable copies of the caller's own display-name key and authorised shared club-name and photo keys. The owning relay checks the original audience before returning or saving a copy. The SDK authenticates the copy and verifies the embedded vetKey against the original authority and input. A missing or invalid copy uses the ordinary authorised relay and can be saved on the new path.
+
+The portable format protects the existing audience key. A removed member can no longer retrieve its copy from the canister, but a copy they already extracted can still open ciphertext written to that same original audience key. New-content rotation requires a versioned PII format and an authoritative audience revision. The deployment keeps legacy ciphertext and the existing browser and email paths.
 
 Rebuild the native shell with the isolated OpenCloud DEV assets and sync native dependencies. On physical iOS and Android check a first name and photo unlock, cold restart, a different valid delegation for the same account, sign-out and account switch. Verify that an expired sign-in cannot restore a key, a cold offline open cannot bypass a canister access check, and removed members cannot unlock new club data. Check a device reset and a corrupt key, and exercise email sign-in and messaging separately. Check existing DMs in both delegation and logout cases. Group, team and club chat encryption is modelled only.
 
@@ -58,6 +71,8 @@ Rebuild the native shell with the isolated OpenCloud DEV assets and sync native 
 ## Budget decision
 
 The meter counts each paid submission once per key, including each key in a batch. It groups counts by feature including DM, names, photos, and other private files and records. Paid requests from verified pilot-club members are attributed to the cohort, even when a member uses the same account in another club. A cohort check that fails before a valid paid request is counted as unresolved attribution. An unsettled submission is counted conservatively. These two diagnostics can overlap, so each submission appears once in the upper bound. The relay counts a derivation it received even if closing authorisation stops the key from being released. Public-key calls and denials before paid submission are excluded. No account, record or key identifiers appear in the aggregate ledger.
+
+For a short tariff check after DEV installation, capture the reviewed console proxy funding and provider debit, run a fixed number of authenticated synthetic recovery requests in the isolated club, and reconcile their confirmed meter counts with the settled debit. Separate unrelated requests, proxy top-ups and ingress overhead. Use the observed charge and its currency for the replay. The funding state and a local replica verify wiring only.
 
 Compare the 30-day count with the target of 94 derivations. Reconcile the count with the OpenCloud billing record and use the period’s actual rate and currency conversion to assess the **under A$5 recurring encryption** target. Add measured compute, storage, bandwidth and fixed hosting costs for the **A$20 total direct-cost** target. The count alone supplies neither invoice evidence nor rollout approval.
 

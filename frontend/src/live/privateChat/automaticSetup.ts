@@ -25,18 +25,24 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
 let principal: string | undefined;
 let generation = 0;
 let signInKeys: DmSignInKeys | undefined;
+let signInIdentity: FeatureBackendContext['identity'] | undefined;
 const keySessions = new Map<string, VetKeysDmSession>();
 const active = new Map<string, { session: EncryptedScreenSession; views: number }>();
 
 export function clearDmSession(): void {
   generation++;
   principal = undefined;
+  releaseDmSessions();
+}
+
+function releaseDmSessions(): void {
   for (const { session } of active.values()) session.close();
   active.clear();
   for (const session of keySessions.values()) session.close();
   keySessions.clear();
   signInKeys?.close();
   signInKeys = undefined;
+  signInIdentity = undefined;
   clearEncryptedPreviews();
 }
 
@@ -66,6 +72,14 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     connectLiveMessagingDomain(target, identity), piiConnection, signInRelay, import('./dmAccountCrypto'),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  if (signInIdentity && signInIdentity !== identity) {
+    const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
+    const current = await getCurrentInternetIdentity();
+    if (request !== generation || current !== identity) {
+      throw new Error("Encrypted DM session ended");
+    }
+    if (signInIdentity && signInIdentity !== identity) releaseDmSessions();
+  }
   const authority = messaging.canisterId;
   const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
   let keys = keySessions.get(key);
@@ -75,6 +89,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   }
   signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
     devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
+  signInIdentity = identity;
   const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
   return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }

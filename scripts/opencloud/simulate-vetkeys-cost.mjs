@@ -24,6 +24,13 @@ export function nativeDelegationDays() {
   return Number(match[1]);
 }
 
+export function nativeRecoveryDays() {
+  const vault = readFileSync(new URL('../../frontend/src/live/devNativeVetKeyCache.ts', import.meta.url), 'utf8');
+  const match = /RECOVERY_AGE_MS = (\d+) \* 24 \* 60 \* 60 \* 1000/.exec(vault);
+  if (!match || Number(match[1]) < DAYS) throw Error('Review the device recovery key lifetime before estimating costs');
+  return Number(match[1]);
+}
+
 function seededRandom(seed) {
   let state = seed >>> 0;
   return () => {
@@ -127,8 +134,66 @@ function priced(result, clubsPerEngine) {
   };
 }
 
+/** Replay the same sessions with account recovery keys. A steady-state
+ * scenario phases already established cache expiries across the device
+ * lifetime. A new club begins with neither device keys nor portable copies. */
+export function replayRecovery(trace, { seed = 20261202, recoveryDays = nativeRecoveryDays(), newClub = false, allChats = false, versionedPii = false } = {}) {
+  const phase = seededRandom(seed ^ 0x6bcb0193);
+  const members = new Map();
+  const paid = { chatRecovery: 0, piiRecovery: 0, legacyClubNames: 0, legacyPhotos: 0, legacyIndividualNames: 0 };
+  const observed = { onboarding: 0, deviceRecovery: 0, sessionOnlyUnlocks: 0 };
+  for (const event of trace) {
+    if (event.day < 0) continue;
+    let state = members.get(event.member);
+    if (!state) {
+      const expiry = () => Math.floor(phase() * recoveryDays);
+      state = {
+        roots: new Map(newClub || !event.canCache ? [] : [['chatRecovery', expiry()], ['piiRecovery', expiry()]]),
+        memory: new Set(),
+        legacy: new Set(!newClub && event.canCache ? ['legacyClubNames', 'legacyPhotos'] : []),
+        onboarded: new Set(),
+      };
+      members.set(event.member, state);
+    }
+    if (event.reset) state.roots.clear();
+    if (event.reset || event.restart || event.renew) state.memory.clear();
+
+    function root(kind) {
+      if (state.memory.has(kind)) return;
+      state.memory.add(kind);
+      const expiry = state.roots.get(kind) ?? -1;
+      if (event.canCache && expiry > event.day) return;
+      paid[kind]++;
+      if (newClub && !state.onboarded.has(kind)) observed.onboarding++;
+      else if (!event.canCache) observed.sessionOnlyUnlocks++;
+      else observed.deviceRecovery++;
+      state.onboarded.add(kind);
+      if (event.canCache) state.roots.set(kind, event.day + recoveryDays);
+    }
+
+    function legacy(kind) {
+      if (state.legacy.has(kind) || state.memory.has(kind)) return;
+      paid[kind]++;
+      if (event.canCache) state.legacy.add(kind);
+      else state.memory.add(kind);
+    }
+
+    if (event.dm || (allChats && (event.team || event.group || event.club))) root('chatRecovery');
+    if (versionedPii) {
+      if (event.names || event.photos || event.individualNames) root('piiRecovery');
+    } else {
+      if (event.names) legacy('legacyClubNames');
+      if (event.photos) legacy('legacyPhotos');
+      if (event.canCache && (event.names || event.photos)) root('piiRecovery');
+      if (event.individualNames) paid.legacyIndividualNames++;
+    }
+  }
+  return { paid, observed };
+}
+
 export function simulate({ clubsPerEngine = 25, seed = 20261202, delegationDays = nativeDelegationDays() } = {}) {
   if (!Number.isSafeInteger(clubsPerEngine) || clubsPerEngine < 1) throw Error('Expected a positive number of clubs per engine');
+  const recoveryDays = nativeRecoveryDays();
   const cases = Object.entries(SCENARIOS).map(([name, scenario]) => {
     const trace = workload(scenario, { seed, delegationDays });
     return {
@@ -138,10 +203,14 @@ export function simulate({ clubsPerEngine = 25, seed = 20261202, delegationDays 
       futureAllChats: priced(replay(trace, { protectNativeKeys: true, allChats: true }), clubsPerEngine),
       nativePiiDmOnly: priced(replay(trace, { protectNativeKeys: true, preserveNativePii: true }), clubsPerEngine),
       nativePiiAllChats: priced(replay(trace, { protectNativeKeys: true, preserveNativePii: true, allChats: true }), clubsPerEngine),
+      recoveryDmOnlyFirstMonth: priced(replayRecovery(trace, { seed, recoveryDays, newClub: true }), clubsPerEngine),
+      recoveryDmOnlySteady: priced(replayRecovery(trace, { seed, recoveryDays }), clubsPerEngine),
+      versionedAllChatsFirstMonth: priced(replayRecovery(trace, { seed, recoveryDays, newClub: true, allChats: true, versionedPii: true }), clubsPerEngine),
+      versionedAllChatsSteady: priced(replayRecovery(trace, { seed, recoveryDays, allChats: true, versionedPii: true }), clubsPerEngine),
     };
   });
   return {
-    days: DAYS, teams: TEAMS, members: MEMBERS, nativeMembers: NATIVE_MEMBERS, seed, delegationDays, clubsPerEngine,
+    days: DAYS, teams: TEAMS, members: MEMBERS, nativeMembers: NATIVE_MEMBERS, seed, delegationDays, recoveryDays, clubsPerEngine,
     modeledCostPerKeyAud: PRICE_AUD, engineBudgetAud: ENGINE_BUDGET_AUD, photoEgressHighAud: PHOTO_EGRESS_HIGH_AUD,
     retainedPhotoGBPerEngineAfterYear: clubsPerEngine * VOLUME_GB_PER_CLUB_MONTH * 12,
     scenarios: cases,

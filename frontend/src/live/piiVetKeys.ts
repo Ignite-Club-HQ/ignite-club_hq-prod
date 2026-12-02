@@ -15,6 +15,7 @@ import { readSharedVetKeyMaterialsConcurrently } from "./sharedVetKeyReadParalle
 import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from "./deviceMediaCache";
 import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
 import { devNativeVetKeyCacheEnabled, devNativeVetKeySlot, readVerifiedNativeVetKey } from './devNativeVetKeyCache';
+import { devPiiRecovery } from './devPiiRecovery';
 import { capturePrivateProfileSession, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from './privateProfileSession';
 
 /**
@@ -145,12 +146,18 @@ export async function fetchClubNameVetKey(
         try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
       }
       const input = piiIbeIdentity(piiId, 'display_name');
+      const verificationKey = async () => (await getPiiVerificationKey(ctx)).key;
       const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-name', authority: scope.authority.toText(), club: scope.resource });
       if (nativeSlot) {
-        const saved = await readVerifiedNativeVetKey(nativeSlot, async () => (await getPiiVerificationKey(ctx)).key, input);
+        const saved = await readVerifiedNativeVetKey(nativeSlot, verificationKey, input);
         active();
         if (saved) return saved;
       }
+      const recovery = devPiiRecovery(ctx, cid, actor, { club_name: { club: scope.resource, authority: scope.authority } },
+        input, verificationKey, { ids: subjects, profile_revision: scope.profile_revision });
+      const restored = await recovery?.restore();
+      active();
+      if (restored) { void nativeSlot?.save(restored); return restored; }
       // A club shares ONE name key, and both prerequisites are independent:
       // begin its authenticated relay while the public verification key loads.
       // The protected read of each club-name ciphertext remains mandatory.
@@ -166,6 +173,7 @@ export async function fetchClubNameVetKey(
       active();
       saveDeviceKey(cid, principal, slot, key);
       void nativeSlot?.save(key);
+      void recovery?.save(key);
       return key;
     })();
     if (clubNameKeyCache.size >= 64) {
@@ -299,13 +307,14 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
     const cid = canisterId.toText();
     const principal = ctx.identity.getPrincipal().toText();
     const input = piiIbeIdentity(clubMediaPiiId(clubId), CLUB_MEDIA_FIELD);
+    const verification = async () => (await getPiiVerificationKey(ctx)).key;
     const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-photo', club: clubId });
     if (nativeSlot) {
       // Reuse a verified in-memory key for the next access check. Only a
       // cold device needs to read and verify the OS-stored copy.
       const saved = existing?.identity === identity
         ? await existing.pending
-        : await readVerifiedNativeVetKey(nativeSlot, async () => (await getPiiVerificationKey(ctx)).key, input);
+        : await readVerifiedNativeVetKey(nativeSlot, verification, input);
       active();
       if (saved) {
         if (!await actor.read_dev_cached_pii_audience_access('club_media', clubId)) throw new Error('Club photo access changed');
@@ -324,7 +333,11 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
         catch { forgetStoredClubKey(cid, principal, clubId); }
       } finally { stored.fill(0); }
     }
-    const { key: verificationKey } = await getPiiVerificationKey(ctx);
+    const recovery = devPiiRecovery(ctx, cid, actor, { club_photo: clubId }, input, verification);
+    const restored = await recovery?.restore();
+    active();
+    if (restored) { void nativeSlot?.save(restored); return restored; }
+    const verificationKey = await verification();
     active();
     const transport = TransportSecretKey.random();
     const encrypted = await unwrapCandid(actor.get_club_media_vetkey(clubId, transport.publicKeyBytes()), "Fetch club photo key");
@@ -335,6 +348,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
     );
     saveDeviceKey(cid, principal, clubId, key);
     void nativeSlot?.save(key);
+    void recovery?.save(key);
     return key;
   }
   const request = { identity, expiresAt: Infinity, pending: unlock() };
@@ -483,23 +497,30 @@ export async function fetchPiiVetKeys(
   const ownNameSlot = preserve && options.retainOwnKey === true && fieldId === 'display_name' &&
     piiIds.length > 0 && piiIds.every(id => id === principal)
     ? devNativeVetKeySlot(ctx.identity, ctx.target, cid, { kind: 'own-display-name' }) : undefined;
+  const ownNameInput = piiIbeIdentity(principal, 'display_name');
+  const ownNameVerifier = async () => (await getPiiVerificationKey(ctx)).key;
+  const recovery = ownNameSlot ? devPiiRecovery(ctx, cid, actor, { own_display_name: null }, ownNameInput, ownNameVerifier) : undefined;
   // Private profile reads re-read their ciphertext every time; a retained key
   // copy only skips the derivation step, never the authorized read.
   if (preserve) await Promise.all([...new Set(piiIds)].map(async id => {
     const memKey = memoryKey(id);
     if (vetKeyCache.has(memKey)) return;
     if (ownNameSlot) {
-      const saved = await readVerifiedNativeVetKey(ownNameSlot, async () => (await getPiiVerificationKey(ctx)).key, piiIbeIdentity(id, fieldId));
+      const saved = await readVerifiedNativeVetKey(ownNameSlot, ownNameVerifier, ownNameInput);
       active();
       if (saved) { vetKeyCache.set(memKey, saved); return; }
     }
     const stored = await readDeviceKey(cid, principal, storeKey(id));
     active();
-    if (!stored) return;
-    try {
-      vetKeyCache.set(memKey, VetKey.deserialize(stored));
-    } catch {
-      forgetStoredClubKey(cid, principal, storeKey(id));
+    if (stored) {
+      try { vetKeyCache.set(memKey, VetKey.deserialize(stored)); return; }
+      catch { forgetStoredClubKey(cid, principal, storeKey(id)); }
+    }
+    const restored = await recovery?.restore();
+    active();
+    if (restored) {
+      vetKeyCache.set(memKey, restored);
+      void ownNameSlot?.save(restored);
     }
   }));
   const missing = [...new Set(piiIds)].filter((id) => (options.fresh && !retain) || !vetKeyCache.has(memoryKey(id)));
@@ -546,6 +567,7 @@ export async function fetchPiiVetKeys(
         vetKeyCache.set(memoryKey(chunk[i]), vetKey);
         if (preserve) saveDeviceKey(cid, principal, storeKey(chunk[i]), vetKey);
         void ownNameSlot?.save(vetKey);
+        void recovery?.save(vetKey);
       }
     }
   }

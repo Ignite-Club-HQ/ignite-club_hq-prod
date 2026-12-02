@@ -59,11 +59,13 @@ try {
       var refused : ?Principal = null;
       var paidCounter : Nat64 = 0;
       var releasable : Bool = true;
+      var photoMember : Bool = true;
       var bobGeneration : Nat64 = 1;
       type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
       type Lease = { account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64 };
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
       public shared func refuse_account_release() : async () { releasable := false };
+      public shared func remove_photo_membership() : async () { photoMember := false };
       public shared func rotate_bob_device() : async () { bobGeneration += 1 };
       public shared ({ caller }) func read_dev_dm_encryption_recipients(a : Principal, b : Principal) : async {
         #Ok : ?[{ principal : Principal; account : Text; generation : Nat64 }]; #Err : Text
@@ -89,7 +91,7 @@ try {
       };
       public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
         if (subject == Principal.fromText("${bob.toText()}")) throw Error.reject("Fixture cohort authority unavailable");
-        subject == Principal.fromText("${alice.toText()}") and club == "cost-pilot"
+        subject == Principal.fromText("${alice.toText()}") and (club == "cost-pilot" or (club == "recovery-fixture" and photoMember))
       };
       public shared func read_account_is_app_admin(subject : Principal) : async Bool {
         subject == Principal.fromText("${alice.toText()}")
@@ -221,6 +223,7 @@ try {
   }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
+    remove_photo_membership: I.Func([], [], []),
     rotate_bob_device: I.Func([], [], []),
   }), identityId);
 
@@ -537,6 +540,60 @@ try {
   assert.deepEqual(measured.counts.find(row => "account_unlock" in row.feature), {
     attribution: { club: null }, feature: { account_unlock: null }, submitted: 2n, confirmed: 2n,
   });
+  ok(await as(pii, governor).set_club_domain_canister(identityId));
+  const recoveryPublic = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dev_pii_recovery_public_key())));
+  assert.notDeepEqual(recoveryPublic.publicKeyBytes(), Uint8Array.from(ok(await as(pii, alice).get_dm_sign_in_public_key())));
+  const recoveryKey = async subject => {
+    const transport = TransportSecretKey.random();
+    const bytes = ok(await as(pii, subject).get_dev_pii_recovery_vetkey(transport.publicKeyBytes()));
+    return EncryptedVetKey.deserialize(Uint8Array.from(bytes))
+      .decryptAndVerify(transport, recoveryPublic, encoder.encode(subject.toText() + "\u001f1"));
+  };
+  denied(await as(pii, Principal.anonymous()).get_dev_pii_recovery_vetkey(TransportSecretKey.random().publicKeyBytes()));
+  denied(await as(pii, bob).get_dev_pii_recovery_vetkey(TransportSecretKey.random().publicKeyBytes()));
+  const aliceRecovery = await (await recoveryKey(alice)).asDerivedKeyMaterial();
+  const photoScope = { club_photo: "recovery-fixture" };
+  assert.deepEqual(ok(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, [])), []);
+  const photoTransport = TransportSecretKey.random();
+  const photoPublic = DerivedPublicKey.deserialize(Uint8Array.from(await as(pii, alice).pii_vetkey_verification_key()));
+  const encryptedPhotoKey = ok(await as(pii, alice).get_club_media_vetkey(photoScope.club_photo, photoTransport.publicKeyBytes()));
+  const photoInput = encoder.encode("clubmedia:recovery-fixture\u001fblob");
+  const photoKey = EncryptedVetKey.deserialize(Uint8Array.from(encryptedPhotoKey)).decryptAndVerify(photoTransport, photoPublic, photoInput);
+  const wrapDomain = 'ignite-opencloud-dev-pii-recovery-wrap-v1';
+  const photoWrapScope = JSON.stringify(['https://fixture.invalid', piiId.toText(), piiId.toText(), alice.toText(), Array.from(photoInput)]);
+  const photoWrap = await aliceRecovery.encryptMessage(photoKey.serialize(), wrapDomain, photoWrapScope);
+  assert.equal(photoWrap.length, 84);
+  ok(await as(pii, alice).save_dev_pii_recovery_wrap(photoScope, [], photoWrap));
+  denied(await as(pii, alice).save_dev_pii_recovery_wrap(photoScope, [{ ids: [], profile_revision: 0n }], photoWrap));
+  for (const nonMember of [outsider, admin, governor]) {
+    assert.deepEqual(ok(await as(pii, nonMember).read_dev_pii_recovery_wrap(photoScope, [])), []);
+    denied(await as(pii, nonMember).save_dev_pii_recovery_wrap(photoScope, [], photoWrap));
+  }
+  const [storedWrap] = ok(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, []));
+  const recoveredOnSecondDevice = await (await recoveryKey(alice)).asDerivedKeyMaterial();
+  assert.deepEqual(await recoveredOnSecondDevice.decryptMessage(Uint8Array.from(storedWrap), wrapDomain, photoWrapScope), photoKey.serialize());
+  const differentAccount = await (await recoveryKey(outsider)).asDerivedKeyMaterial();
+  await assert.rejects(differentAccount.decryptMessage(Uint8Array.from(storedWrap), wrapDomain, photoWrapScope));
+  const beforeReads = ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)).daily;
+  assert.deepEqual(ok(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, [])), [storedWrap]);
+  assert.deepEqual(ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)).daily, beforeReads);
+  const ownNameScope = { own_display_name: null };
+  const nameInput = encoder.encode(alice.toText() + "\u001fdisplay_name");
+  const nameCiphertext = IbeCiphertext.encrypt(photoPublic, IbeIdentity.fromBytes(nameInput), encoder.encode('Fixture name'), IbeSeed.random());
+  ok(await as(pii, alice).register_pii(alice.toText(), 'display_name', nameCiphertext.serialize(), alice));
+  const nameTransport = TransportSecretKey.random();
+  const [[encryptedNameKey]] = ok(await as(pii, alice).get_encrypted_pii_vetkeys_batch([alice.toText()], 'display_name', nameTransport.publicKeyBytes()));
+  const nameKey = EncryptedVetKey.deserialize(Uint8Array.from(encryptedNameKey)).decryptAndVerify(nameTransport, photoPublic, nameInput);
+  const nameWrapScope = JSON.stringify(['https://fixture.invalid', piiId.toText(), piiId.toText(), alice.toText(), Array.from(nameInput)]);
+  const nameWrap = await aliceRecovery.encryptMessage(nameKey.serialize(), wrapDomain, nameWrapScope);
+  ok(await as(pii, alice).save_dev_pii_recovery_wrap(ownNameScope, [], nameWrap));
+  const [storedName] = ok(await as(pii, alice).read_dev_pii_recovery_wrap(ownNameScope, []));
+  assert.deepEqual(await recoveredOnSecondDevice.decryptMessage(Uint8Array.from(storedName), wrapDomain, nameWrapScope), nameKey.serialize());
+  await assert.rejects(recoveredOnSecondDevice.decryptMessage(Uint8Array.from(storedWrap), wrapDomain, nameWrapScope));
+  assert.deepEqual(ok(await as(pii, governor).read_dev_pii_recovery_wrap(ownNameScope, [])), []);
+  await as(admission, governor).remove_photo_membership();
+  denied(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, []));
+  denied(await as(pii, alice).save_dev_pii_recovery_wrap(photoScope, [], photoWrap));
   console.log("PASS: disposable canister DM vetKeys, encrypted replies and reactions, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
 } catch (error) {
   primaryError = error;

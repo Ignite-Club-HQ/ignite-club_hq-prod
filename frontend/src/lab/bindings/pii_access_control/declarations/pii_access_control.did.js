@@ -96,6 +96,18 @@ export const idlFactory = ({ IDL }) => {
     'authority' : IDL.Opt(IDL.Principal),
     'revision' : IDL.Nat,
   });
+  const Scope = IDL.Variant({
+    'club_photo' : IDL.Text,
+    'own_display_name' : IDL.Null,
+    'club_name' : IDL.Record({
+      'club' : IDL.Text,
+      'authority' : IDL.Principal,
+    }),
+  });
+  const PiiRecoveryNameProof = IDL.Record({
+    'ids' : IDL.Vec(IDL.Text),
+    'profile_revision' : IDL.Nat64,
+  });
   const AppAdminNamePreparation = IDL.Record({
     'copy' : IDL.Opt(EncryptedPii),
     'generation' : IDL.Nat,
@@ -209,6 +221,16 @@ export const idlFactory = ({ IDL }) => {
       ),
     'get_club_media_vetkey' : IDL.Func(
         [IDL.Text, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_dev_pii_recovery_public_key' : IDL.Func(
+        [],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
+        [],
+      ),
+    'get_dev_pii_recovery_vetkey' : IDL.Func(
+        [IDL.Vec(IDL.Nat8)],
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
         [],
       ),
@@ -380,6 +402,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Bool],
         [],
       ),
+    'read_dev_pii_recovery_wrap' : IDL.Func(
+        [Scope, IDL.Opt(PiiRecoveryNameProof)],
+        [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Vec(IDL.Nat8)), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_dev_private_club_name_replica_coverage' : IDL.Func(
         [IDL.Vec(IDL.Principal), IDL.Text],
         [
@@ -517,6 +544,11 @@ export const idlFactory = ({ IDL }) => {
     'rotate_app_admin_name_key' : IDL.Func(
         [IDL.Nat],
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
+        [],
+      ),
+    'save_dev_pii_recovery_wrap' : IDL.Func(
+        [Scope, IDL.Opt(PiiRecoveryNameProof), IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'seal_account_removal' : IDL.Func(

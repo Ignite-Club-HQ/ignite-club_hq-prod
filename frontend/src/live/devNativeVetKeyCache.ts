@@ -13,16 +13,20 @@ const DEV_CLUB_AUTHORITIES = new Map([
   [BASE_RELAY, 'him2v-zqaaa-aaac5-aadta-cai'],
   ['fjvom-5yaaa-aaac5-aad6q-cai', 'ed2mw-7iaaa-aaac5-aadzq-cai'],
 ]);
-const STORE_KEY = 'ignite.opencloud-dev.session-vetkeys.v1';
+const LEGACY_DM_STORE_KEY = 'ignite.opencloud-dev.session-vetkeys.v1';
+const DM_STORE_KEY = 'ignite.opencloud-dev.device-dm-recovery.v1';
+const PII_RECOVERY_STORE_KEY = 'ignite.opencloud-dev.device-pii-recovery.v1';
 const PII_STORE_KEY = 'ignite.opencloud-dev.device-pii-vetkeys.v1';
 // Non-secret reset marker. Drop it synchronously on logout even if the OS
 // vault is unavailable or the WebView closes before deletion finishes.
-const PII_RESET_MARKER = 'ignite.opencloud-dev.device-pii-reset.v1';
+const RESET_MARKER = 'ignite.opencloud-dev.device-pii-reset.v1';
 const MAX_ROWS = 16;
 const IO_TIMEOUT_MS = 1_500;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const RECOVERY_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
 type Purpose = { kind: 'dm-sign-in' } |
+  { kind: 'pii-recovery' } |
   { kind: 'club-name'; authority: string; club: string } |
   { kind: 'club-photo'; club: string } |
   { kind: 'own-display-name' };
@@ -56,10 +60,11 @@ async function withinBudget<T>(work: Promise<T>): Promise<T | undefined> {
 
 export async function clearDevNativeVetKeyCache(): Promise<void> {
   if (!devNativeVetKeyCacheEnabled()) return;
-  try { localStorage.removeItem(PII_RESET_MARKER); } catch { /* OS deletion remains queued. */ }
+  try { localStorage.removeItem(RESET_MARKER); } catch { /* OS deletion remains queued. */ }
   await withinBudget(serialize(async () => {
     const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
-    await Promise.allSettled([SecureStorage.remove(STORE_KEY, false), SecureStorage.remove(PII_STORE_KEY, false)]);
+    await Promise.allSettled([LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY]
+      .map(key => SecureStorage.remove(key, false)));
   }).catch(() => undefined));
 }
 
@@ -73,15 +78,13 @@ function readEntries(value: unknown, session: string, now: number): Entry[] {
     Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > now);
 }
 
-/** A prompt-free OS vault for a narrow subset of DEV keys. DMs require the
- * original delegation. PII can outlive routine renewal for the same principal,
- * with a fresh active delegation and the separate canister access checks. */
+/** A prompt-free OS vault for narrowly scoped DEV keys. The same signed-in
+ * account can reuse a copy after renewal. Individual DM keys are never saved. */
 export function devNativeVetKeySlot(identity: Identity, target: Target, relay: string, purpose: Purpose): NativeVetKeySlot | undefined {
   if (!devNativeVetKeyCacheEnabled() || target.host !== DEV_HOST || target.canisterIds.identity_access !== DEV_IDENTITY ||
       !DEV_RELAYS.has(relay) || !(identity instanceof DelegationIdentity)) return undefined;
-  const pii = purpose.kind !== 'dm-sign-in';
-  if (!pii && relay !== BASE_RELAY) return undefined;
-  if (pii && target.canisterIds.pii_access_control !== relay) return undefined;
+  const recovery = purpose.kind === 'dm-sign-in' || purpose.kind === 'pii-recovery';
+  if (recovery ? relay !== BASE_RELAY : target.canisterIds.pii_access_control !== relay) return undefined;
   if (purpose.kind === 'club-name' && DEV_CLUB_AUTHORITIES.get(relay) !== purpose.authority) return undefined;
   if ((purpose.kind === 'club-name' || purpose.kind === 'club-photo') &&
       (!purpose.club || purpose.club.length > 64 || purpose.club.includes('/') || purpose.club.includes('\u001f'))) return undefined;
@@ -91,7 +94,8 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   if (principal.isAnonymous() || !chain.delegations.length || !isDelegationValid(chain)) return undefined;
   const active = capturePrivateProfileSession();
   const id = JSON.stringify([relay, purpose]);
-  const store = pii ? PII_STORE_KEY : STORE_KEY;
+  const store = purpose.kind === 'dm-sign-in' ? DM_STORE_KEY
+    : purpose.kind === 'pii-recovery' ? PII_RECOVERY_STORE_KEY : PII_STORE_KEY;
 
   async function assertActive(): Promise<void> {
     active();
@@ -101,17 +105,14 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   }
 
   function sessionId(write: boolean): Promise<string> | undefined {
-    let reset: string | null = null;
-    if (pii) {
-      reset = localStorage.getItem(PII_RESET_MARKER);
-      if (!reset && write) {
-        reset = crypto.randomUUID();
-        localStorage.setItem(PII_RESET_MARKER, reset);
-      }
-      if (!reset) return undefined;
+    let reset = localStorage.getItem(RESET_MARKER);
+    if (!reset && write) {
+      reset = crypto.randomUUID();
+      localStorage.setItem(RESET_MARKER, reset);
     }
+    if (!reset) return undefined;
     return (async () => {
-      const encoded = new TextEncoder().encode(JSON.stringify([DEV_HOST, DEV_IDENTITY, principal.toText(), pii ? reset : chain.toJSON()]));
+      const encoded = new TextEncoder().encode(JSON.stringify([DEV_HOST, DEV_IDENTITY, principal.toText(), reset]));
       const hash = await crypto.subtle.digest('SHA-256', encoded);
       return btoa(String.fromCharCode(...new Uint8Array(hash)));
     })();
@@ -137,7 +138,7 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
       const session = await sessionId(true);
       if (!session) return;
       const now = Date.now();
-      const expiresAt = pii ? now + MAX_AGE_MS : Math.min(now + MAX_AGE_MS, ...chain.delegations.map(row => Number(row.delegation.expiration / 1_000_000n)));
+      const expiresAt = now + (recovery ? RECOVERY_AGE_MS : MAX_AGE_MS);
       const existing = await SecureStorage.get(store, false, false).catch(() => null);
       const entries = readEntries(existing, session, now).filter(entry => entry.id !== id);
       await assertActive();

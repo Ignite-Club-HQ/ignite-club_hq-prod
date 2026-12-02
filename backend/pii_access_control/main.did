@@ -1,3 +1,12 @@
+type Scope =
+ variant {
+   club_name: record {
+                authority: principal;
+                club: text;
+              };
+   club_photo: text;
+   own_display_name;
+ };
 type Request__1 =
  record {
    account_id: text;
@@ -52,6 +61,11 @@ type Pilot =
    authority: principal;
    club: text;
    first_day: nat;
+ };
+type PiiRecoveryNameProof =
+ record {
+   ids: vec text;
+   profile_revision: nat64;
  };
 type PiiDeleteResult =
  record {
@@ -132,6 +146,15 @@ type Main =
            };
      });
    get_club_media_vetkey: (club_id: text, transport_public_key: blob) ->
+    (variant {
+       Err: text;
+       Ok: blob;
+     });
+   get_dev_pii_recovery_public_key: () -> (variant {
+                                             Err: text;
+                                             Ok: blob;
+                                           });
+   get_dev_pii_recovery_vetkey: (transport: blob) ->
     (variant {
        Err: text;
        Ok: blob;
@@ -275,6 +298,11 @@ type Main =
        Ok: ClubMediaAuthority;
      });
    read_dev_cached_pii_audience_access: (kind: text, scope: text) -> (bool);
+   read_dev_pii_recovery_wrap: (scope: Scope, proof:
+    opt PiiRecoveryNameProof) -> (variant {
+                                    Err: text;
+                                    Ok: opt blob;
+                                  });
    read_dev_private_club_name_replica_coverage: (subjects: vec principal,
     club: text) ->
     (variant {
@@ -404,6 +432,11 @@ type Main =
        Err: text;
        Ok: nat;
      });
+   save_dev_pii_recovery_wrap: (scope: Scope, proof:
+    opt PiiRecoveryNameProof, ciphertext: blob) -> (variant {
+                                                      Err: text;
+                                                      Ok;
+                                                    });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;

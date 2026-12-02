@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { nativeDelegationDays, replay, simulate } from './simulate-vetkeys-cost.mjs';
+import { nativeDelegationDays, nativeRecoveryDays, replay, replayRecovery, simulate } from './simulate-vetkeys-cost.mjs';
 
 test('projections use the configured native delegation lifetime and are repeatable', () => {
   const report = simulate();
   assert.equal(report.delegationDays, nativeDelegationDays());
+  assert.equal(report.recoveryDays, nativeRecoveryDays());
   assert.deepEqual(report, simulate());
   assert.equal(report.teams, 10);
   assert.equal(report.nativeMembers, 149);
@@ -17,7 +18,25 @@ test('projections use the configured native delegation lifetime and are repeatab
     assert.equal(scenario.nativePiiDmOnly.paid.chat, scenario.candidateDmOnly.paid.chat);
     assert.equal(scenario.nativePiiAllChats.paid.chat, scenario.futureAllChats.paid.chat);
     assert.equal(scenario.nativePiiDmOnly.paid.individualNames, scenario.candidateDmOnly.paid.individualNames);
+    assert.equal(scenario.recoveryDmOnlySteady.paid.legacyIndividualNames, scenario.nativePiiDmOnly.paid.individualNames);
+    assert.ok(scenario.recoveryDmOnlySteady.paidTotal < scenario.nativePiiDmOnly.paidTotal);
+    assert.ok(scenario.versionedAllChatsSteady.paidTotal < scenario.versionedAllChatsFirstMonth.paidTotal);
   }
+});
+
+test('separate recovery roots are charged on first use and reset, not routine renewal', () => {
+  const regular = { member: 0, canCache: true, restart: true, renew: false, names: true, photos: true, dm: true };
+  const trace = [
+    { ...regular, day: 0 },
+    { ...regular, day: 8, renew: true },
+    { ...regular, day: 16, renew: true, reset: true },
+    { ...regular, day: 22, renew: true, individualNames: true },
+  ];
+  const legacy = replayRecovery(trace, { newClub: true });
+  const versioned = replayRecovery(trace, { newClub: true, versionedPii: true });
+  assert.deepEqual(legacy.paid, { chatRecovery: 2, piiRecovery: 2, legacyClubNames: 1, legacyPhotos: 1, legacyIndividualNames: 1 });
+  assert.deepEqual(versioned.paid, { chatRecovery: 2, piiRecovery: 2, legacyClubNames: 0, legacyPhotos: 0, legacyIndividualNames: 0 });
+  assert.deepEqual(versioned.observed, { onboarding: 2, deviceRecovery: 2, sessionOnlyUnlocks: 0 });
 });
 
 test('native PII survives renewal; logout, reinstall and expiry require the authenticated relay again', () => {

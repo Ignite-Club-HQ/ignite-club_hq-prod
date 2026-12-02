@@ -2,7 +2,8 @@ import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/
 import type { Principal } from "@icp-sdk/core/principal";
 import type { _SERVICE } from "@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
 import type { ActorCalls } from "../features/candid";
-import { readVerifiedNativeVetKey, type NativeVetKeySlot } from "../devNativeVetKeyCache";
+import { type NativeVetKeySlot } from "../devNativeVetKeyCache";
+import { AccountWrappingKey } from "../accountWrappingKey";
 
 export type DmKeyService = Pick<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
 
@@ -30,59 +31,12 @@ export async function retrieveDmKeyMaterial(
 
 export type DmSignInRelay = ActorCalls<_SERVICE, "get_dm_sign_in_public_key" | "get_dm_sign_in_vetkey">;
 
-/** One lazy paid unlock across DMs. The optional DEV native slot can
- * restore a verified key for the same active Internet Identity delegation. */
-export class DmSignInKeys {
-  private publicRequest?: Promise<DerivedPublicKey>;
-  private keyRequest?: Promise<ReturnType<EncryptedVetKey["decryptAndVerify"]>>;
-  private closed = false;
-
-  constructor(private readonly service: DmSignInRelay, private readonly principal: Principal,
-    private readonly nativeSlot?: NativeVetKeySlot) {}
-
-  private assertActive(): void {
-    if (this.closed) throw new Error("DM sign-in session ended");
-  }
-
-  publicKey(): Promise<DerivedPublicKey> {
-    this.assertActive();
-    if (!this.publicRequest) {
-      const pending = this.service.get_dm_sign_in_public_key().then(reply => {
-        this.assertActive();
-        return DerivedPublicKey.deserialize(bytes(reply));
-      });
-      this.publicRequest = pending;
-      void pending.catch(() => { if (this.publicRequest === pending) this.publicRequest = undefined; });
-    }
-    return this.publicRequest;
-  }
-
-  unlock() {
-    this.assertActive();
-    if (!this.keyRequest) {
-      const input = new TextEncoder().encode(this.principal.toText() + "\u001f1");
-      const pending = (async () => {
-        if (this.nativeSlot) {
-          const stored = await readVerifiedNativeVetKey(this.nativeSlot, () => this.publicKey(), input);
-          this.assertActive();
-          if (stored) return stored;
-        }
-        const transport = TransportSecretKey.random();
-        const [verification, reply] = await Promise.all([this.publicKey(), this.service.get_dm_sign_in_vetkey(transport.publicKeyBytes())]);
-        this.assertActive();
-        const key = EncryptedVetKey.deserialize(bytes(reply)).decryptAndVerify(transport, verification, input);
-        void this.nativeSlot?.save(key);
-        return key;
-      })();
-      this.keyRequest = pending;
-      void pending.catch(() => { if (this.keyRequest === pending) this.keyRequest = undefined; });
-    }
-    return this.keyRequest;
-  }
-
-  close(): void {
-    this.closed = true;
-    this.publicRequest = undefined;
-    this.keyRequest = undefined;
+/** One account-level wrapping key across authorised DMs. */
+export class DmSignInKeys extends AccountWrappingKey {
+  constructor(service: DmSignInRelay, principal: Principal, nativeSlot?: NativeVetKeySlot) {
+    super({
+      publicKey: () => service.get_dm_sign_in_public_key(),
+      derive: transport => service.get_dm_sign_in_vetkey(transport),
+    }, principal, "DM", nativeSlot);
   }
 }

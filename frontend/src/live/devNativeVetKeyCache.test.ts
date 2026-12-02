@@ -31,6 +31,7 @@ const target = { host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net', canisterId
   identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai', pii_access_control: relay,
 } };
 const dm = { kind: 'dm-sign-in' as const };
+const piiRecovery = { kind: 'pii-recovery' as const };
 const names = { kind: 'club-name' as const, authority: 'him2v-zqaaa-aaac5-aadta-cai', club: 'test-club' };
 const photos = { kind: 'club-photo' as const, club: names.club };
 const ownName = { kind: 'own-display-name' as const };
@@ -80,13 +81,14 @@ describe('DEV native vetKey cache', () => {
     }
   });
 
-  it('rejects a different login for the same principal and retires pending saves', async () => {
+  it('requires a new active identity after renewal and retires pending saves', async () => {
     const { identity } = await login();
     const slot = devNativeVetKeySlot(identity, target, relay, dm)!;
     await slot.save(syntheticKey);
     const next = await login();
     expect(next.identity.getPrincipal().toText()).toBe(identity.getPrincipal().toText());
-    await expect(devNativeVetKeySlot(next.identity, target, relay, dm)!.read()).resolves.toBeUndefined();
+    await expect(slot.read()).resolves.toBeUndefined();
+    await expect(devNativeVetKeySlot(next.identity, target, relay, dm)!.read()).resolves.toEqual(syntheticKey.serialize());
 
     const pending = devNativeVetKeySlot(next.identity, target, relay, dm)!.save(syntheticKey);
     retirePrivateProfileSession();
@@ -96,22 +98,24 @@ describe('DEV native vetKey cache', () => {
     expect(state.set).toHaveBeenCalledOnce();
   });
 
-  it.each(['ios', 'android'])('restores only matching PII across routine delegation renewal on %s', async platform => {
+  it.each(['ios', 'android'])('restores distinct wrapping and PII scopes across renewal on %s', async platform => {
     state.platform = platform;
     const { identity } = await login();
-    for (const purpose of [dm, names, photos, ownName]) {
+    await expect(devNativeVetKeySlot(identity, target, relay, piiRecovery)!.read()).resolves.toBeUndefined();
+    for (const purpose of [dm, piiRecovery, names, photos, ownName]) {
       await devNativeVetKeySlot(identity, target, relay, purpose)!.save(syntheticKey);
     }
     const renewed = (await login()).identity;
-    for (const purpose of [names, photos, ownName]) {
+    for (const purpose of [dm, piiRecovery, names, photos, ownName]) {
       await expect(devNativeVetKeySlot(renewed, target, relay, purpose)!.read()).resolves.toEqual(syntheticKey.serialize());
     }
-    await expect(devNativeVetKeySlot(renewed, target, relay, dm)!.read()).resolves.toBeUndefined();
     await expect(devNativeVetKeySlot(renewed, target, relay, { ...photos, club: 'other-club' })!.read()).resolves.toBeUndefined();
     expect(devNativeVetKeySlot(renewed, target, relay, { ...names, authority: 'ed2mw-7iaaa-aaac5-aadzq-cai' })).toBeUndefined();
     expect(devNativeVetKeySlot(renewed, target, 'fjvom-5yaaa-aaac5-aad6q-cai', photos)).toBeUndefined();
     const other = (await login(undefined, Ed25519KeyIdentity.generate())).identity;
     await expect(devNativeVetKeySlot(other, target, relay, photos)!.read()).resolves.toBeUndefined();
+    await expect(devNativeVetKeySlot(other, target, relay, dm)!.read()).resolves.toBeUndefined();
+    await expect(devNativeVetKeySlot(other, target, relay, piiRecovery)!.read()).resolves.toBeUndefined();
   });
 
   it('blocks reuse after explicit retirement even if native deletion fails', async () => {
@@ -131,9 +135,14 @@ describe('DEV native vetKey cache', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const { identity } = await login();
     await devNativeVetKeySlot(identity, target, relay, names)!.save(syntheticKey);
+    await devNativeVetKeySlot(identity, target, relay, piiRecovery)!.save(syntheticKey);
     vi.setSystemTime(Date.now() + 30 * 24 * 60 * 60 * 1000);
     const renewed = (await login()).identity;
     await expect(devNativeVetKeySlot(renewed, target, relay, names)!.read()).resolves.toBeUndefined();
+    await expect(devNativeVetKeySlot(renewed, target, relay, piiRecovery)!.read()).resolves.toEqual(syntheticKey.serialize());
+    vi.setSystemTime(Date.now() + 150 * 24 * 60 * 60 * 1000);
+    const expired = (await login()).identity;
+    await expect(devNativeVetKeySlot(expired, target, relay, piiRecovery)!.read()).resolves.toBeUndefined();
   });
 
   it('fails safely for expired sessions, browser, PROD, and unknown authority', async () => {
