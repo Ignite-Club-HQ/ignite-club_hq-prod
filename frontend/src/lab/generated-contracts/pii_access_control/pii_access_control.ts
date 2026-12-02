@@ -452,6 +452,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_versioned_club_names(ids: Array<string>, scope: PrivateNameScope): Promise<{
+        __kind__: "Ok";
+        Ok: Array<VersionedNameRow>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     read_vetkeys_cost_pilot(first_day: bigint, days: bigint): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -540,6 +547,13 @@ export interface MainInterface {
         Err: string;
     }>;
     save_dev_pii_recovery_wrap(scope: Scope, proof: PiiRecoveryNameProof | null, ciphertext: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    save_versioned_club_name(scope: PrivateNameScope, epoch: bigint, original: Uint8Array, ciphertext: Uint8Array): Promise<{
         __kind__: "Ok";
         Ok: null;
     } | {
@@ -670,6 +684,11 @@ export interface Pilot {
     club: string;
     authority: Principal;
 }
+export interface VersionedNameRow {
+    ciphertext: Uint8Array;
+    subject: Principal;
+    epoch: bigint;
+}
 export interface Receipt {
     outstanding: bigint;
     request: Request__1;
@@ -681,23 +700,14 @@ export interface PrivateNameScope {
     authority: Principal;
     profile_revision: bigint;
 }
-export interface ClubMediaAuthority {
-    move_id: string;
-    authority?: Principal;
-    revision: bigint;
-}
 export interface PiiDeleteResult {
     shredded_at: bigint;
     key_destroyed: boolean;
 }
-export interface AuditRecord {
-    allowed: boolean;
-    requesting_principal: Principal;
-    pii_id: string;
-    operation: string;
-    timestamp: bigint;
-    field_id: string;
-    purpose: string;
+export interface ClubMediaAuthority {
+    move_id: string;
+    authority?: Principal;
+    revision: bigint;
 }
 export interface Request__1 {
     account_id: string;
@@ -733,6 +743,15 @@ export type Scope = {
         authority: Principal;
     };
 };
+export interface AuditRecord {
+    allowed: boolean;
+    requesting_principal: Principal;
+    pii_id: string;
+    operation: string;
+    timestamp: bigint;
+    field_id: string;
+    purpose: string;
+}
 export interface AuditFilter {
     opt_from_ts?: bigint;
     opt_to_ts?: bigint;
@@ -762,7 +781,7 @@ export enum Feature {
 }
 export interface pii_access_controlInterface extends MainInterface {
 }
-import type { AppAdminNameKey as _AppAdminNameKey, AppAdminNamePreparation as _AppAdminNamePreparation, Attribution as _Attribution, AuditFilter as _AuditFilter, ClubMediaAuthority as _ClubMediaAuthority, Configuration as _Configuration, Count as _Count, Day as _Day, EncryptedPii as _EncryptedPii, Feature as _Feature, PiiDeleteResult as _PiiDeleteResult, PiiRecoveryNameProof as _PiiRecoveryNameProof, Pilot as _Pilot, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3, Scope as _Scope } from "./declarations/pii_access_control.did";
+import type { AppAdminNameKey as _AppAdminNameKey, AppAdminNamePreparation as _AppAdminNamePreparation, Attribution as _Attribution, AuditFilter as _AuditFilter, ClubMediaAuthority as _ClubMediaAuthority, Configuration as _Configuration, Count as _Count, Day as _Day, EncryptedPii as _EncryptedPii, Feature as _Feature, PiiDeleteResult as _PiiDeleteResult, PiiRecoveryNameProof as _PiiRecoveryNameProof, Pilot as _Pilot, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3, Scope as _Scope, VersionedNameRow as _VersionedNameRow } from "./declarations/pii_access_control.did";
 export class Pii_access_control implements pii_access_controlInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async activate_private_name_preparation(arg0: Request): Promise<{
@@ -1339,6 +1358,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.read_removed_private_club_name_receipt(arg0, arg1, arg2);
         return from_candid_variant_n42(result);
     }
+    async read_versioned_club_names(arg0: Array<string>, arg1: PrivateNameScope): Promise<{
+        __kind__: "Ok";
+        Ok: Array<VersionedNameRow>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_versioned_club_names(arg0, arg1);
+        return from_candid_variant_n44(result);
+    }
     async read_vetkeys_cost_pilot(arg0: bigint, arg1: bigint): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1350,7 +1379,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.read_vetkeys_cost_pilot(arg0, arg1);
-        return from_candid_variant_n44(result);
+        return from_candid_variant_n45(result);
     }
     async refresh_private_app_admin_name_lifecycle(arg0: Principal, arg1: Uint8Array, arg2: Uint8Array): Promise<{
         __kind__: "Ok";
@@ -1472,6 +1501,16 @@ export class Pii_access_control implements pii_access_controlInterface {
         const result = await this.actor.save_dev_pii_recovery_wrap(to_candid_Scope_n25(arg0), to_candid_opt_n27(arg1), arg2);
         return from_candid_variant_n1(result);
     }
+    async save_versioned_club_name(arg0: PrivateNameScope, arg1: bigint, arg2: Uint8Array, arg3: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.save_versioned_club_name(arg0, arg1, arg2, arg3);
+        return from_candid_variant_n1(result);
+    }
     async seal_account_removal(arg0: Request__1): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
@@ -1509,7 +1548,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_club_media_authority(arg0, to_candid_opt_n57(arg1), arg2, arg3);
+        const result = await this.actor.set_club_media_authority(arg0, to_candid_opt_n58(arg1), arg2, arg3);
         return from_candid_variant_n22(result);
     }
     async set_competition_domain_canister(arg0: Principal): Promise<{
@@ -1533,7 +1572,7 @@ export class Pii_access_control implements pii_access_controlInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_private_media_authority(arg0, to_candid_opt_n57(arg1), arg2, arg3);
+        const result = await this.actor.set_private_media_authority(arg0, to_candid_opt_n58(arg1), arg2, arg3);
         return from_candid_variant_n37(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
@@ -1570,8 +1609,8 @@ export class Pii_access_control implements pii_access_controlInterface {
 function from_candid_AppAdminNamePreparation_n31(value: _AppAdminNamePreparation): AppAdminNamePreparation {
     return from_candid_record_n32(value);
 }
-function from_candid_Attribution_n55(value: _Attribution): Attribution {
-    return from_candid_variant_n56(value);
+function from_candid_Attribution_n56(value: _Attribution): Attribution {
+    return from_candid_variant_n57(value);
 }
 function from_candid_ClubMediaAuthority_n23(value: _ClubMediaAuthority): ClubMediaAuthority {
     return from_candid_record_n24(value);
@@ -1579,14 +1618,14 @@ function from_candid_ClubMediaAuthority_n23(value: _ClubMediaAuthority): ClubMed
 function from_candid_Configuration_n18(value: _Configuration): Configuration {
     return from_candid_record_n19(value);
 }
-function from_candid_Count_n51(value: _Count): Count {
-    return from_candid_record_n52(value);
+function from_candid_Count_n52(value: _Count): Count {
+    return from_candid_record_n53(value);
 }
-function from_candid_Day_n48(value: _Day): Day {
-    return from_candid_record_n49(value);
+function from_candid_Day_n49(value: _Day): Day {
+    return from_candid_record_n50(value);
 }
-function from_candid_Feature_n53(value: _Feature): Feature {
-    return from_candid_variant_n54(value);
+function from_candid_Feature_n54(value: _Feature): Feature {
+    return from_candid_variant_n55(value);
 }
 function from_candid_opt_n12(value: [] | [Uint8Array]): Uint8Array | null {
     return value.length === 0 ? null : value[0];
@@ -1600,7 +1639,7 @@ function from_candid_opt_n33(value: [] | [_EncryptedPii]): EncryptedPii | null {
 function from_candid_opt_n43(value: [] | [_Receipt__1]): Receipt__1 | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n46(value: [] | [_Pilot]): Pilot | null {
+function from_candid_opt_n47(value: [] | [_Pilot]): Pilot | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_record_n19(value: {
@@ -1669,7 +1708,7 @@ function from_candid_record_n38(value: {
         revision: value.revision
     };
 }
-function from_candid_record_n45(value: {
+function from_candid_record_n46(value: {
     pilot: [] | [_Pilot];
     daily: Array<_Day>;
 }): {
@@ -1677,11 +1716,11 @@ function from_candid_record_n45(value: {
     daily: Array<Day>;
 } {
     return {
-        pilot: record_opt_to_undefined(from_candid_opt_n46(value.pilot)),
-        daily: from_candid_vec_n47(value.daily)
+        pilot: record_opt_to_undefined(from_candid_opt_n47(value.pilot)),
+        daily: from_candid_vec_n48(value.daily)
     };
 }
-function from_candid_record_n49(value: {
+function from_candid_record_n50(value: {
     day: bigint;
     counts: Array<_Count>;
 }): {
@@ -1690,10 +1729,10 @@ function from_candid_record_n49(value: {
 } {
     return {
         day: value.day,
-        counts: from_candid_vec_n50(value.counts)
+        counts: from_candid_vec_n51(value.counts)
     };
 }
-function from_candid_record_n52(value: {
+function from_candid_record_n53(value: {
     feature: _Feature;
     submitted: bigint;
     confirmed: bigint;
@@ -1705,10 +1744,10 @@ function from_candid_record_n52(value: {
     attribution: Attribution;
 } {
     return {
-        feature: from_candid_Feature_n53(value.feature),
+        feature: from_candid_Feature_n54(value.feature),
         submitted: value.submitted,
         confirmed: value.confirmed,
-        attribution: from_candid_Attribution_n55(value.attribution)
+        attribution: from_candid_Attribution_n56(value.attribution)
     };
 }
 function from_candid_variant_n1(value: {
@@ -2087,6 +2126,25 @@ function from_candid_variant_n42(value: {
     } : value;
 }
 function from_candid_variant_n44(value: {
+    Ok: Array<_VersionedNameRow>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<VersionedNameRow>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n45(value: {
     Ok: {
         pilot: [] | [_Pilot];
         daily: Array<_Day>;
@@ -2105,7 +2163,7 @@ function from_candid_variant_n44(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_record_n45(value.Ok)
+        Ok: from_candid_record_n46(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2130,7 +2188,7 @@ function from_candid_variant_n5(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n54(value: {
+function from_candid_variant_n55(value: {
     private_record: null;
 } | {
     account_unlock: null;
@@ -2153,7 +2211,7 @@ function from_candid_variant_n54(value: {
 }): Feature {
     return "private_record" in value ? Feature.private_record : "account_unlock" in value ? Feature.account_unlock : "scoped_names" in value ? Feature.scoped_names : "private_media" in value ? Feature.private_media : "direct_message" in value ? Feature.direct_message : "thread" in value ? Feature.thread : "club_photos" in value ? Feature.club_photos : "admin_names" in value ? Feature.admin_names : "individual_names" in value ? Feature.individual_names : "club_names" in value ? Feature.club_names : value;
 }
-function from_candid_variant_n56(value: {
+function from_candid_variant_n57(value: {
     club: null;
 } | {
     unresolved: null;
@@ -2245,11 +2303,11 @@ function from_candid_variant_n9(value: {
 function from_candid_vec_n11(value: Array<[] | [Uint8Array]>): Array<Uint8Array | null> {
     return value.map((x)=>from_candid_opt_n12(x));
 }
-function from_candid_vec_n47(value: Array<_Day>): Array<Day> {
-    return value.map((x)=>from_candid_Day_n48(x));
+function from_candid_vec_n48(value: Array<_Day>): Array<Day> {
+    return value.map((x)=>from_candid_Day_n49(x));
 }
-function from_candid_vec_n50(value: Array<_Count>): Array<Count> {
-    return value.map((x)=>from_candid_Count_n51(x));
+function from_candid_vec_n51(value: Array<_Count>): Array<Count> {
+    return value.map((x)=>from_candid_Count_n52(x));
 }
 function to_candid_AuditFilter_n2(value: AuditFilter): _AuditFilter {
     return to_candid_record_n3(value);
@@ -2266,7 +2324,7 @@ function to_candid_opt_n34(value: Uint8Array | null): [] | [Uint8Array] {
 function to_candid_opt_n39(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n57(value: Principal | null): [] | [Principal] {
+function to_candid_opt_n58(value: Principal | null): [] | [Principal] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_record_n3(value: {

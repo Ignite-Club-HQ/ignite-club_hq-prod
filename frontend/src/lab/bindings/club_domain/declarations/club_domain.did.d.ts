@@ -298,6 +298,8 @@ export interface Job {
   'state' : string,
   'worker' : [] | [Principal],
 }
+export type Kind = { 'names' : null } |
+  { 'photos' : null };
 export interface Link {
   'id' : string,
   'sort_order' : number,
@@ -441,6 +443,14 @@ export interface Main {
     [string, string],
     { 'Ok' : boolean } |
       { 'Err' : string }
+  >,
+  'check_versioned_club_name_epoch' : ActorMethod<
+    [Principal, string, bigint],
+    boolean
+  >,
+  'check_versioned_gallery_epoch' : ActorMethod<
+    [Principal, string, bigint],
+    boolean
   >,
   'claim_email_job' : ActorMethod<
     [],
@@ -651,7 +661,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'erase_my_membership' : ActorMethod<[], { 'Ok' : null } | { 'Err' : string }>,
-  'execute' : ActorMethod<[string], Result__2>,
+  'execute' : ActorMethod<[string], Result__3>,
   'export_account_claims' : ActorMethod<
     [string, bigint, bigint],
     { 'Ok' : Array<Claimed> } |
@@ -1240,6 +1250,7 @@ export interface Main {
    * / Used by the upgrade workflow to confirm the link before release.
    */
   'pii_canister_status' : ActorMethod<[], [] | [Principal]>,
+  'plan_versioned_club_audience' : ActorMethod<[Scope], Result__2_2>,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -1264,6 +1275,10 @@ export interface Main {
     { 'Ok' : Season } |
       { 'Err' : string }
   >,
+  'publish_versioned_club_audience' : ActorMethod<
+    [Scope, bigint, Array<Submission>],
+    Result__2_1
+  >,
   'purge_club_snapshot' : ActorMethod<
     [string],
     { 'Ok' : bigint } |
@@ -1284,7 +1299,7 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'read_account_execute' : ActorMethod<[string], Result__2>,
+  'read_account_execute' : ActorMethod<[string], Result__3>,
   'read_account_find_pending_invite_by_email_hash' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [PendingInviteEmailHash] } |
@@ -1842,6 +1857,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_vault_erasure_scope' : ActorMethod<[string, [] | [string]], boolean>,
+  'read_versioned_club_audience' : ActorMethod<[Scope, bigint], Result__2>,
   'reconcile_competition_broadcast' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [number] } |
@@ -2627,6 +2643,7 @@ export interface PendingInviteEmailHash {
   'invite_id' : string,
   'club_id' : string,
 }
+export interface Personal { 'ciphertext' : Uint8Array, 'epoch' : bigint }
 export interface PitchFormation {
   'id' : string,
   'name' : string,
@@ -2643,6 +2660,11 @@ export interface PitchNotifyFlags {
   'coach' : boolean,
   'team_id' : string,
   'team_admin' : boolean,
+}
+export interface Plan {
+  'previous' : bigint,
+  'recipients' : Array<Principal>,
+  'current' : [] | [bigint],
 }
 export interface ProfileTeamHistoryEntry {
   'season_start_date' : string,
@@ -2740,7 +2762,13 @@ export type Result = { 'Ok' : Reservation } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Operation } |
   { 'Err' : string };
-export interface Result__2 { 'hasMore' : boolean, 'rows' : Array<Row> }
+export type Result__2 = { 'Ok' : [] | [Personal] } |
+  { 'Err' : string };
+export type Result__2_1 = { 'Ok' : Personal } |
+  { 'Err' : string };
+export type Result__2_2 = { 'Ok' : Plan } |
+  { 'Err' : string };
+export interface Result__3 { 'hasMore' : boolean, 'rows' : Array<Row> }
 export interface RoleGrant {
   'club' : [] | [string],
   'role' : string,
@@ -2760,6 +2788,7 @@ export interface RoleRequest {
   'decided_by' : [] | [Principal],
 }
 export type Row = Array<Cell>;
+export interface Scope { 'club' : string, 'kind' : Kind }
 export interface Season {
   'id' : string,
   'status' : string,
@@ -2810,6 +2839,10 @@ export interface State {
   'challenges' : Array<Challenge>,
   'roles' : Array<AccountRole>,
   'next_challenge' : bigint,
+}
+export interface Submission {
+  'ciphertext' : Uint8Array,
+  'recipient' : Principal,
 }
 export interface Team { 'id' : string, 'club' : string }
 export interface TeamCaptain { 'user' : Principal, 'team_id' : string }

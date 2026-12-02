@@ -4,6 +4,7 @@ import { IbeCiphertext } from "@icp-sdk/vetkeys";
 import type { FeatureBackendContext } from "./featureRouter";
 import { connectLivePiiAccessControl } from "./domains";
 import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, fetchAppAdminNameVetKey, prewarmPiiVerificationKey, clubNamePiiId, appAdminNamePiiId, appAdminNameGeneration, CLUB_NAME_SCHEME_PREFIX, APP_ADMIN_NAME_SCHEME_PREFIX } from "./piiVetKeys";
+import { readVersionedClubNames, saveVersionedClubName, versionedClubNameScope } from "./versionedClubNames";
 import { unwrapCandid } from "./features/candid";
 import type { PrivateProfileAuthorityResolver } from "./privateProfileAuthority";
 import type { PrivateProfileAudience } from './privateProfileAudience';
@@ -255,6 +256,25 @@ export async function refreshPrivateOwnClubNames(
   if (originals.length !== 1 || !original || original.pii_id !== subject || original.field_id !== FIELD || original.master_key_id !== 'vetkey-ibe-v1') throw new Error('Exact original private name required.');
   const originalBytes = Uint8Array.from(original.ciphertext);
   if (!originalBytes.length || originalBytes.length > 4096) throw new Error('Bounded original private name required.');
+  if (versionedClubNameScope(ctx, clubs[0])) {
+    const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
+    active();
+    const key = keys.get(subject);
+    if (!key) throw new Error('Original private name unavailable.');
+    const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
+    try {
+      if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
+    } finally { clear.fill(0); }
+    const results = await Promise.allSettled(clubs.map(async club => {
+      const scope = versionedClubNameScope(ctx, club);
+      if (!scope) throw new Error('Versioned club name scope changed.');
+      await saveVersionedClubName(ctx, scope, originalBytes, value, active);
+    }));
+    active();
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    return;
+  }
   // Inspect saved copies FIRST. Re-encrypting a club name is randomized:
   // sending a new ciphertext for an already saved copy must be rejected by
   // the receiver's create-only rule. Skipping verified, existing copies also
@@ -388,9 +408,14 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   active();
   const wanted = new Set(subjects);
   if (rows.some(row => row.field_id !== field || !wanted.has(row.pii_id)) || new Set(rows.map(row => row.pii_id)).size !== rows.length) throw new Error("Invalid private profile response.");
-  const validRows = rows;
-  if (!validRows.length) return new Map();
-  if (audience && validRows.length !== subjects.length) throw new Error('Private-name audience did not authorize every candidate.');
+  if (!rows.length) return new Map();
+  if (audience && rows.length !== subjects.length) throw new Error('Private-name audience did not authorize every candidate.');
+  const v2Scope = audience?.kind === 'club' && field === FIELD ? versionedClubNameScope(ctx, audience.resource) : undefined;
+  const out = v2Scope?.authority.toText() === audience?.authority.toText() && v2Scope && audience
+    ? await readVersionedClubNames(ctx, subjects, audience, active) : new Map<string, string>();
+  active();
+  const validRows = rows.filter(row => !out.has(row.pii_id));
+  if (!validRows.length) return out;
   const clubRows = validRows.filter(row => row.master_key_id?.startsWith('vetkey-club-names-'));
   if (clubRows.length && (!audience || audience.kind !== 'club' || field !== FIELD || clubRows.some(row => row.master_key_id !== `${CLUB_NAME_SCHEME_PREFIX}${audience.resource}`))) throw new Error('Invalid club name key scope.');
   const adminRows = validRows.filter(row => row.master_key_id?.startsWith(APP_ADMIN_NAME_SCHEME_PREFIX));
@@ -446,7 +471,6 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== validRows.length) throw new Error('Private-name keys were not authorized.');
   active();
   phase('decrypt');
-  const out = new Map<string, string>();
   const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const row of validRows) {
     const key = clubRows.includes(row) ? clubKey : adminRows.includes(row) ? adminKey?.key : keys.get(row.pii_id);

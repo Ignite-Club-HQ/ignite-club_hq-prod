@@ -247,9 +247,11 @@ export function IcpUploadPhotoSheet({
             // media_metadata canister validates storage_path length, and an
             // Internet Identity principal in the path pushes it over the
             // limit (register_asset fails with "Invalid asset").
-            const storagePath = `clubs/${clubId}/${Date.now()}-${Math.random()
+            const leaf = `${Date.now()}-${Math.random()
               .toString(36)
               .slice(2, 10)}.${mimeToExtension(mime)}`;
+            const { galleryUploadPath } = await import("@/live/versionedGallery");
+            const storagePath = !isVideo && !competitionId ? galleryUploadPath(ctx, clubId, leaf) : `clubs/${clubId}/${leaf}`;
             const uploaded = await tryUploadMediaToBlobStore({
               context: ctx,
               storagePath,

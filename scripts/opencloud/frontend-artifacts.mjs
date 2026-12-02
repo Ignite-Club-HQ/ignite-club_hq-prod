@@ -48,6 +48,11 @@ export function buildFrontend(workDirectory, peerConfig) {
     IGNITE_CANISTER_SOURCE_DIR: path.join(work, 'frontend-dist'),
     IGNITE_CANISTER_OUTPUT_DIR: path.join(work, 'frontend-assets'),
   });
+  if (process.env.OPENCLOUD_DEV_VERSIONED_PII_REHEARSAL === '1') {
+    if (config.environment !== 'opencloud-dev') throw Error('Versioned PII rehearsal requires the pinned DEV artifact');
+    env.IGNITE_LIVE_DEV_VERSIONED_NAMES = '1';
+    env.IGNITE_LIVE_DEV_VERSIONED_GALLERY = '1';
+  }
   const run = (cmd, args) => {
     const result = spawnSync(cmd, args, { cwd: frontend, env, stdio: 'inherit' });
     if (result.status !== 0) throw Error('Isolated frontend artifact build failed');

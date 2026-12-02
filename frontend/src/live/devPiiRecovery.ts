@@ -8,6 +8,7 @@ import { connectLivePiiAccessControl } from './domains';
 import type { FeatureBackendContext } from './featureRouter';
 import { candidOpt, unwrapCandid, type ActorCalls } from './features/candid';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
+import { opencloudEnvironment } from './opencloudEnvironment';
 
 const recoveryRelay = 'ekzhk-jaaaa-aaac5-aadya-cai';
 const domain = 'ignite-opencloud-dev-pii-recovery-wrap-v1';
@@ -30,7 +31,14 @@ function withDeadline<T>(work: Promise<T>): Promise<T> {
   ]).finally(() => window.clearTimeout(timer));
 }
 
-function getRoot(ctx: FeatureBackendContext, slot: NonNullable<ReturnType<typeof devNativeVetKeySlot>>) {
+/** Shared PII root for native recovery and the DEV versioned format. */
+export function getDevPiiWrappingKey(ctx: FeatureBackendContext) {
+  if (opencloudEnvironment() !== 'opencloud-dev' || ctx.target.host !== 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net' ||
+      ctx.target.canisterIds.identity_access !== 'h5lly-yyaaa-aaac5-aadqq-cai' ||
+      !knownRelays.has(ctx.target.canisterIds.pii_access_control) || ctx.identity.getPrincipal().isAnonymous()) {
+    throw new Error('PII recovery authority unavailable');
+  }
+  const slot = devNativeVetKeySlot(ctx.identity, ctx.target, recoveryRelay, { kind: 'pii-recovery' });
   const promise = roots.get(ctx.identity);
   if (promise) return promise;
   const pending = connectLivePiiAccessControl({
@@ -64,7 +72,7 @@ export function devPiiRecovery(
   async function keyMaterial() {
     await slot.assertActive?.();
     active();
-    const root = await getRoot(ctx, slot);
+    const root = await getDevPiiWrappingKey(ctx);
     const material = await (await root.unlock()).asDerivedKeyMaterial();
     active();
     return material;

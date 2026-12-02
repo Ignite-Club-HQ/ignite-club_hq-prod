@@ -372,6 +372,11 @@ export interface Main {
     { 'Ok' : [] | [Receipt__1] } |
       { 'Err' : string }
   >,
+  'read_versioned_club_names' : ActorMethod<
+    [Array<string>, PrivateNameScope],
+    { 'Ok' : Array<VersionedNameRow> } |
+      { 'Err' : string }
+  >,
   'read_vetkeys_cost_pilot' : ActorMethod<
     [bigint, bigint],
     { 'Ok' : { 'pilot' : [] | [Pilot], 'daily' : Array<Day> } } |
@@ -434,6 +439,11 @@ export interface Main {
   >,
   'save_dev_pii_recovery_wrap' : ActorMethod<
     [Scope, [] | [PiiRecoveryNameProof], Uint8Array],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'save_versioned_club_name' : ActorMethod<
+    [PrivateNameScope, bigint, Uint8Array, Uint8Array],
     { 'Ok' : null } |
       { 'Err' : string }
   >,
@@ -547,6 +557,11 @@ export interface Request__1 {
 export type Scope = { 'club_photo' : string } |
   { 'own_display_name' : null } |
   { 'club_name' : { 'club' : string, 'authority' : Principal } };
+export interface VersionedNameRow {
+  'ciphertext' : Uint8Array,
+  'subject' : Principal,
+  'epoch' : bigint,
+}
 export interface _SERVICE extends Main {}
 export declare const idlFactory: IDL.InterfaceFactory;
 export declare const init: (args: { IDL: typeof IDL }) => IDL.Type[];

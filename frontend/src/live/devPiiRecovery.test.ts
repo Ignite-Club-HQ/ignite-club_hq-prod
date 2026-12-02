@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('./domains', () => ({ connectLivePiiAccessControl: mocks.connect }));
+vi.mock('./opencloudEnvironment', () => ({ opencloudEnvironment: () => 'opencloud-dev' }));
 vi.mock('./devNativeVetKeyCache', () => ({ devNativeVetKeySlot: mocks.slot }));
 vi.mock('./accountWrappingKey', () => ({
   AccountWrappingKey: class {
@@ -37,8 +38,9 @@ const actor = { read_dev_pii_recovery_wrap: mocks.read, save_dev_pii_recovery_wr
 const context: FeatureBackendContext = {
   identity: { getPrincipal: () => principal, transformRequest: async request => request },
   target: {
-    provider: 'icp', alias: 'fixture', host: 'https://synthetic.invalid',
-    networkKind: 'cloud_engine', deploymentClass: 'cloud_engine', canisterIds: { pii_access_control: relay },
+    provider: 'icp', alias: 'fixture', host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
+    networkKind: 'cloud_engine', deploymentClass: 'cloud_engine',
+    canisterIds: { pii_access_control: relay, identity_access: 'h5lly-yyaaa-aaac5-aadqq-cai' },
   },
 };
 const photo = () => devPiiRecovery(context, relay, actor, { club_photo: 'test-club' }, input, async () => publicKey)!;
@@ -56,7 +58,7 @@ beforeEach(() => {
 });
 
 it('shares one recovery object across owning relays while binding wraps to their source', async () => {
-  const other = { ...context, target: { ...context.target, canisterIds: { pii_access_control: otherRelay } } };
+  const other = { ...context, target: { ...context.target, canisterIds: { ...context.target.canisterIds, pii_access_control: otherRelay } } };
   const names = devPiiRecovery(other, otherRelay, actor, { own_display_name: null }, input, async () => publicKey)!;
   await expect(Promise.all([photo().restore(), names.restore()]).then(keys => keys.map(key => key?.serialize())))
     .resolves.toEqual([fixtureKey.serialize(), fixtureKey.serialize()]);
