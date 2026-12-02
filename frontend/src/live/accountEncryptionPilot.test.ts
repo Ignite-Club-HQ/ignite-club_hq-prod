@@ -4,6 +4,7 @@ import { Principal } from '@icp-sdk/core/principal';
 import { describe, expect, it, vi } from 'vitest';
 import { AccountEncryptionPilot, accountUnlockInput, accountUnlockMessage } from './accountEncryptionPilot';
 import { retirePrivateProfileSession } from './privateProfileSession';
+import { deviceApprovalCode, parseDeviceApproval, recoveryCode, recoverySeed } from './accountEncryptionDeviceCodes';
 import type { MyEncryptionDevices } from '@/lab/bindings/identity_access/declarations/identity_access.did.js';
 import type { EncryptionUnlockProof } from '@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js';
 
@@ -93,6 +94,32 @@ describe('DEV account encryption pilot client', () => {
     await expect(session.unlock(signer, 2n)).rejects.toThrow('Trusted encryption device required');
     expect(relay.get_account_unlock_vetkey).toHaveBeenCalledTimes(1);
     session.close();
+  });
+
+  it('requires the new device and the chosen trusted device for a one-time approval', async () => {
+    const { session, signer, identity } = fixture();
+    identity.change_my_encryption_devices.mockResolvedValue({ Ok: {} });
+    const newDevice = Ed25519KeyIdentity.generate(new Uint8Array(32).fill(31));
+    const request = await session.requestDeviceApproval(newDevice, signer.getPublicKey().toRaw());
+    const parsed = parseDeviceApproval(deviceApprovalCode(request));
+    expect(parsed).toEqual(request);
+    await expect(session.approveDevice({ ...parsed, revision: 2n }, signer)).rejects.toThrow('expired');
+    const forged = { ...parsed, signature: Uint8Array.from(parsed.signature) };
+    forged.signature[0] ^= 1;
+    await expect(session.approveDevice(forged, signer)).rejects.toThrow('Invalid device approval');
+    expect(identity.change_my_encryption_devices).not.toHaveBeenCalled();
+    await session.approveDevice(parsed, signer);
+    expect(identity.change_my_encryption_devices).toHaveBeenCalledWith(expect.objectContaining({
+      change: { Add: { device: newDevice.getPublicKey().toRaw() } }, device_signature: [request.signature],
+    }));
+    session.close();
+  });
+
+  it('keeps recovery codes separate from portable public approval requests', () => {
+    const seed = new Uint8Array(32).fill(77);
+    expect(recoverySeed(recoveryCode(seed))).toEqual(seed);
+    expect(() => parseDeviceApproval(recoveryCode(seed))).toThrow('Invalid encryption device code');
+    expect(() => recoverySeed('IGR1-' + 'X'.repeat(43))).toThrow('Invalid encryption device code');
   });
 
   it('resumes a verified current device key without a new paid derivation', async () => {

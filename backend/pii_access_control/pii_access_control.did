@@ -265,6 +265,7 @@ type Main =
        Err: text;
        Ok: ClubMediaAuthority;
      });
+   read_dev_cached_pii_audience_access: (kind: text, scope: text) -> (bool);
    read_dev_private_club_name_replica_coverage: (subjects: vec principal,
     club: text) ->
     (variant {

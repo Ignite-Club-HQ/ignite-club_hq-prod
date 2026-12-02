@@ -365,6 +365,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : ClubMediaAuthority, 'Err' : IDL.Text })],
         [],
       ),
+    'read_dev_cached_pii_audience_access' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Bool],
+        [],
+      ),
     'read_dev_private_club_name_replica_coverage' : IDL.Func(
         [IDL.Vec(IDL.Principal), IDL.Text],
         [

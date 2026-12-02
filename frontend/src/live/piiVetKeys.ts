@@ -12,7 +12,8 @@ import type { FeatureBackendContext } from "./featureRouter";
 import type { PrivateProfileAudience } from './privateProfileAudience';
 import { unwrapCandid } from "./features/candid";
 import { readSharedVetKeyMaterialsConcurrently } from "./sharedVetKeyReadParallel";
-import { clearDeviceCachedPhotos, forgetStoredClubKey, loadStoredClubKey, storeClubKey } from "./deviceMediaCache";
+import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from "./deviceMediaCache";
+import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
 
 /**
  * Client-side vetKeys (IBE) cryptography for pii_access_control.
@@ -38,6 +39,17 @@ import { clearDeviceCachedPhotos, forgetStoredClubKey, loadStoredClubKey, storeC
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+
+function readDeviceKey(canister: string, principal: string, slot: string) {
+  return usesProtectedPiiDeviceCache(canister) ? loadAuthorizedDevicePiiKey(canister, principal, slot) : loadStoredClubKey(canister, principal, slot);
+}
+
+function saveDeviceKey(canister: string, principal: string, slot: string, key: VetKey) {
+  const bytes = key.serialize();
+  if (usesProtectedPiiDeviceCache(canister)) {
+    void storeAuthorizedDevicePiiKey(canister, principal, slot, bytes).finally(() => bytes.fill(0));
+  } else storeClubKey(canister, principal, slot, bytes);
+}
 
 /** IBE identity bytes for a record. Mirrors ibeIdentity in main.mo. */
 export function piiIbeIdentity(piiId: string, fieldId: string): Uint8Array {
@@ -121,7 +133,8 @@ export async function fetchClubNameVetKey(
   let pending = clubNameKeyCache.get(cacheId);
   if (!pending) {
     pending = (async () => {
-      const stored = loadStoredClubKey(cid, principal, slot);
+      const stored = await readDeviceKey(cid, principal, slot);
+      active();
       if (stored) {
         try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
       }
@@ -138,7 +151,7 @@ export async function fetchClubNameVetKey(
       active();
       const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, piiIbeIdentity(piiId, 'display_name'));
       active();
-      storeClubKey(cid, principal, slot, key.serialize());
+      saveDeviceKey(cid, principal, slot, key);
       return key;
     })();
     if (clubNameKeyCache.size >= 64) {
@@ -265,7 +278,12 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
       const cid = canisterId.toText();
       const principal = ctx.identity.getPrincipal().toText();
       // Device-stored key (30 days) skips the slow, paid derivation.
-      const stored = loadStoredClubKey(cid, principal, clubId);
+      const stored = await readDeviceKey(cid, principal, clubId);
+      if (stored && usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access('club_media', clubId)) {
+        stored.fill(0);
+        throw new Error('Club photo access changed');
+      }
+      if (piiKeyGeneration !== generation) throw new Error("Photo account changed during unlock");
       if (stored) {
         try {
           return VetKey.deserialize(stored);
@@ -288,7 +306,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
         verificationKey,
         piiIbeIdentity(clubMediaPiiId(clubId), CLUB_MEDIA_FIELD),
       );
-      storeClubKey(cid, principal, clubId, key.serialize());
+      saveDeviceKey(cid, principal, clubId, key);
       return key;
     })();
     clubMediaKeyCache.set(cacheKey, pending);
@@ -404,7 +422,11 @@ export async function fetchPiiVetKeys(
   fieldId: string,
   options: { fresh?: boolean; assertActive?: () => void; audience?: PrivateProfileAudience; retainOwnKey?: boolean } = {},
 ): Promise<Map<string, VetKey>> {
-  const active = options.assertActive ?? (() => {});
+  const generation = piiKeyGeneration;
+  const active = () => {
+    options.assertActive?.();
+    if (generation !== piiKeyGeneration) throw new Error('PII key session changed');
+  };
   if (options.audience) {
     if (fieldId !== 'display_name') throw new Error('Private-name audiences cannot unlock another field.');
     options = { ...options, fresh: true, audience: { ...options.audience } };
@@ -420,24 +442,27 @@ export async function fetchPiiVetKeys(
   active();
   const cid = canisterId.toText();
   const principal = ctx.identity.getPrincipal().toText();
+  // Legacy per-photo/file ciphertext has no separate fresh access check on
+  // the byte route. Keep its keys in memory on DEV rather than restoring them.
+  const preserve = retain && !(usesProtectedPiiDeviceCache(cid) && (fieldId === 'blob' || !options.retainOwnKey));
   // Device-stored keys (30 days, kept through sign-out) skip the paid
   // derivation — previously every app open re-derived every visible name.
   const memoryKey = (id: string) => `${ctx.target.host}|${cid}|${principal}|${fieldId}\u001f${id}`;
   const storeKey = (id: string) => `pii:${fieldId}:${id}`;
   // Private profile reads re-read their ciphertext every time; a retained key
   // copy only skips the derivation step, never the authorized read.
-  for (const id of piiIds) {
-    if (options.fresh && !retain) continue;
+  if (preserve) await Promise.all([...new Set(piiIds)].map(async id => {
     const memKey = memoryKey(id);
-    if (vetKeyCache.has(memKey)) continue;
-    const stored = loadStoredClubKey(cid, principal, storeKey(id));
-    if (!stored) continue;
+    if (vetKeyCache.has(memKey)) return;
+    const stored = await readDeviceKey(cid, principal, storeKey(id));
+    active();
+    if (!stored) return;
     try {
       vetKeyCache.set(memKey, VetKey.deserialize(stored));
     } catch {
       forgetStoredClubKey(cid, principal, storeKey(id));
     }
-  }
+  }));
   const missing = [...new Set(piiIds)].filter((id) => (options.fresh && !retain) || !vetKeyCache.has(memoryKey(id)));
   if (missing.length === 0) {
     for (const id of piiIds) { const key = vetKeyCache.get(memoryKey(id)); if (key) out.set(id, key); }
@@ -479,7 +504,7 @@ export async function fetchPiiVetKeys(
       if (options.fresh && !retain) out.set(chunk[i], vetKey);
       else {
         vetKeyCache.set(memoryKey(chunk[i]), vetKey);
-        if (retain) storeClubKey(cid, principal, storeKey(chunk[i]), vetKey.serialize());
+        if (preserve) saveDeviceKey(cid, principal, storeKey(chunk[i]), vetKey);
       }
     }
   }
@@ -595,11 +620,17 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
   const cacheKey = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control ?? ''}|${principal}|${sharedKeySlot(a)}`;
   let pending = sharedKeyCache.get(cacheKey);
   if (!pending) {
+    const generation = piiKeyGeneration;
     pending = (async () => {
       const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
       const cid = canisterId.toText();
       const slot = sharedKeySlot(a);
-      const stored = loadStoredClubKey(cid, principal, slot);
+      const stored = await readDeviceKey(cid, principal, slot);
+      if (stored && usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access(a.kind, a.scope)) {
+        stored.fill(0);
+        throw new Error('Shared audience access changed');
+      }
+      if (generation !== piiKeyGeneration) throw new Error('Shared audience key session changed');
       if (stored) {
         try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
       }
@@ -615,7 +646,8 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
         }).get_shared_audience_vetkey(a.kind, a.scope, transport.publicKeyBytes()), 'Unlock shared details'),
       );
       const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, piiIbeIdentity(sharedAudiencePiiId(a), SHARED_FIELD));
-      storeClubKey(cid, principal, slot, key.serialize());
+      if (generation !== piiKeyGeneration) throw new Error('Shared audience key session changed');
+      saveDeviceKey(cid, principal, slot, key);
       return key;
     })();
     if (sharedKeyCache.size >= 128) {
@@ -623,7 +655,7 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
       if (oldest !== undefined) sharedKeyCache.delete(oldest);
     }
     sharedKeyCache.set(cacheKey, pending);
-    pending.catch(() => sharedKeyCache.delete(cacheKey));
+    void pending.catch(() => { if (sharedKeyCache.get(cacheKey) === pending) sharedKeyCache.delete(cacheKey); });
   }
   return pending;
 }

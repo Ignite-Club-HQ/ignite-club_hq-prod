@@ -83,6 +83,13 @@ pub(super) struct MyEncryptionDevices {
     pilot_revision: u64,
 }
 
+#[derive(Clone, Debug, CandidType, Deserialize, PartialEq, Eq)]
+pub(super) struct DmEncryptionRecipient {
+    principal: Principal,
+    account: String,
+    generation: u64,
+}
+
 fn on_dev() -> bool {
     fresh_dev_build()
         && ic_cdk::api::canister_self().to_text() == "h5lly-yyaaa-aaac5-aadqq-cai"
@@ -136,9 +143,10 @@ async fn approved_member(subject: Principal) -> Outcome<(Account, DevicePilot)> 
         .map_err(|_| "Encryption club membership unavailable")?;
     let member: bool = response.candid().map_err(|_| "Invalid encryption club membership")?;
     let current = eligible_account(subject)?;
-    if !member || first.id != current.id || first.version != current.version || pilot().as_ref() != Some(&config) {
-        return Err("Current pilot club membership required".into());
+    if first.id != current.id || first.version != current.version || pilot().as_ref() != Some(&config) {
+        return Err("Encryption account or pilot changed".into());
     }
+    if !member { return Err("Current pilot club membership required".into()); }
     Ok((current, config))
 }
 
@@ -167,6 +175,33 @@ fn configure_encryption_device_pilot(club: String, authority: Principal, active:
 async fn read_my_encryption_devices() -> Outcome<MyEncryptionDevices> {
     let (account, config) = approved_member(ic_cdk::api::msg_caller()).await?;
     Ok(MyEncryptionDevices { registry: load(&account.id), pilot_revision: config.revision, account_id: account.id })
+}
+
+// Only the two exact DEV messaging authorities may resolve their DM roster.
+// This gives a writer a public encryption identity even for an offline peer
+// who's yet to enroll. No private device information or key is returned.
+#[ic_cdk::update]
+async fn read_dev_dm_encryption_recipients(first: Principal, second: Principal) -> Outcome<Option<Vec<DmEncryptionRecipient>>> {
+    if !on_dev() || !matches!(ic_cdk::api::msg_caller().to_text().as_str(),
+        "gzgek-byaaa-aaac5-aadwq-cai" | "f4s7b-4qaaa-aaac5-aad5a-cai") || first == second {
+        return Err("Pinned DEV DM authority and two distinct participants required".into());
+    }
+    let (a, config) = match approved_member(first).await {
+        Err(error) if error == "Current pilot club membership required" || error == "Encryption device pilot unavailable" => return Ok(None),
+        result => result?,
+    };
+    let (b, second_config) = match approved_member(second).await {
+        Err(error) if error == "Current pilot club membership required" => return Ok(None),
+        result => result?,
+    };
+    let current = eligible_account(first)?;
+    if a.id == b.id || current.id != a.id || current.version != a.version || config != second_config {
+        return Err("DM encryption audience changed".into());
+    }
+    Ok(Some(vec![
+        DmEncryptionRecipient { principal: first, generation: load(&a.id).key_generation.max(1), account: a.id },
+        DmEncryptionRecipient { principal: second, generation: load(&b.id).key_generation.max(1), account: b.id },
+    ]))
 }
 
 fn next(value: u64) -> Outcome<u64> {

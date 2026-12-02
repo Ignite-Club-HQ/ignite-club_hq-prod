@@ -1435,6 +1435,32 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  // A trusted device may reuse a protected local key only after an
+  // authoritative membership read. This path never derives or returns a key.
+  public shared ({ caller }) func read_dev_cached_pii_audience_access(kind : Text, scope : Text) : async Bool {
+    if (not isDevCostPilotAuthority() or caller.isAnonymous() or scope == "" or scope.size() > 512) return false;
+    if (not removalReceiver.enter(caller)) return false;
+    try {
+      await admitAccount(caller);
+      let initial = mediaAuthEpoch;
+      let configured = club_domain_canister;
+      let allowed = if (kind == "club_media") {
+        if (not validMediaClub(scope) or isFenced(scope)) return false;
+        let binding = mediaAuthority(scope);
+        let ?id = (switch (binding.authority) { case (?authority) ?authority; case null configured }) else return false;
+        let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(id.toText());
+        let member = await (with timeout = 8) club.read_has_club_membership(caller, scope);
+        member and not isFenced(scope) and mediaAuthority(scope) == binding
+      } else {
+        if (kind != "clubchildren" and kind != "teamnames" and kind != "vaultrole") return false;
+        let ?id = configured else return false;
+        let club : actor { read_has_pii_audience : shared (Principal, Text, Text) -> async Bool } = actor(id.toText());
+        await (with timeout = 8) club.read_has_pii_audience(caller, kind, scope)
+      };
+      allowed and not removalReceiver.denied(caller) and mediaAuthEpoch == initial and configured == club_domain_canister
+    } catch (_) { false } finally { removalReceiver.leave(caller) }
+  };
+
   public shared ({ caller }) func get_club_media_vetkey(
     club_id : Text,
     transport_public_key : Blob

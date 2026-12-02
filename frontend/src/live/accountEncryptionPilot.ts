@@ -11,6 +11,7 @@ import { connectLivePiiAccessControl } from './domains';
 import { opencloudEnvironment, opencloudPinnedTarget } from './opencloudEnvironment';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 import type { DeviceVaultMaterial, EncryptionVaultScope } from './accountEncryptionDeviceVault';
+import { retireProtectedPiiDeviceVault, useProtectedPiiDeviceVault } from './protectedPiiDeviceCache';
 
 const encoder = new TextEncoder();
 type Signer = Pick<Ed25519KeyIdentity, 'getPublicKey' | 'sign'>;
@@ -113,7 +114,7 @@ export class AccountEncryptionPilot {
       if (this.state?.account_id !== state.account_id || this.state.pilot_revision !== state.pilot_revision ||
           this.state.registry.revision !== state.registry.revision) this.keys.clear();
       this.state = state;
-      return state;
+    return state;
     }).catch(error => {
       this.keys.clear();
       this.state = undefined;
@@ -129,10 +130,39 @@ export class AccountEncryptionPilot {
     const transcript = deviceChangeMessage(this.scope, state.account_id, state.pilot_revision, proof);
     const signature = await signer.sign(transcript);
     const device_signature: DeviceChangeProof['device_signature'] = newDevice ? [await newDevice.sign(transcript)] : [];
+    await this.commitDeviceChange({ ...proof, signature, device_signature });
+  }
+
+  async requestDeviceApproval(device: Signer, approver: Uint8Array): Promise<DeviceApproval> {
+    const state = await this.refresh();
+    if (!this.enrolledDevice(state, approver)) throw new Error('Choose a trusted device for this sign-in');
+    const publicKey = devicePublicKey(device);
+    const proof = { revision: state.registry.revision, expires_at: expiresSoon(), change: { Add: { device: publicKey } }, signer: approver };
+    const signature = await device.sign(deviceChangeMessage(this.scope, state.account_id, state.pilot_revision, proof));
     this.active();
+    return { device: publicKey, approver, revision: proof.revision, expiresAt: proof.expires_at, signature };
+  }
+
+  async approveDevice(request: DeviceApproval, signer: Signer): Promise<void> {
+    const state = await this.refresh();
+    const signerKey = devicePublicKey(signer);
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    if (!this.enrolledDevice(state, signerKey) || !sameBytes(signerKey, request.approver) ||
+        request.revision !== state.registry.revision || request.expiresAt <= now || request.expiresAt > now + 120n) {
+      throw new Error('This device approval request has expired or names a different device');
+    }
+    const proof = { revision: request.revision, expires_at: request.expiresAt, change: { Add: { device: request.device } }, signer: request.approver };
+    const message = deviceChangeMessage(this.scope, state.account_id, state.pilot_revision, proof);
+    if (!Ed25519KeyIdentity.verify(request.signature, message, request.device)) throw new Error('Invalid device approval request');
+    await this.commitDeviceChange({ ...proof, signature: await signer.sign(message), device_signature: [request.signature] });
+  }
+
+  private async commitDeviceChange(proof: DeviceChangeProof): Promise<void> {
+    this.active();
+    retireProtectedPiiDeviceVault();
     this.keys.clear();
     this.state = undefined;
-    await unwrapCandid(this.identity.change_my_encryption_devices({ ...proof, signature, device_signature }), 'Update encryption devices');
+    await unwrapCandid(this.identity.change_my_encryption_devices(proof), 'Update encryption devices');
     this.active();
     await this.refresh();
   }
@@ -178,8 +208,40 @@ export class AccountEncryptionPilot {
   }
 
   private enrolledDevice(state: MyEncryptionDevices, device: Uint8Array) {
-    return state.registry.devices.find(entry => entry.public_key.length === device.length && entry.enrolled_by.compareTo(this.scope.principal) === 'eq' &&
-      Uint8Array.from(entry.public_key).every((value, index) => value === device[index]));
+    return state.registry.devices.find(entry => entry.enrolled_by.compareTo(this.scope.principal) === 'eq' && sameBytes(entry.public_key, device));
+  }
+
+  async prepareDeviceVault(seed: Uint8Array): Promise<DeviceVaultMaterial> {
+    const state = await this.refresh();
+    const signer = Ed25519KeyIdentity.generate(seed);
+    const key = await this.unlock(signer, state.registry.key_generation);
+    this.active();
+    if (this.state !== state) throw new Error('Encryption permissions changed');
+    return { signerSeed: Uint8Array.from(seed), serializedUnlock: key.serialize(), generation: state.registry.key_generation };
+  }
+
+  /** Install the cache only after the user used or saved a protected vault. */
+  async enablePiiDeviceCache(signer: Signer): Promise<void> {
+    const state = this.state ?? await this.refresh();
+    const key = await this.unlock(signer, state.registry.key_generation);
+    const raw = Uint8Array.from(key.deriveSymmetricKey('ignite-dev-protected-pii-v2', 32));
+    try {
+      const wrappingKey = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+      this.active();
+      if (this.state !== state) throw new Error('Encryption permissions changed');
+      const authority = this.identity;
+      const active = this.assertActive;
+      const principal = this.scope.principal.toText();
+      const device = devicePublicKey(signer);
+      useProtectedPiiDeviceVault({ principal, account: state.account_id, generation: state.registry.key_generation, key: wrappingKey,
+        authorize: async () => {
+          active();
+          const latest = await unwrapCandid(authority.read_my_encryption_devices(), 'Verify saved device');
+          active();
+          return latest.account_id === state.account_id && latest.pilot_revision === state.pilot_revision && latest.registry.key_generation === state.registry.key_generation &&
+            latest.registry.devices.some(row => row.enrolled_by.toText() === principal && sameBytes(row.public_key, device));
+        } });
+    } finally { raw.fill(0); }
   }
 
   async unlock(signer: Signer, generation?: bigint): Promise<VetKey> {
@@ -232,6 +294,12 @@ export class AccountEncryptionPilot {
   }
 }
 
+export type DeviceApproval = { device: Uint8Array; approver: Uint8Array; revision: bigint; expiresAt: bigint; signature: Uint8Array };
+
+export function sameBytes(a: Uint8Array | number[], b: Uint8Array): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
 /** Use the common base identity and PII authorities in both DEV groups. */
 export async function connectAccountEncryptionPilot(ctx: FeatureBackendContext): Promise<AccountEncryptionPilot> {
   const active = capturePrivateProfileSession();
@@ -252,12 +320,5 @@ export async function connectAccountEncryptionPilot(ctx: FeatureBackendContext):
     if (ctx.identity.getPrincipal().compareTo(principal) !== 'eq') throw new Error('Encryption account changed');
   };
   current();
-  const client = new AccountEncryptionPilot({ identity: identity.canisterId, relay: relay.canisterId, principal }, identity.actor, relay.actor, current);
-  try {
-    await client.refresh();
-    return client;
-  } catch (error) {
-    client.close();
-    throw error;
-  }
+  return new AccountEncryptionPilot({ identity: identity.canisterId, relay: relay.canisterId, principal }, identity.actor, relay.actor, current);
 }

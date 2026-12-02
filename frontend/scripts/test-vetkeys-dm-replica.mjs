@@ -54,14 +54,29 @@ try {
   writeFileSync(mock, `
     import Error "mo:core/Error";
     import Principal "mo:core/Principal";
+    import Array "mo:core/Array";
     persistent actor {
       var refused : ?Principal = null;
       var paidCounter : Nat64 = 0;
       var releasable : Bool = true;
+      var bobGeneration : Nat64 = 1;
       type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
       type Lease = { account_id : Text; account_version : Nat64; revision : Nat64; pilot_revision : Nat64; expires_at : Nat64 };
       public shared func refuse(subject : Principal) : async () { refused := ?subject };
       public shared func refuse_account_release() : async () { releasable := false };
+      public shared func rotate_bob_device() : async () { bobGeneration += 1 };
+      public shared ({ caller }) func read_dev_dm_encryption_recipients(a : Principal, b : Principal) : async {
+        #Ok : ?[{ principal : Principal; account : Text; generation : Nat64 }]; #Err : Text
+      } {
+        if (caller.toText() != "${messagingId.toText()}") return #Err("Untrusted caller");
+        let alice = Principal.fromText("${alice.toText()}");
+        let bob = Principal.fromText("${bob.toText()}");
+        if (a == b or (a != alice and a != bob) or (b != alice and b != bob)) return #Ok(null);
+        #Ok(?[a, b].map(func principal = {
+          principal; account = if (principal == alice) "fixture-account" else "fixture-bob";
+          generation = if (principal == alice) (1 : Nat64) else bobGeneration;
+        }))
+      };
       public shared ({ caller }) func consume_encryption_unlock(subject : Principal, transport : Blob, proof : Proof) : async { #Ok : Lease; #Err : Text } {
         if (caller.toText() != "${piiId.toText()}" or subject.toText() != "${alice.toText()}" or proof.generation != 1 or proof.counter <= paidCounter or transport.size() != 48) {
           return #Err("Fixture approval denied");
@@ -155,7 +170,7 @@ try {
   const env = (name, value) => ({ name, value });
   const common = [env("IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
-  const chatEnv = [...common, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
+  const chatEnv = [...common, env("IGNITE_DM_PII_AUTHORITY", piiId.toText()), env("IGNITE_DM_ACCOUNT_VETKEYS_DEV", "1")];
   await replica.updateCanisterSettings({ ...owner, canisterId: messagingId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: unknownId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: piiId, environmentVariables: [
@@ -198,6 +213,7 @@ try {
   }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
+    rotate_bob_device: I.Func([], [], []),
   }), identityId);
 
   denied(await as(unknown, governor).retire_dev_dm_mls());
@@ -366,6 +382,74 @@ try {
   const [newMessage] = ok(await as(chat, bob).read_dm_vetkeys(reopened, { latest: null }, 32n)).records;
   assert.equal(decoder.decode(await (await keyFor(bob, reopened)).decryptMessage(Uint8Array.from(newMessage.envelope.ciphertext), domain, scope)), message);
   assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, reopened);
+
+  const encodeEpoch = epoch => {
+    const wire = new Uint8Array(60);
+    wire.set(encoder.encode('IG DMEv1'));
+    new DataView(wire.buffer).setBigUint64(8, epoch);
+    return wire;
+  };
+  const makeWraps = recipients => recipients.map((recipient, at) => ({ recipient, ciphertext: new Uint8Array(200).fill(at + 1) }));
+  const [first] = ok(await as(chat, alice).plan_dm_account_audience(reopened));
+  assert.deepEqual(first.current, []);
+  assert.deepEqual(first.recipients.map(row => row.principal.toText()).sort(), [alice.toText(), bob.toText()].sort());
+  const signed = makeWraps(first.recipients);
+  denied(await as(chat, alice).publish_dm_account_audience(reopened, 0n, [signed[0], signed[0]]));
+  for (const forbidden of [outsider, admin, governor, Principal.anonymous()]) {
+    denied(await as(chat, forbidden).plan_dm_account_audience(reopened));
+    denied(await as(chat, forbidden).read_dm_account_audience(reopened, 1n, []));
+  }
+  const aliceWrap = ok(await as(chat, alice).publish_dm_account_audience(reopened, first.previous, signed));
+  assert.equal(aliceWrap.epoch, 1n);
+  const bobWrap = ok(await as(chat, bob).read_dm_account_audience(reopened, 1n, []));
+  assert.equal(bobWrap.account, 'fixture-bob');
+  assert.notDeepEqual(bobWrap.ciphertext, aliceWrap.ciphertext);
+  assert.deepEqual(ok(await as(chat, bob).publish_dm_account_audience(reopened, 0n, makeWraps(first.recipients))), bobWrap);
+  denied(await as(chat, alice).send_dm_vetkeys(reopened, { ...envelope, message_id: 'legacy-downgrade', ciphertext: newCiphertext }));
+  const accountMessage = { version: 3n, message_id: 'account-msg', ciphertext: encodeEpoch(1n) };
+  const savedAccountMessage = ok(await as(chat, alice).send_dm_vetkeys(reopened, accountMessage));
+  assert.deepEqual(ok(await as(chat, alice).send_dm_vetkeys(reopened, accountMessage)), savedAccountMessage);
+  await as(admission, governor).rotate_bob_device();
+  denied(await as(chat, alice).send_dm_vetkeys(reopened, { ...accountMessage, message_id: 'stale-generation' }));
+  denied(await as(chat, bob).read_dm_account_audience(reopened, 1n, []));
+  assert.deepEqual(ok(await as(chat, bob).read_dm_account_audience(reopened, 1n, ['account-msg'])), bobWrap);
+  const [rotated] = ok(await as(chat, alice).plan_dm_account_audience(reopened));
+  assert.equal(rotated.previous, 1n);
+  assert.deepEqual(rotated.current, []);
+  denied(await as(chat, alice).publish_dm_account_audience(reopened, rotated.previous, signed));
+  const newerWrap = ok(await as(chat, bob).publish_dm_account_audience(reopened, rotated.previous, makeWraps(rotated.recipients)));
+  assert.equal(newerWrap.generation, 2n);
+  assert.equal(newerWrap.epoch, 2n);
+  ok(await as(chat, bob).set_dm_vetkeys_reaction(reopened, 'account-msg', 1n, encodeEpoch(2n)));
+  assert.equal(ok(await as(chat, alice).read_dm_account_audience(reopened, 2n, ['account-msg'])).epoch, 2n);
+
+  const now = BigInt(await replica.getTime());
+  const due = now + 15_000n;
+  const scheduled = { version: 3n, message_id: 'account-scheduled', ciphertext: encodeEpoch(2n) };
+  const cancelled = { ...scheduled, message_id: 'account-cancelled' };
+  const obsolete = { ...scheduled, message_id: 'account-obsolete' };
+  const acceptedSchedule = ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled));
+  assert.deepEqual(ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled)), acceptedSchedule);
+  assert.deepEqual(acceptedSchedule.status, { Pending: null });
+  denied(await as(chat, governor).schedule_account_dm(reopened, due, scheduled));
+  denied(await as(chat, bob).read_my_account_dm_schedule(reopened, scheduled.message_id));
+  denied(await as(chat, alice).send_dm_vetkeys(reopened, scheduled));
+  ok(await as(chat, alice).schedule_account_dm(reopened, due, cancelled));
+  denied(await as(chat, bob).cancel_account_dm_schedule(reopened, cancelled.message_id));
+  ok(await as(chat, alice).cancel_account_dm_schedule(reopened, cancelled.message_id));
+  ok(await as(chat, alice).schedule_account_dm(reopened, due + 30_000n, obsolete));
+  assert.equal(ok(await as(chat, alice).list_my_account_dm_schedules(reopened, [])).rows.length, 3);
+  assert.deepEqual(ok(await as(chat, bob).list_my_account_dm_schedules(reopened, [])).rows, []);
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, scheduled.message_id)), []);
+  await replica.advanceTime(16_000);
+  await replica.tick(25);
+  assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, scheduled.message_id)).status, { Sent: null });
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, cancelled.message_id)), []);
+  await as(admission, governor).rotate_bob_device();
+  await replica.advanceTime(31_000);
+  await replica.tick(25);
+  assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, obsolete.message_id)).status, { Reencrypt: null });
+  assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, obsolete.message_id)), []);
 
   await as(admission, governor).refuse(bob);
   denied(await as(chat, alice).read_dm_vetkeys(reopened, { latest: null }, 32n));

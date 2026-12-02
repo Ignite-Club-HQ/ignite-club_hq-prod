@@ -45,6 +45,8 @@ import VetKeysDmReactions "VetKeysDmReactions";
 import RetiredDmState "RetiredDmState";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
 import DirectConversationDeletion "directConversationDeletion";
+import DmAccountAudience "DmAccountAudience";
+import DmAccountSchedule "DmAccountSchedule";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -76,6 +78,9 @@ persistent actor class Main(governorInit : Principal) = this {
   var vetkeys_dm_threads : Map.Map<Text, VetKeysDmStore.Thread>;
   var vetkeys_dm_audiences : Map.Map<Text, [Principal]>;
   var vetkeys_dm_reactions : Map.Map<Text, VetKeysDmReactions.Thread>;
+  var dm_account_audiences : Map.Map<Text, DmAccountAudience.Thread>;
+  var dm_account_jobs : DmAccountSchedule.Jobs;
+  var dm_account_due : DmAccountSchedule.Due;
   var dm_legacy_retired : Bool;
   transient let dmPiiAuthority = DevDmAuthorities.piiFor(Principal.fromActor(this));
   transient let dmConfigured = switch (dmPiiAuthority) {
@@ -84,6 +89,7 @@ persistent actor class Main(governorInit : Principal) = this {
       and Runtime.envVar<system>("IGNITE_DM_PII_AUTHORITY") == ?authority.toText();
     case null false;
   };
+  transient let dmAccountTrial = dmConfigured and Runtime.envVar<system>("IGNITE_DM_ACCOUNT_VETKEYS_DEV") == ?"1";
 
   // Separate stop-the-world rehearsal only; never enabled by deploy scripts.
   var private_name_writer_intents : Map.Map<Text, PrivateNameWriterWindow.Intent>;
@@ -1287,6 +1293,8 @@ persistent actor class Main(governorInit : Principal) = this {
     for (id in doomedIds.values()) {
       vetkeys_dm_threads.remove(id);
       vetkeys_dm_reactions.remove(id);
+      dm_account_audiences.remove(id);
+      dm_account_jobs.remove(id);
     };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
@@ -2382,6 +2390,8 @@ persistent actor class Main(governorInit : Principal) = this {
     var removed : Nat = 0;
     for (conversation in conversations.values()) {
       if (conversation.club_id == "dm" and conversation.team_id == null and conversation.participants.any(func p = p == caller)) {
+        dm_account_audiences.remove(conversation.id);
+        dm_account_jobs.remove(conversation.id);
         switch (vetkeys_dm_threads.get(conversation.id)) {
           case (?thread) {
             removed += thread.rows.size();
@@ -7009,6 +7019,83 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { false } finally { removalReceiver.leave(subject) }
   };
 
+  func dmAccountRecipients(caller : Principal, id : Text, pair : Types.Conversation) : async* ?[DmAccountAudience.Recipient] {
+    let identity : actor {
+      read_dev_dm_encryption_recipients : shared (Principal, Principal) -> async { #Ok : ?[DmAccountAudience.Recipient]; #Err : Text }
+    } = actor(DevDmAuthorities.identity().toText());
+    let a = pair.participants[0];
+    let b = pair.participants[1];
+    let reply = await (with timeout = 15) identity.read_dev_dm_encryption_recipients(a, b);
+    let #Ok(result) = reply else throw Error.reject("DM pilot eligibility unavailable");
+    let closing = dmPair(caller, id) ?? throw Error.reject("DM access changed");
+    if (closing.participants != pair.participants) throw Error.reject("DM participants changed");
+    let ?rows = result else return null;
+    if (rows.size() != 2 or rows[0].principal != a or rows[1].principal != b or rows[0].account == rows[1].account or
+        rows.any(func r = r.account == "" or r.account.size() > 128 or r.generation == 0)) throw Error.reject("Invalid DM encryption roster");
+    ?rows
+  };
+
+  public shared ({ caller }) func plan_dm_account_audience(id : Text) : async { #Ok : ?DmAccountAudience.Plan; #Err : Text } {
+    if (not dmAccountTrial) return #Ok(null);
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      let pair = await* authorizeVetKeysDm(caller, id);
+      let ?recipients = await* dmAccountRecipients(caller, id, pair) else {
+        if (Option.isNull(dm_account_audiences.get(id))) return #Ok(null);
+        return #Err("DM participants are no longer in the encryption pilot");
+      };
+      #Ok(?DmAccountAudience.plan(dm_account_audiences.get(id), recipients))
+    } catch (_) { #Err("DM audience is unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func publish_dm_account_audience(id : Text, previous : Nat64, wrapped : [DmAccountAudience.Wrap]) : async {
+    #Ok : DmAccountAudience.PersonalWrap; #Err : Text
+  } {
+    if (not dmAccountTrial or wrapped.size() != 2 or not removalReceiver.enter(caller)) return #Err("DM audience is unavailable");
+    try {
+      let pair = await* authorizeVetKeysDm(caller, id);
+      let ?recipients = await* dmAccountRecipients(caller, id, pair) else return #Err("DM audience unavailable");
+      let thread = dm_account_audiences.get(id) ?? DmAccountAudience.empty();
+      let ?epoch = DmAccountAudience.publish(thread, previous, recipients, wrapped) else return #Err("DM audience changed; reload before sending");
+      dm_account_audiences.add(id, thread);
+      let ?me = recipients.find(func row = row.principal == caller) else return #Err("DM audience access denied");
+      let ?personal = DmAccountAudience.personal(epoch, caller, me.account) else return #Err("DM audience access denied");
+      #Ok(personal)
+    } catch (_) { #Err("DM audience access denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_dm_account_audience(id : Text, epoch : Nat64, message_id : ?Text) : async {
+    #Ok : DmAccountAudience.PersonalWrap; #Err : Text
+  } {
+    if (not dmAccountTrial or not removalReceiver.enter(caller)) return #Err("DM audience is unavailable");
+    try {
+      let pair = await* authorizeVetKeysDm(caller, id);
+      let ?recipients = await* dmAccountRecipients(caller, id, pair) else return #Err("DM audience unavailable");
+      let ?state = dm_account_audiences.get(id) else return #Err("DM audience unavailable");
+      let ?entry = state.epochs.get(epoch) else return #Err("DM audience unavailable");
+      switch (message_id) {
+        case null {
+          if (state.current != epoch or not DmAccountAudience.matches(entry, recipients)) return #Err("DM audience changed");
+        };
+        case (?mid) {
+          if (mid.size() > 128) return #Err("DM history access denied");
+          let ?history = vetkeys_dm_threads.get(id) else return #Err("DM history access denied");
+          let ?message = VetKeysDmStore.byId(history, mid) else return #Err("DM history access denied");
+          if (not encryptedMessageVisible(caller, id, message.created_at_ms)) return #Err("DM history access denied");
+          let messageInEpoch = message.envelope.version == 3 and DmAccountAudience.messageEpoch(message.envelope.ciphertext) == ?epoch;
+          let reactionInEpoch = switch (vetkeys_dm_reactions.get(id)) {
+            case (?reactions) (reactions.get(mid) ?? []).any(func row = DmAccountAudience.messageEpoch(row.ciphertext) == ?epoch);
+            case null false;
+          };
+          if (not messageInEpoch and not reactionInEpoch) return #Err("DM history access denied");
+        };
+      };
+      let ?me = recipients.find(func row = row.principal == caller) else return #Err("DM audience access denied");
+      let ?wrap = DmAccountAudience.personal(entry, caller, me.account) else return #Err("DM audience access denied");
+      #Ok(wrap)
+    } catch (_) { #Err("DM audience access denied") } finally { removalReceiver.leave(caller) }
+  };
+
   // Called explicitly by the DEV governor after upgrading. The account, plain
   // conversation metadata, non-MLS history and PII stores are untouched.
   public shared ({ caller }) func retire_dev_dm_mls() : async { #Ok; #Err : Text } {
@@ -7037,12 +7124,42 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func send_dm_vetkeys(id : Text, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    switch (dm_account_jobs.get(id)) {
+      case (?thread) {
+        switch (thread.get(DmAccountSchedule.key(caller, envelope.message_id))) {
+          case (?job) { if (job.author == caller and job.status != #Sent) return #Err("Message identifier reserved for a schedule") };
+          case null {};
+        };
+      };
+      case null {};
+    };
+    await* storeDmEnvelope(caller, id, envelope, func() = true)
+  };
+
+  func storeDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, mayCommit : () -> Bool) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
     if (not VetKeysDmEnvelope.valid(envelope)) return #Err("Invalid ciphertext envelope");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
       if (not removalReceiver.enter(caller)) return #Err("Account fenced");
       try {
         let conversation = await* authorizeVetKeysDm(caller, id);
+        switch (vetkeys_dm_threads.get(id)) {
+          case (?existing) {
+            switch (VetKeysDmStore.byId(existing, envelope.message_id)) {
+              case (?row) { if (VetKeysDmEnvelope.matches(row, caller, envelope)) return #Ok(row); return #Err("Message ID already bound") };
+              case null {};
+            };
+          };
+          case null {};
+        };
+        if (envelope.version == 3) {
+          if (not dmAccountTrial) return #Err("DM account encryption is disabled");
+          let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
+          let ?state = dm_account_audiences.get(id) else return #Err("DM audience unavailable");
+          let plan = DmAccountAudience.plan(?state, recipients);
+          if (plan.current == null or DmAccountAudience.messageEpoch(envelope.ciphertext) != plan.current) return #Err("DM audience changed; encrypt again");
+        } else if (not Option.isNull(dm_account_audiences.get(id))) return #Err("Account-encrypted DM required");
+        if (not mayCommit()) return #Err("Scheduled DM was cancelled");
         vetkeys_dm_audiences.add(id, conversation.participants);
         let thread = switch (vetkeys_dm_threads.get(id)) {
           case (?thread) thread;
@@ -7077,6 +7194,115 @@ persistent actor class Main(governorInit : Principal) = this {
         #Ok(receipt)
       } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
     } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  transient var dmScheduleTimer : ?Nat = null;
+  transient var dmScheduleBusy = false;
+
+  func armDmSchedule<system>() {
+    if (not dmAccountTrial or dmScheduleBusy) return;
+    switch (dmScheduleTimer) { case (?timer) Timer.cancelTimer(timer); case null {} };
+    dmScheduleTimer := null;
+    let ?(when, _) = dm_account_due.entries().next() else return;
+    let now = nowMs();
+    let delay = if (when > now) Nat64.toNat(when - now) * 1_000_000 else 0;
+    dmScheduleTimer := ?Timer.setTimer<system>(#nanoseconds delay, func() : async () {
+      dmScheduleTimer := null;
+      dmScheduleBusy := true;
+      try { await* drainDmSchedule() } catch (_) {};
+      dmScheduleBusy := false;
+      armDmSchedule<system>()
+    });
+  };
+
+  func drainDmSchedule() : async* () {
+    let ?(at, bucket) = dm_account_due.entries().next() else return;
+    if (at > nowMs()) return;
+    let batch = Iter.toArray(bucket.values().take(8));
+    for (reference in batch.values()) {
+      let ?thread = dm_account_jobs.get(reference.conversation) else continue;
+      let ?job = thread.get(reference.job_key) else continue;
+      if (job.status != #Pending) continue;
+      let stillPending = func() : Bool {
+        switch (dm_account_jobs.get(reference.conversation)) { case (?current) current.get(reference.job_key) == ?job; case null false }
+      };
+      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending);
+      if (stillPending()) {
+        thread.add(reference.job_key, { job with status = switch (result) { case (#Ok(_)) #Sent; case (#Err(_)) #Reencrypt } });
+      };
+    };
+    if (batch.size() == bucket.size()) dm_account_due.remove(at)
+    else dm_account_due.add(at, Iter.toArray(bucket.values().drop(batch.size())))
+  };
+
+  public shared ({ caller }) func schedule_account_dm(id : Text, at : Nat64, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
+    if (not dmAccountTrial or envelope.version != 3 or not VetKeysDmEnvelope.valid(envelope) or not removalReceiver.enter(caller)) return #Err("Account-encrypted scheduling unavailable");
+    try {
+      let conversation = await* authorizeVetKeysDm(caller, id);
+      let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
+      let planned = DmAccountAudience.plan(dm_account_audiences.get(id), recipients);
+      let thread = dm_account_jobs.get(id) ?? Map.empty<Text, DmAccountSchedule.Job>();
+      let job_key = DmAccountSchedule.key(caller, envelope.message_id);
+      switch (thread.get(job_key)) {
+        case (?old) {
+          if (old.author == caller and old.at == at and old.envelope == envelope) return #Ok(DmAccountSchedule.receipt(old));
+          return #Err("Schedule identifier already bound");
+        };
+        case null {};
+      };
+      if (at <= nowMs()) return #Err("Schedule a future time");
+      if (planned.current == null or planned.current != DmAccountAudience.messageEpoch(envelope.ciphertext)) return #Err("DM audience changed; encrypt again");
+      let job = { author = caller; envelope; at; status = #Pending };
+      thread.add(job_key, job);
+      dm_account_jobs.add(id, thread);
+      dm_account_due.add(at, (dm_account_due.get(at) ?? []).concat([{ conversation = id; job_key }]));
+      armDmSchedule<system>();
+      #Ok(DmAccountSchedule.receipt(job))
+    } catch (_) { #Err("Account-encrypted scheduling denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func cancel_account_dm_schedule(id : Text, message : Text) : async { #Ok; #Err : Text } {
+    if (not dmConfigured or caller.isAnonymous() or not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let ?thread = dm_account_jobs.get(id) else return #Err("Unknown scheduled DM");
+      let key = DmAccountSchedule.key(caller, message);
+      let ?job = thread.get(key) else return #Err("Unknown scheduled DM");
+      if (job.author != caller) return #Err("Unknown scheduled DM");
+      if (job.status == #Cancelled) return #Ok;
+      if (job.status != #Pending) return #Err("Scheduled DM already settled");
+      thread.add(key, { job with status = #Cancelled });
+      #Ok
+    } catch (_) { #Err("Account-encrypted scheduling denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_my_account_dm_schedule(id : Text, message : Text) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
+    if (not dmConfigured or caller.isAnonymous() or not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let ?thread = dm_account_jobs.get(id) else return #Err("Unknown scheduled DM");
+      let ?job = thread.get(DmAccountSchedule.key(caller, message)) else return #Err("Unknown scheduled DM");
+      if (job.author != caller) return #Err("Unknown scheduled DM");
+      #Ok(DmAccountSchedule.receipt(job))
+    } catch (_) { #Err("Account-encrypted scheduling denied") } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func list_my_account_dm_schedules(id : Text, after : ?Text) : async {
+    #Ok : { rows : [DmAccountSchedule.Receipt]; next : ?Text }; #Err : Text
+  } {
+    if (not dmConfigured or caller.isAnonymous() or not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let cursor = after ?? "";
+      if (cursor.size() > 128) return #Err("Invalid schedule cursor");
+      let ?thread = dm_account_jobs.get(id) else return #Ok({ rows = []; next = null });
+      let prefix = DmAccountSchedule.prefix(caller);
+      let start = DmAccountSchedule.key(caller, cursor);
+      let rows = Iter.toArray(thread.entriesFrom(start).filter(func((key, _)) = key != start)
+        .take(21).filter(func((key, _)) = key.startsWith(#text prefix)).map(func((_, job)) = DmAccountSchedule.receipt(job)));
+      let next = if (rows.size() == 21) ?rows[19].message_id else null;
+      #Ok({ rows = Iter.toArray(rows.values().take(20)); next })
+    } catch (_) { #Err("Account-encrypted scheduling denied") } finally { removalReceiver.leave(caller) }
   };
 
   public shared ({ caller }) func read_dm_vetkeys(id : Text, cursor : VetKeysDmStore.Cursor, limit : Nat) : async { #Ok : VetKeysDmStore.Page; #Err : Text } {
@@ -7133,12 +7359,24 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func set_dm_vetkeys_reaction(id : Text, message_id : Text, revision : Nat64, ciphertext : Blob) : async {
     #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
   } {
-    if (message_id.size() > 128 or revision == 0 or not VetKeysDmReactions.valid(ciphertext)) return #Err("Invalid encrypted reaction");
+    let newEpoch = DmAccountAudience.messageEpoch(ciphertext);
+    if (message_id.size() > 128 or revision == 0 or
+        (if (newEpoch == null) not VetKeysDmReactions.valid(ciphertext) else ciphertext.size() > 300)) return #Err("Invalid encrypted reaction");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
       if (not removalReceiver.enter(caller)) return #Err("Account fenced");
       try {
         let conversation = await* authorizeVetKeysDm(caller, id);
+        let immediate = switch (vetkeys_dm_reactions.get(id)) {
+          case (?store) (store.get(message_id) ?? []).find(func row = row.sender == caller and row.revision == revision and row.ciphertext == ciphertext);
+          case null null;
+        };
+        if (newEpoch != null and immediate == null) {
+          if (not dmAccountTrial) return #Err("DM account encryption is disabled");
+          let ?recipients = await* dmAccountRecipients(caller, id, conversation) else return #Err("DM audience unavailable");
+          let plan = DmAccountAudience.plan(dm_account_audiences.get(id), recipients);
+          if (plan.current != newEpoch) return #Err("DM audience changed; encrypt again");
+        } else if (newEpoch == null and not Option.isNull(dm_account_audiences.get(id)) and immediate == null) return #Err("Account-encrypted DM reaction required");
         let ?thread = vetkeys_dm_threads.get(id) else return #Err("Message not found");
         let ?message = VetKeysDmStore.byId(thread, message_id) else return #Err("Message not found");
         if (not encryptedMessageVisible(caller, id, message.created_at_ms)) return #Err("Message not found");
@@ -7243,4 +7481,5 @@ persistent actor class Main(governorInit : Principal) = this {
       } catch (_) {};
     } finally { removalReceiver.leave(sender) }
   };
+  transient let _dmScheduleResume = armDmSchedule<system>();
 }

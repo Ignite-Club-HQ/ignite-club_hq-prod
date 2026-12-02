@@ -286,6 +286,10 @@ export interface Main {
     { 'Ok' : ClubMediaAuthority } |
       { 'Err' : string }
   >,
+  'read_dev_cached_pii_audience_access' : ActorMethod<
+    [string, string],
+    boolean
+  >,
   'read_dev_private_club_name_replica_coverage' : ActorMethod<
     [Array<Principal>, string],
     { 'Ok' : Array<{ 'subject' : Principal, 'state' : string }> } |

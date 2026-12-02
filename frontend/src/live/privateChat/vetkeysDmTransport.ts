@@ -1,9 +1,11 @@
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
-import { decodeDmContent, decodeDmReaction, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
+import type { DmAccountCrypto } from './dmAccountCrypto';
+import { decodeDmContent, decodeDmReaction, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = Pick<_SERVICE,
-  "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions">;
+  "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
+  Partial<Pick<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
 type Cursor = Parameters<VetKeysMessagingService["read_dm_vetkeys"]>[1];
 type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1];
 type Reply<T> = { Ok: T } | { Err: string };
@@ -11,34 +13,73 @@ type DmReceipt = Extract<Awaited<ReturnType<VetKeysMessagingService["send_dm_vet
 type SealedReaction = Extract<Awaited<ReturnType<VetKeysMessagingService["set_dm_vetkeys_reaction"]>>, { Ok: unknown }>["Ok"];
 export type EncryptedDmMessage = { id: string; author: string; sequence: bigint; sentAtMs: number; body: string; replyTo?: string; delivery: "confirmed" };
 export type EncryptedDmReaction = { messageId: string; author: string; revision: bigint; emoji: string | null };
+export type EncryptedDmSchedule = Extract<Awaited<ReturnType<_SERVICE['schedule_account_dm']>>, { Ok: unknown }>['Ok'];
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export class DmAccessError extends Error {}
 
 function unwrap<T>(reply: Reply<T>): T {
-  if ("Err" in reply) throw new DmAccessError("Encrypted DM request rejected");
+  if ("Err" in reply) {
+    if (reply.Err === 'Account-encrypted DM required' || reply.Err === 'Account-encrypted DM reaction required') throw new DmTrustedDeviceRequired();
+    throw new DmAccessError("Encrypted DM request rejected");
+  }
   return reply.Ok;
 }
 
 export class VetKeysDmTransport {
   constructor(
     private readonly service: VetKeysMessagingService, private readonly keys: VetKeysDmSession,
-    private readonly conversation: string,
+    private readonly conversation: string, private readonly accountCrypto?: DmAccountCrypto,
   ) {}
 
-  invalidate(): void { this.keys.invalidate(this.conversation); }
+  invalidate(): void { this.keys.invalidate(this.conversation); this.accountCrypto?.invalidate(); }
+  closeAccountState(): void { this.accountCrypto?.invalidate(); }
+  canScheduleAccountDm(): boolean { return !!this.accountCrypto?.hasTrustedDevice(); }
+
+  async schedule(id: string, text: string, when: bigint, replyTo?: string): Promise<EncryptedDmSchedule> {
+    const account = await this.accountCrypto?.encrypt({ purpose: 'message', id, revision: 1n }, encodeAccountDmContent(text, replyTo));
+    if (!account || !this.service.schedule_account_dm || !this.service.read_my_account_dm_schedule) throw new Error('Encrypted scheduling is unavailable for this DM.');
+    const envelope = { version: 3n, message_id: id, ciphertext: account };
+    const send = () => this.service.schedule_account_dm!(this.conversation, when, envelope);
+    const reply = await send().catch(async () => {
+      const state = await this.service.read_my_account_dm_schedule!(this.conversation, id);
+      if ('Ok' in state && state.Ok.at === when && state.Ok.message_id === id) return state;
+      return send();
+    });
+    if ('Err' in reply) throw new Error(reply.Err);
+    return reply.Ok;
+  }
+
+  async scheduled(after?: string) {
+    if (!this.service.list_my_account_dm_schedules) throw new Error('Encrypted scheduling is unavailable for this DM.');
+    return unwrap(await this.service.list_my_account_dm_schedules(this.conversation, after ? [after] : []));
+  }
+
+  async cancelScheduled(id: string): Promise<void> {
+    if (!this.service.cancel_account_dm_schedule) throw new Error('Encrypted scheduling is unavailable for this DM.');
+    unwrap(await this.service.cancel_account_dm_schedule(this.conversation, id));
+  }
 
   private async decode(record: DmReceipt): Promise<EncryptedDmMessage> {
     const { envelope, sender, sequence, created_at_ms: sentAt } = record;
-    if (sequence <= 0n || (envelope.version !== 1n && envelope.version !== 2n)) throw new Error("Invalid DM record");
+    if (sequence <= 0n || (envelope.version !== 1n && envelope.version !== 2n && envelope.version !== 3n)) throw new Error("Invalid DM record");
     const author = sender.toText();
     const cipherId = envelope.version === 2n ? replyCipherId(envelope.message_id) : envelope.message_id;
-    const plaintext = await this.keys.decrypt(this.conversation, cipherId, author, Uint8Array.from(envelope.ciphertext));
+    const bytes = Uint8Array.from(envelope.ciphertext);
+    if (envelope.version === 3n && !this.accountCrypto) throw new DmTrustedDeviceRequired();
+    const plaintext = envelope.version === 3n
+      ? await this.accountCrypto!.decrypt({ purpose: 'message', id: envelope.message_id, author: sender, revision: 1n }, bytes)
+      : await this.keys.decrypt(this.conversation, cipherId, author, bytes);
     return { id: envelope.message_id, author, sequence, sentAtMs: Number(sentAt),
       ...decodeDmContent(decoder.decode(plaintext), envelope.version), delivery: "confirmed" };
   }
 
   async prepare(messageId: string, text: string, replyTo?: string): Promise<Envelope> {
+    const content = encodeAccountDmContent(text, replyTo);
+    if (this.accountCrypto) {
+      const account = await this.accountCrypto.encrypt({ purpose: 'message', id: messageId, revision: 1n }, content);
+      if (account) return { version: 3n, message_id: messageId, ciphertext: account };
+    }
     const ciphertext = await this.keys.encrypt(this.conversation, replyTo === undefined ? messageId : replyCipherId(messageId), encodeDmContent(text, replyTo));
     return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext };
   }
@@ -62,8 +103,10 @@ export class VetKeysDmTransport {
 
   private async decodeReaction(row: SealedReaction): Promise<EncryptedDmReaction> {
     const author = row.sender.toText();
-    const plaintext = await this.keys.decrypt(this.conversation, reactionCipherId(row.message_id, row.revision),
-      author, Uint8Array.from(row.ciphertext));
+    const bytes = Uint8Array.from(row.ciphertext);
+    const plaintext = this.accountCrypto?.canDecode(bytes)
+      ? await this.accountCrypto.decrypt({ purpose: 'reaction', id: row.message_id, author: row.sender, revision: row.revision }, bytes)
+      : await this.keys.decrypt(this.conversation, reactionCipherId(row.message_id, row.revision), author, bytes);
     return { messageId: row.message_id, author, revision: row.revision, emoji: decodeDmReaction(decoder.decode(plaintext)) };
   }
 
@@ -78,7 +121,9 @@ export class VetKeysDmTransport {
   }
 
   async setReaction(messageId: string, revision: bigint, emoji: string | null): Promise<EncryptedDmReaction | undefined> {
-    const ciphertext = await this.keys.encrypt(this.conversation, reactionCipherId(messageId, revision), encodeDmReaction(emoji));
+    const content = encodeDmReaction(emoji);
+    const account = await this.accountCrypto?.encrypt({ purpose: 'reaction', id: messageId, revision }, content);
+    const ciphertext = account ?? await this.keys.encrypt(this.conversation, reactionCipherId(messageId, revision), content);
     const write = () => this.service.set_dm_vetkeys_reaction(this.conversation, messageId, revision, ciphertext);
     const result = await write().catch(write);
     if ("Conflict" in result) return undefined;

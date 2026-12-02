@@ -50,9 +50,10 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   const { target, identity } = ctx;
   if (!isAutomaticDevTarget(target) || identity.getPrincipal().toText() !== userId) throw new Error("Encrypted DM authority unavailable");
   const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
-  const [messaging, pii] = await Promise.all([
+  const [messaging, pii, { DmAccountCrypto }] = await Promise.all([
     connectLiveMessagingDomain(target, identity),
     connectLivePiiAccessControl(target, identity),
+    import('./dmAccountCrypto'),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   const authority = messaging.canisterId;
@@ -62,7 +63,8 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
-  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
+  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId);
+  return { mailbox: encryptedDmMailbox(target, userId), keys, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
 
 async function connection(userId: string, conversationId: string) {

@@ -178,7 +178,7 @@ export const idlFactory = ({ IDL }) => {
     'user' : IDL.Principal,
     'hide_message_preview' : IDL.Bool,
   });
-  const Receipt__3 = IDL.Record({
+  const Receipt__4 = IDL.Record({
     'conversation_id' : IDL.Text,
     'read' : IDL.Bool,
     'user' : IDL.Principal,
@@ -222,7 +222,7 @@ export const idlFactory = ({ IDL }) => {
     'attachmentMetadata' : IDL.Vec(AttachmentMetadata),
     'dmLinks' : IDL.Vec(DmLink),
     'userMessagingSettings' : IDL.Vec(UserMessagingSettings),
-    'receipts' : IDL.Vec(Receipt__3),
+    'receipts' : IDL.Vec(Receipt__4),
     'reactions' : IDL.Vec(Reaction),
     'roles' : IDL.Vec(RoleGrant),
     'competitionAdmins' : IDL.Vec(CompetitionAdmin),
@@ -255,6 +255,17 @@ export const idlFactory = ({ IDL }) => {
     'user' : IDL.Principal,
     'platform' : IDL.Opt(IDL.Text),
   });
+  const Status = IDL.Variant({
+    'Sent' : IDL.Null,
+    'Cancelled' : IDL.Null,
+    'Reencrypt' : IDL.Null,
+    'Pending' : IDL.Null,
+  });
+  const Receipt__2 = IDL.Record({
+    'at' : IDL.Nat64,
+    'status' : Status,
+    'message_id' : IDL.Text,
+  });
   const TypingUser = IDL.Record({ 'name' : IDL.Text, 'user' : IDL.Principal });
   const ReactionSummary = IDL.Record({
     'count' : IDL.Nat32,
@@ -269,11 +280,31 @@ export const idlFactory = ({ IDL }) => {
     'kind' : IDL.Text,
     'count' : IDL.Nat64,
   });
+  const Recipient = IDL.Record({
+    'principal' : IDL.Principal,
+    'generation' : IDL.Nat64,
+    'account' : IDL.Text,
+  });
+  const Plan = IDL.Record({
+    'previous' : IDL.Nat64,
+    'recipients' : IDL.Vec(Recipient),
+    'current' : IDL.Opt(IDL.Nat64),
+  });
   const Request__1 = IDL.Record({
     'account_id' : IDL.Text,
     'inventory_digest' : IDL.Vec(IDL.Nat8),
     'subjects' : IDL.Vec(IDL.Principal),
     'generation' : IDL.Nat64,
+  });
+  const Wrap = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'recipient' : Recipient,
+  });
+  const PersonalWrap = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'generation' : IDL.Nat64,
+    'epoch' : IDL.Nat64,
+    'account' : IDL.Text,
   });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
@@ -338,7 +369,7 @@ export const idlFactory = ({ IDL }) => {
     'next_sequence' : IDL.Opt(IDL.Nat64),
     'reactions' : IDL.Opt(IDL.Vec(Row)),
   });
-  const Receipt__2 = IDL.Record({
+  const Receipt__3 = IDL.Record({
     'active' : IDL.Nat,
     'request' : Request,
     'sealed' : IDL.Bool,
@@ -458,6 +489,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], ['query']),
+    'cancel_account_dm_schedule' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'close_poll' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Poll, 'Err' : IDL.Text })],
@@ -729,7 +765,7 @@ export const idlFactory = ({ IDL }) => {
     'list_blocked_users' : IDL.Func([], [IDL.Vec(IDL.Principal)], ['query']),
     'list_broadcast_message_readers' : IDL.Func(
         [IDL.Vec(IDL.Text)],
-        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__3), 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__4), 'Err' : IDL.Text })],
         [],
       ),
     'list_club_admin_threads' : IDL.Func(
@@ -802,6 +838,19 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : MessagePage, 'Err' : IDL.Text })],
         [],
       ),
+    'list_my_account_dm_schedules' : IDL.Func(
+        [IDL.Text, IDL.Opt(IDL.Text)],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'next' : IDL.Opt(IDL.Text),
+              'rows' : IDL.Vec(Receipt__2),
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'list_open_groups' : IDL.Func(
         [IDL.Text],
         [
@@ -831,7 +880,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'list_read_receipts' : IDL.Func(
         [IDL.Text],
-        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__3), 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__4), 'Err' : IDL.Text })],
         [],
       ),
     'list_typing' : IDL.Func(
@@ -841,7 +890,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'mark_read' : IDL.Func(
         [IDL.Text, IDL.Text],
-        [IDL.Variant({ 'Ok' : Receipt__3, 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : Receipt__4, 'Err' : IDL.Text })],
         [],
       ),
     'memory_stats' : IDL.Func(
@@ -916,6 +965,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : PinnedMessage, 'Err' : IDL.Text })],
         [],
       ),
+    'plan_dm_account_audience' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Opt(Plan), 'Err' : IDL.Text })],
+        [],
+      ),
     'prepare_account_removal' : IDL.Func(
         [Request__1],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -924,6 +978,11 @@ export const idlFactory = ({ IDL }) => {
     'presence_heartbeat' : IDL.Func(
         [IDL.Opt(IDL.Text)],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'publish_dm_account_audience' : IDL.Func(
+        [IDL.Text, IDL.Nat64, IDL.Vec(Wrap)],
+        [IDL.Variant({ 'Ok' : PersonalWrap, 'Err' : IDL.Text })],
         [],
       ),
     'purge_club_snapshot' : IDL.Func(
@@ -1099,7 +1158,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_account_list_read_receipts' : IDL.Func(
         [IDL.Text],
-        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__3), 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : IDL.Vec(Receipt__4), 'Err' : IDL.Text })],
         [],
       ),
     'read_account_list_typing' : IDL.Func(
@@ -1187,6 +1246,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Text), 'Err' : IDL.Text })],
         [],
       ),
+    'read_dm_account_audience' : IDL.Func(
+        [IDL.Text, IDL.Nat64, IDL.Opt(IDL.Text)],
+        [IDL.Variant({ 'Ok' : PersonalWrap, 'Err' : IDL.Text })],
+        [],
+      ),
     'read_dm_vetkeys' : IDL.Func(
         [IDL.Text, Cursor, IDL.Nat],
         [IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text })],
@@ -1220,6 +1284,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_my_account_dm_schedule' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : Receipt__2, 'Err' : IDL.Text })],
+        [],
+      ),
     'read_my_vetkeys_dm_inbox' : IDL.Func(
         [IDL.Nat16],
         [
@@ -1244,12 +1313,12 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_private_name_preparation' : IDL.Func(
         [Request],
-        [IDL.Variant({ 'Ok' : Receipt__2, 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : Receipt__3, 'Err' : IDL.Text })],
         [],
       ),
     'read_private_name_writer_window' : IDL.Func(
         [Request],
-        [IDL.Variant({ 'Ok' : Receipt__2, 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : Receipt__3, 'Err' : IDL.Text })],
         [],
       ),
     'read_profile_broadcast_batch' : IDL.Func(
@@ -1361,6 +1430,11 @@ export const idlFactory = ({ IDL }) => {
     'run_chat_photo_gallery_reminders' : IDL.Func(
         [IDL.Nat64, IDL.Nat32, IDL.Nat32, IDL.Nat32],
         [ChatPhotoReminderResult],
+        [],
+      ),
+    'schedule_account_dm' : IDL.Func(
+        [IDL.Text, IDL.Nat64, Envelope],
+        [IDL.Variant({ 'Ok' : Receipt__2, 'Err' : IDL.Text })],
         [],
       ),
     'seal_account_removal' : IDL.Func(

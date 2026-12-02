@@ -58,7 +58,7 @@ mod membership_acceptance;
 mod admin_accounts;
 mod soft_deletion;
 mod encryption_devices;
-use encryption_devices::{DeviceChangeProof, EncryptionDevices, EncryptionUnlockLease, EncryptionUnlockProof, MyEncryptionDevices};
+use encryption_devices::{DeviceChangeProof, DmEncryptionRecipient, EncryptionDevices, EncryptionUnlockLease, EncryptionUnlockProof, MyEncryptionDevices};
 mod guardian_search;
 mod private_name_audience;
 mod engine_scope;

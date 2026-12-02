@@ -513,8 +513,17 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : IDL.Vec(ProfileSearchResult),
     'Err' : IDL.Text,
   });
-  const Result_32 = IDL.Variant({ 'Ok' : Evidence, 'Err' : IDL.Text });
-  const Result_33 = IDL.Variant({
+  const DmEncryptionRecipient = IDL.Record({
+    'principal' : IDL.Principal,
+    'generation' : IDL.Nat64,
+    'account' : IDL.Text,
+  });
+  const Result_32 = IDL.Variant({
+    'Ok' : IDL.Opt(IDL.Vec(DmEncryptionRecipient)),
+    'Err' : IDL.Text,
+  });
+  const Result_33 = IDL.Variant({ 'Ok' : Evidence, 'Err' : IDL.Text });
+  const Result_34 = IDL.Variant({
     'Ok' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text)),
     'Err' : IDL.Text,
   });
@@ -530,7 +539,7 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat16,
     'revision' : IDL.Nat64,
   });
-  const Result_34 = IDL.Variant({
+  const Result_35 = IDL.Variant({
     'Ok' : GuardianProfilePage,
     'Err' : IDL.Text,
   });
@@ -548,7 +557,7 @@ export const idlFactory = ({ IDL }) => {
     'eligibility' : PrincipalEligibility,
     'account' : IDL.Opt(Account),
   });
-  const Result_35 = IDL.Variant({ 'Ok' : MemberAdmission, 'Err' : IDL.Text });
+  const Result_36 = IDL.Variant({ 'Ok' : MemberAdmission, 'Err' : IDL.Text });
   const DirectoryConfigurationReadback = IDL.Record({
     'inventory_digest' : IDL.Vec(IDL.Nat8),
     'generation' : IDL.Nat64,
@@ -557,7 +566,7 @@ export const idlFactory = ({ IDL }) => {
     'sources' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Principal)),
     'app_enabled' : IDL.Bool,
   });
-  const Result_36 = IDL.Variant({
+  const Result_37 = IDL.Variant({
     'Ok' : DirectoryConfigurationReadback,
     'Err' : IDL.Text,
   });
@@ -566,7 +575,7 @@ export const idlFactory = ({ IDL }) => {
     'pilot_revision' : IDL.Nat64,
     'registry' : EncryptionDevices,
   });
-  const Result_37 = IDL.Variant({
+  const Result_38 = IDL.Variant({
     'Ok' : MyEncryptionDevices,
     'Err' : IDL.Text,
   });
@@ -593,8 +602,8 @@ export const idlFactory = ({ IDL }) => {
     'photo_stores' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Opt(IDL.Principal))),
     'registry' : Snapshot,
   });
-  const Result_38 = IDL.Variant({ 'Ok' : ReleasedReply, 'Err' : IDL.Text });
-  const Result_39 = IDL.Variant({ 'Ok' : Reply, 'Err' : IDL.Text });
+  const Result_39 = IDL.Variant({ 'Ok' : ReleasedReply, 'Err' : IDL.Text });
+  const Result_40 = IDL.Variant({ 'Ok' : Reply, 'Err' : IDL.Text });
   const OpenCloudNamePresence = IDL.Record({
     'subject' : IDL.Principal,
     'authority' : IDL.Principal,
@@ -606,15 +615,15 @@ export const idlFactory = ({ IDL }) => {
     'opaque_name_reference' : IDL.Bool,
     'profile_present' : IDL.Bool,
   });
-  const Result_40 = IDL.Variant({
+  const Result_41 = IDL.Variant({
     'Ok' : IDL.Vec(OpenCloudAccountNameDiagnostic),
     'Err' : IDL.Text,
   });
-  const Result_41 = IDL.Variant({
+  const Result_42 = IDL.Variant({
     'Ok' : IDL.Vec(PrincipalEligibility),
     'Err' : IDL.Text,
   });
-  const Result_42 = IDL.Variant({
+  const Result_43 = IDL.Variant({
     'Ok' : PrincipalEligibility,
     'Err' : IDL.Text,
   });
@@ -636,7 +645,7 @@ export const idlFactory = ({ IDL }) => {
     'scanned' : IDL.Nat16,
     'revision' : IDL.Nat64,
   });
-  const Result_43 = IDL.Variant({
+  const Result_44 = IDL.Variant({
     'Ok' : AccountInventoryPage,
     'Err' : IDL.Text,
   });
@@ -648,12 +657,12 @@ export const idlFactory = ({ IDL }) => {
     'signed_digest' : IDL.Vec(IDL.Nat8),
     'identity' : IDL.Principal,
   });
-  const Result_44 = IDL.Variant({
+  const Result_45 = IDL.Variant({
     'Ok' : IDL.Opt(ApprovalReceipt),
     'Err' : IDL.Text,
   });
-  const Result_45 = IDL.Variant({ 'Ok' : WriterReceipt, 'Err' : IDL.Text });
-  const Result_46 = IDL.Variant({ 'Ok' : RemovalInventory, 'Err' : IDL.Text });
+  const Result_46 = IDL.Variant({ 'Ok' : WriterReceipt, 'Err' : IDL.Text });
+  const Result_47 = IDL.Variant({ 'Ok' : RemovalInventory, 'Err' : IDL.Text });
   const Scope = IDL.Record({
     'resource' : IDL.Text,
     'kind' : IDL.Text,
@@ -664,7 +673,7 @@ export const idlFactory = ({ IDL }) => {
     'generation' : IDL.Nat64,
     'approval' : IDL.Opt(SignedApproval_1),
   });
-  const Result_47 = IDL.Variant({ 'Ok' : State_1, 'Err' : IDL.Text });
+  const Result_48 = IDL.Variant({ 'Ok' : State_1, 'Err' : IDL.Text });
   const RemovalHistoryManifest = IDL.Record({
     'removal_receipts' : IDL.Nat64,
     'erased_accounts' : IDL.Nat64,
@@ -682,12 +691,12 @@ export const idlFactory = ({ IDL }) => {
     'inventory_approval' : IDL.Opt(SignedApproval_1),
     'history' : RemovalHistoryManifest,
   });
-  const Result_48 = IDL.Variant({
+  const Result_49 = IDL.Variant({
     'Ok' : ProductionCommissioningEvidence,
     'Err' : IDL.Text,
   });
-  const Result_49 = IDL.Variant({ 'Ok' : Lifecycle, 'Err' : IDL.Text });
-  const Result_50 = IDL.Variant({
+  const Result_50 = IDL.Variant({ 'Ok' : Lifecycle, 'Err' : IDL.Text });
+  const Result_51 = IDL.Variant({
     'Ok' : RemovalHistoryManifest,
     'Err' : IDL.Text,
   });
@@ -731,22 +740,22 @@ export const idlFactory = ({ IDL }) => {
     'revision' : IDL.Nat64,
     'receipts' : IDL.Vec(IDL.Tuple(IDL.Text, Receipt)),
   });
-  const Result_51 = IDL.Variant({
+  const Result_52 = IDL.Variant({
     'Ok' : RemovalHistoryPage,
     'Err' : IDL.Text,
   });
-  const Result_52 = IDL.Variant({ 'Ok' : IDL.Principal, 'Err' : IDL.Text });
+  const Result_53 = IDL.Variant({ 'Ok' : IDL.Principal, 'Err' : IDL.Text });
   const DirectoryCleanup = IDL.Record({
     'scanned' : IDL.Nat64,
     'complete' : IDL.Bool,
   });
-  const Result_53 = IDL.Variant({ 'Ok' : DirectoryCleanup, 'Err' : IDL.Text });
-  const Result_54 = IDL.Variant({ 'Ok' : IDL.Nat16, 'Err' : IDL.Text });
-  const Result_55 = IDL.Variant({ 'Ok' : Entitlement, 'Err' : IDL.Text });
-  const Result_56 = IDL.Variant({ 'Ok' : PrivacyConsent, 'Err' : IDL.Text });
-  const Result_57 = IDL.Variant({ 'Ok' : TermsAcceptance, 'Err' : IDL.Text });
-  const Result_58 = IDL.Variant({ 'Ok' : SoftDeletion, 'Err' : IDL.Text });
-  const Result_59 = IDL.Variant({ 'Ok' : IDL.Vec(Receipt), 'Err' : IDL.Text });
+  const Result_54 = IDL.Variant({ 'Ok' : DirectoryCleanup, 'Err' : IDL.Text });
+  const Result_55 = IDL.Variant({ 'Ok' : IDL.Nat16, 'Err' : IDL.Text });
+  const Result_56 = IDL.Variant({ 'Ok' : Entitlement, 'Err' : IDL.Text });
+  const Result_57 = IDL.Variant({ 'Ok' : PrivacyConsent, 'Err' : IDL.Text });
+  const Result_58 = IDL.Variant({ 'Ok' : TermsAcceptance, 'Err' : IDL.Text });
+  const Result_59 = IDL.Variant({ 'Ok' : SoftDeletion, 'Err' : IDL.Text });
+  const Result_60 = IDL.Variant({ 'Ok' : IDL.Vec(Receipt), 'Err' : IDL.Text });
   
   return IDL.Service({
     'accept_link' : IDL.Func([IDL.Nat64], [Result], []),
@@ -983,12 +992,17 @@ export const idlFactory = ({ IDL }) => {
         [Result_31],
         [],
       ),
+    'read_dev_dm_encryption_recipients' : IDL.Func(
+        [IDL.Principal, IDL.Principal],
+        [Result_32],
+        [],
+      ),
     'read_fresh_opencloud_dev_commissioning' : IDL.Func([], [Result_16], []),
-    'read_group_inventory_evidence' : IDL.Func([IDL.Nat64], [Result_32], []),
-    'read_group_opening_configuration' : IDL.Func([], [Result_33], []),
+    'read_group_inventory_evidence' : IDL.Func([IDL.Nat64], [Result_33], []),
+    'read_group_opening_configuration' : IDL.Func([], [Result_34], []),
     'read_guardian_profile_candidates' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Opt(Cursor)],
-        [Result_34],
+        [Result_35],
         [],
       ),
     'read_guardian_profiles' : IDL.Func(
@@ -997,17 +1011,17 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'read_linked_account' : IDL.Func([IDL.Principal], [Result], []),
-    'read_member_admission' : IDL.Func([IDL.Principal], [Result_35], []),
-    'read_membership_directory_configuration' : IDL.Func([], [Result_36], []),
-    'read_my_encryption_devices' : IDL.Func([], [Result_37], []),
+    'read_member_admission' : IDL.Func([IDL.Principal], [Result_36], []),
+    'read_membership_directory_configuration' : IDL.Func([], [Result_37], []),
+    'read_my_encryption_devices' : IDL.Func([], [Result_38], []),
     'read_my_membership_directory' : IDL.Func(
         [IDL.Nat64, IDL.Opt(Token)],
-        [Result_38],
+        [Result_39],
         [],
       ),
     'read_my_membership_directory_diagnostic' : IDL.Func(
         [IDL.Nat64, IDL.Opt(Token)],
-        [Result_39],
+        [Result_40],
         [],
       ),
     'read_opencloud_prod_admission_commissioning' : IDL.Func(
@@ -1017,7 +1031,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_opencloud_prod_name_diagnostics' : IDL.Func(
         [IDL.Vec(IDL.Text)],
-        [Result_40],
+        [Result_41],
         [],
       ),
     'read_owner_test_creation_eligible' : IDL.Func(
@@ -1027,13 +1041,13 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_principal_eligibilities' : IDL.Func(
         [IDL.Vec(IDL.Principal)],
-        [Result_41],
+        [Result_42],
         [],
       ),
-    'read_principal_eligibility' : IDL.Func([IDL.Principal], [Result_42], []),
+    'read_principal_eligibility' : IDL.Func([IDL.Principal], [Result_43], []),
     'read_private_name_account_inventory' : IDL.Func(
         [IDL.Text, Request_1, IDL.Opt(AccountInventoryCursor), IDL.Nat16],
-        [Result_43],
+        [Result_44],
         [],
       ),
     'read_private_name_cleanup_account' : IDL.Func(
@@ -1043,48 +1057,48 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_private_name_conversion_approval' : IDL.Func(
         [IDL.Text],
-        [Result_44],
+        [Result_45],
         [],
       ),
-    'read_private_name_preparation' : IDL.Func([Request_1], [Result_45], []),
-    'read_private_name_preparation_topology' : IDL.Func([], [Result_46], []),
+    'read_private_name_preparation' : IDL.Func([Request_1], [Result_46], []),
+    'read_private_name_preparation_topology' : IDL.Func([], [Result_47], []),
     'read_private_name_source_digest' : IDL.Func([IDL.Text], [Result_29], []),
     'read_private_name_suspension' : IDL.Func([IDL.Text], [Result_11], []),
     'read_private_name_write_window' : IDL.Func([IDL.Text], [Result_6], []),
-    'read_private_name_writer_window' : IDL.Func([Request_1], [Result_45], []),
+    'read_private_name_writer_window' : IDL.Func([Request_1], [Result_46], []),
     'read_private_profile_name_authorization' : IDL.Func(
         [IDL.Principal, IDL.Vec(IDL.Principal), Scope],
         [Result_31],
         [],
       ),
-    'read_production_account_authorization' : IDL.Func([], [Result_47], []),
+    'read_production_account_authorization' : IDL.Func([], [Result_48], []),
     'read_production_account_history_revision' : IDL.Func([], [Result_8], []),
     'read_production_account_removal_generation' : IDL.Func([], [Result_8], []),
     'read_production_account_runtime_version' : IDL.Func([], [Result_8], []),
-    'read_production_commissioning_evidence' : IDL.Func([], [Result_48], []),
+    'read_production_commissioning_evidence' : IDL.Func([], [Result_49], []),
     'read_production_receiver_lifecycle' : IDL.Func(
         [IDL.Principal],
-        [Result_49],
+        [Result_50],
         [],
       ),
-    'read_removal_history_manifest' : IDL.Func([], [Result_50], []),
+    'read_removal_history_manifest' : IDL.Func([], [Result_51], []),
     'read_removal_history_page' : IDL.Func(
         [IDL.Nat64, RemovalHistoryCursor, IDL.Nat16],
-        [Result_51],
+        [Result_52],
         [],
       ),
-    'read_removal_inventory_evidence' : IDL.Func([IDL.Nat64], [Result_46], []),
-    'read_secure_name_authority' : IDL.Func([], [Result_52], []),
+    'read_removal_inventory_evidence' : IDL.Func([IDL.Nat64], [Result_47], []),
+    'read_secure_name_authority' : IDL.Func([], [Result_53], []),
     'read_service_account' : IDL.Func([IDL.Principal], [Result], []),
-    'reclaim_membership_directory' : IDL.Func([], [Result_53], []),
+    'reclaim_membership_directory' : IDL.Func([], [Result_54], []),
     'reconcile_pending_recovery_records' : IDL.Func(
         [IDL.Nat16],
-        [Result_54],
+        [Result_55],
         [],
       ),
     'redeem_entitlement' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Text, IDL.Text],
-        [Result_55],
+        [Result_56],
         [],
       ),
     'register_account' : IDL.Func([], [Result], []),
@@ -1140,7 +1154,7 @@ export const idlFactory = ({ IDL }) => {
     'set_club_switcher_hint_seen' : IDL.Func([], [Result_20], []),
     'set_entitlement' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Text, IDL.Nat64, IDL.Text],
-        [Result_55],
+        [Result_56],
         [],
       ),
     'set_exclusion' : IDL.Func(
@@ -1161,7 +1175,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'set_privacy_consent' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Bool],
-        [Result_56],
+        [Result_57],
         [],
       ),
     'set_profile' : IDL.Func([IDL.Text, IDL.Opt(IDL.Text)], [Result_20], []),
@@ -1175,11 +1189,11 @@ export const idlFactory = ({ IDL }) => {
         [Result_2],
         [],
       ),
-    'set_terms_acceptance' : IDL.Func([IDL.Nat32], [Result_57], []),
+    'set_terms_acceptance' : IDL.Func([IDL.Nat32], [Result_58], []),
     'set_theme_preference' : IDL.Func([IDL.Opt(IDL.Text)], [Result_20], []),
     'settle_account_deletion' : IDL.Func([IDL.Text], [Result_2], []),
-    'soft_delete_account' : IDL.Func([IDL.Text], [Result_58], []),
-    'verify_account_removal_seals' : IDL.Func([IDL.Text], [Result_59], []),
+    'soft_delete_account' : IDL.Func([IDL.Text], [Result_59], []),
+    'verify_account_removal_seals' : IDL.Func([IDL.Text], [Result_60], []),
     'verify_private_name_preparation' : IDL.Func([IDL.Text], [Result_6], []),
     'whoami' : IDL.Func([], [Result], ['query']),
     'write_approved_private_name' : IDL.Func(

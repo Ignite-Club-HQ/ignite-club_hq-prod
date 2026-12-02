@@ -132,17 +132,20 @@ async function browserWrappingKey(binding: BrowserVaultBinding): Promise<CryptoK
 const browserAad = (key: string, binding: string) => utf8.encode(JSON.stringify([location.origin, key, binding]));
 
 /** Persists only AES-GCM ciphertext and public credential metadata. */
-export async function saveBrowserEncryptionVault(scope: EncryptionVaultScope, binding: BrowserVaultBinding, material: DeviceVaultMaterial): Promise<void> {
+export async function saveBrowserEncryptionVault(scope: EncryptionVaultScope, binding: BrowserVaultBinding, material: DeviceVaultMaterial | (() => Promise<DeviceVaultMaterial>)): Promise<void> {
   const key = slot(scope);
   const wrappingKey = await browserWrappingKey(binding);
   const nonce = random(12);
-  const raw = serialize(material);
+  const source = typeof material === 'function' ? await material() : material;
+  let raw: Uint8Array<ArrayBuffer> | undefined;
   try {
+    raw = serialize(source);
     const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: browserAad(key, binding.credential) }, wrappingKey, raw);
     const record: BrowserVaultRecord = { ...binding, nonce: toBase64(nonce), ciphertext: toBase64(new Uint8Array(ciphertext)) };
     localStorage.setItem(key, JSON.stringify(record));
   } finally {
-    raw.fill(0);
+    raw?.fill(0);
+    if (typeof material === 'function') clearDeviceVaultMaterial(source);
   }
 }
 
@@ -160,3 +163,8 @@ export async function openBrowserEncryptionVault(scope: EncryptionVaultScope): P
 }
 
 export function forgetBrowserEncryptionVault(scope: EncryptionVaultScope): void { localStorage.removeItem(slot(scope)); }
+
+export function clearDeviceVaultMaterial(material: DeviceVaultMaterial): void {
+  material.signerSeed.fill(0);
+  material.serializedUnlock.fill(0);
+}

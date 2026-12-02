@@ -338,6 +338,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_dev_cached_pii_audience_access(kind: string, scope: string): Promise<boolean>;
     read_dev_private_club_name_replica_coverage(subjects: Array<Principal>, club: string): Promise<{
         __kind__: "Ok";
         Ok: Array<{
@@ -1113,6 +1114,10 @@ export class Pii_access_control implements pii_access_controlInterface {
     }> {
         const result = await this.actor.read_club_media_authority(arg0);
         return from_candid_variant_n22(result);
+    }
+    async read_dev_cached_pii_audience_access(arg0: string, arg1: string): Promise<boolean> {
+        const result = await this.actor.read_dev_cached_pii_audience_access(arg0, arg1);
+        return result;
     }
     async read_dev_private_club_name_replica_coverage(arg0: Array<Principal>, arg1: string): Promise<{
         __kind__: "Ok";
