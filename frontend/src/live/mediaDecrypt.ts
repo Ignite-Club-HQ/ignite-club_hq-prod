@@ -6,6 +6,7 @@ import { blobAssetUrl, listBlobStoreCanisterIds } from "./mediaStorage";
 import { clubIdFromMediaPath, decryptClubMediaWithSavedKey, decryptPiiValue, parseSharedCiphertext, tryDecryptClubMedia, tryDecryptShared } from "./piiVetKeys";
 import { readCachedPhoto, writeCachedPhoto } from "./deviceMediaCache";
 import type { IcpTargetConfig } from "./targetRegistry";
+import { decryptVersionedGalleryPhoto, versionedGalleryClub } from "./versionedGallery";
 
 /**
  * Read-side decryption for media stored on the media_blob_store canister.
@@ -212,6 +213,11 @@ async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | nu
   }
   const ciphertext = new Uint8Array(await response.arrayBuffer());
   const ctx = { identity, target };
+  if (versionedGalleryClub(match.path)) {
+    const plaintext = await decryptVersionedGalleryPhoto(ctx, match.canisterId, match.path, ciphertext);
+    try { return URL.createObjectURL(new Blob([Uint8Array.from(plaintext)])); }
+    finally { plaintext.fill(0); }
+  }
   // Club photos: try the shared per-club key first (one derivation per club
   // per session); photos locked before the change fall back to their own key.
   const clubId = clubIdFromMediaPath(match.path);

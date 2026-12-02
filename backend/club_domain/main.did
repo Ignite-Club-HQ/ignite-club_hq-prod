@@ -137,6 +137,11 @@ type Team =
    club: text;
    id: text;
  };
+type Submission =
+ record {
+   ciphertext: blob;
+   recipient: principal;
+ };
 type State =
  record {
    accounts: vec Account;
@@ -197,6 +202,11 @@ type Season =
    status: text;
    updated_at_ms: nat64;
  };
+type Scope =
+ record {
+   club: text;
+   kind: Kind;
+ };
 type Row = vec Cell;
 type RoleRequest =
  record {
@@ -218,10 +228,25 @@ type RoleGrant =
    team: opt text;
    user: principal;
  };
-type Result__2 =
+type Result__3 =
  record {
    hasMore: bool;
    rows: vec Row;
+ };
+type Result__2_2 =
+ variant {
+   Err: text;
+   Ok: Plan;
+ };
+type Result__2_1 =
+ variant {
+   Err: text;
+   Ok: Personal;
+ };
+type Result__2 =
+ variant {
+   Err: text;
+   Ok: opt Personal;
  };
 type Result__1 =
  variant {
@@ -343,6 +368,12 @@ type ProfileTeamHistoryEntry =
    team_level_age: opt text;
    team_name: text;
  };
+type Plan =
+ record {
+   current: opt nat64;
+   previous: nat64;
+   recipients: vec principal;
+ };
 type PitchNotifyFlags =
  record {
    coach: bool;
@@ -361,6 +392,11 @@ type PitchFormation =
    name: text;
    team_id: text;
    team_size: nat32;
+ };
+type Personal =
+ record {
+   ciphertext: blob;
+   epoch: nat64;
  };
 type PendingInviteEmailHash =
  record {
@@ -625,6 +661,10 @@ type Main =
        Err: text;
        Ok: bool;
      }) query;
+   check_versioned_club_name_epoch: (requester: principal, club: text, epoch:
+    nat64) -> (bool);
+   check_versioned_gallery_epoch: (requester: principal, club: text, epoch:
+    nat64) -> (bool);
    claim_email_job: () ->
     (variant {
        Err: text;
@@ -820,7 +860,7 @@ type Main =
                                  Err: text;
                                  Ok;
                                });
-   execute: (input: text) -> (Result__2) query;
+   execute: (input: text) -> (Result__3) query;
    export_account_claims: (club: text, offset: nat, limit: nat) ->
     (variant {
        Err: text;
@@ -1419,6 +1459,7 @@ type Main =
    /// Read-only: which private-details service this club service trusts.
    /// Used by the upgrade workflow to confirm the link before release.
    pii_canister_status: () -> (opt principal) query;
+   plan_versioned_club_audience: (scope: Scope) -> (Result__2_2);
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -1438,6 +1479,8 @@ type Main =
                                            Err: text;
                                            Ok: Season;
                                          });
+   publish_versioned_club_audience: (scope: Scope, previous: nat64, wrapped:
+    vec Submission) -> (Result__2_1);
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
@@ -1455,7 +1498,7 @@ type Main =
        Err: text;
        Ok;
      });
-   read_account_execute: (input: text) -> (Result__2);
+   read_account_execute: (input: text) -> (Result__3);
    read_account_find_pending_invite_by_email_hash: (club_id: text, hash:
     text) -> (variant {
                 Err: text;
@@ -2039,6 +2082,7 @@ type Main =
     adminThreadOwner: opt principal, candidates: vec principal) ->
     (opt vec principal);
    read_vault_erasure_scope: (club: text, team: opt text) -> (bool) query;
+   read_versioned_club_audience: (scope: Scope, epoch: nat64) -> (Result__2);
    reconcile_competition_broadcast: (club: text, key: text) ->
     (variant {
        Err: text;
@@ -2657,6 +2701,11 @@ type Link =
    draft: Draft;
    id: text;
    sort_order: nat32;
+ };
+type Kind =
+ variant {
+   names;
+   photos;
  };
 type Job =
  record {

@@ -57,6 +57,7 @@ import TeamInviteScope "teamInviteScope";
 import RoleGrantPolicy "roleGrantPolicy";
 import LinkedMembership "linkedMembership";
 import PiiAudience "piiAudience";
+import VersionedAudience "../../shared/VersionedAudience";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Local rehearsal only. Eligibility never grants resource permissions.
@@ -823,6 +824,113 @@ persistent actor class Main(governorInit : Principal) = this {
       acl.roles.any(func(grant) = ownsMembershipPrincipal(caller, grant.user) and roleEffective(grant.club, grant.team) and (grant.club == ?club or grant.club == null))
       or membershipAliases(caller).any(func p = isFamilyMember(p, club))
     )
+  };
+
+  var versioned_club_audiences : Map.Map<Text, VersionedAudience.State>;
+  transient let versionedAudiencesDev =
+    Runtime.envVar<system>("IGNITE_DEV_VERSIONED_AUDIENCES") == ?"1" and
+    ["him2v-zqaaa-aaac5-aadta-cai", "ed2mw-7iaaa-aaac5-aadzq-cai"].any(func id = id == Principal.fromActor(this).toText()) and
+    accountAdmissionAuthority == ?Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai") and accountAdmissionEnabled;
+
+  // Use explicit club grants and family assignments. App-wide roles and
+  // governor status alone confer neither a wrap nor permission to publish.
+  func versionedAudienceMembers(club : Text) : [Principal] {
+    let members = Map.empty<Principal, Bool>();
+    func add(person : Principal) {
+      if (not person.isAnonymous() and not removalReceiver.denied(person) and not isExcluded(person, club))
+        members.add(person, true);
+    };
+    for (grant in acl.roles.values()) {
+      if (grant.club == ?club and roleEffective(grant.club, grant.team)) add(grant.user);
+    };
+    let children = Map.empty<Text, Bool>();
+    for (child in acl.children.values()) {
+      if (child.teams.any(func team = teamInClub(team, club))) {
+        children.add(child.id, true);
+        switch (child.parent) { case (?parent) add(parent); case null {} };
+      }
+    };
+    for (guardian in acl.guardians.values()) { if (children.containsKey(guardian.child)) add(guardian.user) };
+    Array.fromIter(members.keys())
+  };
+
+  func versionedAudienceRoster(requester : Principal, scope : VersionedAudience.Scope) : async* [Principal] {
+    if (not versionedAudiencesDev or requester.isAnonymous() or scope.club == "" or scope.club.size() > 64 or
+        Text.contains(scope.club, #char '\u{1f}')) throw Error.reject("Versioned club encryption unavailable");
+    await admitAccount(requester);
+    // The roster check, epoch match and subsequent local state update do
+    // not suspend after this point.
+    if (removalReceiver.denied(requester) or nameCleanup.locked() or isTransferFenced(scope.club) or
+        not profiles.any(func p = p.id == scope.club and p.deleted_at_ms == null))
+      throw Error.reject("Club encryption access changed");
+    let members = versionedAudienceMembers(scope.club);
+    if (members.size() > 512 or not members.values().any(func person = person == requester))
+      throw Error.reject("Exact club encryption membership required");
+    members
+  };
+
+  public shared ({ caller }) func plan_versioned_club_audience(scope : VersionedAudience.Scope) : async VersionedAudience.Result<VersionedAudience.Plan> {
+    try {
+      let roster = await* versionedAudienceRoster(caller, scope);
+      let state = versioned_club_audiences.get(VersionedAudience.key(scope)) ?? VersionedAudience.empty();
+      #Ok(VersionedAudience.plan(state, roster, canReadClubRoster(caller, scope.club)))
+    } catch (_) { #Err("Club encryption audience unavailable") }
+  };
+
+  public shared ({ caller }) func publish_versioned_club_audience(scope : VersionedAudience.Scope, previous : Nat64,
+    wrapped : [VersionedAudience.Submission]) : async VersionedAudience.Result<VersionedAudience.Personal> {
+    if (wrapped.size() == 0 or wrapped.size() > 512) return #Err("Invalid encrypted audience size");
+    try {
+      let roster = await* versionedAudienceRoster(caller, scope);
+      if (not canReadClubRoster(caller, scope.club)) return #Err("Current club roster access required to publish");
+      let key = VersionedAudience.key(scope);
+      let state = versioned_club_audiences.get(key) ?? VersionedAudience.empty();
+      switch (VersionedAudience.publish(state, previous, roster, wrapped)) {
+        case (#Err(message)) #Err(message);
+        case (#Ok(epoch)) {
+          let ?mine = VersionedAudience.personal(state, epoch.number, caller, roster) else return #Err("No recipient key");
+          versioned_club_audiences.add(key, state);
+          #Ok(mine)
+        };
+      }
+    } catch (_) { #Err("Club encryption publication unavailable") }
+  };
+
+  public shared ({ caller }) func read_versioned_club_audience(scope : VersionedAudience.Scope, epoch : Nat64)
+    : async VersionedAudience.Result<?VersionedAudience.Personal> {
+    try {
+      let roster = await* versionedAudienceRoster(caller, scope);
+      let ?state = versioned_club_audiences.get(VersionedAudience.key(scope)) else return #Ok(null);
+      #Ok(VersionedAudience.personal(state, epoch, caller, roster))
+    } catch (_) { #Err("Club encryption audience unavailable") }
+  };
+
+  // Only the configured PII authority may check publication on behalf of
+  // an authenticated name owner. No roster or wrap leaves this endpoint.
+  public shared ({ caller }) func check_versioned_club_name_epoch(requester : Principal, club : Text, epoch : Nat64) : async Bool {
+    if (piiCanister != ?caller or caller.isAnonymous()) return false;
+    let ok = await* checkVersionedClubEpoch(requester, { club; kind = #names }, epoch);
+    ok and piiCanister == ?caller
+  };
+
+  public shared ({ caller }) func check_versioned_gallery_epoch(requester : Principal, club : Text, epoch : Nat64) : async Bool {
+    let self = Principal.fromActor(this).toText();
+    let expected = switch (self) {
+      case ("him2v-zqaaa-aaac5-aadta-cai") "glatt-niaaa-aaac5-aadvq-cai";
+      case ("ed2mw-7iaaa-aaac5-aadzq-cai") "fsqsj-haaaa-aaac5-aad4a-cai";
+      case (_) return false;
+    };
+    if (caller.toText() != expected) return false;
+    await* checkVersionedClubEpoch(requester, { club; kind = #photos }, epoch)
+  };
+
+  func checkVersionedClubEpoch(requester : Principal, scope : VersionedAudience.Scope, epoch : Nat64) : async* Bool {
+    try {
+      let roster = await* versionedAudienceRoster(requester, scope);
+      let ?state = versioned_club_audiences.get(VersionedAudience.key(scope)) else return false;
+      let ?current = VersionedAudience.current(state, roster) else return false;
+      current.number == epoch
+    } catch (_) { false }
   };
 
   func isAdmin(caller : Principal, club : Text) : Bool {

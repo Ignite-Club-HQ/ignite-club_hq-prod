@@ -119,6 +119,11 @@ export const idlFactory = ({ IDL }) => {
     'closing' : IDL.Bool,
     'receiver' : IDL.Principal,
   });
+  const VersionedNameRow = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'subject' : IDL.Principal,
+    'epoch' : IDL.Nat64,
+  });
   const Pilot = IDL.Record({
     'first_day' : IDL.Nat,
     'club' : IDL.Text,
@@ -493,6 +498,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Vec(IDL.Nat8)), 'Err' : IDL.Text })],
         [],
       ),
+    'read_versioned_club_names' : IDL.Func(
+        [IDL.Vec(IDL.Text), PrivateNameScope],
+        [IDL.Variant({ 'Ok' : IDL.Vec(VersionedNameRow), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_vetkeys_cost_pilot' : IDL.Func(
         [IDL.Nat, IDL.Nat],
         [
@@ -568,6 +578,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'save_thread_key_copy' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'save_versioned_club_name' : IDL.Func(
+        [PrivateNameScope, IDL.Nat64, IDL.Vec(IDL.Nat8), IDL.Vec(IDL.Nat8)],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),

@@ -1,3 +1,9 @@
+type VersionedNameRow =
+ record {
+   ciphertext: blob;
+   epoch: nat64;
+   subject: principal;
+ };
 type Scope =
  variant {
    club_name: record {
@@ -381,6 +387,11 @@ type Main =
        Err: text;
        Ok: opt blob;
      });
+   read_versioned_club_names: (ids: vec text, scope: PrivateNameScope) ->
+    (variant {
+       Err: text;
+       Ok: vec VersionedNameRow;
+     });
    read_vetkeys_cost_pilot: (first_day: nat, days: nat) ->
     (variant {
        Err: text;
@@ -456,6 +467,11 @@ type Main =
                             Err: text;
                             Ok;
                           });
+   save_versioned_club_name: (scope: PrivateNameScope, epoch: nat64,
+    original: blob, ciphertext: blob) -> (variant {
+                                            Err: text;
+                                            Ok;
+                                          });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;

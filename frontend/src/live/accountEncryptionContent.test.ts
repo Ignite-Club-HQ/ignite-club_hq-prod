@@ -41,4 +41,17 @@ describe('account-wrapped audience content', () => {
     ciphertext[ciphertext.length - 1] ^= 1;
     await expect(cipher.decrypt(record, ciphertext)).rejects.toThrow();
   });
+
+  it('separates club names from photos and leaves an old member key unable to open new content after rotation', async () => {
+    const names = { ...audience, kind: 'names' as const };
+    const photos = { ...audience, kind: 'photos' as const };
+    const old = await createEncryptedAudience(names, [alice, bob], verification);
+    const removed = await openEncryptedAudience(names, bob, old.sealed[1].ciphertext, bobKey);
+    await expect(openEncryptedAudience(photos, alice, old.sealed[0].ciphertext, aliceKey)).rejects.toThrow('scope changed');
+    const rotated = await createEncryptedAudience({ ...names, epoch: 2n }, [alice], verification);
+    const name = { ...record, purpose: 'name' as const, revision: 2n };
+    const ciphertext = await rotated.cipher.encrypt(name, payload);
+    await expect(removed.decrypt(name, ciphertext)).rejects.toThrow();
+    expect(Array.from(await rotated.cipher.decrypt(name, ciphertext))).toEqual(Array.from(payload));
+  });
 });

@@ -1,0 +1,57 @@
+name: "[TEST] DEV versioned club PII"
+on:
+  pull_request:
+    paths:
+      - 'backend/club_domain/**'
+      - 'backend/pii_access_control/**'
+      - 'backend/media_blob_store/**'
+      - 'backend/shared/Versioned*.mo'
+      - 'frontend/src/live/versioned*.ts'
+      - 'frontend/scripts/test-versioned-club-pii-replica.mjs'
+      - '.github/workflows/test-dev-versioned-club-pii.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - name: Install pinned dependencies
+        run: |
+          npm install -g ic-mops@3.8.0 --no-audit --no-fund
+          node scripts/ensure-frontend-deps.mjs
+          (cd frontend && node node_modules/@dfinity/pic/postinstall.mjs)
+          for domain in club_domain pii_access_control media_blob_store; do
+            (cd "backend/$domain" && mops install)
+          done
+      - name: Check the affected Candid contracts
+        run: |
+          export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
+          for domain in club_domain pii_access_control media_blob_store; do
+            (
+              cd "backend/$domain"
+              flags=()
+              if [ "$domain" = media_blob_store ]; then flags=(--max-stable-pages 3932160); fi
+              "$IGNITE_MOC" $(mops sources --no-install) "${flags[@]}" --enhanced-migration src/backend/migrations --idl -o "$RUNNER_TEMP/$domain.wasm" src/main.mo
+              if [ "$domain" != media_blob_store ]; then
+                sed 's/[[:blank:]]*$//' "$RUNNER_TEMP/$domain.did" | diff -u "$domain.did" -
+                cmp main.did "$domain.did"
+              fi
+            )
+          done
+          node frontend/scripts/check-candid-drift.mjs
+      - name: Exercise name and photo rotation on the disposable replica
+        working-directory: frontend
+        run: IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc" node scripts/test-versioned-club-pii-replica.mjs
+      - name: Verify encryption scopes and legacy frontend paths
+        working-directory: frontend
+        run: npm run test:single -- src/live/accountEncryptionContent.test.ts src/live/devPiiRecovery.test.ts src/live/privateProfileNames.test.ts src/live/versionedClubAudience.test.ts src/components/media/IcpUploadPhotoSheet.navigation.test.tsx

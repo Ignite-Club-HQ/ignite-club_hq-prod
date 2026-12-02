@@ -801,6 +801,9 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   type PrivateNameScope = { kind : Text; authority : Principal; resource : Text; profile_revision : Nat64 };
+  type VersionedClubName = { club : Text; epoch : Nat64; original : Blob; ciphertext : Blob };
+  type VersionedNameRow = { subject : Principal; epoch : Nat64; ciphertext : Blob };
+  var versioned_club_names : Map.Map<Principal, [VersionedClubName]>;
   type PrivateNameRow = { account_id : Text; principal : Principal; display_name : Text; avatar_ref : ?Text };
 
   // Explicit local configuration only. Neither scope nor PII references can
@@ -915,6 +918,86 @@ persistent actor class Main(governorInit : Principal) = this {
       if (record.domain_owner != subjects[i]) throw Error.reject("Private-name owner changed");
     };
     rows
+  };
+
+  func currentVersionedClubName(subject : Principal, club : Text) : ?VersionedClubName {
+    let id = subject.toText();
+    let ?original = pii_records.find(func row = row.pii_id == id and row.field_id == "display_name" and row.domain_owner == subject) else return null;
+    (versioned_club_names.get(subject) ?? []).find(func row = row.club == club and row.original == Blob.fromArray(original.ciphertext))
+  };
+
+  func versionedNameWrites<system>() : Bool =
+    Runtime.envVar<system>("IGNITE_DEV_VERSIONED_AUDIENCES") == ?"1" and isDevCostPilotAuthority();
+
+  func versionedNamesDev<system>(scope : PrivateNameScope) : Bool =
+    versionedNameWrites<system>() and
+    scope.kind == "club" and validMediaClub(scope.resource) and club_domain_canister == ?scope.authority;
+
+  // Alternate, owner-authored copy. Older clients retain their original read
+  // path while the cohort is being migrated. The exact original bytes stop
+  // a delayed copy from replacing a newer name.
+  public shared ({ caller }) func save_versioned_club_name(scope : PrivateNameScope, epoch : Nat64, original : Blob, ciphertext : Blob)
+    : async { #Ok; #Err : Text } {
+    let release = private_name_release_epoch;
+    if (not versionedNamesDev<system>(scope) or not canReleasePrivateName(release, scope) or caller.isAnonymous() or
+        epoch == 0 or original.size() == 0 or original.size() > 4096 or ciphertext.size() < 29 or ciphertext.size() > 540)
+      return #Err("Versioned club name unavailable");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced");
+      try {
+        await admitAccount(caller);
+        let id = caller.toText();
+        let now = mediaAuthEpoch;
+        if (directG2ClubNames(scope)) await authorizeDirectG2ClubNames(caller, [id], scope)
+        else ignore await authorizePrivateNames(caller, [id], scope);
+        let club : actor { check_versioned_club_name_epoch : shared (Principal, Text, Nat64) -> async Bool } = actor(scope.authority.toText());
+        if (not (await (with timeout = 10) club.check_versioned_club_name_epoch(caller, scope.resource, epoch))) return #Err("Club encryption epoch changed");
+        if (not versionedNamesDev<system>(scope) or now != mediaAuthEpoch or not canReleasePrivateName(release, scope) or removalReceiver.denied(caller))
+          return #Err("Club name access changed");
+        let ?source = pii_records.find(func row = row.pii_id == id and row.field_id == "display_name" and row.domain_owner == caller)
+          else return #Err("Original encrypted display name required");
+        if (Blob.fromArray(source.ciphertext) != original) return #Err("Original display name changed");
+        let rows = versioned_club_names.get(caller) ?? [];
+        switch (currentVersionedClubName(caller, scope.resource)) {
+          case (?prior) {
+            if (prior.epoch > epoch or (prior.epoch == epoch and prior.ciphertext != ciphertext)) return #Err("Newer or different name copy already saved");
+            if (prior.epoch == epoch) return #Ok;
+          };
+          case null {};
+        };
+        let remaining = rows.filter(func row = row.club != scope.resource);
+        if (remaining.size() >= 64) return #Err("Versioned name storage limit reached");
+        versioned_club_names.add(caller, remaining.concat([{ club = scope.resource; epoch; original; ciphertext }]));
+        #Ok
+      } catch (_) { #Err("Versioned club name unavailable") } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  public shared ({ caller }) func read_versioned_club_names(ids : [Text], scope : PrivateNameScope)
+    : async { #Ok : [VersionedNameRow]; #Err : Text } {
+    let release = private_name_release_epoch;
+    if (not versionedNamesDev<system>(scope) or not canReleasePrivateName(release, scope) or caller.isAnonymous() or
+        ids.size() == 0 or ids.size() > 25 or not removalReceiver.enter(caller)) return #Err("Versioned club names unavailable");
+    try {
+      await admitAccount(caller);
+      let now = mediaAuthEpoch;
+      if (directG2ClubNames(scope)) await authorizeDirectG2ClubNames(caller, ids, scope)
+      else {
+        let first = await authorizePrivateNames(caller, ids, scope);
+        await admitAccount(caller);
+        if (first != (await authorizePrivateNames(caller, ids, scope))) return #Err("Club name access changed");
+      };
+      if (not versionedNamesDev<system>(scope) or now != mediaAuthEpoch or not canReleasePrivateName(release, scope) or removalReceiver.denied(caller))
+        return #Err("Club name access changed");
+      #Ok(ids.filterMap<Text, VersionedNameRow>(func id {
+        let subject = Principal.fromText(id);
+        switch (currentVersionedClubName(subject, scope.resource)) {
+          case (?name) ?{ subject; epoch = name.epoch; ciphertext = name.ciphertext };
+          case null null;
+        }
+      }))
+    } catch (_) { #Err("Versioned club names unavailable") } finally { removalReceiver.leave(caller) }
   };
 
   // Field is fixed: guardian/family/member scopes NEVER unlock email/media.
@@ -1140,6 +1223,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Create-only refresh pins the ORIGINAL saved bytes, not just a subject or
   // sampled timestamp. Check and commit have no await boundary.
   public shared ({ caller }) func refresh_private_club_name_lifecycle(subject : Principal, club : Text, originalCiphertext : [Nat8], ciphertext : [Nat8]) : async { #Ok; #Err : Text } {
+    if (versionedNameWrites<system>()) return #Err("Versioned club name writer required");
     if ((not privateNamesRehearsal and not privateClubNameDisplays) or not validMediaClub(club) or subject.isAnonymous() or subject == Principal.fromText("aaaaa-aa")) return #Err("Exact released name target required");
     if (not privateNamesRehearsal and caller != subject) return #Err("Name owner required");
     if (not isGovernor(caller) and caller != subject) return #Err("Name owner required");
@@ -1185,6 +1269,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Only identity's signed exact-row relay can enter this window. Public
   // register_pii/register_private_club_name remain ordinary locked writers.
   public shared ({ caller }) func register_conversion_name(request : PrivateNameReleaseFence.Request, subject : Principal, club : ?Text, ciphertext : [Nat8]) : async { #Ok; #Err : Text } {
+    if (club != null and versionedNameWrites<system>()) return #Err("Versioned club name writer required");
     if (not privateNamesRehearsal) return #Err("Private-name conversion is not released");
     let lease = switch (privateNameWriterGate.enterConversion(caller, request)) { case (#Ok(key)) key; case (#Err(e)) return #Err(e) };
     try {
@@ -1209,6 +1294,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func register_private_club_name(subject : Principal, club : Text, ciphertext : [Nat8]) : async { #Ok : EncryptedPii; #Err : Text } {
+    if (versionedNameWrites<system>()) return #Err("Versioned club name writer required");
     if (not privateNamesRehearsal or not validMediaClub(club)) return #Err("Club names are not released or club is invalid");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(e)) return #Err(e) };
     try {
@@ -2396,6 +2482,7 @@ persistent actor class Main(governorInit : Principal) = this {
     // complete erasure.
     mediaAuthEpoch += 1;
     pii_records := [];
+    versioned_club_names := Map.empty<Principal, [VersionedClubName]>();
     dev_pii_recovery_wraps := Map.empty<Principal, [PiiRecoveryWraps.Entry]>();
     dev_thread_recovery_wraps := Map.empty<Principal, [(Text, Blob)]>();
     audit_log := [];
@@ -2548,6 +2635,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not dry_run) {
       mediaAuthEpoch += 1;
       pii_records := newPiiRecords;
+      versioned_club_names.remove(old);
       dev_pii_recovery_wraps.remove(old);
       dev_thread_recovery_wraps.remove(old);
       audit_log := newAuditLog;
@@ -2635,6 +2723,7 @@ persistent actor class Main(governorInit : Principal) = this {
           for (subject in request.subjects.values()) {
             dev_pii_recovery_wraps.remove(subject);
             dev_thread_recovery_wraps.remove(subject);
+            versioned_club_names.remove(subject);
           };
         };
         #Ok
