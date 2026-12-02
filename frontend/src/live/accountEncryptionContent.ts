@@ -9,7 +9,7 @@ const headerBytes = 32;
 
 export type EncryptionAudience = {
   authority: Principal;
-  kind: 'dm' | 'club' | 'team' | 'group' | 'committee' | 'announcement' | 'names' | 'photos' | 'private-file';
+  kind: 'dm' | 'dm-sign-in' | 'club' | 'team' | 'group' | 'committee' | 'announcement' | 'names' | 'photos' | 'private-file';
   id: string;
   epoch: bigint;
 };

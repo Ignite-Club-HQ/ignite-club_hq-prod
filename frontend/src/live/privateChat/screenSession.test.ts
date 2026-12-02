@@ -17,7 +17,7 @@ function thread() {
 describe("native DM screen session", () => {
   it("loads latest, older and incremental pages without replaying history", async () => {
     const { session, wire } = thread();
-    wire.readPage.mockResolvedValueOnce({ messages: [message(10000n)], next: 10000n })
+    wire.readPage.mockResolvedValueOnce({ messages: [message(10000n)], lastSequence: 10000n, next: 10000n })
       .mockResolvedValueOnce({ messages: [message(9999n)] })
       .mockResolvedValueOnce({ messages: [message(10001n)] });
     await session.refresh();
@@ -25,6 +25,16 @@ describe("native DM screen session", () => {
     await session.refresh();
     expect(wire.readPage.mock.calls).toEqual([[{ latest: null }], [{ before: 10000n }], [{ after: 10000n }]]);
     expect(session.getSnapshot().messages.map(row => row.sequence)).toEqual([9999n, 10000n, 10001n]);
+  });
+
+  it("advances past unavailable device-protected history without blocking newer messages", async () => {
+    const { session, wire } = thread();
+    wire.readPage.mockResolvedValueOnce({ messages: [], lastSequence: 5n, hasDeviceProtectedHistory: true })
+      .mockResolvedValueOnce({ messages: [message(6n)], lastSequence: 6n });
+    await session.refresh();
+    await session.refresh();
+    expect(wire.readPage.mock.calls).toEqual([[{ latest: null }], [{ after: 5n }]]);
+    expect(session.getSnapshot()).toMatchObject({ phase: "ready", hasDeviceProtectedHistory: true, messages: [message(6n)] });
   });
 
   it("retries an unknown delivery with the identical encrypted envelope", async () => {

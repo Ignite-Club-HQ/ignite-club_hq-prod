@@ -120,6 +120,10 @@ export interface Conversation {
 export type Cursor = { 'after' : bigint } |
   { 'latest' : null } |
   { 'before' : bigint };
+export type DmAudiencePlanResult = { 'Ok' : [] | [Plan] } |
+  { 'Err' : string };
+export type DmAudienceWrapResult = { 'Ok' : PersonalWrap } |
+  { 'Err' : string };
 export interface DmLink {
   'a' : Principal,
   'b' : Principal,
@@ -606,11 +610,8 @@ export interface Main {
     { 'Ok' : PinnedMessage } |
       { 'Err' : string }
   >,
-  'plan_dm_account_audience' : ActorMethod<
-    [string],
-    { 'Ok' : [] | [Plan] } |
-      { 'Err' : string }
-  >,
+  'plan_dm_account_audience' : ActorMethod<[string], DmAudiencePlanResult>,
+  'plan_dm_sign_in_audience' : ActorMethod<[string], DmAudiencePlanResult>,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -623,8 +624,11 @@ export interface Main {
   >,
   'publish_dm_account_audience' : ActorMethod<
     [string, bigint, Array<Wrap>],
-    { 'Ok' : PersonalWrap } |
-      { 'Err' : string }
+    DmAudienceWrapResult
+  >,
+  'publish_dm_sign_in_audience' : ActorMethod<
+    [string, bigint, Array<Wrap>],
+    DmAudienceWrapResult
   >,
   'purge_club_snapshot' : ActorMethod<
     [string],
@@ -845,8 +849,11 @@ export interface Main {
   >,
   'read_dm_account_audience' : ActorMethod<
     [string, bigint, [] | [string]],
-    { 'Ok' : PersonalWrap } |
-      { 'Err' : string }
+    DmAudienceWrapResult
+  >,
+  'read_dm_sign_in_audience' : ActorMethod<
+    [string, bigint, [] | [string]],
+    DmAudienceWrapResult
   >,
   'read_dm_vetkeys' : ActorMethod<
     [string, Cursor, bigint],

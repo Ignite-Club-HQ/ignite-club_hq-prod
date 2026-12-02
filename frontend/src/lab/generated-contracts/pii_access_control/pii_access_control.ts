@@ -161,6 +161,20 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    get_dm_sign_in_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    get_dm_sign_in_vetkey(transport: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     get_dm_vetkey(authority: Principal, conversation: string, transport: Uint8Array): Promise<{
         __kind__: "Ok";
         Ok: Uint8Array;
@@ -849,6 +863,26 @@ export class Pii_access_control implements pii_access_controlInterface {
         Err: string;
     }> {
         const result = await this.actor.get_club_media_vetkey(arg0, arg1);
+        return from_candid_variant_n7(result);
+    }
+    async get_dm_sign_in_public_key(): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dm_sign_in_public_key();
+        return from_candid_variant_n7(result);
+    }
+    async get_dm_sign_in_vetkey(arg0: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Uint8Array;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.get_dm_sign_in_vetkey(arg0);
         return from_candid_variant_n7(result);
     }
     async get_dm_vetkey(arg0: Principal, arg1: string, arg2: Uint8Array): Promise<{

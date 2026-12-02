@@ -290,6 +290,10 @@ export const idlFactory = ({ IDL }) => {
     'recipients' : IDL.Vec(Recipient),
     'current' : IDL.Opt(IDL.Nat64),
   });
+  const DmAudiencePlanResult = IDL.Variant({
+    'Ok' : IDL.Opt(Plan),
+    'Err' : IDL.Text,
+  });
   const Request__1 = IDL.Record({
     'account_id' : IDL.Text,
     'inventory_digest' : IDL.Vec(IDL.Nat8),
@@ -305,6 +309,10 @@ export const idlFactory = ({ IDL }) => {
     'generation' : IDL.Nat64,
     'epoch' : IDL.Nat64,
     'account' : IDL.Text,
+  });
+  const DmAudienceWrapResult = IDL.Variant({
+    'Ok' : PersonalWrap,
+    'Err' : IDL.Text,
   });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
@@ -967,7 +975,12 @@ export const idlFactory = ({ IDL }) => {
       ),
     'plan_dm_account_audience' : IDL.Func(
         [IDL.Text],
-        [IDL.Variant({ 'Ok' : IDL.Opt(Plan), 'Err' : IDL.Text })],
+        [DmAudiencePlanResult],
+        [],
+      ),
+    'plan_dm_sign_in_audience' : IDL.Func(
+        [IDL.Text],
+        [DmAudiencePlanResult],
         [],
       ),
     'prepare_account_removal' : IDL.Func(
@@ -982,7 +995,12 @@ export const idlFactory = ({ IDL }) => {
       ),
     'publish_dm_account_audience' : IDL.Func(
         [IDL.Text, IDL.Nat64, IDL.Vec(Wrap)],
-        [IDL.Variant({ 'Ok' : PersonalWrap, 'Err' : IDL.Text })],
+        [DmAudienceWrapResult],
+        [],
+      ),
+    'publish_dm_sign_in_audience' : IDL.Func(
+        [IDL.Text, IDL.Nat64, IDL.Vec(Wrap)],
+        [DmAudienceWrapResult],
         [],
       ),
     'purge_club_snapshot' : IDL.Func(
@@ -1248,7 +1266,12 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_dm_account_audience' : IDL.Func(
         [IDL.Text, IDL.Nat64, IDL.Opt(IDL.Text)],
-        [IDL.Variant({ 'Ok' : PersonalWrap, 'Err' : IDL.Text })],
+        [DmAudienceWrapResult],
+        [],
+      ),
+    'read_dm_sign_in_audience' : IDL.Func(
+        [IDL.Text, IDL.Nat64, IDL.Opt(IDL.Text)],
+        [DmAudienceWrapResult],
         [],
       ),
     'read_dm_vetkeys' : IDL.Func(

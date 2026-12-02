@@ -299,7 +299,10 @@ export default function AccountPage() {
         </Suspense>
       ) : <Card>
         <CardHeader><CardTitle>Encryption devices</CardTitle></CardHeader>
-        <CardContent><Button variant="outline" onClick={() => setEncryptionDevicePrincipal(user.id)}>Manage encryption devices</Button></CardContent>
+        <CardContent className="space-y-2">
+          <p className="text-sm text-muted-foreground">Optional. Save protected name and photo keys on this device or open older device-protected messages.</p>
+          <Button variant="outline" onClick={() => setEncryptionDevicePrincipal(user.id)}>Manage encryption devices</Button>
+        </CardContent>
       </Card>)}
 
       {/* Export Data Card — Supabase edge function for email users, identity_access export for Internet Identity */}

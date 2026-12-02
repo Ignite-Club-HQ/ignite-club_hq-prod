@@ -1,6 +1,6 @@
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
-import type { DmAccountCrypto } from './dmAccountCrypto';
+import { dmAudienceRecord, type DmAccountCrypto } from './dmAccountCrypto';
 import { decodeDmContent, decodeDmReaction, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = Pick<_SERVICE,
@@ -19,10 +19,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 export class DmAccessError extends Error {}
 
 function unwrap<T>(reply: Reply<T>): T {
-  if ("Err" in reply) {
-    if (reply.Err === 'Account-encrypted DM required' || reply.Err === 'Account-encrypted DM reaction required') throw new DmTrustedDeviceRequired();
-    throw new DmAccessError("Encrypted DM request rejected");
-  }
+  if ("Err" in reply) throw new DmAccessError("Encrypted DM request rejected");
   return reply.Ok;
 }
 
@@ -34,12 +31,12 @@ export class VetKeysDmTransport {
 
   invalidate(): void { this.keys.invalidate(this.conversation); this.accountCrypto?.invalidate(); }
   closeAccountState(): void { this.accountCrypto?.invalidate(); }
-  canScheduleAccountDm(): boolean { return !!this.accountCrypto?.hasTrustedDevice(); }
+  canScheduleAccountDm(): boolean { return !!(this.accountCrypto && this.service.schedule_account_dm); }
 
   async schedule(id: string, text: string, when: bigint, replyTo?: string): Promise<EncryptedDmSchedule> {
     const account = await this.accountCrypto?.encrypt({ purpose: 'message', id, revision: 1n }, encodeAccountDmContent(text, replyTo));
     if (!account || !this.service.schedule_account_dm || !this.service.read_my_account_dm_schedule) throw new Error('Encrypted scheduling is unavailable for this DM.');
-    const envelope = { version: 3n, message_id: id, ciphertext: account };
+    const envelope = { version: 4n, message_id: id, ciphertext: account };
     const send = () => this.service.schedule_account_dm!(this.conversation, when, envelope);
     const reply = await send().catch(async () => {
       const state = await this.service.read_my_account_dm_schedule!(this.conversation, id);
@@ -62,13 +59,15 @@ export class VetKeysDmTransport {
 
   private async decode(record: DmReceipt): Promise<EncryptedDmMessage> {
     const { envelope, sender, sequence, created_at_ms: sentAt } = record;
-    if (sequence <= 0n || (envelope.version !== 1n && envelope.version !== 2n && envelope.version !== 3n)) throw new Error("Invalid DM record");
+    if (sequence <= 0n || envelope.version < 1n || envelope.version > 4n) throw new Error("Invalid DM record");
     const author = sender.toText();
     const cipherId = envelope.version === 2n ? replyCipherId(envelope.message_id) : envelope.message_id;
     const bytes = Uint8Array.from(envelope.ciphertext);
-    if (envelope.version === 3n && !this.accountCrypto) throw new DmTrustedDeviceRequired();
-    const plaintext = envelope.version === 3n
-      ? await this.accountCrypto!.decrypt({ purpose: 'message', id: envelope.message_id, author: sender, revision: 1n }, bytes)
+    const isAccountEncrypted = envelope.version >= 3n;
+    if (isAccountEncrypted && !this.accountCrypto) throw new Error('DM account cipher unavailable');
+    const plaintext = isAccountEncrypted
+      ? await this.accountCrypto!.decrypt(
+        { purpose: 'message', id: envelope.message_id, author: sender, revision: 1n }, bytes, envelope.version === 4n ? 4 : 3)
       : await this.keys.decrypt(this.conversation, cipherId, author, bytes);
     return { id: envelope.message_id, author, sequence, sentAtMs: Number(sentAt),
       ...decodeDmContent(decoder.decode(plaintext), envelope.version), delivery: "confirmed" };
@@ -77,7 +76,7 @@ export class VetKeysDmTransport {
   async prepare(messageId: string, text: string, replyTo?: string): Promise<Envelope> {
     if (this.accountCrypto) {
       const account = await this.accountCrypto.encrypt({ purpose: 'message', id: messageId, revision: 1n }, encodeAccountDmContent(text, replyTo));
-      return { version: 3n, message_id: messageId, ciphertext: account };
+      return { version: 4n, message_id: messageId, ciphertext: account };
     }
     const ciphertext = await this.keys.encrypt(this.conversation, replyTo === undefined ? messageId : replyCipherId(messageId), encodeDmContent(text, replyTo));
     return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext };
@@ -103,7 +102,7 @@ export class VetKeysDmTransport {
   private async decodeReaction(row: SealedReaction): Promise<EncryptedDmReaction> {
     const author = row.sender.toText();
     const bytes = Uint8Array.from(row.ciphertext);
-    const plaintext = this.accountCrypto?.canDecode(bytes)
+    const plaintext = this.accountCrypto && dmAudienceRecord(bytes)
       ? await this.accountCrypto.decrypt({ purpose: 'reaction', id: row.message_id, author: row.sender, revision: row.revision }, bytes)
       : await this.keys.decrypt(this.conversation, reactionCipherId(row.message_id, row.revision), author, bytes);
     return { messageId: row.message_id, author, revision: row.revision, emoji: decodeDmReaction(decoder.decode(plaintext)) };
@@ -148,10 +147,14 @@ export class VetKeysDmTransport {
     if (next !== undefined && next !== ("after" in cursor ? previous : page.records[0]?.sequence)) {
       throw new Error("Invalid DM cursor");
     }
-    const [messages, reactions] = await Promise.all([
-      Promise.all(page.records.map(record => this.decode(record))),
+    const [decoded, reactions] = await Promise.all([
+      Promise.all(page.records.map(record => this.decode(record).catch(error => {
+        if (error instanceof DmTrustedDeviceRequired) return undefined;
+        throw error;
+      }))),
       this.decodeReactions(page.reactions?.[0] ?? []),
     ]);
-    return { messages, reactions, next };
+    const messages = decoded.filter(message => message !== undefined);
+    return { messages, reactions, next, lastSequence: page.records.at(-1)?.sequence, hasDeviceProtectedHistory: decoded.length !== messages.length };
   }
 }

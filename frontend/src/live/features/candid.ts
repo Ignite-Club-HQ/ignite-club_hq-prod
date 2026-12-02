@@ -8,6 +8,10 @@
  * existing Supabase repositories.
  */
 
+export type ActorCalls<Service, Name extends keyof Service> = {
+  [Key in Name]: Service[Key] extends (...args: infer Args) => infer Result ? (...args: Args) => Result : never;
+};
+
 export type CandidResult<T> = { Ok: T } | { Err: string };
 
 export async function unwrapCandid<T>(

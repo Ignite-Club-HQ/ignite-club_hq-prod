@@ -2,7 +2,7 @@ const encoder = new TextEncoder();
 const messageId = /^[a-zA-Z0-9_-]{1,128}$/;
 
 export class DmTrustedDeviceRequired extends Error {
-  constructor() { super('Unlock a trusted device in Account & Privacy to read this DM.'); }
+  constructor() { super('Unlock a trusted device to read this older message.'); }
 }
 
 export function encodeDmContent(body: string, replyTo?: string): Uint8Array {
@@ -13,7 +13,7 @@ export function encodeDmContent(body: string, replyTo?: string): Uint8Array {
 export function decodeDmContent(plaintext: string, version: bigint): { body: string; replyTo?: string } {
   if (version === 1n) return { body: plaintext };
   const value: unknown = JSON.parse(plaintext);
-  if (version === 3n && value && typeof value === 'object' && 'body' in value && typeof value.body === 'string' && !('replyTo' in value)) {
+  if (version >= 3n && value && typeof value === 'object' && 'body' in value && typeof value.body === 'string' && !('replyTo' in value)) {
     return { body: value.body };
   }
   if (!value || typeof value !== "object" || !("body" in value) || typeof value.body !== "string" ||

@@ -1602,6 +1602,33 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { #Err("DEV account verification key unavailable") }
   };
 
+  func dmSignInContext() : Blob = "ignite-opencloud-dev-dm-sign-in-v1";
+
+  public shared ({ caller }) func get_dm_sign_in_public_key() : async { #Ok : Blob; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or dmMessagingAuthority == null or caller.isAnonymous()) return #Err("DM sign-in key unavailable");
+    try {
+      await admitAccount(caller);
+      #Ok(await encryptionPublicKey<system>(null, dmSignInContext(), vetkdKeyId<system>()))
+    } catch (_) { #Err("DM sign-in verification key unavailable") }
+  };
+
+  // The caller can request only their own DM wrapping key. Messaging
+  // separately authorizes and returns only the caller's conversation wrap.
+  public shared ({ caller }) func get_dm_sign_in_vetkey(transport : Blob) : async { #Ok : Blob; #Err : Text } {
+    if (not isDevAccountUnlockAuthority() or dmMessagingAuthority == null or caller.isAnonymous() or transport.size() != 48)
+      return #Err("DM sign-in key unavailable");
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let attribution = await* pilotAttribution(caller);
+      if (removalReceiver.denied(caller)) return #Err("Account fenced");
+      let input = Text.encodeUtf8(caller.toText() # "\u{1f}1");
+      let key = await encryptionDeriveKey<system>(input, dmSignInContext(), vetkdKeyId<system>(), transport, attribution, #direct_message);
+      await admitAccount(caller);
+      #Ok(key)
+    } catch (_) { #Err("DM sign-in key unavailable") } finally { removalReceiver.leave(caller) }
+  };
+
   // A device proof covers this exact fresh transport key, account generation,
   // and counter. The pinned identity service consumes it before the paid call
   // and rechecks the lease after the derivation. No privileged bypass.
