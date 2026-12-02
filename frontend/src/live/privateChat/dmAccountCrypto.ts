@@ -1,9 +1,10 @@
 import type { Principal } from '@icp-sdk/core/principal';
+import type { VetKey } from '@icp-sdk/vetkeys';
 import type { _SERVICE } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { createEncryptedAudience, openEncryptedAudience, type EncryptedContentRecord } from '../accountEncryptionContent';
 import { unwrapCandid, type ActorCalls } from '../features/candid';
 import { getTrustedEncryptionDevice } from '../trustedEncryptionDevice';
-import { DmTrustedDeviceRequired } from './encryptedDmContent';
+import { DmAccessError, DmTrustedDeviceRequired } from './encryptedDmContent';
 import type { DmSignInKeys } from './vetkeysDmRetrieval';
 
 type Service = ActorCalls<_SERVICE, 'plan_dm_sign_in_audience' | 'publish_dm_sign_in_audience' | 'read_dm_sign_in_audience' | 'read_dm_account_audience'>;
@@ -34,6 +35,7 @@ function withEpoch(epoch: bigint, ciphertext: Uint8Array): Uint8Array {
 export class DmAccountCrypto {
   private readonly keys = new Map<string, Promise<Cipher>>();
   private trusted?: Device;
+  private usedTrustedDevice = false;
   private generation = 0;
   private pendingWrite?: Promise<{ epoch: bigint; cipher: Cipher }>;
 
@@ -47,6 +49,8 @@ export class DmAccountCrypto {
     this.trusted = undefined;
   }
 
+  usedTrustedDeviceHistory(): boolean { return this.usedTrustedDevice; }
+
   private requireTrustedDevice() {
     const device = getTrustedEncryptionDevice(this.principal.toText());
     if (this.trusted?.pilot !== device?.pilot || this.trusted?.signer !== device?.signer) {
@@ -54,6 +58,7 @@ export class DmAccountCrypto {
     }
     this.trusted = device;
     if (!device) throw new DmTrustedDeviceRequired();
+    this.usedTrustedDevice = true;
     return device;
   }
 
@@ -79,9 +84,9 @@ export class DmAccountCrypto {
     return pending;
   }
 
-  private async openSignedIn(generation: number, row: Wrap) {
+  private async openSignedIn(generation: number, row: Wrap, alreadyUnlocked?: VetKey) {
     if (row.account !== this.principal.toText() || row.generation !== 1n) throw new Error('DM recipient changed');
-    const key = await this.signIn.unlock();
+    const key = alreadyUnlocked ?? await this.signIn.unlock();
     this.active(generation);
     return openEncryptedAudience(this.scope(4, row.epoch), row, Uint8Array.from(row.ciphertext), key);
   }
@@ -148,12 +153,18 @@ export class DmAccountCrypto {
     const device = version === 3 ? this.requireTrustedDevice() : undefined;
     const generation = this.generation;
     const cipher = await this.remember(version, epoch, async () => {
-      const reply = device ? this.service.read_dm_account_audience(this.id, epoch, [record.id]) :
-        this.service.read_dm_sign_in_audience(this.id, epoch, [record.id]);
-      const row = await unwrapCandid(reply, 'Read DM history key');
+      const wrap = device ? this.service.read_dm_account_audience(this.id, epoch, [record.id])
+        : this.service.read_dm_sign_in_audience(this.id, epoch, [record.id]);
+      // The transport already received this record from an authorized read.
+      // Start the account unlock alongside the participant's wrap lookup.
+      const accountKey = device ? undefined : this.signIn.unlock();
+      const [row, key] = await Promise.all([wrap.then(reply => {
+        if ('Err' in reply) throw new DmAccessError(`Read DM history key failed: ${reply.Err}`);
+        return reply.Ok;
+      }), accountKey]);
       if (row.epoch !== epoch) throw new Error('DM audience changed');
       this.active(generation);
-      return device ? this.openLegacy(generation, row, device) : this.openSignedIn(generation, row);
+      return device ? this.openLegacy(generation, row, device) : this.openSignedIn(generation, row, key);
     });
     this.active(generation);
     const plaintext = await cipher.decrypt(record, ciphertext.subarray(16));

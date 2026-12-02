@@ -369,7 +369,7 @@ const FILE_EXTENSIONS = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|csv|zip|rar|txt|rtf|o
 function extractFileUrls(text: string): string[] {
   if (!text) return [];
   const urlRegex = /(?:https?:\/\/)[^\s]+/gi;
-  const matches = text.match(urlRegex) || [];
+  const matches: string[] = text.match(urlRegex) ?? [];
   return matches.filter(
     (url) =>
       FILE_EXTENSIONS.test(url) ||

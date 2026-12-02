@@ -1,4 +1,4 @@
-import { DmAccessError, type EncryptedDmMessage, type EncryptedDmReaction, type VetKeysDmTransport } from "./vetkeysDmTransport";
+import { DM_PAGE_SIZE, DmAccessError, type EncryptedDmMessage, type EncryptedDmReaction, type VetKeysDmTransport } from "./vetkeysDmTransport";
 import { trackEncryptedSend } from "./sendLogout";
 
 export type ScreenSnapshot = Readonly<{
@@ -19,6 +19,8 @@ export class EncryptedScreenSession {
   private revision = 0;
   private forward?: bigint;
   private backward?: bigint;
+  private pagedOlder = false;
+  private lastReadAt?: number;
   private refreshing?: Promise<void>;
   private needsRefresh = false;
   private sends = 0;
@@ -32,6 +34,10 @@ export class EncryptedScreenSession {
   ) {}
 
   get sending(): boolean { return this.sends > 0; }
+  firstPageReadTime(): number | undefined {
+    if (this.snapshot.phase === "ready" && !this.pagedOlder &&
+        this.snapshot.messages.length <= DM_PAGE_SIZE && !this.transport.usedTrustedDeviceHistory?.()) return this.lastReadAt;
+  }
   canScheduleAccountDm(): boolean { return !this.closed && this.transport.canScheduleAccountDm(); }
 
   async scheduleAccountDm(id: string, body: string, when: bigint, replyTo?: string) {
@@ -65,16 +71,21 @@ export class EncryptedScreenSession {
     this.revision++;
     this.forward = undefined;
     this.backward = undefined;
+    this.pagedOlder = false;
+    this.lastReadAt = undefined;
     this.transport.invalidate();
     this.onRefusal();
     this.publish(EMPTY_DM_SNAPSHOT);
   }
 
-  private merge(messages: readonly EncryptedDmMessage[]) {
-    if (!messages.length) return;
-    const rows = new Map(this.snapshot.messages.map(row => [row.id, row]));
+  private merge(messages: readonly EncryptedDmMessage[], replace = false) {
+    if (!messages.length && !replace) return;
+    const rows = new Map(replace ? [] : this.snapshot.messages.map(row => [row.id, row]));
     for (const row of messages) rows.set(row.id, row);
-    this.publish({ messages: [...rows.values()].sort((a, b) => a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0) });
+    this.publish({
+      messages: [...rows.values()].sort((a, b) => a.sequence < b.sequence ? -1 : a.sequence > b.sequence ? 1 : 0),
+      ...(replace ? { reactions: new Map() } : {}),
+    });
   }
 
   private mergeReactions(updates: readonly EncryptedDmReaction[] = []) {
@@ -95,6 +106,15 @@ export class EncryptedScreenSession {
     this.publish({ phase: "error" });
   }
 
+  /** Entering a thread can join its inbox load or refresh its cached page. */
+  refreshOnOpen(): Promise<void> {
+    if (this.refreshing) return this.refreshing;
+    // Replace the retained page on re-entry, including a deletion cutoff
+    // advanced on another device while the socket was disconnected.
+    this.forward = undefined;
+    return this.refresh();
+  }
+
   refresh(): Promise<void> {
     if (this.closed) return Promise.resolve();
     if (this.refreshing) {
@@ -109,14 +129,17 @@ export class EncryptedScreenSession {
         do {
           this.needsRefresh = false;
           const first = this.forward === undefined;
+          const previousMessages = first ? this.snapshot.messages : undefined;
           const page = await this.transport.readPage(first ? { latest: null } : { after: this.forward! });
           if (!current()) return;
+          this.lastReadAt = Date.now();
           this.forward = page.lastSequence ?? this.forward ?? 0n;
-          if (first) {
-            this.backward = page.next;
-            this.publish({ messages: [], reactions: new Map() });
-          }
-          this.merge(page.messages);
+          if (first) this.backward = page.next;
+          const deliveredDuringRead = previousMessages && previousMessages !== this.snapshot.messages
+            ? this.snapshot.messages.filter(row => row.author === this.scope.principal &&
+                row.sequence > (page.lastSequence ?? 0n) && !previousMessages.some(prior => prior.id === row.id))
+            : [];
+          this.merge([...page.messages, ...deliveredDuringRead], first);
           this.mergeReactions(page.reactions);
           this.publish({ phase: "ready", hasOlder: this.backward !== undefined,
             hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || (!first && this.snapshot.hasDeviceProtectedHistory) });
@@ -140,6 +163,7 @@ export class EncryptedScreenSession {
     const cursor = this.backward;
     if (this.closed || cursor === undefined || this.snapshot.loadingOlder) return;
     const revision = this.revision;
+    this.pagedOlder = true;
     this.publish({ loadingOlder: true });
     try {
       const page = await this.transport.readPage({ before: cursor });

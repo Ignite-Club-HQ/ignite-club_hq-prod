@@ -917,7 +917,8 @@ function DirectMessageThread() {
     setLocalMessages,
   });
   const hasMeaningfulLocal = (localMessages?.length ?? 0) >= 2;
-  const showLoading = encryptedDm ? !encOptimistic.length && (encryption.status === "loading" || encSnapshot.phase === "loading") : (
+  const showLoading = encryptedDm ? !encOptimistic.length && (encryption.status === "loading" ||
+    (encryption.status === "ready" && (encSnapshot.phase === "locked" || encSnapshot.phase === "loading"))) : (
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
     (messagesLoading && !messagesData && !hasMeaningfulLocal));
 

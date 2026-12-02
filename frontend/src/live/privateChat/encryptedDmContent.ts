@@ -1,6 +1,8 @@
 const encoder = new TextEncoder();
 const messageId = /^[a-zA-Z0-9_-]{1,128}$/;
 
+export class DmAccessError extends Error {}
+
 export class DmTrustedDeviceRequired extends Error {
   constructor() { super('Unlock a trusted device to read this older message.'); }
 }
