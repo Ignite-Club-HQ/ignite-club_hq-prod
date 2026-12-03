@@ -7,7 +7,7 @@ export function HomeMyTeamsSkeleton() {
           {[1, 2].map((index) => (
             <div
               key={index}
-              className="shrink-0 w-[85vw] max-w-[320px] h-[212px] rounded-lg bg-card border border-border/60 p-4 space-y-3 animate-pulse"
+              className="shrink-0 w-[72vw] max-w-[260px] h-[132px] rounded-2xl bg-card border border-border/60 p-4 space-y-3 animate-pulse"
             >
               <div className="flex items-start gap-3">
                 <div className="h-10 w-10 rounded-full bg-muted shrink-0" />
@@ -16,7 +16,7 @@ export function HomeMyTeamsSkeleton() {
                   <div className="h-3 w-1/2 rounded bg-muted/80" />
                 </div>
               </div>
-              <div className="rounded-md bg-muted/40 h-[62px] p-3 space-y-2">
+              <div className="hidden">
                 <div className="h-3 w-4/5 rounded bg-muted" />
                 <div className="h-3 w-3/5 rounded bg-muted/80" />
               </div>

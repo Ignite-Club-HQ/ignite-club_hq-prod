@@ -8,7 +8,7 @@ import { selectCachedProfilesByIds } from "@/lib/profileCache";
 import { useAuth } from "@/hooks/useAuth";
 import { useUnreadMessageCounts } from "@/hooks/useUnreadMessageCounts";
 import { useClubTheme } from "@/hooks/useClubTheme";
-import { Users, Trophy, Plus, ChevronRight, MessageCircle, Building2 } from "lucide-react";
+import { Users, Trophy, ChevronRight, Building2, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -94,27 +94,17 @@ function MyTeamsCarouselSkeleton() {
     <section className="space-y-2.5" aria-hidden="true">
       <h2 className="text-[17px] font-semibold px-1 tracking-tight">My Teams</h2>
       <div className="-mx-4 px-4 overflow-x-auto scrollbar-hide">
-        <div className="flex gap-3 pb-2 snap-x snap-mandatory pr-4">
+        <div className="flex gap-3 pb-1 pr-4">
           {[1, 2].map((i) => (
-            <div
-              key={i}
-              className="shrink-0 w-[85vw] max-w-[320px] h-[212px] rounded-lg border border-border/60 bg-card p-4 space-y-3 animate-pulse"
-            >
-              <div className="flex items-start gap-3">
+            <div key={i} className="shrink-0 w-[72vw] max-w-[260px] h-[132px] rounded-2xl border border-border/60 bg-card px-4 pt-3.5 pb-3 flex flex-col animate-pulse">
+              <div className="flex items-start gap-3 flex-1">
                 <div className="h-10 w-10 rounded-full bg-muted shrink-0" />
                 <div className="min-w-0 flex-1 space-y-2 pt-1">
                   <div className="h-4 w-2/3 rounded bg-muted" />
                   <div className="h-3 w-1/2 rounded bg-muted/80" />
                 </div>
               </div>
-              <div className="rounded-md bg-muted/40 px-3 py-2.5 min-h-[62px] space-y-2">
-                <div className="h-3 w-4/5 rounded bg-muted" />
-                <div className="h-3 w-3/5 rounded bg-muted/80" />
-              </div>
-              <div className="flex items-center gap-2 pt-3 border-t border-border/40 min-h-[36px]">
-                <div className="h-7 w-7 rounded-full bg-muted" />
-                <div className="h-3 w-24 rounded bg-muted/80" />
-              </div>
+              <div className="h-7 border-t border-border/50" />
             </div>
           ))}
         </div>
@@ -123,7 +113,19 @@ function MyTeamsCarouselSkeleton() {
   );
 }
 
-function TeamCard({ item, nextEvent, photos, photoCount, unreadMessages, members, competitionName }: {
+const HOME_CARD_CLASS =
+  "shrink-0 w-[72vw] max-w-[260px] h-[132px] cursor-pointer rounded-2xl border border-border/60 bg-card shadow-none transition-colors hover:border-border snap-start overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+function CardLogo({ src, kind }: { src?: string | null; kind: "team" | "trophy" }) {
+  const fallback = (
+    <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 bg-primary/10">
+      {kind === "team" ? <Users className="h-5 w-5 text-primary" /> : <Trophy className="h-5 w-5 text-primary" />}
+    </div>
+  );
+  return src ? <LogoImage src={src} className="h-10 w-10 rounded-full object-cover shrink-0" fallback={fallback} /> : fallback;
+}
+
+function TeamCard({ item, photos, photoCount, competitionName }: {
   item: TeamOrLeague;
   nextEvent?: NextEventInfo;
   photos: { id: string; url: string }[];
@@ -132,263 +134,70 @@ function TeamCard({ item, nextEvent, photos, photoCount, unreadMessages, members
   members?: MemberSummary;
   competitionName?: string;
 }) {
-  const totalPhotos = photoCount ?? photos.length;
   const navigate = useNavigate();
-
   const navTarget =
     item.type === "team" ? `/teams/${item.id}` :
     item.type === "league" ? `/mini-leagues/${item.id}` :
     `/competitions/${item.id}`;
-  const handleCardClick = useCallback(() => {
-    navigate(navTarget);
-  }, [navigate, navTarget]);
-
-
-  const hasActivity = !!nextEvent || photos.length > 0 || (unreadMessages && unreadMessages > 0);
-
-  const eventTypeStyles: Record<string, { dot: string; label: string }> = {
-    game: { dot: "bg-destructive", label: "Game" },
-    mini_league: { dot: "bg-destructive", label: "Match" },
-    training: { dot: "bg-primary", label: "Training" },
-    social: { dot: "bg-warning", label: "Social" },
-  };
-  const evStyle = nextEvent ? (eventTypeStyles[nextEvent.type] || { dot: "bg-primary", label: "Event" }) : null;
-  const dateParts = nextEvent ? formatDateParts(nextEvent.eventDate) : null;
-
-  // Competition cards are simpler: header + competition badge + teams list. No
-  // events, photos or member rows — those don't apply to a competition entity.
-  if (item.type === "competition") {
-    return (
-      <Card
-        className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border-0 ring-1 ring-border/40 bg-card shadow-none hover:ring-border transition-all rounded-2xl snap-start overflow-hidden relative"
-        role="button"
-        tabIndex={0}
-        aria-label={`${item.name} — Competition`}
-        onClick={handleCardClick}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(navTarget); }
-        }}
-      >
-        <CardContent className="p-4 h-full flex flex-col gap-3">
-          <div className="flex items-start gap-3">
-            {item.logo_url ? (
-              <LogoImage
-                src={item.logo_url}
-                className="h-10 w-10 rounded-full object-cover shrink-0"
-                fallback={
-                  <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 bg-primary/10">
-                    <Trophy className="h-5 w-5 text-primary" />
-                  </div>
-                }
-              />
-            ) : (
-              <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 bg-primary/10">
-                <Trophy className="h-5 w-5 text-primary" />
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <Badge variant="outline" className="text-[9px] px-1 py-0 h-[16px] shrink-0 border-primary/40 text-primary">
-                  Competition
-                </Badge>
-              </div>
-              <h3 className="font-semibold text-base leading-tight truncate text-foreground mt-1">{item.name}</h3>
-              {item.club_name && (
-                <p className="text-[11px] text-muted-foreground truncate mt-0.5">{item.club_name}</p>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-md bg-muted/40 px-3 py-2.5 flex flex-col gap-1 min-h-[62px]">
-            <span className="text-[10px] uppercase tracking-wide font-semibold text-muted-foreground">Your entries</span>
-            <span className="text-sm font-medium text-foreground line-clamp-2">
-              {item.competitionTeamsLabel || "—"}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-between gap-3 pt-1 border-t border-border/40 min-h-[36px]">
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <div className="h-7 w-7 rounded-md bg-primary/10 ring-2 ring-card shrink-0 flex items-center justify-center">
-                <Trophy className="h-3.5 w-3.5 text-primary" />
-              </div>
-              <span className="text-[11px] text-muted-foreground truncate">View fixtures & ladder</span>
-            </div>
-            <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
+  const go = useCallback(() => navigate(navTarget), [navigate, navTarget]);
+  const isCompetition = item.type === "competition";
+  const hasNewPhotos = !isCompetition && (photoCount ?? photos.length) > 0 && photos.length > 0;
+  const entryCount = item.competitionTeamCount;
 
   return (
-    <Card
-      className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border-0 ring-1 ring-border/40 bg-card shadow-none hover:ring-border transition-all rounded-2xl snap-start overflow-hidden relative"
+    <div
+      className={HOME_CARD_CLASS}
       role="button"
       tabIndex={0}
-      aria-label={`${item.name} — ${item.club_name}`}
-      onClick={handleCardClick}
+      aria-label={isCompetition ? `${item.name} — Competition` : `${item.name} — ${item.club_name}`}
+      onClick={go}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          navigate(navTarget);
-        }
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); }
       }}
     >
-      <CardContent className="p-4 h-full flex flex-col gap-3">
-        {/* Header: logo + name/club + actions */}
-        <div className="flex items-start gap-3">
-          {(item.logo_url || item.club_logo_url) ? (
-            <LogoImage
-              src={item.logo_url || item.club_logo_url || ""}
-              className="h-10 w-10 rounded-full object-cover shrink-0"
-              fallback={
-                <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 bg-muted">
-                  {item.type === "team" ? <Users className="h-5 w-5 text-muted-foreground" /> : <Trophy className="h-5 w-5 text-muted-foreground" />}
-                </div>
-              }
-            />
-          ) : (
-            <div className="h-10 w-10 rounded-full flex items-center justify-center shrink-0 bg-muted">
-              {item.type === "team" ? <Users className="h-5 w-5 text-muted-foreground" /> : <Trophy className="h-5 w-5 text-muted-foreground" />}
-            </div>
-          )}
+      <div className="flex h-full flex-col px-4 pt-3.5 pb-3">
+        <div className="flex items-start gap-3 min-h-0 flex-1">
+          <CardLogo
+            src={isCompetition ? item.logo_url : item.logo_url || item.club_logo_url}
+            kind={item.type === "team" ? "team" : "trophy"}
+          />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              <h3 className="font-semibold text-base leading-tight truncate text-foreground">{item.name}</h3>
+              <h3 className="truncate text-[15px] font-semibold leading-tight text-foreground">{item.name}</h3>
               {item.isOnTrial && (
-                <Badge variant="outline" className="text-amber-600 border-amber-500 text-[9px] px-1 py-0 h-[16px] shrink-0">Trial</Badge>
+                <Badge variant="outline" className="text-warning border-warning/60 text-[9px] px-1 py-0 h-[16px] shrink-0">Trial</Badge>
               )}
             </div>
-            <p className="text-[11px] text-muted-foreground truncate mt-0.5">{item.club_name}</p>
-            {competitionName && (
-              <p className="text-[10px] text-muted-foreground/80 truncate flex items-center gap-1 mt-0.5">
-                <Trophy className="h-2.5 w-2.5 shrink-0" />
+            <p className="mt-0.5 truncate text-[12px] text-muted-foreground">
+              {isCompetition ? "Competition" : item.club_name || (item.type === "league" ? "Mini-league" : "")}
+            </p>
+            {!isCompetition && competitionName && (
+              <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-muted-foreground">
+                <Trophy className="h-3 w-3 shrink-0" aria-hidden="true" />
                 <span className="truncate">{competitionName}</span>
               </p>
             )}
           </div>
         </div>
-
-        {/* Event block — fixed min-height so the placeholder and resolved
-            event variants don't change card size when nextEvents resolves. */}
-        {nextEvent && evStyle && dateParts ? (
-          <div className="rounded-md bg-muted/40 px-3 py-2.5 flex flex-col gap-1 min-h-[62px]">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${evStyle.dot}`} aria-hidden="true" />
-              <span className="text-[10px] uppercase tracking-wide font-semibold text-muted-foreground shrink-0">{evStyle.label}</span>
-              <span className="text-sm font-medium text-foreground truncate">{nextEvent.title.replace(/^(Game|Training|Social|Match)\s*v?\s*/i, "")}</span>
-            </div>
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="truncate">{dateParts.dayLabel} · {dateParts.timeLabel}</span>
-              {dateParts.pill && (
-                <span className="ml-auto shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-primary/10 text-primary">
-                  {dateParts.pill}
+        <div className="flex h-7 items-center justify-between gap-2 border-t border-border/50 pt-2.5">
+          <span className="flex min-w-0 items-center gap-1.5 text-[12px]">
+            {isCompetition ? (
+              typeof entryCount === "number" && entryCount > 0 ? (
+                <span className="truncate text-muted-foreground">
+                  {entryCount} team entr{entryCount === 1 ? "y" : "ies"}
                 </span>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-md bg-muted/30 px-3 py-2.5 flex items-center justify-between gap-2 min-h-[62px]">
-            <span className="text-xs text-muted-foreground italic">No upcoming events</span>
-            {item.canManage ? (
-              <button
-                className="flex items-center gap-1 text-xs text-primary font-medium hover:underline shrink-0"
-                onClick={(e) => { e.stopPropagation(); navigate(item.type === "league" ? `/events/new?type=mini_league&mini_league_id=${item.id}&club_id=${item.club_id}` : "/events/new"); }}
-              >
-                <Plus className="h-3 w-3" />
-                Schedule
-              </button>
-            ) : (
-              <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-            )}
-          </div>
-        )}
-
-        {/* Footer: priority cascade — unread > photos > members fallback. */}
-        <div className="flex items-center justify-between gap-3 pt-1 border-t border-border/40 min-h-[36px]">
-          {unreadMessages && unreadMessages > 0 ? (
-            <button
-              type="button"
-              className="flex items-center gap-2 min-w-0 flex-1"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate(item.type === "league" ? `/mini-leagues/${item.id}` : `/teams/${item.id}`);
-              }}
-            >
-              <span className="relative flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 shrink-0">
-                <MessageCircle className="h-3.5 w-3.5 text-primary" />
-                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-card" />
+              ) : null
+            ) : hasNewPhotos ? (
+              <span className="flex items-center gap-1.5 truncate font-medium text-primary">
+                <Images className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                New photos
               </span>
-              <span className="text-[11px] font-medium text-foreground truncate">
-                {unreadMessages} new message{unreadMessages > 1 ? "s" : ""}
-              </span>
-            </button>
-          ) : photos.length > 0 && totalPhotos > 0 ? (
-            <button
-              type="button"
-              className="group flex items-center gap-2 min-w-0 flex-1 rounded-sm -mx-1 px-1 py-1 transition-colors active:bg-muted/50"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate(item.type === "league" ? `/media?miniLeague=${item.id}` : `/media?team=${item.id}`);
-              }}
-            >
-              <div className="flex -space-x-1.5 shrink-0">
-                {photos.slice(0, 3).map((photo, i) => (
-                  <div
-                    key={i}
-                    className="h-7 w-7 rounded-md overflow-hidden bg-muted ring-2 ring-card shrink-0"
-                  >
-                    <img
-                      src={toThumb(photo.url)}
-                      alt=""
-                      className="h-full w-full object-cover"
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  </div>
-                ))}
-              </div>
-              <span className="text-[11px] text-muted-foreground truncate flex-1 text-left">
-                {totalPhotos} new photo{totalPhotos !== 1 ? "s" : ""}
-              </span>
-              <ChevronRight
-                className="ml-auto h-4 w-4 shrink-0 text-muted-foreground opacity-70 transition-all duration-200 group-hover:translate-x-0.5 group-hover:opacity-100"
-                strokeWidth={2.25}
-                aria-hidden="true"
-              />
-            </button>
-
-          ) : members && members.count > 0 ? (
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <div className="flex -space-x-1.5 shrink-0">
-                {members.avatars.slice(0, 3).map((url, i) => (
-                  <div key={i} className="h-7 w-7 rounded-full overflow-hidden bg-muted ring-2 ring-card shrink-0">
-                    <img src={url} alt="" className="h-full w-full object-cover" loading="lazy" />
-                  </div>
-                ))}
-                {members.avatars.length === 0 && (
-                  <div className="h-7 w-7 rounded-full bg-muted ring-2 ring-card shrink-0 flex items-center justify-center">
-                    <Users className="h-3 w-3 text-muted-foreground" />
-                  </div>
-                )}
-              </div>
-              <span className="text-[11px] text-muted-foreground truncate">
-                {members.count} member{members.count > 1 ? "s" : ""}
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 min-w-0 flex-1">
-              <div className="h-7 w-7 rounded-full bg-muted ring-2 ring-card shrink-0 flex items-center justify-center">
-                <Users className="h-3 w-3 text-muted-foreground" />
-              </div>
-              <span className="text-[11px] text-muted-foreground truncate">
-                {item.type === "league" ? "Mini-league" : "Your team"}
-              </span>
-            </div>
-          )}
+            ) : null}
+          </span>
+          <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
@@ -467,6 +276,7 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
   const isIcp = resolveAuthBackend() === "icp";
   const navigate = useNavigate();
   const { activeClubFilter } = useClubTheme();
+  const [activeCard, setActiveCard] = useState(0);
   useCarouselResumeRecovery(user?.id, activeClubFilter);
 
   // Hydrate from localStorage so cold opens paint real cards instantly
@@ -1051,6 +861,7 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
       club_id: "",
       canManage: false,
       competitionTeamsLabel: teamNames.join(", "),
+      competitionTeamCount: teamNames.length,
     }));
   }, [competitionRows, items]);
 
@@ -1244,7 +1055,7 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
 
   const createClubCard = showCreateClub ? (
     <Card
-      className="min-w-[200px] max-w-[200px] snap-start cursor-pointer border border-dashed border-primary/30 bg-card/50 hover:border-primary/60 hover:bg-accent/30 transition-all shrink-0"
+      className="w-[72vw] max-w-[260px] h-[132px] rounded-2xl snap-start cursor-pointer border border-dashed border-primary/30 bg-card/50 hover:border-primary/60 hover:bg-accent/30 transition-all shrink-0"
       onClick={() => navigate("/clubs", { state: { fromCreateClub: true } })}
     >
       <CardContent className="p-4 flex flex-col items-center justify-center gap-2 h-full text-center">
@@ -1278,13 +1089,33 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
     return a.name.localeCompare(b.name);
   });
 
+  const cardCount = renderedCompetitionItems.length + sortedItems.length + (createClubCard ? 1 : 0);
   return (
     <section className="space-y-2.5">
-      <h2 className="text-[17px] font-semibold px-1 tracking-tight">
-        {renderedCompetitionItems.length > 0 ? "My Teams & Competitions" : "My Teams"}
-      </h2>
-      <div className="-mx-4 px-4 overflow-x-auto scrollbar-hide">
-        <div className="flex gap-3 pb-2 snap-x snap-mandatory pr-4">
+      <div className="flex items-center justify-between px-1">
+        <h2 className="text-[17px] font-semibold tracking-tight">
+          {renderedCompetitionItems.length > 0 ? "My Teams & Competitions" : "My Teams"}
+        </h2>
+        {cardCount > 0 && (
+          <button
+            type="button"
+            onClick={() => navigate("/roles")}
+            className="flex items-center gap-0.5 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            View all <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      <div
+        className="-mx-4 px-4 overflow-x-auto scrollbar-hide"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const first = el.querySelector<HTMLElement>("[data-carousel-track] > *");
+          const step = (first?.offsetWidth ?? 260) + 12;
+          setActiveCard(Math.round(el.scrollLeft / step));
+        }}
+      >
+        <div data-carousel-track className="flex gap-3 pb-1 snap-x snap-mandatory pr-4">
           {renderedCompetitionItems.map((item) => (
             <TeamCard
               key={`${item.type}-${item.id}`}
@@ -1296,17 +1127,24 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
             <TeamCard
               key={`${item.type}-${item.id}`}
               item={isIcp && item.type === "team" ? { ...item, isOnTrial: trialFlags[item.id] ?? item.isOnTrial } : item}
-              nextEvent={nextEvents[item.id]}
               photos={teamPhotos[item.id] || []}
               photoCount={teamPhotoCounts[item.id]}
-              unreadMessages={unreadCounts[item.id]}
-              members={teamMembers[item.id]}
               competitionName={competitionNames[item.id]}
             />
           ))}
           {createClubCard}
         </div>
       </div>
+      {cardCount > 1 && (
+        <div className="flex justify-center gap-1.5" aria-hidden="true">
+          {Array.from({ length: cardCount }).map((_, i) => (
+            <span
+              key={i}
+              className={`h-1.5 rounded-full transition-all ${i === Math.min(activeCard, cardCount - 1) ? "w-4 bg-primary" : "w-1.5 bg-muted-foreground/30"}`}
+            />
+          ))}
+        </div>
+      )}
     </section>
   );
 }

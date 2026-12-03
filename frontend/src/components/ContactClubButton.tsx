@@ -199,28 +199,28 @@ export function ContactClubButton({ clubFilter, compact = false }: ContactClubBu
           disabled={isContacting === club.id}
           className="w-full text-left"
         >
-          <Card className="hover:border-primary/50 transition-colors border-primary/20 bg-primary/5">
-            <CardContent className={`flex items-center gap-3 ${compact ? 'p-3' : 'p-4'}`}>
+          <Card className={compact ? "rounded-xl border-primary/30 bg-card shadow-none hover:border-primary/60 transition-colors" : "hover:border-primary/50 transition-colors border-primary/20 bg-primary/5"}>
+            <CardContent className={`flex items-center gap-3 ${compact ? 'px-3.5 py-2.5' : 'p-4'}`}>
               <div className="relative">
-                <Avatar className={compact ? "h-9 w-9" : "h-10 w-10"}>
+                <Avatar className={compact ? "h-8 w-8" : "h-10 w-10"}>
                   <AvatarImage src={club.logo_url || undefined} />
                   <AvatarFallback className="bg-primary/10 text-primary">
                     {club.name.charAt(0).toUpperCase()}
                   </AvatarFallback>
                 </Avatar>
-                <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-full bg-primary flex items-center justify-center border-2 border-background">
+                {!compact && <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-full bg-primary flex items-center justify-center border-2 border-background">
                   <MessageSquare className="h-2.5 w-2.5 text-primary-foreground" />
-                </span>
+                </span>}
               </div>
               <div className="flex-1 min-w-0">
                 <h3 className={`truncate font-semibold ${compact ? 'text-sm' : ''}`}>
                   Contact {club.name}
                 </h3>
-                <p className={`text-muted-foreground ${compact ? 'text-xs' : 'text-sm'}`}>
+                <p className={`text-muted-foreground ${compact ? 'text-xs truncate' : 'text-sm'}`}>
                   {isContacting === club.id ? "Opening conversation..." : "Message the club admin directly"}
                 </p>
               </div>
-              <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
+              <ChevronRight className={`${compact ? "h-4 w-4" : "h-5 w-5"} text-muted-foreground shrink-0`} />
             </CardContent>
           </Card>
         </button>
