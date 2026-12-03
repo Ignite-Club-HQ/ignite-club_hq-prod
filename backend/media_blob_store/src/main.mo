@@ -33,6 +33,7 @@ import MediaInventory "mediaInventory";
 import RetainedProtocol "retainedProtocol";
 import RetainedQuota "../../club_domain/src/mediaRetainedQuota";
 import VersionedGallery "../../shared/VersionedGallery";
+import HomeBannerPolicy "../../club_domain/src/lib/homeBannerPolicy";
 
 // media_blob_store — on-chain store for encrypted media bytes.
 //
@@ -431,9 +432,19 @@ persistent actor MediaBlobStore {
     #Ok({ cursor = if (paths.size() == 20) paths[19] else ""; attempted = paths.size() })
   };
 
+  func requireHomeBannerAdmin(user : Principal, path : Text) : async () {
+    let ?club = clubIdFromPath(path) else return;
+    if (not path.startsWith(#text ("clubs/" # club # "/home-banners/"))) return;
+    let ?authority = club_domain_canister else throw Error.reject("Club upload authority unavailable");
+    let service : actor { read_account_list_user_club_roles : shared (Principal, Text) -> async [(Text, ?Text)] } = actor(authority.toText());
+    let roles = try { await (with timeout = 10) service.read_account_list_user_club_roles(user, club) } catch (_) { [] };
+    if (removalReceiver.denied(user) or club_domain_canister != ?authority or not HomeBannerPolicy.canManage(roles)) throw Error.reject("Club admin required for cover photo upload");
+  };
+
   // Upload ownership alone is not club authorization. Re-evaluate the
   // original human against the owning club before each upload mutation.
   func requireUploadMembership(user : Principal, path : Text) : async () {
+    await requireHomeBannerAdmin(user, path);
     let ?club = clubIdFromPath(path) else return;
     if (isGovernor<system>(user)) return;
     let ?authority = club_domain_canister else throw Error.reject("Club upload authority unavailable");
@@ -446,6 +457,7 @@ persistent actor MediaBlobStore {
   // Commit-time variant: enforces membership and removal denial but not the
   // media-transfer fence, so fenced stores can still settle in-flight commits.
   func requireUploadMembershipForCommit(user : Principal, path : Text) : async () {
+    await requireHomeBannerAdmin(user, path);
     let ?club = clubIdFromPath(path) else return;
     if (isGovernor<system>(user)) return;
     let ?authority = club_domain_canister else throw Error.reject("Club upload authority unavailable");
@@ -1002,6 +1014,7 @@ persistent actor MediaBlobStore {
     if ((retained_mode != #local and not RetainedProtocol.validPath(path)) or path == "" or path.size() > 1_024 or mime.size() > 256) return #Err("Invalid path or MIME");
     if (total_size > UploadPolicy.maxWireBytes) return #Err("FileTooLarge");
     if (not UploadPolicy.validDeclaration(total_size, chunk_count.toNat())) return #Err("Invalid chunk declaration");
+    try { await requireHomeBannerAdmin(caller, path) } catch (e) { return #Err(Error.message(e)) };
     if (quota_mode == #sharedQuota) {
       switch (pending_uploads.find(func(u) = u.path == path)) {
         case (?upload) {
@@ -1155,6 +1168,7 @@ persistent actor MediaBlobStore {
       };
       case _ {};
     };
+    try { await requireHomeBannerAdmin(caller, path) } catch (e) { return #Err(Error.message(e)) };
     bumpInventory();
     switch (quota_operations.get(upload_id)) {
       case (?op) {

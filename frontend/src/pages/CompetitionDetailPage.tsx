@@ -657,10 +657,10 @@ function SupabaseCompetitionDetailPage() {
           )}
           <Button asChild variant="outline" size="sm" className="h-9 shrink-0 gap-1.5">
             <Link
-              to={`/vault?competition=${encodeURIComponent(id!)}&club=${encodeURIComponent(organizerClubId ?? "")}&competitionName=${encodeURIComponent(competition.name)}&clubName=${encodeURIComponent(competition.clubs?.name ?? "Club")}`}
-              aria-label="Open competition vault"
+              to={`/vault?competition=${encodeURIComponent(id ?? "")}&club=${encodeURIComponent(organizerClubId ?? "")}&competitionName=${encodeURIComponent(competition.name)}&clubName=${encodeURIComponent(competition.clubs?.name ?? "Club")}`}
+              aria-label="Competition Files"
             >
-              <FolderOpen className="h-4 w-4" /> Vault
+              <FolderOpen className="h-4 w-4" /> Competition Files
             </Link>
           </Button>
           <Button asChild variant="outline" size="sm" className="h-9 shrink-0 gap-1.5">

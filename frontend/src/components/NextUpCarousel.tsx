@@ -882,7 +882,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
 
   return (
     <Card
-      className={`relative overflow-hidden shadow-md hover:shadow-lg transition-all cursor-pointer w-full shrink-0 min-h-[340px] h-full flex flex-col ${event.is_cancelled ? "opacity-60 border-border/50" : showNeedsRsvp ? "border-primary/40 bg-primary/[0.04]" : "border-border/50"}`}
+      className={`relative overflow-hidden rounded-2xl border-0 shadow-none ring-1 transition-all cursor-pointer w-full shrink-0 min-h-[340px] h-full flex flex-col ${event.is_cancelled ? "opacity-60 ring-border/40" : showNeedsRsvp ? "ring-primary/35" : "ring-border/40"}`}
       role="button"
       tabIndex={0}
       aria-label={`${displayTitle}, ${dateLabel} at ${dateTime}`}
@@ -903,7 +903,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
           aria-hidden="true"
         />
       )}
-      <CardContent className="p-3.5 pl-4 pr-9 space-y-2 h-full flex flex-col">
+      <CardContent className="p-4 pr-9 space-y-2 h-full flex flex-col">
         {/* Status row: Today badge + needs-RSVP pill + BYE + cancelled marker */}
         {(isToday || event.is_cancelled || event.is_bye || showNeedsRsvp) && (
           <div className="flex items-center justify-end gap-1.5 -mr-3">
@@ -1172,7 +1172,7 @@ function CompactCard({ event }: { event: EventItem }) {
 
   return (
     <Card
-      className="relative cursor-pointer border-border/50 hover:border-primary/30 hover:shadow-md shadow-sm transition-all min-w-[220px] w-[65vw] max-w-[280px] shrink-0"
+      className="relative cursor-pointer border-0 ring-1 ring-border/40 shadow-none hover:ring-border transition-all min-w-[220px] w-[65vw] max-w-[280px] shrink-0"
       role="button"
       tabIndex={0}
       aria-label={`${displayTitle}, ${dateLabel} at ${dateTime}`}
@@ -1452,7 +1452,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-lg font-semibold">Next Up</h2>
+          <h2 className="text-[17px] font-semibold tracking-tight">Next Up</h2>
           {pendingCount > 0 && (
             <span
               className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] h-5 font-semibold bg-amber-500 text-white shadow-sm shadow-amber-500/30 animate-fade-in shrink-0"
@@ -1463,7 +1463,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
             </span>
           )}
         </div>
-        <Link to="/events" className="text-xs text-muted-foreground/60 hover:text-primary transition-colors shrink-0">
+        <Link to="/events" className="text-[13px] font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0">
           View all →
         </Link>
       </div>
@@ -1491,8 +1491,6 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
             </div>
 
-            {/* Right edge fade gradient */}
-            <div className="pointer-events-none absolute top-0 right-0 bottom-0 w-8 bg-gradient-to-l from-background to-transparent z-10" />
           </div>
 
           {/* Pagination dots — always reserve row height so My Teams below
@@ -1504,8 +1502,8 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
                   key={index}
                   className={`rounded-full transition-all duration-300 ${
                     index === selectedIndex
-                      ? "w-5 h-1.5 bg-primary"
-                      : "w-1.5 h-1.5 bg-muted-foreground/25 hover:bg-muted-foreground/40"
+                      ? "w-3.5 h-1 bg-foreground/60"
+                      : "w-1 h-1 bg-muted-foreground/25 hover:bg-muted-foreground/40"
                   }`}
                   onClick={() => emblaApi?.scrollTo(index)}
                   aria-label={`Go to event ${index + 1}`}

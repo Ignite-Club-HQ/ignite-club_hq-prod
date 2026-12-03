@@ -1,6 +1,4 @@
 import { Suspense, type ComponentProps } from "react";
-import { ChevronRight, FolderOpen } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
 import { ContactClubButton } from "@/components/ContactClubButton";
 import { ContactCompetitionAdminsList } from "@/components/competitions/ContactCompetitionAdminsButton";
 import { HomeQuickActionsFab } from "@/components/HomeQuickActionsFab";
@@ -10,10 +8,11 @@ import { UpcomingClassesWidget } from "@/components/UpcomingClassesWidget";
 import { LazyMount } from "@/components/LazyMount";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { DesktopActionBar } from "./DesktopActionBar";
-import ClubLinksSection from "./ClubLinksSection";
 import ClubNewsSection from "./ClubNewsSection";
 import { HomeInitialSkeleton, HomeMyTeamsSkeleton } from "./HomeLoadingSkeletons";
 import { HomeWelcomeGetStarted } from "./HomeWelcomeGetStarted";
+import { HomeClubWelcome } from "./HomeClubWelcome";
+import { canManageHomeBanner } from "./homeBannerPolicy";
 import { HomeGameTimerRuntime } from "./HomePitchBoardRuntime";
 
 const AccountRecoveryBanner = lazyWithRetry(() =>
@@ -116,44 +115,44 @@ export function HomeDashboardOverview({
 
   return (
     <>
-      <div className="px-1 flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-2xl font-bold text-foreground">
-            {namePending ? (
-              <span className="inline-flex items-center gap-2">
-                Welcome,
-                <span
-                  className="inline-block h-6 w-24 animate-pulse rounded-md bg-muted"
-                  aria-label="Loading your name"
-                />
-                ! 👋
-              </span>
-            ) : (
-              <>Welcome{firstName ? `, ${firstName}` : ""}! 👋</>
-            )}
-          </h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Here's what's coming up
-            {activeClubName ? ` @ ${activeClubName}` : ""}
-          </p>
-        </div>
-        {!isNewUserEmptyState && (
-          <div className="lg:hidden">
-            <HomeQuickActionsFab
-              onInvite={onInvite}
-              onJoinTeam={onJoinTeam}
-              hasTeams={hasTeams}
-              canCreateTeam={canCreateTeam}
-              canCreateEvent={canCreateEvent}
-              canAccessVault={canAccessVault}
-              isAppAdmin={isAppAdmin}
-              activeClubFilter={activeClubFilter}
-              activeClubName={activeClubName}
-              hasProContext={hasProContext}
-            />
-          </div>
-        )}
-      </div>
+      <HomeClubWelcome
+        userId={userId}
+        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles)}
+        activeClubId={activeClubFilter}
+        activeClubName={activeClubName}
+        greeting={
+          namePending ? (
+            <span className="inline-flex items-center gap-2">
+              Welcome
+              <span
+                className="inline-block h-6 w-24 animate-pulse rounded-md bg-muted"
+                aria-label="Loading your name"
+              />
+              ! 👋
+            </span>
+          ) : (
+            <>Welcome{firstName ? `, ${firstName}` : ""}! 👋</>
+          )
+        }
+        actions={
+          !isNewUserEmptyState ? (
+            <div className="lg:hidden">
+              <HomeQuickActionsFab
+                onInvite={onInvite}
+                onJoinTeam={onJoinTeam}
+                hasTeams={hasTeams}
+                canCreateTeam={canCreateTeam}
+                canCreateEvent={canCreateEvent}
+                canAccessVault={canAccessVault}
+                isAppAdmin={isAppAdmin}
+                activeClubFilter={activeClubFilter}
+                activeClubName={activeClubName}
+                hasProContext={hasProContext}
+              />
+            </div>
+          ) : null
+        }
+      />
 
       {!isNewUserEmptyState && (
         <DesktopActionBar
@@ -180,8 +179,8 @@ export function HomeDashboardOverview({
         <div
           className={
             showContent
-              ? "space-y-5 soft-reveal"
-              : "absolute inset-x-0 top-0 space-y-5 opacity-0 pointer-events-none"
+              ? "space-y-8 soft-reveal"
+              : "absolute inset-x-0 top-0 space-y-8 opacity-0 pointer-events-none"
           }
           aria-hidden={!showContent}
         >
@@ -198,40 +197,6 @@ export function HomeDashboardOverview({
           <Suspense fallback={null}>
             <ClubNewsSection />
           </Suspense>
-          <Suspense fallback={null}>
-            <ClubLinksSection />
-          </Suspense>
-          {canAccessVault && (
-            <Card
-              className="border overflow-hidden cursor-pointer bg-card"
-              role="button"
-              tabIndex={0}
-              aria-label="Open club files"
-              onClick={onOpenVault}
-              onKeyDown={(event) => {
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onOpenVault();
-              }}
-            >
-              <CardContent className="px-4 py-3">
-                <div className="flex items-center gap-3">
-                  <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-primary/15 text-primary shrink-0">
-                    <FolderOpen className="h-5 w-5" />
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[15px] font-semibold text-foreground">
-                      Club Files
-                    </p>
-                    <p className="text-[12px] text-muted-foreground truncate">
-                      Forms, policies & documents
-                    </p>
-                  </div>
-                  <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
-                </div>
-              </CardContent>
-            </Card>
-          )}
         </div>
       </div>
 

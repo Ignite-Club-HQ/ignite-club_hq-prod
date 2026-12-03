@@ -1553,6 +1553,14 @@ type Main =
        Err: text;
        Ok: vec GuardianMeta;
      });
+   read_account_get_home_banner: (club_id: text) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             enabled: bool;
+             image_url: opt text;
+           };
+     });
    read_account_get_link: (id: text) -> (variant {
                                            Err: text;
                                            Ok: Listing;
@@ -2326,6 +2334,11 @@ type Main =
                                           Err: text;
                                           Ok: ClubTerm;
                                         });
+   save_home_banner: (club_id: text, enabled: bool, image_url: opt text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    save_pitch_formation: (team_id: text, name: text, team_size: nat32,
     formation_json: text, drawing_json: opt text) ->
     (variant {

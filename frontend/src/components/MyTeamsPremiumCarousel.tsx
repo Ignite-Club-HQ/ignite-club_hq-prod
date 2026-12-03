@@ -92,7 +92,7 @@ interface MemberSummary {
 function MyTeamsCarouselSkeleton() {
   return (
     <section className="space-y-2.5" aria-hidden="true">
-      <h2 className="text-xl font-bold px-1 tracking-tight">My Teams</h2>
+      <h2 className="text-[17px] font-semibold px-1 tracking-tight">My Teams</h2>
       <div className="-mx-4 px-4 overflow-x-auto scrollbar-hide">
         <div className="flex gap-3 pb-2 snap-x snap-mandatory pr-4">
           {[1, 2].map((i) => (
@@ -160,7 +160,7 @@ function TeamCard({ item, nextEvent, photos, photoCount, unreadMessages, members
   if (item.type === "competition") {
     return (
       <Card
-        className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border border-border/60 bg-card shadow-sm hover:shadow-md hover:border-border transition-all snap-start overflow-hidden relative"
+        className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border-0 ring-1 ring-border/40 bg-card shadow-none hover:ring-border transition-all rounded-2xl snap-start overflow-hidden relative"
         role="button"
         tabIndex={0}
         aria-label={`${item.name} — Competition`}
@@ -222,7 +222,7 @@ function TeamCard({ item, nextEvent, photos, photoCount, unreadMessages, members
 
   return (
     <Card
-      className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border border-border/60 bg-card shadow-sm hover:shadow-md hover:border-border transition-all snap-start overflow-hidden relative"
+      className="shrink-0 w-[85vw] max-w-[320px] h-[212px] cursor-pointer border-0 ring-1 ring-border/40 bg-card shadow-none hover:ring-border transition-all rounded-2xl snap-start overflow-hidden relative"
       role="button"
       tabIndex={0}
       aria-label={`${item.name} — ${item.club_name}`}
@@ -1280,7 +1280,7 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
 
   return (
     <section className="space-y-2.5">
-      <h2 className="text-xl font-bold px-1 tracking-tight">
+      <h2 className="text-[17px] font-semibold px-1 tracking-tight">
         {renderedCompetitionItems.length > 0 ? "My Teams & Competitions" : "My Teams"}
       </h2>
       <div className="-mx-4 px-4 overflow-x-auto scrollbar-hide">

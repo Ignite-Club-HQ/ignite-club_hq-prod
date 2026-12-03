@@ -49,7 +49,7 @@ export function ClubQuickActions({ clubId, classModeEnabled, hasProAccess }: Clu
         icon={MessageCircle}
         hasProAccess={hasProAccess}
       />
-      <QuickAction to={`/vault?club=${clubId}`} label="Vault" icon={FolderOpen} hasProAccess={hasProAccess} />
+      <QuickAction to={`/vault?club=${encodeURIComponent(clubId)}`} label="Club Files" icon={FolderOpen} hasProAccess={hasProAccess} />
     </div>
   );
 }

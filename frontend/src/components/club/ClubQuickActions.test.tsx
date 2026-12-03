@@ -11,7 +11,7 @@ describe("ClubQuickActions", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Club Chat").closest("a")).toHaveAttribute("href", "/messages/club/club-1");
-    expect(screen.getByText("Vault").closest("a")).toHaveAttribute("href", "/vault?club=club-1");
+    expect(screen.getByText("Club Files").closest("a")).toHaveAttribute("href", "/vault?club=club-1");
   });
 
   it("keeps free access actions visibly locked without destinations", () => {
@@ -22,6 +22,6 @@ describe("ClubQuickActions", () => {
     );
     expect(screen.getByText("Group Chat")).toBeInTheDocument();
     expect(screen.getAllByText("Pro")).toHaveLength(2);
-    expect(screen.queryByRole("link", { name: /club chat|group chat|vault/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /club chat|group chat|club files/i })).not.toBeInTheDocument();
   });
 });

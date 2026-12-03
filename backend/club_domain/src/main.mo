@@ -32,6 +32,7 @@ import Text "mo:core/Text";
 import Time "mo:core/Time";
 import Timer "mo:core/Timer";
 import Types "types";
+import HomeBannerPolicy "lib/homeBannerPolicy";
 import AccountErasure "accountErasure";
 import AccountClaims "accountClaims";
 import AccountUnlinkFence "accountUnlinkFence";
@@ -311,6 +312,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
   var profiles : [Types.ClubProfile];
   var settings : [Types.ClubSettings];
+  var homeBanners : [(Text, Bool, ?Text)];
   var inviteMessageDefaults : [Types.InviteMessageDefault];
   var teamWelcomeEmails : [Types.TeamWelcomeEmail];
   var teams : [Types.ClubTeam];
@@ -1219,6 +1221,41 @@ persistent actor class Main(governorInit : Principal) = this {
       if (s.club_id == club_id) return #Ok(?s);
     };
     #Ok(null)
+  };
+
+  public shared ({ caller }) func read_account_get_home_banner(club_id : Text) : async { #Ok : { enabled : Bool; image_url : ?Text }; #Err : Text } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        auth(caller);
+        if (not isMember(caller, club_id) and not isAdmin(caller, club_id)) return #Err("Club membership required");
+        switch (homeBanners.find(func(row) = row.0 == club_id)) {
+          case null { #Ok({ enabled = false; image_url = null }) };
+          case (?row) { #Ok({ enabled = row.1; image_url = row.2 }) };
+        }
+      } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  public shared ({ caller }) func save_home_banner(club_id : Text, enabled : Bool, image_url : ?Text) : async { #Ok; #Err : Text } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        auth(caller);
+        let roles = acl.roles.filter(func(grant) = not isExcluded(caller, club_id) and ownsMembershipPrincipal(caller, grant.user) and grant.club == ?club_id and roleEffective(grant.club, grant.team)).map(func(grant) = (grant.role, grant.team));
+        if (not HomeBannerPolicy.canManage(roles)) return #Err("Club admin required");
+        if (not HomeBannerPolicy.valid(enabled, image_url)) return #Err("Choose a banner photo before enabling it");
+        if (not profiles.any(func(p) = p.id == club_id and p.deleted_at_ms == null)) return #Err("Club unavailable");
+        if (isTransferFenced(club_id)) return #Err("Club is fenced for maintenance");
+        homeBanners := homeBanners.filter(func(row) = row.0 != club_id).concat([(club_id, enabled, image_url)]);
+        mediaEvidenceRevision += 1;
+        #Ok
+      } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
   };
 
   public query ({ caller }) func get_club_invite_message_default(club_id : Text) : async { #Ok : ?Types.InviteMessageDefault; #Err : Text } {
@@ -3329,6 +3366,7 @@ persistent actor class Main(governorInit : Principal) = this {
     bumpMembershipDiscovery();
     profiles := profiles.filter(func(p) = p.id != club);
     settings := settings.filter(func(x) = x.club_id != club);
+    homeBanners := homeBanners.filter(func(x) = x.0 != club);
     teams := teams.filter(func(t) = t.club_id != club);
     sponsors := sponsors.filter(func(x) = x.club_id != club);
     clubListings := clubListings.filter(func(e) = e.0 != club);
@@ -9286,6 +9324,14 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (expected) { case (?r) { if (r != mediaEvidenceRevision) return #Err("Media inventory revision changed") }; case null { if (offset != 0) return #Err("Revision required after first page") } };
     let (start, end) = MediaEvidence.bounds(offset, newsPosts.size());
     var refs : [MediaEvidence.Reference] = [];
+    if (offset == 0) {
+      for (banner in homeBanners.values()) {
+        if (banner.0 == club) switch (banner.2) {
+          case (?url) { refs := refs.concat([{ resource_id = club # ":home-banner"; url; store = null; path = null; content_hash = null }]) };
+          case null {};
+        };
+      };
+    };
     for (i in Nat.range(start, end)) { let n = newsPosts[i]; if (n.club_id == club) {
       switch (n.image_url) { case (?url) { refs := refs.concat([{ resource_id = n.id # ":image"; url; store = null; path = null; content_hash = null }]) }; case null {} };
       var j = 0; for (a in n.attachments.values()) { refs := refs.concat([{ resource_id = n.id # ":attachment:" # Nat.toText(j); url = a.url; store = null; path = null; content_hash = null }]); j += 1 };

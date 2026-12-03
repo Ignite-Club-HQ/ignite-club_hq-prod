@@ -25,7 +25,6 @@ export function HomeDashboardSections({
   return (
     <>
       <HomeJoinTeamDialog {...joinTeamDialog} />
-      <HomeRewardsSection {...rewards} />
       <HomeSponsorSections {...sponsors} />
       <HomePitchBoardRuntime {...pitchBoard} />
     </>
