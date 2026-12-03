@@ -387,6 +387,18 @@
       "sha256": "543c84c4ab19bd869e38d39475ec84fa47fbec07099189a78f8ff41e0bc3070d",
       "disposition": "candidate",
       "reason": "DM deletion (delete for me / app-admin delete for everyone); owner-approved for PROD by Paul Cranwell 2026-11-30"
+    },
+    {
+      "file": "20261203091622_801bec81-e9be-4e95-b287-e11da9e9f8a5.sql",
+      "sha256": "e684ed89069370f774f91c9edc0d8a0fc5c38e5328dc00705ed8841816f3f1a1",
+      "disposition": "hold",
+      "reason": "DEV-pinned club Home banner structure; requires separately reviewed PROD-specific structural SQL and authorization, never automatic replay"
+    },
+    {
+      "file": "20261203093334_c1e1d98a-cb17-41b6-98b5-1df0df015fd8.sql",
+      "sha256": "c87c113427397ad1a1b0114d24ff6c5c74d980f72311f2430690b7cc79493eee",
+      "disposition": "hold",
+      "reason": "DEV-pinned club Home banner permission changes; requires separately reviewed PROD-specific structural SQL and authorization, never automatic replay"
     }
   ]
 }

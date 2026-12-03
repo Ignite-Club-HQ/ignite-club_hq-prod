@@ -1,5 +1,9 @@
 # Roadmap
 
+## Production structural-check repair — 3 December 2026
+- [x] Reproduce run 47085503625 locally: the two new DEV-pinned Home banner migrations were absent from the complete release inventory.
+- [x] Registered both exact source fingerprints as held, retained all existing production approvals, and passed 60 structural checks plus 29 source/publication-gate checks. The exact offline workflow inventory reports 66 originals, 20 candidates and 46 held. No PROD deployment or migration authorization.
+
 ## Club-admin-only cover photos — 3 December 2026
 - [x] Restrict Home cover-photo controls to the selected club's assigned club admins; app-admin status alone does not qualify.
 - [x] Enforce exact club-admin grants for banner saves and reserved cover uploads: DEV database policies applied/read back; ICP saves and upload/chunk/commit checks use current club roles, including before photo publication. Other photos and member viewing unchanged.
