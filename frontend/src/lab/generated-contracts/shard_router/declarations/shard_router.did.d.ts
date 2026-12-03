@@ -388,6 +388,13 @@ export interface _SERVICE {
     [string, string, string, bigint],
     Result
   >,
+  /**
+   * Registers an existing club in its verified group without moving any data.
+   */
+  'restore_existing_club_assignment' : ActorMethod<
+    [string, string, string, bigint],
+    Result_5
+  >,
   'seal_account_removal' : ActorMethod<[Request], Result_17>,
   'seal_private_name_writer_window' : ActorMethod<[WriterRequest], Result_2>,
   /**

@@ -5,14 +5,14 @@ on:
       mode:
         description: "Admission check is read-only; commission requires the reviewed source run and exact confirmation"
         type: choice
-        options: [check, commission, routing-check, routing-approve, routing-repair-bindings, routing-repair-admission]
+        options: [check, commission, routing-check, routing-approve, routing-repair-bindings, routing-repair-admission, routing-repair-test-demo-club]
         default: check
         required: true
       source_run_id:
         description: "Admission only: successful offline source artifact run ID for this exact PROD commit"
         required: false
       confirmation:
-        description: "Admission commission only: COMMISSION OPENCLOUD PROD ADMISSION"
+        description: "For writes, enter COMMISSION OPENCLOUD PROD ADMISSION or RESTORE IGNITE TEST DEMO CLUB as applicable"
         required: false
 permissions:
   contents: read
