@@ -61,6 +61,9 @@ export default {
         warning: "hsl(var(--warning))",
         info: "hsl(var(--info))",
         rsvp: {
+          going: { DEFAULT: 'hsl(var(--rsvp-going))', surface: 'hsl(var(--rsvp-going-surface))' },
+          maybe: { DEFAULT: 'hsl(var(--rsvp-maybe))', surface: 'hsl(var(--rsvp-maybe-surface))' },
+          declined: { DEFAULT: 'hsl(var(--rsvp-declined))', surface: 'hsl(var(--rsvp-declined-surface))' },
           selected: {
             DEFAULT: "hsl(var(--rsvp-selected))",
             foreground: "hsl(var(--rsvp-selected-foreground))",

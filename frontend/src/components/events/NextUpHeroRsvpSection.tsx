@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Baby, Check, ChevronDown, Loader2, User, Users } from "lucide-react";
+import { AlertCircle, Baby, Check, ChevronDown, Loader2, User, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 type RsvpStatus = "going" | "maybe" | "not_going";
@@ -23,6 +23,7 @@ interface ChildRsvp {
 }
 
 interface NextUpHeroRsvpSectionProps {
+  needsRsvp?: boolean;
   childrenOnEvent: EventChild[];
   childRsvpPending: boolean;
   childRsvpPendingChildId?: string;
@@ -75,25 +76,30 @@ function RsvpChoiceButton({
       size="sm"
       aria-pressed={isActive}
       aria-label={ariaLabel}
-      className={`${className} transition-all duration-200 ease-out will-change-transform ${
-        isActive ? `${activeClass} font-semibold animate-scale-in` : `${inactiveHint} font-medium active:scale-[0.97]`
+      className={`${className} transition-colors motion-reduce:transition-none ${
+        isActive ? `${activeClass} font-semibold` : `${inactiveHint} font-medium`
       }`}
       disabled={disabled}
       onClick={() => !isActive && onClick()}
     >
       {isPending ? (
         <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-      ) : isActive ? (
-        <Check className="h-3.5 w-3.5" />
       ) : (
         icon
       )}
-      <span className="truncate">{label}</span>
+      <span className="whitespace-nowrap">{label}</span>
     </Button>
   );
 }
 
+function RsvpRequired() {
+  return <span role="status" className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-rsvp-maybe">
+    <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" /> RSVP required
+  </span>;
+}
+
 export function NextUpHeroRsvpSection({
+  needsRsvp = false,
   childrenOnEvent,
   childRsvpPending,
   childRsvpPendingChildId,
@@ -142,43 +148,38 @@ export function NextUpHeroRsvpSection({
       .filter(Boolean) as string[];
 
     return (
-      <div className="space-y-2 pt-1">
+      <div className="space-y-2">
         <div className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
           <Baby className="h-3.5 w-3.5 text-primary shrink-0" />
           {isSingleChild ? (
-            soleChildRsvp
-              ? <span>RSVP for {soleChildFirst}</span>
-              : <span>Can {soleChildFirst} attend?</span>
+            <span className="min-w-0 break-words">RSVP for {soleChild?.name}</span>
           ) : (
-            guardianUnrespondedCount > 0
-              ? <span>{guardianUnrespondedCount === childrenOnEvent.length
-                  ? `${childrenOnEvent.length} ${rsvpGroupNoun} need RSVP`
-                  : `${guardianUnrespondedCount} of ${childrenOnEvent.length} ${rsvpGroupNoun} need RSVP`}</span>
-              : <span>RSVP for your {rsvpGroupNoun}</span>
+            <span>RSVP for your {rsvpGroupNoun}</span>
           )}
         </div>
 
+        {isSingleChild && needsRsvp && <RsvpRequired />}
         {isSingleChild ? (
-          <div className="flex gap-2">
+          <div className="grid grid-cols-3 gap-1.5">
             {rsvpOptions.map(({ status, label, icon, activeClass, inactiveHint }) => {
               const isActive = soleChildRsvp?.status === status;
               const isThisPending =
                 childRsvpPending &&
-                childRsvpPendingChildId === soleChild!.id &&
+                childRsvpPendingChildId === soleChild?.id &&
                 childRsvpPendingStatus === status;
               return (
                 <RsvpChoiceButton
                   key={status}
                   activeClass={activeClass}
                   ariaLabel={`${soleChildFirst} RSVP ${label}`}
-                  className="flex-1 gap-1.5 text-[12px] h-9 rounded-full"
+                  className="flex-1 min-w-0 gap-1 px-2 text-[12px] h-11 rounded-md"
                   disabled={childRsvpPending}
                   icon={icon}
                   inactiveHint={inactiveHint}
                   isActive={isActive}
                   isPending={isThisPending}
                   label={label}
-                  onClick={() => onChildRsvp(soleChild!.id, status)}
+                  onClick={() => { if (soleChild) onChildRsvp(soleChild.id, status); }}
                 />
               );
             })}
@@ -191,16 +192,10 @@ export function NextUpHeroRsvpSection({
               const isUnresponded = !childRsvp;
               return (
                 <div key={child.id} className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-[11.5px]">
-                    <span className={`font-semibold ${isUnresponded ? "text-foreground" : "text-foreground/85"}`}>{first}</span>
-                    {isUnresponded && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium text-destructive">
-                        <span className="relative inline-flex h-1.5 w-1.5" aria-hidden>
-                          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-destructive opacity-70" />
-                          <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-destructive" />
-                        </span>
-                        needs RSVP
-                      </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                    <span className="min-w-0 break-words font-semibold text-foreground">{child.name}</span>
+                    {isUnresponded && needsRsvp && (
+                      <RsvpRequired />
                     )}
                   </div>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -215,7 +210,7 @@ export function NextUpHeroRsvpSection({
                           key={`${child.id}-${status}`}
                           activeClass={activeClass}
                           ariaLabel={`${child.name} RSVP ${label}`}
-                          className="h-8 gap-1 px-2 text-[11px] rounded-full"
+                          className="h-11 min-w-0 gap-1 px-2 text-[12px] rounded-md"
                           disabled={childRsvpPending}
                           icon={icon}
                           inactiveHint={inactiveHint}
@@ -231,43 +226,38 @@ export function NextUpHeroRsvpSection({
               );
             })}
 
-            <div className="flex items-center gap-1.5 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
               <span className="text-[10px] text-muted-foreground">Apply to all:</span>
               {rsvpOptions.map(({ status, label, icon }) => (
-                <button
+                <Button
+                  variant="outline"
+                  size="sm"
                   key={`all-${status}`}
                   type="button"
                   disabled={applyAllPending}
                   onClick={() => applyAllToChildren(status)}
-                  className="inline-flex items-center gap-1 rounded-full border border-border/60 px-2 py-0.5 text-[10px] font-medium text-foreground/80 hover:bg-muted/40 transition-colors disabled:opacity-50"
+                  className="h-11 min-w-0 gap-1 rounded-md border-muted-foreground/30 px-2 text-[11px] text-foreground shadow-none"
                   aria-label={`Apply ${label} to all children`}
                 >
                   {icon}
                   <span>{label}</span>
-                </button>
+                </Button>
               ))}
             </div>
           </div>
         )}
 
-        <div className="rounded-xl border border-border/25 bg-muted/[0.06] px-2.5 py-1.5 space-y-0.5 opacity-75">
+        <div className="space-y-1">
           {childStatusLines.length > 0 ? (
             childStatusLines.map((line, i) => (
-              <div key={i} className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground font-medium">
+              <div key={i} className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-medium">
                 <User className="h-3 w-3 shrink-0 opacity-60" />
-                <span className="truncate">{line}</span>
+                <span className="min-w-0 break-words">{line}</span>
               </div>
             ))
-          ) : (
-            <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground/80">
-              <User className="h-3 w-3 shrink-0 opacity-60" />
-              <span className="truncate">
-                {isSingleChild ? `${soleChildFirst} hasn't been RSVP'd yet` : "Players awaiting RSVP"}
-              </span>
-            </div>
-          )}
+          ) : null}
           {teammatesGoing > 0 && (
-            <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground/80">
+            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <Users className="h-3 w-3 shrink-0 opacity-60" />
               <span>{teammatesGoing} {teammatesGoing === 1 ? "teammate" : "teammates"} going</span>
             </div>
@@ -275,19 +265,21 @@ export function NextUpHeroRsvpSection({
         </div>
 
         <div className="pt-0.5">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             onClick={onToggleParentRsvp}
             aria-expanded={parentRsvpOpen}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors touch-manipulation"
+            className="h-11 max-w-full justify-start gap-1 px-0 text-[11px] text-muted-foreground hover:bg-transparent hover:text-foreground touch-manipulation"
           >
             <span>
               {currentStatus ? "Your attendance" : "Are you attending too?"}
             </span>
             <ChevronDown className={`h-3 w-3 transition-transform ${parentRsvpOpen ? "rotate-180" : ""}`} />
-          </button>
+          </Button>
           {parentRsvpOpen && (
-            <div className="flex gap-1.5 pt-1.5">
+            <div className="grid grid-cols-3 gap-1.5 pt-1.5">
               {rsvpOptions.map(({ status, label, icon, activeClass, inactiveHint }) => {
                 const isActive = currentStatus === status;
                 const isThisPending = rsvpPending && rsvpPendingStatus === status;
@@ -296,7 +288,7 @@ export function NextUpHeroRsvpSection({
                     key={`parent-${status}`}
                     activeClass={activeClass}
                     ariaLabel={`Your RSVP ${label}`}
-                    className="flex-1 h-8 gap-1 px-2 text-[11px] rounded-full"
+                    className="flex-1 min-w-0 h-11 gap-1 px-2 text-[12px] rounded-md"
                     disabled={rsvpPending}
                     icon={icon}
                     inactiveHint={inactiveHint}
@@ -315,8 +307,10 @@ export function NextUpHeroRsvpSection({
   }
 
   return (
-    <div className="space-y-2 pt-1">
-      <div className="flex gap-2">
+    <div className="space-y-2">
+      {parentFirstEvent && hasGuardianChildren && <p className="text-[12px] font-medium text-foreground">Your attendance</p>}
+      {needsRsvp && <RsvpRequired />}
+      <div className="grid grid-cols-3 gap-1.5">
         {rsvpOptions.map(({ status, label, icon, activeClass, inactiveHint }) => {
           const isActive = currentStatus === status;
           const isThisPending = rsvpPending && rsvpPendingStatus === status;
@@ -325,7 +319,7 @@ export function NextUpHeroRsvpSection({
               key={status}
               activeClass={activeClass}
               ariaLabel={`RSVP ${label}`}
-              className="flex-1 gap-1.5 text-[12px] h-9 rounded-full"
+              className="flex-1 min-w-0 gap-1 px-2 text-[12px] h-11 rounded-md"
               disabled={rsvpPending}
               icon={icon}
               inactiveHint={inactiveHint}
@@ -338,41 +332,25 @@ export function NextUpHeroRsvpSection({
         })}
       </div>
 
-      {(() => {
-        if (!heroDataReady) {
-          return <p className="text-[11px] text-muted-foreground/60 text-center invisible">placeholder</p>;
-        }
-        const teammatesGoing = rsvpSummaryTotalCount;
-        if (currentStatus && teammatesGoing === 0) return null;
-        return (
-          <div className="rounded-xl border border-border/20 bg-muted/[0.04] px-2.5 py-1.5 space-y-0.5 opacity-70">
-            {teammatesGoing > 0 && (
-              <div className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground/80">
-                <Users className="h-3 w-3 shrink-0 opacity-60" />
-                <span>{teammatesGoing} {teammatesGoing === 1 ? "teammate" : "teammates"} going</span>
-              </div>
-            )}
-            {!currentStatus && (
-              <p className="text-[10px] text-muted-foreground/70 italic">
-                Tap an option above to RSVP
-              </p>
-            )}
-          </div>
-        );
-      })()}
+      {heroDataReady && rsvpSummaryTotalCount > 0 && <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+        <Users className="h-3 w-3 shrink-0" aria-hidden="true" />
+        <span>{rsvpSummaryTotalCount} {rsvpSummaryTotalCount === 1 ? "teammate" : "teammates"} going</span>
+      </div>}
 
       {parentFirstEvent && hasGuardianChildren && (
         <div className="pt-0.5">
-          <button
+          <Button
+            variant="ghost"
+            size="sm"
             type="button"
             onClick={onToggleParentRsvp}
             aria-expanded={parentRsvpOpen}
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors touch-manipulation"
+            className="h-11 max-w-full justify-start gap-1 px-0 text-[11px] text-muted-foreground hover:bg-transparent hover:text-foreground touch-manipulation"
           >
             <Baby className="h-3 w-3" />
             <span>RSVP your {childrenOnEvent.length === 1 ? "child" : "children"} too?</span>
             <ChevronDown className={`h-3 w-3 transition-transform ${parentRsvpOpen ? "rotate-180" : ""}`} />
-          </button>
+          </Button>
           {parentRsvpOpen && (
             <div className="space-y-2 pt-2">
               {childrenOnEvent.map((child) => {
@@ -380,7 +358,7 @@ export function NextUpHeroRsvpSection({
                 const first = child.name.split(" ")[0] || child.name;
                 return (
                   <div key={child.id} className="space-y-1">
-                    <div className="text-[11px] font-medium text-foreground/85">{first}</div>
+                    <div className="break-words text-[12px] font-medium text-foreground">{child.name}</div>
                     <div className="grid grid-cols-3 gap-1.5">
                       {rsvpOptions.map(({ status, label, icon, activeClass, inactiveHint }) => {
                         const isActive = childRsvp?.status === status;
@@ -391,14 +369,14 @@ export function NextUpHeroRsvpSection({
                             size="sm"
                             aria-pressed={isActive}
                             aria-label={`${child.name} RSVP ${label}`}
-                            className={`h-8 gap-1 px-2 text-[11px] rounded-full transition-all duration-200 ease-out will-change-transform ${
-                              isActive ? `${activeClass} font-semibold animate-scale-in` : `${inactiveHint} font-medium active:scale-[0.97]`
+                            className={`h-11 min-w-0 gap-1 px-2 text-[12px] rounded-md transition-colors motion-reduce:transition-none ${
+                              isActive ? `${activeClass} font-semibold` : `${inactiveHint} font-medium`
                             }`}
                             disabled={childRsvpPending}
                             onClick={() => !isActive && onChildRsvp(child.id, status)}
                           >
                             {isActive ? <Check className="h-3 w-3" /> : icon}
-                            <span className="truncate">{label}</span>
+                            <span className="whitespace-nowrap">{label}</span>
                           </Button>
                         );
                       })}

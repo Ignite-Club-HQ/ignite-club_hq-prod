@@ -115,6 +115,13 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --info: 200 80% 42%;
     --rsvp-selected: 217 76% 44%;
     --rsvp-selected-foreground: 0 0% 100%;
+    /* Next Up response colours are independent of club branding. */
+    --rsvp-going: 152 65% 26%;
+    --rsvp-going-surface: 152 40% 93%;
+    --rsvp-maybe: 36 85% 29%;
+    --rsvp-maybe-surface: 42 80% 94%;
+    --rsvp-declined: 0 48% 38%;
+    --rsvp-declined-surface: 0 40% 96%;
 
     /* Event type accents — premium, semantic, theme-aware */
     --event-game: 32 95% 44%;       /* amber for matches */
@@ -185,6 +192,12 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --info: 200 80% 55%;
     --rsvp-selected: 217 70% 52%;
     --rsvp-selected-foreground: 0 0% 100%;
+    --rsvp-going: 152 55% 70%;
+    --rsvp-going-surface: 152 30% 17%;
+    --rsvp-maybe: 42 80% 72%;
+    --rsvp-maybe-surface: 36 35% 17%;
+    --rsvp-declined: 0 55% 76%;
+    --rsvp-declined-surface: 0 25% 19%;
 
     /* Event type accents — brightened for dark surfaces */
     --event-game: 32 95% 56%;

@@ -946,3 +946,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Prepare and apply release-safe banner structures on DEV with Pro-only, assigned-club-admin-only write/upload permissions; keep DEV-pinned originals held and register the new sources for existing PROD promotion.
 - [x] Rehearse both exact generated migrations and original DEV-schema compatibility on disposable PostgreSQL; pass access and structural release regressions, with no added security findings.
 - [ ] PROD promotion and signed-in phone upload acceptance: awaiting owner-approved main-to-prod release via the existing pipeline; PROD credentials and member sessions are unavailable in this sandbox. Do not replay held DEV SQL or copy live data.
+
+## Next Up compact visual redesign
+- [x] Refine event date/header, semantic RSVP indicators and compact accessible controls without changing attendance logic or other Home sections.
+- [x] Validate dates/timezones and RSVP regressions in both backend modes; verify actual presentation and touch swipes at four widths, both appearances and custom club colours in an offline browser fixture. PROD unchanged.
+- [ ] Physical iOS/Android and authenticated save/reopen acceptance: requires member sessions and physical phones, unavailable in this sandbox; see docs/next-up-design-validation-2026-12-03.md.

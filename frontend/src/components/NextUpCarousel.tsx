@@ -29,9 +29,11 @@ import { formatEventContextualDate, getEventUrgencyBadge, formatCompactDateTime 
 import { formatMatchArrivalTime } from "@/lib/matchArrivalTime";
 import { formatEventTitle } from "@/lib/eventTitle";
 import { getEventDisplay } from "@/lib/eventDisplay";
-import { TeamChip, getTeamRailColor } from "@/components/events/TeamChip";
+import { TeamChip } from "@/components/events/TeamChip";
+import { NextUpEventHeader } from "@/components/events/NextUpEventHeader";
+import { nextUpDate } from "@/lib/nextUpDate";
 import { NextUpHeroRsvpSection } from "@/components/events/NextUpHeroRsvpSection";
-import { getEventTypeIcon, getEventTypeAccent, getEventTypeAccentClasses } from "@/lib/eventTypeIcon";
+import { getEventTypeIcon } from "@/lib/eventTypeIcon";
 import { getEventTypeLabel } from "@/lib/eventTypeLabel";
 import { hasGameBoardSupport } from "@/lib/sportDetection";
 import { MyTeamDutyTag } from "@/components/events/MyTeamDutyTag";
@@ -58,7 +60,9 @@ interface EventItem {
   opponent: string | null;
   arrival_minutes_before?: number | null;
   teams: { name: string; default_match_arrival_minutes?: number | null } | null;
-  clubs: { name: string; sport: string | null };
+  time_zone?: string | null;
+  timezone?: string | null;
+  clubs: { name: string; sport: string | null; time_zone?: string | null; timezone?: string | null };
 }
 
 interface NextUpCarouselProps {
@@ -163,7 +167,7 @@ function WatchLiveCta({ event }: { event: EventItem }) {
 
 // Skeleton height matches the normal collapsed Next Up card. The live card is
 // content-sized so it ends at "Your attendance" and only grows when expanded.
-const NEXT_UP_CARD_SKELETON_HEIGHT = "h-[340px]";
+const NEXT_UP_CARD_SKELETON_HEIGHT = "h-[250px]";
 
 function NextUpHeroCardSkeleton() {
   return (
@@ -535,28 +539,10 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
   const { toast } = useToast();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { label: dateLabel, time: dateTime } = formatContextualDate(event.event_date);
-  const compactWhen = formatCompactDateTime(event.event_date);
-  // Full location — venue + pitch/court is critical info; never abbreviate or truncate.
-  const locationDisplay = event.location_name || event.suburb || event.address?.split(',')[0] || "";
-  const typeLabel = getEventTypeLabel(event.type, { miniLeagueId: (event as any).mini_league_id });
+  const calendar = nextUpDate(event);
+  const dateLabel = calendar.fullDate;
+  const dateTime = calendar.time;
   const displayTitle = formatEventTitle(event);
-  const eventDisplay = getEventDisplay(event);
-
-  // Team / type visual identity — same system as schedule cards.
-  const teamRailHex = getTeamRailColor(event.teams?.name) || `hsl(var(--primary))`;
-  const typeAccent = getEventTypeAccent(event.type, {
-    miniLeagueId: (event as any).mini_league_id,
-    opponent: event.opponent,
-  });
-  const typeAccentClasses = getEventTypeAccentClasses(typeAccent);
-  const isToday = (() => {
-    try {
-      const today = new Date();
-      const evt = new Date(event.event_date);
-      return today.toDateString() === evt.toDateString();
-    } catch { return false; }
-  })();
 
   const { data: myRsvp, isFetched: myRsvpFetched } = useQuery({
     queryKey: ["hero-rsvp", event.id, user?.id],
@@ -791,26 +777,25 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
       status: "going",
       label: "Going",
       icon: <Check className="h-3.5 w-3.5" />,
-      activeClass: "border-rsvp-selected bg-rsvp-selected text-rsvp-selected-foreground shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.35)] dark:shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.45)] hover:bg-rsvp-selected disabled:opacity-100",
-      inactiveHint: "border-border/50 bg-transparent text-foreground/75 shadow-none hover:border-rsvp-selected/40 hover:bg-muted/30 hover:text-foreground disabled:opacity-45",
+      activeClass: "border-rsvp-going/50 bg-rsvp-going-surface text-rsvp-going shadow-none hover:bg-rsvp-going-surface hover:text-rsvp-going disabled:opacity-100",
+      inactiveHint: "border-muted-foreground/30 bg-card text-foreground shadow-none hover:bg-muted hover:text-foreground disabled:opacity-50",
     },
     {
       status: "maybe",
       label: "Maybe",
       icon: <HelpCircle className="h-3.5 w-3.5" />,
-      activeClass: "border-rsvp-selected bg-rsvp-selected text-rsvp-selected-foreground shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.35)] dark:shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.45)] hover:bg-rsvp-selected disabled:opacity-100",
-      inactiveHint: "border-border/50 bg-transparent text-foreground/75 shadow-none hover:border-rsvp-selected/40 hover:bg-muted/30 hover:text-foreground disabled:opacity-45",
+      activeClass: "border-rsvp-maybe/50 bg-rsvp-maybe-surface text-rsvp-maybe shadow-none hover:bg-rsvp-maybe-surface hover:text-rsvp-maybe disabled:opacity-100",
+      inactiveHint: "border-muted-foreground/30 bg-card text-foreground shadow-none hover:bg-muted hover:text-foreground disabled:opacity-50",
     },
     {
       status: "not_going",
       label: "Can't go",
       icon: <X className="h-3.5 w-3.5" />,
-      activeClass: "border-rsvp-selected bg-rsvp-selected text-rsvp-selected-foreground shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.35)] dark:shadow-[0_2px_6px_-2px_hsl(var(--rsvp-selected)/0.45)] hover:bg-rsvp-selected disabled:opacity-100",
-      inactiveHint: "border-border/50 bg-transparent text-foreground/75 shadow-none hover:border-rsvp-selected/40 hover:bg-muted/30 hover:text-foreground disabled:opacity-45",
+      activeClass: "border-rsvp-declined/50 bg-rsvp-declined-surface text-rsvp-declined shadow-none hover:bg-rsvp-declined-surface hover:text-rsvp-declined disabled:opacity-100",
+      inactiveHint: "border-muted-foreground/30 bg-card text-foreground shadow-none hover:bg-muted hover:text-foreground disabled:opacity-50",
     },
   ];
 
-  const isMatchDay = !!(event as any).mini_league_id;
 
   // Guardian context: parent has one or more children rostered on this event's team.
   const hasGuardianChildren = !!(heroDataReady && childrenOnEvent && childrenOnEvent.length > 0);
@@ -874,169 +859,17 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
   const rsvpGroupNoun = event.type === "social" ? "members" : "players";
   const parentFirstEvent = isParentFirstEvent(event);
 
-  const needsRsvpPillLabel = hasGuardianChildren
-    ? (guardianUnrespondedCount === 1
-        ? `${(guardianUnrespondedChildren[0].name.split(" ")[0] || guardianUnrespondedChildren[0].name)} needs RSVP`
-        : `${guardianUnrespondedCount} ${rsvpGroupNoun} need RSVP`)
-    : "RSVP Required";
-
   return (
     <Card
-      className={`relative overflow-hidden rounded-2xl border-0 shadow-none ring-1 transition-all cursor-pointer w-full shrink-0 flex flex-col ${event.is_cancelled ? "opacity-60 ring-border/40" : showNeedsRsvp ? "ring-primary/35" : "ring-border/40"}`}
+      className={`relative overflow-hidden rounded-lg border border-border/70 shadow-none cursor-pointer w-full shrink-0 flex flex-col ${event.is_cancelled ? "opacity-60" : ""}`}
       role="button"
       tabIndex={0}
       aria-label={`${displayTitle}, ${dateLabel} at ${dateTime}`}
       onClick={() => navigate(`/events/${event.id}`)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/events/${event.id}`); } }}
     >
-      {/* Team color rail — primary recognition cue, identical system to the schedule cards */}
-      <span
-        className="absolute left-0 top-0 bottom-0 w-0.5 pointer-events-none"
-        style={{ backgroundColor: teamRailHex, opacity: isToday ? 0.35 : 0.22 }}
-        aria-hidden="true"
-      />
-      {/* Right-edge tap affordance — hidden when RSVP pill is shown to avoid
-          competing with the high-emphasis action marker. */}
-      {!showNeedsRsvp && (
-        <ChevronRight
-          className="absolute right-2.5 top-3.5 h-4 w-4 text-muted-foreground/35 pointer-events-none z-10"
-          aria-hidden="true"
-        />
-      )}
-      <CardContent className="p-4 pr-9 space-y-2 flex flex-col">
-        {/* Status row: Today badge + needs-RSVP pill + BYE + cancelled marker */}
-        {(isToday || event.is_cancelled || event.is_bye || showNeedsRsvp) && (
-          <div className="flex items-center justify-end gap-1.5 -mr-3">
-            {showNeedsRsvp && !event.is_cancelled && !event.is_bye && (
-              <span
-                role="status"
-                aria-label="RSVP required"
-                className="inline-flex items-center gap-1 rounded-full px-2 py-[3px] text-[10.5px] font-semibold uppercase tracking-wide bg-amber-500 text-white shadow-sm shadow-amber-500/30 animate-fade-in"
-              >
-                <AlertCircle className="h-3 w-3" aria-hidden="true" strokeWidth={2.5} />
-                {needsRsvpPillLabel}
-              </span>
-            )}
-            {event.is_bye && !event.is_cancelled && (
-              <Badge variant="secondary" className="text-[9.5px] h-[18px] px-1.5 font-bold tracking-wider">
-                BYE
-              </Badge>
-            )}
-            {isToday && !event.is_cancelled && (
-              <Badge
-                variant="outline"
-                className="text-[9.5px] h-[18px] px-1.5 font-bold uppercase tracking-wide bg-primary/10 text-primary border-primary/30"
-              >
-                Today
-              </Badge>
-            )}
-            {event.is_cancelled && (
-              <Badge variant="destructive" className="text-[9.5px] h-[18px] px-1.5">Cancelled</Badge>
-            )}
-          </div>
-        )}
-
-        {/* HIERARCHY: Team identity first (title-weight), then event context, then logistics */}
-        {(() => {
-          const TypeIcon = getEventTypeIcon(event.type, { miniLeagueId: (event as any).mini_league_id });
-          const isSocial = event.type === "social";
-          const hasTeam = !!event.teams?.name;
-
-          if (isSocial) {
-            return (
-              <div className="space-y-1 min-w-0">
-                <h3 className={`text-[17px] font-bold leading-snug text-foreground line-clamp-2 ${event.is_cancelled ? "line-through" : ""}`}>
-                  {displayTitle}
-                </h3>
-                <div className="flex items-center gap-1.5 text-[12px]">
-                  <TypeIcon className={`h-4 w-4 shrink-0 ${typeAccentClasses.text}`} aria-hidden="true" />
-                  <span className={`font-medium ${typeAccentClasses.text}`}>{typeLabel}</span>
-                  {hasTeam && (
-                    <>
-                      <span className="text-border">·</span>
-                      <span className="text-muted-foreground truncate">{event.teams!.name}</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          }
-
-          const isGame =
-            event.type === "game" ||
-            event.type === "mini_league" ||
-            !!(event as any).mini_league_id ||
-            !!event.opponent;
-
-          const isMiniLeagueOnly = !event.team_id && !!(event as any).mini_league_id;
-          const isClubWideTitled = !event.team_id && !!displayTitle?.trim();
-
-          return (
-            <div className="space-y-1.5">
-              {isMatchDay && (
-                <span className={`text-[10px] font-bold uppercase tracking-wider ${typeAccentClasses.text}`}>
-                  Match Day
-                </span>
-              )}
-              {/* PRIMARY: team identity as title — or actual event title for club-wide/mini-league events with no team */}
-              {isClubWideTitled || isMiniLeagueOnly ? (
-                <h3 className={`text-[17px] font-bold leading-snug text-foreground line-clamp-2 ${event.is_cancelled ? "line-through" : ""}`}>
-                  {displayTitle}
-                </h3>
-              ) : (
-                <TeamChip
-                  teamName={event.teams?.name}
-                  fallbackLabel=""
-                  size="lg"
-                  asTitle
-                />
-              )}
-
-              {/* SECONDARY: event context */}
-              <div className={`min-w-0 ${event.is_cancelled ? "line-through" : ""}`}>
-                <div className="flex items-center gap-1.5 text-[14px] font-medium leading-snug">
-                  <TypeIcon className={`h-4 w-4 shrink-0 ${typeAccentClasses.text}`} aria-hidden="true" />
-                  <span className={`min-w-0 truncate ${typeAccent === "default" ? "text-foreground/85" : typeAccentClasses.text}`}>
-                    {isGame
-                      ? (event.is_bye ? "BYE — no match" : (event.opponent ? `vs ${event.opponent}` : eventDisplay.primary))
-                      : eventDisplay.primary}
-                  </span>
-                </div>
-                {!isGame && eventDisplay.secondary && (
-                  <p className="mt-0.5 text-[12px] text-muted-foreground/80 leading-snug truncate pl-5">
-                    {eventDisplay.secondary}
-                  </p>
-                )}
-              </div>
-            </div>
-          );
-        })()}
-
-        {/* TERTIARY (still highly visible): time + location.
-            Location gets its OWN line so long pitch/court names stay fully visible —
-            this is the question parents/coaches open the app to answer. */}
-        <div className="space-y-0.5 pt-0.5">
-          <div className="flex items-center gap-1.5 text-[13.5px] text-foreground font-semibold">
-            <Clock className="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
-            <span className="min-w-0">
-              {compactWhen}
-              {event.type === "game" && !event.is_bye && (() => {
-                const arrivalTime = formatMatchArrivalTime(event);
-                if (!arrivalTime) return null;
-                return (
-                  <span className="text-warning"> (Arrive {arrivalTime})</span>
-                );
-              })()}
-            </span>
-          </div>
-          {locationDisplay && (
-            <div className="flex items-start gap-1.5 text-[13px] text-foreground/90 pt-0.5">
-              <MapPin className="h-3.5 w-3.5 text-muted-foreground shrink-0 mt-0.5" aria-hidden="true" />
-              <span className="min-w-0 font-medium leading-snug break-words">{locationDisplay}</span>
-            </div>
-          )}
-        </div>
-
+      <CardContent className="p-3.5 space-y-2.5 flex flex-col">
+        <NextUpEventHeader event={event} />
 
         {myDuties && myDuties.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 pt-1">
@@ -1076,13 +909,14 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
         <WatchLiveCta event={event} />
         {!event.is_cancelled && !event.is_bye && (
           <div
-            className="space-y-2 pt-1"
+            className="border-t border-border/60 pt-2.5"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
             {/* Keep only attendance pending; never hide known event details
                 or guess the adult/child response scope before it resolves. */}
             {heroDataReady ? <NextUpHeroRsvpSection
+              needsRsvp={showNeedsRsvp}
               childrenOnEvent={childrenOnEvent ?? []}
               childRsvpPending={childRsvpMutation.isPending}
               childRsvpPendingChildId={childRsvpMutation.variables?.childId}
@@ -1102,7 +936,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
               rsvpPending={rsvpMutation.isPending}
               rsvpPendingStatus={rsvpMutation.variables}
               rsvpSummaryTotalCount={rsvpSummary?.totalCount || 0}
-            /> : <div className="min-h-[168px]" aria-busy="true" aria-label="Event attendance" />}
+            /> : <div className="min-h-[80px]" aria-busy="true" aria-label="Event attendance" />}
           </div>
         )}
       </CardContent>
@@ -1457,7 +1291,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           <div className="h-6 w-24 rounded bg-muted animate-pulse" />
           <div className="h-4 w-16 rounded bg-muted animate-pulse" />
         </div>
-        <div className="rounded-lg bg-muted animate-pulse h-[340px]" />
+        <div className="rounded-lg bg-muted animate-pulse h-[250px]" />
         <div className="h-[24px]" aria-hidden="true" />
       </section>
     );
@@ -1471,10 +1305,10 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <h2 className="text-[17px] font-semibold tracking-tight">Next Up</h2>
+          <h2 className="text-[17px] font-semibold">Next Up</h2>
           {pendingCount > 0 && (
             <span
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] h-5 font-semibold bg-amber-500 text-white shadow-sm shadow-amber-500/30 animate-fade-in shrink-0"
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium bg-rsvp-maybe-surface text-rsvp-maybe shrink-0"
               aria-label={`${pendingCount} ${pendingCount === 1 ? "event needs" : "events need"} your RSVP`}
             >
               <AlertCircle className="h-3 w-3" aria-hidden="true" strokeWidth={2.5} />
@@ -1495,12 +1329,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
               {allEvents.map((event, index) => (
                 <div
                   key={event.id}
-                  className="flex-[0_0_96%] min-w-0 pr-2 transition-transform duration-300 flex"
-                  style={{
-                    transform: selectedIndex === index ? "scale(1)" : "scale(0.95)",
-                    opacity: selectedIndex === index ? 1 : 0.85,
-                    transformOrigin: "center top",
-                  }}
+                  className="flex-[0_0_96%] min-w-0 pr-2 flex"
                 >
                   <div className="w-full flex">
                     <HeroCard event={event} fullWidth onNeedsRsvpChange={handleNeedsRsvpChange} onReadyChange={handleHeroReadyChange} />
@@ -1517,16 +1346,14 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           <div className="flex items-center justify-center gap-1.5 pt-3 h-[24px]">
             {scrollSnaps.length > 1 &&
               scrollSnaps.map((_, index) => (
-                <button
+                <Button
                   key={index}
-                  className={`rounded-full transition-all duration-300 ${
-                    index === selectedIndex
-                      ? "w-3.5 h-1 bg-foreground/60"
-                      : "w-1 h-1 bg-muted-foreground/25 hover:bg-muted-foreground/40"
-                  }`}
+                  variant="ghost"
+                  className="h-6 w-6 p-0 hover:bg-transparent"
                   onClick={() => emblaApi?.scrollTo(index)}
                   aria-label={`Go to event ${index + 1}`}
-                />
+                  aria-current={index === selectedIndex ? "true" : undefined}
+                ><span className={`rounded-full transition-all motion-reduce:transition-none ${index === selectedIndex ? "w-3.5 h-1 bg-foreground/60" : "w-1 h-1 bg-muted-foreground/25"}`} /></Button>
               ))}
           </div>
         </div>
