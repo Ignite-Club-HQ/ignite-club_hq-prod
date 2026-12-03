@@ -23,6 +23,23 @@ export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
     devPiiByMessaging[messaging_domain] === pii_access_control;
 }
 
+const prodPiiByMessaging: Readonly<Record<string, string>> = {
+  "e4jpf-qqaaa-aaac5-aaegq-cai": "gpwmf-yiaaa-aaac5-aaeia-cai",
+  "hz5uo-nyaaa-aaac5-aaena-cai": "hm2fd-mqaaa-aaac5-aaeoq-cai",
+};
+
+function isAutomaticProdTarget(target: IcpTargetConfig): boolean {
+  const { messaging_domain, pii_access_control, identity_access } = target.canisterIds;
+  return target.provider === "icp" && target.networkKind === "cloud_engine" && target.status === "active" &&
+    target.host === "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" &&
+    identity_access === "fyeax-jqaaa-aaac5-aaeaq-cai" && !!messaging_domain && !!pii_access_control &&
+    prodPiiByMessaging[messaging_domain] === pii_access_control;
+}
+
+export function isNativeDmTarget(target: IcpTargetConfig): boolean {
+  return isAutomaticDevTarget(target) || isAutomaticProdTarget(target);
+}
+
 let principal: string | undefined;
 let generation = 0;
 let signInKeys: DmSignInKeys | undefined;
@@ -86,23 +103,23 @@ export function invalidateDmConversation(account: string, conversationId: string
 
 async function connectDm(ctx: FeatureBackendContext, userId: string, conversationId: string, request: number) {
   const { target, identity } = ctx;
-  if (!isAutomaticDevTarget(target) || identity.getPrincipal().toText() !== userId) throw new Error("Encrypted DM authority unavailable");
+  const prod = isAutomaticProdTarget(target);
+  if ((!prod && !isAutomaticDevTarget(target)) || identity.getPrincipal().toText() !== userId) {
+    throw new Error("Encrypted DM authority unavailable");
+  }
   const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
-  const piiConnection = connectLivePiiAccessControl(target, identity);
-  const signInRelay = target.canisterIds.pii_access_control === baseDevPii ? piiConnection :
-    connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity);
-  const [messaging, pii, wrappingRelay, { DmAccountCrypto }] = await Promise.all([
-    connectLiveMessagingDomain(target, identity), piiConnection, signInRelay, import('./dmAccountCrypto'),
+  const [messaging, pii] = await Promise.all([
+    connectLiveMessagingDomain(target, identity), connectLivePiiAccessControl(target, identity),
   ]);
   if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain ||
+    pii.canisterId.toText() !== target.canisterIds.pii_access_control) throw new Error("Encrypted DM authority changed");
   const delegation = activeDelegationId(identity);
   if (signInKeys && signInDelegation !== delegation) {
     const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
     const current = await getCurrentInternetIdentity();
     const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
-    if (request !== generation || !isCurrent) {
-      throw new Error("Encrypted DM session ended");
-    }
+    if (request !== generation || !isCurrent) throw new Error("Encrypted DM session ended");
     if (signInKeys && signInDelegation !== delegation) releaseDmSessions();
   }
   const authority = messaging.canisterId;
@@ -112,11 +129,19 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keys = new VetKeysDmSession(authority, userId, pii.actor);
     keySessions.set(key, keys);
   }
+  const mailbox = encryptedDmMailbox(target, userId);
+  if (prod) return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
+  const [wrappingRelay, { DmAccountCrypto }] = await Promise.all([
+    target.canisterIds.pii_access_control === baseDevPii ? pii :
+      connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity),
+    import('./dmAccountCrypto'),
+  ]);
+  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
   signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
     devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
   signInDelegation = delegation;
   const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
-  return { mailbox: encryptedDmMailbox(target, userId), transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
+  return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
 }
 
 async function routeDm(userId: string, conversationId: string, request: number) {

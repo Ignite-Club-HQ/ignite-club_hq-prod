@@ -44,6 +44,7 @@ import VetKeysDmStore "VetKeysDmStore";
 import VetKeysDmReactions "VetKeysDmReactions";
 import RetiredDmState "RetiredDmState";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
+import OpenCloudDmAuthorities "../../shared/OpenCloudDmAuthorities";
 import DirectConversationDeletion "directConversationDeletion";
 import DmAccountAudience "DmAccountAudience";
 import DmAccountSchedule "DmAccountSchedule";
@@ -83,15 +84,22 @@ persistent actor class Main(governorInit : Principal) = this {
   var dm_account_jobs : DmAccountSchedule.Jobs;
   var dm_account_due : DmAccountSchedule.Due;
   var dm_legacy_retired : Bool;
-  transient let dmPiiAuthority = DevDmAuthorities.piiFor(Principal.fromActor(this));
+  transient let prodDm = OpenCloudDmAuthorities.isProdMessaging(Principal.fromActor(this));
+  transient let dmIdentity = if (prodDm) OpenCloudDmAuthorities.prodIdentity() else DevDmAuthorities.identity();
+  transient let dmPiiAuthority = OpenCloudDmAuthorities.piiFor(Principal.fromActor(this));
   transient let dmConfigured = switch (dmPiiAuthority) {
-    case (?authority) accountAdmissionEnabled and accountAdmissionAuthority == ?DevDmAuthorities.identity()
-      and Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1"
+    case (?authority) accountAdmissionEnabled and accountAdmissionAuthority == ?dmIdentity
+      and (if (prodDm) Runtime.envVar<system>("IGNITE_DM_VETKEYS_PROD") == ?"1"
+        else Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1")
       and Runtime.envVar<system>("IGNITE_DM_PII_AUTHORITY") == ?authority.toText();
     case null false;
   };
-  transient let dmAccountEncryption = dmConfigured;
-  transient let threadEncryptionEnabled = dmConfigured and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  // PROD uses the conversation-level vetKey and keeps the retired MLS state.
+  transient let dmAccountEncryption = dmConfigured and not prodDm;
+  transient let threadEncryptionEnabled = dmConfigured and not prodDm and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  func nativeDmReady() : Bool = dmConfigured and (prodDm or dm_legacy_retired);
+  func retainedProdDm(id : Text) : Bool = prodDm and (private_chat_ciphertext.containsKey(id) or
+    Iter.any(private_chat_archives.values(), func row = row.conversation_id == id));
   var thread_encryption_audiences : Map.Map<Text, ThreadVetKeys.Audience>;
   var encrypted_broadcast_floor : Nat64;
 
@@ -624,6 +632,7 @@ persistent actor class Main(governorInit : Principal) = this {
     };
   };
   func conversationVisible(caller : Principal, conversation : Types.Conversation) : Bool {
+    if (conversation.club_id == "dm" and retainedProdDm(conversation.id)) return false;
     switch (vetkeys_dm_threads.get(conversation.id)) {
       case (?thread) {
         switch (VetKeysDmStore.latest(thread)) {
@@ -3963,6 +3972,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    if (prodDm and not dmConfigured) return #Err("Encrypted DM is unavailable");
     await admitAccount(caller);
     auth(caller);
     if (other.equal(Principal.anonymous()) or other.equal(caller)) return #Err("Invalid DM target");
@@ -3978,6 +3988,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (link.a != loP or link.b != hiP) continue;
       if (dmConfigured) {
         if (convFenced(link.conversation_id)) return #Err("Conversation is temporarily locked");
+        if (retainedProdDm(link.conversation_id)) continue;
         // Imports and older deletion paths can leave a link whose conversation
         // is no longer an eligible encrypted DM. Start a fresh scope without
         // reviving the old audience or its history.
@@ -7272,8 +7283,9 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func authorizeVetKeysDm(subject : Principal, id : Text) : async* Types.Conversation {
-    if (not dmConfigured or not dm_legacy_retired or not AccountProtection.valid(accountProtectionMode))
+    if (not nativeDmReady() or not AccountProtection.valid(accountProtectionMode))
       throw Error.reject("Encrypted DM is unavailable");
+    if (retainedProdDm(id)) throw Error.reject("Start a new encrypted DM to continue");
     let opening = dmPair(subject, id) ?? throw Error.reject("Exact participant-only DM required");
     let peer = opening.participants.find(func p = p != subject) ?? throw Error.reject("DM peer unavailable");
     if (not removalReceiver.enter(peer)) throw Error.reject("Account fenced");
@@ -7281,7 +7293,7 @@ persistent actor class Main(governorInit : Principal) = this {
       // One consensus snapshot from the same pinned admission authority.
       let identity : actor {
         read_principal_eligibilities : shared ([Principal]) -> async { #Ok : [AccountAdmission.Evidence]; #Err : Text }
-      } = actor(DevDmAuthorities.identity().toText());
+      } = actor(dmIdentity.toText());
       let proof = await (with timeout = 10) identity.read_principal_eligibilities([subject, peer]);
       let #Ok(evidence) = proof else throw Error.reject("Account admission denied or unavailable");
       if (evidence.size() != 2 or not AccountAdmission.matches(subject, evidence[0]) or not AccountAdmission.matches(peer, evidence[1]))
@@ -7419,7 +7431,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Called explicitly by the DEV governor after upgrading. The account, plain
   // conversation metadata, non-MLS history and PII stores are untouched.
   public shared ({ caller }) func retire_dev_dm_mls() : async { #Ok; #Err : Text } {
-    if (not dmConfigured or not isGovernor(caller)) return #Err("Pinned DEV messaging authority and governor required");
+    if (prodDm or not dmConfigured or not isGovernor(caller)) return #Err("Pinned DEV messaging authority and governor required");
     if (dm_legacy_retired) return #Ok;
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
@@ -7745,7 +7757,7 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func read_my_vetkeys_dm_inbox(limit : Nat16) : async {
     #Ok : [{ conversation_id : Text; peer : Principal; message_count : Nat; last_message_at_ms : Nat64 }]; #Err : Text
   } {
-    if (not dmConfigured or not dm_legacy_retired or caller.isAnonymous()) return #Err("Encrypted DM is unavailable");
+    if (not nativeDmReady() or caller.isAnonymous()) return #Err("Encrypted DM is unavailable");
     if (limit == 0 or limit > 100) return #Err("Invalid DM inbox size");
     if (not removalReceiver.enter(caller)) return #Err("Account fenced");
     try {
@@ -7773,7 +7785,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func read_dm_vetkeys_activity(ids : [Text]) : async [{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }] {
-    if (not dmConfigured or not dm_legacy_retired or ids.size() > 100 or caller.isAnonymous() or not removalReceiver.enter(caller)) return [];
+    if (not nativeDmReady() or ids.size() > 100 or caller.isAnonymous() or not removalReceiver.enter(caller)) return [];
     try {
       await admitAccount(caller);
       let activity = List.empty<{ conversation_id : Text; message_count : Nat; last_message_at_ms : ?Nat64 }>();

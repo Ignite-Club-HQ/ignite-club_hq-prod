@@ -27,10 +27,10 @@ export async function warmIcpConversations(queryClient: QueryClient, userId: str
     if (item.kind === "dm") {
       const target = tryGetActiveIcpTarget();
       if (target?.networkKind === "cloud_engine") {
-        const [{ isAutomaticDevTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
+        const [{ isNativeDmTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
           import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
         ]);
-        if (isAutomaticDevTarget(target)) {
+        if (isNativeDmTarget(target)) {
           await Promise.all([
             queryClient.prefetchQuery({
               queryKey: icpDirectConversationKey(item.id, userId),

@@ -8,6 +8,7 @@ on:
       - 'backend/club_domain/**'
       - 'backend/competition_domain/**'
       - 'backend/shared/DevDmAuthorities.mo'
+      - 'backend/shared/OpenCloudDmAuthorities.mo'
       - 'backend/shared/ThreadVetKeys.mo'
       - 'frontend/src/live/threadEncryption*.ts'
       - 'frontend/src/live/privateChat/**'
@@ -91,6 +92,7 @@ jobs:
         run: |
           export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
           node scripts/test-vetkeys-dm-replica.mjs
+          node scripts/test-vetkeys-dm-replica.mjs --prod
           node scripts/test-messaging-completion-replica.mjs
           npm run test:single -- src/live/devPiiRecovery.test.ts src/live/threadEncryption.test.ts
           npm run test:single -- src/components/chat/ClubAdminInboxList.test.ts src/features/messaging/inbox/inboxConversationBuilders.test.ts src/features/messaging/inbox/inboxUnifiedComposition.test.ts src/features/messaging/thread/clubAdminMessageRow.test.ts

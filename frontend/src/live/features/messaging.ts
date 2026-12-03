@@ -1019,8 +1019,8 @@ export async function sendLiveSystemMessage(
   body: string,
   idempotencyKey: string,
 ): Promise<void> {
-  const { isAutomaticDevTarget } = await import("../privateChat/automaticSetup");
-  if (isAutomaticDevTarget(ctx.target)) throw new Error("System alerts use the notification queue");
+  const { isNativeDmTarget } = await import("../privateChat/automaticSetup");
+  if (isNativeDmTarget(ctx.target)) throw new Error("System alerts use the notification queue");
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_system_message(toUser, body, idempotencyKey)), "Send system message");
 }
@@ -1033,8 +1033,8 @@ export async function sendLiveWelcomeMessage(
   ctx: FeatureBackendContext,
   body: string,
 ): Promise<void> {
-  const { isAutomaticDevTarget } = await import("../privateChat/automaticSetup");
-  if (isAutomaticDevTarget(ctx.target)) return;
+  const { isNativeDmTarget } = await import("../privateChat/automaticSetup");
+  if (isNativeDmTarget(ctx.target)) return;
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_welcome_message(body)), "Send welcome message");
 }

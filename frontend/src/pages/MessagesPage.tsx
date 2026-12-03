@@ -23,7 +23,7 @@ import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOu
 import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { privateThreadStorage } from "@/live/threadEncryptionMode";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
-import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
+import { isNativeDmTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { softDeleteLiveGroup } from "@/live/features/messaging";
 import { useAuth } from "@/hooks/useAuth";
@@ -638,7 +638,7 @@ export default function MessagesPage() {
   });
 
   const dmTarget = useIcpLab && user?.id ? tryGetActiveIcpTarget() : null;
-  const nativeDmInbox = !!dmTarget && isAutomaticDevTarget(dmTarget);
+  const nativeDmInbox = !!dmTarget && isNativeDmTarget(dmTarget);
   const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
   const outgoingDms = useSyncExternalStore(
     subscribePendingEncryptedSends,

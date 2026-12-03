@@ -12,7 +12,7 @@ vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: string, 
   handlers.icp({ target: { canisterIds: {} }, identity: { getPrincipal: () => ({ toText: () => "me" }) } }) }));
 vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: vi.fn() }));
 vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
-vi.mock("@/live/privateChat/automaticSetup", () => ({ isAutomaticDevTarget: () => true, warmRecentEncryptedDms: f.warm }));
+vi.mock("@/live/privateChat/automaticSetup", () => ({ isNativeDmTarget: () => true, warmRecentEncryptedDms: f.warm }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
 import { fetchIcpDirectConversations } from "./inboxPreviewSources";
 import { filterInboxDirectMessages } from "./inboxFilterPolicy";

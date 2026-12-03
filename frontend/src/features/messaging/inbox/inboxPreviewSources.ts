@@ -537,7 +537,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     icp: async scoped => {
       requireCurrentSession();
       if (scoped.identity.getPrincipal().toText() !== me) throw new Error("DM inbox session changed");
-      if (dm.isAutomaticDevTarget(scoped.target)) {
+      if (dm.isNativeDmTarget(scoped.target)) {
         const { connectLiveMessagingDomain } = await import("@/live/domains");
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
