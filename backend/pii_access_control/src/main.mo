@@ -3,6 +3,7 @@ import ThreadVetKeys "../../shared/ThreadVetKeys";
 import VetKeysCostMeter "VetKeysCostMeter";
 import PiiRecoveryWraps "PiiRecoveryWraps";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
+import OpenCloudDmAuthorities "../../shared/OpenCloudDmAuthorities";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -1706,10 +1707,13 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
 
-  transient let dmMessagingAuthority : ?Principal = switch (DevDmAuthorities.messagingFor(Principal.fromActor(this))) {
+  transient let prodDm = OpenCloudDmAuthorities.isProdPii(Principal.fromActor(this));
+  transient let dmMessagingAuthority : ?Principal = switch (OpenCloudDmAuthorities.messagingFor(Principal.fromActor(this))) {
     case (?authority) {
-      if (accountAdmissionEnabled and accountAdmissionAuthority == ?DevDmAuthorities.identity()
-        and Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1"
+      let identity = if (prodDm) OpenCloudDmAuthorities.prodIdentity() else DevDmAuthorities.identity();
+      if (accountAdmissionEnabled and accountAdmissionAuthority == ?identity
+        and (if (prodDm) Runtime.envVar<system>("IGNITE_DM_VETKEYS_PROD") == ?"1"
+          else Runtime.envVar<system>("IGNITE_DM_VETKEYS_DEV") == ?"1")
         and Runtime.envVar<system>("IGNITE_DM_MESSAGING_AUTHORITY") == ?authority.toText()) ?authority else null
     };
     case null null;
@@ -1723,7 +1727,7 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { #Err("DM verification key unavailable") }
   };
 
-  transient let threadVetKeysEnabled = dmMessagingAuthority != null and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  transient let threadVetKeysEnabled = not prodDm and dmMessagingAuthority != null and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
   var dev_thread_recovery_wraps : Map.Map<Principal, [(Text, Blob)]>;
 
   public shared ({ caller }) func get_thread_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
@@ -1784,7 +1788,7 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { #Err("Thread key copy unavailable") } finally { removalReceiver.leave(caller) }
   };
 
-  // Only the paired DEV messaging service can authorize a conversation key.
+  // Only the exact same-environment messaging service can authorize a conversation key.
   public shared ({ caller }) func get_dm_vetkey(authority : Principal, conversation : Text, transport : Blob) : async { #Ok : Blob; #Err : Text } {
     if (dmMessagingAuthority != ?authority or caller.isAnonymous() or transport.size() != 48) return #Err("DM key access denied");
     let ?input = VetKeysDmScope.input(authority, conversation) else return #Err("Invalid DM scope");

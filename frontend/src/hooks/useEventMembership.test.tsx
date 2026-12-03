@@ -4,7 +4,9 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const icpMode = process.env.IGNITE_TEST_BACKEND_MODE === "icp";
-const { from, checkLiveEventMembership } = vi.hoisted(() => ({ from: vi.fn(), checkLiveEventMembership: vi.fn() }));
+const { from, checkLiveEventMembership, getLiveMyRoleGrants } = vi.hoisted(() => ({
+  from: vi.fn(), checkLiveEventMembership: vi.fn(), getLiveMyRoleGrants: vi.fn(),
+}));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { from } }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "user-1" } }) }));
 vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => icpMode }));
@@ -13,6 +15,7 @@ vi.mock("@/live/featureRouter", () => ({
     icpMode ? handlers.icp({}) : handlers.supabase(),
 }));
 vi.mock("@/live/features/events", () => ({ checkLiveEventMembership }));
+vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants }));
 
 import { useEventMembership } from "./useEventMembership";
 
@@ -92,7 +95,8 @@ describe.runIf(!icpMode)("useEventMembership Supabase membership", () => {
 
 describe.runIf(icpMode)("useEventMembership ICP membership", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    getLiveMyRoleGrants.mockResolvedValue([]);
   });
 
   it("delegates event-scoped membership to events_domain", async () => {
@@ -107,12 +111,14 @@ describe.runIf(icpMode)("useEventMembership ICP membership", () => {
   });
 
   it("fails closed when events_domain reports no membership", async () => {
+    getLiveMyRoleGrants.mockResolvedValue([{ club: ["other-club"], team: [] }]);
     checkLiveEventMembership.mockResolvedValue(false);
     const { result } = renderHook(
       () => useEventMembership({ id: "event-icp", team_id: null, club_id: "club-1" }),
       { wrapper },
     );
     await waitFor(() => expect(result.current.data).toBe(false));
+    expect(checkLiveEventMembership).toHaveBeenCalledWith({}, "user-1", "event-icp");
     expect(from).not.toHaveBeenCalled();
   });
 
@@ -123,7 +129,8 @@ describe.runIf(icpMode)("useEventMembership ICP membership", () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(result.current.isError).toBe(true));
+    await waitFor(() => expect(result.current.error?.message).toBe("membership unavailable"));
+    expect(checkLiveEventMembership).toHaveBeenCalledOnce();
     expect(result.current.data).toBeUndefined();
     expect(from).not.toHaveBeenCalled();
   });

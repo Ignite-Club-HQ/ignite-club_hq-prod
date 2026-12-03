@@ -15,6 +15,7 @@ import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/dec
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
+const prod = process.argv.includes("--prod");
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
 const [governor, alice, bob, outsider, admin, pushSender, clubAdmin] = [1, 2, 3, 4, 5, 6, 7].map(person);
@@ -34,7 +35,7 @@ const binary = join(root, "frontend/node_modules/@dfinity/pic/pocket-ic");
 let server;
 let replica;
 let primaryError;
-try {
+async function run() {
   server = await startRemovalLocalServer({ binary, hardTtlSeconds: 600 });
   replica = await PocketIc.create(server.url, { fiduciary: { state: { type: "new" } }, processingTimeoutMs: 90_000 });
   const owner = { sender: governor, controllers: [governor] };
@@ -46,11 +47,12 @@ try {
   // disposable PocketIC subnet cannot host OpenCloud IDs. Compile a test-only
   // copy with the three newly allocated IDs in the same allowlist slots.
   cpSync(join(root, "backend/shared"), join(work, "shared"), { recursive: true });
-  const pins = join(work, "shared/DevDmAuthorities.mo");
-  const substitute = readFileSync(pins, "utf8")
-    .replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
-    .replaceAll("gzgek-byaaa-aaac5-aadwq-cai", messagingId.toText())
-    .replaceAll("ekzhk-jaaaa-aaac5-aadya-cai", piiId.toText());
+  const pins = join(work, "shared", prod ? "OpenCloudDmAuthorities.mo" : "DevDmAuthorities.mo");
+  const originalPins = prod
+    ? ["fyeax-jqaaa-aaac5-aaeaq-cai", "e4jpf-qqaaa-aaac5-aaegq-cai", "gpwmf-yiaaa-aaac5-aaeia-cai"]
+    : ["h5lly-yyaaa-aaac5-aadqq-cai", "gzgek-byaaa-aaac5-aadwq-cai", "ekzhk-jaaaa-aaac5-aadya-cai"];
+  const substitute = [identityId, messagingId, piiId].reduce((source, id, index) =>
+    source.replaceAll(originalPins[index], id.toText()), readFileSync(pins, "utf8"));
   writeFileSync(pins, substitute);
 
   const mock = join(work, "admission.mo");
@@ -166,7 +168,7 @@ try {
       const file = join(actor, "main.mo");
       const source = readFileSync(file, "utf8");
       assert.ok(source.includes("  func dmPair("), "Expected production fixture insertion point");
-      const releaseGate = "transient let dmAccountEncryption = dmConfigured;";
+      const releaseGate = "transient let dmAccountEncryption = dmConfigured and not prodDm;";
       assert.ok(source.includes(releaseGate), "Pinned DEV messaging enables account encryption by default");
       // Model an upgrade so an old client can first seed version 1 and 2 history.
       writeFileSync(file, source.replace(releaseGate, "transient var dmAccountEncryption = false;").replace("  func dmPair(", `
@@ -223,7 +225,7 @@ try {
   const piiWasm = compile("pii_access_control");
   const queueWasm = compile("notification_queue");
   const env = (name, value) => ({ name, value });
-  const common = [env("IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
+  const common = [env(prod ? "IGNITE_DM_VETKEYS_PROD" : "IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
   const chatFeature = env("IGNITE_CHAT_VETKEYS_DEV", "1");
   const chatEnv = [...common, chatFeature, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
@@ -245,6 +247,50 @@ try {
   const unknown = replica.createActor(messagingIdl, unknownId);
   const pii = replica.createActor(piiIdl, piiId);
   const queue = replica.createActor(queueIdl, queueId);
+  const fixture = replica.createActor(({ IDL: I }) => I.Service({
+    fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
+    fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
+    fixture_pin_prior_audience: I.Func([I.Text, I.Principal, I.Principal], [], []),
+    fixture_enable_general_dm: I.Func([], [], []),
+  }), messagingId);
+  if (prod) {
+    const oldDm = ok(await as(chat, alice).get_or_create_dm(bob)).id;
+    await as(fixture, governor).fixture_seed_retired_dm(oldDm, alice);
+    assert.equal(await fixture.fixture_retired_dm_rows(), 3n);
+    denied(await as(chat, governor).retire_dev_dm_mls());
+    denied(await as(chat, alice).read_dm_vetkeys(oldDm, { latest: null }, 32n));
+    denied(await as(chat, alice).send_message(oldDm, "Retired DM still rejects plaintext", "old", [], []));
+    const conversation = ok(await as(chat, alice).get_or_create_dm(bob)).id;
+    assert.notEqual(conversation, oldDm);
+    assert.equal(ok(await as(chat, bob).get_or_create_dm(alice)).id, conversation);
+    assert.equal(await fixture.fixture_retired_dm_rows(), 3n, "PROD leaves legacy ciphertext and backups untouched");
+    denied(await as(chat, alice).send_message(conversation, "New DM rejects plaintext", "plain", [], []));
+    denied(await as(pii, alice).get_thread_vetkey_public_key());
+    denied(await as(pii, alice).get_dm_sign_in_public_key());
+    const publicKey = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_vetkey_public_key())));
+    async function keyFor(participant) {
+      const transport = TransportSecretKey.random();
+      const wrapped = ok(await as(pii, participant).get_dm_vetkey(messagingId, conversation, transport.publicKeyBytes()));
+      const scope = encoder.encode(messagingId.toText() + "\u001f" + conversation);
+      return EncryptedVetKey.deserialize(Uint8Array.from(wrapped)).decryptAndVerify(transport, publicKey, scope).asDerivedKeyMaterial();
+    }
+    for (const nonParticipant of [governor, outsider, Principal.anonymous()]) {
+      denied(await as(pii, nonParticipant).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
+      denied(await as(chat, nonParticipant).read_dm_vetkeys(conversation, { latest: null }, 32n));
+    }
+    denied(await as(pii, alice).get_dm_vetkey(unknownId, conversation, TransportSecretKey.random().publicKeyBytes()));
+    const domain = "ignite-dm-message-v1";
+    const id = "prod-replica-message";
+    const aad = encoder.encode(JSON.stringify([domain, messagingId.toText(), conversation, id, alice.toText()]));
+    const ciphertext = await (await keyFor(alice)).encryptMessage(message, domain, aad);
+    const receipt = ok(await as(chat, alice).send_dm_vetkeys(conversation, { version: 1n, message_id: id, ciphertext }));
+    const [stored] = ok(await as(chat, bob).read_dm_vetkeys(conversation, { latest: null }, 32n)).records;
+    assert.equal(stored.sequence, receipt.sequence);
+    assert.equal(decoder.decode(await (await keyFor(bob)).decryptMessage(Uint8Array.from(stored.envelope.ciphertext), domain, aad)), message);
+    assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, conversation);
+    console.log("PASS: disposable PROD pins, encrypted participant round trip, plaintext and nonparticipant denial, and retained legacy history");
+    return;
+  }
   const today = BigInt(Math.floor((await replica.getTime()) / 86_400_000));
   assert.deepEqual(ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)), { pilot: [], daily: [] });
   denied(await as(pii, alice).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
@@ -262,12 +308,6 @@ try {
   ok(await as(queue, governor).configure_native_push_rollout(true, pushSender));
   ok(await as(queue, bob).register_device_token("android", "replica-only-bob", [], []));
   ok(await as(queue, alice).register_device_token("ios", "replica-only-alice", [], []));
-  const fixture = replica.createActor(({ IDL: I }) => I.Service({
-    fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
-    fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),
-    fixture_pin_prior_audience: I.Func([I.Text, I.Principal, I.Principal], [], []),
-    fixture_enable_general_dm: I.Func([], [], []),
-  }), messagingId);
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     eligibility_batch_count: I.Func([], [I.Nat], ["query"]),
     refuse: I.Func([I.Principal], [], []), refuse_account_release: I.Func([], [], []),
@@ -779,6 +819,10 @@ try {
   denied(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, []));
   denied(await as(pii, alice).save_dev_pii_recovery_wrap(photoScope, [], photoWrap));
   console.log("PASS: disposable canister DM vetKeys, encrypted replies and reactions, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
+}
+
+try {
+  await run();
 } catch (error) {
   primaryError = error;
 } finally {

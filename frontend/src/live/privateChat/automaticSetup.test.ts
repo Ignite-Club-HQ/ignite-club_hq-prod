@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearDmSession, invalidateDmConversation, openEncryptedDm, warmRecentEncryptedDms } from "./automaticSetup";
+import { clearDmSession, invalidateDmConversation, isNativeDmTarget, openEncryptedDm, warmRecentEncryptedDms } from "./automaticSetup";
 import { encryptedDmMailbox } from "./encryptedPreviewMemory";
+import type { IcpTargetConfig } from "../targetRegistry";
 import type { EncryptedDmMessage } from "./vetkeysDmTransport";
 
 const wire = vi.hoisted(() => ({
   prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
+  selectTarget: null as IcpTargetConfig | null, piiConnections: vi.fn(),
   target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
     status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
     canisterIds: { identity_access: "h5lly-yyaaa-aaac5-aadqq-cai", messaging_domain: "gzgek-byaaa-aaac5-aadwq-cai",
@@ -23,13 +25,16 @@ vi.mock("./vetkeysDmTransport", () => ({
   DmAccessError: class extends Error {},
 }));
 vi.mock("../domains", () => ({
-  connectLiveMessagingDomain: async () => ({ canisterId: { toText: () => "messaging" }, actor: {} }),
-  connectLivePiiAccessControl: async () => ({ canisterId: { toText: () => "pii" }, actor: {} }),
+  connectLiveMessagingDomain: async (target: IcpTargetConfig) => ({ canisterId: { toText: () => target.canisterIds.messaging_domain }, actor: {} }),
+  connectLivePiiAccessControl: async (target: IcpTargetConfig) => {
+    wire.piiConnections(target.canisterIds.pii_access_control);
+    return { canisterId: { toText: () => target.canisterIds.pii_access_control }, actor: {} };
+  },
 }));
 vi.mock("../featureRouter", () => ({
   withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) => handlers.icp({
     identity: wire.identity ?? { getPrincipal: () => ({ toText: () => "alice" }) },
-    target: wire.target,
+    target: wire.selectTarget ?? wire.target,
   }),
 }));
 
@@ -42,7 +47,23 @@ function deferred<T>() {
 }
 
 describe("encrypted DM sends across navigation", () => {
-  afterEach(() => { clearDmSession(); wire.identity = null; vi.resetAllMocks(); });
+  afterEach(() => { clearDmSession(); wire.identity = null; wire.selectTarget = null; vi.resetAllMocks(); });
+
+  it.each([
+    ["e4jpf-qqaaa-aaac5-aaegq-cai", "gpwmf-yiaaa-aaac5-aaeia-cai"],
+    ["hz5uo-nyaaa-aaac5-aaena-cai", "hm2fd-mqaaa-aaac5-aaeoq-cai"],
+  ])("uses only the paired PROD relay for %s", async (messaging_domain, pii_access_control) => {
+    const prod = { ...wire.target, canisterIds: { identity_access: "fyeax-jqaaa-aaac5-aaeaq-cai", messaging_domain, pii_access_control } };
+    expect(isNativeDmTarget(prod)).toBe(true);
+    expect(isNativeDmTarget({ ...prod, canisterIds: { ...prod.canisterIds, pii_access_control: wire.target.canisterIds.pii_access_control } })).toBe(false);
+    const misrouted = { ...prod, provider: "supabase" } as unknown as IcpTargetConfig;
+    expect(isNativeDmTarget(misrouted)).toBe(false);
+    wire.selectTarget = prod;
+    const open = await openEncryptedDm("alice", "dm-v2-1");
+    expect(wire.piiConnections).toHaveBeenCalledExactlyOnceWith(pii_access_control);
+    expect(open.session.scope.mailbox).toBe(encryptedDmMailbox(prod, "alice"));
+    open.close();
+  });
 
   it("reuses the thread and completes an encrypted send after the original view leaves", async () => {
     const preparing = deferred<Uint8Array>();

@@ -12,7 +12,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/live/loadBackendRouting", () => ({ tryGetActiveIcpTarget: fixture.target }));
 vi.mock("@/live/privateChat/automaticSetup", () => ({
-  isAutomaticDevTarget: fixture.encrypted, warmEncryptedDm: fixture.ready,
+  isNativeDmTarget: fixture.encrypted, warmEncryptedDm: fixture.ready,
 }));
 vi.mock("@/live/features/messaging", () => ({ warmLiveLatestMessagesPage: fixture.regular, getLiveDirectConversation: fixture.direct }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: fixture.route }));

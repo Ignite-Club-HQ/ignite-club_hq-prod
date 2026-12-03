@@ -23,7 +23,7 @@ import { withEncryptedOutgoingDms } from "@/features/messaging/inbox/encryptedOu
 import { withDecryptedInboxPreviews } from "@/features/messaging/inbox/decryptedInboxPreviews";
 import { privateThreadStorage } from "@/live/threadEncryptionMode";
 import { useIcpDmInboxUpdates } from "@/features/messaging/inbox/useIcpDmInboxUpdates";
-import { isAutomaticDevTarget } from "@/live/privateChat/automaticSetup";
+import { isNativeDmTarget } from "@/live/privateChat/automaticSetup";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { softDeleteLiveGroup } from "@/live/features/messaging";
 import { useAuth } from "@/hooks/useAuth";
@@ -638,7 +638,7 @@ export default function MessagesPage() {
   });
 
   const dmTarget = useIcpLab && user?.id ? tryGetActiveIcpTarget() : null;
-  const nativeDmInbox = !!dmTarget && isAutomaticDevTarget(dmTarget);
+  const nativeDmInbox = !!dmTarget && isNativeDmTarget(dmTarget);
   const mailbox = dmTarget && user?.id ? encryptedDmMailbox(dmTarget, user.id) : undefined;
   const outgoingDms = useSyncExternalStore(
     subscribePendingEncryptedSends,
@@ -1561,14 +1561,15 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // full-page skeleton after resume or when a new message arrived. The
   // ordering gate must therefore apply *only until* the first settled reveal;
   // afterwards refetching is non-blocking and rows are patched in place.
-  const hasRevealedStableInboxRef = useRef(sessionRevealedInboxUserId === user?.id && !!user?.id);
+  const hasRevealedThisSession = !coherentDevInbox && sessionRevealedInboxUserId === user?.id && !!user?.id;
+  const hasRevealedStableInboxRef = useRef(hasRevealedThisSession);
   const [hasRevealedStableInbox, setHasRevealedStableInbox] = useState(hasRevealedStableInboxRef.current);
 
   // Reset only on a genuine identity change (a new mount starts false anyway).
   const revealLatchIdentityRef = useRef<string | undefined>(user?.id);
   if (revealLatchIdentityRef.current !== user?.id) {
     revealLatchIdentityRef.current = user?.id;
-    hasRevealedStableInboxRef.current = sessionRevealedInboxUserId === user?.id && !!user?.id;
+    hasRevealedStableInboxRef.current = hasRevealedThisSession;
   }
 
   // WARM-MOUNT CACHE FIX. The ordering gate must only ever apply to the very
@@ -1577,7 +1578,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // the inbox queries use `refetchOnMount`, `isFetching` was true on that mount,
   // which held the full-page skeleton and ignored the cached rows we already
   // had. The latch is now session-scoped per user, so warm re-entry paints from
-  // cache immediately and patches in place.
+  // cache immediately and patches in place. DEV still waits for its directories
+  // on a fresh mount, then uses the same latch during background refreshes.
   //
   // ICP has slower remote reads: existing account-scoped rows reveal now,
   // then refresh quietly. Supabase retains its first-order readiness gate.
@@ -1591,11 +1593,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   useEffect(() => {
     if (hasRevealedStableInboxRef.current) return;
-    if (initialRevealBlocked) return;
+    if (initialRevealBlocked || (coherentDevInbox && !isOnline)) return;
     hasRevealedStableInboxRef.current = true;
     if (user?.id) sessionRevealedInboxUserId = user.id;
     setHasRevealedStableInbox(true);
-  }, [initialRevealBlocked, user?.id]);
+  }, [coherentDevInbox, initialRevealBlocked, isOnline, user?.id]);
 
   useEffect(() => {
     if (hasRevealedStableInbox && !hasRevealedStableInboxRef.current) {
@@ -2226,7 +2228,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           typeFilter,
           isOnline,
           showSkeletonLoading: coherentDevInbox
-            ? devInboxBlocked
+            ? showSkeletonLoading
             : (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
               (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
           hasLocalFilter,

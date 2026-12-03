@@ -34,7 +34,9 @@ describe("chat participants in ICP mode", () => {
     expect(source).toContain("listLiveClubAdminThreads(ctx, clubId36)");
   });
 
-  it("resolves member names through the identity_access profile lookup", () => {
-    expect(source).toContain("listLiveProfilesByIds(ctx, icpProfileIds, resolvedClubId ? { clubId: resolvedClubId } : undefined)");
+  it("resolves member names through identity_access with the owning club scope", () => {
+    expect(source).toContain('const nameClubId = clubId ?? (chatType === "club" ? chatId : resolvedClubId) ?? null');
+    expect(source).toContain('queryKey: ["chat-members-profiles", chatId, nameClubId, icpProfileIds]');
+    expect(source).toContain("listLiveProfilesByIds(ctx, icpProfileIds, nameClubId ? { clubId: nameClubId } : undefined)");
   });
 });

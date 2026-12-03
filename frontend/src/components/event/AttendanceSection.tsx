@@ -25,7 +25,8 @@ import { cn } from "@/lib/utils";
 import { EventViewMemberRow } from "@/components/EventViewMemberRow";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveReminderLog, isLiveReachable, recordLiveReminderSent, sendLiveEventReminders, sendLiveIndividualEventReminder } from "@/live/features/events";
+import { writeOnce } from "@/live/clubScope";
+import { getLiveReminderLog, sendLiveEventReminders, sendLiveIndividualEventReminder } from "@/live/features/events";
 import { useEventViewsAdmin } from "@/hooks/useEventViews";
 
 interface AttendanceCounts {
@@ -89,6 +90,7 @@ export function AttendanceSection({
   const personNoun = eventType === "social" ? "member" : "player";
   const personNounPlural = eventType === "social" ? "members" : "players";
   const { toast } = useToast();
+  const usesIcpReminders = isFeatureRoutedToIcp("events");
   const [isSending, setIsSending] = useState(false);
   const [sendingForUser, setSendingForUser] = useState<string | null>(null);
   const [viewsDialogOpen, setViewsDialogOpen] = useState(false);
@@ -125,7 +127,7 @@ export function AttendanceSection({
   const { data: lastReminder, refetch: refetchLastReminder } = useQuery({
     queryKey: ["event-reminder-log-latest", eventId],
     queryFn: async () => {
-      if (isFeatureRoutedToIcp("events")) {
+      if (usesIcpReminders) {
         return withFeatureBackend("events", {
           supabase: async () => null,
           icp: async (ctx) => {
@@ -191,24 +193,6 @@ export function AttendanceSection({
     queryKey: ["event-attendance-push-reachable", eventId, notViewedIdsKey],
     queryFn: async () => {
       if (notViewedIds.length === 0) return {} as Record<string, boolean>;
-      if (isFeatureRoutedToIcp("events")) {
-        return withFeatureBackend("events", {
-          supabase: async () => ({} as Record<string, boolean>),
-          icp: async (ctx) => {
-            const map: Record<string, boolean> = {};
-            await Promise.all(
-              notViewedIds.map(async (id) => {
-                try {
-                  map[id] = await isLiveReachable(ctx, id);
-                } catch {
-                  map[id] = false;
-                }
-              }),
-            );
-            return map;
-          },
-        }, { shared: "person" });
-      }
       const { data, error } = await supabase.rpc("get_members_push_reachable", {
         member_ids: notViewedIds,
       });
@@ -217,7 +201,7 @@ export function AttendanceSection({
       for (const row of data || []) map[row.user_id] = !!row.has_push;
       return map;
     },
-    enabled: isAdmin && viewsDialogOpen && notViewedIds.length > 0,
+    enabled: isAdmin && viewsDialogOpen && notViewedIds.length > 0 && !usesIcpReminders,
     staleTime: 60_000,
   });
 
@@ -234,9 +218,7 @@ export function AttendanceSection({
       for (const row of data || []) map[row.user_id] = row.events_enabled !== false;
       return map;
     },
-    // events-enabled preference has no events_domain equivalent yet; default to
-    // enabled (matches the Supabase default_true policy) under ICP routing.
-    enabled: isAdmin && viewsDialogOpen && notViewedIds.length > 0 && !isFeatureRoutedToIcp("events"),
+    enabled: isAdmin && viewsDialogOpen && notViewedIds.length > 0 && !usesIcpReminders,
     staleTime: 60_000,
   });
 
@@ -249,6 +231,7 @@ export function AttendanceSection({
     channels: "push" | "email" | "both",
     userIds?: string[],
   ) => {
+    if (!isAdmin) return;
     if (!canSendReminders) {
       onProRequired?.();
       return;
@@ -259,26 +242,16 @@ export function AttendanceSection({
     if (isPerUser) setSendingForUser(targets[0]);
     else setIsSending(true);
     try {
-      if (isFeatureRoutedToIcp("events")) {
-        // ICP: events_domain queues the reminder (in-app + phone alert)
-        // through notification_queue; no Supabase edge function involved.
+      if (usesIcpReminders) {
         const queued = await withFeatureBackend("events", {
-          supabase: async () => 0,
-          icp: async (ctx) => {
-            const count = isPerUser
-              ? Number(await sendLiveIndividualEventReminder(ctx, eventId, targets[0]))
-              : Number(await sendLiveEventReminders(ctx, eventId));
-            if (count > 0) {
-              await Promise.all(
-                targets.map((userId) => recordLiveReminderSent(ctx, eventId, channels, userId).catch(() => undefined)),
-              );
-            }
-            return count;
-          },
-        }, { eventId });
+          supabase: async () => { throw new Error("Event reminders are unavailable right now."); },
+          icp: async (ctx) => Number(isPerUser
+            ? await sendLiveIndividualEventReminder(ctx, eventId, targets[0])
+            : await sendLiveEventReminders(ctx, eventId)),
+        }, writeOnce({ eventId }));
         toast(queued > 0
-          ? { title: "Reminder sent", description: `Sent to ${queued} member${queued === 1 ? "" : "s"}.` }
-          : { title: "No reminder sent", description: "Everyone eligible has already been reminded in the last 24 hours." });
+          ? { title: "Reminder queued", description: `Queued for ${queued} member${queued === 1 ? "" : "s"}.` }
+          : { title: "No reminder queued", description: "No eligible members could be reminded." });
         if (!isPerUser) refetchLastReminder();
         return;
       }
@@ -315,19 +288,6 @@ export function AttendanceSection({
         title: "Reminder sent",
         description: parts.length ? `Sent ${parts.join(" and ")}.` : "No reminder could be delivered.",
       });
-      if (isFeatureRoutedToIcp("events")) {
-        // Delivery (push/email) stays on the Supabase edge function above;
-        // only the record of "a reminder was sent" is mirrored into the
-        // canister so cooldown/log reads (getLiveReminderLog) stay accurate.
-        await withFeatureBackend("events", {
-          supabase: async () => {},
-          icp: async (ctx) => {
-            await Promise.all(
-              targets.map((userId) => recordLiveReminderSent(ctx, eventId, channels, userId)),
-            );
-          },
-        }, { eventId: eventId });
-      }
       if (!isPerUser) refetchLastReminder();
     } catch (err: any) {
       toast({
@@ -435,6 +395,7 @@ export function AttendanceSection({
                           variant="not-viewed"
                           pushDisabled={pushDisabled}
                           noPushSetup={noPushSetup}
+                          usesIcpReminders={usesIcpReminders}
                           isBusy={sendingForUser === m.id}
                           onSendReminder={(channels, userIds) =>
                             handleSendReminders(channels, userIds)
@@ -526,16 +487,20 @@ export function AttendanceSection({
                       <>
                         <DropdownMenuItem onClick={() => handleSendReminders("push")}>
                           <Smartphone className="h-4 w-4 mr-2" />
-                          Push Notification
+                          {usesIcpReminders ? "Send reminder" : "Push Notification"}
                         </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleSendReminders("email")}>
-                          <Mail className="h-4 w-4 mr-2" />
-                          Email
-                        </DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => handleSendReminders("both")}>
-                          <Bell className="h-4 w-4 mr-2" />
-                          Both (Push + Email)
-                        </DropdownMenuItem>
+                        {!usesIcpReminders && (
+                          <>
+                            <DropdownMenuItem onClick={() => handleSendReminders("email")}>
+                              <Mail className="h-4 w-4 mr-2" />
+                              Email
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleSendReminders("both")}>
+                              <Bell className="h-4 w-4 mr-2" />
+                              Both (Push + Email)
+                            </DropdownMenuItem>
+                          </>
+                        )}
                       </>
                     )}
                     {cooldownActive && cooldownNextAvailableAt && (
@@ -562,7 +527,7 @@ export function AttendanceSection({
                       On-demand reminders are a Pro feature
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {counts.notResponded} {counts.notResponded === 1 ? `${personNoun} hasn't` : `${personNounPlural} haven't`} responded yet. Upgrade to Pro to send push & email reminders to non-responders in one tap.
+                      {counts.notResponded} {counts.notResponded === 1 ? `${personNoun} hasn't` : `${personNounPlural} haven't`} responded yet. Upgrade to Pro to send {usesIcpReminders ? "reminders" : "push & email reminders"} to non-responders in one tap.
                     </p>
                   </div>
                 </div>
