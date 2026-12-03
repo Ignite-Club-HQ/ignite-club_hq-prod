@@ -9,7 +9,8 @@ import { validate } from './deployment.mjs';
 import { groupApprovalConfiguration } from '../../frontend/src/live/groupApproval.ts';
 import { verifyRemovalWiring, ADMISSION_DOMAINS, admissionSwitchPatch, mergeEnvironment } from '../../frontend/src/live/groupRemovalWiring.ts';
 const mode=process.argv[2];
-if (!['check','approve','repair-bindings','repair-admission'].includes(mode)) throw Error('Explicit mode required');
+if (!['check','approve','repair-bindings','repair-admission','repair-test-demo-club'].includes(mode)) throw Error('Explicit mode required');
+if (mode==='repair-test-demo-club' && process.env.CONFIRMATION!=='RESTORE IGNITE TEST DEMO CLUB') throw Error('Explicit test club repair confirmation required');
 const config = JSON.parse(fs.readFileSync('deploy/opencloud/prod.json'));
 const peer = JSON.parse(fs.readFileSync('deploy/opencloud/dev.json'));
 if(process.env.GITHUB_REF_NAME!=='prod'||config.environment!=='opencloud-prod'||config.applicationKey!=='ignite_prod_v2'||config.apiHost!=='https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net')throw Error('Wrong PROD target');
@@ -56,6 +57,34 @@ for(const [i,g] of config.groups.entries()){
 
 
 if(router!=='fwgn7-saaaa-aaac5-aaebq-cai'||page.configuration_revision.length!==1)throw Error('Unexpected PROD routing state');
+if (mode === 'repair-test-demo-club') {
+  const club = '0daae828-b3f3-4185-8ebc-22684f5c2241';
+  const groupId = 'base';
+  const alias = 'opencloud-prod';
+  verifyControllers(await status(router));
+  const Assignment = R({ club_id: T, group_id: T, revision: N });
+  const restore = await invoke(router, 'restore_existing_club_assignment',
+    [T, T, T, N], [club, alias, groupId, page.revision], Assignment);
+  if (restore.club_id !== club || restore.group_id !== groupId ||
+      restore.revision < 1n || restore.revision > page.revision + 1n) throw Error('Unexpected assignment receipt');
+
+  const after = await invoke(router, 'read_group_registry_page', [T, I.Opt(N), I.Opt(T), I.Nat32],
+    [alias, [restore.revision > page.revision ? restore.revision : page.revision], [], 64], Page);
+  const actual = await invoke(router, 'read_hosted_club_assignment', [T, T, N],
+    [club, alias, after.revision], Assignment);
+  if (actual.club_id !== restore.club_id || actual.group_id !== restore.group_id ||
+      actual.revision !== restore.revision || after.configuration_revision[0] !== page.configuration_revision[0] ||
+      after.next_cursor.length || after.groups.length !== page.groups.length) throw Error('Assignment readback mismatch');
+  for (const group of page.groups) {
+    const current = after.groups.find(row => row.id === group.id);
+    const repaired = group.id === groupId && restore.revision > page.revision;
+    if (!current || current.accepting !== group.accepting ||
+        current.assigned_clubs !== group.assigned_clubs + Number(repaired)) throw Error('Unexpected group admission change');
+  }
+  console.log('Ignite Test Demo Club assignment verified in its existing PROD group');
+  process.exit(0);
+}
+
 const statuses=new Map();
 const evidence=[];
 for(const r of rows.filter(r=>r.service!=='frontend')){

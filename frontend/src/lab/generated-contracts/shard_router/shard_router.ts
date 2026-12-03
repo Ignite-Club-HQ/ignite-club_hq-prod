@@ -500,6 +500,7 @@ export interface shard_routerInterface {
     register_group_placement(arg0: GroupPlacement, arg1: bigint): Promise<Result>;
     release_deletion_lock(arg0: string, arg1: bigint): Promise<Result_2>;
     reserve_group_media_growth(arg0: string, arg1: string, arg2: string, arg3: bigint): Promise<Result>;
+    restore_existing_club_assignment(arg0: string, arg1: string, arg2: string, arg3: bigint): Promise<Result_5>;
     seal_account_removal(arg0: Request): Promise<Result_17>;
     seal_private_name_writer_window(arg0: WriterRequest): Promise<Result_2>;
     set_account_removal_authority(arg0: Principal): Promise<Result_2>;
@@ -715,6 +716,10 @@ export class Shard_router implements shard_routerInterface {
     async reserve_group_media_growth(arg0: string, arg1: string, arg2: string, arg3: bigint): Promise<Result> {
         const result = await this.actor.reserve_group_media_growth(arg0, arg1, arg2, arg3);
         return from_candid_Result_n1(result);
+    }
+    async restore_existing_club_assignment(arg0: string, arg1: string, arg2: string, arg3: bigint): Promise<Result_5> {
+        const result = await this.actor.restore_existing_club_assignment(arg0, arg1, arg2, arg3);
+        return from_candid_Result_5_n11(result);
     }
     async seal_account_removal(arg0: Request): Promise<Result_17> {
         const result = await this.actor.seal_account_removal(arg0);
