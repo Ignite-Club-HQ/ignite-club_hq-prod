@@ -105,6 +105,8 @@ import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { fetchProfilesWithCache, fetchSingleProfileWithCache, getProfilesFromCache } from "@/lib/profileCache";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
 import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { getCachedMessages, cacheMessages, shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
@@ -849,9 +851,16 @@ export default function ClubChatPage() {
   }, [localMessages]);
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id, undefined, targetMessageId);
   const getPrivateProfile = usePrivateChatProfiles(clubId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, clubId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   
   // Reset scroll state when clubId changes
   useEffect(() => {
@@ -2034,7 +2043,7 @@ export default function ClubChatPage() {
               <Skeleton key={i} className="h-16 w-3/4" />
             ))}
           </div>
-        ) : showLoading ? (
+        ) : waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />

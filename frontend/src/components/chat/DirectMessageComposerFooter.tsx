@@ -36,6 +36,7 @@ interface DirectMessageComposerFooterProps {
   pendingNewsId: string | null;
   onPendingNewsIdChange: (newsId: string | null) => void;
   isSending: boolean;
+  sendDisabled?: boolean;
   imageUrl: string | null;
   onImageUploaded: (url: string | null) => void;
   message: string;
@@ -72,6 +73,7 @@ export function DirectMessageComposerFooter({
   pendingNewsId,
   onPendingNewsIdChange,
   isSending,
+  sendDisabled,
   imageUrl,
   onImageUploaded,
   message,
@@ -162,7 +164,7 @@ export function DirectMessageComposerFooter({
               <ChatSendButton
                 onSend={onSend}
                 onSchedule={scheduleTarget ? () => onScheduleDialogOpenChange(true) : undefined}
-                disabled={!message.trim() && !imageUrl && !pendingNewsId}
+                disabled={sendDisabled || (!message.trim() && !imageUrl && !pendingNewsId)}
                 loading={isSending}
                 allowConcurrentSend
                 canSend={!!message.trim() || !!imageUrl || !!pendingNewsId}

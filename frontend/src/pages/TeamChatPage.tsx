@@ -111,6 +111,8 @@ import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { fetchProfilesWithCache, fetchSingleProfileWithCache, getProfilesFromCache } from "@/lib/profileCache";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
 import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
@@ -860,9 +862,16 @@ export default function TeamChatPage() {
   }, [localMessages]);
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id, undefined, targetMessageId);
   const getPrivateProfile = usePrivateChatProfiles(teamId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, teamId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   
   // Reset per-thread scroll/message state when teamId changes so the initial
   // bottom-pin runs against the new chat, not stale messages from the last team.
@@ -2116,7 +2125,7 @@ export default function TeamChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />

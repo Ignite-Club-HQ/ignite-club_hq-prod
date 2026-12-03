@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { withFeatureBackend } from '@/live/featureRouter';
 import { readChatRelationshipProfiles, readDirectChatProfiles, type ChatProfile } from '@/live/chatRelationshipProfiles';
 import { onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from '@/live/privateProfileSession';
@@ -12,6 +12,7 @@ type Entry = { profile: ChatProfile | null; expiresAt: number; recheck?: boolean
 type Scope = {
   foreground: boolean;
   retired: boolean;
+  unavailable: Set<string>;
   entries: Map<string, Entry>;
   abort?: () => void;
 };
@@ -29,7 +30,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
   useEffect(() => {
     if (!enabled || !conversationId || !viewerId) return;
     const current: Scope = {
-      foreground: document.visibilityState !== 'hidden', retired: false, entries: new Map(),
+      foreground: document.visibilityState !== 'hidden', retired: false, unavailable: new Set(), entries: new Map(),
     };
     scope.current = current;
     // The inbox label keeps its original lease while the thread starts
@@ -41,6 +42,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
 
     const hide = () => {
       current.foreground = false;
+      current.unavailable.clear();
       current.abort?.();
       current.entries = new Map();
       setSnapshot(undefined);
@@ -116,6 +118,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
         }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' } : { conversationId: conversation });
         if (!active()) return;
         if (clubAdminHeaderMember && due.includes(clubAdminHeaderMember)) retireHeaderHandoff();
+        current.unavailable.clear();
         const entries = new Map(current.entries);
         const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
         for (const id of due) entries.set(id, { profile: profiles.get(id) ?? null, expiresAt });
@@ -131,9 +134,11 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
         if (!active()) return;
         // An unsuccessful audience check does not certify an old display.
         retireHeaderHandoff();
+        const canRetry = !retried && error instanceof Error && /network error|fetch failed|timed out|timeout/i.test(error.message);
+        current.unavailable = new Set(canRetry ? [] : due);
         publish(new Map());
         clearTimeout(expiry);
-        if (!retried && error instanceof Error && /network error|fetch failed|timed out|timeout/i.test(error.message)) {
+        if (canRetry) {
           retried = true;
           renewal = setTimeout(() => void refresh(), TRANSPORT_RETRY_MS);
         }
@@ -148,13 +153,21 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
     };
   }, [idsKey, scopeKey, foregroundRevision, conversationId, kind, broadcastMessageId, directClubId, viewerId, clubAdminHeaderMember]);
 
-  return useCallback((id: string) => {
-    if (!snapshot) {
+  return useMemo(() => {
+    const authorizedScope = snapshot?.key === scopeKey ? snapshot.scope : undefined;
+    const currentScope = () => authorizedScope === scope.current && authorizedScope?.foreground && !authorizedScope.retired
+      ? authorizedScope : undefined;
+    const entry = (id: string) => {
+      const saved = currentScope()?.entries.get(id);
+      return saved && saved.expiresAt > Date.now() ? saved : undefined;
+    };
+    const getProfile = (id: string) => {
+      if (snapshot) return entry(id)?.profile ?? null;
       return enabled && id === clubAdminHeaderMember
         ? readClubAdminInboxProfile(viewerId, conversationId, id)?.profile ?? null : null;
-    }
-    if (snapshot.key !== scopeKey || snapshot.scope !== scope.current || !snapshot.scope.foreground || snapshot.scope.retired) return null;
-    const entry = snapshot.scope.entries.get(id);
-    return entry && entry.expiresAt > Date.now() ? entry.profile : null;
+    };
+    return Object.assign(getProfile, {
+      isResolved: (id: string) => !!getProfile(id)?.display_name || !!entry(id) || !!currentScope()?.unavailable.has(id),
+    });
   }, [snapshot, scopeKey, enabled, viewerId, conversationId, clubAdminHeaderMember]);
 }

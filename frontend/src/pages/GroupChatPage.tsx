@@ -134,6 +134,8 @@ import { MessageReadAvatars } from "@/components/chat/MessageReadAvatars";
 import { fetchProfilesWithCache } from "@/lib/profileCache";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
 import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
@@ -902,9 +904,16 @@ export default function GroupChatPage() {
   }, [localMessages, reactions]);
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], groupId, user?.id, reactions);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], groupId, user?.id, reactions, targetMessageId);
   const getPrivateProfile = usePrivateChatProfiles(groupId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, groupId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   
   // Reset scroll state when groupId changes
   useEffect(() => {
@@ -1928,7 +1937,7 @@ export default function GroupChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <p className="text-center text-muted-foreground">Loading messages...</p>
         ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />

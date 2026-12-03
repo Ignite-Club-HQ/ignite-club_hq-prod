@@ -46,7 +46,7 @@ import { MediaHeaderSponsorStrip } from "@/components/media/MediaHeaderSponsorSt
 import { MediaSponsorTile } from "@/components/media/MediaSponsorTile";
 import { IcpUploadPhotoSheet } from "@/components/media/IcpUploadPhotoSheet";
 import { usePendingGalleryUploads, reconcileGalleryUploads } from './pendingGalleryUploads';
-import { acknowledgedGalleryPosts } from './acknowledgedGalleryPosts';
+import { acknowledgedGalleryPosts, galleryPostId } from './acknowledgedGalleryPosts';
 import { localUploadPreviews } from "@/components/media/localUploadPreviews";
 import { formatTimeShort } from "@/lib/formatTimeShort";
 import { mediaProfileDirectory } from "./mediaProfileDirectory";
@@ -150,6 +150,11 @@ const LOADING_PHOTO_URL =
       '<rect width="600" height="600" fill="#f3f4f6"/>' +
       "</svg>",
   );
+
+function galleryDisplayUrl(asset: LiveAssetView, resolved?: string): string | null {
+  const url = resolved ?? (asset.loading ? null : asset.url);
+  return url && url !== UNAVAILABLE_PHOTO_URL && url !== LOADING_PHOTO_URL ? url : null;
+}
 
 /** Decrypted photo URLs kept for the whole app session (keyed by source URL),
  * so revisiting the Media page shows photos immediately. */
@@ -396,7 +401,7 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
   const groups = new Map<string, typeof rawAssets>();
   for (const asset of new Map(rawAssets.map(row => [row.id, row])).values()) {
     if (!assetViews.has(asset.id)) continue;
-    const key = `${asset.club_id}:${asset.album_id[0] ?? asset.id}`;
+    const key = galleryPostId(asset.club_id, asset.id, asset.album_id[0]);
     const group = groups.get(key) ?? [];
     group.push(asset);
     groups.set(key, group);
@@ -748,7 +753,7 @@ export function IcpMediaFeedPage() {
     queryFn: async () => withFeatureBackend('media', { supabase: async () => null, icp: async ctx => {
       const asset = await getLiveAsset(ctx, link.photoId ?? ''); if (!asset) return null;
       const source = liveAssetSource(asset);
-      return { id: asset.album_id[0] ?? asset.id, representativeAssetId: asset.id, assets: [{ id: asset.id, url: LOADING_PHOTO_URL,
+      return { id: galleryPostId(asset.club_id, asset.id, asset.album_id[0]), representativeAssetId: asset.id, assets: [{ id: asset.id, url: LOADING_PHOTO_URL,
         sourceUrl: source.kind === 'icp-blob' ? source.url : null, loading: true, isVideo: asset.mime.startsWith('video/') }],
         ownerId: asset.owner.toText(), ownerName: 'Member', ownerAvatarUrl: null, clubId: asset.club_id, clubName: '',
         teamId: asset.team_id[0] ?? null, teamName: null, miniLeagueId: asset.mini_league_id[0] ?? null, miniLeagueName: null,
@@ -764,38 +769,54 @@ export function IcpMediaFeedPage() {
       return withFeatureBackend('media', { supabase: async () => [], icp: async ctx => {
         const rows = await Promise.all(card.photo_ids.slice(0, 200).map(id => getLiveAsset(ctx, id)));
         return rows.flatMap(asset => { if (!asset) return []; const source = liveAssetSource(asset);
-          return [{ id: asset.album_id[0] ?? asset.id, representativeAssetId: asset.id, assets: [{ id: asset.id, url: LOADING_PHOTO_URL,
+          return [{ id: galleryPostId(asset.club_id, asset.id, asset.album_id[0]), representativeAssetId: asset.id, assets: [{ id: asset.id, url: LOADING_PHOTO_URL,
             sourceUrl: source.kind === 'icp-blob' ? source.url : null, loading: true, isVideo: asset.mime.startsWith('video/') }], ownerId: asset.owner.toText(),
             ownerName: 'Member', ownerAvatarUrl: null, clubId: asset.club_id, clubName: '', teamId: asset.team_id[0] ?? null, teamName: null,
             miniLeagueId: asset.mini_league_id[0] ?? null, miniLeagueName: null, competitionId: asset.competition_id[0] ?? null, competitionName: null,
             eventId: asset.event_id[0] ?? null, caption: asset.caption[0] ?? null, createdAtMs: Number(asset.created_at_ms), reactions: [], comments: [] } satisfies LiveMediaPost]; });
       } }, { clubId: card.club_id });
     } });
+  const deniedClubs = useMemo(() => new Set(feedQuery.data?.sources?.flatMap(source => source.state === 'denied' ? [source.clubId] : [])),
+    [feedQuery.data?.sources]);
+  const visibleUploads = useMemo(() => pendingUploads.filter(row => !deniedClubs.has(row.clubId)), [pendingUploads, deniedClubs]);
   const allFeedPosts = useMemo(() => {
-    const loaded = feedQuery.data?.posts ?? [];
-    const linked = linkedFeedAsset.data;
-    const known = new Set(loaded.flatMap(p => p.assets.map(a => a.id)));
-    const extra = (cardPhotoQuery.data ?? []).filter(p => !known.has(p.representativeAssetId));
-    const confirmed = [...(linked && !known.has(link.photoId ?? '') ? [linked] : []), ...extra, ...loaded];
-    const local = principal ? acknowledgedGalleryPosts(pendingUploads, principal) : [];
-    const merged = confirmed.map(post => {
-      const addition = local.find(row => row.clubId === post.clubId && row.id === post.id);
-      if (!addition) return post;
-      const ids = new Set(post.assets.map(asset => asset.id));
-      return { ...post, assets: [...post.assets, ...addition.assets.filter(asset => !ids.has(asset.id))] };
-    });
-    return [...local.filter(row => !confirmed.some(post => post.clubId === row.clubId && post.id === row.id)), ...merged];
-  }, [feedQuery.data?.posts, linkedFeedAsset.data, link.photoId, cardPhotoQuery.data, pendingUploads, principal]);
-  useEffect(() => {
-    if (principal) reconcileGalleryUploads(queryClient, principal, (feedQuery.data?.posts ?? []).flatMap(post => post.assets.map(asset => asset.id)));
-  }, [principal, queryClient, feedQuery.data?.posts]);
+    const confirmed = new Map((feedQuery.data?.posts ?? []).map(post => [post.id, post]));
+    const local = principal ? acknowledgedGalleryPosts(visibleUploads, principal) : [];
+    const supplements = [
+      ...(linkedFeedAsset.data ? [linkedFeedAsset.data] : []),
+      ...(cardPhotoQuery.data ?? []),
+      ...local,
+    ];
+    for (const post of supplements) {
+      if (deniedClubs.has(post.clubId)) continue;
+      const existing = confirmed.get(post.id);
+      if (!existing) {
+        confirmed.set(post.id, post);
+        continue;
+      }
+      const ids = new Set(existing.assets.map(asset => asset.id));
+      const extraAssets = post.assets.filter(asset => !ids.has(asset.id));
+      if (extraAssets.length) confirmed.set(post.id, { ...existing, assets: [...existing.assets, ...extraAssets] });
+    }
+    return [...confirmed.values()];
+  }, [feedQuery.data?.posts, linkedFeedAsset.data, cardPhotoQuery.data, visibleUploads, deniedClubs, principal]);
   const loadedAssetIds = new Set(allFeedPosts.flatMap(post => post.assets.map(asset => asset.id)));
-  const pendingPreviews = pendingUploads.filter(row => (!row.assetId || !loadedAssetIds.has(row.assetId))
+  const pendingPreviews = visibleUploads.filter(row => (!row.assetId || !loadedAssetIds.has(row.assetId))
     && (effectiveClubId === 'all' || row.clubId === effectiveClubId)
     && (selectedTeamId === 'all' || row.teamId === selectedTeamId)
     && (!competitionId || row.competitionId === competitionId));
   const resolvedUrls = useResolvedAssetUrls(allFeedPosts);
+  // A feed row can be visible before its encrypted photo is readable. Keep the
+  // acknowledged local photo until the matching feed asset has a usable URL.
+  useEffect(() => {
+    if (!principal || !pendingUploads.length) return;
+    const readableIds = (feedQuery.data?.posts ?? []).flatMap(post => post.assets.filter(asset =>
+      galleryDisplayUrl(asset, resolvedUrls[asset.id]) !== null).map(asset => asset.id));
+    reconcileGalleryUploads(queryClient, principal, readableIds);
+  }, [principal, queryClient, feedQuery.data?.posts, resolvedUrls, pendingUploads]);
   const freshPosts = useMemo(() => {
+    const localImages = new Map(visibleUploads.flatMap(row => row.publication && row.assetId
+      ? [[`${row.clubId}:${row.assetId}`, row.src] as const] : []));
     const all = allFeedPosts;
     return all
       .filter((post) => {
@@ -814,11 +835,13 @@ export function IcpMediaFeedPage() {
         ownerAvatarUrl: (post.ownerId === user?.id || post.ownerId === principal)
           ? profile?.avatar_url ?? post.ownerAvatarUrl
           : post.ownerAvatarUrl,
-        assets: post.assets.map((a) =>
-          resolvedUrls[a.id] ? { ...a, url: resolvedUrls[a.id], loading: false } : a,
-        ),
+        assets: post.assets.map(asset => {
+          const local = localImages.get(`${post.clubId}:${asset.id}`);
+          const url = galleryDisplayUrl(asset, resolvedUrls[asset.id]) ?? local ?? resolvedUrls[asset.id];
+          return url ? { ...asset, url, loading: false } : asset;
+        }),
       }));
-  }, [allFeedPosts, link.photoId, effectiveClubId, selectedTeamId, resolvedUrls, user?.id, principal, profile?.avatar_url, isBlocked, link.eventId, link.cardId, galleryCardQuery.data]);
+  }, [allFeedPosts, visibleUploads, link.photoId, effectiveClubId, selectedTeamId, competitionId, resolvedUrls, user?.id, principal, profile?.avatar_url, isBlocked, link.eventId, link.cardId, galleryCardQuery.data]);
   const posts = useStableVisibleList(freshPosts, {
     enabled: true,
     scope: JSON.stringify([principal, effectiveClubId, selectedTeamId, competitionId, link.photoId, link.eventId, link.cardId]),

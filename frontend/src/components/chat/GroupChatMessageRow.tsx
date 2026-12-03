@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { getAvatarFallbackStyle, getAvatarInitial } from "@/lib/avatarColor";
 import { Button } from "@/components/ui/button";
-import { Check, ImagePlus, Loader2, Forward } from "lucide-react";
+import { Check, ImagePlus, Loader2, Forward, UserRound } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -341,7 +341,8 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
 
   const profile = getProfile(msg.author_id);
   const privateNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
-  const displayName = profile?.display_name || (privateNames ? null : msg.author?.display_name) || (privateNames ? "Member" : "Loading...");
+  const resolvedName = profile?.display_name || (privateNames ? null : msg.author?.display_name);
+  const displayName = resolvedName || "Member";
   const avatarUrl = profile?.avatar_url || (privateNames ? null : msg.author?.avatar_url) || undefined;
   const isSending = msg.id.startsWith("temp-") || msg.id.startsWith("queued-");
   const frontierReaders = readFrontier[msg.id] || [];
@@ -474,7 +475,7 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
                 className="text-[13px] font-semibold tracking-tight"
                 style={getAvatarFallbackStyle(displayName)}
               >
-                {getAvatarInitial(displayName)}
+                {resolvedName ? getAvatarInitial(resolvedName) : <UserRound className="h-4 w-4" aria-hidden="true" />}
               </AvatarFallback>
             </Avatar>
           )

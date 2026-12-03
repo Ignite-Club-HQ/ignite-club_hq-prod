@@ -22,6 +22,6 @@ describe('acknowledged gallery publication',()=>{
   it('keeps album identity and all acknowledged photos without duplicate assets',()=>{
     const rows=[{...row('first'),assetId:'asset-1',settled:true,publication:receipt},{...row('second'),assetId:'asset-2',settled:true,publication:receipt}];
     const posts=acknowledgedGalleryPosts([...rows,rows[0]],'paul');
-    expect(posts).toHaveLength(1);expect(posts[0].id).toBe('album-a');expect(posts[0].assets.map(a=>a.id)).toEqual(['asset-1','asset-2']);
+    expect(posts).toHaveLength(1);expect(posts[0].id).toBe('club-a:album-a');expect(posts[0].assets.map(a=>a.id)).toEqual(['asset-1','asset-2']);
   });
 });

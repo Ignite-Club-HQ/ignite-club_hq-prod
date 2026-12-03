@@ -7,7 +7,7 @@ import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { deleteLiveMessage, toggleLiveReaction } from "@/live/features/messaging";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Megaphone, ImagePlus, Check, Loader2, Forward } from "lucide-react";
+import { Megaphone, ImagePlus, Check, Loader2, Forward, UserRound } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -977,7 +977,7 @@ function ChatMessageInner({
               className="text-[13px] font-semibold tracking-tight"
               style={getAvatarFallbackStyle(displayName)}
             >
-              {getAvatarInitial(displayName)}
+              {hasName ? getAvatarInitial(displayName) : <UserRound className="h-4 w-4" aria-hidden="true" />}
             </AvatarFallback>
           </Avatar>
         </button>

@@ -1,10 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ club: 'winter-cats' as string | null, reads: vi.fn(), pending: [] as any[], comments: vi.fn() }));
-vi.mock('./pendingGalleryUploads', () => ({ usePendingGalleryUploads: () => state.pending, reconcileGalleryUploads: vi.fn() }));
+const state = vi.hoisted(() => ({
+  club: 'winter-cats' as string | null, reads: vi.fn(), pending: [] as any[], posts: [] as any[],
+  comments: vi.fn(), reconcile: vi.fn(),
+}));
+vi.mock('./pendingGalleryUploads', () => ({ usePendingGalleryUploads: () => state.pending, reconcileGalleryUploads: state.reconcile }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: vi.fn(async () => []) }));
 vi.mock('@/components/EmojiReactions', () => ({ EmojiReactions: () => <span>Reaction controls</span> }));
-vi.mock('@/components/AlbumCarousel', () => ({ AlbumCarousel: () => <span>Photo</span> }));
+vi.mock('@/components/AlbumCarousel', () => ({ AlbumCarousel: ({ photos }: { photos: { file_url: string }[] }) => <img src={photos[0]?.file_url} alt="Gallery photo" /> }));
 vi.mock('@/hooks/useClubTheme', () => ({ useClubTheme: () => ({ activeClubFilter: state.club }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member' }, profile: null }), useOptionalAuth: () => null }));
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()], useLocation: () => ({ key: 'gallery-test' }) }));
@@ -19,7 +22,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
     if (options.queryKey[0] === 'icp-gallery-moderation') return { data: [] };
     if (options.queryKey[0] === 'blocked-users') return { data: [] };
     return options.queryKey[0] === 'icp-principal' ? { data: 'member' } : {
-      data: { posts: [], options: {
+      data: { posts: state.posts, options: {
         clubs: [{ id: 'winter-cats', name: 'Winter Cats' }, { id: 'riverdogs', name: 'Riverdogs' }],
         teams: [{ id: 'peanut', name: 'Peanut', club_id: 'winter-cats' }, { id: 'hawks', name: 'Hawks', club_id: 'riverdogs' }],
         miniLeagues: [{ id: 'cats-league', name: 'Cats League', club_id: 'winter-cats' }, { id: 'dogs-league', name: 'Dogs League', club_id: 'riverdogs' }],
@@ -41,7 +44,8 @@ vi.mock('@/components/MediaCommentSheet', () => ({ MediaCommentSheet: (props: an
 vi.mock('@/components/PhotoLightbox', () => ({ PhotoLightbox: () => null }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 import { IcpMediaFeedPage } from './IcpMediaFeedPage';
-afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.comments.mockClear(); });
+import { acknowledgedGalleryPosts } from './acknowledgedGalleryPosts';
+afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.comments.mockClear(); state.reconcile.mockClear(); });
 describe('gallery theme club scope', () => {
   it('opens comments on the actual acknowledged asset before canonical feed or details finish', () => {
     state.pending = [{ id:'local', batchId:'batch', src:'blob:local', clubId:'winter-cats', clubName:'Winter Cats', teamId:'peanut', scopeName:'Peanut', competitionId:null, isVideo:false,
@@ -50,6 +54,28 @@ describe('gallery theme club scope', () => {
     fireEvent.click(screen.getByRole('button',{name:'Comments'}));
     expect(state.reads).toHaveBeenCalledWith(['icp-gallery-comments','member','winter-cats','published-asset']);
   });
+  it('keeps the uploaded image visible through an unreadable feed receipt', () => {
+    state.pending = [{ id: 'local', batchId: 'batch', src: 'blob:local', clubId: 'winter-cats', clubName: 'Winter Cats',
+      teamId: null, scopeName: null, competitionId: null, isVideo: false, assetId: 'published-asset', settled: true,
+      publication: { albumId: null, miniLeagueId: null, eventId: null, caption: null, createdAtMs: 1234 } }];
+    const gallery = render(<IcpMediaFeedPage />);
+    const photoSrc = () => screen.getByRole('img', { name: 'Gallery photo' }).getAttribute('src');
+    expect(photoSrc()).toBe('blob:local');
+
+    const asset = { id: 'published-asset', url: 'blob:confirmed', loading: true, isVideo: false };
+    const [localPost] = acknowledgedGalleryPosts(state.pending, 'member');
+    const post = { ...localPost, assets: [asset] };
+    state.posts = [post];
+    gallery.rerender(<IcpMediaFeedPage />);
+    expect(photoSrc()).toBe('blob:local');
+    expect(state.reconcile).toHaveBeenLastCalledWith(expect.anything(), 'member', []);
+
+    state.posts = [{ ...post, assets: [{ ...asset, loading: false }] }];
+    gallery.rerender(<IcpMediaFeedPage />);
+    expect(photoSrc()).toBe('blob:confirmed');
+    expect(state.reconcile).toHaveBeenLastCalledWith(expect.anything(), 'member', [asset.id]);
+  });
+
   it('offers only the theme club teams and leagues, including after clearing', () => {
     render(<IcpMediaFeedPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }));

@@ -26,6 +26,20 @@ describe('mounted private chat name lifetime', () => {
     expect(hook.result.current('last')).toEqual(last);
   });
 
+  it('settles absent names only after the current relationship lookup finishes', async () => {
+    let finish!: (profiles: Map<string, never>) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['missing'], true));
+    expect(hook.result.current.isResolved('missing')).toBe(false);
+    await act(async () => finish(new Map()));
+    expect(hook.result.current.isResolved('missing')).toBe(true);
+    expect(hook.result.current.isResolved('someone-else')).toBe(false);
+    expect(hook.result.current('missing')).toBeNull();
+    const formerGetter = hook.result.current;
+    act(() => retirePrivateProfileSession());
+    expect(formerGetter.isResolved('missing')).toBe(false);
+  });
+
   it('keeps the previous name during a renewal and clears it at the original deadline', async () => {
     vi.useFakeTimers();
     try {
