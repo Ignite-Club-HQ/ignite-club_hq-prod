@@ -219,7 +219,7 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     color: hsl(var(--home-banner-foreground) / 0.85);
   }
   .home-banner-overlay {
-    background: hsl(var(--home-banner-overlay) / 0.48);
+    background: linear-gradient(90deg, hsl(var(--home-banner-overlay) / 0.55) 0%, hsl(var(--home-banner-overlay) / 0.25) 55%, hsl(var(--home-banner-overlay) / 0.05) 100%);
   }
   /* M3 perf: skip layout/paint for off-screen media cards. Reserves
      ~640px of vertical space so scroll position stays stable. Remove
