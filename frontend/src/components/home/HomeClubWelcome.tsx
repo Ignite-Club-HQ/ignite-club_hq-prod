@@ -10,14 +10,15 @@ import { homeBannerKey, useHomeBanner } from "./useHomeBanner";
 interface Props extends Omit<ComponentProps<typeof HomeWelcomeSection>, "bannerUrl"> {
   userId?: string;
   canManageBanner: boolean;
+  clubHasPro: boolean;
 }
 
-export function HomeClubWelcome({ userId, canManageBanner, actions, ...props }: Props) {
+export function HomeClubWelcome({ userId, canManageBanner, clubHasPro, actions, ...props }: Props) {
   const banner = useHomeBanner(userId, props.activeClubId);
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);
   return <>
-    <HomeWelcomeSection key={`${props.activeClubId ?? "my-ignite"}:${banner.data?.imageUrl ?? "none"}:${banner.data?.enabled ?? false}`} {...props} bannerUrl={homeBannerImage(props.activeClubId, banner.data)} actions={
+    <HomeWelcomeSection key={`${props.activeClubId ?? "my-ignite"}:${banner.data?.imageUrl ?? "none"}:${banner.data?.enabled ?? false}`} {...props} bannerUrl={homeBannerImage(props.activeClubId, banner.data, clubHasPro)} actions={
       <div className="flex shrink-0 items-center gap-1">
         {canManageBanner && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Club Home banner" title="Club Home banner" onClick={() => setEditing(true)}><ImagePlus className="h-4 w-4" /></Button>}
         {actions}

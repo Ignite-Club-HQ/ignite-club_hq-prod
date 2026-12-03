@@ -19,21 +19,25 @@ describe("optional club Home banner", () => {
     expect(homeBannerImage("club-1", { enabled: true, imageUrl: "javascript:alert(1)" })).toBeNull();
   });
   it("limits controls to admins of the selected club", () => {
-    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-2" }])).toBe(false);
-    expect(canManageHomeBanner(false, "club-1", [{ role: "player", club_id: "club-1" }])).toBe(false);
-    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1" }])).toBe(true);
+    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-2" }], true)).toBe(false);
+    expect(canManageHomeBanner(false, "club-1", [{ role: "player", club_id: "club-1" }], true)).toBe(false);
+    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1" }], true)).toBe(true);
   });
   it("does not grant cover-photo access through app-admin status alone", () => {
-    expect(canManageHomeBanner(true, "club-1", [])).toBe(false);
-    expect(canManageHomeBanner(true, null, [])).toBe(false);
+    expect(canManageHomeBanner(true, "club-1", [], true)).toBe(false);
+    expect(canManageHomeBanner(true, null, [], true)).toBe(false);
   });
   it("permits an app admin who also holds club-admin access for that club", () => {
-    expect(canManageHomeBanner(true, "club-1", [{ role: "club_admin", club_id: "club-1" }])).toBe(true);
+    expect(canManageHomeBanner(true, "club-1", [{ role: "club_admin", club_id: "club-1" }], true)).toBe(true);
   });
   it("requires the club-wide grant rather than a team-scoped grant", () => {
-    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1", team_id: "team-1" }])).toBe(false);
+    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1", team_id: "team-1" }], true)).toBe(false);
   });
   it.each(["player", "parent", "coach", "team_admin", "committee_member"])("does not grant cover-photo access to %s", role => {
-    expect(canManageHomeBanner(false, "club-1", [{ role, club_id: "club-1" }])).toBe(false);
+    expect(canManageHomeBanner(false, "club-1", [{ role, club_id: "club-1" }], true)).toBe(false);
+  });
+  it("requires the club to have Pro", () => {
+    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1" }], false)).toBe(false);
+    expect(homeBannerImage("club-1", { enabled: true, imageUrl: "https://x.test/a.jpg" }, false)).toBeNull();
   });
 });

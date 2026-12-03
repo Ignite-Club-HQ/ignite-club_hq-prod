@@ -117,7 +117,8 @@ export function HomeDashboardOverview({
     <>
       <HomeClubWelcome
         userId={userId}
-        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles)}
+        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles, hasProContext)}
+        clubHasPro={hasProContext}
         activeClubId={activeClubFilter}
         activeClubName={activeClubName}
         greeting={
