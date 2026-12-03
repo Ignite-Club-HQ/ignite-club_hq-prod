@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useState, Fragment, type ReactNode } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { restoreQueryCache, startQueryCachePersistence } from "@/lib/queryCachePersistence";
 import { installPendingSendKeeper } from "@/lib/pendingSendKeeper";
 
@@ -711,8 +712,8 @@ const App = () => {
                   <Route path="/clubs/:clubId/seasons/compare" element={<SeasonComparePage />} />
                   <Route path="/clubs/:clubId/seasons/:seasonId" element={<SeasonDetailPage />} />
                   <Route path="/clubs/:clubId/eois" element={<EoiAdminPage />} />
-                  <Route path="/mini-leagues" element={<MiniLeaguesPage />} />
-                  <Route path="/mini-leagues/:id" element={<MiniLeagueDetailPage />} />
+                  <Route path="/mini-leagues" element={MINI_LEAGUES_ENABLED ? <MiniLeaguesPage /> : <Navigate to="/" replace />} />
+                  <Route path="/mini-leagues/:id" element={MINI_LEAGUES_ENABLED ? <MiniLeagueDetailPage /> : <Navigate to="/" replace />} />
                   <Route path="/competitions" element={<CompetitionsPage />} />
                   <Route path="/competitions/new" element={<CreateCompetitionPage />} />
                   <Route path="/competitions/:id" element={<CompetitionDetailPage />} />

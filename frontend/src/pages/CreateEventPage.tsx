@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Loader2, MapPin, Bell, Calendar, FileText, DollarSign, ClipboardList, X, Star, Trash2, UserPlus } from "lucide-react";
@@ -596,7 +597,7 @@ function SupabaseCreateEventPage() {
   const { data: miniLeagues } = useQuery<{ id: string; name: string }[]>({
     queryKey: ["club-mini-leagues", clubId],
     queryFn: fetchMiniLeagues,
-    enabled: !!clubId && !!hasProFootball,
+    enabled: MINI_LEAGUES_ENABLED && !!clubId && !!hasProFootball,
   });
 
   // Fetch the specific mini league name when coming from a mini league

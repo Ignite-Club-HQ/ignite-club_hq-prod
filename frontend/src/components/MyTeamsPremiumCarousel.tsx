@@ -1,4 +1,5 @@
 import { useState, useCallback, useMemo, useEffect } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { LogoImage } from "@/components/ui/logo-image";
 import { useQuery } from "@tanstack/react-query";
 import { withReadDeadline } from "@/live/readDeadline";
@@ -1076,7 +1077,7 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
   ];
 
   // Re-sort by upcoming activity once nextEvents resolves (without re-fetching)
-  const sortedItems = displayItems.filter((item) => item.type !== "competition").sort((a, b) => {
+  const sortedItems = displayItems.filter((item) => item.type !== "competition" && (MINI_LEAGUES_ENABLED || item.type !== "league")).sort((a, b) => {
     if (a.canManage && !b.canManage) return -1;
     if (!a.canManage && b.canManage) return 1;
     const aDate = nextEvents[a.id]?.eventDate;

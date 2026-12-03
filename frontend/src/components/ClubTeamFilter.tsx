@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { Check, ChevronDown, X, Building2, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -61,7 +62,7 @@ interface ClubTeamFilterProps {
 export function ClubTeamFilter({
   clubs,
   teams,
-  miniLeagues = [],
+  miniLeagues: rawMiniLeagues = [],
   selectedClubId,
   selectedTeamId,
   onClubChange,
@@ -82,6 +83,7 @@ export function ClubTeamFilter({
     ? miniLeagues.find((m) => `ml:${m.id}` === selectedTeamId)
     : null;
   const selectedTeam = selectedMiniLeague ? null : teams.find((t) => t.id === selectedTeamId);
+  const miniLeagues = MINI_LEAGUES_ENABLED ? rawMiniLeagues : [];
   const selectedLabel = selectedMiniLeague?.name ?? selectedTeam?.name ?? null;
 
   // Only show clear button if there are visible filters with active selections
