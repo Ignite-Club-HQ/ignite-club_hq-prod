@@ -37,7 +37,7 @@ describe("TeamQuickActionsSection", () => {
     expect(screen.getByText("Chat Preview")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Schedule" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Media" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Vault" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Team Files" })).toHaveAttribute("href", "/vault?team=team-1");
     expect(screen.getByRole("button", { name: "Pitch Board" })).toBeInTheDocument();
   });
 
@@ -53,6 +53,6 @@ describe("TeamQuickActionsSection", () => {
     expect(screen.getByRole("link", { name: "Schedule" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Media" })).not.toBeInTheDocument();
     expect(screen.getByText("Media").closest("[aria-disabled='true']")).toBeTruthy();
-    expect(screen.getByText("Vault").closest("[aria-disabled='true']")).toBeTruthy();
+    expect(screen.getByText("Team Files").closest("[aria-disabled='true']")).toBeTruthy();
   });
 });

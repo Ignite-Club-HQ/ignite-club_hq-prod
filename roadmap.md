@@ -1,5 +1,22 @@
 # Roadmap
 
+## Club-admin-only cover photos — 3 December 2026
+- [x] Restrict Home cover-photo controls to the selected club's assigned club admins; app-admin status alone does not qualify.
+- [x] Enforce exact club-admin grants for banner saves and reserved cover uploads: DEV database policies applied/read back; ICP saves and upload/chunk/commit checks use current club roles, including before photo publication. Other photos and member viewing unchanged.
+- [x] Validate Home regressions in both modes, backend role assertions and both actor/migration compilations; no PROD change.
+- [ ] Confirm updated ICP services after automatic DEV publication and signed-in admin/non-admin upload acceptance; member sessions are unavailable here. DEV-pinned SQL remains excluded from unreviewed PROD promotion. Existing unrelated database security warnings remain untouched.
+
+## Files access from detail pages — 3 December 2026
+- [x] Clearly label existing scoped file actions as Club Files, Team Files and Competition Files on their respective pages; retain existing subscription and role checks, file storage and Home layout.
+- [x] Existing club/team action tests pass in both modes (five per mode), scoped destinations confirmed and preview compilation passes; existing subscription/role access remains unchanged. PROD unchanged.
+- [ ] Signed-in Club Files, Team Files and Competition Files navigation/readback: unavailable because the user-managed backend cannot provide a member session here.
+
+## Optional Home club banner — 3 December 2026
+- [x] Add admin-managed club banner photo and enabled setting, default off, through existing club/media authorization in both modes; additive DEV database table applied without club data writes.
+- [x] Show the selected club's enabled, resolved banner behind the Home welcome; retain compact fallback and My Ignite; existing branding/header unchanged.
+- [x] Validate 99 Home tests per mode, backend banner policy runtime, additive actor/migration compilation, 17-contract drift and four generated-contract checks; isolated phone/desktop light/dark rendering passes. PROD unchanged.
+- [ ] Confirm the new ICP methods are installed by the DEV publication and complete signed-in upload/save/reload and physical-phone acceptance; no usable member session is available here. Details: docs/home-banner-validation.md. The applied DEV-pinned SQL must receive release review before any PROD promotion; no migration history edits are authorized.
+
 ## Approved bounded multi-device extension — 1 December 2026
 - [ ] Wire exact signed additional-device approval and revocation into existing DEV settings; preserve replacement and native key custody.
 - [ ] Extend existing device-bound packages and fresh MLS generation setup for at most six devices of the same two humans, with coordinated online linking and old-session preservation until ready.

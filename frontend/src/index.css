@@ -47,6 +47,8 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 
 @layer base {
   :root {
+    --home-banner-foreground: 0 0% 100%;
+    --home-banner-overlay: 0 0% 0%;
     /* Pitch green - never changes with club theme */
     --pitch-green: 130 60% 28%;
     --safe-area-top: env(safe-area-inset-top, 0px);
@@ -210,6 +212,15 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 }
 
 @layer utilities {
+  .home-banner-foreground {
+    color: hsl(var(--home-banner-foreground));
+  }
+  .home-banner-muted {
+    color: hsl(var(--home-banner-foreground) / 0.85);
+  }
+  .home-banner-overlay {
+    background: hsl(var(--home-banner-overlay) / 0.48);
+  }
   /* M3 perf: skip layout/paint for off-screen media cards. Reserves
      ~640px of vertical space so scroll position stays stable. Remove
      this class from MediaPage cards to revert. */

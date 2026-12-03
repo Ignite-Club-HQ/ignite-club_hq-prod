@@ -1725,6 +1725,46 @@ export type Database = {
           },
         ]
       }
+      club_home_banners: {
+        Row: {
+          club_id: string
+          created_at: string
+          enabled: boolean
+          image_url: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          club_id: string
+          created_at?: string
+          enabled?: boolean
+          image_url?: string | null
+          updated_at?: string
+        }
+        Update: {
+          club_id?: string
+          created_at?: string
+          enabled?: boolean
+          image_url?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "club_home_banners_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: true
+            referencedRelation: "clubs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "club_home_banners_club_id_fkey"
+            columns: ["club_id"]
+            isOneToOne: true
+            referencedRelation: "public_clubs"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       club_invite_message_defaults: {
         Row: {
           club_id: string

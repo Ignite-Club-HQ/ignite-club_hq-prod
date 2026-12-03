@@ -1352,6 +1352,11 @@ export interface Main {
     { 'Ok' : Array<GuardianMeta> } |
       { 'Err' : string }
   >,
+  'read_account_get_home_banner' : ActorMethod<
+    [string],
+    { 'Ok' : { 'image_url' : [] | [string], 'enabled' : boolean } } |
+      { 'Err' : string }
+  >,
   'read_account_get_link' : ActorMethod<
     [string],
     { 'Ok' : Listing } |
@@ -2131,6 +2136,11 @@ export interface Main {
   'save_club_term' : ActorMethod<
     [ClubTerm],
     { 'Ok' : ClubTerm } |
+      { 'Err' : string }
+  >,
+  'save_home_banner' : ActorMethod<
+    [string, boolean, [] | [string]],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   'save_pitch_formation' : ActorMethod<
