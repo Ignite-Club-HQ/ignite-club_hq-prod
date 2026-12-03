@@ -37,9 +37,11 @@ describe("chat thread headers name themselves while loading", () => {
     });
   });
 
-  it("the inbox records the names it is showing", () => {
+  it("remembers settled inbox labels for the account while excluding private names", () => {
     const source = page("MessagesPage");
-    expect(source).toContain('rememberChatThreadLabels(user?.id, unifiedConversations)');
+    expect(source).toContain("privateDirectNames = useIcpLab && privateProfileSearchRehearsalEnabled()");
+    expect(source).toContain("privateAdminNames = useIcpLab && privateClubNameDisplaysEnabled()");
+    expect(source).toMatch(/rememberChatThreadLabels\(user\?\.id, settledInbox\.filter\(row =>\s*!\(privateDirectNames && row\.type === 'dm'\) && !\(privateAdminNames && row\.type === 'admin_group'\)\)\)/);
   });
 
   it("a resolved thread re-records its own authoritative name", () => {

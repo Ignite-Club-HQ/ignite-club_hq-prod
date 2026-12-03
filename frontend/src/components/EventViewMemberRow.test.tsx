@@ -56,6 +56,15 @@ describe("EventViewMemberRow reminder controls", () => {
     expect(props.onSendReminder).toHaveBeenCalledWith(channel, ["member-1"]);
   });
 
+  it("offers an ICP in-app reminder even when the member has no push setup", () => {
+    const { props } = renderRow({ usesIcpReminders: true, noPushSetup: true });
+    openActions();
+
+    expect(screen.queryByRole("button", { name: /email|push/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Send reminder" }));
+    expect(props.onSendReminder).toHaveBeenCalledExactlyOnceWith("push", ["member-1"]);
+  });
+
   it("does not expose reminder actions for a member who already responded", () => {
     const { props } = renderRow({ hasResponded: true });
     openActions();

@@ -20,6 +20,7 @@ interface EventViewMemberRowProps {
   pushDisabled: boolean;
   noPushSetup: boolean;
   isBusy: boolean;
+  usesIcpReminders?: boolean;
   onSendReminder: (channels: "push" | "email" | "both", userIds: string[]) => void;
   onNudge: (userId: string, displayName: string) => void;
   onShareLink?: () => void;
@@ -33,6 +34,7 @@ export function EventViewMemberRow({
   pushDisabled,
   noPushSetup,
   isBusy,
+  usesIcpReminders = false,
   onSendReminder,
   onNudge,
   onShareLink,
@@ -63,7 +65,7 @@ export function EventViewMemberRow({
         </Avatar>
         <span className="text-sm truncate flex-1">{member.display_name || "Unknown"}</span>
         <div className="flex items-center gap-1 shrink-0">
-          {(pushDisabled || noPushSetup) && (
+          {!usesIcpReminders && (pushDisabled || noPushSetup) && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <div className="p-0.5 rounded text-destructive/70">
@@ -113,62 +115,77 @@ export function EventViewMemberRow({
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm truncate">{member.display_name || "Unknown"}</p>
                   <p className="text-xs text-muted-foreground">
-                    {noPushSetup ? "No push notifications set up" : pushDisabled ? "Push notifications disabled" : "Send a reminder"}
+                    {usesIcpReminders ? "In-app reminder" :
+                      noPushSetup ? "No push notifications set up" : pushDisabled ? "Push notifications disabled" : "Send a reminder"}
                   </p>
                 </div>
               </div>
 
               {/* Action buttons */}
               <div className="grid gap-2">
-                {(pushDisabled || noPushSetup) && (
-                  <p
-                    role="note"
-                    data-testid="push-unavailable-note"
-                    className="text-xs text-muted-foreground bg-muted/60 rounded-md px-2 py-1.5"
+                {usesIcpReminders ? (
+                  <Button
+                    variant="outline"
+                    className="justify-start gap-2 h-11"
+                    disabled={isBusy}
+                    onClick={() => handleAction(() => onSendReminder("push", [member.id]))}
                   >
-                    {noPushSetup
-                      ? "This member has no push notifications set up — push isn't available. Email will still be delivered."
-                      : "This member has turned off event push notifications — push isn't available. Email will still be delivered."}
-                  </p>
+                    {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4" />}
+                    Send reminder
+                  </Button>
+                ) : (
+                  <>
+                    {(pushDisabled || noPushSetup) && (
+                      <p
+                        role="note"
+                        data-testid="push-unavailable-note"
+                        className="text-xs text-muted-foreground bg-muted/60 rounded-md px-2 py-1.5"
+                      >
+                        {noPushSetup
+                          ? "This member has no push notifications set up — push isn't available. Email will still be delivered."
+                          : "This member has turned off event push notifications — push isn't available. Email will still be delivered."}
+                      </p>
+                    )}
+                    <Button
+                      variant="outline"
+                      className="justify-start gap-2 h-11"
+                      disabled={isBusy || pushDisabled || noPushSetup}
+                      onClick={() => {
+                        if (pushDisabled || noPushSetup) return;
+                        handleAction(() => onSendReminder("push", [member.id]));
+                      }}
+                    >
+                      {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Smartphone className="h-4 w-4 text-blue-500" />}
+                      Send Push Notification
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="justify-start gap-2 h-11"
+                      disabled={isBusy}
+                      onClick={() => handleAction(() => onSendReminder("email", [member.id]))}
+                    >
+                      {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4 text-emerald-500" />}
+                      Send Email Reminder
+                    </Button>
+                    <Button
+                      variant="outline"
+                      className="justify-start gap-2 h-11"
+                      disabled={isBusy}
+                      onClick={() => {
+                        // If push is unavailable, safely degrade to email-only so we
+                        // never bypass a member's push preference by using "both".
+                        const channel: "email" | "both" =
+                          pushDisabled || noPushSetup ? "email" : "both";
+                        handleAction(() => onSendReminder(channel, [member.id]));
+                      }}
+                    >
+                      {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4 text-amber-500" />}
+                      {pushDisabled || noPushSetup
+                        ? "Send Reminder (Email Only)"
+                        : "Send Both (Push + Email)"}
+                    </Button>
+                  </>
                 )}
-                <Button
-                  variant="outline"
-                  className="justify-start gap-2 h-11"
-                  disabled={isBusy || pushDisabled || noPushSetup}
-                  onClick={() => {
-                    if (pushDisabled || noPushSetup) return;
-                    handleAction(() => onSendReminder("push", [member.id]));
-                  }}
-                >
-                  {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Smartphone className="h-4 w-4 text-blue-500" />}
-                  Send Push Notification
-                </Button>
-                <Button
-                  variant="outline"
-                  className="justify-start gap-2 h-11"
-                  disabled={isBusy}
-                  onClick={() => handleAction(() => onSendReminder("email", [member.id]))}
-                >
-                  {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4 text-emerald-500" />}
-                  Send Email Reminder
-                </Button>
-                <Button
-                  variant="outline"
-                  className="justify-start gap-2 h-11"
-                  disabled={isBusy}
-                  onClick={() => {
-                    // If push is unavailable, safely degrade to email-only so we
-                    // never bypass a member's push preference by using "both".
-                    const channel: "email" | "both" =
-                      pushDisabled || noPushSetup ? "email" : "both";
-                    handleAction(() => onSendReminder(channel, [member.id]));
-                  }}
-                >
-                  {isBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Bell className="h-4 w-4 text-amber-500" />}
-                  {pushDisabled || noPushSetup
-                    ? "Send Reminder (Email Only)"
-                    : "Send Both (Push + Email)"}
-                </Button>
                 {onShareLink && (
                   <Button
                     variant="outline"
@@ -179,7 +196,7 @@ export function EventViewMemberRow({
                     Share via Link
                   </Button>
                 )}
-                {noPushSetup && (
+                {!usesIcpReminders && noPushSetup && (
                   <Button
                     variant="outline"
                     className="justify-start gap-2 h-11"
