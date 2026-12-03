@@ -882,7 +882,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
 
   return (
     <Card
-      className={`relative overflow-hidden rounded-2xl border-0 shadow-none ring-1 transition-all cursor-pointer w-full shrink-0 min-h-[340px] h-full flex flex-col ${event.is_cancelled ? "opacity-60 ring-border/40" : showNeedsRsvp ? "ring-primary/35" : "ring-border/40"}`}
+      className={`relative overflow-hidden rounded-2xl border-0 shadow-none ring-1 transition-all cursor-pointer w-full shrink-0 flex flex-col ${event.is_cancelled ? "opacity-60 ring-border/40" : showNeedsRsvp ? "ring-primary/35" : "ring-border/40"}`}
       role="button"
       tabIndex={0}
       aria-label={`${displayTitle}, ${dateLabel} at ${dateTime}`}
@@ -903,7 +903,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
           aria-hidden="true"
         />
       )}
-      <CardContent className="p-4 pr-9 space-y-2 h-full flex flex-col">
+      <CardContent className="p-4 pr-9 space-y-2 flex flex-col">
         {/* Status row: Today badge + needs-RSVP pill + BYE + cancelled marker */}
         {(isToday || event.is_cancelled || event.is_bye || showNeedsRsvp) && (
           <div className="flex items-center justify-end gap-1.5 -mr-3">
@@ -1077,14 +1077,6 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
         {!event.is_cancelled && !event.is_bye && (
           <div
             className="space-y-2 pt-1"
-            // Reserve enough vertical room for the tallest realistic RSVP
-            // block (guardian single-child variant: title + buttons + summary
-            // card + "Your attendance" disclosure) so the card never grows
-            // when per-event queries hydrate a moment after first paint and
-            // swap us from the simple-parent branch to the guardian branch.
-            // Non-guardian users see a little extra whitespace below their
-            // buttons — preferable to the whole page jolting downward.
-            
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
@@ -1328,15 +1320,42 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
   React.useEffect(() => {
     if (!emblaApi) return;
-    setScrollSnaps(emblaApi.scrollSnapList());
-    emblaApi.on("select", onSelect);
-    emblaApi.on("reInit", () => {
+    const onReInit = () => {
       setScrollSnaps(emblaApi.scrollSnapList());
       onSelect();
-    });
+    };
+    setScrollSnaps(emblaApi.scrollSnapList());
+    emblaApi.on("select", onSelect);
+    emblaApi.on("reInit", onReInit);
     onSelect();
-    return () => { emblaApi.off("select", onSelect); };
+    return () => {
+      emblaApi.off("select", onSelect);
+      emblaApi.off("reInit", onReInit);
+    };
   }, [emblaApi, onSelect]);
+
+  // Fit the selected card, not the tallest offscreen sibling. Observe its
+  // natural (unscaled) height so loading, household disclosures and resizing
+  // can grow or shrink the viewport without clipping any RSVP controls.
+  React.useLayoutEffect(() => {
+    if (!emblaApi) return;
+    const viewport = emblaApi.rootNode();
+    const content = emblaApi.slideNodes()[selectedIndex]?.firstElementChild;
+    if (!(content instanceof HTMLElement)) return;
+    const fitSelectedCard = () => {
+      const height = content.offsetHeight;
+      if (height > 0 && viewport.style.height !== `${height}px`) {
+        viewport.style.height = `${height}px`;
+      }
+    };
+    fitSelectedCard();
+    const observer = new ResizeObserver(fitSelectedCard);
+    observer.observe(content);
+    return () => {
+      observer.disconnect();
+      viewport.style.removeProperty("height");
+    };
+  }, [emblaApi, selectedIndex, allEvents]);
 
   // Aggregate "needs RSVP" count — driven by each card's own needsRsvp signal
   // so this badge can never disagree with what's actually shown on the cards
@@ -1469,10 +1488,10 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
       </div>
 
       {showCarousel ? (
-        <div className="relative min-h-[340px]">
+        <div className="relative">
           {/* Carousel */}
           <div ref={emblaRef} className="overflow-hidden">
-            <div className="flex items-stretch">
+            <div className="flex items-start">
               {allEvents.map((event, index) => (
                 <div
                   key={event.id}
@@ -1480,10 +1499,10 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
                   style={{
                     transform: selectedIndex === index ? "scale(1)" : "scale(0.95)",
                     opacity: selectedIndex === index ? 1 : 0.85,
-                    transformOrigin: "center center",
+                    transformOrigin: "center top",
                   }}
                 >
-                  <div className="min-h-[340px] h-full w-full flex">
+                  <div className="w-full flex">
                     <HeroCard event={event} fullWidth onNeedsRsvpChange={handleNeedsRsvpChange} onReadyChange={handleHeroReadyChange} />
                   </div>
                 </div>
@@ -1512,7 +1531,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           </div>
         </div>
       ) : (
-        <div className="min-h-[340px] flex">
+        <div className="flex">
           <HeroCard event={allEvents[0]} fullWidth onNeedsRsvpChange={handleNeedsRsvpChange} onReadyChange={handleHeroReadyChange} />
         </div>
       )}
