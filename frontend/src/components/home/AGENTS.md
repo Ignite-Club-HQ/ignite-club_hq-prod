@@ -1,0 +1,1 @@
+- Home shows welcome, Next Up, My Teams & Competitions and Club News only; club links/files live on the Club page, team files on Team, reward points on Profile. The welcome banner renders only when a selected club supplies an enabled banner (no such club setting exists yet). Why: Home stays focused on upcoming activity.

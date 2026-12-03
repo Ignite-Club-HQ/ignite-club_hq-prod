@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import { HomeDashboardOverview } from "./HomeDashboardOverview";
 
 vi.mock("@/components/HomeQuickActionsFab", () => ({
@@ -83,7 +84,7 @@ function renderOverview(
     onMemberInviteOpenChange: vi.fn(),
     ...overrides,
   };
-  return { props, ...render(<HomeDashboardOverview {...props} />) };
+  return { props, ...render(<MemoryRouter><HomeDashboardOverview {...props} /></MemoryRouter>) };
 }
 
 describe("HomeDashboardOverview", () => {
@@ -101,24 +102,30 @@ describe("HomeDashboardOverview", () => {
     expect(screen.queryByText("Desktop quick actions")).not.toBeInTheDocument();
   });
 
-  it("opens Club Files by click and keyboard", () => {
-    const { props } = renderOverview();
-    const vault = screen.getByRole("button", { name: "Open club files" });
-    fireEvent.click(vault);
-    fireEvent.keyDown(vault, { key: "Enter" });
-    fireEvent.keyDown(vault, { key: " " });
-    expect(props.onOpenVault).toHaveBeenCalledTimes(3);
+  it("leaves Club Files to the Club page", () => {
+    renderOverview();
+    expect(screen.queryByRole("button", { name: "Open club files" })).not.toBeInTheDocument();
+  });
+
+  it("offers View club only when an individual club is selected", () => {
+    renderOverview({ activeClubFilter: null, activeClubName: null });
+    expect(screen.queryByRole("link", { name: /View club/ })).not.toBeInTheDocument();
+  });
+
+  it("links View club to the selected club page", () => {
+    renderOverview({ activeClubFilter: "club-1", activeClubName: "Basket Range" });
+    expect(screen.getByRole("link", { name: /View club/ }).getAttribute("href")).toBe("/clubs/club-1");
   });
 
   it("greets with the first name once known", () => {
     renderOverview({ firstName: "Alex" });
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Welcome, Alex!");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Welcome, Alex");
   });
 
   it("omits the name from the greeting while the encrypted name is still unlocking", () => {
     renderOverview({ firstName: "" });
     const heading = screen.getByRole("heading", { level: 1 });
-    expect(heading.textContent).toContain("Welcome!");
+    expect(heading.textContent).toContain("Welcome");
     expect(heading.textContent).not.toContain("Welcome,");
     expect(heading.textContent).not.toContain("…");
   });
