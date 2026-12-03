@@ -419,6 +419,11 @@ export const idlFactory = ({ IDL }) => {
         [Result],
         [],
       ),
+    'restore_existing_club_assignment' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Text, IDL.Nat64],
+        [Result_5],
+        [],
+      ),
     'seal_account_removal' : IDL.Func([Request], [Result_17], []),
     'seal_private_name_writer_window' : IDL.Func(
         [WriterRequest],

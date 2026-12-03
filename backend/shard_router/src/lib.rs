@@ -40,6 +40,7 @@ mod website;
 #[cfg(feature = "scale-probe")]
 use scale_probe::Probe;
 mod discovery;
+mod existing_assignment;
 mod media_growth;
 mod owner_opening;
 mod routing_approval;
