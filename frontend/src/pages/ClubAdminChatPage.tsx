@@ -77,7 +77,7 @@ import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
 import { useInitialChatNames } from "@/hooks/useInitialChatNames";
 import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { useMessageReads } from "@/hooks/useMessageReads";
@@ -178,6 +178,7 @@ function SupabaseClubAdminChatPage() {
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(conversationId, user?.id);
   const openedFromNotificationRef = useRef<number | null>(
     conversationId ? consumeFromNotificationFlag("club_admin", conversationId) : null,
   );
@@ -368,7 +369,7 @@ function SupabaseClubAdminChatPage() {
     refetch: refetchMessages,
   } = useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (resolveAuthBackend() === "icp") {
         // The thread lives on the chat canister: provision/re-sync it (the
         // canister checks the caller is this member or one of the club's
@@ -379,7 +380,9 @@ function SupabaseClubAdminChatPage() {
           supabase: async () => ({ messages: [] as ClubAdminMessage[], hasOlderMessages: false }),
           icp: async (ctx) => {
             await ensureLiveClubAdminThread(ctx, parsed.clubId, parsed.member);
-            const page = await listLiveLatestMessagesPage(ctx, conversationId, null, MESSAGES_PER_PAGE);
+            const page = await listLiveLatestMessagesPage(ctx, conversationId, null, MESSAGES_PER_PAGE, privateChatNames ? ids => {
+              if (!signal.aborted) onOpeningSenders(ids);
+            } : undefined);
             icpOlderCursorRef.current =
               Array.isArray(page.next_sequence) && page.next_sequence.length > 0
                 ? Number(page.next_sequence[0])
@@ -725,7 +728,7 @@ function SupabaseClubAdminChatPage() {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id, undefined, targetMessageId);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id, undefined, targetMessageId, openingSenderIds);
   // One private profile reader serves the header and visible message authors.
   // The parsed DEV thread ID only identifies the request while metadata loads.
   const memberId = conversation?.member_user_id ?? (privateChatNames ? parseIcpClubAdminThreadId(conversationId)?.member : undefined);

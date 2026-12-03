@@ -128,6 +128,16 @@ import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 type ClubRole = "club_admin";
 
+type ClubMemberRoleRow = {
+  id: string;
+  user_id: string;
+  role: string;
+  team_id: string | null;
+  club_id: string | null;
+  profiles: ClubMemberEntry["profile"];
+  teams: { id: string; name: string } | null;
+};
+
 const clubRoleOptions: { value: ClubRole; label: string }[] = [
   { value: "club_admin", label: "Club Admin" },
 ];
@@ -136,11 +146,12 @@ const MEMBERS_PER_PAGE = 10;
 
 export default function ClubDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { user, profile: myProfile } = useAuth();
+  const { user, profile: myProfile, initialized } = useAuth();
   const useIcpLab = isFeatureRoutedToIcp("membership");
   // Club deletion/restore and role-request flows have no club_domain canister
   // shape yet, so they are gated off entirely for Internet Identity accounts.
   const isIcpAccount = resolveAuthBackend() === "icp";
+  const usesIcpRoster = useIcpLab || isIcpAccount;
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
@@ -287,19 +298,18 @@ export default function ClubDetailPage() {
   }, [club?.id, club?.name, club?.logo_url]);
 
 
-  // Fast count-only query for the badge - returns adults, juniors, total, and growth
-  const { data: clubMemberCount, isLoading: isMemberCountLoading, isError: isMemberCountError } = useQuery({
-    queryKey: ["club-members-count", id, isIcpAccount ? user?.id : "email"],
-    queryFn: async () => {
-      if (useIcpLab && id) {
-        return { total: 1, adults: 1, juniors: 0, growth: 0, monthChange: 0 };
-      }
-      // ICP: count the complete authorized roster before name/avatar loading.
-      if (isIcpAccount) {
-        if (!id) throw new Error("Club required");
-        return countClubMemberRoster(await queryClient.fetchQuery({ ...clubMemberRosterQuery(id, user?.id), staleTime: 0 }));
-      }
+  // Both ICP surfaces observe the same authorized grants. Profile hydration
+  // can finish later without changing the count or which members are listed.
+  const icpRoster = useQuery({
+    ...clubMemberRosterQuery(id ?? "", user?.id),
+    enabled: usesIcpRoster && !!id && !!user?.id && initialized,
+    refetchOnMount: "always",
+  });
+  const rosterGrants = icpRoster.isError ? undefined : icpRoster.data;
 
+  const emailMemberCount = useQuery({
+    queryKey: ["club-members-count", id, "email"],
+    queryFn: async () => {
       // Get team IDs for this club (exclude deleted teams)
       const { data: teamsData, error: teamsError } = await supabase
         .from("teams")
@@ -371,39 +381,48 @@ export default function ClubDetailPage() {
       return { adults, juniors, total: adults + juniors, newThisMonth };
     },
 
-    enabled: !!id,
-    staleTime: isIcpAccount ? 0 : 5 * 60 * 1000,
-    refetchOnMount: isIcpAccount ? "always" : true,
+    enabled: !!id && !usesIcpRoster,
+    staleTime: 5 * 60 * 1000,
+    refetchOnMount: true,
   });
+  const shownMemberCount = usesIcpRoster
+    ? rosterGrants && countClubMemberRoster(rosterGrants)
+    : emailMemberCount.data;
+  const isMemberCountError = usesIcpRoster ? icpRoster.isError : emailMemberCount.isError;
 
   // Track whether members accordion has been opened
   const [membersExpanded, setMembersExpanded] = useState(false);
   const [teamsExpanded, setTeamsExpanded] = useState<boolean | null>(null);
 
-  // ICP roles load eagerly; email roles stay deferred until expansion.
-  const { data: rawClubMembers = [], isLoading: isMembersLoading, isFetching: isMembersFetching, isError: isMembersError, error: membersError, refetch: refetchClubMembers } = useQuery({
-    queryKey: ["club-members-roles", id, isIcpAccount ? user?.id : "email"],
+  // Only hydrate profiles when the member list is opened. The badge needs just the grants.
+  const memberRoles = useQuery<ClubMemberRoleRow[]>({
+    queryKey: usesIcpRoster
+      ? ["club-members-roles", id, user?.id, "icp-profiles", rosterGrants?.map(grant => [grant.account_id, grant.team[0], grant.role])]
+      : ["club-members-roles", id, "email"],
+    meta: usesIcpRoster ? { persist: false } : undefined,
     refetchOnMount: "always",
-    refetchInterval: (query) => (isIcpAccount && (query.state.data as Array<{ profiles?: { display_name?: string | null } | null }> | undefined)?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
-    queryFn: async () => {
-      // ICP: build the list from each team's canister role grants plus
-      // identity-access profiles (same source as the member count).
-      if (isIcpAccount) {
-        const { icpCtx, icpListTeams } = await import("@/lib/icpClubTeamLookup");
-        const { listLiveProfilesByIds } = await import("@/live/features/identityAccessClient");
-        const { readMembershipInScope } = await import("@/live/membershipRouting");
-        if (!id) return [];
+    refetchInterval: (query) => (usesIcpRoster && query.state.data?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
+    queryFn: async ({ signal }): Promise<ClubMemberRoleRow[]> => {
+      if (usesIcpRoster) {
+        if (!id || !rosterGrants) throw new Error("Club roster unavailable");
+        if (rosterGrants.length === 0) return [];
+        const grants = rosterGrants;
+        const [{ icpCtx }, { listLiveProfilesByIds }, { readMembershipInScope }] = await Promise.all([
+          import("@/lib/icpClubTeamLookup"),
+          import("@/live/features/identityAccessClient"),
+          import("@/live/membershipRouting"),
+        ]);
         const clubId = id;
         const ctx = await icpCtx();
-        const [grants, teamList] = await Promise.all([
-          queryClient.fetchQuery({ ...clubMemberRosterQuery(clubId, user?.id), staleTime: 0 }),
-          icpListTeams(clubId),
-        ]);
+        if (!user?.id || ctx.identity.getPrincipal().toText() !== user.id) throw new Error("Club roster session changed");
         return readMembershipInScope(ctx, { clubId }, async (clubCtx) => {
           const ids = Array.from(new Set(grants.map((grant) => grant.account_id)));
-          const profiles = await listLiveProfilesByIds(clubCtx, ids, { clubId });
+          const [profiles, teamList] = await Promise.all([
+            listLiveProfilesByIds(clubCtx, ids, { clubId, signal }),
+            listLiveTeams(clubCtx, clubId),
+          ]);
           const byId = new Map(profiles.map((profile) => [profile.account_id, profile]));
-          const teamsById = new Map(teamList.map((team) => [team.id, team]));
+          const teamsById = new Map(teamList.filter(team => !team.deleted_at_ms[0]).map(team => [team.id, team]));
           return grants.map((grant) => {
             const uid = grant.account_id;
             const profile = byId.get(uid);
@@ -457,15 +476,14 @@ export default function ClubDetailPage() {
       const allRoles = [...(clubRoles || []), ...(teamRoles || [])];
       return allRoles;
     },
-    // ICP: load the roster up front so the badge count uses the same source as the list.
-    enabled: !!id && (membersExpanded || isIcpAccount) && !useIcpLab,
+    enabled: !!id && (usesIcpRoster ? !!rosterGrants && openSections.includes("members") : membersExpanded),
   });
+  const rawClubMembers = usesIcpRoster && !rosterGrants ? [] : memberRoles.data ?? [];
+  const isMembersLoading = (usesIcpRoster && icpRoster.isLoading) || memberRoles.isLoading;
+  const isMembersError = (usesIcpRoster && icpRoster.isError) || memberRoles.isError;
+  const membersError = usesIcpRoster && icpRoster.isError ? icpRoster.error : memberRoles.error;
+  const refetchClubMembers = () => usesIcpRoster && !rosterGrants ? icpRoster.refetch() : memberRoles.refetch();
 
-  // Group roles by user - use user_id as fallback if profiles.id is missing
-  // ICP: once the fresh roster arrives, the badge counts exactly the listed people.
-  const shownMemberCount = isIcpAccount && !useIcpLab && !isMembersLoading && !isMembersError && rawClubMembers.length > 0
-    ? countClubMemberRoster(rawClubMembers.map((row) => ({ account_id: String(row.user_id ?? "") })))
-    : clubMemberCount;
   const clubMembers = rawClubMembers.reduce((acc, role) => {
     const userId = role.profiles?.id || role.user_id;
     if (!userId) return acc;
@@ -2091,7 +2109,7 @@ export default function ClubDetailPage() {
           if (value.includes("members")) {
             setMembersExpanded(true);
             // Auto-refresh members list when expanding if empty
-            if (Object.keys(clubMembers).length === 0 && !isMembersLoading && !isMembersFetching) {
+            if (!usesIcpRoster && Object.keys(clubMembers).length === 0 && !isMembersLoading && !memberRoles.isFetching) {
               refetchClubMembers();
             }
           }
@@ -2110,13 +2128,13 @@ export default function ClubDetailPage() {
                     </span>
                   </div>
                   <div className="flex items-center gap-2 text-xs text-muted-foreground font-normal">
-                    {isMemberCountError && !clubMemberCount ? (
+                    {isMemberCountError && !shownMemberCount ? (
                       <span>Member numbers unavailable — pull to refresh</span>
                     ) : (
                       <>
-                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : shownMemberCount?.adults ?? 0} Adults</span>
+                        <span>{shownMemberCount?.adults ?? "—"} Adults</span>
                         <span>•</span>
-                        <span>{isMemberCountLoading && !clubMemberCount ? "—" : clubMemberCount?.juniors ?? 0} Juniors</span>
+                        <span>{shownMemberCount?.juniors ?? "—"} Juniors</span>
                       </>
                     )}
                   </div>

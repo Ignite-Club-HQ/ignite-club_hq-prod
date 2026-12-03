@@ -1,5 +1,7 @@
 import { isMembershipSystemText } from './systemMessagePatterns';
 
+export const INITIAL_CHAT_SENDER_ROWS = 25;
+
 export type ProfileWorksetMessage = {
   id: string;
   author_id?: string | null;
@@ -14,12 +16,12 @@ export type ProfileWorksetMessage = {
 
 function initialProfileRows(messages: readonly ProfileWorksetMessage[], targetId?: string | null) {
   const target = targetId ? messages.findIndex(row => row.id === targetId) : -1;
-  const start = target < 0 ? Math.max(0, messages.length - 25) : Math.max(0, target - 12);
-  return messages.slice(start, start + 25);
+  const start = target < 0 ? Math.max(0, messages.length - INITIAL_CHAT_SENDER_ROWS) : Math.max(0, target - 12);
+  return messages.slice(start, start + INITIAL_CHAT_SENDER_ROWS);
 }
 
 export function initialChatSenderIds(messages: readonly ProfileWorksetMessage[], viewerId?: string | null, targetId?: string | null) {
-  return [...new Set(initialProfileRows(messages, targetId).flatMap(row =>
+  return [...new Set(initialProfileRows(messages, targetId).reverse().flatMap(row =>
     !row.author_id || row.author_id === viewerId || row.is_system_message || row.is_club_announcement ||
       isMembershipSystemText(row.text ?? '') ? [] : [row.author_id],
   ))];

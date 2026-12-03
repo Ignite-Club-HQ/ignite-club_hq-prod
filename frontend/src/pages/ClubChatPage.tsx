@@ -107,7 +107,7 @@ import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
 import { useInitialChatNames } from "@/hooks/useInitialChatNames";
 import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { getCachedMessages, cacheMessages, shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
 import { consumeFromNotificationFlag } from "@/lib/notificationPreload";
@@ -205,6 +205,8 @@ export default function ClubChatPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
+  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(clubId, user?.id);
   const [searchParams] = useSearchParams();
   const openedFromNotificationRef = useRef<number | null>(
     clubId ? consumeFromNotificationFlag("club", clubId) : null,
@@ -604,7 +606,9 @@ export default function ClubChatPage() {
             // Newest-first page: the canister returns the newest MESSAGES_PER_PAGE
             // rows plus a backward cursor when older history remains.
             const page = await readIcpThreadPage(
-              () => withReadDeadline(listLiveLatestMessagesPage(ctx, clubId, null, MESSAGES_PER_PAGE), "Club messages", 20_000, signal),
+              () => withReadDeadline(listLiveLatestMessagesPage(ctx, clubId, null, MESSAGES_PER_PAGE, privateChatNames && !targetMessageId ? ids => {
+                if (!signal.aborted) onOpeningSenders(ids);
+              } : undefined), "Club messages", 20_000, signal),
               () => ensureLiveClubConversations(ctx, clubId),
               () => isLiveConversationAbsent(ctx, clubId),
             );
@@ -849,9 +853,8 @@ export default function ClubChatPage() {
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
-  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id, undefined, targetMessageId);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id, undefined, targetMessageId, openingSenderIds);
   const getPrivateProfile = usePrivateChatProfiles(clubId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
   const waitingForSenderNames = useInitialChatNames({

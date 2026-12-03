@@ -136,7 +136,7 @@ import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
 import { useInitialChatNames } from "@/hooks/useInitialChatNames";
 import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
 import {
@@ -192,6 +192,8 @@ export default function GroupChatPage() {
   const swipeBack = useSwipeBack();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
+  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(groupId, user?.id);
   const openedFromNotificationRef = useRef<number | null>(
     groupId ? consumeFromNotificationFlag("group", groupId) : null,
   );
@@ -617,6 +619,7 @@ export default function GroupChatPage() {
     pageSize: MESSAGES_PER_PAGE,
     supabaseClient: supabase,
     clubId: group?.club_id,
+    onOpeningSenders: privateChatNames ? onOpeningSenders : undefined,
   });
 
   // Scope key for the realtime edit/soft-delete reconciliation registry.
@@ -902,9 +905,8 @@ export default function GroupChatPage() {
       ...reactions.map(r => r.user_id),
     ].filter((id): id is string => !!id))];
   }, [localMessages, reactions]);
-  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], groupId, user?.id, reactions, targetMessageId);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], groupId, user?.id, reactions, targetMessageId, openingSenderIds);
   const getPrivateProfile = usePrivateChatProfiles(groupId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
   const waitingForSenderNames = useInitialChatNames({

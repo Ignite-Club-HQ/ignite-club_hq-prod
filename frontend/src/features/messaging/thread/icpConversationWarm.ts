@@ -4,6 +4,7 @@ import { warmLiveLatestMessagesPage } from "@/live/features/messaging";
 import { tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { groupChatReadScope } from "./groupChatScope";
 import { runFewAtATime } from "./icpTeamThreadPage";
+import { ICP_DIRECT_CONVERSATION_STALE_MS, icpDirectConversationKey, readIcpDirectConversation } from "./icpDirectConversation";
 import { ICP_DM_FIRST_PAGE_SIZE } from './chatPageLimits';
 
 export type WarmConversation =
@@ -29,7 +30,17 @@ export async function warmIcpConversations(queryClient: QueryClient, userId: str
         const [{ isAutomaticDevTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
           import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
         ]);
-        if (isAutomaticDevTarget(target)) return warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId));
+        if (isAutomaticDevTarget(target)) {
+          await Promise.all([
+            queryClient.prefetchQuery({
+              queryKey: icpDirectConversationKey(item.id, userId),
+              queryFn: () => readIcpDirectConversation(item.id, userId),
+              staleTime: ICP_DIRECT_CONVERSATION_STALE_MS,
+            }),
+            warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId)),
+          ]);
+          return;
+        }
       }
     }
     const scope = item.kind === "club" ? { clubId: item.id }

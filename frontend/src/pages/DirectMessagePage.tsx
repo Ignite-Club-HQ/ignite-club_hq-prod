@@ -29,6 +29,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { liveMessageRow } from "@/features/messaging/thread/liveMessageRow";
 import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
+import { ICP_DIRECT_CONVERSATION_STALE_MS, icpDirectConversationKey, readIcpDirectConversation } from "@/features/messaging/thread/icpDirectConversation";
 import { ICP_DM_FIRST_PAGE_SIZE } from '@/features/messaging/thread/chatPageLimits';
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
 import { useAuth } from "@/hooks/useAuth";
@@ -112,7 +113,7 @@ import { isChatEagerInvalidateEnabled, ensureSessionApplied } from "@/lib/chatEa
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { resolveAuthBackend } from "@/live/authBackendMode";
-import { getLiveDirectConversation, sendLiveMessage, updateLiveMessage, canLiveDmUser, isLiveDmAttachmentsDisabled, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
+import { sendLiveMessage, updateLiveMessage, canLiveDmUser, isLiveDmAttachmentsDisabled, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
 import { useIcpConversationPresence } from "@/hooks/useIcpConversationPresence";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { Principal } from "@icp-sdk/core/principal";
@@ -467,14 +468,12 @@ function DirectMessageThread() {
 
   // Fetch conversation details
   const { data: conversation, isLoading: conversationLoading, error: conversationError, refetch: retryConversation } = useQuery({
-    queryKey: ["dm-conversation", conversationId, user?.id, useIcpLab],
+    queryKey: useIcpLab ? icpDirectConversationKey(conversationId, user?.id) : ["dm-conversation", conversationId, user?.id, false],
     queryFn: async () => {
       if (!conversationId) return null;
       if (useIcpLab || resolveAuthBackend() === "icp") {
-        return withFeatureBackend("messaging", {
-          supabase: async () => { throw new Error("ICP conversation requires Internet Identity"); },
-          icp: ctx => getLiveDirectConversation(ctx, conversationId),
-        }, { shared: "person" });
+        if (!user?.id) throw new Error("ICP conversation requires Internet Identity");
+        return readIcpDirectConversation(conversationId, user.id);
       }
 
       const { data, error } = await supabase
@@ -487,7 +486,7 @@ function DirectMessageThread() {
       return data as DirectConversation;
     },
     enabled: !!conversationId && authReady,
-    staleTime: 5 * 60 * 1000,
+    staleTime: ICP_DIRECT_CONVERSATION_STALE_MS,
   });
 
   // Get the other participant's ID

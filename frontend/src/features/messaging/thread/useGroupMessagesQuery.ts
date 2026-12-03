@@ -41,6 +41,7 @@ interface UseGroupMessagesQueryOptions {
   pageSize: number;
   supabaseClient: GroupChatSupabaseClient;
   signal?: AbortSignal;
+  onOpeningSenders?: (ids: readonly string[]) => void;
 }
 
 /**
@@ -139,6 +140,7 @@ const fetchGroupMessages = async ({
   pageSize,
   supabaseClient,
   signal,
+  onOpeningSenders,
 }: Omit<UseGroupMessagesQueryOptions, "openedFromNotificationRef">): Promise<GroupMessagesQueryData> => {
   assertReadNotAborted(signal);
   markChatFetch();
@@ -284,7 +286,9 @@ const fetchGroupMessages = async ({
       assertReadNotAborted(signal);
       // Newest-first page: the canister returns the newest `pageSize` rows
       // plus a backward cursor when older history remains.
-      const page = await listLiveLatestMessagesPage(ctx, groupId, null, pageSize);
+      const page = await listLiveLatestMessagesPage(ctx, groupId, null, pageSize, onOpeningSenders && (ids => {
+        if (!signal?.aborted) onOpeningSenders(ids);
+      }));
       assertReadNotAborted(signal);
       prefetchMessagePolls(queryClient, page.messages, userId, { conversationId: groupId }, true, ctx);
       const olderCursor =

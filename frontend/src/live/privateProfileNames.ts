@@ -438,38 +438,35 @@ export async function refreshPrivateOwnClubNames(
 
 async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
   active();
+  const v2Scope = audience?.kind === 'club' && field === FIELD ? versionedClubNameScope(ctx, audience.resource) : undefined;
+  // The versioned reader independently authorizes the whole requested club
+  // batch and only returns copies that match their current originals.
+  const out = v2Scope && audience && v2Scope.authority.toText() === audience.authority.toText()
+    ? await readVersionedClubNames(ctx, subjects, audience, active) : new Map<string, string>();
+  active();
+  const missing = subjects.filter(subject => !out.has(subject));
+  if (!missing.length) return out;
+
   const { actor } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
   active();
-  // Speed: the club name key is the same for every member of the club, so
-  // fetch it at the same time as the locked names instead of afterwards.
-  // The server still checks membership on both requests; a refused early
-  // fetch falls back to the normal ordered fetch below.
+  // The legacy club key can overlap its ciphertext read outside OpenCloud DEV.
+  // DEV requests the paid key only for an authorized, returned shared copy.
   if (audience?.kind === 'app_admin') prewarmPiiVerificationKey(ctx);
-  // On OpenCloud DEV, request the paid key only for a returned shared copy.
-  const earlyClubKey = opencloudEnvironment() !== 'opencloud-dev' && audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && subjects.length > 0 && subjects.length <= 25 && new Set(subjects).size === subjects.length
-    ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, subjects, audience, active)).catch(() => undefined)
+  const earlyClubKey = opencloudEnvironment() !== 'opencloud-dev' && audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && missing.length <= 25 && new Set(missing).size === missing.length
+    ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, missing, audience, active)).catch(() => undefined)
     : undefined;
-  // Unlike a club, a directory can mix current shared copies with originals.
-  // The shared relay requires EVERY supplied subject to have a current copy;
-  // requesting it before inspecting ciphertext wastes a refused request and
-  // can hold a mixed page behind an unrelated person's missing copy.
   const rows = await unwrapCandid(
-    audience ? actor.get_private_profile_names_batch(subjects, audience) : actor.get_encrypted_pii_batch(subjects, field, "profile_display", "Read authorized personal details"),
+    audience ? actor.get_private_profile_names_batch(missing, audience) : actor.get_encrypted_pii_batch(missing, field, "profile_display", "Read authorized personal details"),
     "Read private display names",
   );
   active();
-  const wanted = new Set(subjects);
+  const wanted = new Set(missing);
   if (rows.some(row => row.field_id !== field || !wanted.has(row.pii_id)) || new Set(rows.map(row => row.pii_id)).size !== rows.length) throw new Error("Invalid private profile response.");
-  if (!rows.length) return new Map();
-  if (audience && rows.length !== subjects.length) throw new Error('Private-name audience did not authorize every candidate.');
-  const v2Scope = audience?.kind === 'club' && field === FIELD ? versionedClubNameScope(ctx, audience.resource) : undefined;
-  const out = v2Scope?.authority.toText() === audience?.authority.toText() && v2Scope && audience
-    ? await readVersionedClubNames(ctx, subjects, audience, active) : new Map<string, string>();
-  active();
-  const fallbackCache = rows.some(row => row.master_key_id === 'vetkey-ibe-v1' && !out.has(row.pii_id))
+  if (!rows.length) return out;
+  if (audience && rows.length !== missing.length) throw new Error('Private-name audience did not authorize every candidate.');
+  const fallbackCache = rows.some(row => row.master_key_id === 'vetkey-ibe-v1')
     ? devClubFallbackCache(ctx, audience, field) : undefined;
   const validRows = rows.filter(row => {
-    if (out.has(row.pii_id)) return false;
     if (row.master_key_id !== 'vetkey-ibe-v1') return true;
     const name = fallbackCache?.read(row.pii_id, row.ciphertext);
     if (!name) return true;
