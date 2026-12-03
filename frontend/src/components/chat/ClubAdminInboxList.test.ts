@@ -1,6 +1,7 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fetchClubAdminConversations } from "./ClubAdminInboxList";
 import { buildClubAdminInboxConversation } from "@/features/messaging/inbox/inboxConversationBuilders";
+import { readClubAdminInboxProfile } from "@/live/clubAdminInboxProfileHandoff";
 
 const mock = vi.hoisted(() => ({
   scope: vi.fn(), club: vi.fn(), memberships: vi.fn(), threads: vi.fn(), latest: vi.fn(), profiles: vi.fn(), legacy: vi.fn(),
@@ -30,6 +31,8 @@ beforeEach(() => {
     messages: [{ sender: { toText: () => id === "south-thread" ? "co-admin" : "member" }, body: "Hello", created_at_ms: 1_700_000_000_000n, attachment: [] }],
   }));
 });
+
+afterEach(() => vi.unstubAllEnvs());
 
 it("unlocks member and sender names for each exact club, with no general profile read", async () => {
   mock.profiles.mockImplementation(async (_ctx, _ids, relationship) => relationship.resource === "north"
@@ -112,4 +115,21 @@ it("uses the existing email database policies to find a member's own club-admin 
   expect(threads.map(thread => thread.id)).toEqual(["mine"]);
   expect(buildClubAdminInboxConversation({ conversation: threads[0], currentUserId: "viewer" }).name).toBe("North FC Admin");
   expect(mock.scope).not.toHaveBeenCalled();
+});
+
+it("hands off only the exact DEV inbox profile and discards it after a refused name read", async () => {
+  vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");
+  const id = "club-admin-north-member";
+  mock.memberships.mockReturnValue({ clubIds: ["north"] });
+  mock.threads.mockResolvedValue([{ id, member: "member" }]);
+  mock.profiles.mockResolvedValueOnce([{ account_id: "member", display_name: "Taylor", avatar_ref: ["avatar"] }])
+    .mockRejectedValueOnce(new Error("Club membership changed"));
+
+  await fetchClubAdminConversations("viewer");
+  expect(readClubAdminInboxProfile("viewer", id, "member")?.profile).toMatchObject({
+    id: "member", display_name: "Taylor", avatar_url: "avatar",
+  });
+  expect(readClubAdminInboxProfile("other-viewer", id, "member")).toBeUndefined();
+  await fetchClubAdminConversations("viewer");
+  expect(readClubAdminInboxProfile("viewer", id, "member")).toBeUndefined();
 });
