@@ -279,6 +279,8 @@ service : (Init) -> {
   register_group_placement : (GroupPlacement, nat64) -> (Result);
   release_deletion_lock : (text, nat64) -> (Result_2);
   reserve_group_media_growth : (text, text, text, nat64) -> (Result);
+  // Registers an existing club in its verified group without moving any data.
+  restore_existing_club_assignment : (text, text, text, nat64) -> (Result_5);
   seal_account_removal : (Request) -> (Result_17);
   seal_private_name_writer_window : (WriterRequest) -> (Result_2);
   // Governor-only, write-once: the identity coordinator allowed to fence.
