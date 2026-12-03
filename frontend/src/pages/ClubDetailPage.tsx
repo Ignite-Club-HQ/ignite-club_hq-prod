@@ -128,6 +128,16 @@ import { MISSING_NAME_RECHECK_MS } from "@/lib/missingNameRecheck";
 
 type ClubRole = "club_admin";
 
+type ClubMemberRoleRow = {
+  id: string;
+  user_id: string;
+  role: string;
+  team_id: string | null;
+  club_id: string | null;
+  profiles: ClubMemberEntry["profile"];
+  teams: { id: string; name: string } | null;
+};
+
 const clubRoleOptions: { value: ClubRole; label: string }[] = [
   { value: "club_admin", label: "Club Admin" },
 ];
@@ -385,14 +395,14 @@ export default function ClubDetailPage() {
   const [teamsExpanded, setTeamsExpanded] = useState<boolean | null>(null);
 
   // Only hydrate profiles when the member list is opened. The badge needs just the grants.
-  const memberRoles = useQuery({
+  const memberRoles = useQuery<ClubMemberRoleRow[]>({
     queryKey: usesIcpRoster
       ? ["club-members-roles", id, user?.id, "icp-profiles", rosterGrants?.map(grant => [grant.account_id, grant.team[0], grant.role])]
       : ["club-members-roles", id, "email"],
     meta: usesIcpRoster ? { persist: false } : undefined,
     refetchOnMount: "always",
-    refetchInterval: (query) => (usesIcpRoster && (query.state.data as Array<{ profiles?: { display_name?: string | null } | null }> | undefined)?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
-    queryFn: async ({ signal }) => {
+    refetchInterval: (query) => (usesIcpRoster && query.state.data?.some((row) => row?.profiles && !row.profiles.display_name) ? MISSING_NAME_RECHECK_MS : false),
+    queryFn: async ({ signal }): Promise<ClubMemberRoleRow[]> => {
       if (usesIcpRoster) {
         if (!id || !rosterGrants) throw new Error("Club roster unavailable");
         if (rosterGrants.length === 0) return [];
