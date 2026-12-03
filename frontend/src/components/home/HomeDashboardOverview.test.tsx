@@ -3,6 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { HomeDashboardOverview } from "./HomeDashboardOverview";
 
+vi.mock("./HomeClubWelcome", async () => {
+  const { HomeWelcomeSection } = await import("./HomeWelcomeSection");
+  return { HomeClubWelcome: HomeWelcomeSection };
+});
+
 vi.mock("@/components/HomeQuickActionsFab", () => ({
   HomeQuickActionsFab: () => <div>Mobile quick actions</div>,
 }));

@@ -1,5 +1,11 @@
 # Roadmap
 
+## Optional Home club banner — 3 December 2026
+- [x] Add admin-managed club banner photo and enabled setting, default off, through existing club/media authorization in both modes; additive DEV database table applied without club data writes.
+- [x] Show the selected club's enabled, resolved banner behind the Home welcome; retain compact fallback and My Ignite; existing branding/header unchanged.
+- [x] Validate 99 Home tests per mode, backend banner policy runtime, additive actor/migration compilation, 17-contract drift and four generated-contract checks; isolated phone/desktop light/dark rendering passes. PROD unchanged.
+- [ ] Confirm the new ICP methods are installed by the DEV publication and complete signed-in upload/save/reload and physical-phone acceptance; no usable member session is available here. Details: docs/home-banner-validation.md. The applied DEV-pinned SQL must receive release review before any PROD promotion; no migration history edits are authorized.
+
 ## Approved bounded multi-device extension — 1 December 2026
 - [ ] Wire exact signed additional-device approval and revocation into existing DEV settings; preserve replacement and native key custody.
 - [ ] Extend existing device-bound packages and fresh MLS generation setup for at most six devices of the same two humans, with coordinated online linking and old-session preservation until ready.

@@ -2017,6 +2017,19 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(GuardianMeta), 'Err' : IDL.Text })],
         [],
       ),
+    'read_account_get_home_banner' : IDL.Func(
+        [IDL.Text],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'image_url' : IDL.Opt(IDL.Text),
+              'enabled' : IDL.Bool,
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'read_account_get_link' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : Listing, 'Err' : IDL.Text })],
@@ -2977,6 +2990,11 @@ export const idlFactory = ({ IDL }) => {
     'save_club_term' : IDL.Func(
         [ClubTerm],
         [IDL.Variant({ 'Ok' : ClubTerm, 'Err' : IDL.Text })],
+        [],
+      ),
+    'save_home_banner' : IDL.Func(
+        [IDL.Text, IDL.Bool, IDL.Opt(IDL.Text)],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'save_pitch_formation' : IDL.Func(

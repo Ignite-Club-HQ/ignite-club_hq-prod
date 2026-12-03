@@ -11,7 +11,8 @@ import { DesktopActionBar } from "./DesktopActionBar";
 import ClubNewsSection from "./ClubNewsSection";
 import { HomeInitialSkeleton, HomeMyTeamsSkeleton } from "./HomeLoadingSkeletons";
 import { HomeWelcomeGetStarted } from "./HomeWelcomeGetStarted";
-import { HomeWelcomeSection } from "./HomeWelcomeSection";
+import { HomeClubWelcome } from "./HomeClubWelcome";
+import { canManageHomeBanner } from "./homeBannerPolicy";
 import { HomeGameTimerRuntime } from "./HomePitchBoardRuntime";
 
 const AccountRecoveryBanner = lazyWithRetry(() =>
@@ -114,10 +115,11 @@ export function HomeDashboardOverview({
 
   return (
     <>
-      <HomeWelcomeSection
+      <HomeClubWelcome
+        userId={userId}
+        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles)}
         activeClubId={activeClubFilter}
         activeClubName={activeClubName}
-        bannerUrl={null}
         greeting={
           namePending ? (
             <span className="inline-flex items-center gap-2">
