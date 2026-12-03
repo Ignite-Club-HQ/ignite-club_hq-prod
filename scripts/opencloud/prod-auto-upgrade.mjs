@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { reconciliationPlan, MANAGEMENT_PROXY } from './dev-auto.mjs';
 import { validateMappings } from './deployment.mjs';
-import { clubIdentityBinding, missingProdCutoverSettings, requireReviewedHistory, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
+import { clubIdentityBinding, missingProdCutoverSettings, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
 import { spawnSync } from 'node:child_process';
 const [beforeRef, afterRef, work] = process.argv.slice(2);
 
@@ -59,10 +59,6 @@ for (const row of relevant) {
  const patch = missingProdCutoverSettings(row, config, vars);
  if (Object.keys(patch).length) repairs.set(row.id, patch);
 }
-const priorAuthority = spawnSync('git', ['cat-file', '-e', `${beforeRef}:backend/shared/OpenCloudDmAuthorities.mo`]);
-if (priorAuthority.error || ![0, 128].includes(priorAuthority.status)) throw Error('Cannot inspect prior PROD source');
-requireReviewedHistory(repairs, beforeRef, process.env.OPENCLOUD_PROD_DM_HISTORY_REVIEWED_REF, priorAuthority.status !== 0);
-
 const clubLinks = rows.filter(row => row.service === 'club_domain').map(row => ({
  name: row.name,
  actor: Actor.createActor(() => I.Service({

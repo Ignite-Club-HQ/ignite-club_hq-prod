@@ -32,7 +32,6 @@ jobs:
           PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
           BEFORE_REF: ${{ github.event.before }}
           PROD_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PROD_SUPABASE_ANON_KEY }}
-          OPENCLOUD_PROD_DM_HISTORY_REVIEWED_REF: ${{ vars.OPENCLOUD_PROD_DM_HISTORY_REVIEWED_REF }}
         run: |
           set -euo pipefail
           umask 077

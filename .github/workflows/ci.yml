@@ -42,7 +42,7 @@ jobs:
       - name: Install pinned offline SQL parser for PROD PR
         if: github.base_ref == 'prod'
         run: python3 -m pip install pglast==7.22
-      - name: Validate the six approved database sources for PROD PR
+      - name: Validate the approved database sources for PROD PR
         if: github.base_ref == 'prod'
         run: |
           node --test scripts/supabase-safe-staging.test.mjs scripts/supabase-safe-apply.test.mjs scripts/supabase-safe-source-check.test.mjs

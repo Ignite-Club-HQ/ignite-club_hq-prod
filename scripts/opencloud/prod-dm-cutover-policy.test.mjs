@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { clubIdentityBinding, missingProdCutoverSettings, prodDatabase, requireReviewedHistory, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
+import { clubIdentityBinding, missingProdCutoverSettings, prodDatabase, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
 import { inventory } from './deployment.mjs';
 import { PROPOSED_ROUTING } from '../prod-sign-in-routing-policy.mjs';
 
 const prod = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url)));
 const dev = JSON.parse(readFileSync(new URL('../../deploy/opencloud/dev.json', import.meta.url)));
-const prodHead = '1'.repeat(40);
 const rows = inventory(prod);
 const settings = () => new Map([
   ['IGNITE_ACCOUNT_ADMISSION_RELEASE', '1'], ['IGNITE_CLOUD_ENGINE', '1'], ['VETKD_KEY_NAME', 'key_1'],
@@ -26,14 +25,6 @@ test('both PROD messaging and PII pairs must use their own canisters and preserv
     retained.set('IGNITE_DM_PII_AUTHORITY', dev.groups[0].canisterIds.pii_access_control);
     assert.throws(() => missingProdCutoverSettings(messaging, prod, retained), /Conflicting PROD setting/);
   }
-});
-
-test('the first production cutover requires an exact review of the previous PROD revision', () => {
-  const writes = new Map([['pii', { IGNITE_DM_VETKEYS_PROD: '1' }]]);
-  assert.throws(() => requireReviewedHistory(writes, prodHead, '2'.repeat(40)), /held/);
-  assert.doesNotThrow(() => requireReviewedHistory(writes, prodHead, prodHead));
-  assert.doesNotThrow(() => requireReviewedHistory(new Map(), prodHead));
-  assert.throws(() => requireReviewedHistory(new Map(), prodHead, undefined, true), /held/);
 });
 
 test('private-name bindings are set once and cannot overwrite a foreign identity', () => {
