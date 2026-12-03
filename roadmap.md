@@ -1,5 +1,10 @@
 # Roadmap
 
+## Files access from detail pages — 3 December 2026
+- [x] Clearly label existing scoped file actions as Club Files, Team Files and Competition Files on their respective pages; retain existing subscription and role checks, file storage and Home layout.
+- [x] Existing club/team action tests pass in both modes (five per mode), scoped destinations confirmed and preview compilation passes; existing subscription/role access remains unchanged. PROD unchanged.
+- [ ] Signed-in Club Files, Team Files and Competition Files navigation/readback: unavailable because the user-managed backend cannot provide a member session here.
+
 ## Optional Home club banner — 3 December 2026
 - [x] Add admin-managed club banner photo and enabled setting, default off, through existing club/media authorization in both modes; additive DEV database table applied without club data writes.
 - [x] Show the selected club's enabled, resolved banner behind the Home welcome; retain compact fallback and My Ignite; existing branding/header unchanged.

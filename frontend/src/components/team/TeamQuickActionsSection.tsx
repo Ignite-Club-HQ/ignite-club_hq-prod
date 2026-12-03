@@ -91,8 +91,8 @@ export function TeamQuickActionsSection({
     tiles.push({
       key: "vault",
       icon: FolderOpen,
-      label: "Vault",
-      to: vaultLocked ? undefined : `/vault?team=${teamId}`,
+      label: "Team Files",
+      to: vaultLocked ? undefined : `/vault?team=${encodeURIComponent(teamId)}`,
       locked: vaultLocked,
     });
   }
