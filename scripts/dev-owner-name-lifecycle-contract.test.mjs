@@ -10,8 +10,13 @@ const pii=read('frontend/src/live/privateProfileNames.ts');
 const source=read('frontend/src/live/devCrossGroupTeamNameRoute.ts');
 
 test('DEV-only, member-released, original-owner-signed name copy; no new cryptographic layer',()=>{
-  assert.match(owner,/if \(!isExactDevG2NameTarget\(ctx\.target\)\) return 'not-applicable'/);
-  assert.match(owner,/if \(!sharedClubNameEnforcementEnabled\(ctx\.target\)\) return 'pending-release'/);
+  assert.match(owner,/return opencloudEnvironment\(\) === 'opencloud-dev' && devClubNameReleaseTarget\(ctx\.target\)/);
+  assert.match(owner,/const cloudDev = openCloudDevOwnerNameTarget\(ctx\);\s*if \(!isExactDevG2NameTarget\(ctx\.target\) && !cloudDev\) return 'not-applicable'/);
+  assert.match(owner,/if \(!cloudDev && !sharedClubNameEnforcementEnabled\(ctx\.target\)\) return 'pending-release'/);
+  assert.match(owner,/const pinned = openCloudDevOwnerNameTarget\(ctx\) \? opencloudPinnedTarget\(\) : null/);
+  assert.match(owner,/client\.readSecureNameAuthority\(\)/);
+  assert.match(owner,/if \(authority\.toText\(\) !== pinned\.canisterIds\.pii_access_control\)/);
+  assert.match(owner,/if \(authority !== pinned\.canisterIds\.pii_access_control\) throw Error/);
   assert.match(owner,/await io\.readMember\(\)/);
   assert.match(owner,/parseExactOwnDevNameReference\(reference,principal\)/);
   assert.match(owner,/createDevCrossGroupTeamNameResolver\(ctx\)/);
@@ -21,7 +26,7 @@ test('DEV-only, member-released, original-owner-signed name copy; no new cryptog
   assert.match(owner,/uncertainWrites\.has\(key\) && !options\.explicitOwnerRetry/);
   assert.match(owner,/read_has_club_membership\(ctx\.identity\.getPrincipal\(\),club\)/);
   assert.match(source,/export function isExactDevG2NameTarget/);
-  assert.match(pii,/if \(ref\.subject === caller\) \{\s*\(await import\('\.\/ownPrivateName'\)\)\.rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*scheduleOwnClubNameBackfill\(ctx, caller, name\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
+  assert.match(pii,/if \(ref\.subject === caller\) \{\s*const \{ rememberOwnPrivateName \} = await import\('\.\/ownPrivateName'\);\s*guard\(\);\s*rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*schedulePrivateOwnClubNameBackfill\(ctx, caller, name\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
   assert.doesNotMatch(owner,/vetKdDeriveKey|register_pii\(|grantLivePiiRead|set_profile\(|register_conversion_name|supabase|sendNotification|localStorage/);
 });
 

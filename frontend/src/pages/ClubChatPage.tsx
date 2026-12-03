@@ -105,7 +105,9 @@ import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { fetchProfilesWithCache, fetchSingleProfileWithCache, getProfilesFromCache } from "@/lib/profileCache";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { getCachedMessages, cacheMessages, shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
 import { consumeFromNotificationFlag } from "@/lib/notificationPreload";
@@ -123,6 +125,7 @@ import { useChatStuckWatchdog } from "@/lib/chatStuckWatchdog";
 import { isChatEagerInvalidateEnabled, ensureSessionApplied } from "@/lib/chatEagerInvalidate";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { assertReadNotAborted, withReadDeadline } from "@/live/readDeadline";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
 import { readIcpThreadPage } from "@/features/messaging/thread/icpThreadRead";
 import { writeOnce } from "@/live/clubScope";
 import { ensureLiveClubConversations, isLiveConversationAbsent, listLiveLatestMessagesPage, listLiveReactions, sendLiveClubScopedMessage, updateLiveMessage } from "@/live/features/messaging";
@@ -202,6 +205,8 @@ export default function ClubChatPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
+  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(clubId, user?.id);
   const [searchParams] = useSearchParams();
   const openedFromNotificationRef = useRef<number | null>(
     clubId ? consumeFromNotificationFlag("club", clubId) : null,
@@ -580,7 +585,8 @@ export default function ClubChatPage() {
     return mapRows();
   };
 
-  const { data: messagesData, isLoading } = useQuery({
+  const privateMessages = privateThreadStorage();
+  const { data: messagesData, isLoading, isError: messagesReadFailed, refetch: retryMessages } = useQuery({
 
     queryKey: ["club-messages", clubId],
     queryFn: async ({ signal }) => {
@@ -600,7 +606,9 @@ export default function ClubChatPage() {
             // Newest-first page: the canister returns the newest MESSAGES_PER_PAGE
             // rows plus a backward cursor when older history remains.
             const page = await readIcpThreadPage(
-              () => withReadDeadline(listLiveLatestMessagesPage(ctx, clubId, null, MESSAGES_PER_PAGE), "Club messages", 20_000, signal),
+              () => withReadDeadline(listLiveLatestMessagesPage(ctx, clubId, null, MESSAGES_PER_PAGE, privateChatNames && !targetMessageId ? ids => {
+                if (!signal.aborted) onOpeningSenders(ids);
+              } : undefined), "Club messages", 20_000, signal),
               () => ensureLiveClubConversations(ctx, clubId),
               () => isLiveConversationAbsent(ctx, clubId),
             );
@@ -746,6 +754,7 @@ export default function ClubChatPage() {
     refetchOnMount: "always", // Force refetch on every mount so reactions/messages added while away are picked up (true is a no-op while staleTime is unmet)
     refetchOnWindowFocus: false,
     placeholderData: (prev: any) => {
+      if (privateMessages) return undefined;
       if (!clubId) return prev;
       const cachedMessages = getCachedClubMessages(clubId);
       // From-push freshness: prefer the just-preloaded localStorage cache
@@ -806,7 +815,8 @@ export default function ClubChatPage() {
     (!authReady && !hasMeaningfulLocal && !messagesData?.messages?.length) ||
     (isLoading && !messagesData && !hasMeaningfulLocal);
   // Latched: see useChatLoadingLatch — no skeleton regression after first paint.
-  const showLoading = useChatLoadingLatch(showLoadingRaw, clubId);
+  const showLegacyLoading = useChatLoadingLatch(showLoadingRaw, clubId);
+  const showLoading = privateMessages ? !messagesData && !messagesReadFailed : showLegacyLoading;
 
   // Android resume escape hatch: abort zombie GETs + re-issue the gating
   // queries while the page is stuck on a skeleton.
@@ -843,24 +853,32 @@ export default function ClubChatPage() {
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
-  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id, undefined, targetMessageId, openingSenderIds);
   const getPrivateProfile = usePrivateChatProfiles(clubId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, clubId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   
   // Reset scroll state when clubId changes
   useEffect(() => {
-    setLocalMessages(
-      clubId ? (reconcileMessages(reconcileScope, getCachedClubMessages(clubId)) as Message[]) : undefined,
-    );
+    if (!privateMessages) {
+      setLocalMessages(
+        clubId ? (reconcileMessages(reconcileScope, getCachedClubMessages(clubId)) as Message[]) : undefined,
+      );
+    }
     setInfiniteScrollEnabled(false);
 
     return () => {
       // Tombstones/patches are per-thread; drop them when leaving the thread.
       clearReconciliationScope(`club:${clubId ?? "none"}`);
     };
-  }, [clubId, reconcileScope]);
+  }, [clubId, reconcileScope, privateMessages]);
 
   // Virtuoso owns initial bottom-pin and reveal; flip the infinite-scroll
   // gate on as soon as we have any messages so older-page loads can begin.
@@ -1806,8 +1824,8 @@ export default function ClubChatPage() {
   });
 
   const filteredMessages = useMemo(
-    () => filterChatMessagesForSearch(localMessages, searchQuery),
-    [localMessages, searchQuery],
+    () => filterChatMessagesForSearch(localMessages ?? (privateMessages ? messages : undefined), searchQuery),
+    [localMessages, privateMessages, messages, searchQuery],
   );
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
@@ -1915,6 +1933,7 @@ export default function ClubChatPage() {
       {/* Header */}
       <ChatHeaderShell
         type="club"
+        showEncryptionStatus
         name={clubDisplayName || "Club"}
         sublabel={clubHeaderSublabel}
         avatarUrl={clubAvatarUrl}
@@ -2027,11 +2046,16 @@ export default function ClubChatPage() {
               <Skeleton key={i} className="h-16 w-3/4" />
             ))}
           </div>
-        ) : showLoading ? (
+        ) : waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />
             ))}
+          </div>
+        ) : privateMessages && messagesReadFailed && !messagesData ? (
+          <div role="status" className="flex items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
+            Could not load messages.
+            <Button variant="outline" size="sm" onClick={() => void retryMessages()}>Try again</Button>
           </div>
         ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
@@ -2110,7 +2134,6 @@ export default function ClubChatPage() {
                       readCount={readCounts[msg.id] || 0}
                       isLastMessage={index === arr.length - 1}
                       isLastOwnMessage={msg.author_id === user?.id && !arr.slice(index + 1).some((m: any) => m.author_id === user?.id)}
-                      isPending={msg.id.startsWith("queued-")}
                       contextId={clubId || ""}
                       isPinned={pinnedMessageIds.has(msg.id)}
                       canPin={!msg.id.startsWith("queued-")}

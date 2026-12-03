@@ -64,11 +64,15 @@ describe('Next Up pending secondary reads', () => {
     client.clear();
   });
 
-  it('starts avatar and count reads concurrently while the count remains pending', async () => {
+  it('starts one shared attendance read while personal RSVP is pending', async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><MemoryRouter><NextUpCarousel events={[event('a', 'club-a')]} /></MemoryRouter></QueryClientProvider>);
-    await waitFor(() => expect(state.reads).toContain('rsvps:limit:5'));
-    expect(client.getQueryState(['rsvp-summary', 'a', 'social'])?.status).toBe('pending');
+    await waitFor(() => {
+      expect(client.getQueryState(['rsvp-summary', 'a', 'social'])?.fetchStatus).toBe('fetching');
+      expect(client.getQueryState(['hero-rsvp', 'a', 'account-1'])?.fetchStatus).toBe('fetching');
+    });
+    expect(state.reads.filter(read => read.startsWith('rsvps:select:') && read.includes('children:child_id(name)'))).toHaveLength(1);
+    expect(state.reads).not.toContain('rsvps:limit:5');
     client.clear();
   });
 

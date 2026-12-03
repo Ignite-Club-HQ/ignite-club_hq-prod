@@ -132,7 +132,7 @@ export function IcpUploadPhotoSheet({
   // while the member is still choosing photos, so pressing Share only pays
   // for the upload itself.
   useEffect(() => {
-    if (!open || !clubId) return;
+    if (!open || !clubId || import.meta.env.IGNITE_LIVE_DEV_VERSIONED_GALLERY === '1') return;
     void (async () => {
       try {
         const { encryptClubMedia } = await import("@/live/piiVetKeys");
@@ -227,6 +227,7 @@ export function IcpUploadPhotoSheet({
     let noticeStatus = 'queued';
     let chatCardFailed = false;
     let heroUrl = "";
+    let refreshFeed: Promise<unknown> | undefined;
     const registeredAssetIds: string[] = [];
     try {
       await withFeatureBackend("media", {
@@ -247,9 +248,15 @@ export function IcpUploadPhotoSheet({
             // media_metadata canister validates storage_path length, and an
             // Internet Identity principal in the path pushes it over the
             // limit (register_asset fails with "Invalid asset").
-            const storagePath = `clubs/${clubId}/${Date.now()}-${Math.random()
+            const leaf = `${Date.now()}-${Math.random()
               .toString(36)
               .slice(2, 10)}.${mimeToExtension(mime)}`;
+            let storagePath = `clubs/${clubId}/${leaf}`;
+            if (import.meta.env.IGNITE_LIVE_DEV_VERSIONED_GALLERY === '1' &&
+                !isVideo && !teamId && !miniLeagueId && !competitionId && !defaultEventId) {
+              const { galleryUploadPath } = await import("@/live/versionedGallery");
+              storagePath = galleryUploadPath(ctx, clubId, leaf);
+            }
             const uploaded = await tryUploadMediaToBlobStore({
               context: ctx,
               storagePath,
@@ -322,6 +329,7 @@ export function IcpUploadPhotoSheet({
           // Every photo is published: end the "Uploading" state before the
           // chat card, notifications and Vault copies run.
           onPendingChange?.([]);
+          refreshFeed = finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined);
           const chat = async () => {
             if (!teamId || !registeredAssetIds.length) return;
             const { publishLiveGalleryChatCard } = await import('@/live/features/media');
@@ -351,7 +359,7 @@ export function IcpUploadPhotoSheet({
     } finally {
       notifyClubFreeUsageChanged(clubId);
       void queryClient.invalidateQueries({ queryKey: ['club-free-usage', clubId] });
-      await finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined);
+      await (refreshFeed ?? finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined));
       onPendingChange?.([]);
       setUploading(false);
     }

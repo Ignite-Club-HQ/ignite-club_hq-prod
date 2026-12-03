@@ -1226,6 +1226,7 @@ export default function BroadcastChatPage() {
       {/* Header */}
       <ChatHeaderShell
         type="broadcast"
+        showEncryptionStatus
         name="Announcements"
         sublabel="Official updates & news"
         onOpenDetails={() => setDetailsOpen(true)}
@@ -1334,7 +1335,6 @@ export default function BroadcastChatPage() {
                       readCount={readCounts[msg.id] || 0}
                       isLastMessage={index === arr.length - 1}
                       isLastOwnMessage={msg.author_id === user?.id && !arr.slice(index + 1).some((m: any) => m.author_id === user?.id)}
-                      isPending={msg.id.startsWith("queued-")}
                       contextId="broadcast"
                       groupedWithPrev={groupedWithPrev}
                       groupedWithNext={groupedWithNext}

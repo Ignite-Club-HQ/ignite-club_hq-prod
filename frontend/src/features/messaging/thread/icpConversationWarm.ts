@@ -1,8 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { warmLiveLatestMessagesPage } from "@/live/features/messaging";
+import { tryGetActiveIcpTarget } from "@/live/loadBackendRouting";
 import { groupChatReadScope } from "./groupChatScope";
 import { runFewAtATime } from "./icpTeamThreadPage";
+import { ICP_DIRECT_CONVERSATION_STALE_MS, icpDirectConversationKey, readIcpDirectConversation } from "./icpDirectConversation";
 import { ICP_DM_FIRST_PAGE_SIZE } from './chatPageLimits';
 
 export type WarmConversation =
@@ -22,6 +24,25 @@ const QUERY_KEY: Record<WarmConversation["kind"], string> = { club: "club-messag
 export async function warmIcpConversations(queryClient: QueryClient, userId: string, items: ReadonlyArray<WarmConversation>) {
   const queue = items.filter(item => !queryClient.getQueryData([QUERY_KEY[item.kind], item.id]));
   await runFewAtATime(queue, async item => {
+    if (item.kind === "dm") {
+      const target = tryGetActiveIcpTarget();
+      if (target?.networkKind === "cloud_engine") {
+        const [{ isNativeDmTarget, warmEncryptedDm }, { encryptedDmMailbox }] = await Promise.all([
+          import("@/live/privateChat/automaticSetup"), import("@/live/privateChat/encryptedPreviewMemory"),
+        ]);
+        if (isNativeDmTarget(target)) {
+          await Promise.all([
+            queryClient.prefetchQuery({
+              queryKey: icpDirectConversationKey(item.id, userId),
+              queryFn: () => readIcpDirectConversation(item.id, userId),
+              staleTime: ICP_DIRECT_CONVERSATION_STALE_MS,
+            }),
+            warmEncryptedDm(userId, item.id, encryptedDmMailbox(target, userId)),
+          ]);
+          return;
+        }
+      }
+    }
     const scope = item.kind === "club" ? { clubId: item.id }
       : item.kind === "group" ? groupChatReadScope(queryClient, userId, item.id, item.clubId)
       : { shared: "person" as const };

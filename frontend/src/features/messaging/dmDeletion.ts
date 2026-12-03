@@ -6,27 +6,6 @@ import { clearStoredChatDraft } from '@/hooks/useChatDraft';
 
 export type DmDeletionScope = 'me' | 'everyone';
 
-async function pruneEncryptedCopy(account: string, conversationId: string, cutoff: number): Promise<void> {
-  const [{ markDmDeletionCutoff }, memory, backup] = await Promise.all([
-    import('@/live/privateChat/deletionCutoffs'),
-    import('@/live/privateChat/encryptedPreviewMemory'),
-    import('@/live/privateChat/automaticSetup'),
-  ]);
-  markDmDeletionCutoff(account, conversationId, cutoff);
-  memory.clearEncryptedThread(account, conversationId);
-  try {
-    const connection = await backup.acquireAutomaticDevSetup(account, conversationId);
-    if (!connection) return;
-    try {
-      const progress = await connection.setup.advance();
-      if (progress.kind === 'ready') await progress.session.pruneHistory(cutoff);
-    } finally { connection.release(); }
-  } catch {
-    // The server and local cutoff still hide the old history. A later authorized
-    // open can prune the sealed copy without weakening the encryption session.
-  }
-}
-
 export async function deleteDmConversation(input: {
   userId: string;
   conversationId: string;
@@ -50,7 +29,8 @@ export async function deleteDmConversation(input: {
     },
   }, { conversationId });
 
-  await pruneEncryptedCopy(userId, conversationId, deletedAt);
+  const { invalidateDmConversation } = await import("@/live/privateChat/automaticSetup");
+  invalidateDmConversation(userId, conversationId);
   clearMessageCache('dm', conversationId);
   clearStoredChatDraft(conversationId);
   clearMessagesPageCache();

@@ -13,6 +13,10 @@ import { getLiveMyRoleGrants } from "@/live/features/membership";
 import { deriveLiveMemberships } from "@/live/features/homeFeed";
 import { getLiveClubProfile } from "@/live/features/club";
 import { listLiveClubAdminThreads, listLiveLatestMessagesPage } from "@/live/features/messaging";
+import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
+import { readRelationshipProfiles } from "@/live/relationshipProfileRead";
+import { capturePrivateProfileSession, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from "@/live/privateProfileSession";
+import { beginClubAdminInboxProfileHandoff } from "@/live/clubAdminInboxProfileHandoff";
 
 interface ClubAdminInboxListProps {
   /** Optional: limit to a single active club. */
@@ -35,6 +39,7 @@ export interface ClubAdminConversationRow {
   last_image: string | null;
   last_created_at: string | null;
   last_author_id: string | null;
+  last_author_name?: string | null;
 }
 
 export const clubAdminInboxQueryKey = (userId?: string | null, clubFilter?: string | null) => [
@@ -43,10 +48,10 @@ export const clubAdminInboxQueryKey = (userId?: string | null, clubFilter?: stri
   clubFilter ?? null,
 ] as const;
 
-export async function fetchClubAdminConversations(userId: string, clubFilter?: string | null): Promise<ClubAdminConversationRow[]> {
+export async function fetchClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
   // ICP mode: grants, threads, and previews all come from the canisters.
   if (isFeatureRoutedToIcp("messaging")) {
-    return fetchLiveClubAdminConversations(clubFilter);
+    return fetchLiveClubAdminConversations(userId, clubFilter, signal);
   }
   // Clubs where this user is a club_admin
   const { data: adminRoles } = await supabase
@@ -59,15 +64,19 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
     ...new Set((adminRoles || []).map((r) => r.club_id).filter(Boolean) as string[]),
   ];
   const filtered = clubFilter ? adminClubIds.filter((id) => id === clubFilter) : adminClubIds;
-  if (filtered.length === 0) return [];
-
-  const { data: convs } = await supabase
+  const selectThreads = () => supabase
     .from("club_admin_conversations")
-    .select("id, club_id, member_user_id, updated_at")
-    .in("club_id", filtered)
-    .order("updated_at", { ascending: false });
+    .select("id, club_id, member_user_id, updated_at");
+  const own = selectThreads().eq("member_user_id", userId);
+  const [ownResult, adminResult] = await Promise.all([
+    clubFilter ? own.eq("club_id", clubFilter) : own,
+    filtered.length ? selectThreads().in("club_id", filtered) : null,
+  ]);
+  if (ownResult.error) throw ownResult.error;
+  if (adminResult?.error) throw adminResult.error;
+  const convs = [...new Map([...(ownResult.data ?? []), ...(adminResult?.data ?? [])].map(row => [row.id, row])).values()];
 
-  if (!convs?.length) return [];
+  if (!convs.length) return [];
 
   const clubIds = [...new Set(convs.map((c) => c.club_id))];
   const memberIds = [...new Set(convs.map((c) => c.member_user_id))];
@@ -125,22 +134,21 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
 }
 
 /**
- * ICP counterpart of fetchClubAdminConversations: the caller's club_admin
- * grants from club_domain, their member admin threads from messaging_domain,
- * and each thread's latest message for the preview. Mirrors the Supabase
- * branch's rules — deleted/inactive clubs are dropped and threads with no
- * messages are hidden. Per-club failures skip that club instead of blanking
- * the whole inbox.
+ * Use current club membership to locate authorized admin threads and their
+ * previews. Deleted/inactive clubs and empty threads are omitted.
  */
-async function fetchLiveClubAdminConversations(clubFilter?: string | null): Promise<ClubAdminConversationRow[]> {
+async function fetchLiveClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
+  const sessionActive = capturePrivateProfileSession();
+  const publishHeaderProfile = beginClubAdminInboxProfileHandoff(userId);
   return withFeatureBackend("messaging", {
     supabase: async () => {
       throw new Error("unreachable: messaging routed to ICP");
     },
     icp: async (ctx) => {
+      if (ctx.identity.getPrincipal().toText() !== userId) throw new Error("Club admin inbox account changed");
       const grants = await getLiveMyRoleGrants(ctx);
-      const adminClubIds = deriveLiveMemberships(grants).clubAdminClubIds;
-      const clubIds = clubFilter ? adminClubIds.filter((id) => id === clubFilter) : adminClubIds;
+      const { clubIds: memberships } = deriveLiveMemberships(grants);
+      const clubIds = clubFilter ? memberships.filter((id) => id === clubFilter) : memberships;
       if (clubIds.length === 0) return [];
 
       // Club names/logos; drop soft-deleted or inactive clubs (grants survive
@@ -162,23 +170,22 @@ async function fetchLiveClubAdminConversations(clubFilter?: string | null): Prom
       );
       if (clubById.size === 0) return [];
 
-      // Every member thread per club, with its newest message. Raw candid
-      // message: snake_case fields, opt values as [] | [v].
-      const threads: Array<{ id: string; clubId: string; member: string; last: any | null }> = [];
+      // The canister restricts each result to the caller's current club role.
+      type LiveMessage = Awaited<ReturnType<typeof listLiveLatestMessagesPage>>["messages"][number];
+      const threads: Array<{ id: string; clubId: string; member: string; last: LiveMessage }> = [];
       await Promise.all(
         [...clubById.keys()].map(async (clubId) => {
           try {
             const clubThreads = await listLiveClubAdminThreads(ctx, clubId);
             await Promise.all(
               clubThreads.map(async (thread) => {
-                let last: any | null = null;
                 try {
                   const page = await listLiveLatestMessagesPage(ctx, thread.id, null, 1);
-                  last = page.messages[0] ?? null;
+                  const last = page.messages[0];
+                  if (last) threads.push({ id: thread.id, clubId, member: thread.member, last });
                 } catch {
                   // Preview unavailable — treat as empty (hidden below).
                 }
-                threads.push({ id: thread.id, clubId, member: thread.member, last });
               }),
             );
           } catch {
@@ -187,22 +194,51 @@ async function fetchLiveClubAdminConversations(clubFilter?: string | null): Prom
         }),
       );
 
-      // Hide empty threads (same rule as the Supabase branch).
-      const active = threads.filter((t) => t.last);
-      if (active.length === 0) return [];
+      if (threads.length === 0) return [];
 
-      const profilesMap = await fetchProfilesWithCache(active.map((t) => t.member));
+      const privateNames = privateClubNameDisplaysEnabled(ctx.target);
+      const legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
+      const clubProfiles = new Map<string, { id: string; display_name: string | null; avatar_url: string | null; expiresAt: number }>();
+      if (privateNames) {
+        const memberIdsByClub = new Map<string, Set<string>>();
+        for (const thread of threads) {
+          const ids = memberIdsByClub.get(thread.clubId) ?? new Set<string>();
+          if (thread.member !== userId) ids.add(thread.member);
+          const sender = thread.last.sender.toText();
+          if (sender !== userId) ids.add(sender);
+          memberIdsByClub.set(thread.clubId, ids);
+        }
+        await Promise.all([...memberIdsByClub].map(async ([clubId, members]) => {
+          const ids = [...members];
+          for (let i = 0; i < ids.length; i += 25) {
+            try {
+              const profiles = await readRelationshipProfiles(ctx, ids.slice(i, i + 25), { kind: "club", resource: clubId }, signal);
+              const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
+              for (const profile of profiles) clubProfiles.set(`${clubId}:${profile.account_id}`, {
+                id: profile.account_id, display_name: profile.display_name, avatar_url: profile.avatar_ref[0] ?? null, expiresAt,
+              });
+            } catch { /* Leave names from an unavailable club scope unresolved. */ }
+          }
+        }));
+      }
+      sessionActive();
+      signal?.throwIfAborted();
 
-      const rows = active.map((t) => {
+      const rows = threads.map((t) => {
         const club = clubById.get(t.clubId)!;
-        const profile = profilesMap.get(t.member);
+        const privateProfile = clubProfiles.get(`${t.clubId}:${t.member}`);
+        if (privateNames) publishHeaderProfile(t.id, t.clubId,
+          privateProfile ?? { id: t.member, display_name: null, avatar_url: null }, privateProfile?.expiresAt ?? 0);
+        const profile = privateNames ? privateProfile : legacyProfiles?.get(t.member);
         const attachment = t.last.attachment?.[0];
-        const createdAt = new Date(Number(t.last.created_at_ms)).toISOString();
+        const timestamp = new Date(Number(t.last.created_at_ms));
+        const createdAt = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : null;
+        const senderId = t.last.sender.toText();
         return {
           id: t.id,
           club_id: t.clubId,
           member_user_id: t.member,
-          updated_at: createdAt,
+          updated_at: createdAt ?? "",
           club_name: club.name,
           club_logo: club.logo,
           member_name: profile?.display_name || "Member",
@@ -211,21 +247,20 @@ async function fetchLiveClubAdminConversations(clubFilter?: string | null): Prom
           last_image:
             attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
           last_created_at: createdAt,
-          last_author_id: t.last.sender?.toText?.() ?? null,
+          last_author_id: senderId,
+          ...(privateNames ? { last_author_name: clubProfiles.get(`${t.clubId}:${senderId}`)?.display_name ?? null } : {}),
         };
       });
 
       // Most recent activity first (admin replies bump the thread to top).
-      rows.sort((a, b) => new Date(b.last_created_at).getTime() - new Date(a.last_created_at).getTime());
+      rows.sort((a, b) => (b.last_created_at ?? "").localeCompare(a.last_created_at ?? ""));
       return rows;
     },
   }, clubFilter ? { clubId: clubFilter } : { everyGroup: true, merge: (parts: ClubAdminConversationRow[][]) => parts.flat() });
 }
 
 /**
- * Lists incoming "Contact Club Admin" conversations for users who are a
- * club_admin of one or more clubs. Lets admins reply to messages members
- * sent via the home-screen "Contact Club" button.
+ * Displays sent Contact Club Admin threads and threads received as a club admin.
  */
 export default function ClubAdminInboxList({ clubFilter, withSectionHeader = false, conversations: providedConversations }: ClubAdminInboxListProps) {
   const { user } = useAuth();
@@ -237,7 +272,8 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
     staleTime: 30 * 1000,
     refetchInterval: 30 * 1000,
     refetchOnMount: "always",
-    queryFn: () => fetchClubAdminConversations(user!.id, clubFilter),
+    meta: { persist: !(isFeatureRoutedToIcp("messaging") && privateClubNameDisplaysEnabled()) },
+    queryFn: ({ signal }) => fetchClubAdminConversations(user!.id, clubFilter, signal),
   });
   const conversations = providedConversations ?? fetchedConversations;
 
@@ -255,6 +291,9 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
         </div>
       )}
       {conversations.map((conv) => {
+        const ownThread = conv.member_user_id === user?.id;
+        const title = ownThread ? `${conv.club_name} Admin` : conv.member_name;
+        const avatar = ownThread ? conv.club_logo : conv.member_avatar;
         const preview = conv.last_text?.trim()
           ? conv.last_text
           : conv.last_image
@@ -270,9 +309,9 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
               <CardContent className="flex items-center gap-3 p-3">
                 <div className="relative shrink-0">
                   <Avatar className="h-10 w-10">
-                    <AvatarImage src={conv.member_avatar || undefined} />
+                    <AvatarImage src={avatar || undefined} />
                     <AvatarFallback className="bg-secondary text-secondary-foreground">
-                      {conv.member_name.charAt(0).toUpperCase()}
+                      {title.charAt(0).toUpperCase()}
                     </AvatarFallback>
                   </Avatar>
                   <span className="absolute -bottom-0.5 -right-0.5 h-5 w-5 rounded-full bg-primary flex items-center justify-center border-2 border-background">
@@ -282,7 +321,7 @@ export default function ClubAdminInboxList({ clubFilter, withSectionHeader = fal
                 <div className="flex-1 min-w-0">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="truncate text-[15px] leading-tight font-semibold">
-                      {conv.member_name}
+                      {title}
                     </h3>
                     {conv.last_created_at && (
                       <span className="text-xs text-muted-foreground shrink-0">

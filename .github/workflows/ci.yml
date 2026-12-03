@@ -42,7 +42,7 @@ jobs:
       - name: Install pinned offline SQL parser for PROD PR
         if: github.base_ref == 'prod'
         run: python3 -m pip install pglast==7.22
-      - name: Validate the six approved database sources for PROD PR
+      - name: Validate the approved database sources for PROD PR
         if: github.base_ref == 'prod'
         run: |
           node --test scripts/supabase-safe-staging.test.mjs scripts/supabase-safe-apply.test.mjs scripts/supabase-safe-source-check.test.mjs
@@ -90,6 +90,10 @@ jobs:
         run: node --test scripts/test-club-roster-gate-source.test.mjs
       - name: Verify interactive player roster retry feedback
         run: npx vitest run --config vitest.legacy.config.mjs src/components/team/TeamMembersSection.test.tsx
+      - name: Verify email chat recipient membership and sign-in isolation
+        run: npm run test:single -- src/features/messaging/emailRecipientPicker.test.ts src/components/chat/chatSessionIsolation.test.tsx
+      - name: Verify shared chat encryption labels respect environment and sign-in mode
+        run: npm run test:single -- src/components/chat/ChatHeaderShell.test.tsx
       - name: Verify DEV Ted-U10 transfer read-only preflight contract
         run: node --test scripts/test-dev-ted-transfer-preflight.mjs
       - name: Test DEV Ted-U10 source/target preflight and transfer refusal

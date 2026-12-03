@@ -34,7 +34,7 @@ function getNativeStoreUrl() {
  * Must be placed inside AuthProvider.
  */
 export function PushNotificationManager() {
-  return usesDevIcpPush() ? <IcpDevPushManager /> : <ExistingPushNotificationManager />;
+  return usesDevIcpPush({ native: isNativePlatform() }) ? <IcpDevPushManager /> : <ExistingPushNotificationManager />;
 }
 
 function ExistingPushNotificationManager() {

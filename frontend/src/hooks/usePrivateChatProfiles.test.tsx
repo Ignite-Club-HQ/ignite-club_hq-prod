@@ -1,12 +1,77 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ read: vi.fn(), direct: vi.fn(), legacy: vi.fn(), routing: vi.fn() }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: async (_feature: string, providers: any, scope: unknown) => { mocks.routing(scope); return providers.icp({}); } }));
 vi.mock('@/live/chatRelationshipProfiles', () => ({ readChatRelationshipProfiles: mocks.read, readDirectChatProfiles: mocks.direct }));
 import { usePrivateChatProfiles } from './usePrivateChatProfiles';
 import { PRIVATE_PROFILE_DISPLAY_LIFETIME_MS, retirePrivateProfileSession } from '@/live/privateProfileSession';
+import { beginClubAdminInboxProfileHandoff, readClubAdminInboxProfile } from '@/live/clubAdminInboxProfileHandoff';
 beforeEach(() => { vi.resetAllMocks(); });
+afterEach(() => vi.unstubAllEnvs());
 describe('mounted private chat name lifetime', () => {
+  it('keeps an authorized name on screen while looking up only the new sender', async () => {
+    const first = { id: 'first', display_name: 'First sender', avatar_url: null };
+    const last = { id: 'last', display_name: 'New sender', avatar_url: null };
+    let finish: ((profiles: Map<string, typeof last>) => void) | undefined;
+    mocks.read.mockResolvedValueOnce(new Map([['first', first]]))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(({ ids }) => usePrivateChatProfiles('chat', 'viewer', ids, true), { initialProps: { ids: ['first'] } });
+    await waitFor(() => expect(hook.result.current('first')).toEqual(first));
+    hook.rerender({ ids: [] });
+    hook.rerender({ ids: ['first', 'last'] });
+    expect(hook.result.current('first')).toEqual(first);
+    expect(mocks.read.mock.calls[1][2]).toEqual(['last']);
+    await act(async () => finish?.(new Map([['last', last]])));
+    expect(hook.result.current('first')).toEqual(first);
+    expect(hook.result.current('last')).toEqual(last);
+  });
+
+  it('settles absent names only after the current relationship lookup finishes', async () => {
+    let finish!: (profiles: Map<string, never>) => void;
+    mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['missing'], true));
+    expect(hook.result.current.isResolved('missing')).toBe(false);
+    await act(async () => finish(new Map<string, never>()));
+    expect(hook.result.current.isResolved('missing')).toBe(true);
+    expect(hook.result.current.isResolved('someone-else')).toBe(false);
+    expect(hook.result.current('missing')).toBeNull();
+    const formerGetter = hook.result.current;
+    act(() => retirePrivateProfileSession());
+    expect(formerGetter.isResolved('missing')).toBe(false);
+  });
+
+  it('keeps the previous name during a renewal and clears it at the original deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const profile = { id: 'person', display_name: 'Authorized', avatar_url: null };
+      let finish: ((profiles: Map<string, typeof profile>) => void) | undefined;
+      mocks.read.mockResolvedValueOnce(new Map([['person', profile]]))
+        .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
+      await act(async () => vi.advanceTimersByTimeAsync(PRIVATE_PROFILE_DISPLAY_LIFETIME_MS - 1));
+      expect(mocks.read).toHaveBeenCalledTimes(2);
+      expect(hook.result.current('person')).toEqual(profile);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(hook.result.current('person')).toBeNull();
+      await act(async () => finish?.(new Map([['person', profile]])));
+      expect(hook.result.current('person')).toEqual(profile);
+      hook.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('retries a transient foreground read without requiring a viewport or focus change', async () => {
+    vi.useFakeTimers();
+    try {
+      const profile = { id: 'person', display_name: 'Authorized', avatar_url: null };
+      mocks.read.mockRejectedValueOnce(new Error('Network error')).mockResolvedValueOnce(new Map([['person', profile]]));
+      const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
+      await act(async () => vi.advanceTimersByTimeAsync(2_000));
+      expect(mocks.read).toHaveBeenCalledTimes(2);
+      expect(hook.result.current('person')).toEqual(profile);
+      hook.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
   it('expires foreground names and withholds them during refused reauthorization', async () => {
     vi.useFakeTimers();
     try {
@@ -24,8 +89,10 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockResolvedValue(new Map([['person', { id: 'person', display_name: 'Old session' }]]));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
     await waitFor(() => expect(hook.result.current('person')?.display_name).toBe('Old session'));
+    const priorGetter = hook.result.current;
     act(() => retirePrivateProfileSession());
     expect(hook.result.current('person')).toBeNull();
+    expect(priorGetter('person')).toBeNull();
     expect(mocks.read.mock.calls[0][3].aborted).toBe(true);
     act(() => { window.dispatchEvent(new Event('pageshow')); });
     expect(mocks.read).toHaveBeenCalledOnce();
@@ -46,6 +113,7 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockResolvedValueOnce(new Map([['person', { id: 'person', display_name: 'Allowed' }]])).mockRejectedValueOnce(new Error('Removed'));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true));
     await waitFor(() => expect(hook.result.current('person')?.display_name).toBe('Allowed'));
+    const priorGetter = hook.result.current;
     const state = vi.spyOn(document, 'visibilityState', 'get');
     try {
       state.mockReturnValue('hidden');
@@ -53,6 +121,7 @@ describe('mounted private chat name lifetime', () => {
       expect(hook.result.current('person')).toBeNull();
       state.mockReturnValue('visible');
       act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+      expect(priorGetter('person')).toBeNull();
       await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
       expect(hook.result.current('person')).toBeNull();
     } finally { state.mockRestore(); }
@@ -131,5 +200,68 @@ describe('mounted private chat name lifetime', () => {
     renderHook(() => usePrivateChatProfiles('chat', 'viewer', ids, true));
     await waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(1));
     expect(mocks.read.mock.calls[0][2]).toEqual(ids.slice(0, 100).sort());
+  });
+});
+
+describe('DEV club admin inbox profile handoff', () => {
+  const clubId = '12345678-1234-1234-1234-123456789012';
+  const member = { id: 'member', display_name: 'Taylor', avatar_url: 'avatar' };
+  const threadId = `club-admin-${clubId}-${member.id}`;
+
+  beforeEach(() => vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev'));
+
+  it('uses the authorized name on the first render and revalidates the header and visible names together', async () => {
+    let reject: (reason: Error) => void = () => {};
+    mocks.read.mockImplementationOnce(() => new Promise((_, deny) => { reject = deny; }));
+    beginClubAdminInboxProfileHandoff('viewer')(threadId, clubId, member, Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS);
+    const frames: (string | null | undefined)[] = [];
+    const hook = renderHook(() => {
+      const getProfile = usePrivateChatProfiles(threadId, 'viewer', ['member', 'other', 'member'], true);
+      frames.push(getProfile('member')?.display_name);
+      return getProfile;
+    });
+
+    expect(frames[0]).toBe('Taylor');
+    expect(hook.result.current('member')).toEqual(member);
+    expect(mocks.read).toHaveBeenCalledTimes(1);
+    expect(mocks.read.mock.calls[0][2]).toEqual(['member', 'other']);
+    await act(async () => reject(new Error('Club admin access removed')));
+    expect(hook.result.current('member')).toBeNull();
+    expect(readClubAdminInboxProfile('viewer', threadId, 'member')).toBeUndefined();
+  });
+
+  it('keeps the original expiry and refuses another account, member or thread', async () => {
+    vi.useFakeTimers();
+    try {
+      const publish = beginClubAdminInboxProfileHandoff('viewer');
+      publish(threadId, clubId, member, Date.now() + 250);
+      expect(readClubAdminInboxProfile('different-viewer', threadId, 'member')).toBeUndefined();
+      expect(readClubAdminInboxProfile('viewer', threadId, 'another-member')).toBeUndefined();
+      expect(readClubAdminInboxProfile('viewer', `${threadId}-other`, 'member')).toBeUndefined();
+      mocks.read.mockImplementationOnce(() => new Promise(() => {}));
+      const hook = renderHook(() => usePrivateChatProfiles(threadId, 'viewer', ['member'], true));
+      expect(hook.result.current('member')).toEqual(member);
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(hook.result.current('member')).toBeNull();
+      hook.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('discards pre-background and retired account handoffs and hides them outside DEV', () => {
+    const publish = beginClubAdminInboxProfileHandoff('viewer');
+    const deadline = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
+    publish(threadId, clubId, member, deadline);
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-prod');
+    expect(readClubAdminInboxProfile('viewer', threadId, 'member')).toBeUndefined();
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    act(() => window.dispatchEvent(new Event('pagehide')));
+    publish(threadId, clubId, member, deadline);
+    expect(readClubAdminInboxProfile('viewer', threadId, 'member')).toBeUndefined();
+    const current = beginClubAdminInboxProfileHandoff('viewer');
+    current(threadId, clubId, member, deadline);
+    expect(readClubAdminInboxProfile('viewer', threadId, 'member')?.profile).toEqual(member);
+    act(() => retirePrivateProfileSession());
+    current(threadId, clubId, member, deadline);
+    expect(readClubAdminInboxProfile('viewer', threadId, 'member')).toBeUndefined();
   });
 });

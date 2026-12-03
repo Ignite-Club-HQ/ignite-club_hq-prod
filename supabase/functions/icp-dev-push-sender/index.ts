@@ -8,13 +8,20 @@ import { createNativeFcmTransport } from './fcm.ts';
 import { nativeSenderSigningSeed } from './signing.ts';
 import { drainNativePush } from './drain.ts';
 
-// TEST and LIVE (each pinned to its own Supabase project and queue). Wake-ups are content-free: request bodies and parameters are never
-// used for recipients, tokens or text. ICP reservations are the sole authority.
-// LIVE covers the base group and the second member group; each queue only
-// hands out work once it has commissioned this sender's principal.
-const TARGETS: Record<string, string[]> = {
-  'https://ecsdwrarzfexssxtrymj.supabase.co': ['jfcdq-yiaaa-aaaal-qxloa-cai'], // TEST
-  'https://yabcfiuntwqjwvschnji.supabase.co': ['w263o-3aaaa-aaaai-ayesq-cai', 'zu4gk-vqaaa-aaaal-qxp5a-cai'], // LIVE base + g2
+// The project determines the exact queue/host pairs. Wake-ups carry no
+// notification data and a queue must commission this function's signer.
+const ICP_HOST = 'https://icp-api.io';
+const OPEN_CLOUD_DEV_HOST = 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net';
+const TARGETS: Record<string, Array<{ canisterId: string; host: string }>> = {
+  'https://ecsdwrarzfexssxtrymj.supabase.co': [
+    { canisterId: 'jfcdq-yiaaa-aaaal-qxloa-cai', host: ICP_HOST },
+    { canisterId: 'gxejc-2iaaa-aaac5-aadxq-cai', host: OPEN_CLOUD_DEV_HOST },
+    { canisterId: 'fouiy-qaaaa-aaac5-aad6a-cai', host: OPEN_CLOUD_DEV_HOST },
+  ],
+  'https://yabcfiuntwqjwvschnji.supabase.co': [
+    { canisterId: 'w263o-3aaaa-aaaai-ayesq-cai', host: ICP_HOST },
+    { canisterId: 'zu4gk-vqaaa-aaaal-qxp5a-cai', host: ICP_HOST },
+  ],
 };
 const HOST = Deno.env.get('SUPABASE_URL') ?? '';
 const QUEUES = TARGETS[HOST];
@@ -44,14 +51,20 @@ Deno.serve(async (req) => {
   try {
     const identity = Ed25519KeyIdentity.fromSecretKey(await nativeSenderSigningSeed(secret));
     const self = identity.getPrincipal();
-    const agent = await HttpAgent.create({ host: 'https://icp-api.io', identity });
     type Raw = {
       native_push_configuration(): Promise<{ worker: [] | [{ toText(): string }]; enabled: boolean }>;
       reserve_native_push(): Promise<{ Ok: [] | [Record<string, unknown>] } | { Err: string }>;
       settle_native_push(r: string, o: string): Promise<{ Ok: null } | { Err: string }>;
     };
-    const queues = QUEUES.map((canisterId) => ({ canisterId,
-      raw: Actor.createActor(factory as never, { agent, canisterId }) as unknown as Raw }));
+    const agents = new Map<string, ReturnType<typeof HttpAgent.create>>();
+    const queues = await Promise.all(QUEUES.map(async ({ canisterId, host }) => {
+      let agent = agents.get(host);
+      if (!agent) {
+        agent = HttpAgent.create({ host, identity, shouldSyncTime: false });
+        agents.set(host, agent);
+      }
+      return { canisterId, raw: Actor.createActor(factory as never, { agent: await agent, canisterId }) as unknown as Raw };
+    }));
     const configs = await Promise.all(queues.map(async (q) => {
       try { return (await q.raw.native_push_configuration()).worker[0]?.toText() === self.toText(); }
       catch { return false; }

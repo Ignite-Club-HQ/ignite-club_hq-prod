@@ -4,8 +4,9 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
-import { plan, MANAGEMENT_PROXY } from './dev-auto.mjs';
+import { reconciliationPlan, MANAGEMENT_PROXY } from './dev-auto.mjs';
 import { validateMappings } from './deployment.mjs';
+import { clubIdentityBinding, missingProdCutoverSettings, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
 import { spawnSync } from 'node:child_process';
 const [beforeRef, afterRef, work] = process.argv.slice(2);
 
@@ -39,46 +40,37 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 const expected=[MANAGEMENT_PROXY,config.controllers.owner,config.controllers.connectedIdentity,config.controllers.governor].sort();
 const verifyControllers=s=>{if(JSON.stringify(s.settings.controllers.map(p=>p.toText()).sort())!==JSON.stringify(expected))throw Error('Controller mismatch');};
 
-// Preflight all secure-name targets before any mutation.
-const repairs=new Map();
-const nameTargets=rows.filter(r=>['identity_access','pii_access_control'].includes(r.service));
-const g1=config.groups.find(g=>g.id==='g1');
-if(nameTargets.length!==3||!g1?.canisterIds?.pii_access_control)throw Error('Incomplete secure-name inventory');
-for(const t of nameTargets){
- const live=await status(t.id);verifyControllers(live);
- if(!live.module_hash.length)throw Error('Missing installed module '+t.name);
- const vars=new Map(live.settings.environment_variables.map(v=>[v.name,v.value]));
- const desired=t.service==='identity_access'
-  ? {IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE:'1',IGNITE_SECURE_ADULT_NAME_PII:g1.canisterIds.pii_access_control}
-  : {IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE:'1',IGNITE_SECURE_ADULT_NAME_IDENTITY:config.shared.identity_access};
- for(const [key,value] of Object.entries(desired)){
-  const state=!vars.has(key)?'missing':vars.get(key)===value?'correct':'different';
-  console.log('Secure-name settings '+t.name+' '+key+': '+state);
-  if(state==='different')throw Error('Conflicting secure-name setting '+t.name+' '+key);
-  if(state==='missing')repairs.set(t.id,desired);
- }
-}
+if (!/^[a-f0-9]{40}$/.test(beforeRef) || !/^[a-f0-9]{40}$/.test(afterRef) || /^0+$/.test(beforeRef) ||
+  afterRef !== process.env.GITHUB_SHA) throw Error('Explicit commit range required');
+const diff=spawnSync('git',['diff','--name-only',beforeRef,afterRef],{encoding:'utf8'});
+if(diff.status!==0)throw Error('Cannot determine changes');
 
-// Owner-approved (Paul, 30 Nov 2026): encrypted DMs open to all admitted PROD accounts.
-// Both PROD messaging services get the two chat switches before their code upgrade reloads them.
-const chatTargets=rows.filter(r=>r.service==='messaging_domain');
-if(chatTargets.length!==2)throw Error('Exact PROD messaging pair required');
-for(const t of chatTargets){
- const live=await status(t.id);verifyControllers(live);
- const vars=new Map(live.settings.environment_variables.map(v=>[v.name,v.value]));
- if(vars.get('IGNITE_ACCOUNT_ADMISSION_RELEASE')!=='1'||vars.get('IGNITE_ACCOUNT_SERVICE_IDENTITY')!==config.shared.identity_access)throw Error('Encrypted chats need admission on '+t.name);
- const desired={IGNITE_DEV_PRIVATE_CHAT_PILOT:'1',IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS:'1'};
- for(const [key,value] of Object.entries(desired)){
-  const state=!vars.has(key)?'missing':vars.get(key)===value?'correct':'different';
-  console.log('Encrypted-chat settings '+t.name+' '+key+': '+state);
-  if(state!=='correct')repairs.set(t.id,desired);
- }
+await verifyProdEmailRouting(config.supabase.url, process.env.PROD_SUPABASE_PUBLISHABLE_KEY);
+console.log('Bridgewater and Basket Range PROD email routing verified');
+const repairs = new Map();
+const relevant = rows.filter(row => ['identity_access','club_domain','messaging_domain','pii_access_control'].includes(row.service));
+if (relevant.length !== 7) throw Error('Incomplete PROD DM and private-name settings inventory');
+for (const row of relevant) {
+ const live = await status(row.id); verifyControllers(live);
+ if (live.module_hash.length !== 1) throw Error('Missing installed module ' + row.name);
+ const environment = live.settings.environment_variables;
+ const vars = new Map(environment.map(v => [v.name, v.value]));
+ if (vars.size !== environment.length) throw Error('Duplicate PROD environment setting ' + row.name);
+ const patch = missingProdCutoverSettings(row, config, vars);
+ if (Object.keys(patch).length) repairs.set(row.id, patch);
 }
+const clubLinks = rows.filter(row => row.service === 'club_domain').map(row => ({
+ name: row.name,
+ actor: Actor.createActor(() => I.Service({
+  read_group_opening_configuration: I.Func([], [I.Vec(I.Tuple(I.Text, I.Text))], []),
+  link_display_identity_authority: I.Func([P], [I.Variant({Ok:I.Null,Err:I.Text})], []),
+ }), {agent, canisterId: row.id}),
+}));
+for (const {actor} of clubLinks) clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access);
 
-if(!/^[a-f0-9]{40}$/.test(beforeRef)||! /^[a-f0-9]{40}$/.test(afterRef)||/^0+$/.test(beforeRef)||afterRef!==process.env.GITHUB_SHA)throw Error('Explicit commit range required');
-const diff=spawnSync('git',['diff','--name-only',beforeRef,afterRef],{encoding:'utf8'});if(diff.status!==0)throw Error('Cannot determine changes');
-const planned=plan(rows,diff.stdout.split('\n').filter(Boolean)).targets;
-for(const t of [...nameTargets,...chatTargets])if(repairs.has(t.id)&&!planned.some(x=>x.id===t.id))planned.push(t);
+// Reconcile the entire release, including services missed by earlier failed pushes.
+const planned=reconciliationPlan(rows,null).targets;
+
 const targets=planned.sort((a,b)=>Number(a.service==='identity_access')-Number(b.service==='identity_access')).map(t=>{
  const r=rows.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service&&x.scope===t.scope);
  const a=m.canisters.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service);
@@ -96,7 +88,18 @@ if(new Set(targets.map(t=>t.id)).size!==targets.length)throw Error('Duplicate ta
 const moduleHash=s=>Buffer.from(s.module_hash[0]??[]).toString('hex');
 const settings=s=>JSON.stringify({controllers:s.settings.controllers.map(p=>p.toText()).sort(),env:s.settings.environment_variables.map(v=>[v.name,v.value]).sort(),limit:String(s.settings.wasm_memory_limit)});
 const before=new Map();
-for(const t of targets){const s=await status(t.id);verifyControllers(s);if(!moduleHash(s))throw Error('Empty target '+t.name);before.set(t.id,s);if(repairs.has(t.id)&&t.service!=='identity_access'&&t.upgradePersistence!=='keep')throw Error('Secure-name repair requires keep persistence '+t.name);}
+for (const target of targets) {
+ const live = await status(target.id); verifyControllers(live);
+ if (!moduleHash(live)) throw Error('Empty target ' + target.name);
+ if (repairs.has(target.id) && target.service !== 'identity_access' && target.upgradePersistence !== 'keep') {
+  throw Error('PROD settings repair requires keep persistence ' + target.name);
+ }
+ if (relevant.some(row => row.id === target.id)) {
+  const patch = missingProdCutoverSettings(target, config, new Map(live.settings.environment_variables.map(v => [v.name, v.value])));
+  if (JSON.stringify(patch) !== JSON.stringify(repairs.get(target.id) ?? {})) throw Error('PROD settings changed during preflight ' + target.name);
+ }
+ before.set(target.id, live);
+}
 const Upgrade=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
 for(const t of targets){
  let old=before.get(t.id);
@@ -105,12 +108,12 @@ for(const t of targets){
   const live=await status(t.id);verifyControllers(live);
   if(settings(live)!==settings(old)||moduleHash(live)!==moduleHash(old))throw Error('Concurrent settings change '+t.name);
   const vars=new Map(live.settings.environment_variables.map(v=>[v.name,v.value]));
-  for(const [k,v] of Object.entries(repair)){if(vars.has(k)&&vars.get(k)!==v&&!(k.startsWith('IGNITE_DEV_PRIVATE_CHAT_')&&vars.get(k)==='0'))throw Error('Conflicting secure-name setting');vars.set(k,v);}
+  for(const [k,v] of Object.entries(repair)){if(vars.has(k)&&vars.get(k)!==v)throw Error('Conflicting PROD settings');vars.set(k,v);}
   const env=[...vars].map(([name,value])=>({name,value}));
   await call('update_settings',I.Record({canister_id:P,settings:I.Record({environment_variables:I.Opt(E)})}),{canister_id:pid(t.id),settings:{environment_variables:[env]}});
   const after=await status(t.id);verifyControllers(after);
   const actual=new Map(after.settings.environment_variables.map(v=>[v.name,v.value]));
-  if(actual.size!==vars.size||env.some(x=>actual.get(x.name)!==x.value)||moduleHash(after)!==moduleHash(old)||after.settings.wasm_memory_limit!==old.settings.wasm_memory_limit)throw Error('Secure-name settings readback mismatch');
+  if(actual.size!==vars.size||env.some(x=>actual.get(x.name)!==x.value)||moduleHash(after)!==moduleHash(old)||after.settings.wasm_memory_limit!==old.settings.wasm_memory_limit)throw Error('PROD settings readback mismatch');
   old=after;
  }
  if((!repair||t.service==='identity_access')&&moduleHash(old)===t.moduleSha256){console.log('Unchanged '+t.name);continue;}
@@ -122,4 +125,16 @@ for(const t of targets){
  await call('install_chunked_code',I.Record({mode:I.Variant({upgrade:I.Opt(Upgrade)}),target_canister:P,store_canister:I.Opt(P),chunk_hashes_list:I.Vec(I.Record({hash:B})),wasm_module_hash:B,arg:B,sender_canister_version:I.Opt(I.Nat64)}),{mode:{upgrade:[{skip_pre_upgrade:[false],wasm_memory_persistence:t.upgradePersistence==='keep'?[{keep:null}]:[]}]},target_canister:pid(t.id),store_canister:[],chunk_hashes_list:chunks,wasm_module_hash:Buffer.from(t.moduleSha256,'hex'),arg:new Uint8Array(t.arg),sender_canister_version:[]});
  if(moduleHash(await check())!==t.moduleSha256)throw Error('Upgrade hash mismatch '+t.name);
  console.log('Upgraded and verified '+t.name);
+}
+
+// Set-once display-only authority. An already bound foreign service fails preflight.
+for (const {name, actor} of clubLinks) {
+ if (!clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access)) {
+  const result = await actor.link_display_identity_authority(pid(config.shared.identity_access));
+  if (!('Ok' in result)) throw Error('PROD private-name binding refused ' + name + ': ' + result.Err);
+ }
+ if (!clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access)) {
+  throw Error('PROD private-name binding readback failed ' + name);
+ }
+ console.log('Private-name club identity verified ' + name);
 }

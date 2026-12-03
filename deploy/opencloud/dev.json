@@ -5,7 +5,8 @@
   "applicationKey": "ignite_dev_v2",
   "activation": {
     "lovableRouting": true,
-    "autoDeploy": true
+    "autoDeploy": true,
+    "threadVetKeys": true
   },
   "branch": "main",
   "networkKind": "cloud_engine",

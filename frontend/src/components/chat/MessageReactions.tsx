@@ -337,6 +337,7 @@ interface MessageReactionsDisplayProps {
   currentUserId?: string;
   onReactionClick: (type: string, reactionId?: string) => void;
   isOwn?: boolean;
+  showOwnReactionImmediately?: boolean;
 }
 
 export const MessageReactionsDisplay = memo(function MessageReactionsDisplay({
@@ -345,6 +346,7 @@ export const MessageReactionsDisplay = memo(function MessageReactionsDisplay({
   currentUserId,
   onReactionClick,
   isOwn = false,
+  showOwnReactionImmediately = false,
 }: MessageReactionsDisplayProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -367,12 +369,24 @@ export const MessageReactionsDisplay = memo(function MessageReactionsDisplay({
     }, 250);
   }, [reactions]);
 
-  if (!committed || committed.length === 0) return null;
+  // This member tapped the visible row. Show their intent (including a
+  // removal or rollback) now, while peer updates still wait for scroll idle.
+  const ownReaction = showOwnReactionImmediately && currentUserId
+    ? reactions.find(reaction => reaction.user_id === currentUserId) : undefined;
+  const committedOwnReaction = showOwnReactionImmediately && currentUserId
+    ? committed.find(reaction => reaction.user_id === currentUserId) : undefined;
+  const ownReactionChanged = ownReaction?.id !== committedOwnReaction?.id
+    || ownReaction?.reaction_type !== committedOwnReaction?.reaction_type;
+  const displayed = ownReactionChanged
+    ? [...committed.filter(reaction => reaction.user_id !== currentUserId), ...(ownReaction ? [ownReaction] : [])]
+    : committed;
 
-  const allUserIds = [...new Set(committed.map(r => r.user_id))];
+  if (displayed.length === 0) return null;
+
+  const allUserIds = [...new Set(displayed.map(r => r.user_id))];
 
   // Group reactions by type
-  const reactionCounts = committed.reduce((acc, r) => {
+  const reactionCounts = displayed.reduce((acc, r) => {
     if (!acc[r.reaction_type]) {
       acc[r.reaction_type] = { count: 0, reactions: [], userIds: [] };
     }
@@ -425,7 +439,7 @@ export const MessageReactionsDisplay = memo(function MessageReactionsDisplay({
       </PopoverTrigger>
       <AllReactionsContent
         messageId={messageId}
-        reactions={committed}
+        reactions={displayed}
         allUserIds={allUserIds}
         currentUserId={currentUserId}
         onReactionClick={onReactionClick}

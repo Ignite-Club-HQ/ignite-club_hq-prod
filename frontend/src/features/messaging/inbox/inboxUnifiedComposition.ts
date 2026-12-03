@@ -22,6 +22,7 @@ interface InboxPreviewSource {
   created_at?: unknown;
   image_url?: unknown;
   is_announcement?: unknown;
+  encrypted_thread_preview?: InboxPreviewMessage["encrypted_thread_preview"];
 }
 
 function normalizeInboxPreview(
@@ -35,6 +36,7 @@ function normalizeInboxPreview(
     created_at: typeof preview.created_at === "string" ? preview.created_at : "",
   };
   if (typeof preview.image_url === "string") normalized.image_url = preview.image_url;
+  if (preview.encrypted_thread_preview) normalized.encrypted_thread_preview = preview.encrypted_thread_preview;
   if (typeof preview.is_announcement === "boolean") {
     normalized.is_announcement = preview.is_announcement;
   }
@@ -71,11 +73,14 @@ interface AdminConversationRow {
   id: string;
   updated_at: string;
   member_name: string;
+  member_user_id?: string;
   member_avatar?: string | null;
   club_name?: string | null;
+  club_logo?: string | null;
   last_text?: string | null;
   last_image?: string | null;
   last_created_at?: string | null;
+  last_author_name?: string | null;
   last_author_id?: string | null;
 }
 
@@ -202,6 +207,7 @@ export function buildUnifiedInboxConversations(options: {
   adminRows.forEach((conversation) => rows.push(buildClubAdminInboxConversation({
     conversation,
     currentUserId: options.currentUserId,
+    unreadCount: options.unreadCounts?.groups?.[conversation.id],
   })));
 
   const supportAlreadyPresent = options.directMessages.some((conversation) =>

@@ -38,7 +38,7 @@ export const GLOBAL_DOMAINS = ['secret_workload_identity'] as const;
 const CHAT_PAGE = 500n;
 
 export async function sha256Hex(data: Uint8Array): Promise<string> {
-  const h = await crypto.subtle.digest('SHA-256', data);
+  const h = await crypto.subtle.digest('SHA-256', new Uint8Array(data));
   return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 

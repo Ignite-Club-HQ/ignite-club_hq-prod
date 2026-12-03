@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { getAvatarFallbackStyle, getAvatarInitial } from "@/lib/avatarColor";
 import { Button } from "@/components/ui/button";
-import { Clock, Check, ImagePlus, Loader2, Forward } from "lucide-react";
+import { Check, ImagePlus, Loader2, Forward, UserRound } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -341,8 +341,10 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
 
   const profile = getProfile(msg.author_id);
   const privateNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
-  const displayName = profile?.display_name || (privateNames ? null : msg.author?.display_name) || (privateNames ? "Member" : "Loading...");
+  const resolvedName = profile?.display_name || (privateNames ? null : msg.author?.display_name);
+  const displayName = resolvedName || "Member";
   const avatarUrl = profile?.avatar_url || (privateNames ? null : msg.author?.avatar_url) || undefined;
+  const isSending = msg.id.startsWith("temp-") || msg.id.startsWith("queued-");
   const frontierReaders = readFrontier[msg.id] || [];
   const fallbackReplyMessage = !msg.reply_to && msg.reply_to_id
     ? messagesById.get(msg.reply_to_id) ?? null
@@ -473,7 +475,7 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
                 className="text-[13px] font-semibold tracking-tight"
                 style={getAvatarFallbackStyle(displayName)}
               >
-                {getAvatarInitial(displayName)}
+                {resolvedName ? getAvatarInitial(resolvedName) : <UserRound className="h-4 w-4" aria-hidden="true" />}
               </AvatarFallback>
             </Avatar>
           )
@@ -483,11 +485,6 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
           {!isOwnMessage && !groupedWithPrev && (
             <div className="flex items-center gap-2 mb-1">
               <span className="text-[12px] font-semibold text-foreground/85 tracking-[-0.005em]">{displayName}</span>
-              {msg.id.startsWith("queued-") && (
-                <span className="flex items-center text-amber-500" title="Pending sync">
-                  <Clock className="h-3 w-3" />
-                </span>
-              )}
               <span className="text-[11px] text-muted-foreground/75 tabular-nums tracking-tight">
                 {format(new Date(msg.created_at), "HH:mm")}
                 {msg.edited_at ? <span className="opacity-70"> · Edited</span> : null}
@@ -638,22 +635,18 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
             <MessageContent text={msg.text} previewsOnly />
           </div>
 
-          {/* Unified two-block metadata to match Team chat (ChatMessage):
-              line 1 = timestamp + inline "Sent" indicator (always),
-              line 2 = reader avatars block (only when readers exist).
-              Keeping the same vertical footprint as Team is what lets the
-              shared `COMPOSER_GAP=32px` in ChatMessagesScroller land the
-              bottom-of-thread at the same visual offset across chat types. */}
-          {isOwnMessage && !groupedWithNext ? (
+          {/* Match the shared bubble's send status and reader-avatar layout. */}
+          {isOwnMessage && (!groupedWithNext || isSending) ? (
             <p className="text-[9.5px] leading-none text-muted-foreground/45 mt-0.5 flex items-baseline gap-1 justify-end whitespace-nowrap overflow-hidden tabular-nums tracking-tight pr-0.5">
+              {isSending && <MessageReadIndicator readCount={0} isOwn deliveryStatus="sending" />}
               <span>{format(new Date(msg.created_at), "HH:mm")}</span>
-              {msg.edited_at && frontierReaders.length > 0 ? <span className="opacity-70">· Edited</span> : null}
-              {frontierReaders.length === 0 ? (
-                <MessageReadIndicator readCount={readCounts[msg.id] || 0} isOwn={true} isEdited={!!msg.edited_at} />
-              ) : null}
+              {!isSending && msg.edited_at && frontierReaders.length > 0 && <span className="opacity-70">· Edited</span>}
+              {!isSending && frontierReaders.length === 0 && (
+                <MessageReadIndicator readCount={readCounts[msg.id] || 0} isOwn isEdited={!!msg.edited_at} />
+              )}
             </p>
           ) : null}
-          {isOwnMessage && frontierReaders.length > 0 ? (
+          {isOwnMessage && !isSending && frontierReaders.length > 0 ? (
             <div className="cursor-pointer self-end pr-0.5" onClick={() => setShowReadReceipts(true)}>
               <MessageReadAvatars readers={frontierReaders} isOwn={true} />
             </div>

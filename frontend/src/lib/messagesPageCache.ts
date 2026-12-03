@@ -1,4 +1,5 @@
 import { writeBoundedReadCache } from "./deviceCacheBudget";
+import { privateThreadStorage } from "@/live/threadEncryptionMode";
 // Cache for messages page list data - enables instant loading for returning users.
 //
 // IMPORTANT (Android WebView freeze fix):
@@ -120,6 +121,7 @@ function ensureMemCache(): void {
 }
 
 export function getCachedMessagesPageData(userId: string): Omit<MessagesPageCache, 'userId' | 'timestamp'> | null {
+  if (privateThreadStorage()) return null;
   ensureMemCache();
   if (!memCache || memCache.userId !== userId) return null;
   return {
@@ -138,6 +140,7 @@ export function getCachedMessagesPageData(userId: string): Omit<MessagesPageCach
 
 function writeToDiskNow(): void {
   pendingFlush = false;
+  if (privateThreadStorage()) return;
   if (!memCache) return;
   try {
     if (typeof localStorage === 'undefined') return;
@@ -186,6 +189,7 @@ export function cacheMessagesPageData(
     latestDMMessages?: Record<string, LatestMessage>;
   }
 ): void {
+  if (privateThreadStorage()) return;
   try {
     ensureMemCache();
     const existing: MessagesPageCache | null =

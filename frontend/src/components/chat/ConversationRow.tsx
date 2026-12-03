@@ -1,9 +1,9 @@
 import { memo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield, Loader2 } from "lucide-react";
+import { ChevronRight, BellOff, ImageIcon, Crown, Lock, EyeOff, Shield } from "lucide-react";
+import { directMessagePreview } from "@/features/messaging/inbox/directMessagePreview";
 
 /** Legacy cached labels from older builds; never shown as a preview. */
-const ENCRYPTED_PLACEHOLDER = /^\s*(\u{1F512}\s*)?(new )?encrypted message\s*$/iu;
 import { useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -25,6 +25,7 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 // Lazy import to avoid cycle if MessagePreview imports something heavy.
 import { MessagePreview } from "@/components/chat/MessagePreview";
 import { DmDeletionActions } from "@/components/chat/DmDeletionActions";
+import type { InboxPreviewMessage } from "@/features/messaging/inbox/inboxReadModel";
 
 
 export interface UnifiedConversationLike {
@@ -35,7 +36,7 @@ export interface UnifiedConversationLike {
   avatarUrl?: string | null;
   link: string;
   lastActivity: string;
-  lastMessage?: { text: string; author: string; created_at: string; image_url?: string | null; is_announcement?: boolean; encrypted_preview_loading?: boolean };
+  lastMessage?: InboxPreviewMessage;
   unreadCount: number;
   isMuted: boolean;
   isLocked?: boolean;
@@ -97,8 +98,9 @@ function ConversationRowImpl({
 
   // ICP: start loading the chat the moment a finger touches the row, so the
   // canister read is already underway when the chat page opens.
+  const encryptedSendStatus = item.dmData?.last_message?.encrypted_send_status;
   const handleWarm = useCallback(() => {
-    if (!user?.id || !isFeatureRoutedToIcp("messaging")) return;
+    if (!user?.id || encryptedSendStatus || !isFeatureRoutedToIcp("messaging")) return;
     const userId = user.id;
     if (item.type === "team") {
       void import("@/features/messaging/thread/icpTeamThreadPage")
@@ -111,7 +113,7 @@ function ConversationRowImpl({
     void import("@/features/messaging/thread/icpConversationWarm")
       .then(({ warmIcpConversations }) => warmIcpConversations(queryClient, userId, [{ kind, id: item.id } as never]))
       .catch(() => undefined);
-  }, [user?.id, item.type, item.id, queryClient]);
+  }, [user?.id, item.type, item.id, queryClient, encryptedSendStatus]);
 
   if (item.type === 'broadcast') {
     return (
@@ -230,6 +232,7 @@ function ConversationRowImpl({
 
   if (item.type === 'dm') {
     const conv = item.dmData;
+    const preview = directMessagePreview(conv?.last_message);
     const isOwn = conv?.last_message?.author_id === currentUserId;
     const isSupport = isIgniteSupportPeer(currentUserId, conv?.other_user?.id);
 
@@ -267,7 +270,8 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
+                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
@@ -275,16 +279,20 @@ function ConversationRowImpl({
                   </span>
                 ) : (
                   <span className="flex items-center gap-1.5">
-                    {isOwn && <span className="text-muted-foreground">You:</span>}
+                    {isOwn && (preview.text || conv?.last_message?.image_url) && <span className="text-muted-foreground">You:</span>}
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
-                      {conv?.last_message?.text && !ENCRYPTED_PLACEHOLDER.test(conv.last_message.text) ? stripMentionFormatting(conv.last_message.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text)) || conv?.last_message?.encrypted_message_count > 0 ? "Loading latest message…" : "Start a conversation"}
+                      {preview.text ? stripMentionFormatting(preview.text, eventTitleMap as any) :
+                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "" : "Start a conversation"}
                     </span>
-                    {(conv?.last_message?.encrypted_preview_loading || (conv?.last_message?.text && ENCRYPTED_PLACEHOLDER.test(conv.last_message.text))) && <Loader2 aria-label="Loading latest message" className="h-3.5 w-3.5 shrink-0 animate-spin text-muted-foreground motion-reduce:animate-none" />}
+                    {conv?.last_message?.encrypted_send_status === "failed" && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        Send failed
+                      </span>
+                    )}
                   </span>
                 )}
-              </p>
+              </p>}
             </div>
           </CardContent>
         </Card>
@@ -410,6 +418,7 @@ function ConversationRowImpl({
                   author={item.lastMessage?.author}
                   hasUnread={hasUnread}
                   fallback="No messages yet"
+                  encryptedThreadPreview={item.lastMessage?.encrypted_thread_preview}
                   eventTitles={eventTitleMap as any}
                   vaultFolderNames={vaultFolderNameMap as any}
                   vaultFileNames={vaultFileNameMap as any}
@@ -478,6 +487,7 @@ function ConversationRowImpl({
                   author={item.lastMessage?.author}
                   hasUnread={hasUnread}
                   fallback={item.type === 'club' ? "Club-wide announcements" : "No messages yet"}
+                  encryptedThreadPreview={item.lastMessage?.encrypted_thread_preview}
                   isAnnouncement={(item.lastMessage as any)?.is_announcement}
                   eventTitles={eventTitleMap as any}
                   vaultFolderNames={vaultFolderNameMap as any}
@@ -548,6 +558,7 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       al.author !== bl.author ||
       al.created_at !== bl.created_at ||
       al.image_url !== bl.image_url ||
+      al.encrypted_thread_preview !== bl.encrypted_thread_preview ||
       al.is_announcement !== bl.is_announcement
     ) return false;
   }
@@ -559,7 +570,10 @@ export const ConversationRow = memo(ConversationRowImpl, (a, b) => {
       ai.dmData?.other_user?.avatar_url !== bi.dmData?.other_user?.avatar_url ||
       ad?.author_id !== bd?.author_id ||
       ad?.text !== bd?.text ||
-      ad?.image_url !== bd?.image_url
+      ad?.image_url !== bd?.image_url ||
+      ad?.encrypted_send_status !== bd?.encrypted_send_status ||
+      ad?.encrypted_message_count !== bd?.encrypted_message_count ||
+      ad?.encrypted_preview_loading !== bd?.encrypted_preview_loading
     ) return false;
   }
   return true;

@@ -349,7 +349,7 @@ export async function getLaunchNotification(): Promise<any | null> {
 
 // Initialize native push notifications
 export async function initializeNativePush(userId: string): Promise<{ success: boolean; error?: string }> {
-  if (usesDevIcpPush()) {
+  if (usesDevIcpPush({ native: true })) {
     const { initializeDevIcpNativePush } = await import('@/live/icpNativePush');
     return initializeDevIcpNativePush(userId);
   }
@@ -620,7 +620,7 @@ export function setupNativePushListeners(
 
 // Unregister from push notifications
 export async function unregisterNativePush(userId: string): Promise<void> {
-  if (usesDevIcpPush()) {
+  if (usesDevIcpPush({ native: true })) {
     const { revokeDevIcpNativePush } = await import('@/live/icpNativePush');
     await revokeDevIcpNativePush();
     return;

@@ -1,4 +1,34 @@
 # Roadmap
+
+## Approved bounded multi-device extension — 1 December 2026
+- [ ] Wire exact signed additional-device approval and revocation into existing DEV settings; preserve replacement and native key custody.
+- [ ] Extend existing device-bound packages and fresh MLS generation setup for at most six devices of the same two humans, with coordinated online linking and old-session preservation until ready.
+- [ ] Preserve existing receipt arrays, all capacity limits, historical keys, deletion policy and legacy two-device clients; no held storage candidate reused.
+- [ ] Run focused cryptography, migration, regression and browser checks; verify DEV-only deployment and document physical-device acceptance blockers. No PROD merge.
+
+## Simplified DEV encryption assessment — 1 December 2026
+- Combined multi-device/scalability implementation stopped at Paul's request. Unfinished candidate remains isolated in .lovable/held/dev-encryption-multidevice-candidate.patch; no receipt index, sealed history pagination, capacity change or further architecture work is approved.
+- [x] Revalidate existing encryption, recovery, storage and deletion: 142 regressions per mode, eight compiled backend runtime modules, unchanged actor/migration chain, 13 Rust tests and 13 real-WASM groups each on desktop/phone emulation. Correct only the Rust test fixture's missing optional generation; application behavior unchanged.
+- [x] Assess minimum approved-device enrollment and existing MLS/session extensions: recommend bounded six-device setup via existing generation renewal, with device-bound packages and canonical signed linking; no online commits or implementation until approval.
+- [x] Assess modest capacity increases against existing array storage, 4 MiB state/recovery limits and per-canister bounds: technically feasible coordinated changes, but no measured safe new limit; keep all limits unchanged.
+- [x] Record the simplified assessment and manual acceptance requirements in docs/encryption/dev-minimum-change-assessment-2026-12-01.md; candidate hash unchanged, PROD and native workflows untouched.
+- [ ] Live authenticated and physical-device acceptance remains blocked on usable member sessions and owner test phones; automated checks cannot satisfy it.
+
+## Current DEV validation — 1 December 2026
+- [x] Confirm latest deployed encryption source b27312f54: DEV run 46605754999 backend/frontend successful; public website and exact reviewed WASM bytes read back. This request's type/test corrections await automatic main publication after save, not claimed deployed.
+- [x] Complete application/tooling/configured strict TypeScript checks, all eight private-chat backend runtime modules, 166 regressions per mode and 35 release checks; fix stale package assertion and typing failures without weakening checks.
+- [x] Audit simultaneous desktop/iOS/Android and native secure-store/Codemagic compatibility: one rostered device per participant; additive registry approval is not wired in frontend. Record minimum recommendations only, no architecture changes.
+- [ ] Real two-account existing-DM recovery acceptance: blocked on unavailable member sessions; physical phone checks require owner devices.
+- [x] Write final readiness evidence and manual DEV acceptance checklist in docs/dev-dm-encryption-final-check.md; PROD unchanged. Physical native keys and two live members remain owner acceptance blockers.
+
+## Coordinated DEV DM encryption and deletion — 1 December 2026
+- [x] Diagnose abandoned-challenge invalidation and same-segment admin alias checks; preserve PRs #1749–#1754. PR #1754 DEV workflow 46600117860 completed successfully for ee055af8e; no identifier/migration reimplementation.
+- [x] Implement explicit owner-confirmed replacement, immutable device validity, same-conversation generation renewal, retained historical ciphertext/sealed keys, bounded retries and background recovery. Close legacy-generation transport and web-vault shape regressions.
+- [x] Correct shared DM deletion authorization using the live global admin reader plus exact participant/fence checks; distinguish authority loss from actual role denial. No environment-specific exception or permission grants.
+- [x] Run 142 private-chat tests in each mode, 31 deployment/contract/asset checks, messaging/club compilation and additive migration checks, renewal/deletion/alias/role policies, and 13 real-MLS/browser-storage checks on desktop and phone emulation. Evidence: docs/dev-dm-encryption-final-check.md.
+- [x] Verify final encryption-source DEV publication: b27312f54 run 46605754999 source/backend/frontend all successful, website and fingerprinted encryption asset returned exact bytes; module hashes checked by upgrade job, no separate privileged readback. No PROD merge or mutation.
+- [ ] Complete real two-account DEV acceptance (names, replacement/recovery, deletion, both groups, supported origins and physical phones): no usable Internet Identity member session/physical device is available; the sign-in helper refuses this user-managed backend. Offline cryptographic checks are not live acceptance.
+- [x] Check option 1 for Paul's exact existing OpenCloud PROD login through protected action 46575285818 (2026-12-01): active unique account verified; identity, both insights services and both club services report app-admin true on both independent reads. No grants were needed or made; DEV, other accounts and deletion rules unchanged. Existing permission-policy tests: 6 passed. The reported deletion refusal is not explained by missing grants for this login; no delete was attempted.
 - [x] Correct existing-member search in the club invitation sheet and shared ICP search callers: bounded authorized roster names, ordinary members remain selectable, exact-role duplicates visible but disabled, empty/error states and retry. 74 focused checks pass in each mode; actual-sheet Chromium phone/desktop search and selection pass with fixtures. No sent records, permissions, settings or real emails changed. Inventory: docs/club-member-search-check.md.
 - [ ] Verify club invitation name search with existing signed-in DEV members; unavailable Internet Identity sessions block live acceptance.
 - [x] Keep last confirmed encrypted DM previews while newer messages load: confirmed-only memory previews, coalesced background unlock, actual message dates separate from latest activity/order, loading indicator and no false empty-conversation invitation. Live/all/DM/offline placeholder paths preserve loading metadata; encrypted text stays off disk. 96 focused checks pass in each mode; actual-row Chromium phone/desktop transitions pass. Read inventory: docs/confirmed-inbox-preview-check.md.

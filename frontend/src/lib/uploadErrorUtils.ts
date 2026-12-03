@@ -1,6 +1,15 @@
 const FRIENDLY_NETWORK_MESSAGE =
   "Couldn't reach the server — check your internet connection and try again.";
 
+const FRIENDLY_CLUB_STORAGE_MESSAGE =
+  "Your club's storage is full, so this image couldn't be uploaded. Ask a club admin to delete unused files or add more storage, then try again.";
+
+const STORAGE_QUOTA_PATTERNS = [
+  /storage[_\s-]*allowance[_\s-]*full/i,
+  /(?:storage[_\s-]*)?quota[_\s-]*exceeded/i,
+  /(?:club\s+)?storage\s+(?:limit|quota)\s+(?:reached|exceeded)/i,
+];
+
 // Raw connectivity errors from fetch / Android WebView / OkHttp that should
 // never be shown to users verbatim (e.g. "Unable to resolve host ...").
 const NETWORK_ERROR_PATTERNS = [
@@ -70,8 +79,20 @@ const extractRawMessage = (error: unknown): string => {
   return "";
 };
 
+export const isStorageQuotaExceededError = (error: unknown): boolean => {
+  const message = extractRawMessage(error);
+  if (STORAGE_QUOTA_PATTERNS.some((pattern) => pattern.test(message))) return true;
+  // Wrapped upload failures may keep the server refusal only in their cause.
+  const cause = error instanceof Error && "cause" in error ? error.cause : undefined;
+  return cause !== undefined && cause !== error
+    ? STORAGE_QUOTA_PATTERNS.some((pattern) => pattern.test(extractRawMessage(cause)))
+    : false;
+};
+
 export const getReadableUploadError = (error: unknown): string =>
-  toFriendlyIfNetworkError(extractRawMessage(error));
+  isStorageQuotaExceededError(error)
+    ? FRIENDLY_CLUB_STORAGE_MESSAGE
+    : toFriendlyIfNetworkError(extractRawMessage(error));
 
 export const isCancelledSelectionError = (error: unknown): boolean => {
   // Use the raw message so the network rewrite can't mask cancellation text.

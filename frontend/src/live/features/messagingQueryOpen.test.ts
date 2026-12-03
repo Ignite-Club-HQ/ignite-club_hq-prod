@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const decrypt = vi.hoisted(() => vi.fn());
+vi.mock("../threadEncryption", () => ({ decryptThreadRecord: decrypt }));
 
 const actor = {
   open_conversation_query: vi.fn(),
@@ -29,7 +32,54 @@ beforeEach(() => {
   __resetChatOpenTrace();
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("first-page quick read", () => {
+  it("starts the name work for the newest other senders while the encrypted page opens", async () => {
+    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", "1");
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      id: `message-${i}`,
+      conversation_id: "chat",
+      sequence: BigInt(i + 1),
+      body: "ignite-thread-v1:ciphertext",
+      sender: { toText: () => i === 29 ? "me" : `author-${i}` },
+    }));
+    actor.open_conversation_query.mockResolvedValueOnce({ Ok: {
+      ...bundle(30).Ok, page: { ...bundle(30).Ok.page, messages: rows },
+    } });
+    let finish!: () => void;
+    const delayingDecryption = new Promise<void>(resolve => { finish = resolve; });
+    decrypt.mockImplementation(async (_ctx, _canister, row) => {
+      await delayingDecryption;
+      return { ...row, body: "Readable" };
+    });
+    const onOpeningSenders = vi.fn();
+    let pageReady = false;
+    const page = listLiveLatestMessagesPage(ctx, "chat", null, 30, onOpeningSenders).then(result => {
+      pageReady = true;
+      return result;
+    });
+    await vi.waitFor(() => expect(onOpeningSenders).toHaveBeenCalledOnce());
+    expect(onOpeningSenders).toHaveBeenCalledWith(Array.from({ length: 24 }, (_, i) => `author-${28 - i}`));
+    expect(pageReady).toBe(false);
+    finish();
+    expect((await page).messages[0].body).toBe("Readable");
+  });
+
+  it("withholds opening sender hints on refusal or a mismatched conversation", async () => {
+    const onOpeningSenders = vi.fn();
+    actor.open_conversation_query.mockResolvedValueOnce({ Err: "Forbidden" });
+    actor.open_conversation.mockResolvedValueOnce({ Err: "Forbidden" });
+    await expect(listLiveLatestMessagesPage(ctx, "denied", null, 30, onOpeningSenders)).rejects.toThrow("Forbidden");
+
+    actor.open_conversation_query.mockResolvedValueOnce({ Ok: {
+      ...bundle(5).Ok, page: { ...bundle(5).Ok.page, messages: [{ id: "foreign", conversation_id: "different" }] },
+    } });
+    await listLiveLatestMessagesPage(ctx, "chat", null, 30, onOpeningSenders);
+    expect(onOpeningSenders).not.toHaveBeenCalled();
+  });
+
   it('isolates reactions and poll bundles even when mainnet and engine use the same conversation ID', async () => {
     const mainnet = { ...ctxShape, target: { host: 'https://mainnet.example.com', networkKind: 'public_mainnet', canisterIds: { messaging_domain: 'mainnet-chat' } } } as never;
     const engine = { ...ctxShape, target: { host: 'https://engine.example.com', networkKind: 'cloud_engine', canisterIds: { messaging_domain: 'engine-chat' } } } as never;

@@ -1,6 +1,7 @@
 import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
-import { isExactDevG2NameTarget, sharedClubNameEnforcementEnabled } from './devCrossGroupTeamNameRoute';
+import { devClubNameReleaseTarget, isExactDevG2NameTarget, sharedClubNameEnforcementEnabled } from './devCrossGroupTeamNameRoute';
+import { opencloudEnvironment, opencloudPinnedTarget } from './opencloudEnvironment';
 
 export type DevClubNameReadiness =
   | 'not-applicable' | 'pending-release' | 'pending-membership'
@@ -36,7 +37,12 @@ function bindToSession() {
   });
 }
 const fingerprint = (ctx: FeatureBackendContext, club: string) =>
-  `${ctx.target.host}|${ctx.target.canisterIds.identity_access}|${ctx.identity.getPrincipal().toText()}|${club}`;
+  JSON.stringify([ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.club_domain,
+    ctx.identity.getPrincipal().toText(), club]);
+
+function openCloudDevOwnerNameTarget(ctx: FeatureBackendContext) {
+  return opencloudEnvironment() === 'opencloud-dev' && devClubNameReleaseTarget(ctx.target);
+}
 
 /**
  * Called only AFTER an acknowledged ICP join/create receipt. The precondition
@@ -53,9 +59,10 @@ export async function reconcileConfirmedDevOwnerClubName(
   clubId: string,
   options: { explicitOwnerRetry?: boolean; io?: OwnerPreparation } = {},
 ): Promise<DevClubNameReadiness> {
-  if (!isExactDevG2NameTarget(ctx.target)) return 'not-applicable';
+  const cloudDev = openCloudDevOwnerNameTarget(ctx);
+  if (!isExactDevG2NameTarget(ctx.target) && !cloudDev) return 'not-applicable';
   if (!clubId || clubId.length > 64 || clubId.includes('/') || clubId.includes('\u001f')) return 'pending-membership';
-  if (!sharedClubNameEnforcementEnabled(ctx.target)) return 'pending-release';
+  if (!cloudDev && !sharedClubNameEnforcementEnabled(ctx.target)) return 'pending-release';
   bindToSession();
 
   const identity = ctx.identity, principal = identity.getPrincipal().toText();
@@ -122,6 +129,12 @@ export function lastConfirmedDevOwnerNameReadiness(ctx: FeatureBackendContext, c
 export async function afterConfirmedDevMembershipNameReadiness(
   ctx: FeatureBackendContext, club: string,
 ): Promise<DevClubNameReadiness> {
+  if (openCloudDevOwnerNameTarget(ctx)) {
+    // The membership is already committed. Start the same scoped repair on
+    // OpenCloud without making the join wait for PII or the vetKeys relay.
+    void reconcileConfirmedDevOwnerClubName(ctx, club).catch(() => undefined);
+    return 'pending-owner-check';
+  }
   let status: DevClubNameReadiness;
   try { status = await reconcileConfirmedDevOwnerClubName(ctx,club); }
   catch { status = 'pending-owner-check'; }
@@ -131,11 +144,12 @@ export async function afterConfirmedDevMembershipNameReadiness(
 }
 
 async function livePreparation(ctx: FeatureBackendContext, club: string): Promise<OwnerPreparation> {
+  const pinned = openCloudDevOwnerNameTarget(ctx) ? opencloudPinnedTarget() : null;
   const [{ connectLiveClubDomain }, { connectLiveIdentityAccessClientWithIdentity },
-    { createDevCrossGroupTeamNameResolver }, { readPrivateOwnProfileName, refreshPrivateOwnClubNames }] =
+    { readPrivateOwnProfileName, refreshPrivateOwnClubNames }] =
     await Promise.all([
       import('./domains'), import('./identityAccess'),
-      import('./devCrossGroupTeamNameRoute'), import('./privateProfileNames'),
+      import('./privateProfileNames'),
     ]);
   return {
     readMember: async () => {
@@ -144,10 +158,27 @@ async function livePreparation(ctx: FeatureBackendContext, club: string): Promis
     },
     readSavedReference: async () => {
       const { client } = await connectLiveIdentityAccessClientWithIdentity(ctx.target,ctx.identity);
-      try { return (await client.getProfile())?.display_name ?? null; }
+      try {
+        if (!pinned) return (await client.getProfile())?.display_name ?? null;
+        const [profile, authority] = await Promise.all([client.getProfile(), client.readSecureNameAuthority()]);
+        if (authority.toText() !== pinned.canisterIds.pii_access_control) {
+          throw Error('Pinned original name authority changed');
+        }
+        return profile?.display_name ?? null;
+      }
       finally { client.dispose(); }
     },
     unlockOriginal: async (reference,authority,active) => {
+      if (pinned) {
+        // Membership belongs to the joined club's group. Profile writes
+        // still belong to the base PII pinned by the signed identity service.
+        if (authority !== pinned.canisterIds.pii_access_control) throw Error('Pinned original name authority changed');
+        const source = { identity: ctx.identity, target: { ...ctx.target, canisterIds: pinned.canisterIds } };
+        const name = await readPrivateOwnProfileName(source, reference, { scheduleBackfill: false });
+        active();
+        return { name, source, confirm: async () => active() };
+      }
+      const { createDevCrossGroupTeamNameResolver } = await import('./devCrossGroupTeamNameRoute');
       const resolver = createDevCrossGroupTeamNameResolver(ctx);
       if (!resolver) throw Error('Pinned original name authority not available');
       const lease = await resolver(authority);

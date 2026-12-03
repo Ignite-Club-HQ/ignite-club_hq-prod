@@ -266,14 +266,14 @@ export default function NotificationsPage() {
     setIsPulling(false);
   }, [pullDistance, isRefreshing, handleRefresh]);
 
-  const { data: notifications, isLoading } = useQuery({
+  const { data: notifications, isLoading } = useQuery<Notification[]>({
     queryKey: notificationKeys.list(user?.id, activeClubFilter),
     queryFn: async () => {
       if (useIcpLab && user?.id) {
         return fixtureData.getLocalLabNotifications(user.id);
       }
 
-      return withFeatureBackend("notifications", {
+      return withFeatureBackend<Notification[]>("notifications", {
         supabase: async () => {
           const { data, error } = await supabase
             .from("notifications")

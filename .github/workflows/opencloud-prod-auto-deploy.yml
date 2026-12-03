@@ -31,6 +31,7 @@ jobs:
           PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
           PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
           BEFORE_REF: ${{ github.event.before }}
+          PROD_SUPABASE_PUBLISHABLE_KEY: ${{ vars.PROD_SUPABASE_ANON_KEY }}
         run: |
           set -euo pipefail
           umask 077

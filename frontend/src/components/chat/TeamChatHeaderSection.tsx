@@ -89,6 +89,7 @@ export function TeamChatHeaderSection({
     <>
       <ChatHeaderShell
         type="team"
+        showEncryptionStatus
         name={team.name}
         sublabel={teamHeaderSublabel}
         avatarUrl={team.logo_url || team.clubs?.logo_url}

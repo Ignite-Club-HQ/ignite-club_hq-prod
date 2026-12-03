@@ -1,9 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import devInventory from '../../../deploy/opencloud/dev.json';
 
-const flags=vi.hoisted(()=>({dev:true,released:false,retire:undefined as undefined | (()=>void)}));
+const flags=vi.hoisted(()=>({dev:true,released:false,cloud:false,retire:undefined as undefined | (()=>void)}));
 vi.mock('./devCrossGroupTeamNameRoute',()=>({
   isExactDevG2NameTarget:()=>flags.dev,
   sharedClubNameEnforcementEnabled:()=>flags.released,
+  devClubNameReleaseTarget:()=>flags.cloud,
+}));
+const calls = vi.hoisted(() => ({
+  member: vi.fn(), profile: vi.fn(), authority: vi.fn(), readOwn: vi.fn(), refresh: vi.fn(), dispose: vi.fn(),
+}));
+vi.mock('./domains', () => ({
+  connectLiveClubDomain: async () => ({ actor: { read_has_club_membership: calls.member } }),
+}));
+vi.mock('./identityAccess', () => ({
+  connectLiveIdentityAccessClientWithIdentity: async () => ({
+    client: { getProfile: calls.profile, readSecureNameAuthority: calls.authority, dispose: calls.dispose },
+  }),
+}));
+vi.mock('./privateProfileNames', () => ({
+  readPrivateOwnProfileName: calls.readOwn, refreshPrivateOwnClubNames: calls.refresh,
 }));
 vi.mock('./privateProfileSession',()=>({
   capturePrivateProfileSession:()=>()=>{},
@@ -33,7 +49,8 @@ const io=()=>({
   prepareClubCopy:vi.fn(async (_source:unknown,_name:string,_club:string,_active:()=>void)=>{}),
 });
 
-beforeEach(()=>{n++;flags.dev=true;flags.released=true;flags.retire?.();});
+beforeEach(()=>{n++;flags.dev=true;flags.released=true;flags.cloud=false;flags.retire?.();});
+afterEach(() => vi.unstubAllEnvs());
 
 describe('DEV owner club-name lifecycle after acknowledged membership',()=>{
   it('does not run any canister reads or writes while the release is disabled',async()=>{
@@ -117,5 +134,54 @@ describe('DEV owner club-name lifecycle after acknowledged membership',()=>{
     await vi.waitFor(()=>expect(f.prepareClubCopy).toHaveBeenCalledTimes(1));
     finish();
     expect(await Promise.all([a,b])).toEqual(['ready','ready']);
+  });
+});
+
+describe('OpenCloud DEV joins', () => {
+  const base = devInventory.groups[0].canisterIds.pii_access_control;
+  const cloudRef = `pii-display-name:v1:${base}:${caller}`;
+  function cloudContext() {
+    vi.clearAllMocks();
+    flags.dev = false;
+    flags.released = false;
+    flags.cloud = true;
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    const host = devInventory.apiHost;
+    vi.stubEnv('IGNITE_LIVE_ICP_HOST', host);
+    const ids = { ...devInventory.shared } as Record<string, string>;
+    for (const group of devInventory.groups) {
+      for (const [service, id] of Object.entries(group.canisterIds)) ids[`${group.id}_${service}`] = id;
+    }
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_IDS_JSON', JSON.stringify(ids));
+    calls.member.mockResolvedValue(true);
+    calls.profile.mockResolvedValue({ display_name: cloudRef });
+    calls.authority.mockResolvedValue({ toText: () => base });
+    calls.readOwn.mockResolvedValue('DEV member');
+    calls.refresh.mockImplementation(async (_source, _name, discover: () => Promise<string[]>) => {
+      expect(await discover()).toEqual([club]);
+    });
+    const scoped = ctx();
+    return { ...scoped, target: { ...scoped.target, host, canisterIds: devInventory.groups[1].canisterIds } };
+  }
+
+  it('repairs the joined club in the background using the pinned original PII authority', async () => {
+    const scoped = cloudContext();
+    expect(await afterConfirmedDevMembershipNameReadiness(scoped, club)).toBe('pending-owner-check');
+    await vi.waitFor(() => expect(calls.member).toHaveBeenCalledTimes(2));
+    expect(calls.readOwn).toHaveBeenCalledWith(expect.objectContaining({
+      identity: scoped.identity, target: expect.objectContaining({ canisterIds: expect.objectContaining({ pii_access_control: base }) }),
+    }), cloudRef, { scheduleBackfill: false });
+    expect(calls.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('requires a current member and refuses an original authority outside the pinned inventory', async () => {
+    const scoped = cloudContext();
+    calls.member.mockResolvedValueOnce(false);
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('pending-membership');
+    expect(calls.profile).not.toHaveBeenCalled();
+    calls.profile.mockResolvedValueOnce({ display_name: ref });
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('pending-source-verification');
+    expect(calls.readOwn).not.toHaveBeenCalled();
+    expect(calls.refresh).not.toHaveBeenCalled();
   });
 });

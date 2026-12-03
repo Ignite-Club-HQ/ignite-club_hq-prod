@@ -83,9 +83,6 @@ jobs:
           rm -f "$GOVERNOR_PEM_FILE.enc" "$GOVERNOR_PEM_FILE.pass"
           unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
           if [[ "$MODE" == routing-* ]]; then
-            npm install -g @icp-sdk/icp-cli@1.7.0 --no-audit --no-fund
-            icp identity import --from-pem "$GOVERNOR_PEM_FILE" --storage plaintext opencloud-governor
-            rm -f "$GOVERNOR_PEM_FILE"
             npx --yes tsx@4 scripts/opencloud/prod-routing-approval.mjs "${MODE#routing-}"
           else
             node scripts/opencloud/prod-commission.mjs deploy/opencloud/work/prod-candidate "$MODE"

@@ -10,12 +10,12 @@ import { describe, expect, it } from "vitest";
  */
 const icpMode = process.env.IGNITE_TEST_BACKEND_MODE === "icp";
 
+// Club promo redemption is on-chain and covered by UpgradePages.characterization.test.ts.
 const offchainHides = [
   ["AdMob settings", "pages/AdMobSettingsPage.tsx", "AdMob settings are unavailable in ICP lab mode"],
   ["temporary passwords", "pages/AdminTempPasswordPage.tsx", "Temporary passwords are unavailable in ICP lab mode"],
   ["application payment configuration", "pages/AppStripeSettingsPage.tsx", "Application payment configuration is unavailable in ICP lab mode"],
   ["subscription management", "pages/ClubUpgradePage.tsx", "Manage this subscription through the service where it was purchased."],
-  ["promo-code redemption", "pages/ClubUpgradePage.tsx", "Promo codes are not yet available for Internet Identity accounts."],
   ["fee payments", "pages/PayFeesPage.tsx", "Fee payments are unavailable in ICP lab mode"],
   ["password recovery", "pages/ResetPasswordPage.tsx", "Password recovery is unavailable in ICP lab mode"],
   ["reset-code verification", "pages/VerifyResetCodePage.tsx", "Reset-code verification is unavailable in ICP lab mode"],

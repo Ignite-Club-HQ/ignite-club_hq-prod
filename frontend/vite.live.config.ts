@@ -3,7 +3,6 @@ import { defineConfig, loadEnv } from "vite";
 import { visualizer } from "rollup-plugin-visualizer";
 import { testAssistantDiscoveryFiles } from "../scripts/test-assistant-discovery.mjs";
 // @ts-expect-error plain-JS Netlify function handlers have no type declarations
-// @ts-expect-error plain-JS Netlify function handlers have no type declarations
 import fetchLinkPreviewHandler from "./netlify/functions/fetch-link-preview.mjs";
 // @ts-expect-error plain-JS Netlify function handlers have no type declarations
 import registerClubBackendHandler from "./netlify/functions/register-club-backend.mjs";

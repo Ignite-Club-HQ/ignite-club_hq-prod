@@ -12,6 +12,7 @@ import type { LiveBlobRef } from "./mediaStorage";
 import { sha256Hex } from "./blobStoreProtocol";
 import { clubLogoUploadPath, isClubLogoUploadPath } from "./clubLogoUploadPath";
 import { checkLivePhotoUpload } from "./mediaPhotoAllowance";
+import { encryptVersionedGalleryPhoto, versionedGalleryClub } from "./versionedGallery";
 
 /**
  * Upload-side routing for media bytes: the mirror of resolveMediaSource on
@@ -94,6 +95,15 @@ export async function tryUploadMediaToBlobStore(args: {
   }
   await checkLivePhotoUpload(ctx, args.storagePath);
   const bytes = new Uint8Array(await args.file.arrayBuffer());
+  if (versionedGalleryClub(args.storagePath)) {
+    if (args.competitionId || args.lock === "own" || args.audience) throw new Error("Versioned gallery requires a shared club photo");
+    let ciphertext: Uint8Array;
+    try { ciphertext = await encryptVersionedGalleryPhoto(ctx, args.storagePath, bytes); }
+    finally { bytes.fill(0); }
+    return args.beforeUpload
+      ? uploadBytesToBlobStore(target, identity, args.storagePath, ciphertext, args.mime, args.beforeUpload)
+      : uploadBytesToBlobStore(target, identity, args.storagePath, ciphertext, args.mime);
+  }
   // Club photos (clubs/<clubId>/...) share one per-club lock when the
   // deployed canister supports it: no per-photo record, and readers need one
   // key per club per session. Others keep the per-photo lock.

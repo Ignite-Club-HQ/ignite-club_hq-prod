@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { activation, guard, plan, upgradeArgs, previewEnv, execute, summary } from './dev-auto.mjs';
+import { activation, guard, plan, reconciliationPlan, upgradeArgs, previewEnv, execute, summary } from './dev-auto.mjs';
 
 const config = JSON.parse(readFileSync(new URL('../../deploy/opencloud/dev.json', import.meta.url)));
 const peer = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url)));
@@ -10,11 +10,11 @@ const on = { ...config, activation: { lovableRouting: true, autoDeploy: true } }
 test('activation defaults off and explicit switches independently control DEV routing and deployment', () => {
   const off = { ...config, activation: {} };
   const autoOnly = { ...config, activation: { autoDeploy: true, lovableRouting: false } };
-  assert.deepEqual(activation(off), { lovableRouting: false, autoDeploy: false });
-  assert.deepEqual(activation(autoOnly), { lovableRouting: false, autoDeploy: true });
+  assert.deepEqual(activation(off), { lovableRouting: false, autoDeploy: false, threadVetKeys: false });
+  assert.deepEqual(activation(autoOnly), { lovableRouting: false, autoDeploy: true, threadVetKeys: false });
   assert.equal(previewEnv(off, 'k'), null);
   assert.equal(previewEnv(autoOnly, 'k'), null);
-  assert.deepEqual(activation(on), { lovableRouting: true, autoDeploy: true });
+  assert.deepEqual(activation(on), { lovableRouting: true, autoDeploy: true, threadVetKeys: false });
   assert.throws(() => activation({ activation: { autoDeploy: 'yes' } }));
 });
 
@@ -35,6 +35,7 @@ test('a group service change upgrades it in both groups; shared changes upgrade 
   const all = plan(rows, null).targets;
   assert.equal(all.length, 31); assert.equal(all[0].service, 'identity_access'); assert.equal(all.at(-1).service, 'shard_router');
   assert.equal(plan(rows, ['frontend/src/App.tsx']).frontend, true);
+  assert.equal(plan(rows, ['deploy/opencloud/dev.json']).frontend, true);
   assert.equal(plan(rows, ['frontend/src/a.test.ts']).frontend, false);
 });
 
@@ -64,4 +65,16 @@ test('switched-on preview uses the exact engine host and 32-canister inventory',
   assert.equal(env.IGNITE_LIVE_ICP_HOST, config.apiHost);
   assert.equal(Object.keys(JSON.parse(env.IGNITE_LIVE_OPENCLOUD_IDS_JSON)).length, 32);
   assert.equal(env.IGNITE_LIVE_II_DERIVATION_ORIGIN, `https://${config.shared.frontend}.icp.net`);
+});
+
+ test('release reconciliation includes both messaging groups even on unrelated or empty diffs', () => {
+  const rows = guard({ config, peer, branch: 'main' });
+  for (const files of [[], ['frontend/src/App.tsx'], ['backend/club_domain/src/main.mo'], null]) {
+    const p = reconciliationPlan(rows, files);
+    assert.equal(p.targets.length, 31);
+    assert.equal(new Set(p.targets.map(t => t.id)).size, 31);
+    assert.deepEqual(p.targets.filter(t => t.service === 'messaging_domain').map(t => t.name), ['g1_messaging_domain', 'g2_messaging_domain']);
+    assert.equal(p.frontend, plan(rows, files).frontend);
+  }
+  assert.throws(() => reconciliationPlan(rows.filter(t => t.name !== 'g2_messaging_domain'), []));
 });

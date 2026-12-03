@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect, useState, useRef, ReactNode, useCallback, useMemo, type Context } from "react";
+import { retireDmAccount } from "@/live/privateChat/automaticSetup";
+import { createContext, useContext, useEffect, useLayoutEffect, useState, useRef, ReactNode, useCallback, useMemo, type Context } from "react";
 import { markMountedAuthProvider } from "@/live/authBackendMode";
 import { rememberSuccessfulAuthMethod } from "@/lib/authExperience";
 import { User, Session } from "@supabase/supabase-js";
@@ -1432,17 +1433,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   const principal = session?.principal ?? null;
   const [signingOut, setSigningOut] = useState(false);
   const signingOutRef = useRef(false);
-  useEffect(() => {
-    if (!principal || signingOut) return;
-    let retired = false;
-    let stop: (() => void) | undefined;
-    void import('@/live/privateChat/automaticSetup').then(module => {
-      if (!retired) stop = module.startAutomaticDevEncryption(principal);
-      // Warm the browser cache with the encryption engine so the first DM opens fast.
-      if (!retired) void import('@/live/privateChat/mlsWorkerClient').then(m => m.prewarmPrivateChatEngine()).catch(() => undefined);
-    }).catch(() => console.warn('[Auth] DEV encryption preparation is unavailable'));
-    return () => { retired = true; stop?.(); };
-  }, [principal, signingOut]);
+  useLayoutEffect(() => () => retireDmAccount(principal), [principal]);
   // Real identity profile resolved from the identity_access canister
   // (Stage B of the ICP-only cutover). Starts from the per-principal
   // localStorage cache for instant render, then refreshes from the canister.
@@ -1794,6 +1785,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       const { withEncryptedSendLogout } = await import('@/live/privateChat/sendLogout');
       await withEncryptedSendLogout(principal ?? '', async () => {
       setSigningOut(true);
+      retireDmAccount(principal);
       // Retire mounted pages before clearing queries/delegations. Otherwise
       // their still-enabled observers restart reads as the identity disappears.
       ++icpProfileRequestRef.current;
@@ -1801,7 +1793,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       try {
       await queryClient.cancelQueries();
       const { usesDevIcpPush } = await import('@/live/icpPushMode');
-      if (usesDevIcpPush()) {
+      if (usesDevIcpPush({ native: true })) {
         const [{ revokeDevIcpNativePush }, { clearDevIcpPushTaps }] = await Promise.all([
           import('@/live/icpNativePush'), import('@/live/icpPushTap'),
         ]);

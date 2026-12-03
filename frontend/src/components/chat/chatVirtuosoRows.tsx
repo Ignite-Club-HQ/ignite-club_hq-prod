@@ -273,15 +273,18 @@ function CachedMeasureRow({
  * — for every visible row on every prepend, producing the "21 renders / 1.5s"
  * key churn observed in production telemetry.
  *
- * This adapter takes ONLY the message reference as a memo key; the real
- * `renderItem`, the index map, and the messages array are read from refs so
- * an updated parent closure does not invalidate every row. The result: a row
- * only re-renders when its OWN message reference changes (edit, reaction,
- * read-receipt update — all already produce a fresh message object via the
- * upstream cache).
+ * Read the renderer, indices and messages from stable refs. Memoization
+ * checks this row's layout, reactions and action availability so unrelated
+ * parent updates do not redraw a visible row.
  */
+type ChatRowMessage = {
+  id: string;
+  reactions?: readonly { id?: string; user_id?: string; reaction_type?: string; emoji?: string }[] | null;
+  encryptedActionsDisabled?: boolean;
+};
+
 type ChatRowAdapterProps = {
-  message: { id: string };
+  message: ChatRowMessage;
   signature: string;
   renderItemRef: React.MutableRefObject<
     (message: any, index: number, arr: any[]) => React.ReactNode
@@ -294,6 +297,17 @@ type ChatRowAdapterProps = {
 // Private labels are mounted state, not message properties/signatures. Context
 // invalidates memoized rows on disclosure/revocation without persisting names.
 export const ChatPrivateProfileRevision = createContext<unknown>(undefined);
+
+function sameRowReactions(previous: ChatRowMessage["reactions"], next: ChatRowMessage["reactions"]) {
+  if (previous === next) return true;
+  const prior = previous ?? [];
+  const incoming = next ?? [];
+  return prior.length === incoming.length && prior.every((reaction, index) => {
+    const updated = incoming[index];
+    return reaction?.id === updated?.id && reaction?.user_id === updated?.user_id
+      && reaction?.reaction_type === updated?.reaction_type && reaction?.emoji === updated?.emoji;
+  });
+}
 
 export const ChatRowAdapter = memo(
   function ChatRowAdapter({
@@ -326,14 +340,11 @@ export const ChatRowAdapter = memo(
       </DebugRowProbe>
     );
   },
-  // Skip re-render unless THIS row's layout-affecting signature changed.
-  // Using signature equality (not message reference) means upstream churn —
-  // read-receipt merges, profile-cache refreshes, prepend-page object
-  // re-spreading — no longer re-renders every visible row. Only edits,
-  // reactions, link-preview hydration, neighbour-grouping changes etc.
-  // (anything chatRowSignature captures) trigger a real re-render.
-  // Ref props are stable for the lifetime of the parent component.
-  (prev, next) => prev.signature === next.signature && prev.message.id === next.message.id,
+  // Compare reactions separately from the height cache. Replacing one
+  // reaction can preserve row height while changing the emoji and actions.
+  (prev, next) => prev.signature === next.signature && prev.message.id === next.message.id
+    && prev.message.encryptedActionsDisabled === next.message.encryptedActionsDisabled
+    && sameRowReactions(prev.message.reactions, next.message.reactions),
 );
 
 /**

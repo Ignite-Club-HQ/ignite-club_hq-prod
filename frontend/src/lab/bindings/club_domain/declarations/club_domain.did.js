@@ -311,7 +311,7 @@ export const idlFactory = ({ IDL }) => {
   });
   const Cell = IDL.Record({ 'value' : Value, 'name' : IDL.Text });
   const Row = IDL.Vec(Cell);
-  const Result__2 = IDL.Record({ 'hasMore' : IDL.Bool, 'rows' : IDL.Vec(Row) });
+  const Result__3 = IDL.Record({ 'hasMore' : IDL.Bool, 'rows' : IDL.Vec(Row) });
   const Claimed = IDL.Record({
     'principal' : IDL.Principal,
     'claimed_ms' : IDL.Nat64,
@@ -614,6 +614,14 @@ export const idlFactory = ({ IDL }) => {
     'link' : IDL.Opt(Link),
     'revision' : IDL.Nat64,
   });
+  const Kind = IDL.Variant({ 'names' : IDL.Null, 'photos' : IDL.Null });
+  const Scope = IDL.Record({ 'club' : IDL.Text, 'kind' : Kind });
+  const Plan = IDL.Record({
+    'previous' : IDL.Nat64,
+    'recipients' : IDL.Vec(IDL.Principal),
+    'current' : IDL.Opt(IDL.Nat64),
+  });
+  const Result__2_2 = IDL.Variant({ 'Ok' : Plan, 'Err' : IDL.Text });
   const Request__1 = IDL.Record({
     'account_id' : IDL.Text,
     'inventory_digest' : IDL.Vec(IDL.Nat8),
@@ -634,6 +642,15 @@ export const idlFactory = ({ IDL }) => {
     'club_id' : IDL.Text,
     'season_status' : IDL.Text,
   });
+  const Submission = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'recipient' : IDL.Principal,
+  });
+  const Personal = IDL.Record({
+    'ciphertext' : IDL.Vec(IDL.Nat8),
+    'epoch' : IDL.Nat64,
+  });
+  const Result__2_1 = IDL.Variant({ 'Ok' : Personal, 'Err' : IDL.Text });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
     'admission_required' : IDL.Bool,
@@ -739,6 +756,7 @@ export const idlFactory = ({ IDL }) => {
     'club' : IDL.Text,
     'revision' : IDL.Nat,
   });
+  const Result__2 = IDL.Variant({ 'Ok' : IDL.Opt(Personal), 'Err' : IDL.Text });
   const Registration = IDL.Record({
     'email_hint' : IDL.Text,
     'source_user' : IDL.Text,
@@ -887,6 +905,16 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Bool, 'Err' : IDL.Text })],
         ['query'],
+      ),
+    'check_versioned_club_name_epoch' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64],
+        [IDL.Bool],
+        [],
+      ),
+    'check_versioned_gallery_epoch' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Nat64],
+        [IDL.Bool],
+        [],
       ),
     'claim_email_job' : IDL.Func(
         [],
@@ -1142,7 +1170,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
-    'execute' : IDL.Func([IDL.Text], [Result__2], ['query']),
+    'execute' : IDL.Func([IDL.Text], [Result__3], ['query']),
     'export_account_claims' : IDL.Func(
         [IDL.Text, IDL.Nat, IDL.Nat],
         [IDL.Variant({ 'Ok' : IDL.Vec(Claimed), 'Err' : IDL.Text })],
@@ -1859,6 +1887,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'pii_canister_status' : IDL.Func([], [IDL.Opt(IDL.Principal)], ['query']),
+    'plan_versioned_club_audience' : IDL.Func([Scope], [Result__2_2], []),
     'prepare_account_removal' : IDL.Func(
         [Request__1],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -1889,6 +1918,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Season, 'Err' : IDL.Text })],
         [],
       ),
+    'publish_versioned_club_audience' : IDL.Func(
+        [Scope, IDL.Nat64, IDL.Vec(Submission)],
+        [Result__2_1],
+        [],
+      ),
     'purge_club_snapshot' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
@@ -1909,7 +1943,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
-    'read_account_execute' : IDL.Func([IDL.Text], [Result__2], []),
+    'read_account_execute' : IDL.Func([IDL.Text], [Result__3], []),
     'read_account_find_pending_invite_by_email_hash' : IDL.Func(
         [IDL.Text, IDL.Text],
         [
@@ -2646,10 +2680,25 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubTeam), 'Err' : IDL.Text })],
         [],
       ),
+    'read_thread_encryption_members' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Opt(IDL.Principal),
+          IDL.Vec(IDL.Principal),
+        ],
+        [IDL.Opt(IDL.Vec(IDL.Principal))],
+        [],
+      ),
     'read_vault_erasure_scope' : IDL.Func(
         [IDL.Text, IDL.Opt(IDL.Text)],
         [IDL.Bool],
         ['query'],
+      ),
+    'read_versioned_club_audience' : IDL.Func(
+        [Scope, IDL.Nat64],
+        [Result__2],
+        [],
       ),
     'reconcile_competition_broadcast' : IDL.Func(
         [IDL.Text, IDL.Text],

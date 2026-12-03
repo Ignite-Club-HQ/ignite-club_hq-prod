@@ -5,3 +5,7 @@ export function shouldBlockInboxReveal({
   if (!online || (icp && hasRows)) return false;
   return loading || !orderReady;
 }
+
+export function shouldBlockDevInboxReveal(online: boolean, accountReady: boolean, directories: readonly boolean[]) {
+  return online && (!accountReady || directories.some(ready => !ready));
+}

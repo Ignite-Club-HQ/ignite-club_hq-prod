@@ -6,6 +6,7 @@ import { cacheIcpIdentityProfile, getCachedIcpIdentityProfile, type IcpIdentityP
 import { privateProfileSearchRehearsalEnabled } from './privateProfileSearchMode';
 import { isLoopbackRehearsalHost } from './accountReadAdapter.mjs';
 import { capturePrivateProfileSession } from './privateProfileSession';
+import { opencloudEnvironment } from './opencloudEnvironment';
 
 /**
  * Resolves the "current user" profile for an Internet Identity session from
@@ -55,6 +56,7 @@ export async function saveIcpIdentityProfile(
     }
     let nameToSave = input.displayName;
     let privateNameMaintained = false;
+    let repairClubNames: (() => void) | undefined;
     const sessionActive = capturePrivateProfileSession();
     const savedTarget = JSON.stringify(target);
     const caller = identity.getPrincipal().toText();
@@ -118,7 +120,11 @@ export async function saveIcpIdentityProfile(
       // fresh readback/reconcile pass so a transient failure does not leave
       // every club surface showing "Unknown User" until the next sign-in.
       if (privateClubNameDisplaysEnabled() || clubNameDisplaysActive(target)) {
-        try {
+        if (opencloudEnvironment() === 'opencloud-dev' && target.alias === 'opencloud-dev') {
+          if (previousName !== input.displayName.trim()) {
+            repairClubNames = () => schedulePrivateOwnClubNameBackfill({ identity, target }, caller, input.displayName.trim());
+          }
+        } else try {
           await refreshPrivateOwnClubNames({ identity, target }, input.displayName, async () => {
             const { getLiveMyRoleGrants } = await import('./features/membership');
             const grants = await getLiveMyRoleGrants({ identity, target });
@@ -182,6 +188,7 @@ export async function saveIcpIdentityProfile(
     const canisterProfile = await client.setProfile(nameToSave, input.avatarRef ?? undefined);
     active();
     if (privateNameMaintained && canisterProfile?.display_name !== nameToSave) throw Error('Secure profile publication was not confirmed; check before retrying.');
+    repairClubNames?.();
     stage = 'local-profile';
     const previous = getCachedIcpIdentityProfile(principal);
     const resolved: IcpIdentityProfile = {

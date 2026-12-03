@@ -7,6 +7,7 @@ import { listLiveProfilesByIds } from './features/identityAccessClient';
 import { capturePrivateProfileSession } from './privateProfileSession';
 import { privateClubNameDisplaysEnabled } from './privateClubNameDisplayMode';
 import { createDevCrossGroupTeamNameResolver, devG2SharedClubNamesEnabled, clubNameDisplaysActive } from './devCrossGroupTeamNameRoute';
+import { readLinkedClubProfileNames } from './linkedClubProfileNames';
 
 export type ProfileRelationship = {
   kind: 'club' | 'team' | 'family' | 'competition' | 'league' | 'direct' | 'broadcast' | 'competition_admin';
@@ -19,7 +20,7 @@ export type ProfileRelationship = {
 export async function readRelationshipProfiles(
   owner: FeatureBackendContext, ids: readonly string[], relationship: ProfileRelationship,
   signal?: AbortSignal,
-  options: { partialNames?: boolean; onStep?: (step: import('@/lib/nameUnlockProgress').NameUnlockStep) => void } = {},
+  options: { partialNames?: boolean; onStep?: (step: import('@/lib/nameUnlockProgress').NameUnlockStep) => void; resolveLinkedSenders?: boolean } = {},
 ) {
   relationship = { ...relationship };
   ids = [...ids];
@@ -77,7 +78,7 @@ export async function readRelationshipProfiles(
       // Build the resolver lazily: readable legacy profiles retain zero extra
       // network work; encrypted references require independently supplied evidence.
       let resolver: ReturnType<typeof createLivePrivateProfileAuthorityResolver> | undefined;
-      const rows = await listLiveProfilesByIds(shared, ids, {
+      const privateOptions = {
         signal,
         audience: { ...relationship, authority, profile_revision: 0n },
         // One refused or unfinished member must not blank everyone else's
@@ -98,13 +99,20 @@ export async function readRelationshipProfiles(
           active();
           return { context: lease.context, confirm: async () => { active(); await lease.confirm(); active(); } };
         } } : {}),
-      });
+      };
+      const rows = await listLiveProfilesByIds(shared, ids, privateOptions);
       active();
-      // People whose club copy doesn't exist yet stay unnamed for members;
-      // app admins (server-checked) read them through the admin name store.
-      const named = await fillUnnamedRowsAsAppAdmin(shared, rows, signal);
+      const known = new Set(rows.map(row => row.account_id));
+      // Linked lookups cover missing records, while the admin fallback only
+      // covers unnamed records already returned by Identity.
+      const [linked, named] = await Promise.all([
+        options.resolveLinkedSenders && relationship.kind === 'club'
+          ? readLinkedClubProfileNames(shared, ids.filter(id => !known.has(id)), privateOptions, active)
+          : [],
+        fillUnnamedRowsAsAppAdmin(shared, rows, signal),
+      ]);
       active();
-      return named;
+      return [...named, ...linked];
     },
   }, { shared: 'person' });
 }

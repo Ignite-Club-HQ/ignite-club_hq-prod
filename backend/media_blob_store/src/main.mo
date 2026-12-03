@@ -32,6 +32,7 @@ import MediaByteAccounting "mediaByteAccounting";
 import MediaInventory "mediaInventory";
 import RetainedProtocol "retainedProtocol";
 import RetainedQuota "../../club_domain/src/mediaRetainedQuota";
+import VersionedGallery "../../shared/VersionedGallery";
 
 // media_blob_store — on-chain store for encrypted media bytes.
 //
@@ -54,6 +55,9 @@ import RetainedQuota "../../club_domain/src/mediaRetainedQuota";
 // MUST set it (deployer principal) before first use.
 
 persistent actor MediaBlobStore {
+  transient let versionedGalleryEnabled =
+    Runtime.envVar<system>("IGNITE_DEV_VERSIONED_AUDIENCES") == ?"1" and
+    ["glatt-niaaa-aaac5-aadvq-cai", "fsqsj-haaaa-aaac5-aad4a-cai"].any(func id = id == Principal.fromActor(MediaBlobStore).toText());
   // Local rehearsal only. Eligibility never grants resource permissions.
   // Candidate protection modes; rollout tooling never enables these flags.
   transient let accountRehearsalEnabled = Runtime.envVar<system>("IGNITE_ACCOUNT_GROUP_LOCAL_REHEARSAL") == ?"1";
@@ -991,6 +995,7 @@ persistent actor MediaBlobStore {
     try {
     await admitAccount(caller);
     auth(caller);
+    if (VersionedGallery.club(path) != null and not versionedGalleryEnabled) return #Err("Versioned gallery unavailable");
     if (mediaFenced(path)) return #Err("Club media frozen for transfer");
     if (retainedBlocked()) return #Err("Retained store frozen or unavailable");
     if (quota_mode == #frozen) return #Err("Uploads temporarily frozen for quota cutover");
@@ -1135,6 +1140,21 @@ persistent actor MediaBlobStore {
     let needsAllowance = quota_mode == #local and categoryForPath(path) != null and clubIdFromPath(path) != null and not isGovernor<system>(caller);
     let finalAllowance = if (needsAllowance) await pathAllowance(path) else null;
     if (needsAllowance and finalAllowance == null) return #Err("StorageAllowanceUnavailable");
+    switch (VersionedGallery.club(path), findUpload(upload_id)) {
+      case (?club, ?pending) {
+        if (not versionedGalleryEnabled or pending.owner != caller or pending.chunks.size() == 0) return #Err("Versioned gallery unavailable");
+        let ?header = pending.chunks[0] else return #Err("Missing encrypted photo header");
+        let ?epoch = VersionedGallery.epoch(header, caller) else return #Err("Invalid encrypted photo header");
+        let ?authority = club_domain_canister else return #Err("Gallery authority unavailable");
+        let domain : actor { check_versioned_gallery_epoch : shared (Principal, Text, Nat64) -> async Bool } = actor(authority.toText());
+        let allowed = try { await (with timeout = 10) domain.check_versioned_gallery_epoch(caller, club, epoch) } catch (_) { false };
+        if (not allowed or club_domain_canister != ?authority or removalReceiver.denied(caller) or mediaFenced(path) or retainedBlocked() or quota_mode == #frozen)
+          return #Err("Gallery encryption epoch changed");
+        let ?closing = findUpload(upload_id) else return #Err("Upload changed");
+        if (closing.owner != caller or closing.path != path or closing.chunks.size() == 0 or closing.chunks[0] != ?header) return #Err("Upload changed");
+      };
+      case _ {};
+    };
     bumpInventory();
     switch (quota_operations.get(upload_id)) {
       case (?op) {

@@ -3,12 +3,34 @@ import { connectLiveClubDomain, connectLiveMessagingDomain } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
+import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
+import type { ChatRecord } from "../threadEncryption";
+import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
+import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
+import { capturePrivateProfileSession } from "../privateProfileSession";
+import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
 import {
   traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
 
 type MessagingActor = Awaited<ReturnType<typeof connectLiveMessagingDomain>>["actor"];
 const msgConn = (ctx: FeatureBackendContext) => () => connectLiveMessagingDomain(ctx.target, ctx.identity);
+
+async function openThreadRows<T extends ChatRecord>(
+  ctx: FeatureBackendContext, rows: T[], previewOnly = false,
+): Promise<T[]> {
+  if (!threadEncryptionBuild() || !rows.some(row => isEncryptedThreadBody(row.body))) return rows;
+  const active = capturePrivateProfileSession();
+  const [{ decryptThreadRecord }, { canisterId }] = await Promise.all([
+    import("../threadEncryption"), connectLiveMessagingDomain(ctx.target, ctx.identity),
+  ]);
+  active();
+  return Promise.all(rows.map(row => decryptThreadRecord(ctx, canisterId, row, previewOnly)));
+}
+
+async function openThreadPage<T extends { messages: ChatRecord[] }>(ctx: FeatureBackendContext, page: T, previewOnly = false): Promise<T> {
+  return { ...page, messages: await openThreadRows(ctx, page.messages, previewOnly) };
+}
 
 /**
  * Messaging feature -> messaging_domain canister.
@@ -62,10 +84,11 @@ export async function listLiveMessages(
   afterMs?: number | null,
 ) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return actor.list_messages(
+  const records = await actor.list_messages(
     conversationId,
     candidOpt(afterMs === null || afterMs === undefined ? undefined : BigInt(afterMs)),
   );
+  return openThreadRows(ctx, records);
 }
 
 /** Exact caller-authorized DM identity, including empty conversations. */
@@ -85,7 +108,7 @@ export async function getLiveMessageWindow(ctx: FeatureBackendContext, conversat
   if (!page.messages.some(m => m.id === messageId) || page.messages.some(m => m.conversation_id !== conversationId)) {
     throw new Error("Message window identity mismatch");
   }
-  return page;
+  return openThreadPage(ctx, page);
 }
 
 export async function listLiveConversationOnlineUsers(ctx: FeatureBackendContext, conversationId: string): Promise<string[]> {
@@ -101,7 +124,7 @@ export async function listLiveMessagesPage(
   limit: number,
 ) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(
+  const page = await unwrapCandid(
     actor.list_messages_page(
       conversationId,
       candidOpt(afterMs === null ? undefined : BigInt(afterMs)),
@@ -109,6 +132,7 @@ export async function listLiveMessagesPage(
     ),
     "List messages",
   );
+  return openThreadPage(ctx, page, limit === 1);
 }
 
 /**
@@ -218,6 +242,8 @@ export function warmLiveLatestMessagesPage(ctx: FeatureBackendContext, conversat
   const key = warmKey(ctx, conversationId, limit);
   const hit = warmLatestPages.get(key);
   if (hit && Date.now() - hit.at < WARM_PAGE_TTL_MS) return hit.page;
+  const opening = latestPageInflight.get(`${key}|latest`);
+  if (opening) return opening;
   const page = readLatestMessagesPage(ctx, conversationId, null, limit);
   warmLatestPages.set(key, { at: Date.now(), page });
   if (warmLatestPages.size > 50) warmLatestPages.delete(warmLatestPages.keys().next().value as string);
@@ -226,27 +252,62 @@ export function warmLiveLatestMessagesPage(ctx: FeatureBackendContext, conversat
 }
 export function clearWarmLiveLatestPages(): void { warmLatestPages.clear(); latestPageInflight.clear(); resetLiveOpenFreshness(); }
 
+/** Read one authorized inbox row. Cleartext stays in the session's preview cache. */
+export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, conversationId: string) {
+  const active = capturePrivateProfileSession();
+  const page: MessagePage = await readLatestMessagesPage(ctx, conversationId, null, 1);
+  active();
+  const message = page.messages[0];
+  if (!message) return null;
+  if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
+  if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
+  const ref = threadPreviewRef(ctx, message);
+  return {
+    message: { ...message, body: "" },
+    encrypted_thread_preview: ref,
+    unlock: async () => {
+      active();
+      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message]);
+    },
+  };
+}
+
 export async function listLiveLatestMessagesPage(
   ctx: FeatureBackendContext,
   conversationId: string,
   before: number | null,
   limit: number,
+  onOpeningSenders?: (ids: readonly string[]) => void,
 ) {
+  const active = capturePrivateProfileSession();
+  const open = (page: Awaited<ReturnType<typeof readLatestMessagesPage>>) => {
+    active();
+    if (before === null && onOpeningSenders && page.messages.every(row => row.conversation_id === conversationId)) {
+      const viewer = ctx.identity.getPrincipal().toText();
+      const recent = [...page.messages].sort((a, b) => Number(b.sequence - a.sequence)).slice(0, INITIAL_CHAT_SENDER_ROWS);
+      onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
+    }
+    return openThreadPage(ctx, page, limit === 1);
+  };
   if (before === null) {
     const key = warmKey(ctx, conversationId, limit);
     const hit = warmLatestPages.get(key);
     warmLatestPages.delete(key);
     if (hit && Date.now() - hit.at < WARM_PAGE_TTL_MS) {
       if (limit > 1) traceReadStart(conversationId);
-      try { const warm = (await hit.page); if (limit > 1) { traceConnected(conversationId); traceReadDone(conversationId, "warm"); } return warm as Awaited<ReturnType<typeof readLatestMessagesPage>>; } catch { /* fall through to a fresh read */ }
+      try {
+        const warm = await hit.page;
+        if (limit > 1) { traceConnected(conversationId); traceReadDone(conversationId, "warm"); }
+        return open(warm as Awaited<ReturnType<typeof readLatestMessagesPage>>);
+      } catch { active(); /* Only a live session may fall through to a fresh read. */ }
     }
   }
   const key = `${warmKey(ctx, conversationId, limit)}|${before ?? 'latest'}`;
   const existing = latestPageInflight.get(key);
-  if (existing) return existing;
+  if (existing) return open(await existing);
   const read = readLatestMessagesPage(ctx, conversationId, before, limit);
   latestPageInflight.set(key, read);
-  try { return await read; }
+  try { return await open(await read); }
   finally { if (latestPageInflight.get(key) === read) latestPageInflight.delete(key); }
 }
 
@@ -304,7 +365,7 @@ async function readLatestMessagesPage(
       const bundledPolls = new Map<string, unknown>();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
       for (const pr of (bundle.polls ?? []) as any[]) {
-        if (pr?.poll?.id) bundledPolls.set(pr.poll.id, pr);
+        if (pr?.poll?.id && (!threadEncryptionBuild() || !isEncryptedThreadBody(pr.poll.question))) bundledPolls.set(pr.poll.id, pr);
       }
       openBundleCache.set(chatStateKey(ctx, conversationId), {
         at: Date.now(),
@@ -400,28 +461,44 @@ async function sendLiveMessageOnce(
   attachment?: LiveMessageAttachment | null,
   replyToId?: string | null,
 ) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const active = capturePrivateProfileSession();
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   // The canister rejects an empty body and ids over 128 chars. Photo-only
   // messages send a single space; long photo addresses get a short digest id
   // (the full address still travels in `url`, which allows 2048 chars).
-  const safeBody = body.trim() === "" && attachment ? " " : body;
+  const clearBody = body.trim() === "" && attachment ? " " : body;
+  const encrypted = threadEncryptionBuild();
+  const safeBody = encrypted
+    ? await (await import("../threadEncryption")).encryptThreadText(ctx, canisterId, {
+      conversation: conversationId, author: ctx.identity.getPrincipal(), key: idempotencyKey, reply: replyToId,
+    }, clearBody)
+    : clearBody;
   const refId = attachment ? await shortCanisterRefId(attachment.refId) : "";
   noteLiveConversationWrite(conversationId, Date.now(), ctx);
-  const sent = await unwrapCandid(
-    actor.send_message(
-      conversationId,
-      safeBody,
-      idempotencyKey,
-      candidOpt(
-        attachment
-          ? { kind: attachment.kind, ref_id: refId, url: candidOpt(attachment.url) }
-          : null,
-      ),
-      candidOpt(replyToId ?? null),
-    ),
-    "Send message",
-  );
+  const sealedAttachment = candidOpt(attachment ? { kind: attachment.kind, ref_id: refId, url: candidOpt(attachment.url) } : null);
+  const reply = candidOpt(replyToId ?? null);
+  let sent;
+  if (encrypted) {
+    const { extractMentionedUserIds } = await import("@/lib/photoCommentMentions");
+    const mentions = [...new Set(extractMentionedUserIds(clearBody))].slice(0, 20).flatMap(id => {
+      try { return [Principal.fromText(id)]; } catch { return []; }
+    });
+    sent = await unwrapCandid(actor.send_thread_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions), "Send encrypted message");
+  } else {
+    sent = await unwrapCandid(actor.send_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply), "Send message");
+  }
   kickIcpPush();
+  if (encrypted) {
+    if (sent.sender.toText() !== ctx.identity.getPrincipal().toText() || sent.conversation_id !== conversationId ||
+        sent.idempotency_key !== idempotencyKey) throw new Error("Encrypted send receipt did not match");
+    if (sent.body === safeBody) {
+      active();
+      rememberThreadPreview(ctx, sent, clearBody);
+      return { ...sent, body: clearBody };
+    }
+    const [existing] = await openThreadRows(ctx, [sent]);
+    return existing;
+  }
   return sent;
 }
 
@@ -485,9 +562,16 @@ export async function updateLiveMessage(
   messageId: string,
   body: string,
 ) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   noteLiveConversationWrite("*", Date.now(), ctx);
-  return unwrapCandid(actor.update_message(messageId, body), "Update message");
+  if (!threadEncryptionBuild()) return unwrapCandid(actor.update_message(messageId, body), "Update message");
+  const original = await unwrapCandid(actor.get_thread_message_for_edit(messageId), "Read message edit scope");
+  const sealed = await (await import("../threadEncryption")).encryptThreadText(ctx, canisterId, {
+    conversation: original.conversation_id, author: original.sender, key: original.idempotency_key, reply: original.reply_to_id[0],
+  }, body);
+  const saved = await unwrapCandid(actor.update_message(messageId, sealed), "Update encrypted message");
+  if (saved.id !== messageId || saved.body !== sealed) throw new Error("Encrypted edit receipt did not match");
+  return { ...saved, body };
 }
 
 export async function deleteLiveMessage(ctx: FeatureBackendContext, messageId: string) {
@@ -530,7 +614,25 @@ export async function broadcastLiveAnnouncement(
   ctx: FeatureBackendContext,
   input: LiveAnnouncementInput,
 ) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  if (threadEncryptionBuild()) {
+    const plan = await unwrapCandid(actor.plan_encrypted_announcement(input.clubId, input.teamIds, input.includeClubChat), "Plan encrypted announcement");
+    const { encryptThreadText } = await import("../threadEncryption");
+    const author = ctx.identity.getPrincipal();
+    const targets = new Map(plan);
+    const skipped: string[] = [];
+    let delivered = 0;
+    for (const conversation of new Set(input.includeClubChat ? [input.clubId, ...input.teamIds] : input.teamIds)) {
+      const epoch = targets.get(conversation);
+      if (epoch === undefined) { skipped.push(conversation); continue; }
+      const key = await shortCanisterRefId(`${input.idempotencyKey}-${conversation}`);
+      const body = await encryptThreadText(ctx, canisterId, { conversation, author, key }, input.body, epoch);
+      await unwrapCandid(actor.deliver_encrypted_announcement(input.clubId, conversation, key, body), "Deliver encrypted announcement");
+      delivered++;
+    }
+    kickIcpPush();
+    return { delivered, skipped };
+  }
   return unwrapCandid(
     actor.broadcast_announcement(
       input.clubId,
@@ -917,20 +1019,22 @@ export async function sendLiveSystemMessage(
   body: string,
   idempotencyKey: string,
 ): Promise<void> {
+  const { isNativeDmTarget } = await import("../privateChat/automaticSetup");
+  if (isNativeDmTarget(ctx.target)) throw new Error("System alerts use the notification queue");
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_system_message(toUser, body, idempotencyKey)), "Send system message");
 }
 
 /**
- * Post-signup welcome DM. Any authenticated caller may trigger it for
- * themselves; the canister posts it from the governor (the support
- * identity) and derives the idempotency key from the caller, so repeated
- * calls are safe no-ops. Fire-and-forget from the caller's perspective.
+ * Legacy welcome for targets outside the OpenCloud DEV cutover. Encrypted
+ * DMs cannot be posted on behalf of a different principal.
  */
 export async function sendLiveWelcomeMessage(
   ctx: FeatureBackendContext,
   body: string,
 ): Promise<void> {
+  const { isNativeDmTarget } = await import("../privateChat/automaticSetup");
+  if (isNativeDmTarget(ctx.target)) return;
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   await unwrapCandid(Promise.resolve(actor.send_welcome_message(body)), "Send welcome message");
 }
@@ -1066,7 +1170,16 @@ export async function createLivePoll(
   question: string,
   options: string[],
 ) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  if (threadEncryptionBuild()) {
+    const marker = `sealed:${crypto.randomUUID()}`;
+    const body = await (await import("../threadEncryption")).encryptThreadText(ctx, canisterId, {
+      conversation: conversationId, author: ctx.identity.getPrincipal(), key: marker, reply: messageId,
+    }, JSON.stringify([question, options]));
+    const poll = await unwrapCandid(actor.create_poll(conversationId, candidOpt(messageId), body,
+      options.map((_, idx) => idx === 0 ? marker : String(idx))), "Create encrypted poll");
+    return { ...poll, question, options };
+  }
   return unwrapCandid(
     actor.create_poll(conversationId, candidOpt(messageId), question, options),
     "Create poll",
@@ -1085,8 +1198,17 @@ export async function closeLivePoll(ctx: FeatureBackendContext, pollId: string) 
 }
 
 export async function getLivePollResults(ctx: FeatureBackendContext, pollId: string) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.get_poll_results(pollId), "Get poll results");
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const result = await unwrapCandid(actor.get_poll_results(pollId), "Get poll results");
+  const poll = result.poll;
+  if (!threadEncryptionBuild() || !isEncryptedThreadBody(poll.question)) return result;
+  const payload = await (await import("../threadEncryption")).decryptThreadText(ctx, canisterId, {
+    conversation: poll.conversation_id, author: poll.creator, key: poll.options[0], reply: poll.message_id[0],
+  }, poll.question);
+  const [question, options] = JSON.parse(payload);
+  if (typeof question !== "string" || !Array.isArray(options) || options.length !== poll.options.length ||
+      options.some(option => typeof option !== "string")) throw new Error("Invalid encrypted poll");
+  return { ...result, poll: { ...poll, question, options } };
 }
 
 // ---------------------------------------------------------------------------
@@ -1126,7 +1248,13 @@ export async function deleteLiveDirectConversationForEveryone(ctx: FeatureBacken
 
 export async function getOrCreateLiveDm(ctx: FeatureBackendContext, other: Principal) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.get_or_create_dm(other), "Get or create DM");
+  const conversation = await unwrapCandid(actor.get_or_create_dm(other), "Get or create DM");
+  const members = new Set(conversation.participants.map(participant => participant.toText()));
+  if (conversation.club_id !== "dm" || conversation.team_id.length || conversation.participants.length !== 2 || members.size !== 2 ||
+      !members.has(ctx.identity.getPrincipal().toText()) || !members.has(other.toText())) {
+    throw new Error("The direct conversation could not be verified");
+  }
+  return conversation;
 }
 
 export async function forwardLiveMessage(
@@ -1188,10 +1316,20 @@ export async function registerLiveAttachmentMetadata(
   );
 }
 
-export async function toggleLiveReaction(ctx: FeatureBackendContext, messageId: string, emoji: string) {
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+export async function toggleLiveReaction(ctx: FeatureBackendContext, messageId: string, emoji: string, remove = false) {
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  let body = emoji;
+  if (threadEncryptionBuild()) {
+    if (remove) body = "ignite-thread-remove-v1";
+    else {
+      const { conversation, epoch } = await unwrapCandid(actor.read_thread_reaction_scope(messageId), "Read reaction scope");
+      body = await (await import("../threadEncryption")).encryptThreadText(ctx, canisterId, {
+        conversation, author: ctx.identity.getPrincipal(), key: `reaction:${messageId}`,
+      }, emoji, epoch);
+    }
+  }
   noteLiveConversationWrite("*", Date.now(), ctx);
-  return unwrapCandid(actor.toggle_reaction(messageId, emoji), "Toggle reaction");
+  return unwrapCandid(actor.toggle_reaction(messageId, body), "Toggle reaction");
 }
 
 export interface LiveReaction {
@@ -1211,9 +1349,23 @@ export async function listLiveReactions(
   conversationId: string,
 ): Promise<LiveReaction[]> {
   const bundled = takeBundled(ctx, conversationId, "reactions");
-  if (bundled) return bundled as LiveReaction[];
-  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.list_reactions(conversationId), "List reactions");
+  const encrypted = threadEncryptionBuild();
+  if (bundled && (!encrypted || !bundled.some(row => isEncryptedThreadBody(row.emoji)))) return bundled;
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const rows = bundled ?? await unwrapCandid(actor.list_reactions(conversationId), "List reactions");
+  if (!encrypted || !rows.some(row => isEncryptedThreadBody(row.emoji))) return rows;
+  const { decryptThreadText, InvalidThreadCiphertext } = await import("../threadEncryption");
+  const opened = await Promise.all(rows.map(async row => {
+    try {
+      return { ...row, emoji: await decryptThreadText(ctx, canisterId, {
+        conversation: conversationId, author: row.user, key: `reaction:${row.message_id}`,
+      }, row.emoji) };
+    } catch (error) {
+      if (!(error instanceof InvalidThreadCiphertext)) throw error;
+      return null;
+    }
+  }));
+  return opened.filter(row => row !== null);
 }
 
 // ---------------------------------------------------------------------------
@@ -1226,10 +1378,12 @@ export async function messagesLiveSince(
   sinceMs: number,
 ) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  return unwrapCandid(
+  const records = await unwrapCandid(
     actor.messages_since(conversationId, BigInt(Math.trunc(sinceMs))),
     "Messages since",
   );
+  const messages = await openThreadRows(ctx, records.map(row => row.message));
+  return records.map((row, index) => ({ ...row, message: messages[index] }));
 }
 
 export async function unreadLiveCountByClub(ctx: FeatureBackendContext, principal: Principal) {
@@ -1717,10 +1871,23 @@ export async function searchLiveMessages(
   limit: number,
 ): Promise<LiveSearchedMessage[]> {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-  const matches = await unwrapCandid(
-    actor.search_messages(conversationId, query, limit as never),
-    "Search messages",
-  );
+  let matches;
+  if (threadEncryptionBuild()) {
+    // Search terms stay on the device. Read bounded authorised pages on demand.
+    matches = [];
+    const needle = query.toLowerCase();
+    let before: number | null = null;
+    for (let i = 0; i < 10 && matches.length < limit; i++) {
+      const page = await listLiveLatestMessagesPage(ctx, conversationId, before, 100);
+      matches.push(...page.messages.filter(row => row.body.toLowerCase().includes(needle)));
+      const next = page.next_sequence[0];
+      if (next === undefined) break;
+      before = Number(next);
+    }
+    matches = matches.slice(0, limit);
+  } else {
+    matches = await unwrapCandid(actor.search_messages(conversationId, query, limit as never), "Search messages");
+  }
   return matches.map((m) => ({
     id: m.id,
     text: m.body,

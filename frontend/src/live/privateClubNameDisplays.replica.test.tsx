@@ -41,6 +41,8 @@ describe.runIf(process.env.IGNITE_CLUB_DISPLAY_REPLICA==='1')('dedicated product
     const before='Club Adult Before',after='Club Adult After';
     await saveIcpIdentityProfile(owner.identity as any,subject,{displayName:before},owner.target as any);
     const identity=f.connect('identity_access',f.owner).actor;
+    expect(await identity.read_club_linked_profile_refs(f.services.club_domain.canisterId,f.clubId,[f.owner]))
+      .toEqual({Err:'Linked club profile display is not released'});
     expect(f.ok(await identity.get_profile()).display_name).toBe(reference);
     const pii=f.connect('pii_access_control',f.owner).actor;
     const oldCopy=f.ok(await pii.read_private_club_name_lifecycle(f.owner,f.clubId,[]))[0];

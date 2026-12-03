@@ -1,0 +1,1471 @@
+diff --git a/backend/messaging_domain/src/backend/migrations/20261201_200000.mo b/backend/messaging_domain/src/backend/migrations/20261201_200000.mo
+new file mode 100644
+index 000000000..bb0bc8bfb
+--- /dev/null
++++ b/backend/messaging_domain/src/backend/migrations/20261201_200000.mo
+@@ -0,0 +1,18 @@
++import Map "mo:core/Map";
++module {
++  type Header = { conversation : Text; revision : Nat64; epoch : Nat64; sender : Principal; sender_device_id : Text; message_id : Text };
++  type Receipt = { envelope : { header : Header; ciphertext : Blob }; sequence : Nat64; created_at_ms : Nat64 };
++  public func migration(_ : {}) : {
++    var private_chat_receipts : Map.Map<Text, Map.Map<Nat64, Receipt>>;
++    var private_chat_receipt_ids : Map.Map<Text, Map.Map<Text, Nat64>>;
++    var private_chat_storage_usage : Map.Map<Text, Nat>;
++    var private_chat_receipt_counts : Map.Map<Text, Map.Map<Principal, Map.Map<Nat64, Nat64>>>;
++    var private_chat_receipt_times : Map.Map<Text, Map.Map<Nat64, Nat64>>;
++  } {
++    { var private_chat_receipts = Map.empty<Text, Map.Map<Nat64, Receipt>>();
++      var private_chat_receipt_ids = Map.empty<Text, Map.Map<Text, Nat64>>();
++      var private_chat_storage_usage = Map.empty<Text, Nat>();
++      var private_chat_receipt_counts = Map.empty<Text, Map.Map<Principal, Map.Map<Nat64, Nat64>>>();
++      var private_chat_receipt_times = Map.empty<Text, Map.Map<Nat64, Nat64>>() }
++  }
++}
+\ No newline at end of file
+diff --git a/backend/messaging_domain/src/main.mo b/backend/messaging_domain/src/main.mo
+index 09d6bb079..5e566cf08 100644
+--- a/backend/messaging_domain/src/main.mo
++++ b/backend/messaging_domain/src/main.mo
+@@ -46,6 +46,7 @@ import PrivateChatCiphertextEndpoints "privateChatCiphertextEndpoints";
+ import PrivateChatBackupEndpoints "privateChatBackupEndpoints";
+ import PrivateChatPilot "privateChatPilot";
+ import PrivateChatPackages "privateChatPackages";
++import PrivateChatHistory "privateChatHistory";
+ import DirectConversationDeletion "directConversationDeletion";
+ 
+ persistent actor class Main(governorInit : Principal) = this {
+@@ -74,6 +75,11 @@ persistent actor class Main(governorInit : Principal) = this {
+   var private_chat_spares : PrivateChatPackages.Spares;
+   var private_chat_claims : PrivateChatPackages.Claims;
+   var private_chat_backups : Map.Map<Principal, { ciphertext : Blob; updated_ms : Nat64 }>;
++  var private_chat_receipts : PrivateChatHistory.Rows;
++  var private_chat_receipt_ids : PrivateChatHistory.Ids;
++  var private_chat_storage_usage : PrivateChatHistory.Usage;
++  var private_chat_receipt_counts : PrivateChatHistory.Counts;
++  var private_chat_receipt_times : PrivateChatHistory.Times;
+   var direct_conversation_deletions : [DirectConversationDeletion.Deletion];
+   transient let privateChatPilotEnabled = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_PILOT");
+   transient let privateChatPilotAllAccounts = Runtime.envVar<system>("IGNITE_DEV_PRIVATE_CHAT_ALL_ACCOUNTS");
+@@ -587,7 +593,7 @@ persistent actor class Main(governorInit : Principal) = this {
+   func conversationVisible(caller : Principal, conversation : Types.Conversation) : Bool {
+     DirectConversationDeletion.conversationVisible(direct_conversation_deletions, caller, conversation, messages) or
+     (switch (private_chat_ciphertext.get(conversation.id)) {
+-      case (?session) session.records.any(func r = encryptedMessageVisible(caller, conversation.id, r.created_at_ms));
++      case (?session) { switch (PrivateChatHistory.latest(private_chat_receipts, session)) { case (?r) encryptedMessageVisible(caller, conversation.id, r.created_at_ms); case null false } };
+       case null false;
+     })
+   };
+@@ -761,8 +767,8 @@ persistent actor class Main(governorInit : Principal) = this {
+     };
+     switch (private_chat_ciphertext.get(conversation_id)) {
+       case (?session) {
+-        let records = session.records.filter(func r = encryptedMessageVisible(user, conversation_id, r.created_at_ms));
+-        { stored with count = PrivateChatActivity.unread(records, user, stored.last_read_sequence) }
++        { stored with count = PrivateChatHistory.unread(private_chat_receipts, private_chat_receipt_counts, private_chat_receipt_times, session, user, stored.last_read_sequence,
++          DirectConversationDeletion.cutoff(direct_conversation_deletions, user, conversation_id)) }
+       };
+       case null stored;
+     }
+@@ -1269,12 +1275,17 @@ persistent actor class Main(governorInit : Principal) = this {
+     for (conversation in conversations.values()) {
+       if (inDoomed(conversation.id)) {
+         ignore private_chat_ciphertext.remove(conversation.id);
+-        for (generation in Nat.range(1, 33)) { ignore private_chat_archives.remove(conversation.id # ":" # generation.toText()) };
+-        for (participant in conversation.participants.values()) {
+-          ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant));
+-          ignore private_chat_claims.remove(PrivateChatPackages.key(conversation.id, participant));
+-          for (generation in Nat.range(1, 33)) { ignore private_chat_packages.remove(PrivateChatPackages.key(conversation.id, participant) # ":retired:" # generation.toText()) };
+-        };
++        PrivateChatHistory.purge(private_chat_receipts, private_chat_receipt_ids, private_chat_storage_usage, private_chat_receipt_counts, private_chat_receipt_times, conversation.id);
++        let prefix = conversation.id # ":";
++        var archiveKeys : [Text] = [];
++        for ((key, _) in private_chat_archives.entriesFrom(prefix)) { if (not key.startsWith(#text(prefix))) break; archiveKeys := archiveKeys.concat([key]) };
++        for (key in archiveKeys.values()) private_chat_archives.remove(key);
++        var packageKeys : [Text] = [];
++        for ((key, _) in private_chat_packages.entriesFrom(prefix)) { if (not key.startsWith(#text(prefix))) break; packageKeys := packageKeys.concat([key]) };
++        for (key in packageKeys.values()) private_chat_packages.remove(key);
++        var claimKeys : [Text] = [];
++        for ((key, _) in private_chat_claims.entriesFrom(prefix)) { if (not key.startsWith(#text(prefix))) break; claimKeys := claimKeys.concat([key]) };
++        for (key in claimKeys.values()) private_chat_claims.remove(key);
+       };
+     };
+     mediaEvidenceRevision += 1;
+@@ -1898,10 +1909,12 @@ persistent actor class Main(governorInit : Principal) = this {
+       await authorizePrivateChat(caller, conversation_id);
+       let session = private_chat_ciphertext.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+       if (not session.members.all(func m = PrivateChatCiphertext.current(private_chat_devices, m))) return #Err("Encrypted conversation device changed");
+-      let records = session.records.filter(func r = encryptedMessageVisible(caller, conversation_id, r.created_at_ms));
+       let previous = unreadFor(caller, conversation_id);
+-      let frontier = PrivateChatActivity.frontier(records, message_id, previous.last_read_sequence) ?? return #Err("Message not found");
+-      let updated : Types.Unread = { previous with last_read_sequence = frontier; count = PrivateChatActivity.unread(records, caller, frontier) };
++      let target = PrivateChatHistory.exact(private_chat_receipts, private_chat_receipt_ids, session, message_id) ?? return #Err("Message not found");
++      if (not encryptedMessageVisible(caller, conversation_id, target.created_at_ms)) return #Err("Message not found");
++      let frontier = Nat64.max(previous.last_read_sequence, target.sequence);
++      let updated : Types.Unread = { previous with last_read_sequence = frontier; count = PrivateChatHistory.unread(private_chat_receipts, private_chat_receipt_counts, private_chat_receipt_times,
++        session, caller, frontier, DirectConversationDeletion.cutoff(direct_conversation_deletions, caller, conversation_id)) };
+       unread := unread.filter(func u = not (u.user == caller and u.conversation_id == conversation_id)).concat([updated]);
+       let receipt : Types.Receipt = { conversation_id; user = caller; message_id; read = true };
+       receipts := receipts.filter(func r = not (r.conversation_id == conversation_id and r.user == caller)).concat([receipt]);
+@@ -6926,9 +6939,11 @@ persistent actor class Main(governorInit : Principal) = this {
+       } catch (_) {};
+     } finally { removalReceiver.leave(sender) }
+   };
+-  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_archives, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims, Principal.fromActor(this),
++  include PrivateChatCiphertextEndpoints(private_chat_ciphertext, private_chat_archives, private_chat_devices, private_chat_packages, private_chat_spares, private_chat_claims,
++    private_chat_receipts, private_chat_receipt_ids, private_chat_storage_usage, private_chat_receipt_counts, private_chat_receipt_times, Principal.fromActor(this),
+     privateChatTarget, privateChatPair, authorizePrivateChat, privateChatParticipants, privateChatEmpty, nowMs,
+-    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, privateChatMessageCommitted, encryptedMessageVisible);
++    removalReceiver.enter, removalReceiver.leave, privateNameWriterGate, privateChatWsPoke, privateChatMessageCommitted, encryptedMessageVisible,
++    func (caller : Principal, id : Text) : ?Nat64 { DirectConversationDeletion.cutoff(direct_conversation_deletions, caller, id) });
+   func admitBackupAccount(caller : Principal) : async () { auth(caller); await admitAccount(caller) };
+   include PrivateChatBackupEndpoints(private_chat_backups, privateChatTarget, admitBackupAccount, nowMs,
+     removalReceiver.enter, removalReceiver.leave);
+diff --git a/backend/messaging_domain/src/privateChatCiphertext.mo b/backend/messaging_domain/src/privateChatCiphertext.mo
+index 08b6c9a37..099355396 100644
+--- a/backend/messaging_domain/src/privateChatCiphertext.mo
++++ b/backend/messaging_domain/src/privateChatCiphertext.mo
+@@ -19,9 +19,11 @@ module {
+     members : [Member]; accepted : [Principal]; welcome : ?Blob;
+     records : [Receipt]; next_sequence : Nat64 };
+   public type Registry = Map.Map<Text, Session>;
++  public type DeviceRegistry = Devices.Registry;
+   public type Page = { records : [Receipt]; next_sequence : ?Nat64 };
+   public type Result<T> = Devices.Result<T>;
+-  public let MAX_SESSIONS = 128;
++  public let MAX_SESSIONS = 10_000;
++  // Legacy array API only; deployed appends use the byte-budgeted ordered index.
+   public let MAX_MESSAGES = 256;
+   public let MAX_CIPHERTEXT_BYTES = 20_480;
+   public let MAX_WELCOME_BYTES = 16_384;
+@@ -58,14 +60,21 @@ module {
+   };
+   public func sameAudience(session : Session, participants : [Principal]) : Bool {
+     participants.size() == 2 and participants[0] != participants[1] and
+-    session.members.all(func m = participants.any(func p = p == m.owner))
++    session.members.all(func m = participants.any(func p = p == m.owner)) and
++    (session.members.size() == 0 or participants.all(func p = session.members.any(func m = m.owner == p)))
++  };
++  public func rosterChanged(session : Session, devices : Devices.Registry, participants : [Principal]) : Bool {
++    session.members.size() >= 2 and (not session.members.all(func m = current(devices, m)) or
++      participants.any(func p = Devices.account(devices, p).devices.any(func d = d.revoked_at_ms == null and
++        not session.members.any(func m = m.owner == p and m.device_id == d.device_id and m.signing_key == d.signing_key))))
+   };
+   public func metadata(session : Session) : Session { { session with records = [] } };
+   public func create(registry : Registry, devices : Devices.Registry, caller : Principal,
+     conversation_id : Text, participants : [Principal], members : [Member], empty : Bool) : Result<Session> {
+-    if (caller.isAnonymous() or not Devices.validId(conversation_id) or participants.size() != 2 or members.size() != 2 or
++    if (caller.isAnonymous() or not Devices.validId(conversation_id) or participants.size() != 2 or members.size() < 2 or members.size() > 16 or
+       participants[0] == participants[1] or not participants.any(func p = p == caller)) return #Err("Exact participant-only DM required");
+-    if (members[0].owner == members[1].owner or members[0].signing_key == members[1].signing_key or
++    if (not participants.all(func p = members.any(func m = m.owner == p)) or
++      members.any(func m = members.filter(func other = other.signing_key == m.signing_key or (other.owner == m.owner and other.device_id == m.device_id)).size() != 1) or
+       not members.all(func m = participants.any(func p = p == m.owner) and Devices.validId(m.device_id) and current(devices, m)))
+       return #Err("Current enrolled devices required");
+     switch (registry.get(conversation_id)) {
+@@ -74,7 +83,7 @@ module {
+           let updated = { existing with members; accepted = [caller] };
+           registry.add(conversation_id, updated); return #Ok(updated)
+         };
+-        if (existing.members == members and permitted(existing, devices, caller,
++        if (existing.members.size() == members.size() and existing.members.all(func old = members.any(func m = m == old)) and permitted(existing, devices, caller,
+           (members.find(func m = m.owner == caller) ?? members[0]).device_id)) return #Ok(existing);
+         return #Err("Encrypted conversation already bound");
+       };
+@@ -95,8 +104,8 @@ module {
+     if (not sameAudience(existing, participants) or not participants.any(func p = p == caller) or
+       Devices.active(Devices.account(devices, caller), device_id) == null) return #Err("Current participant device required");
+     if (existing.revision != expected) return #Err("Encrypted generation changed; read setup again");
+-    if (existing.members.size() != 2 or existing.members.all(func m = current(devices, m))) return #Err("Encrypted session renewal not required");
+-    if (existing.revision >= 32) return #Err("Encrypted session renewal capacity reached");
++    if (not rosterChanged(existing, devices, participants)) return #Err("Encrypted session renewal not required");
++    if (existing.revision == Nat64.maxValue or archives.size() >= 100_000) return #Err("Encrypted generation storage allowance reached");
+     archives.add(id # ":" # existing.revision.toText(), metadata(existing));
+     let updated = { existing with revision = existing.revision + 1; members = []; accepted = []; welcome = null };
+     registry.add(id, updated); #Ok(updated)
+@@ -123,7 +132,8 @@ module {
+     conversation_id : Text, device_id : Text, expected : Nat64, ciphertext : Blob) : Result<Session> {
+     let session = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+     if (not permitted(session, devices, caller, device_id) or session.revision != expected or
+-      session.accepted[0] != caller or not session.members.all(func m = session.accepted.any(func p = p == m.owner)))
++      session.accepted[0] != caller or (session.members.find(func m = m.owner == caller) ?? return #Err("Initiating device required")).device_id != device_id or
++      not session.members.all(func m = session.accepted.any(func p = p == m.owner)))
+       return #Err("Both participants must accept before encrypted setup");
+     if (ciphertext.size() == 0 or ciphertext.size() > MAX_WELCOME_BYTES) return #Err("Invalid encrypted setup size");
+     switch (session.welcome) {
+@@ -138,11 +148,7 @@ module {
+     conversation_id : Text, envelope : Envelope, now : Nat64) : Result<Receipt> {
+     let session = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
+     let h = envelope.header;
+-    if (h.sender != caller or not permitted(session, devices, caller, h.sender_device_id) or not ready(session))
+-      return #Err("Encrypted message access denied");
+-    if (h.conversation != generationWireScope(authority, conversation_id, session.revision) or h.revision != session.revision or h.epoch != session.epoch or
+-      not Devices.validId(h.message_id) or envelope.ciphertext.size() == 0 or envelope.ciphertext.size() > MAX_CIPHERTEXT_BYTES)
+-      return #Err("Invalid encrypted message scope or size");
++    switch (validateEnvelope(session, devices, authority, caller, envelope)) { case (?reason) return #Err(reason); case null {} };
+     switch (session.records.find(func r = r.envelope.header.message_id == h.message_id)) {
+       case (?r) { if (r.envelope == envelope) return #Ok(r); return #Err("Message ID already bound to different ciphertext") };
+       case null {};
+@@ -153,6 +159,13 @@ module {
+     registry.add(conversation_id, { session with records = session.records.concat([receipt]); next_sequence = session.next_sequence + 1 });
+     #Ok(receipt)
+   };
++  public func validateEnvelope(session : Session, devices : Devices.Registry, authority : Principal, caller : Principal, envelope : Envelope) : ?Text {
++    let h = envelope.header;
++    if (h.sender != caller or not permitted(session, devices, caller, h.sender_device_id) or not ready(session)) return ?"Encrypted message access denied";
++    if (h.conversation != generationWireScope(authority, session.conversation_id, session.revision) or h.revision != session.revision or h.epoch != session.epoch or
++      not Devices.validId(h.message_id) or envelope.ciphertext.size() == 0 or envelope.ciphertext.size() > MAX_CIPHERTEXT_BYTES) return ?"Invalid encrypted message scope or size";
++    null
++  };
+   public func page(session : Session, after : Nat64, limit : Nat) : Result<Page> {
+     if (limit == 0 or limit > MAX_PAGE) return #Err("Bounded encrypted message page required");
+     let available = session.records.filter(func r = r.sequence > after);
+diff --git a/backend/messaging_domain/src/privateChatCiphertextEndpoints.mo b/backend/messaging_domain/src/privateChatCiphertextEndpoints.mo
+index 8cd87c6f2..98e1989c3 100644
+--- a/backend/messaging_domain/src/privateChatCiphertextEndpoints.mo
++++ b/backend/messaging_domain/src/privateChatCiphertextEndpoints.mo
+@@ -12,14 +12,16 @@ import Devices "privateChatDevices";
+ import Cipher "privateChatCiphertext";
+ import Activity "privateChatActivity";
+ import Packages "privateChatPackages";
++import History "privateChatHistory";
+ import Sha256 "mo:sha2/Sha256";
+ 
+ // Every read is consensus and checks the original human and both current devices.
+-mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, spareRegistry : Packages.Spares, claimRegistry : Packages.Claims, authority : Principal,
++mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices.Registry, packagesRegistry : Packages.Registry, spareRegistry : Packages.Spares, claimRegistry : Packages.Claims,
++  receiptRows : History.Rows, receiptIds : History.Ids, storageUsage : History.Usage, receiptCounts : History.Counts, receiptTimes : History.Times, authority : Principal,
+   allowedTarget : () -> Bool, allowedPair : (Principal, Text) -> Bool, authorize : (Principal, Text) -> async (),
+   participants : Text -> [Principal], empty : Text -> Bool, nowMs : () -> Nat64,
+   enter : Principal -> Bool, leave : Principal -> (), writer : Writer.Gate,
+-  notify : (Text, Nat64, [Principal]) -> async (), committed : (Text, Cipher.Receipt) -> async (), visible : (Principal, Text, Nat64) -> Bool) {
++  notify : (Text, Nat64, [Principal]) -> async (), committed : (Text, Cipher.Receipt) -> async (), visible : (Principal, Text, Nat64) -> Bool, cutoff : (Principal, Text) -> ?Nat64) {
+   func requireCipherPilot(caller : Principal) {
+     if (caller.isAnonymous() or not allowedTarget())
+       Runtime.trap("DEV private-chat ciphertext delivery is not released");
+@@ -61,6 +63,11 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+     if (caller.isAnonymous()) return 0;
+     Packages.freshSpares(spareRegistry, devices, caller).size()
+   };
++  public shared query ({ caller }) func read_private_chat_device_spare_count(device_id : Text) : async Nat {
++    requireCipherPilot(caller);
++    if (Devices.active(Devices.account(devices, caller), device_id) == null) return 0;
++    Packages.freshSpares(spareRegistry, devices, caller).filter(func o = o.device_id == device_id).size()
++  };
+   // Lets the sender reserve the other participant's spare for a brand-new DM.
+   public shared ({ caller }) func claim_private_chat_package(conversation_id : Text) : async Cipher.Result<Packages.Offer> {
+     requireCipherPilot(caller); requirePair(caller, conversation_id);
+@@ -85,13 +92,40 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+     try {
+       await authorize(caller, conversation_id);
+       requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
+-      let offers = participants(conversation_id).flatMap<Principal, Packages.Offer>(func owner = switch (packagesRegistry.get(Packages.key(conversation_id, owner))) {
+-        case null [].values();
+-        case (?offer) { if (not Packages.current(devices, offer)) Runtime.trap("Conversation device revoked or changed"); [offer].values() };
+-      });
++      let offers = participants(conversation_id).flatMap<Principal, Packages.Offer>(func owner =
++        Devices.account(devices, owner).devices.filter(func d = d.revoked_at_ms == null).flatMap<Devices.Device, Packages.Offer>(func d =
++          switch (Packages.forDevice(packagesRegistry, conversation_id, owner, d.device_id)) {
++            case null [].values();
++            case (?offer) { if (not Packages.current(devices, offer)) Runtime.trap("Conversation device revoked or changed"); [offer].values() };
++          }).values());
+       #Ok(offers)
+     } finally { leave(caller) }
+   };
++  // Fresh-generation roster assembly uses each approved device's own spare.
++  // No signing key or live ratchet is shared between browser/phone containers.
++  public shared ({ caller }) func claim_private_chat_roster_packages(conversation_id : Text) : async Cipher.Result<[Packages.Offer]> {
++    requireCipherPilot(caller); requirePair(caller, conversation_id);
++    let lease = switch (writer.enter()) { case (#Ok(key)) key; case (#Err(reason)) Runtime.trap(reason) };
++    try {
++      if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
++      try {
++        await authorize(caller, conversation_id); requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
++        switch (registry.get(conversation_id)) { case (?s) { if (s.members.size() != 0) return #Err("Encrypted roster is already bound") }; case null { if (not empty(conversation_id)) return #Err("Only an empty new DM may enable encryption") } };
++        var offers : [Packages.Offer] = [];
++        for (owner in participants(conversation_id).values()) {
++          let active = Devices.account(devices, owner).devices.filter(func d = d.revoked_at_ms == null);
++          if (active.size() == 0) return #Err("Waiting for participant device setup");
++          for (device in active.values()) {
++            switch (Packages.claimDevice(spareRegistry, claimRegistry, packagesRegistry, devices, conversation_id, owner, device.device_id, nowMs())) {
++              case (#Ok(offer)) offers := offers.concat([offer]);
++              case (#Err(reason)) return #Err(reason);
++            };
++          };
++        };
++        #Ok(offers)
++      } finally { leave(caller) }
++    } finally { writer.leave(lease) }
++  };
+   // Authorized mode discovery returns no history and grants no write permission.
+   public shared ({ caller }) func read_private_chat_setup(conversation_id : Text) : async Cipher.Result<{
+     enabled : Bool; empty : Bool; renewal_required : Bool; generation_start_sequence : Nat64; session : ?Cipher.Session;
+@@ -104,14 +138,14 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+       requireCurrentAudience(conversation_id);
+       let enabled = allowedTarget() and allowedPair(caller, conversation_id);
+       let session = registry.get(conversation_id);
+-      let renewal_required = switch session { case (?s) s.members.size() == 2 and not s.members.all(func m = Cipher.current(devices, m)); case null false };
++      let renewal_required = switch session { case (?s) Cipher.rosterChanged(s, devices, participants(conversation_id)); case null false };
+       let packages = switch (if (renewal_required) null else session) {
+         case null [];
+         case (?s) {
+           if (not s.members.all(func m = Cipher.current(devices, m))) Runtime.trap("Encrypted conversation device revoked or changed");
+           s.members.map<Cipher.Member, { owner : Principal; device_id : Text; key_package_digest : Blob }>(func m = {
+             owner = m.owner; device_id = m.device_id;
+-            key_package_digest = switch (packagesRegistry.get(Packages.key(conversation_id, m.owner))) {
++            key_package_digest = switch (Packages.forDevice(packagesRegistry, conversation_id, m.owner, m.device_id)) {
+               case (?offer) { if (not Packages.matches(packagesRegistry, devices, conversation_id, m)) Runtime.trap("Conversation package changed"); offer.key_package_digest };
+               case null (Devices.active(Devices.account(devices, m.owner), m.device_id) ?? Runtime.trap("Current device required")).key_package_digest;
+             };
+@@ -136,13 +170,19 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+         let result = Cipher.renew(registry, archives, devices, caller, conversation_id, participants(conversation_id), device_id, expected);
+         switch result {
+           case (#Ok(_)) {
++            let prefix = conversation_id # ":";
++            var slots : [Text] = [];
++            for ((slot, _) in packagesRegistry.entriesFrom(prefix)) {
++              if (not slot.startsWith(#text(prefix))) break;
++              if (not slot.contains(#text(":retired:"))) slots := slots.concat([slot]);
++            };
++            for (slot in slots.values()) {
++              switch (packagesRegistry.get(slot)) { case (?old) { packagesRegistry.add(slot # ":retired:" # expected.toText(), old); packagesRegistry.remove(slot) }; case null {} };
++              claimRegistry.remove(slot);
++            };
+             for (owner in participants(conversation_id).values()) {
+-              let slot = Packages.key(conversation_id, owner);
+-              switch (packagesRegistry.get(slot)) {
+-                case (?old) { packagesRegistry.add(slot # ":retired:" # expected.toText(), old); ignore packagesRegistry.remove(slot) };
+-                case null {};
+-              };
+-              ignore claimRegistry.remove(slot);
++              claimRegistry.remove(Packages.key(conversation_id, owner));
++              for (device in Devices.account(devices, owner).devices.values()) claimRegistry.remove(Packages.deviceKey(conversation_id, owner, device.device_id));
+             };
+             ignore notify(conversation_id, 0, participants(conversation_id));
+           };
+@@ -175,7 +215,7 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+       let session = if (current.revision == generation) current else (archives.get(conversation_id # ":" # generation.toText()) ?? return #Err("Encrypted generation not found"));
+       let member = session.members.find(func m = m.owner == caller and m.device_id == device_id) ?? return #Err("Exact historical participant device required");
+       if (not Devices.account(devices, caller).devices.any(func d = d.device_id == device_id and d.signing_key == member.signing_key)) return #Err("Historical device not found");
+-      Cipher.page({ session with records = current.records.filter(func r = r.envelope.header.revision == generation and visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
++      History.page(receiptRows, current, generation, after, limit, func at = visible(caller, conversation_id, at))
+     } finally { leave(caller) }
+   };
+   func owned(conversation_id : Text, caller : Principal, device_id : Text) : Cipher.Result<Cipher.Session> {
+@@ -209,7 +249,12 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+       requireCurrentAudience(conversation_id);
+       // One immutable enrollment package is reserved to exactly one DM.
+       let automatic = participants(conversation_id).any(func owner = packagesRegistry.get(Packages.key(conversation_id, owner)) != null);
+-      if (automatic and (members.size() != 2 or not members.all(func m = Packages.matches(packagesRegistry, devices, conversation_id, m))))
++      let activeDevices = participants(conversation_id).flatMap<Principal, Cipher.Member>(func owner =
++        Devices.account(devices, owner).devices.filter(func d = d.revoked_at_ms == null).map<Devices.Device, Cipher.Member>(func d = {
++          owner; device_id = d.device_id; signing_key = d.signing_key; registry_revision = Devices.account(devices, owner).revision
++        }).values());
++      if (automatic and (members.size() != activeDevices.size() or not activeDevices.all(func d = members.any(func m = m.owner == d.owner and m.device_id == d.device_id and m.signing_key == d.signing_key)) or
++        not members.all(func m = Packages.matches(packagesRegistry, devices, conversation_id, m))))
+         Runtime.trap("Both current conversation packages required");
+       for ((id, session) in registry.entries()) {
+         if (not automatic and id != conversation_id and session.members.any(func old = members.any(func m = m.owner == old.owner and m.device_id == old.device_id)))
+@@ -220,7 +265,7 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+         case (#Ok(_)) {
+           var latest = created;
+           for (m in members.vals()) {
+-            if (m.owner != caller and automatic and Packages.claimed(claimRegistry, conversation_id, m.owner))
++            if (m.owner != caller and automatic and Packages.deviceClaimed(claimRegistry, conversation_id, m.owner, m.device_id))
+               switch (Cipher.presume(registry, conversation_id, m.owner)) { case (?s) latest := #Ok(s); case null {} };
+           };
+           metadata(latest)
+@@ -271,10 +316,11 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+           switch (registry.get(id)) {
+             case (?session) {
+               if (session.members.any(func(m : Cipher.Member) : Bool = m.owner == caller)) {
+-                let records = session.records.filter(func r = visible(caller, id, r.created_at_ms));
+-                let n = records.size();
+-                if (n > 0) out := out.concat([{ conversation_id = id; message_count = n;
+-                  last_message_at_ms = ?records[n - 1].created_at_ms }]);
++                let n = History.unread(receiptRows, receiptCounts, receiptTimes, session, Principal.fromText("2vxsx-fae"), 0, cutoff(caller, id)).toNat();
++                switch (History.latest(receiptRows, session)) {
++                  case (?last) { if (n > 0) out := out.concat([{ conversation_id = id; message_count = n; last_message_at_ms = ?last.created_at_ms }]) };
++                  case null {};
++                };
+               };
+             };
+             case null {};
+@@ -313,12 +359,12 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+       requireCipherPilot(caller);
+       requireCurrentAudience(conversation_id);
+       let before = registry.get(conversation_id);
+-      let result = Cipher.append(registry, devices, authority, caller, conversation_id, envelope, nowMs());
++      let result = History.append(receiptRows, receiptIds, storageUsage, receiptCounts, receiptTimes, registry, devices, authority, caller, conversation_id, envelope, nowMs());
+       switch (result, before) {
+         case (#Ok(receipt), ?session) {
+           if (Activity.newlyCommitted(session.next_sequence, receipt)) {
+             ignore committed(conversation_id, receipt);
+-            ignore notify(conversation_id, receipt.sequence, session.members.map<Cipher.Member, Principal>(func m = m.owner));
++            ignore notify(conversation_id, receipt.sequence, participants(conversation_id));
+           };
+         };
+         case (_, _) {};
+@@ -341,7 +387,10 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+         case (#Err(reason)) #Err(reason);
+         case (#Ok(session)) {
+           if (not Cipher.ready(session) or not Devices.validId(message_id)) return #Err("Encrypted conversation is not ready");
+-          #Ok(session.records.find(func r = r.envelope.header.revision == session.revision and r.envelope.header.message_id == message_id and visible(caller, conversation_id, r.created_at_ms)))
++          #Ok(switch (History.exact(receiptRows, receiptIds, session, message_id)) {
++            case (?r) { if (r.envelope.header.revision == session.revision and visible(caller, conversation_id, r.created_at_ms)) ?r else null };
++            case null null;
++          })
+         };
+       }
+     } finally { leave(caller) }
+@@ -361,10 +410,24 @@ mixin (registry : Cipher.Registry, archives : Cipher.Registry, devices : Devices
+         case (#Err(reason)) #Err(reason);
+         case (#Ok(session)) {
+           if (not Cipher.ready(session)) return #Err("Encrypted conversation is not ready");
+-          Cipher.page({ session with records = session.records.filter(func r = r.envelope.header.revision == session.revision and visible(caller, conversation_id, r.created_at_ms)) }, after, limit)
++          History.page(receiptRows, session, session.revision, after, limit, func at = visible(caller, conversation_id, at))
+         };
+       }
+     } finally { leave(caller) }
+     } finally { writer.leave(lease) }
+   };
++  public shared ({ caller }) func read_private_chat_cursor_page(conversation_id : Text, device_id : Text, generation : Nat64, after : Nat64, limit : Nat) : async Cipher.Result<History.CursorPage> {
++    requireCipherPilot(caller); requirePair(caller, conversation_id);
++    if (not enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
++    try {
++      await authorize(caller, conversation_id); requireCipherPilot(caller); requirePair(caller, conversation_id); requireCurrentAudience(conversation_id);
++      let current = registry.get(conversation_id) ?? return #Err("Encrypted conversation not found");
++      let historical = if (generation == current.revision) current else (archives.get(conversation_id # ":" # generation.toText()) ?? return #Err("Encrypted generation not found"));
++      let member = historical.members.find(func m = m.owner == caller and m.device_id == device_id) ?? return #Err("Exact historical participant device required");
++      if (generation == current.revision and not Cipher.permitted(current, devices, caller, device_id)) return #Err("Encrypted conversation changed or device revoked");
++      if (not Devices.account(devices, caller).devices.any(func d = d.device_id == device_id and d.signing_key == member.signing_key)) return #Err("Historical device not found");
++      let start = if (generation == 1) 0 else (archives.get(conversation_id # ":" # (generation - 1).toText()) ?? return #Err("Encrypted generation history missing")).next_sequence - 1;
++      History.cursorPage(receiptRows, receiptTimes, current, generation, start, after, limit, cutoff(caller, conversation_id))
++    } finally { leave(caller) }
++  };
+ }
+diff --git a/backend/messaging_domain/src/privateChatHistory.mo b/backend/messaging_domain/src/privateChatHistory.mo
+new file mode 100644
+index 000000000..fb706b6e2
+--- /dev/null
++++ b/backend/messaging_domain/src/privateChatHistory.mo
+@@ -0,0 +1,145 @@
++import Array "mo:core/Array";
++import Map "mo:core/Map";
++import Nat "mo:core/Nat";
++import Nat64 "mo:core/Nat64";
++import Principal "mo:core/Principal";
++import Text "mo:core/Text";
++import Cipher "privateChatCiphertext";
++
++// EOP-persisted ordered receipts; no full-conversation copies on append/page.
++// Legacy arrays remain readable until the next append indexes them atomically.
++module {
++  public type Rows = Map.Map<Text, Map.Map<Nat64, Cipher.Receipt>>;
++  public type Ids = Map.Map<Text, Map.Map<Text, Nat64>>;
++  public type Usage = Map.Map<Text, Nat>;
++  public type Counts = Map.Map<Text, Map.Map<Principal, Map.Map<Nat64, Nat64>>>;
++  public type Times = Map.Map<Text, Map.Map<Nat64, Nat64>>;
++  public let GROUP_BYTES = 536_870_912;
++  public let CONVERSATION_BYTES = 67_108_864;
++  public let MAX_SCAN = 128;
++  public func cost(r : Cipher.Receipt) : Nat { r.envelope.ciphertext.size() + 1024 };
++  public func used(usage : Usage, id : Text) : Nat { usage.get(id) ?? 0 };
++  func countAt(index : Map.Map<Nat64, Nat64>, sequence : Nat64) : Nat64 {
++    for ((_, n) in index.reverseEntriesFrom(sequence)) return n; 0
++  };
++  func recordCount(counts : Map.Map<Principal, Map.Map<Nat64, Nat64>>, r : Cipher.Receipt) {
++    let sender = r.envelope.header.sender;
++    let index = counts.get(sender) ?? Map.empty<Nat64, Nat64>();
++    index.add(r.sequence, countAt(index, r.sequence) + 1); counts.add(sender, index);
++  };
++  public func ensure(rows : Rows, ids : Ids, usage : Usage, counts : Counts, times : Times, session : Cipher.Session) {
++    switch (rows.get(session.conversation_id)) { case (?_) return; case null {} };
++    let ordered = Map.empty<Nat64, Cipher.Receipt>();
++    let lookup = Map.empty<Text, Nat64>();
++    let counters = Map.empty<Principal, Map.Map<Nat64, Nat64>>();
++    let timestamps = Map.empty<Nat64, Nat64>();
++    var bytes = 0;
++    for (r in session.records.values()) {
++      ordered.add(r.sequence, r); lookup.add(r.envelope.header.message_id, r.sequence); bytes += cost(r);
++      recordCount(counters, r); timestamps.add(r.created_at_ms, r.sequence);
++    };
++    rows.add(session.conversation_id, ordered); ids.add(session.conversation_id, lookup);
++    counts.add(session.conversation_id, counters); times.add(session.conversation_id, timestamps);
++    usage.add(session.conversation_id, bytes); usage.add("global", used(usage, "global") + bytes);
++  };
++  public func exact(rows : Rows, ids : Ids, session : Cipher.Session, message : Text) : ?Cipher.Receipt {
++    switch (rows.get(session.conversation_id), ids.get(session.conversation_id)) {
++      case (?ordered, ?lookup) { switch (lookup.get(message)) { case (?n) ordered.get(n); case null null } };
++      case (_, _) session.records.find(func r = r.envelope.header.message_id == message);
++    }
++  };
++  public func append(rows : Rows, ids : Ids, usage : Usage, counts : Counts, times : Times, registry : Cipher.Registry,
++    devices : Cipher.DeviceRegistry, authority : Principal, caller : Principal, id : Text,
++    envelope : Cipher.Envelope, now : Nat64) : Cipher.Result<Cipher.Receipt> {
++    let session = registry.get(id) ?? return #Err("Encrypted conversation not found");
++    // Authenticate even exact duplicate readbacks; possession of an ID grants nothing.
++    switch (Cipher.validateEnvelope(session, devices, authority, caller, envelope)) { case (?reason) return #Err(reason); case null {} };
++    switch (exact(rows, ids, session, envelope.header.message_id)) {
++      case (?old) { if (old.envelope == envelope) return #Ok(old); return #Err("Message ID already bound to different ciphertext") };
++      case null {};
++    };
++    ensure(rows, ids, usage, counts, times, session);
++    // IC time is monotonic. Keep that invariant explicit for cutoff seek/rank,
++    // including equal timestamps and legacy before-images.
++    let previous = latest(rows, session);
++    let receipt : Cipher.Receipt = { envelope; sequence = session.next_sequence; created_at_ms = Nat64.max(now, switch previous { case (?r) r.created_at_ms; case null 0 }) };
++    let bytes = cost(receipt);
++    if (used(usage, id) + bytes > CONVERSATION_BYTES or used(usage, "global") + bytes > GROUP_BYTES or
++      session.next_sequence == Nat64.maxValue) return #Err("Encrypted storage allowance reached; no history was removed");
++    let ordered = rows.get(id) ?? return #Err("Encrypted receipt index unavailable");
++    let lookup = ids.get(id) ?? return #Err("Encrypted message index unavailable");
++    let counters = counts.get(id) ?? return #Err("Encrypted count index unavailable");
++    let timestamps = times.get(id) ?? return #Err("Encrypted time index unavailable");
++    ordered.add(receipt.sequence, receipt); lookup.add(envelope.header.message_id, receipt.sequence);
++    recordCount(counters, receipt); timestamps.add(receipt.created_at_ms, receipt.sequence);
++    usage.add(id, used(usage, id) + bytes); usage.add("global", used(usage, "global") + bytes);
++    registry.add(id, { session with records = []; next_sequence = receipt.sequence + 1 });
++    #Ok(receipt)
++  };
++  public func page(rows : Rows, session : Cipher.Session, generation : Nat64, after : Nat64, limit : Nat,
++    visible : Nat64 -> Bool) : Cipher.Result<Cipher.Page> {
++    if (limit == 0 or limit > Cipher.MAX_PAGE) return #Err("Bounded encrypted message page required");
++    switch (rows.get(session.conversation_id)) {
++      case null Cipher.page({ session with records = session.records.filter(func r = r.envelope.header.revision == generation and visible(r.created_at_ms)) }, after, limit);
++      case (?ordered) {
++        if (after == Nat64.maxValue) return #Ok({ records = []; next_sequence = null });
++        var result : [Cipher.Receipt] = [];
++        var scanned = 0;
++        var cursor = after;
++        var more = false;
++        for ((sequence, r) in ordered.entriesFrom(after + 1)) {
++          if (r.envelope.header.revision > generation) break;
++          if (scanned >= MAX_SCAN or result.size() >= limit) { more := true; break };
++          scanned += 1; cursor := sequence;
++          if (r.envelope.header.revision == generation and visible(r.created_at_ms)) result := result.concat([r]);
++        };
++        #Ok({ records = result; next_sequence = if (more) ?cursor else null })
++      };
++    }
++  };
++  public func latest(rows : Rows, session : Cipher.Session) : ?Cipher.Receipt {
++    switch (rows.get(session.conversation_id)) {
++      case (?ordered) { for ((_, r) in ordered.reverseEntries()) return ?r; null };
++      case null { if (session.records.size() == 0) null else ?session.records[session.records.size() - 1] };
++    }
++  };
++  public type CursorPage = { records : [Cipher.Receipt]; next_sequence : ?Nat64; scanned_through : Nat64 };
++  public func cursorPage(rows : Rows, times : Times, session : Cipher.Session, generation : Nat64,
++    start : Nat64, after : Nat64, limit : Nat, cutoff : ?Nat64) : Cipher.Result<CursorPage> {
++    if (limit == 0 or limit > Cipher.MAX_PAGE) return #Err("Bounded encrypted message page required");
++    var boundary = Nat64.max(after, start);
++    switch (cutoff, times.get(session.conversation_id)) {
++      case (?at, ?timestamps) { for ((_, n) in timestamps.reverseEntriesFrom(at)) { boundary := Nat64.max(boundary, n); break } };
++      case (_, _) {};
++    };
++    let found = page(rows, session, generation, boundary, limit, func at = switch cutoff { case (?cut) at > cut; case null true });
++    switch found {
++      case (#Err(reason)) #Err(reason);
++      case (#Ok(p)) {
++        let scanned_through = switch (p.next_sequence) { case (?cursor) cursor; case null { if (p.records.size() > 0) p.records[p.records.size() - 1].sequence else boundary } };
++        #Ok({ records = p.records; next_sequence = p.next_sequence; scanned_through })
++      };
++    }
++  };
++  public func unread(rows : Rows, counts : Counts, times : Times, session : Cipher.Session, reader : Principal, frontier : Nat64, cutoff : ?Nat64) : Nat64 {
++    var total : Nat64 = 0;
++    let id = session.conversation_id;
++    switch (counts.get(id)) {
++      case (?counters) {
++        var boundary = frontier;
++        switch (cutoff, times.get(id)) {
++          case (?at, ?timestamps) { for ((_, n) in timestamps.reverseEntriesFrom(at)) { boundary := Nat64.max(boundary, n); break } };
++          case (_, _) {};
++        };
++        for ((sender, index) in counters.entries()) if (sender != reader) total += countAt(index, Nat64.maxValue) - countAt(index, boundary);
++      };
++      case null { for (r in session.records.values()) if (r.sequence > frontier and r.envelope.header.sender != reader and (switch cutoff { case (?at) r.created_at_ms > at; case null true })) total += 1 };
++    }; total
++  };
++  public func purge(rows : Rows, ids : Ids, usage : Usage, counts : Counts, times : Times, id : Text) {
++    let bytes = used(usage, id);
++    usage.add("global", Nat.sub(used(usage, "global"), Nat.min(bytes, used(usage, "global"))));
++    ignore rows.remove(id); ignore ids.remove(id); ignore usage.remove(id);
++    ignore counts.remove(id); ignore times.remove(id);
++  };
++}
+\ No newline at end of file
+diff --git a/backend/messaging_domain/src/privateChatPackages.mo b/backend/messaging_domain/src/privateChatPackages.mo
+index 07d9d8dd5..6bfcab392 100644
+--- a/backend/messaging_domain/src/privateChatPackages.mo
++++ b/backend/messaging_domain/src/privateChatPackages.mo
+@@ -14,12 +14,21 @@ module {
+   public type Offer = { owner : Principal; device_id : Text; signing_key : Blob;
+     registry_revision : Nat64; key_package : Blob; key_package_digest : Blob };
+   public type Registry = Map.Map<Text, Offer>;
+-  public let MAX_OFFERS = 4096;
++  public let MAX_OFFERS = 32_768;
+   public type Spares = Map.Map<Principal, [Offer]>;
+   public type Claims = Map.Map<Text, Nat64>;
+-  public let MAX_SPARES = 4;
++  public let MAX_SPARES = 32;
++  public let MAX_DEVICE_SPARES = 4;
+   public let MAX_SPARE_OWNERS = 4096;
+   public func key(id : Text, owner : Principal) : Text { id # ":" # owner.toText() };
++  public func deviceKey(id : Text, owner : Principal, device : Text) : Text { key(id, owner) # ":device:" # device };
++  public func forDevice(registry : Registry, id : Text, owner : Principal, device : Text) : ?Offer {
++    switch (registry.get(key(id, owner))) {
++      case (?old) { if (old.device_id == device) return ?old };
++      case null {};
++    };
++    registry.get(deviceKey(id, owner, device))
++  };
+   public func current(devices : Devices.Registry, offer : Offer) : Bool {
+     Cipher.current(devices, { owner = offer.owner; device_id = offer.device_id;
+       signing_key = offer.signing_key; registry_revision = offer.registry_revision })
+@@ -30,7 +39,10 @@ module {
+       offer.key_package.size() == 0 or offer.key_package.size() > 16_384 or
+       digest.size() != 32 or digest != offer.key_package_digest or not current(devices, offer))
+       return #Err("Current owner-bound public package required");
+-    let slot = key(id, caller);
++    let slot = switch (registry.get(key(id, caller))) {
++      case (?old) { if (old.device_id == offer.device_id) key(id, caller) else deviceKey(id, caller, offer.device_id) };
++      case null key(id, caller);
++    };
+     switch (registry.get(slot)) {
+       case (?old) { if (old == offer) return #Ok(old); return #Err("Conversation package already bound") };
+       case null {};
+@@ -41,7 +53,7 @@ module {
+     registry.add(slot, offer); #Ok(offer)
+   };
+   public func matches(registry : Registry, devices : Devices.Registry, id : Text, member : Cipher.Member) : Bool {
+-    switch (registry.get(key(id, member.owner))) {
++    switch (forDevice(registry, id, member.owner, member.device_id)) {
+       case null false;
+       case (?offer) current(devices, offer) and offer.device_id == member.device_id and
+         offer.signing_key == member.signing_key and offer.registry_revision == member.registry_revision;
+@@ -57,13 +69,17 @@ module {
+     offers : [Offer], digest : Blob -> Blob) : Devices.Result<Nat> {
+     if (caller.isAnonymous() or offers.size() == 0 or offers.size() > MAX_SPARES) return #Err("Bounded spare packages required");
+     var kept = freshSpares(spares, devices, caller);
++    var candidate = kept;
+     for (offer in offers.values()) {
+       if (offer.owner != caller or offer.key_package.size() == 0 or offer.key_package.size() > 16_384 or
+         digest(offer.key_package) != offer.key_package_digest or not current(devices, offer))
+         return #Err("Current owner-bound public package required");
+-      if (kept.any(func o = o.key_package_digest == offer.key_package_digest) or
++      if (candidate.any(func o = o.key_package_digest == offer.key_package_digest) or
+         registry.values().any(func o = o.owner == caller and o.key_package_digest == offer.key_package_digest))
+         return #Err("Key package already reserved");
++      if (candidate.filter(func o = o.device_id == offer.device_id).size() >= MAX_DEVICE_SPARES or candidate.size() >= MAX_SPARES)
++        return #Err("Device spare capacity reached");
++      candidate := candidate.concat([offer]);
+     };
+     for (offer in offers.values()) { if (kept.size() < MAX_SPARES) kept := kept.concat([offer]) };
+     if (spares.get(caller) == null and spares.size() >= MAX_SPARE_OWNERS) return #Err("Spare package capacity reached");
+@@ -81,4 +97,18 @@ module {
+     registry.add(slot, chosen); claims.add(slot, nowMs); #Ok(chosen)
+   };
+   public func claimed(claims : Claims, id : Text, owner : Principal) : Bool { claims.get(key(id, owner)) != null };
++  public func claimDevice(spares : Spares, claims : Claims, registry : Registry, devices : Devices.Registry,
++    id : Text, owner : Principal, device : Text, nowMs : Nat64) : Devices.Result<Offer> {
++    switch (forDevice(registry, id, owner, device)) { case (?old) { if (current(devices, old)) return #Ok(old); return #Err("Device package revoked") }; case null {} };
++    if (registry.size() >= MAX_OFFERS) return #Err("Package storage allowance reached");
++    let fresh = freshSpares(spares, devices, owner);
++    let chosen = fresh.find(func o = o.device_id == device) ?? return #Err("No spare package available for device");
++    let slot = if (registry.get(key(id, owner)) == null) key(id, owner) else deviceKey(id, owner, device);
++    spares.add(owner, fresh.filter(func o = o.key_package_digest != chosen.key_package_digest));
++    registry.add(slot, chosen); claims.add(deviceKey(id, owner, device), nowMs);
++    #Ok(chosen)
++  };
++  public func deviceClaimed(claims : Claims, id : Text, owner : Principal, device : Text) : Bool {
++    claimed(claims, id, owner) or claims.get(deviceKey(id, owner, device)) != null
++  };
+ }
+diff --git a/frontend/private-chat-mls/src/lib.rs b/frontend/private-chat-mls/src/lib.rs
+index 18d509c9d..e26664c33 100644
+--- a/frontend/private-chat-mls/src/lib.rs
++++ b/frontend/private-chat-mls/src/lib.rs
+@@ -54,7 +54,7 @@ impl Scope {
+                 ["e4jpf-qqaaa-aaac5-aaegq-cai", "hz5uo-nyaaa-aaac5-aaena-cai"].contains(&self.messaging_canister.as_str()),
+             _ => false,
+         };
+-        if !released || self.generation.as_ref().is_some_and(|g| decimal(g).map_or(true, |n| !(2..=32).contains(&n))) { return Err(error()); }
++        if !released || self.generation.as_ref().is_some_and(|g| decimal(g).map_or(true, |n| n < 2)) { return Err(error()); }
+         principal(&self.principal)?; id(&self.device_id)?; id(&self.conversation_id)
+     }
+     fn conversation(&self) -> R<Vec<u8>> {
+@@ -129,6 +129,20 @@ impl Device {
+         signer.store(provider.storage()).map_err(|_| error())?;
+         Ok(Self { provider, signer, scope, group: None })
+     }
++    fn sign_approval(&self, payload: &[u8]) -> R<Vec<u8>> {
++        if payload.len() > 4096 { return Err(error()); }
++        let text = std::str::from_utf8(payload).map_err(|_| error())?;
++        let lines: Vec<_> = text.split('\n').collect();
++        if lines.len() != 10 || lines[0] != "ignite-private-device-enrollment-v1" ||
++            lines[1] != self.scope.messaging_canister || lines[2] != self.scope.principal ||
++            lines[7] != format!("device:{}", self.scope.device_id) || lines[4] == self.scope.device_id ||
++            lines[5].len() != 64 || lines[6].len() != 64 || lines[8].len() != 64 { return Err(error()); }
++        id(lines[4])?; decimal(lines[3])?; decimal(lines[9])?;
++        for hex in [lines[5], lines[6], lines[8]] {
++            if !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return Err(error()); }
++        }
++        self.signer.sign(payload).map_err(|_| error())
++    }
+     fn credential(&self) -> R<CredentialWithKey> {
+         Ok(CredentialWithKey { credential: BasicCredential::new(self.scope.credential(&self.scope.principal, &self.scope.device_id)?).into(), signature_key: self.signer.public().into() })
+     }
+@@ -180,6 +194,32 @@ impl Device {
+         self.group = Some(group);
+         self.validate_roster(roster)
+     }
++    // Roster changes use the existing consensus generation-renewal boundary.
++    // No existing MLS group is mutated without delivering its Commit: this
++    // operation is ONLY for a newly created one-leaf generation, adding every
++    // other approved device in ONE commit and ONE addressed multi-Welcome.
++    fn add_many(&mut self, wires: &[Vec<u8>], expected: &[Member]) -> R<Vec<u8>> {
++        if wires.len() != expected.len() || wires.is_empty() || wires.len() > 15 { return Err(error()); }
++        let mut roster = vec![Member { principal: self.scope.principal.clone(), device_id: self.scope.device_id.clone(), signing_key: self.signer.public().into() }];
++        roster.extend_from_slice(expected);
++        Roster { revision: "1".into(), members: roster }.validate()?;
++        let mut packages = Vec::new();
++        for (wire, member) in wires.iter().zip(expected) {
++            if wire.len() > MAX_WIRE { return Err(error()); }
++            let package = KeyPackageIn::tls_deserialize_exact(wire).map_err(|_| error())?
++                .validate(self.provider.crypto(), ProtocolVersion::Mls10).map_err(|_| error())?;
++            let credential = BasicCredential::try_from(package.leaf_node().credential().clone()).map_err(|_| error())?;
++            if credential.identity() != self.scope.credential(&member.principal, &member.device_id)? ||
++                package.leaf_node().signature_key().as_slice() != member.signing_key { return Err(error()); }
++            packages.push(package);
++        }
++        let group = self.group.as_mut().ok_or_else(error)?;
++        if group.members().count() != 1 || group.epoch().as_u64() != 0 { return Err(error()); }
++        let (_, welcome, _) = group.add_members(&self.provider, &self.signer, &packages).map_err(|_| error())?;
++        let wire = MlsMessageOut::from(welcome).tls_serialize_detached().map_err(|_| error())?;
++        group.merge_pending_commit(&self.provider).map_err(|_| error())?;
++        Ok(wire)
++    }
+     fn validate_roster(&self, roster: &Roster) -> R<()> {
+         roster.validate()?;
+         let group = self.group.as_ref().ok_or_else(error)?;
+@@ -278,10 +318,12 @@ impl DevMlsDevice {
+     pub fn sign_enrollment(&self, payload: &[u8]) -> Result<Vec<u8>, JsError> {
+         self.device.as_ref().ok_or_else(|| js(error()))?.sign_enrollment(payload).map_err(js)
+     }
++    pub fn sign_approval(&self, payload: &[u8]) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.sign_approval(payload).map_err(js) }
+     pub fn snapshot(&self) -> Result<Vec<u8>, JsError> { self.device.as_ref().ok_or_else(|| js(error()))?.snapshot().map_err(js) }
+     pub fn create_group(&mut self) -> Result<(), JsError> { self.mutate(|d| d.create()) }
+     pub fn fork_conversation(&mut self, scope: &[u8]) -> Result<(), JsError> { self.mutate(|d| d.fork_conversation(parse(scope)?)) }
+     pub fn add_member(&mut self, wire: &[u8], member: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.add(wire, &parse(member)?)) }
++    pub fn add_members(&mut self, packages: &[u8], members: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.add_many(&parse::<Vec<Vec<u8>>>(packages)?, &parse::<Vec<Member>>(members)?)) }
+     pub fn join(&mut self, welcome: &[u8], roster: &[u8]) -> Result<(), JsError> { self.mutate(|d| d.join(welcome, &parse(roster)?)) }
+     pub fn encrypt(&mut self, plaintext: &[u8], header: &[u8], roster: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.encrypt(plaintext, &parse(header)?, &parse(roster)?)) }
+     pub fn decrypt(&mut self, ciphertext: &[u8], header: &[u8], roster: &[u8]) -> Result<Vec<u8>, JsError> { self.mutate(|d| d.decrypt(ciphertext, &parse(header)?, &parse(roster)?)) }
+diff --git a/frontend/private-chat-mls/src/tests.rs b/frontend/private-chat-mls/src/tests.rs
+index dfe00a695..6b4a3451e 100644
+--- a/frontend/private-chat-mls/src/tests.rs
++++ b/frontend/private-chat-mls/src/tests.rs
+@@ -17,7 +17,7 @@ fn enrollment_signature_uses_worker_signer_and_rejects_foreign_scope() {
+ fn scope(seed: u8) -> Scope {
+     Scope { environment: "opencloud-dev".into(), host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net".into(),
+         identity_canister: "h5lly-yyaaa-aaac5-aadqq-cai".into(), messaging_canister: "gzgek-byaaa-aaac5-aadwq-cai".into(),
+-        principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into() }
++        principal: Principal::self_authenticating([seed; 32]).to_text(), device_id: format!("device-{seed}"), conversation_id: "dm-worker-test".into(), generation: None }
+ }
+ #[test]
+ fn bootstrap_forks_fresh_conversations_without_replacing_device_signer() {
+@@ -183,3 +183,41 @@ fn spare_package_from_bootstrap_joins_a_later_conversation_while_offline() {
+     let wire = a.encrypt(b"hello offline", &h, &roster).unwrap();
+     assert_eq!(b.decrypt(&wire, &h, &roster).unwrap(), b"hello offline");
+ }
++
++#[test]
++fn approved_devices_share_one_two_human_generation_without_sharing_keys() {
++    for authority in ["gzgek-byaaa-aaac5-aadwq-cai", "f4s7b-4qaaa-aaac5-aad5a-cai"] {
++        let mut devices = Vec::new();
++        for seed in 1..=4 {
++            let mut s = scope(seed); s.messaging_canister = authority.into(); s.generation = Some("40".into());
++            s.principal = scope(if seed <= 3 { 1 } else { 2 }).principal;
++            devices.push(Device::new(s).unwrap());
++        }
++        let packages: Vec<_> = devices.iter().skip(1).map(|d| d.key_package().unwrap()).collect();
++        let members: Vec<_> = devices.iter().skip(1).map(member).collect();
++        devices[0].create().unwrap();
++        let welcome = devices[0].add_many(&packages, &members).unwrap();
++        let roster = Roster { revision: "40".into(), members: devices.iter().map(member).collect() };
++        for d in devices.iter_mut().skip(1) { d.join(&welcome, &roster).unwrap(); }
++        for sender in 0..4 {
++            let h = header(&devices[sender], &roster, sender);
++            let wire = devices[sender].encrypt(b"desktop ios android", &h, &roster).unwrap();
++            for (i, d) in devices.iter_mut().enumerate() {
++                if i != sender { assert_eq!(d.decrypt(&wire, &h, &roster).unwrap(), b"desktop ios android"); }
++            }
++        }
++        for d in devices.iter() { assert!(Device::restore(d.scope.clone(), &d.snapshot().unwrap()).is_ok()); }
++        assert!(devices[0].add_many(&packages, &members).is_err());
++    }
++}
++
++#[test]
++fn approval_signer_only_approves_the_exact_owner_and_named_existing_device() {
++    let d = Device::new(scope(1)).unwrap();
++    let payload = format!("ignite-private-device-enrollment-v1\n{}\n{}\n3\nnew-phone\n{}\n{}\ndevice:{}\n{}\n123", d.scope.messaging_canister, d.scope.principal, "02".repeat(32), "03".repeat(32), d.scope.device_id, "04".repeat(32));
++    assert_eq!(d.sign_approval(payload.as_bytes()).unwrap(), d.signer.sign(payload.as_bytes()).unwrap());
++    assert!(d.sign_enrollment(payload.as_bytes()).is_err());
++    assert!(d.sign_approval(payload.replace(&d.scope.principal, &scope(2).principal).as_bytes()).is_err());
++    assert!(d.sign_approval(payload.replace("device:device-1", "device:other-device").as_bytes()).is_err());
++    assert!(d.sign_approval(b"arbitrary signature oracle").is_err());
++}
+diff --git a/frontend/private-chat-mls/worker.mjs b/frontend/private-chat-mls/worker.mjs
+index 51b0264a3..5af6df220 100644
+--- a/frontend/private-chat-mls/worker.mjs
++++ b/frontend/private-chat-mls/worker.mjs
+@@ -35,11 +35,17 @@ self.onmessage = async ({ data }) => {
+       case 'signEnrollment':
+         if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
+         result = device.sign_enrollment(operation.payload); break;
++      case 'signApproval':
++        if (!device || !(operation.payload instanceof Uint8Array)) throw new Error();
++        result = device.sign_approval(operation.payload); break;
+       case 'createGroup':
+         if (!device) throw new Error(); device.create_group(); result = new Uint8Array(); break;
+       case 'addMember':
+         if (!device || !(operation.keyPackage instanceof Uint8Array)) throw new Error();
+         result = device.add_member(operation.keyPackage, encode(operation.member)); break;
++      case 'addMembers':
++        if (!device || !Array.isArray(operation.packages)) throw new Error();
++        result = device.add_members(encode(operation.packages.map(p => Array.from(p.keyPackage))), encode(operation.packages.map(p => p.member))); break;
+       case 'join':
+         if (!device || !(operation.welcome instanceof Uint8Array)) throw new Error();
+         device.join(operation.welcome, encode(operation.roster)); result = new Uint8Array(); break;
+diff --git a/frontend/src/live/privateChat/browserDeviceVault.ts b/frontend/src/live/privateChat/browserDeviceVault.ts
+index bb5d2a93f..758a074bd 100644
+--- a/frontend/src/live/privateChat/browserDeviceVault.ts
++++ b/frontend/src/live/privateChat/browserDeviceVault.ts
+@@ -5,7 +5,7 @@ import { sameBytes, type SetupOffer } from './setupCode';
+ import { loadDeviceKey, usesNativeKeyCustody } from './deviceKeyCustody';
+ 
+ export type SetupPayload = { version: 1; stage: 'device' | 'group'; snapshot: Uint8Array;
+-  signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; welcome?: Uint8Array; chatInitialized?: boolean };
++  signingKey: Uint8Array; keyPackage: Uint8Array; registryRevision?: string; peer?: SetupOffer; additional?: SetupOffer[]; welcome?: Uint8Array; chatInitialized?: boolean };
+ type Record = { scope: PrivateChatScope; key: CryptoKey; sealed: SealedState; nativeKeySlot?: string };
+ 
+ // Browser-only device custody. Nonextractable origin-scoped CryptoKeys are
+diff --git a/frontend/src/live/privateChat/browserSetup.ts b/frontend/src/live/privateChat/browserSetup.ts
+index f98dfe274..9200f4739 100644
+--- a/frontend/src/live/privateChat/browserSetup.ts
++++ b/frontend/src/live/privateChat/browserSetup.ts
+@@ -11,6 +11,7 @@ import { IndexedDbStateStore } from './sealedState';
+ import { conversationKey, decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+ import { decodeSetupOffer, encodeSetupOffer, packageDigest, sameBytes, type SetupOffer } from './setupCode';
+ import type { MlsRoster, MlsWorkerFactory, MlsWorkerPort } from './workerProtocol';
++import { decodeEnrollmentApproval, decodeEnrollmentChallenge, encodeEnrollmentApproval, encodeEnrollmentChallenge } from './enrollmentApproval';
+ 
+ export type SetupService = Partial<Pick<_SERVICE, 'begin_private_chat_device_replacement' | 'renew_private_chat' | 'read_private_chat_history_state' | 'read_private_chat_history_page'>> & Pick<_SERVICE, 'read_private_chat_setup' | 'read_private_chat_devices' |
+   'begin_private_chat_device_enrollment' | 'complete_private_chat_device_enrollment' | 'prepare_private_chat' |
+@@ -28,6 +29,8 @@ export type AutomaticSetupService = SetupService & {
+   claim_private_chat_package(id: string): Promise<{ Ok: PublicPackage } | { Err: string }>;
+   publish_private_chat_spares(offers: PublicPackage[]): Promise<{ Ok: bigint } | { Err: string }>;
+   read_private_chat_spare_count(): Promise<bigint>;
++  read_private_chat_device_spare_count?(deviceId: string): Promise<bigint>;
++  claim_private_chat_roster_packages?(id: string): Promise<{ Ok: PublicPackage[] } | { Err: string }>;
+ };
+ /** Spare packages kept on the server so others can start a DM while this app is closed. */
+ export const SPARE_TARGET = 3;
+@@ -182,12 +185,13 @@ export class DevBrowserChatSetup {
+     if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
+     const service = this.service as AutomaticSetupService;
+     return this.locked(this.base, async () => {
+-      const have = Number(await this.call('read_private_chat_spare_count', () => service.read_private_chat_spare_count()));
+-      if (have >= SPARE_TARGET) return have;
+       const loaded = await this.loadDevice();
+       let payload: SetupPayload | undefined = loaded.payload;
+       try {
+         const record = await this.enroll(loaded.record, payload);
++        const have = Number(await this.call('read_private_chat_spare_count', () => service.read_private_chat_device_spare_count
++          ? service.read_private_chat_device_spare_count(record.scope.deviceId) : service.read_private_chat_spare_count()));
++        if (have >= SPARE_TARGET) return have;
+         const revision = payload.registryRevision;
+         if (!revision) throw new PrivateChatError('link');
+         const current = payload;
+@@ -207,7 +211,7 @@ export class DevBrowserChatSetup {
+       } finally { payload?.snapshot.fill(0); payload = undefined; }
+     });
+   }
+-  private async loadAutomaticDevice(claimedOwn?: () => Promise<PublicPackage | undefined>): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
++  private async loadAutomaticDevice(claimedOwn?: (deviceId: string) => Promise<PublicPackage | undefined>): Promise<{ record: DeviceRecord; payload: SetupPayload }> {
+     if (!this.vault) {
+       const vault = await BrowserDeviceVault.open(this.workingBase());
+       if (this.lifetime.signal.aborted) { vault.close(); throw new PrivateChatError('session'); }
+@@ -217,7 +221,6 @@ export class DevBrowserChatSetup {
+     if (existing) return { record: existing, payload: await this.vault.unlock(existing) };
+     // Someone else started this DM while we were offline and reserved one of
+     // our spare packages; its private half lives in the bootstrap state.
+-    const claimed = claimedOwn ? await claimedOwn() : undefined; this.check();
+     const bootstrap = new DevBrowserChatSetup({ ...this.base, conversationId: 'device-bootstrap' }, this.service, this.workers);
+     const cancel = () => bootstrap.close();
+     this.lifetime.signal.addEventListener('abort', cancel, { once: true });
+@@ -230,6 +233,7 @@ export class DevBrowserChatSetup {
+       });
+       source = loaded.payload;
+       const enrolled = loaded.record; this.check();
++      const claimed = claimedOwn ? await claimedOwn(enrolled.scope.deviceId) : undefined; this.check();
+       const scope = { ...this.workingBase(), deviceId: enrolled.scope.deviceId };
+       const payload = await bootstrap.withWorker(source.snapshot, enrolled.scope, async worker => {
+         await worker.request({ kind: 'forkConversation', scope }, this.lifetime.signal);
+@@ -306,10 +310,11 @@ export class DevBrowserChatSetup {
+       registryRevision: payload.registryRevision, signingKey: Array.from(payload.signingKey), keyPackage: Array.from(payload.keyPackage),
+       keyPackageDigest: Array.from(await packageDigest(payload.keyPackage)) };
+   }
+-  private validateSession(session: Session, own: SetupOffer, peer: SetupOffer): MlsRoster {
+-    if (session.conversation_id !== this.base.conversationId || session.members.length !== 2 || session.records.length !== 0 ||
++  private validateSession(session: Session, own: SetupOffer, peer: SetupOffer, additional: readonly SetupOffer[] = []): MlsRoster {
++    const offers = [own, peer, ...additional];
++    if (session.conversation_id !== this.base.conversationId || session.members.length !== offers.length || session.members.length > 16 || session.records.length !== 0 ||
+       session.epoch !== 1n || session.revision.toString() !== this.generation || session.accepted.length > 2) throw new PrivateChatError('scope');
+-    for (const offer of [own, peer]) {
++    for (const offer of offers) {
+       const member = session.members.find(m => m.owner.toText() === offer.principal && m.device_id === offer.deviceId);
+       if (!member || member.registry_revision.toString() !== offer.registryRevision || !sameBytes(member.signing_key, offer.signingKey)) throw new PrivateChatError('scope');
+     }
+@@ -354,9 +359,9 @@ export class DevBrowserChatSetup {
+       const generation = opening.session[0]?.revision.toString() ?? '1';
+       if (this.generation !== generation) { this.vault?.close(); this.vault = undefined; this.generation = generation; }
+       if (!opening.empty && opening.session.length === 0) throw new PrivateChatError('scope');
+-      const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 || opening.session[0]?.members.length === 0 ? undefined : async () => {
++      const loaded = this.automatic ? await this.loadAutomaticDevice(opening.session.length === 0 || opening.session[0]?.members.length === 0 ? undefined : async deviceId => {
+         const offers = ok(await this.call('read_private_chat_packages', () => (this.service as AutomaticSetupService).read_private_chat_packages(this.base.conversationId)));
+-        return offers.find(o => o.owner.toText() === this.base.principal);
++        return offers.find(o => o.owner.toText() === this.base.principal && o.device_id === deviceId);
+       }) : await this.loadDevice();
+       let record = loaded.record; payload = loaded.payload;
+       // A committed chat reopens from its sealed ratchet/history. Never replay
+@@ -371,6 +376,7 @@ export class DevBrowserChatSetup {
+       }
+       if (!this.automatic) record = await this.enroll(record, payload);
+       const own = await this.offer(record.scope, payload);
++      let additional: SetupOffer[] = payload.additional ?? [];
+       const code = this.automatic ? '' : encodeSetupOffer(own);
+       if (this.automatic) {
+         const service = this.service as AutomaticSetupService;
+@@ -380,8 +386,14 @@ export class DevBrowserChatSetup {
+           key_package_digest: new Uint8Array(own.keyPackageDigest),
+         })));
+         const offers = ok(await this.call('read_private_chat_packages', () => service.read_private_chat_packages(record.scope.conversationId)));
+-        if (offers.length > 2 || offers.filter(o => o.owner.toText() === own.principal).length !== 1) throw new PrivateChatError('scope');
+-        let remote = offers.find(o => o.owner.toText() !== own.principal);
++        if (offers.length > 16 || offers.filter(o => o.owner.toText() === own.principal && o.device_id === own.deviceId).length !== 1) throw new PrivateChatError('scope');
++        let rosterOffers = offers;
++        if (service.claim_private_chat_roster_packages && (!opening.session[0] || opening.session[0].members.length === 0)) {
++          const claimed = await this.call('claim_private_chat_roster_packages', () => service.claim_private_chat_roster_packages?.(record.scope.conversationId) ?? Promise.resolve({ Err: 'Unavailable' }));
++          if ('Err' in claimed) return { kind: 'setup', code: '', waiting: true };
++          rosterOffers = claimed.Ok;
++        }
++        let remote = rosterOffers.find(o => o.owner.toText() !== own.principal);
+         if (!remote) {
+           // The other person's app may be closed: reserve one of their spares.
+           const claim = await this.call('claim_private_chat_package', () => service.claim_private_chat_package(record.scope.conversationId));
+@@ -389,6 +401,12 @@ export class DevBrowserChatSetup {
+           if (claim.Ok.owner.toText() === own.principal) throw new PrivateChatError('scope');
+           remote = claim.Ok;
+         }
++        additional = rosterOffers.filter(o => !(o.owner.toText() === own.principal && o.device_id === own.deviceId) &&
++          !(o.owner.toText() === remote?.owner.toText() && o.device_id === remote.device_id)).map(o => ({ version: 1 as const,
++            conversation: conversationKey(record.scope), principal: o.owner.toText(), deviceId: o.device_id, registryRevision: o.registry_revision.toString(),
++            signingKey: Array.from(o.signing_key), keyPackage: Array.from(o.key_package), keyPackageDigest: Array.from(o.key_package_digest) }));
++        if (additional.length && !payload.additional) { payload.additional = additional; record = await this.save(record, payload); }
++        if (payload.additional && JSON.stringify(payload.additional) !== JSON.stringify(additional)) throw new PrivateChatError('conflict');
+         peerCode = encodeSetupOffer({ version: 1, conversation: conversationKey(record.scope), principal: remote.owner.toText(),
+           deviceId: remote.device_id, registryRevision: remote.registry_revision.toString(), signingKey: Array.from(remote.signing_key),
+           keyPackage: Array.from(remote.key_package), keyPackageDigest: Array.from(remote.key_package_digest) });
+@@ -401,33 +419,36 @@ export class DevBrowserChatSetup {
+       const peer = payload.peer;
+       if (!peer) return { kind: 'setup', code, waiting: false };
+       // Deterministic roster order makes concurrent exact prepares idempotent.
+-      const members = [own, peer].sort((a, b) => a.principal < b.principal ? -1 : 1).map(o => ({
++      const ordered = [own, peer, ...additional].sort((a, b) => `${a.principal}:${a.deviceId}`.localeCompare(`${b.principal}:${b.deviceId}`));
++      const members = (additional.length ? [own, ...ordered.filter(o => !(o.principal === own.principal && o.deviceId === own.deviceId))] : ordered).map(o => ({
+         owner: Principal.fromText(o.principal), device_id: o.deviceId, signing_key: new Uint8Array(o.signingKey), registry_revision: decimal(o.registryRevision),
+       }));
+       let session = ok(await this.call('prepare_private_chat', () => this.service.prepare_private_chat(record.scope.conversationId, members)));
+-      let roster = this.validateSession(session, own, peer);
++      let roster = this.validateSession(session, own, peer, additional);
+       if (!session.accepted.some(p => p.toText() === own.principal)) {
+         session = ok(await this.call('accept_private_chat', () => this.service.accept_private_chat(record.scope.conversationId, record.scope.deviceId, session.revision)));
+-        roster = this.validateSession(session, own, peer);
++        roster = this.validateSession(session, own, peer, additional);
+       }
+       // The first participant creates the session with only one acceptance.
+       // Wait for both consents before requiring the session's package metadata;
+       // a read started before prepare can legitimately predate that session.
+       if (session.accepted.length !== 2) return { kind: 'setup', code, waiting: true };
+       const setup = await this.inspect();
+-      for (const offer of [own, peer]) {
++      for (const offer of [own, peer, ...additional]) {
+         const pkg = setup.packages.find(p => p.owner.toText() === offer.principal && p.device_id === offer.deviceId);
+         if (!pkg || !sameBytes(pkg.key_package_digest, offer.keyPackageDigest)) throw new PrivateChatError('link');
+       }
+-      const initiator = session.accepted[0].toText() === own.principal;
++      const initiator = session.accepted[0].toText() === own.principal && session.members.find(m => m.owner.toText() === own.principal)?.device_id === own.deviceId;
+       if (payload.stage === 'device') {
+         if (!initiator && session.welcome.length === 0) return { kind: 'setup', code, waiting: true };
+         const output = await this.withWorker(payload.snapshot, record.scope, async worker => {
+           let welcome: Uint8Array | undefined = session.welcome[0] ? new Uint8Array(session.welcome[0]) : undefined;
+           if (initiator) {
+             await worker.request({ kind: 'createGroup' }, this.lifetime.signal);
+-            welcome = await worker.request({ kind: 'addMember', keyPackage: new Uint8Array(peer.keyPackage),
+-              member: { principal: peer.principal, deviceId: peer.deviceId, signingKey: peer.signingKey } }, this.lifetime.signal);
++            welcome = additional.length ? await worker.request({ kind: 'addMembers', packages: [peer, ...additional].map(o => ({ keyPackage: new Uint8Array(o.keyPackage),
++              member: { principal: o.principal, deviceId: o.deviceId, signingKey: o.signingKey } })) }, this.lifetime.signal)
++              : await worker.request({ kind: 'addMember', keyPackage: new Uint8Array(peer.keyPackage),
++                member: { principal: peer.principal, deviceId: peer.deviceId, signingKey: peer.signingKey } }, this.lifetime.signal);
+           } else {
+             if (!welcome) throw new PrivateChatError('scope');
+             await worker.request({ kind: 'join', welcome, roster }, this.lifetime.signal);
+@@ -444,12 +465,68 @@ export class DevBrowserChatSetup {
+       } else {
+         session = ok(await this.call('read_private_chat_state', () => this.service.read_private_chat_state(record.scope.conversationId, record.scope.deviceId)));
+       }
+-      this.validateSession(session, own, peer);
++      this.validateSession(session, own, peer, additional);
+       if (session.welcome.length !== 1 || !sameBytes(session.welcome[0], payload.welcome)) throw new PrivateChatError('scope');
+       return await this.openScreen(record, payload);
+     } finally { clearTimeout(deadline); payload?.snapshot.fill(0); this.running = false; }
+   }
+ 
++  /** Public device approval codes contain no private signer, wrapping key or ratchet. */
++  async registeredDevices() {
++    return ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices())).devices;
++  }
++  async beginDeviceAddition(approver: string): Promise<string> {
++    if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
++    return this.locked(this.base, async () => {
++      const { record, payload } = await this.loadDevice();
++      try {
++        if (payload.registryRevision !== undefined) throw new PrivateChatError('link');
++        const registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
++        if (!registry.devices.some(d => d.device_id === approver && d.revoked_at_ms.length === 0)) throw new PrivateChatError('link');
++        const digest = await packageDigest(payload.keyPackage);
++        const result = ok(await this.call('begin_private_chat_device_enrollment', () => this.service.begin_private_chat_device_enrollment({
++          device_id: record.scope.deviceId, signing_key: payload.signingKey, key_package_digest: digest, approving_device_id: [approver],
++        }, registry.revision)));
++        if (!sameBytes(result.signing_bytes, enrollmentSigningBytes(result.challenge))) throw new PrivateChatError('link');
++        return encodeEnrollmentChallenge(result.challenge);
++      } finally { payload.snapshot.fill(0); }
++    });
++  }
++  async approveDevice(code: string): Promise<string> {
++    if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
++    return this.locked(this.base, async () => {
++      const { record, payload } = await this.loadDevice();
++      try {
++        await this.enroll(record, payload);
++        const challenge = decodeEnrollmentChallenge(code, record.scope);
++        if (challenge.request.approving_device_id[0] !== record.scope.deviceId) throw new PrivateChatError('link');
++        const registry = ok(await this.call('read_private_chat_devices', () => this.service.read_private_chat_devices()));
++        if (!registry.pending[0] || encodeEnrollmentChallenge(registry.pending[0]) !== encodeEnrollmentChallenge(challenge)) throw new PrivateChatError('conflict');
++        const signature = await this.withWorker(payload.snapshot, record.scope, worker => worker.request({ kind: 'signApproval', payload: enrollmentSigningBytes(challenge) }, this.lifetime.signal));
++        return encodeEnrollmentApproval(challenge, signature);
++      } finally { payload.snapshot.fill(0); }
++    });
++  }
++  async completeDeviceAddition(code: string): Promise<void> {
++    if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
++    await this.locked(this.base, async () => {
++      const { record, payload } = await this.loadDevice();
++      try {
++        const { challenge, signature } = decodeEnrollmentApproval(code, record.scope);
++        if (challenge.request.device_id !== record.scope.deviceId || !sameBytes(challenge.request.signing_key, payload.signingKey) ||
++          !sameBytes(challenge.request.key_package_digest, await packageDigest(payload.keyPackage))) throw new PrivateChatError('link');
++        const own = await this.withWorker(payload.snapshot, record.scope, worker => worker.request({ kind: 'signEnrollment', payload: enrollmentSigningBytes(challenge) }, this.lifetime.signal));
++        ok(await this.call('complete_private_chat_device_enrollment', () => this.service.complete_private_chat_device_enrollment(challenge, own, [signature])));
++        await this.enroll(record, payload);
++      } finally { payload.snapshot.fill(0); }
++    });
++  }
++  async revokeDevice(deviceId: string): Promise<void> {
++    const service = this.service as SetupService & Pick<_SERVICE, 'revoke_private_chat_device'>;
++    const registry = ok(await this.call('read_private_chat_devices', () => service.read_private_chat_devices()));
++    ok(await this.call('revoke_private_chat_device', () => service.revoke_private_chat_device(deviceId, registry.revision)));
++  }
++
+   /** Explicit confirmation is collected by the existing DM page before calling. */
+   async replaceDevice(): Promise<void> {
+     if (this.base.conversationId !== 'device-bootstrap') throw new PrivateChatError('scope');
+diff --git a/frontend/src/live/privateChat/candidateCommit.ts b/frontend/src/live/privateChat/candidateCommit.ts
+index a22cfc01e..afa0a5024 100644
+--- a/frontend/src/live/privateChat/candidateCommit.ts
++++ b/frontend/src/live/privateChat/candidateCommit.ts
+@@ -1,11 +1,14 @@
+ import { decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+ import { openState, sealState, type StateStore } from './sealedState';
++import type { RetainedMessage } from './historyRecovery';
++import { pack } from './mlsPayload';
+ 
+ // Opaque byte snapshots must come from a reviewed non-synthetic MLS worker.
+ // This coordinator is not that worker, does not enroll devices and cannot send.
+ export interface ProtocolCandidate {
+   mutate(operation: Uint8Array, signal: AbortSignal): Promise<void>;
+   exportSealedPayload(): Promise<Uint8Array>; // protocol + history + exact ciphertext outbox
++  exportArchivedHistory?(): Promise<RetainedMessage[]>;
+   dispose(): void; // idempotently terminate/zeroize worker memory, including on ALL failures
+ }
+ export interface CandidateFactory {
+@@ -84,11 +87,18 @@ export class CandidateCommitSession {
+         this.check(controller.signal);
+         const revision = (decimal(stored.revision) + 1n).toString();
+         const sealed = await sealState(this.scope, revision, key, exported);
++        const archived = await candidate.exportArchivedHistory?.() ?? [];
++        const pages = [];
++        if (archived.length) {
++          if (!this.store.readHistoryPage) throw new PrivateChatError('storage');
++          const bytes = pack({ kind: 'confirmed-history', messages: archived });
++          try { pages.push(await sealState(this.scope, revision, key, bytes)); } finally { bytes.fill(0); }
++        }
+         this.check(controller.signal);
+         await authorizeCurrent(controller.signal);
+         this.check(controller.signal);
+         // Even if another tab raced us, atomic CAS rejects this whole candidate.
+-        await this.store.compareAndSwap(this.boundScope, stored.revision, sealed, controller.signal);
++        await this.store.compareAndSwap(this.boundScope, stored.revision, sealed, controller.signal, pages);
+         this.check(controller.signal);
+         // No live protocol object survives. Next mutation restores acknowledged
+         // state, including after an unknown CAS result. Never automatically resend.
+diff --git a/frontend/src/live/privateChat/canisterTransport.ts b/frontend/src/live/privateChat/canisterTransport.ts
+index edd0024fd..301058514 100644
+--- a/frontend/src/live/privateChat/canisterTransport.ts
++++ b/frontend/src/live/privateChat/canisterTransport.ts
+@@ -13,6 +13,9 @@ type Service = {
+ } & {
+   [Method in TransportMethod]: (...args: Parameters<_SERVICE[Method]>) => ReturnType<_SERVICE[Method]>;
+ };
++type CursorService = Service & { read_private_chat_cursor_page?: (id: string, device: string, generation: bigint, after: bigint, limit: bigint) => Promise<{
++  Ok: { records: Receipt[]; next_sequence: [] | [bigint]; scanned_through: bigint }
++} | { Err: string }> };
+ type Session = Extract<Awaited<ReturnType<Service['read_private_chat_state']>>, { Ok: unknown }>['Ok'];
+ type Receipt = Extract<Awaited<ReturnType<Service['send_private_chat_ciphertext']>>, { Ok: unknown }>['Ok'];
+ type Envelope = Parameters<Service['send_private_chat_ciphertext']>[1];
+@@ -55,7 +58,7 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
+     } finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
+   }
+   private validateState(state: Session): CurrentPrivateChat {
+-    if (state.conversation_id !== this.scope.conversationId || state.members.length !== 2 || state.records.length !== 0 ||
++    if (state.conversation_id !== this.scope.conversationId || state.members.length < 2 || state.members.length > 16 || state.records.length !== 0 ||
+         state.accepted.length !== 2 || state.welcome.length !== 1 || blob(state.welcome[0]).length === 0) throw new PrivateChatError('scope');
+     const members = state.members.map(member => {
+       const principal = canonicalPrincipal(member.owner.toText());
+@@ -65,7 +68,8 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
+       if (signingKey.length !== 32 || !state.accepted.some(owner => owner.toText() === principal)) throw new PrivateChatError('scope');
+       return { principal, deviceId, signingKey };
+     });
+-    if (members[0].principal === members[1].principal || JSON.stringify(members[0].signingKey) === JSON.stringify(members[1].signingKey) ||
++    if (new Set(members.map(m => m.principal)).size !== 2 || new Set(members.map(m => JSON.stringify([m.principal, m.deviceId]))).size !== members.length ||
++        new Set(members.map(m => JSON.stringify(m.signingKey))).size !== members.length ||
+         !members.some(m => m.principal === this.scope.principal && m.deviceId === this.scope.deviceId)) throw new PrivateChatError('scope');
+     if (unsigned(state.revision) !== (this.scope.generation ?? '1')) throw new PrivateChatError('peerChanged');
+     return { scope: scopeKey(this.scope), epoch: unsigned(state.epoch), roster: { revision: unsigned(state.revision), members } };
+@@ -119,6 +123,18 @@ export class CanisterCiphertextTransport implements DevCiphertextTransport {
+     const after = decimal(afterSequence);
+     if (!Number.isInteger(limit) || limit < 1 || limit > MAX_PAGE) throw new PrivateChatError('scope');
+     return this.call(async () => {
++      const cursorMethod = (this.service as CursorService).read_private_chat_cursor_page;
++      if (cursorMethod) {
++        const page = ok(await cursorMethod(this.scope.conversationId, this.scope.deviceId, decimal(this.scope.generation ?? '1'), after, BigInt(limit)));
++        const scannedSequence = unsigned(page.scanned_through);
++        if (page.records.length > limit || page.next_sequence.length > 1 || decimal(scannedSequence) < after) throw new PrivateChatError('scope');
++        const records = page.records.map(r => this.fromWire(r));
++        let previous = after;
++        for (const record of records) { if (decimal(record.sequence) <= previous || decimal(record.sequence) > page.scanned_through) throw new PrivateChatError('scope'); previous = decimal(record.sequence); }
++        const nextSequence = page.next_sequence[0]?.toString();
++        if (nextSequence !== undefined && (nextSequence !== scannedSequence || page.scanned_through <= after)) throw new PrivateChatError('scope');
++        return { records, nextSequence, scannedSequence };
++      }
+       const method = this.service.read_private_chat_history_page;
+       if (this.historical && !method) throw new PrivateChatError('held');
+       const page = ok(this.historical && method
+diff --git a/frontend/src/live/privateChat/devEncryptedChat.ts b/frontend/src/live/privateChat/devEncryptedChat.ts
+index bec6e1c76..f80df0912 100644
+--- a/frontend/src/live/privateChat/devEncryptedChat.ts
++++ b/frontend/src/live/privateChat/devEncryptedChat.ts
+@@ -1,6 +1,6 @@
+ import { CandidateCommitSession } from './candidateCommit';
+ import { MlsCandidateFactory } from './mlsCandidate';
+-import { pack, readPayload, type MlsPayload } from './mlsPayload';
++import { pack, readPayload, unpack, type MlsPayload } from './mlsPayload';
+ import { boundedId, canonicalPrincipal, conversationKey, decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+ import { openState, type StateStore } from './sealedState';
+ import type { RetainedMessage } from './historyRecovery';
+@@ -9,7 +9,7 @@ import type { MlsCiphertext, MlsHeader, MlsRoster, MlsWorkerFactory } from './wo
+ export type CurrentPrivateChat = Readonly<{ scope: string; epoch: string; roster: MlsRoster }>;
+ export type CiphertextReceipt = Readonly<{ envelope: MlsCiphertext; sequence: string }>;
+ export type DeliveredCiphertext = CiphertextReceipt & Readonly<{ sentAtMs: number }>;
+-export type CiphertextPage = Readonly<{ records: readonly DeliveredCiphertext[]; nextSequence?: string }>;
++export type CiphertextPage = Readonly<{ records: readonly DeliveredCiphertext[]; nextSequence?: string; scannedSequence?: string }>;
+ export type PrivateChatViewMessage = RetainedMessage & Readonly<{ delivery: 'confirmed' | 'unconfirmed' }>;
+ 
+ // Contract for the FUTURE caller-bound consensus ciphertext endpoints. There
+@@ -191,19 +191,44 @@ export class DevEncryptedChat {
+       let received = 0;
+       for (const receipt of page.records) {
+         const envelope = structuredClone(receipt.envelope);
+-        if (decimal(receipt.sequence) !== decimal(cursor) + 1n || envelope.header.conversation !== conversationKey(this.scope) ||
++        if ((page.scannedSequence === undefined ? decimal(receipt.sequence) !== decimal(cursor) + 1n : decimal(receipt.sequence) <= decimal(cursor) || decimal(receipt.sequence) > decimal(page.scannedSequence)) || envelope.header.conversation !== conversationKey(this.scope) ||
+             envelope.header.revision !== current.roster.revision || envelope.header.epoch !== current.epoch) throw new PrivateChatError('scope');
+-        const operation = pack({ kind: 'deliver', envelope, roster: current.roster, sentAtMs: receipt.sentAtMs, sequence: receipt.sequence });
++        const operation = pack({ kind: 'deliver', envelope, roster: current.roster, sentAtMs: receipt.sentAtMs, sequence: receipt.sequence, ...(page.scannedSequence === undefined ? {} : { scopedCursor: true }) });
+         try { await this.session.commit(operation, this.bound(current), this.lifetime.signal); }
+         finally { operation.fill(0); }
+         cursor = receipt.sequence;
+         received += 1;
+       }
+-      if (page.nextSequence !== undefined && (page.records.length !== 32 || page.nextSequence !== cursor)) throw new PrivateChatError('scope');
++      if (page.scannedSequence !== undefined && decimal(page.scannedSequence) > decimal(cursor)) {
++        const operation = pack({ kind: 'cursor', sequence: page.scannedSequence });
++        try { await this.session.commit(operation, this.bound(current), this.lifetime.signal); } finally { operation.fill(0); }
++        cursor = page.scannedSequence;
++      }
++      if (page.nextSequence !== undefined && (page.scannedSequence === undefined && page.records.length !== 32 || page.nextSequence !== cursor)) throw new PrivateChatError('scope');
+       return received;
+     });
+   }
+ 
++  historyPage(before?: string): Promise<{ messages: RetainedMessage[]; next?: string }> {
++    return this.serial(async () => {
++      const current = await this.current(); const key = this.check();
++      if (!this.store.readHistoryPage) return { messages: [] };
++      const page = await this.store.readHistoryPage(scopeKey(this.scope), before, 32);
++      const messages: RetainedMessage[] = [];
++      for (const record of page.records) {
++        const raw = await openState(this.scope, record.revision, key, record);
++        try {
++          const payload = unpack<{ kind: string; messages: RetainedMessage[] }>(raw);
++          if (payload.kind !== 'confirmed-history' || Object.keys(payload).sort().join(',') !== 'kind,messages') throw new PrivateChatError('storage');
++          const checked = readPayload(pack({ version: 1, snapshot: new Uint8Array(), history: payload.messages, outbox: [] }));
++          messages.push(...checked.history);
++        } finally { raw.fill(0); }
++      }
++      await this.bound(current)(this.lifetime.signal);
++      return { messages: messages.sort((a, b) => a.sentAtMs - b.sentAtMs), next: page.next };
++    });
++  }
++
+   pruneHistory(beforeMs: number): Promise<void> {
+     return this.serial(async () => {
+       const current = await this.current();
+diff --git a/frontend/src/live/privateChat/enrollmentApproval.ts b/frontend/src/live/privateChat/enrollmentApproval.ts
+new file mode 100644
+index 000000000..5375860d5
+--- /dev/null
++++ b/frontend/src/live/privateChat/enrollmentApproval.ts
+@@ -0,0 +1,40 @@
++import { Principal } from '@icp-sdk/core/principal';
++import type { _SERVICE } from '../../lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
++import { boundedId, canonicalPrincipal, decimal, PrivateChatError, type PrivateChatScope } from './scope';
++
++export type EnrollmentChallenge = Parameters<_SERVICE['complete_private_chat_device_enrollment']>[0];
++type Wire = { version: 1; authority: string; owner: string; revision: string; device: string; signer: number[]; digest: number[]; approver: string; nonce: number[]; expires: string };
++const octets = (value: unknown): number[] => {
++  if (!Array.isArray(value) || value.length !== 32 || !value.every(b => Number.isInteger(b) && b >= 0 && b <= 255)) throw new PrivateChatError('link');
++  return value;
++};
++export function encodeEnrollmentChallenge(c: EnrollmentChallenge): string {
++  const approver = c.request.approving_device_id[0];
++  if (!approver) throw new PrivateChatError('link');
++  return JSON.stringify({ version: 1, authority: c.authority.toText(), owner: c.owner.toText(), revision: c.revision.toString(),
++    device: c.request.device_id, signer: Array.from(c.request.signing_key), digest: Array.from(c.request.key_package_digest),
++    approver, nonce: Array.from(c.nonce), expires: c.expires_at_ms.toString() } satisfies Wire);
++}
++export function decodeEnrollmentChallenge(code: string, scope: PrivateChatScope, now = Date.now()): EnrollmentChallenge {
++  if (code.length > 4096) throw new PrivateChatError('link');
++  let w: Wire;
++  try { w = JSON.parse(code); } catch { throw new PrivateChatError('link'); }
++  if (!w || w.version !== 1 || Object.keys(w).sort().join(',') !== 'approver,authority,device,digest,expires,nonce,owner,revision,signer,version' ||
++      canonicalPrincipal(w.authority) !== scope.messagingCanister || canonicalPrincipal(w.owner) !== scope.principal ||
++      w.device === w.approver || decimal(w.expires) <= BigInt(now) || decimal(w.expires) - BigInt(now) > 60_000n) throw new PrivateChatError('link');
++  return { authority: Principal.fromText(w.authority), owner: Principal.fromText(w.owner), revision: decimal(w.revision),
++    request: { device_id: boundedId(w.device), signing_key: new Uint8Array(octets(w.signer)), key_package_digest: new Uint8Array(octets(w.digest)), approving_device_id: [boundedId(w.approver)] },
++    nonce: new Uint8Array(octets(w.nonce)), expires_at_ms: decimal(w.expires) };
++}
++export function encodeEnrollmentApproval(challenge: EnrollmentChallenge, signature: Uint8Array): string {
++  if (signature.length !== 64) throw new PrivateChatError('link');
++  return JSON.stringify({ challenge: encodeEnrollmentChallenge(challenge), signature: Array.from(signature) });
++}
++export function decodeEnrollmentApproval(code: string, scope: PrivateChatScope): { challenge: EnrollmentChallenge; signature: Uint8Array } {
++  if (code.length > 8192) throw new PrivateChatError('link');
++  let w: { challenge: string; signature: number[] };
++  try { w = JSON.parse(code); } catch { throw new PrivateChatError('link'); }
++  if (!w || Object.keys(w).sort().join(',') !== 'challenge,signature' || !Array.isArray(w.signature) || w.signature.length !== 64 ||
++      !w.signature.every(b => Number.isInteger(b) && b >= 0 && b <= 255)) throw new PrivateChatError('link');
++  return { challenge: decodeEnrollmentChallenge(w.challenge, scope), signature: new Uint8Array(w.signature) };
++}
+\ No newline at end of file
+diff --git a/frontend/src/live/privateChat/mlsCandidate.ts b/frontend/src/live/privateChat/mlsCandidate.ts
+index e41ea250e..4cbca7dc5 100644
+--- a/frontend/src/live/privateChat/mlsCandidate.ts
++++ b/frontend/src/live/privateChat/mlsCandidate.ts
+@@ -2,6 +2,7 @@ import type { CandidateFactory, ProtocolCandidate } from './candidateCommit';
+ import { pack, readPayload, unpack, type MlsMutation, type MlsPayload } from './mlsPayload';
+ import { decimal, PrivateChatError, scopeKey, type PrivateChatScope } from './scope';
+ import type { MlsWorkerFactory, MlsWorkerPort } from './workerProtocol';
++import type { RetainedMessage } from './historyRecovery';
+ 
+ export class MlsCandidateFactory implements CandidateFactory {
+   constructor(private readonly scope: PrivateChatScope, private readonly workers: MlsWorkerFactory) { scopeKey(scope); }
+@@ -11,17 +12,23 @@ export class MlsCandidateFactory implements CandidateFactory {
+     const state = readPayload(acknowledgedPayload);
+     let worker: MlsWorkerPort | undefined;
+     let disposed = false;
++    const archived: RetainedMessage[] = [];
+     const dispose = () => {
+       if (disposed) return;
+       disposed = true;
+       worker?.dispose();
+       state.snapshot.fill(0);
+       state.history.length = 0; state.outbox.length = 0;
++      archived.length = 0;
+     };
+     return {
+       mutate: async (bytes, mutationSignal) => {
+         if (disposed || mutationSignal.aborted) throw new PrivateChatError('session');
+         const op = unpack<MlsMutation>(bytes);
++        if (op.kind === 'cursor') {
++          if (decimal(op.sequence) < decimal(state.deliverySequence ?? '0')) throw new PrivateChatError('conflict');
++          state.deliverySequence = op.sequence; return;
++        }
+         if (op.kind === 'prune') {
+           if (!Number.isSafeInteger(op.beforeMs) || op.beforeMs < 0) throw new PrivateChatError('scope');
+           state.history = state.history.filter(message => message.sentAtMs > op.beforeMs);
+@@ -37,7 +44,7 @@ export class MlsCandidateFactory implements CandidateFactory {
+         if (op.kind !== 'send' && op.kind !== 'receive' && op.kind !== 'deliver') throw new PrivateChatError('scope');
+         const header = op.envelope.header;
+         if (op.kind === 'deliver') {
+-          if (decimal(op.sequence) !== decimal(state.deliverySequence ?? '0') + 1n) throw new PrivateChatError('conflict');
++          if (decimal(op.sequence) <= decimal(state.deliverySequence ?? '0') || (!op.scopedCursor && decimal(op.sequence) !== decimal(state.deliverySequence ?? '0') + 1n)) throw new PrivateChatError('conflict');
+           if (header.senderPrincipal === this.scope.principal && header.senderDeviceId === this.scope.deviceId) {
+             const item = state.outbox.find(item => item.envelope.header.messageId === header.messageId);
+             const own = item?.envelope.header;
+@@ -75,6 +82,7 @@ export class MlsCandidateFactory implements CandidateFactory {
+             const first = state.history[0];
+             if (state.outbox.some(item => item.envelope.header.messageId === first.id && item.status === 'pending')) throw new PrivateChatError('storage');
+             state.history.shift();
++            archived.push({ ...first });
+             state.outbox = state.outbox.filter(item => item.envelope.header.messageId !== first.id);
+           }
+           state.snapshot.fill(0);
+@@ -86,6 +94,7 @@ export class MlsCandidateFactory implements CandidateFactory {
+         if (disposed) throw new PrivateChatError('session');
+         return pack(state satisfies MlsPayload);
+       },
++      exportArchivedHistory: async () => archived.map(m => ({ ...m })),
+       dispose,
+     };
+   }
+diff --git a/frontend/src/live/privateChat/mlsPayload.ts b/frontend/src/live/privateChat/mlsPayload.ts
+index e33efe1b4..9c10ebbcc 100644
+--- a/frontend/src/live/privateChat/mlsPayload.ts
++++ b/frontend/src/live/privateChat/mlsPayload.ts
+@@ -8,7 +8,8 @@ export type MlsPayload = { version: 1; snapshot: Uint8Array; history: RetainedMe
+ export type MlsMutation =
+   | { kind: 'send'; envelope: MlsCiphertext; roster: MlsRoster; body: string; sentAtMs: number }
+   | { kind: 'receive'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number }
+-  | { kind: 'deliver'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number; sequence: string }
++  | { kind: 'deliver'; envelope: MlsCiphertext; roster: MlsRoster; sentAtMs: number; sequence: string; scopedCursor?: boolean }
++  | { kind: 'cursor'; sequence: string }
+   | { kind: 'acknowledge'; messageId: string }
+   | { kind: 'prune'; beforeMs: number };
+ 
+diff --git a/frontend/src/live/privateChat/scope.ts b/frontend/src/live/privateChat/scope.ts
+index 9c8ccb93a..abdbab63c 100644
+--- a/frontend/src/live/privateChat/scope.ts
++++ b/frontend/src/live/privateChat/scope.ts
+@@ -32,7 +32,7 @@ export class PrivateChatError extends Error {
+       scope: 'This private chat could not be verified. Reopen it from your account.',
+       link: 'This device could not be verified. Reopen Ignite on your existing device before trying again.',
+       replaced: 'Your encrypted chats moved to a newer browser or phone, so this one no longer receives them. Use Ignite there for encrypted chats. Nothing was sent.',
+-      replacement: 'Encrypted chats are registered on another browser or phone. Confirm moving them here, or continue on that device. Nothing was sent.',
++      replacement: 'Approve this device from an existing encrypted-chat device in Settings, or explicitly move your chats here. Nothing was sent.',
+       peerChanged: 'One of you changed devices. Reconnect encryption to continue in this conversation. Your saved history is kept. Nothing was sent.',
+       storage: 'Your private chat could not be saved securely. Free some device space and try again.',
+       conflict: 'This private chat changed on another tab. Reopen it before sending.',
+@@ -72,7 +72,7 @@ export function scopeKey(scope: PrivateChatScope): string {
+     throw new PrivateChatError('scope');
+   }
+   const generation = scope.generation ?? '1';
+-  if (decimal(generation) < 1n || decimal(generation) > 32n) throw new PrivateChatError('scope');
++  if (decimal(generation) < 1n) throw new PrivateChatError('scope');
+   return JSON.stringify(['ignite-private-chat', 1, scope.environment, scope.host, scope.identityCanister,
+     scope.messagingCanister, canonicalPrincipal(scope.principal), boundedId(scope.deviceId), boundedId(scope.conversationId), ...(generation === '1' ? [] : [generation])]);
+ }
+diff --git a/frontend/src/live/privateChat/sealedState.ts b/frontend/src/live/privateChat/sealedState.ts
+index 76b2f20ef..a1fb02ef8 100644
+--- a/frontend/src/live/privateChat/sealedState.ts
++++ b/frontend/src/live/privateChat/sealedState.ts
+@@ -51,7 +51,8 @@ export interface StateStore {
+   read(scope: string): Promise<SealedState | undefined>;
+   // A single atomic CAS replaces the whole sealed state/history/outbox; no async
+   // crypto/network inside the storage transaction. An unknown outcome requires readback.
+-  compareAndSwap(scope: string, previous: string | null, next: SealedState, signal: AbortSignal): Promise<void>;
++  compareAndSwap(scope: string, previous: string | null, next: SealedState, signal: AbortSignal, history?: SealedState[]): Promise<void>;
++  readHistoryPage?(scope: string, before?: string, limit?: number): Promise<{ records: SealedState[]; next?: string }>;
+ }
+ 
+ export class IndexedDbStateStore implements StateStore {
+@@ -85,12 +86,32 @@ export class IndexedDbStateStore implements StateStore {
+     });
+   }
+ 
+-  compareAndSwap(scope: string, previous: string | null, next: SealedState, signal: AbortSignal): Promise<void> {
++  readHistoryPage(scope: string, before?: string, limit = 32): Promise<{ records: SealedState[]; next?: string }> {
++    if (!Number.isInteger(limit) || limit < 1 || limit > 32) return Promise.reject(new PrivateChatError('scope'));
++    const upper = before ? decimal(before).toString().padStart(20, '0') : '99999999999999999999';
++    return new Promise((resolve, reject) => {
++      const tx = this.db.transaction('sealed', 'readonly');
++      const range = IDBKeyRange.bound([scope, 'history', ''], [scope, 'history', upper], false, Boolean(before));
++      const cursor = tx.objectStore('sealed').openCursor(range, 'prev');
++      const records: SealedState[] = []; let next: string | undefined;
++      cursor.onsuccess = () => {
++        const row = cursor.result; if (!row) return;
++        if (records.length === limit) { next = records.at(-1)?.revision; return; }
++        records.push(row.value as SealedState); row.continue();
++      };
++      tx.oncomplete = () => resolve({ records, next });
++      tx.onabort = tx.onerror = () => reject(new PrivateChatError('storage'));
++    });
++  }
++
++  compareAndSwap(scope: string, previous: string | null, next: SealedState, signal: AbortSignal, history: SealedState[] = []): Promise<void> {
+     if (signal.aborted) return Promise.reject(new PrivateChatError('session'));
+     if (next.scope !== scope || decimal(next.revision) !== (previous === null ? 0n : decimal(previous) + 1n)) {
+       return Promise.reject(new PrivateChatError('conflict'));
+     }
+     const stableNext = structuredClone(next);
++    if (history.length > 1 || history.some(r => r.scope !== scope || r.revision !== next.revision)) return Promise.reject(new PrivateChatError('scope'));
++    const stableHistory = structuredClone(history);
+     return new Promise((resolve, reject) => {
+       const tx = this.db.transaction('sealed', 'readwrite');
+       let failure: PrivateChatError | undefined;
+@@ -107,6 +128,7 @@ export class IndexedDbStateStore implements StateStore {
+           return;
+         }
+         store.put(stableNext, scope);
++        for (const record of stableHistory) store.add(record, [scope, 'history', record.revision.padStart(20, '0')]);
+       };
+       tx.oncomplete = () => { cleanup(); resolve(); };
+       tx.onabort = () => { cleanup(); reject(failure ?? new PrivateChatError('storage')); };
+diff --git a/frontend/src/live/privateChat/workerProtocol.ts b/frontend/src/live/privateChat/workerProtocol.ts
+index e5edfb809..31cad3fa9 100644
+--- a/frontend/src/live/privateChat/workerProtocol.ts
++++ b/frontend/src/live/privateChat/workerProtocol.ts
+@@ -15,8 +15,10 @@ export type MlsWorkerOperation =
+   | { kind: 'keyPackage' }
+   | { kind: 'forkConversation'; scope: PrivateChatScope }
+   | { kind: 'signEnrollment'; payload: Uint8Array }
++  | { kind: 'signApproval'; payload: Uint8Array }
+   | { kind: 'createGroup' }
+   | { kind: 'addMember'; keyPackage: Uint8Array; member: MlsMember }
++  | { kind: 'addMembers'; packages: { keyPackage: Uint8Array; member: MlsMember }[] }
+   | { kind: 'join'; welcome: Uint8Array; roster: MlsRoster }
+   | { kind: 'restore'; scope: PrivateChatScope; snapshot: Uint8Array }
+   | { kind: 'encrypt'; roster: MlsRoster; header: MlsHeader; plaintext: Uint8Array }

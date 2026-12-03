@@ -1,6 +1,6 @@
 import { useRealtimeReactionSync } from "@/hooks/useRealtimeReactionSync";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
-import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useId } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
 import { resolveChatJumpTarget } from "@/lib/resolveChatJumpTarget";
 import { filterChatMessagesForSearch } from "@/features/messaging/thread/chatSearchPresentation";
@@ -22,8 +22,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useClubProAccess } from "@/hooks/useClubProAccess";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Loader2, Users, Search, RefreshCw } from "lucide-react";
+import { ArrowLeft, Loader2, Users, Search, RefreshCw, UserRound } from "lucide-react";
 import { ChatBackButton } from "@/components/chat/ChatBackButton";
+import { ChatEncryptionLabel, sharedChatEncryptionEnabled } from "@/components/chat/ChatEncryptionLabel";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { PageLoading } from "@/components/ui/page-loading";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
@@ -60,7 +61,7 @@ import { createSendTempId, splitPollMarkup, restoreFailedSendComposer, authorita
 import { deliveredSend, queuedSend, isConfirmedDelivery } from "@/lib/chatSendResult";
 import { useChatVaultDeliverySync } from "@/hooks/useChatVaultDeliverySync";
 
-import { format, isSameDay } from "date-fns";
+import { isSameDay } from "date-fns";
 import { ChatDateSeparator } from "@/components/chat/ChatDateSeparator";
 import { fetchProfilesWithCache, getProfileFromCache, selectCachedProfileById } from "@/lib/profileCache";
 import { queueMessage } from "@/lib/messageQueue";
@@ -74,7 +75,9 @@ import {
 } from "@/lib/chatThreadLoadState";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { useMessageReads } from "@/hooks/useMessageReads";
@@ -91,37 +94,14 @@ import { Capacitor } from "@capacitor/core";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { sendLiveMessage, updateLiveMessage, ensureLiveClubAdminThread, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
+import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, type ClubAdminMessage } from "@/features/messaging/thread/clubAdminMessageRow";
+import type { ClubAdminConversationRow } from "@/components/chat/ClubAdminInboxList";
 import { getLiveClubProfile } from "@/live/features/club";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { noteChatMount, noteChatUnmount } from "@/lib/chatPerfDiagnostics";
 import { startChatRealtimeChannel } from "@/features/messaging/thread/chatRealtimeChannelLifecycle";
 const MESSAGES_PER_PAGE = 15;
-
-interface ClubAdminMessage {
-  id: string;
-  text: string;
-  image_url: string | null;
-  created_at: string;
-  author_id: string;
-  conversation_id: string;
-  reply_to_id: string | null;
-  author?: {
-    display_name: string | null;
-    avatar_url: string | null;
-  };
-  reply_to?: {
-    text: string;
-    author?: {
-      display_name: string | null;
-    };
-  } | null;
-  reactions?: {
-    id: string;
-    user_id: string;
-    reaction_type: string;
-  }[];
-}
 
 const getCachedClubAdminMessages = (conversationId: string): ClubAdminMessage[] =>
   getCachedMessages("club_admin", conversationId).map((m) => ({
@@ -149,7 +129,7 @@ const getCachedClubAdminMessages = (conversationId: string): ClubAdminMessage[] 
       user_id: r.user_id,
       reaction_type: r.reaction_type,
     })),
-  }));
+  })).filter(isClubAdminDisplayRow);
 
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -193,9 +173,12 @@ function SupabaseClubAdminChatPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user, profile, initialized } = useAuth();
+  const encryptionLabelId = useId();
+  const encrypted = sharedChatEncryptionEnabled();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
   const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(conversationId, user?.id);
   const openedFromNotificationRef = useRef<number | null>(
     conversationId ? consumeFromNotificationFlag("club_admin", conversationId) : null,
   );
@@ -223,8 +206,6 @@ function SupabaseClubAdminChatPage() {
 
   const profileRef = useRef(profile);
   profileRef.current = profile;
-  const replyToRef = useRef(replyTo);
-  replyToRef.current = replyTo;
   // Legacy DOM refs kept declared so non-scroll code paths still compile.
   // Virtuoso owns scroll end-to-end via virtualHandleRef.
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -350,16 +331,11 @@ function SupabaseClubAdminChatPage() {
 
   // Determine if current user is the member or an admin
   const isMember = conversation?.member_user_id === user?.id;
-  const getPrivateMemberProfile = usePrivateChatProfiles(conversationId, user?.id,
-    conversation?.member_user_id ? [conversation.member_user_id] : [], privateChatNames);
-
-  // Seed the header (name + avatar) from the already-loaded admin inbox cache
-  // or the shared profile cache, so the chat opens with the member's actual
-  // name on first paint instead of flashing "Member" for ~1s while the
-  // conversation→profile network round-trip resolves.
+  // Legacy headers can use the existing inbox name and avatar. For every
+  // account the message timestamp still helps detect an incomplete thread read.
   const inboxFallback = useMemo(() => {
-    if (!conversationId) return null;
-    const inboxQueries = queryClient.getQueriesData<any[]>({ queryKey: ["club-admin-inbox"] });
+    if (!conversationId || !user?.id) return null;
+    const inboxQueries = queryClient.getQueriesData<ClubAdminConversationRow[]>({ queryKey: ["club-admin-inbox", user.id] });
     for (const [, rows] of inboxQueries) {
       const match = Array.isArray(rows) ? rows.find((r) => r?.id === conversationId) : null;
       if (match)
@@ -372,32 +348,13 @@ function SupabaseClubAdminChatPage() {
         };
     }
     return null;
-  }, [conversationId, queryClient, conversation?.member_user_id]);
+  }, [conversationId, queryClient, user?.id, conversation?.member_user_id]);
 
 
   const cachedMemberProfile = useMemo(() => {
-    if (!conversation?.member_user_id) return null;
+    if (privateChatNames || !conversation?.member_user_id) return null;
     return getProfileFromCache(conversation.member_user_id);
-  }, [conversation?.member_user_id]);
-
-  const resolvedMemberName =
-    privateChatNames ? getPrivateMemberProfile(conversation?.member_user_id ?? "")?.display_name ?? null : memberProfile?.display_name ||
-    cachedMemberProfile?.display_name ||
-    (inboxFallback?.name && inboxFallback.name !== "Member" ? inboxFallback.name : null);
-  const resolvedMemberAvatar =
-    privateChatNames ? getPrivateMemberProfile(conversation?.member_user_id ?? "")?.avatar_url ?? null : memberProfile?.avatar_url ||
-    cachedMemberProfile?.avatar_url ||
-    inboxFallback?.avatar ||
-    null;
-
-  // Chat title
-  const chatTitle = isMember
-    ? `${club?.name || "Club"} Admin`
-    : resolvedMemberName || "Member";
-
-  const chatSubtitle = isMember
-    ? "Chat with club admins"
-    : `${club?.name || "Club"} admin chat`;
+  }, [conversation?.member_user_id, privateChatNames]);
 
   // Memoize query key
   const queryKey = useMemo(() => ["club-admin-messages", conversationId], [conversationId]);
@@ -412,7 +369,7 @@ function SupabaseClubAdminChatPage() {
     refetch: refetchMessages,
   } = useQuery({
     queryKey,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (resolveAuthBackend() === "icp") {
         // The thread lives on the chat canister: provision/re-sync it (the
         // canister checks the caller is this member or one of the club's
@@ -423,7 +380,9 @@ function SupabaseClubAdminChatPage() {
           supabase: async () => ({ messages: [] as ClubAdminMessage[], hasOlderMessages: false }),
           icp: async (ctx) => {
             await ensureLiveClubAdminThread(ctx, parsed.clubId, parsed.member);
-            const page = await listLiveLatestMessagesPage(ctx, conversationId, null, MESSAGES_PER_PAGE);
+            const page = await listLiveLatestMessagesPage(ctx, conversationId, null, MESSAGES_PER_PAGE, privateChatNames ? ids => {
+              if (!signal.aborted) onOpeningSenders(ids);
+            } : undefined);
             icpOlderCursorRef.current =
               Array.isArray(page.next_sequence) && page.next_sequence.length > 0
                 ? Number(page.next_sequence[0])
@@ -439,23 +398,9 @@ function SupabaseClubAdminChatPage() {
               } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
               byMessage.set(r.message_id, list);
             }
-            const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-            const messages = page.messages.map((m) => {
-              // Raw candid message: snake_case fields, opt values as [] | [v].
-              const attachment = m.attachment?.[0];
-              const replyToId: string | null = m.reply_to_id?.[0] ?? null;
-              return {
-                id: m.id,
-                conversation_id: conversationId,
-                author_id: m.sender.toText(),
-                text: m.body,
-                image_url: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-                reply_to_id: replyToId,
-                reply_to: replyToId ? { id: replyToId, text: textById.get(replyToId) ?? "" } : null,
-                created_at: new Date(Number(m.created_at_ms)).toISOString(),
-                reactions: byMessage.get(m.id) ?? [],
-              };
-            }) as unknown as ClubAdminMessage[];
+            const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+            const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+            const messages = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
             return { messages, hasOlderMessages: icpOlderCursorRef.current !== null };
           },
         }, clubAdminThreadScope(conversationId));
@@ -602,7 +547,7 @@ function SupabaseClubAdminChatPage() {
   const fetchedCount = useMemo<number | null>(() => {
     if (!messagesData) return null;
     const list = Array.isArray(messagesData) ? messagesData : (messagesData as any).messages;
-    return Array.isArray(list) ? list.length : null;
+    return Array.isArray(list) ? list.filter(isClubAdminDisplayRow).length : null;
   }, [messagesData]);
 
   useEffect(() => {
@@ -681,7 +626,7 @@ function SupabaseClubAdminChatPage() {
     const msgList = Array.isArray(messagesData)
       ? messagesData
       : (messagesData as any).messages || [];
-    const sorted = sortChatMessagesChronologically(msgList);
+    const sorted = sortChatMessagesChronologically(Array.isArray(msgList) ? msgList.filter(isClubAdminDisplayRow) : []);
     // Re-apply realtime edits/soft-deletes so a stale in-flight fetch cannot
     // restore pre-edit text or resurrect a deleted row.
     return (reconcileMessages(reconcileScope, sorted) ?? []) as ClubAdminMessage[];
@@ -783,9 +728,30 @@ function SupabaseClubAdminChatPage() {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id);
-  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateWorkset.ids, privateChatNames);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id, undefined, targetMessageId, openingSenderIds);
+  // One private profile reader serves the header and visible message authors.
+  // The parsed DEV thread ID only identifies the request while metadata loads.
+  const memberId = conversation?.member_user_id ?? (privateChatNames ? parseIcpClubAdminThreadId(conversationId)?.member : undefined);
+  const headerMemberId = memberId && memberId !== user?.id ? memberId : undefined;
+  const privateIds = headerMemberId ? [headerMemberId, ...privateWorkset.ids] : privateWorkset.ids;
+  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateIds, privateChatNames && authReady);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, conversationId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
+  const privateMember = headerMemberId ? getPrivateProfile(headerMemberId) : null;
+  const resolvedMemberName = privateChatNames ? privateMember?.display_name ?? null
+    : memberProfile?.display_name || cachedMemberProfile?.display_name ||
+      (inboxFallback?.name && inboxFallback.name !== "Member" ? inboxFallback.name : null);
+  const resolvedMemberAvatar = privateChatNames ? privateMember?.avatar_url ?? null
+    : memberProfile?.avatar_url || cachedMemberProfile?.avatar_url || inboxFallback?.avatar || null;
+  const chatTitle = isMember ? `${club?.name || "Club"} Admin`
+    : resolvedMemberName || (privateChatNames ? "Club admin chat" : "Member");
+  const chatSubtitle = isMember ? "Chat with club admins" : `${club?.name || "Club"} admin chat`;
 
   // Reset local cache view when conversation changes
   useEffect(() => {
@@ -943,7 +909,8 @@ function SupabaseClubAdminChatPage() {
           // current) on the canister before posting into it.
           const parsedThread = parseIcpClubAdminThreadId(conversationId);
           if (parsedThread) await ensureLiveClubAdminThread(ctx, parsedThread.clubId, parsedThread.member);
-          inserted = await sendLiveMessage(ctx, conversationId!, text, `${conversationId}:${user!.id}:${Date.now()}`, attachment, replyToId ?? null);
+          const committed = await sendLiveMessage(ctx, conversationId!, text, `ca:${crypto.randomUUID()}`, attachment, replyToId ?? null);
+          inserted = clubAdminLiveRow(committed);
           void recordLiveMessageSent(ctx, conversationId!, user!.id).catch(() => { /* best-effort engagement counter */ });
         },
       }, clubAdminThreadScope(conversationId));
@@ -990,33 +957,26 @@ function SupabaseClubAdminChatPage() {
       } satisfies FailedSendContext<typeof previousReplyTo>;
     },
 
-    onSuccess: (newMessage, variables) => {
-      if (isConfirmedDelivery(newMessage)) syncSendToVault(variables);
-      const currentReplyTo = replyToRef.current;
-      queryClient.setQueryData(
-        queryKey,
-        (oldData: { messages: ClubAdminMessage[]; hasOlderMessages: boolean } | undefined) => {
-          if (!oldData) {
-            return {
-              messages: [{
-                ...newMessage,
-                author: { display_name: profileRef.current?.display_name || null, avatar_url: profileRef.current?.avatar_url || null },
-                reactions: [],
-                reply_to: currentReplyTo ? { text: currentReplyTo.text, author: currentReplyTo.author } : null,
-              }],
-              hasOlderMessages: false,
-            };
-          }
-          const updatedMessages = dropSupersededOptimisticRow(oldData.messages, newMessage)
-            .concat({
-              ...newMessage,
-              author: { display_name: profileRef.current?.display_name || null, avatar_url: profileRef.current?.avatar_url || null },
-              reactions: [],
-              reply_to: currentReplyTo ? { text: currentReplyTo.text, author: currentReplyTo.author } : null,
-            });
-          return { ...oldData, messages: updatedMessages };
-        }
-      );
+    onSuccess: (newMessage, variables, context) => {
+      if (isConfirmedDelivery(newMessage)) {
+        syncSendToVault(variables);
+        void queryClient.invalidateQueries({ queryKey: ["club-admin-inbox", user?.id] });
+      }
+      const sentReply = context?.previousReplyTarget;
+      const row: ClubAdminMessage = {
+        ...newMessage,
+        author: { display_name: privateChatNames ? null : profileRef.current?.display_name || null, avatar_url: privateChatNames ? null : profileRef.current?.avatar_url || null },
+        reactions: [],
+        reply_to: sentReply && sentReply.id === variables.replyToId ? { text: sentReply.text, author: sentReply.author } : null,
+      };
+      const acknowledge = (rows: ClubAdminMessage[] = []) => {
+        const pending = rows.filter(message => isClubAdminDisplayRow(message) && message.id !== context?.tempId);
+        return pending.some(message => message.id === row.id) ? pending : [...pending, row];
+      };
+      setLocalMessages(acknowledge);
+      queryClient.setQueryData(queryKey, (oldData: { messages: ClubAdminMessage[]; hasOlderMessages: boolean } | undefined) => ({
+        messages: acknowledge(oldData?.messages), hasOlderMessages: oldData?.hasOlderMessages ?? false,
+      }));
     },
     onError: (err, variables, context) => {
       // Offline sends are queued, not failed — leave the optimistic row alone.
@@ -1104,23 +1064,9 @@ function SupabaseClubAdminChatPage() {
             } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
             byMessage.set(r.message_id, list);
           }
-          const textById = new Map(page.messages.map((m) => [m.id, m.body]));
-          const older = page.messages.map((m) => {
-            // Raw candid message: snake_case fields, opt values as [] | [v].
-            const attachment = m.attachment?.[0];
-            const replyToId: string | null = m.reply_to_id?.[0] ?? null;
-            return {
-              id: m.id,
-              conversation_id: conversationId,
-              author_id: m.sender.toText(),
-              text: m.body,
-              image_url: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-              reply_to_id: replyToId,
-              reply_to: replyToId ? { id: replyToId, text: textById.get(replyToId) ?? "" } : null,
-              created_at: new Date(Number(m.created_at_ms)).toISOString(),
-              reactions: byMessage.get(m.id) ?? [],
-            };
-          }) as unknown as ClubAdminMessage[];
+          const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
+          const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
+          const older = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
           return { older, nextCursor };
         },
       }, clubAdminThreadScope(conversationId));
@@ -1373,7 +1319,10 @@ function SupabaseClubAdminChatPage() {
   // immediately when we have cached content; only show the skeleton on true cold load.
   // The inbox already named this thread, so the header can carry a real title
   // from the first frame instead of skeleton bars for the whole cold read.
-  const rememberedThreadLabel = getChatThreadLabel(user?.id, "admin_group", conversationId);
+  const privateHeaderLabel = resolvedMemberName
+    ? { title: resolvedMemberName, subtitle: chatSubtitle, avatarUrl: resolvedMemberAvatar ?? undefined } : null;
+  const rememberedThreadLabel = privateChatNames && !isMember
+    ? privateHeaderLabel : getChatThreadLabel(user?.id, "admin_group", conversationId);
 
   useEffect(() => {
     if (!user?.id || !conversationId || !conversation?.id) return;
@@ -1398,6 +1347,7 @@ function SupabaseClubAdminChatPage() {
     club?.logo_url,
     resolvedMemberName,
     resolvedMemberAvatar,
+    privateChatNames,
   ]);
 
   const conversationMetadataState = resolveChatMetadataState({
@@ -1469,11 +1419,12 @@ function SupabaseClubAdminChatPage() {
             onClick={() => setParticipantsOpen(true)}
             className="flex items-center gap-2 min-w-0 flex-1 text-left active:opacity-70 transition-opacity touch-manipulation"
             aria-label="View participants"
+            aria-describedby={encrypted ? encryptionLabelId : undefined}
           >
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={isMember ? (club?.logo_url || undefined) : (resolvedMemberAvatar || undefined)} />
               <AvatarFallback className="bg-primary/10 text-primary">
-                {(isMember ? club?.name : resolvedMemberName)?.charAt(0).toUpperCase() || "?"}
+                {(isMember ? club?.name : resolvedMemberName)?.charAt(0).toUpperCase() || <UserRound className="h-4 w-4" aria-hidden="true" />}
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
@@ -1482,6 +1433,7 @@ function SupabaseClubAdminChatPage() {
                 <Users className="h-4 w-4 text-muted-foreground shrink-0" />
               </h1>
               <p className="text-xs text-muted-foreground truncate">{chatSubtitle}</p>
+              {encrypted && <ChatEncryptionLabel id={encryptionLabelId} />}
             </div>
           </button>
         </div>
@@ -1515,7 +1467,7 @@ function SupabaseClubAdminChatPage() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
@@ -1553,15 +1505,16 @@ function SupabaseClubAdminChatPage() {
             renderRow={(msg, index, arr) => {
               const prevMessage = index > 0 ? arr[index - 1] : null;
               const nextMessage = index < arr.length - 1 ? arr[index + 1] : null;
-              const showDateSeparator = !prevMessage ||
-                !isSameDay(new Date(msg.created_at), new Date(prevMessage.created_at));
-              const groupedWithPrev = !showDateSeparator && shouldGroupWithPrev(msg, prevMessage);
-              const groupedWithNext = nextMessage
-                ? isSameDay(new Date(msg.created_at), new Date(nextMessage.created_at)) && shouldGroupWithPrev(nextMessage, msg)
-                : false;
+              const date = clubAdminDate(msg.created_at);
+              const prevDate = clubAdminDate(prevMessage?.created_at);
+              const nextDate = clubAdminDate(nextMessage?.created_at);
+              const sameDayAsPrev = !!date && !!prevDate && isSameDay(date, prevDate);
+              const groupedWithPrev = sameDayAsPrev && shouldGroupWithPrev(msg, prevMessage);
+              const groupedWithNext = !!date && !!nextDate && !!nextMessage &&
+                isSameDay(date, nextDate) && shouldGroupWithPrev(nextMessage, msg);
               return (
                 <>
-                  {showDateSeparator && <ChatDateSeparator date={new Date(msg.created_at)} />}
+                  {date && !sameDayAsPrev && <ChatDateSeparator date={date} />}
                   <div
                     id={`message-${msg.id}`}
                     className={`transition-colors duration-500 ${
@@ -1575,7 +1528,7 @@ function SupabaseClubAdminChatPage() {
                       authorId={msg.author_id}
                       authorName={getProfile(msg.author_id)?.display_name || (privateChatNames ? null : msg.author?.display_name) || null}
                       authorAvatar={getProfile(msg.author_id)?.avatar_url || (privateChatNames ? null : msg.author?.avatar_url) || null}
-                      timestamp={format(new Date(msg.created_at), "h:mm a")}
+                      timestamp={clubAdminTimeLabel(date)}
                       isOwn={msg.author_id === user?.id}
                       isAdmin={false}
                       reactions={msg.reactions || []}
@@ -1592,7 +1545,7 @@ function SupabaseClubAdminChatPage() {
                           : null
                       }
                       hasReply={!!msg.reply_to_id}
-                      isEdited={!!(msg as any).edited_at}
+                      isEdited={!!msg.edited_at}
                       onReply={() => {
                         setReplyTo(msg);
                         setTimeout(() => virtualHandleRef.current?.scrollToBottom("auto"), 100);

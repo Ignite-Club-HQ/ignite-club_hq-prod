@@ -111,7 +111,9 @@ import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { fetchProfilesWithCache, fetchSingleProfileWithCache, getProfilesFromCache } from "@/lib/profileCache";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { queueMessage } from "@/lib/messageQueue";
@@ -169,6 +171,8 @@ export default function TeamChatPage() {
   const swipeBack = useSwipeBack();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
+  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(teamId, user?.id);
   const [searchParams] = useSearchParams();
   // Was this thread opened from a push notification within the last 60s? If
   // so, the prior React Query snapshot (`prev`) predates the new push and is
@@ -546,7 +550,7 @@ export default function TeamChatPage() {
       // canister (deterministic ids; club_domain provisions via
       // ensure_club_conversations). Forwarded metadata is Supabase-only.
       if (isFeatureRoutedToIcp("messaging") && teamId && user?.id) {
-        const page = await fetchIcpTeamLatestPage(queryClient, user.id, teamId, team?.club_id, signal);
+        const page = await fetchIcpTeamLatestPage(queryClient, user.id, teamId, team?.club_id, signal, privateChatNames ? onOpeningSenders : undefined);
         icpOlderCursorRef.current = page.icpOlderCursor;
         return { ...page, messages: page.messages as unknown as Message[] };
       }
@@ -858,11 +862,17 @@ export default function TeamChatPage() {
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
-  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id, undefined, targetMessageId, openingSenderIds);
   const getPrivateProfile = usePrivateChatProfiles(teamId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, teamId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   
   // Reset per-thread scroll/message state when teamId changes so the initial
   // bottom-pin runs against the new chat, not stale messages from the last team.
@@ -2116,7 +2126,7 @@ export default function TeamChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />
@@ -2208,7 +2218,6 @@ export default function TeamChatPage() {
                       readCount={readCounts[msg.id] || 0}
                       isLastMessage={index === arr.length - 1}
                       isLastOwnMessage={msg.author_id === user?.id && !arr.slice(index + 1).some((m: any) => m.author_id === user?.id)}
-                      isPending={msg.id.startsWith("queued-")}
                       contextId={teamId || ""}
                       isClubAnnouncement={msg.is_club_announcement}
                       isSystemMessage={msg.is_system_message}

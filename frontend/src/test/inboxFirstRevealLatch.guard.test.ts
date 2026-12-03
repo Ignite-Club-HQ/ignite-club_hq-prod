@@ -29,11 +29,16 @@ describe("inbox first-reveal latch", () => {
 
   it("keeps ordering readiness separate from the permanent render decision", () => {
     expect(messages).toMatch(/const freshSortDataReady = !isOnline \|\|/);
-    expect(messages).toMatch(/const initialRevealBlocked =\s*\n?\s*isOnline &&/);
+    expect(messages).toMatch(/const initialRevealBlocked = coherentDevInbox \? devInboxBlocked :\s*isOnline && shouldBlockInboxReveal/);
     expect(messages).toMatch(/loading: isLoadingFreshData, orderReady: freshSortDataReady/);
   });
 
-  it("keeps the session latch and passes scoped cached rows to the ICP reveal policy", () => {
+  it("applies the DEV directory gate only until the current account has revealed the inbox", () => {
+    expect(messages).toMatch(/const hasRevealedThisSession = !coherentDevInbox && sessionRevealedInboxUserId === user\?\.id/);
+    expect(messages).toMatch(/showSkeletonLoading: coherentDevInbox\s*\? showSkeletonLoading\s*:/);
+  });
+
+  it("keeps the session latch and passes scoped cached rows to the standard reveal policy", () => {
     expect(messages).toMatch(/let sessionRevealedInboxUserId: string \| null = null;/);
     // ICP can reveal saved rows on first entry; Supabase ordering is retained
     // by the separately tested reveal policy.
