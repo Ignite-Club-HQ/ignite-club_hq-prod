@@ -7,7 +7,7 @@ import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { deleteLiveMessage, toggleLiveReaction } from "@/live/features/messaging";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Clock, Megaphone, ImagePlus, Check, Loader2, Forward } from "lucide-react";
+import { Megaphone, ImagePlus, Check, Loader2, Forward } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -89,7 +89,7 @@ export interface ChatMessageProps {
    *  thread. Drives the "Sent / Seen by …" read-receipt frontier so it
    *  follows the sender's tail even after replies arrive. */
   isLastOwnMessage?: boolean;
-  isPending?: boolean;
+  deliveryStatus?: "sending" | "failed";
   /** Pending messages may not have a server record to act on. */
   actionsDisabled?: boolean;
   /** Encrypted threads own their reaction state and never use the general chat API. */
@@ -148,7 +148,7 @@ function ChatMessageInner({
   readerName,
   isLastMessage = false,
   isLastOwnMessage = false,
-  isPending = false,
+  deliveryStatus,
   actionsDisabled = false,
   onEncryptedReaction,
   isEdited = false,
@@ -260,9 +260,10 @@ function ChatMessageInner({
   
   const canDelete = !onEncryptedReaction && (isOwn || isAdmin);
   const isPendingMessage = id.startsWith("temp-") || id.startsWith("queued-");
-  // Not yet confirmed by the server: show "Sending…" instead of "Sent" and
-  // keep reactions closed so members can't react to a row that doesn't exist yet.
-  const isUnconfirmed = isPending || isPendingMessage;
+  // Optimistic rows use temporary IDs. Encrypted DMs keep the same ID on retry
+  // and supply their delivery state explicitly.
+  const outgoingDelivery = deliveryStatus ?? (isPendingMessage ? "sending" : undefined);
+  const isUnconfirmed = outgoingDelivery !== undefined;
   const canReply = !!onReply && !isUnconfirmed && !actionsDisabled;
 
   const updateReactionMessages = useCallback((updater: (messages: any[]) => any[]) => {
@@ -1271,19 +1272,11 @@ function ChatMessageInner({
             sender's burst carries the metadata — keeps the thread quiet
             and content-first. The standalone "isLastMessage" frontier
             block below still always renders for the chat tail. */}
-        {!groupedWithNext && (
+        {(!groupedWithNext || (isOwn && isUnconfirmed)) && (
           <p className={`text-[11px] leading-none text-muted-foreground/70 mt-1 flex items-baseline gap-1 whitespace-nowrap overflow-hidden tabular-nums tracking-tight ${isOwn ? "justify-end pr-2.5" : "pl-2.5"}`}>
-
-            {isPending && (
-              <span className="flex items-center gap-0.5 text-amber-500" title="Pending sync">
-                <Clock className="h-3 w-3" />
-              </span>
-            )}
-            {!isPending && isPendingMessage && isOwn && (
-              <span className="opacity-80">Sending…</span>
-            )}
+            {isUnconfirmed && <MessageReadIndicator isOwn={isOwn} readCount={0} deliveryStatus={outgoingDelivery} />}
             {timestamp}
-            {isEdited && (!isOwn || isClubAnnouncement || isPending || (isOwn && isLastOwnMessage && readFrontierReaders.length > 0)) && (
+            {isEdited && (!isOwn || isClubAnnouncement || isUnconfirmed || (isOwn && isLastOwnMessage && readFrontierReaders.length > 0)) && (
               <span className="opacity-70">· Edited</span>
             )}
             {!isUnconfirmed && isOwn && !isClubAnnouncement && (
@@ -1409,7 +1402,7 @@ function arePropsEqual(prev: ChatMessageProps, next: ChatMessageProps) {
     prev.readerName !== next.readerName ||
     prev.isLastMessage !== next.isLastMessage ||
     prev.isLastOwnMessage !== next.isLastOwnMessage ||
-    prev.isPending !== next.isPending ||
+    prev.deliveryStatus !== next.deliveryStatus ||
     prev.actionsDisabled !== next.actionsDisabled ||
     prev.onEncryptedReaction !== next.onEncryptedReaction ||
     prev.isSystemMessage !== next.isSystemMessage ||

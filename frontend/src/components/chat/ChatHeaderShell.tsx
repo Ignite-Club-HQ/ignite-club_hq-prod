@@ -25,6 +25,8 @@ interface ChatHeaderShellProps {
   showOnlineDot?: boolean;
   /** Show the active encryption status for a shared conversation. */
   showEncryptionStatus?: boolean;
+  /** Direct conversations supply their own encryption mode. */
+  encrypted?: boolean;
   /**
    * Opt-in shared search composition: renders a search trigger before any
    * page-owned rightSlot actions and swaps in the shared overlay in place
@@ -55,10 +57,10 @@ export function ChatHeaderShell({
   interactive = true,
   showOnlineDot = false,
   showEncryptionStatus = false,
+  encrypted = showEncryptionStatus && sharedChatEncryptionEnabled(),
   search,
 }: ChatHeaderShellProps) {
   const encryptionLabelId = useId();
-  const encrypted = showEncryptionStatus && sharedChatEncryptionEnabled();
   const TitleEl = interactive && onOpenDetails ? "button" : "div";
   const titleProps =
     interactive && onOpenDetails

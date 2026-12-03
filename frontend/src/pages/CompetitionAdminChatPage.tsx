@@ -187,8 +187,8 @@ function SupabaseCompetitionAdminChat() {
           maxLength={4000}
           className="min-h-[40px] max-h-32 resize-none"
         />
-        <Button size="icon" onClick={send} disabled={!text.trim() || sending} aria-label="Send">
-          <Send className="h-4 w-4" />
+        <Button size={sending ? "default" : "icon"} onClick={send} disabled={!text.trim() || sending} aria-label={sending ? "Sending…" : "Send"}>
+          {sending ? "Sending…" : <Send className="h-4 w-4" />}
         </Button>
       </div>
     </div>

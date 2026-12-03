@@ -1891,7 +1891,8 @@ function DirectMessageThread() {
             ? "Ignite Support"
             : otherUser?.display_name || rememberedThreadLabel?.title || (otherUserLoading ? "…" : "Unknown User")
         }
-        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryptedDmStatusLabel(encryption)}
+        sublabel={isIgniteSupportConversation ? "Welcome & tips" : encryption.status !== "ready" ? encryptedDmStatusLabel(encryption) : undefined}
+        encrypted={encryption.status === "ready" && !isIgniteSupportConversation}
         avatarUrl={isIgniteSupportConversation ? undefined : otherUser?.avatar_url}
         showOnlineDot={!isIgniteSupportConversation && isOtherUserOnline}
         onOpenDetails={() => setDetailsOpen(true)}
@@ -2032,7 +2033,7 @@ function DirectMessageThread() {
                     <ChatMessage
                       actionsDisabled={msg.encryptedActionsDisabled}
                       onEncryptedReaction={encryptedDm ? handleEncryptedReaction : undefined}
-                      isPending={encryptedDm && !!msg.encryptedDelivery}
+                      deliveryStatus={msg.encryptedDelivery}
                       id={msg.id}
                       text={isIgniteSupportConversation ? welcomeMessageForDisplay(msg.text) : msg.text}
                       imageUrl={msg.image_url}
