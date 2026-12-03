@@ -1,5 +1,11 @@
 # Roadmap
 
+## Club-admin-only cover photos — 3 December 2026
+- [x] Restrict Home cover-photo controls to the selected club's assigned club admins; app-admin status alone does not qualify.
+- [x] Enforce exact club-admin grants for banner saves and reserved cover uploads: DEV database policies applied/read back; ICP saves and upload/chunk/commit checks use current club roles, including before photo publication. Other photos and member viewing unchanged.
+- [x] Validate Home regressions in both modes, backend role assertions and both actor/migration compilations; no PROD change.
+- [ ] Confirm updated ICP services after automatic DEV publication and signed-in admin/non-admin upload acceptance; member sessions are unavailable here. DEV-pinned SQL remains excluded from unreviewed PROD promotion. Existing unrelated database security warnings remain untouched.
+
 ## Files access from detail pages — 3 December 2026
 - [x] Clearly label existing scoped file actions as Club Files, Team Files and Competition Files on their respective pages; retain existing subscription and role checks, file storage and Home layout.
 - [x] Existing club/team action tests pass in both modes (five per mode), scoped destinations confirmed and preview compilation passes; existing subscription/role access remains unchanged. PROD unchanged.

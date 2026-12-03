@@ -14,6 +14,6 @@ export function homeBannerImage(clubId: string | null, settings?: HomeBannerSett
   }
 }
 
-export function canManageHomeBanner(isAppAdmin: boolean, clubId: string | null, roles?: Array<{ role: string; club_id?: string | null }>): boolean {
-  return !!clubId && (isAppAdmin || !!roles?.some(role => role.role === "club_admin" && role.club_id === clubId));
+export function canManageHomeBanner(_isAppAdmin: boolean, clubId: string | null, roles?: Array<{ role: string; club_id?: string | null; team_id?: string | null }>): boolean {
+  return !!clubId && !!roles?.some(role => role.role === "club_admin" && role.club_id === clubId && !role.team_id);
 }

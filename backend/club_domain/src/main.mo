@@ -1246,7 +1246,8 @@ persistent actor class Main(governorInit : Principal) = this {
       try {
         await admitAccount(caller);
         auth(caller);
-        if (not isAdmin(caller, club_id)) return #Err("Club admin required");
+        let roles = acl.roles.filter(func(grant) = not isExcluded(caller, club_id) and ownsMembershipPrincipal(caller, grant.user) and grant.club == ?club_id and roleEffective(grant.club, grant.team)).map(func(grant) = (grant.role, grant.team));
+        if (not HomeBannerPolicy.canManage(roles)) return #Err("Club admin required");
         if (not HomeBannerPolicy.valid(enabled, image_url)) return #Err("Choose a banner photo before enabling it");
         if (not profiles.any(func(p) = p.id == club_id and p.deleted_at_ms == null)) return #Err("Club unavailable");
         if (isTransferFenced(club_id)) return #Err("Club is fenced for maintenance");

@@ -23,8 +23,17 @@ describe("optional club Home banner", () => {
     expect(canManageHomeBanner(false, "club-1", [{ role: "player", club_id: "club-1" }])).toBe(false);
     expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1" }])).toBe(true);
   });
-  it("permits app admins only when a club is selected", () => {
-    expect(canManageHomeBanner(true, "club-1", [])).toBe(true);
+  it("does not grant cover-photo access through app-admin status alone", () => {
+    expect(canManageHomeBanner(true, "club-1", [])).toBe(false);
     expect(canManageHomeBanner(true, null, [])).toBe(false);
+  });
+  it("permits an app admin who also holds club-admin access for that club", () => {
+    expect(canManageHomeBanner(true, "club-1", [{ role: "club_admin", club_id: "club-1" }])).toBe(true);
+  });
+  it("requires the club-wide grant rather than a team-scoped grant", () => {
+    expect(canManageHomeBanner(false, "club-1", [{ role: "club_admin", club_id: "club-1", team_id: "team-1" }])).toBe(false);
+  });
+  it.each(["player", "parent", "coach", "team_admin", "committee_member"])("does not grant cover-photo access to %s", role => {
+    expect(canManageHomeBanner(false, "club-1", [{ role, club_id: "club-1" }])).toBe(false);
   });
 });
