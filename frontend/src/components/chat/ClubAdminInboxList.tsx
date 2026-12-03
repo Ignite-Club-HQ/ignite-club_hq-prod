@@ -15,7 +15,8 @@ import { getLiveClubProfile } from "@/live/features/club";
 import { listLiveClubAdminThreads, listLiveLatestMessagesPage } from "@/live/features/messaging";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { readRelationshipProfiles } from "@/live/relationshipProfileRead";
-import { capturePrivateProfileSession } from "@/live/privateProfileSession";
+import { capturePrivateProfileSession, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from "@/live/privateProfileSession";
+import { beginClubAdminInboxProfileHandoff } from "@/live/clubAdminInboxProfileHandoff";
 
 interface ClubAdminInboxListProps {
   /** Optional: limit to a single active club. */
@@ -138,6 +139,7 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
  */
 async function fetchLiveClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
   const sessionActive = capturePrivateProfileSession();
+  const publishHeaderProfile = beginClubAdminInboxProfileHandoff(userId);
   return withFeatureBackend("messaging", {
     supabase: async () => {
       throw new Error("unreachable: messaging routed to ICP");
@@ -196,7 +198,7 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
 
       const privateNames = privateClubNameDisplaysEnabled(ctx.target);
       const legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
-      const clubProfiles = new Map<string, { display_name: string | null; avatar_url: string | null }>();
+      const clubProfiles = new Map<string, { id: string; display_name: string | null; avatar_url: string | null; expiresAt: number }>();
       if (privateNames) {
         const memberIdsByClub = new Map<string, Set<string>>();
         for (const thread of threads) {
@@ -211,8 +213,9 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
           for (let i = 0; i < ids.length; i += 25) {
             try {
               const profiles = await readRelationshipProfiles(ctx, ids.slice(i, i + 25), { kind: "club", resource: clubId }, signal);
+              const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
               for (const profile of profiles) clubProfiles.set(`${clubId}:${profile.account_id}`, {
-                display_name: profile.display_name, avatar_url: profile.avatar_ref[0] ?? null,
+                id: profile.account_id, display_name: profile.display_name, avatar_url: profile.avatar_ref[0] ?? null, expiresAt,
               });
             } catch { /* Leave names from an unavailable club scope unresolved. */ }
           }
@@ -223,7 +226,10 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
 
       const rows = threads.map((t) => {
         const club = clubById.get(t.clubId)!;
-        const profile = privateNames ? clubProfiles.get(`${t.clubId}:${t.member}`) : legacyProfiles?.get(t.member);
+        const privateProfile = clubProfiles.get(`${t.clubId}:${t.member}`);
+        if (privateNames) publishHeaderProfile(t.id, t.clubId,
+          privateProfile ?? { id: t.member, display_name: null, avatar_url: null }, privateProfile?.expiresAt ?? 0);
+        const profile = privateNames ? privateProfile : legacyProfiles?.get(t.member);
         const attachment = t.last.attachment?.[0];
         const timestamp = new Date(Number(t.last.created_at_ms));
         const createdAt = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : null;

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { withFeatureBackend } from '@/live/featureRouter';
 import { readChatRelationshipProfiles, readDirectChatProfiles, type ChatProfile } from '@/live/chatRelationshipProfiles';
 import { onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from '@/live/privateProfileSession';
+import { readClubAdminInboxProfile } from '@/live/clubAdminInboxProfileHandoff';
 
 const MAX_SENDERS = 100;
 const RENEWAL_LEAD_MS = 5_000;
 const TRANSPORT_RETRY_MS = 1_500;
 
-type Entry = { profile: ChatProfile | null; expiresAt: number };
+type Entry = { profile: ChatProfile | null; expiresAt: number; recheck?: boolean };
 type Scope = {
   foreground: boolean;
   retired: boolean;
@@ -20,6 +21,7 @@ type Scope = {
 export function usePrivateChatProfiles(conversationId: string | undefined, viewerId: string | undefined, ids: readonly string[], enabled: boolean, kind: 'group' | 'direct' = 'group', broadcastMessageId?: string, directClubId?: string) {
   const idsKey = JSON.stringify([...new Set(ids)].slice(0, MAX_SENDERS).sort());
   const scopeKey = JSON.stringify([conversationId, viewerId, enabled, kind, broadcastMessageId, directClubId]);
+  const clubAdminHeaderMember = kind === 'group' ? conversationId?.match(/^club-admin-.{36}-(.+)$/)?.[1] : undefined;
   const scope = useRef<Scope>();
   const [foregroundRevision, resume] = useState(0);
   const [snapshot, setSnapshot] = useState<{ key: string; scope: Scope }>();
@@ -30,7 +32,12 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       foreground: document.visibilityState !== 'hidden', retired: false, entries: new Map(),
     };
     scope.current = current;
-    setSnapshot(undefined);
+    // The inbox label keeps its original lease while the thread starts
+    // its own verification immediately.
+    const handoff = clubAdminHeaderMember && current.foreground
+      ? readClubAdminInboxProfile(viewerId, conversationId, clubAdminHeaderMember) : undefined;
+    if (handoff) current.entries.set(handoff.profile.id, { ...handoff, recheck: true });
+    setSnapshot(handoff ? { key: scopeKey, scope: current } : undefined);
 
     const hide = () => {
       current.foreground = false;
@@ -58,7 +65,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       window.removeEventListener('pagehide', hide);
       window.removeEventListener('pageshow', show);
     };
-  }, [scopeKey, enabled, conversationId, viewerId]);
+  }, [scopeKey, enabled, conversationId, viewerId, clubAdminHeaderMember]);
 
   useEffect(() => {
     const current = scope.current;
@@ -84,8 +91,11 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       const next = Math.min(...Array.from(live.values(), entry => entry.expiresAt));
       if (Number.isFinite(next)) expiry = setTimeout(expire, next - now);
     };
+    const retireHeaderHandoff = () => {
+      if (clubAdminHeaderMember) readClubAdminInboxProfile(viewerId, conversationId, clubAdminHeaderMember, true);
+    };
     const renewalTime = (entry: Entry | undefined) =>
-      entry ? entry.expiresAt - (entry.profile ? RENEWAL_LEAD_MS : 0) : 0;
+      entry && !entry.recheck ? entry.expiresAt - (entry.profile ? RENEWAL_LEAD_MS : 0) : 0;
 
     async function refresh() {
       if (!active()) return;
@@ -105,6 +115,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
             : readChatRelationshipProfiles(owner, conversation, due, controller.signal, broadcastMessageId),
         }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' } : { conversationId: conversation });
         if (!active()) return;
+        if (clubAdminHeaderMember && due.includes(clubAdminHeaderMember)) retireHeaderHandoff();
         const entries = new Map(current.entries);
         const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
         for (const id of due) entries.set(id, { profile: profiles.get(id) ?? null, expiresAt });
@@ -119,6 +130,7 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       } catch (error) {
         if (!active()) return;
         // An unsuccessful audience check does not certify an old display.
+        retireHeaderHandoff();
         publish(new Map());
         clearTimeout(expiry);
         if (!retried && error instanceof Error && /network error|fetch failed|timed out|timeout/i.test(error.message)) {
@@ -134,11 +146,15 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       abort();
       if (current.abort === abort) current.abort = undefined;
     };
-  }, [idsKey, scopeKey, foregroundRevision, conversationId, kind, broadcastMessageId, directClubId]);
+  }, [idsKey, scopeKey, foregroundRevision, conversationId, kind, broadcastMessageId, directClubId, viewerId, clubAdminHeaderMember]);
 
   return useCallback((id: string) => {
-    if (snapshot?.key !== scopeKey || snapshot.scope !== scope.current || !snapshot.scope.foreground || snapshot.scope.retired) return null;
+    if (!snapshot) {
+      return enabled && id === clubAdminHeaderMember
+        ? readClubAdminInboxProfile(viewerId, conversationId, id)?.profile ?? null : null;
+    }
+    if (snapshot.key !== scopeKey || snapshot.scope !== scope.current || !snapshot.scope.foreground || snapshot.scope.retired) return null;
     const entry = snapshot.scope.entries.get(id);
     return entry && entry.expiresAt > Date.now() ? entry.profile : null;
-  }, [snapshot, scopeKey]);
+  }, [snapshot, scopeKey, enabled, viewerId, conversationId, clubAdminHeaderMember]);
 }

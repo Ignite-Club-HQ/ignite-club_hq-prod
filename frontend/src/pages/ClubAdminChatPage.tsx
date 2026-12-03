@@ -328,13 +328,8 @@ function SupabaseClubAdminChatPage() {
 
   // Determine if current user is the member or an admin
   const isMember = conversation?.member_user_id === user?.id;
-  const getPrivateMemberProfile = usePrivateChatProfiles(conversationId, user?.id,
-    conversation?.member_user_id ? [conversation.member_user_id] : [], privateChatNames);
-
-  // Seed the header (name + avatar) from the already-loaded admin inbox cache
-  // or the shared profile cache, so the chat opens with the member's actual
-  // name on first paint instead of flashing "Member" for ~1s while the
-  // conversation→profile network round-trip resolves.
+  // Legacy headers can use the existing inbox name and avatar. For every
+  // account the message timestamp still helps detect an incomplete thread read.
   const inboxFallback = useMemo(() => {
     if (!conversationId || !user?.id) return null;
     const inboxQueries = queryClient.getQueriesData<ClubAdminConversationRow[]>({ queryKey: ["club-admin-inbox", user.id] });
@@ -354,28 +349,9 @@ function SupabaseClubAdminChatPage() {
 
 
   const cachedMemberProfile = useMemo(() => {
-    if (!conversation?.member_user_id) return null;
+    if (privateChatNames || !conversation?.member_user_id) return null;
     return getProfileFromCache(conversation.member_user_id);
-  }, [conversation?.member_user_id]);
-
-  const resolvedMemberName =
-    privateChatNames ? getPrivateMemberProfile(conversation?.member_user_id ?? "")?.display_name ?? null : memberProfile?.display_name ||
-    cachedMemberProfile?.display_name ||
-    (inboxFallback?.name && inboxFallback.name !== "Member" ? inboxFallback.name : null);
-  const resolvedMemberAvatar =
-    privateChatNames ? getPrivateMemberProfile(conversation?.member_user_id ?? "")?.avatar_url ?? null : memberProfile?.avatar_url ||
-    cachedMemberProfile?.avatar_url ||
-    inboxFallback?.avatar ||
-    null;
-
-  // Chat title
-  const chatTitle = isMember
-    ? `${club?.name || "Club"} Admin`
-    : resolvedMemberName || "Member";
-
-  const chatSubtitle = isMember
-    ? "Chat with club admins"
-    : `${club?.name || "Club"} admin chat`;
+  }, [conversation?.member_user_id, privateChatNames]);
 
   // Memoize query key
   const queryKey = useMemo(() => ["club-admin-messages", conversationId], [conversationId]);
@@ -748,8 +724,22 @@ function SupabaseClubAdminChatPage() {
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
   const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id);
-  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateWorkset.ids, privateChatNames);
+  // One private profile reader serves the header and visible message authors.
+  // The parsed DEV thread ID only identifies the request while metadata loads.
+  const memberId = conversation?.member_user_id ?? (privateChatNames ? parseIcpClubAdminThreadId(conversationId)?.member : undefined);
+  const headerMemberId = memberId && memberId !== user?.id ? memberId : undefined;
+  const privateIds = headerMemberId ? [headerMemberId, ...privateWorkset.ids] : privateWorkset.ids;
+  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateIds, privateChatNames && authReady);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const privateMember = headerMemberId ? getPrivateProfile(headerMemberId) : null;
+  const resolvedMemberName = privateChatNames ? privateMember?.display_name ?? null
+    : memberProfile?.display_name || cachedMemberProfile?.display_name ||
+      (inboxFallback?.name && inboxFallback.name !== "Member" ? inboxFallback.name : null);
+  const resolvedMemberAvatar = privateChatNames ? privateMember?.avatar_url ?? null
+    : memberProfile?.avatar_url || cachedMemberProfile?.avatar_url || inboxFallback?.avatar || null;
+  const chatTitle = isMember ? `${club?.name || "Club"} Admin`
+    : resolvedMemberName || (privateChatNames ? "Club admin chat" : "Member");
+  const chatSubtitle = isMember ? "Chat with club admins" : `${club?.name || "Club"} admin chat`;
 
   // Reset local cache view when conversation changes
   useEffect(() => {
@@ -1317,7 +1307,10 @@ function SupabaseClubAdminChatPage() {
   // immediately when we have cached content; only show the skeleton on true cold load.
   // The inbox already named this thread, so the header can carry a real title
   // from the first frame instead of skeleton bars for the whole cold read.
-  const rememberedThreadLabel = getChatThreadLabel(user?.id, "admin_group", conversationId);
+  const privateHeaderLabel = resolvedMemberName
+    ? { title: resolvedMemberName, subtitle: chatSubtitle, avatarUrl: resolvedMemberAvatar ?? undefined } : null;
+  const rememberedThreadLabel = privateChatNames && !isMember
+    ? privateHeaderLabel : getChatThreadLabel(user?.id, "admin_group", conversationId);
 
   useEffect(() => {
     if (!user?.id || !conversationId || !conversation?.id) return;
@@ -1342,6 +1335,7 @@ function SupabaseClubAdminChatPage() {
     club?.logo_url,
     resolvedMemberName,
     resolvedMemberAvatar,
+    privateChatNames,
   ]);
 
   const conversationMetadataState = resolveChatMetadataState({
