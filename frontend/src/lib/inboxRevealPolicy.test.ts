@@ -17,9 +17,9 @@ describe("quiet cached inbox reveal", () => {
 });
 describe("DEV inbox directories", () => {
   it("holds the first list when only club and team threads have arrived", () => {
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, false, true, false, false])).toBe(true);
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, true, false])).toBe(true);
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, true, true])).toBe(false);
+    expect(shouldBlockDevInboxReveal(true, true, [true, true, false, false, false])).toBe(true);
+    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, false])).toBe(true);
+    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, true])).toBe(false);
   });
   it("waits for account initialization and allows offline cached rows", () => {
     expect(shouldBlockDevInboxReveal(true, false, [true, true])).toBe(true);

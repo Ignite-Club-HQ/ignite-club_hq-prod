@@ -1529,7 +1529,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     (teamsFetched || teamsError) && !teamsFetching &&
     (memberClubsFetched || memberClubsError) && !memberClubsFetching &&
     (chatGroupsFetched || chatGroupsError) && !chatGroupsFetching &&
-    (latestBroadcastFetched || latestBroadcastError) && !latestBroadcastFetching &&
+    (useIcpLab || ((latestBroadcastFetched || latestBroadcastError) && !latestBroadcastFetching)) &&
     (dmFetched || dmError) && !dmFetching;
 
   // Hard ceiling: never hold the skeleton longer than this, even if one query
@@ -1550,7 +1550,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   const coherentDevInbox = useIcpLab && opencloudEnvironment() === "opencloud-dev";
   const devInboxBlocked = shouldBlockDevInboxReveal(isOnline, !!user?.id && initialized, [
     teamsFetched || teamsError, memberClubsFetched || memberClubsError,
-    chatGroupsFetched || chatGroupsError, latestBroadcastFetched || latestBroadcastError,
+    chatGroupsFetched || chatGroupsError,
     (dmFetched && !dmPlaceholder) || dmError, clubAdminFetched || clubAdminError,
   ]);
 
@@ -1970,7 +1970,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     userId: user?.id,
     hasCachedData: !!cachedData,
     hasRows: unifiedConversations.length > 0,
-    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched && latestBroadcastFetched,
+    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
+      (coherentDevInbox ? clubAdminFetched : latestBroadcastFetched),
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,
     inboxBootstrapReturnTs: inboxBootstrapReturnTsRef.current,
