@@ -35,6 +35,18 @@
       "sha256": "2473fbe32c64f366620256194adbd69592beb8849b3b231fb1a919964cd0cd3d",
       "prodStatus": "blocked",
       "reason": "DEV-only permission repair, not PROD activation"
+    },
+    {
+      "file": "20261203091622_801bec81-e9be-4e95-b287-e11da9e9f8a5.sql",
+      "sha256": "e684ed89069370f774f91c9edc0d8a0fc5c38e5328dc00705ed8841816f3f1a1",
+      "prodStatus": "blocked",
+      "reason": "Home banner table and policies require the verified DEV database"
+    },
+    {
+      "file": "20261203093334_c1e1d98a-cb17-41b6-98b5-1df0df015fd8.sql",
+      "sha256": "c87c113427397ad1a1b0114d24ff6c5c74d980f72311f2430690b7cc79493eee",
+      "prodStatus": "blocked",
+      "reason": "Home banner and storage policy changes require the verified DEV database"
     }
   ]
 }
