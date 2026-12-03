@@ -17,7 +17,6 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { listMyLiveOwnChildren, listLiveTeams } from "@/live/features/club";
 import { resolveLivePiiTextBatch } from "@/live/features/vault";
-import type { FeatureBackendContext } from "@/live/featureRouter";
 
 export type RsvpChild = { id: string; name: string; parent_id?: string | null };
 
@@ -71,35 +70,76 @@ async function intersectWithTeams(children: RsvpChild[], teamIds: string[]): Pro
 type IcpChildCandidate = RsvpChild & { teamIds: string[] };
 
 async function intersectWithTeamsIcp(
-  ctx: FeatureBackendContext,
   children: IcpChildCandidate[],
   scope: { teamIds?: string[]; clubId?: string | null },
 ): Promise<RsvpChild[]> {
   if (!children.length || !scope.clubId) return [];
+  const clubId = scope.clubId;
   try {
-    const teams = await listLiveTeams(ctx, scope.clubId);
+    // Teams live in the event's own club group: route by club, not by the
+    // caller's default group, so a club placed in another group still
+    // confirms its teams.
+    const teams = await withFeatureBackend("membership", {
+      supabase: async () => [] as Awaited<ReturnType<typeof listLiveTeams>>,
+      icp: (ctx) => listLiveTeams(ctx, clubId),
+    }, { clubId });
     const liveIds = new Set(teams.filter(t => t.is_active && !t.archived && t.deleted_at_ms.length === 0).map(t => t.id));
     const eligible = scope.teamIds?.length
       ? scope.teamIds.filter(id => liveIds.has(id))
       : [...liveIds];
     if (!eligible.length) return [];
-    return children.filter(c => c.teamIds.some(id => eligible.includes(id)));
+    return children
+      .filter(c => c.teamIds.some(id => eligible.includes(id)))
+      .map(({ teamIds: _teamIds, ...child }) => child);
   } catch {
     return [];
   }
 }
 
-async function getIcpCandidateChildren(ctx: FeatureBackendContext): Promise<IcpChildCandidate[]> {
-  const children = await listMyLiveOwnChildren(ctx);
-  const names = await resolveLivePiiTextBatch(
-    ctx, children.map(c => c.id), "name", "rsvp_scope", "RSVP child names",
-  );
-  return children.map(c => ({
-    id: c.id,
-    name: names.get(c.id) ?? "Child",
-    parent_id: c.parent.length ? c.parent[0].toText() : null,
-    teamIds: c.teams,
-  }));
+function mergeCandidates(parts: unknown[]): IcpChildCandidate[] {
+  const byId = new Map<string, IcpChildCandidate>();
+  for (const part of parts) {
+    for (const child of (Array.isArray(part) ? part : []) as IcpChildCandidate[]) {
+      const prev = byId.get(child.id);
+      if (!prev) { byId.set(child.id, { ...child, teamIds: [...child.teamIds] }); continue; }
+      prev.teamIds = [...new Set([...prev.teamIds, ...child.teamIds])];
+      if (prev.name === "Child" && child.name !== "Child") prev.name = child.name;
+    }
+  }
+  return [...byId.values()];
+}
+
+/**
+ * The caller's children from every club group they belong to (the same
+ * inventory My Children shows). A child is stored in the group where it was
+ * created, which need not be the group serving this event's club.
+ */
+async function getIcpCandidateChildren(): Promise<IcpChildCandidate[]> {
+  const merged = await withFeatureBackend<IcpChildCandidate[]>("membership", {
+    supabase: async () => [],
+    icp: async (ctx) => {
+      const children = await listMyLiveOwnChildren(ctx);
+      if (!children.length) return [];
+      const names = await resolveLivePiiTextBatch(
+        ctx, children.map(c => c.id), "name", "rsvp_scope", "RSVP child names",
+      ).catch(() => new Map<string, string>());
+      return children.map(c => ({
+        id: c.id,
+        name: names.get(c.id) ?? "Child",
+        parent_id: c.parent.length ? c.parent[0].toText() : null,
+        teamIds: c.teams,
+      }));
+    },
+  }, { everyGroup: true, merge: mergeCandidates });
+  return mergeCandidates([merged]);
+}
+
+async function resolveIcpChildrenInScope(event: RsvpChildScopeEvent): Promise<RsvpChild[]> {
+  if (!event.club_id) return [];
+  const candidates = await getIcpCandidateChildren();
+  if (candidates.length === 0) return [];
+  const eligible = getEventEligibleTeamIds(event);
+  return intersectWithTeamsIcp(candidates, eligible ? { teamIds: eligible, clubId: event.club_id } : { clubId: event.club_id });
 }
 
 /**
@@ -119,19 +159,7 @@ export async function resolveRsvpChildren({
   // Step 1 — adults/parents-only + role restrictions, before any team lookup.
   if (childrenAreExcluded(event, teamDefaultAudience)) return [];
 
-  if (isFeatureRoutedToIcp("events")) {
-    return withFeatureBackend("events", {
-      supabase: async () => [],
-      icp: async (ctx) => {
-        const candidates = await getIcpCandidateChildren(ctx);
-        if (candidates.length === 0) return [];
-        const eligible = getEventEligibleTeamIds(event);
-        if (eligible) return intersectWithTeamsIcp(ctx, candidates, { teamIds: eligible, clubId: event.club_id });
-        if (!event.club_id) return [];
-        return intersectWithTeamsIcp(ctx, candidates, { clubId: event.club_id });
-      },
-    }, { eventId: event.id });
-  }
+  if (isFeatureRoutedToIcp("events")) return resolveIcpChildrenInScope(event);
 
   // Step 2 — candidate children (own + guardian-linked), deduped.
   const [ownRes, guardianRes] = await Promise.all([
@@ -176,24 +204,7 @@ export async function resolveEventChildRoster({
   if (!event) return [];
   if (childrenAreExcluded(event, teamDefaultAudience)) return [];
 
-  if (isFeatureRoutedToIcp("events")) {
-    return withFeatureBackend("events", {
-      supabase: async () => [],
-      icp: async (ctx) => {
-        // events_domain exposes roster membership only per-child (no
-        // "all children on these teams" query), so we can only resolve the
-        // roster for the caller's own children here — same scoping rules as
-        // resolveRsvpChildren, applied to my_children() instead of a
-        // club/team-wide child list.
-        const candidates = await getIcpCandidateChildren(ctx);
-        if (candidates.length === 0) return [];
-        const eligible = getEventEligibleTeamIds(event);
-        if (eligible) return intersectWithTeamsIcp(ctx, candidates, { teamIds: eligible, clubId: event.club_id });
-        if (!event.club_id) return [];
-        return intersectWithTeamsIcp(ctx, candidates, { clubId: event.club_id });
-      },
-    }, { eventId: event.id });
-  }
+  if (isFeatureRoutedToIcp("events")) return resolveIcpChildrenInScope(event);
 
   const eligible = getEventEligibleTeamIds(event);
   let teamIds: string[] = eligible ?? [];

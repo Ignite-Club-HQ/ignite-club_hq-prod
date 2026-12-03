@@ -308,8 +308,13 @@ export function NextUpHeroRsvpSection({
 
   return (
     <div className="space-y-2">
-      {parentFirstEvent && hasGuardianChildren && <p className="text-[12px] font-medium text-foreground">Your attendance</p>}
-      {needsRsvp && <RsvpRequired />}
+      <div className="flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-[12px] font-semibold text-foreground">
+          <User className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+          {parentFirstEvent && hasGuardianChildren ? "Your attendance" : "Your RSVP"}
+        </p>
+        {needsRsvp && <RsvpRequired />}
+      </div>
       <div className="grid grid-cols-3 gap-1.5">
         {rsvpOptions.map(({ status, label, icon, activeClass, inactiveHint }) => {
           const isActive = currentStatus === status;
