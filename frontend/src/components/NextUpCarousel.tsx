@@ -16,9 +16,8 @@ import { friendlyMutationError } from "@/lib/friendlyMutationError";
 import { resolveLivePiiTextBatch } from "@/live/features/vault";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { setLiveEventRsvp, setLiveChildRsvp, getMyLiveChildRsvps } from "@/live/features/events";
-import { fetchLiveHomeChildren } from "@/live/features/homeFeed";
 import { listLivePlayers } from "@/live/features/miniLeagues";
-import { resolveRsvpChildren } from "@/lib/resolveEventChildScope";
+import { listMyIcpChildrenAcrossGroups, resolveRsvpChildren } from "@/lib/resolveEventChildScope";
 import { selectCachedProfilesByIds } from "@/lib/profileCache";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -313,15 +312,9 @@ function useChildrenForEvent(
           // ICP: household children come from club_domain's caller-scoped
           // list_children; rostered membership from mini_league_domain's
           // list_players, filtered client-side to the household child ids.
-          const merged = await withFeatureBackend("membership", {
-            supabase: async () => [] as never[],
-            icp: async (ctx) => {
-              // club_domain Child records carry no display name; names are
-              // PII-decrypted through fetchLiveHomeChildren.
-              const children = await fetchLiveHomeChildren(ctx);
-              return children.map((c) => ({ id: c.id, name: c.name ?? "" }));
-            },
-          }, { shared: 'person' });
+          // Children can be stored in any of the caller's club groups, so
+          // read the same cross-group inventory My Children shows.
+          const merged = (await listMyIcpChildrenAcrossGroups()).map((c) => ({ id: c.id, name: c.name }));
           if (merged.length === 0) return [];
           const players = await withFeatureBackend("mini_leagues", {
             supabase: async () => [] as never[],

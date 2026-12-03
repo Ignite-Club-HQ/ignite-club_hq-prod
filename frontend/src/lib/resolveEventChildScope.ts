@@ -134,6 +134,11 @@ async function getIcpCandidateChildren(): Promise<IcpChildCandidate[]> {
   return mergeCandidates([merged]);
 }
 
+/** Every child the caller looks after, from all of their club groups. */
+export async function listMyIcpChildrenAcrossGroups(): Promise<RsvpChild[]> {
+  return (await getIcpCandidateChildren()).map(({ teamIds: _teamIds, ...child }) => child);
+}
+
 async function resolveIcpChildrenInScope(event: RsvpChildScopeEvent): Promise<RsvpChild[]> {
   if (!event.club_id) return [];
   const candidates = await getIcpCandidateChildren();
