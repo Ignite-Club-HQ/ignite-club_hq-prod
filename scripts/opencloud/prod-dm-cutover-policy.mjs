@@ -40,13 +40,6 @@ export function missingProdCutoverSettings(row, config, vars) {
   return Object.fromEntries(missing);
 }
 
-export function requireReviewedHistory(repairs, beforeRef, approvedBeforeRef, firstRelease = false) {
-  const cutover = firstRelease || [...repairs.values()].some(patch => Object.hasOwn(patch, 'IGNITE_DM_VETKEYS_PROD'));
-  if (cutover && (!/^[a-f0-9]{40}$/.test(beforeRef) || approvedBeforeRef !== beforeRef)) {
-    throw Error('PROD encrypted DM cutover is held. Review affected Internet Identity history against the exact live PROD commit before setting the cutover approval.');
-  }
-}
-
 export function clubIdentityBinding(rows, identity) {
   const values = rows.filter(([field]) => field === 'identity_access');
   if (values.length !== 1) throw Error('Missing or duplicate PROD club identity readback');
