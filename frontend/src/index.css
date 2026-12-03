@@ -212,15 +212,21 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 }
 
 @layer utilities {
-  .home-banner-foreground {
-    color: hsl(var(--home-banner-foreground));
-  }
-  .home-banner-muted {
-    color: hsl(var(--home-banner-foreground) / 0.85);
-  }
+  /* Light mode: soft near-white wash, strongest behind the text, photo clear on the right. */
+  .home-banner-foreground { color: hsl(var(--foreground)); }
+  .home-banner-muted { color: hsl(var(--muted-foreground)); }
+  .home-banner-accent { color: hsl(var(--primary)); }
   .home-banner-overlay {
-    background: linear-gradient(90deg, hsl(var(--home-banner-overlay) / 0.55) 0%, hsl(var(--home-banner-overlay) / 0.25) 55%, hsl(var(--home-banner-overlay) / 0.05) 100%);
+    background: linear-gradient(90deg, hsl(var(--background) / 0.96) 0%, hsl(var(--background) / 0.88) 38%, hsl(var(--background) / 0.35) 68%, hsl(var(--background) / 0) 100%);
   }
+  .home-banner-control { background: hsl(var(--background) / 0.85); color: hsl(var(--foreground)); border: 1px solid hsl(var(--border)); }
+  /* Dark mode keeps the photographic treatment. */
+  .dark .home-banner-foreground, .dark .home-banner-accent { color: hsl(var(--home-banner-foreground)); }
+  .dark .home-banner-muted { color: hsl(var(--home-banner-foreground) / 0.85); }
+  .dark .home-banner-overlay {
+    background: linear-gradient(90deg, hsl(var(--home-banner-overlay) / 0.6) 0%, hsl(var(--home-banner-overlay) / 0.3) 55%, hsl(var(--home-banner-overlay) / 0.05) 100%);
+  }
+  .dark .home-banner-control { background: hsl(0 0% 0% / 0.35); color: hsl(var(--home-banner-foreground)); border-color: hsl(0 0% 100% / 0.2); }
   /* M3 perf: skip layout/paint for off-screen media cards. Reserves
      ~640px of vertical space so scroll position stays stable. Remove
      this class from MediaPage cards to revert. */

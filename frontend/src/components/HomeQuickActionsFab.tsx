@@ -101,7 +101,7 @@ export function HomeQuickActionsFab({
 
   return (
     <>
-      <CreateActionButton ariaLabel="Quick actions" onClick={() => setOpen(true)} />
+      <CreateActionButton className="h-9 w-9 shadow-sm" ariaLabel="Quick actions" onClick={() => setOpen(true)} />
 
       <ResponsiveDialog open={open} onOpenChange={setOpen}>
         <ResponsiveDialogContent className="max-w-sm max-h-[85dvh] overflow-y-auto gap-2">
