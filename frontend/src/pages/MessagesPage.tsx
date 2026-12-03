@@ -92,7 +92,8 @@ import {
 } from "@/features/messaging/inbox/ownSendBump";
 import { mark as coldMark, snapshotStages } from "@/lib/coldStartMarks";
 import { resetInboxOpenLog } from "@/lib/inboxOpenLatency";
-import { shouldBlockInboxReveal } from "@/lib/inboxRevealPolicy";
+import { shouldBlockDevInboxReveal, shouldBlockInboxReveal } from "@/lib/inboxRevealPolicy";
+import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { notificationKeys } from "@/lab/notificationQueryKeys";
 
 import { cacheProfiles, getProfileFromCache, selectCachedProfileById, selectCachedProfilesByIds } from "@/lib/profileCache";
@@ -286,7 +287,7 @@ export default function MessagesPage() {
     }
   }, [location.search, location.pathname, navigate, hasAICatchUpClub]);
 
-  const { data: clubAdminConversations = [] } = useQuery({
+  const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isError: clubAdminError } = useQuery({
     queryKey: clubAdminInboxQueryKey(user?.id, effectiveClubFilter),
     // Includes outgoing member threads and incoming club-admin threads.
     enabled: !!user && initialized,
@@ -649,7 +650,7 @@ export default function MessagesPage() {
 
   // Fetch DM conversations
   const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
-    isFetchedAfterMount: dmFetchedAfterMount, isError: dmError } = useQuery({
+    isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError } = useQuery({
     queryKey: ["dm-conversations", user?.id],
     refetchOnReconnect: "always",
     queryFn: () => {
@@ -1528,7 +1529,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     (teamsFetched || teamsError) && !teamsFetching &&
     (memberClubsFetched || memberClubsError) && !memberClubsFetching &&
     (chatGroupsFetched || chatGroupsError) && !chatGroupsFetching &&
-    (latestBroadcastFetched || latestBroadcastError) && !latestBroadcastFetching &&
+    (useIcpLab || ((latestBroadcastFetched || latestBroadcastError) && !latestBroadcastFetching)) &&
     (dmFetched || dmError) && !dmFetching;
 
   // Hard ceiling: never hold the skeleton longer than this, even if one query
@@ -1543,6 +1544,15 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   // `freshSortDataReady` describes *initial ordering readiness only*.
   const freshSortDataReady = !isOnline || sortSourcesSettled || sortGateExpired;
+  // The cold DEV inbox needs a result from every thread directory. A team or
+  // club card alone is only a partial list, and an empty successful result is
+  // still a result. Previously even one cached card bypassed the whole gate.
+  const coherentDevInbox = useIcpLab && opencloudEnvironment() === "opencloud-dev";
+  const devInboxBlocked = shouldBlockDevInboxReveal(isOnline, !!user?.id && initialized, [
+    teamsFetched || teamsError, memberClubsFetched || memberClubsError,
+    chatGroupsFetched || chatGroupsError,
+    (dmFetched && !dmPlaceholder) || dmError, clubAdminFetched || clubAdminError,
+  ]);
 
   // FIRST-REVEAL LATCH.
   // `sortSourcesSettled` depends on `isFetching`, which flips true again for
@@ -1571,9 +1581,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   //
   // ICP has slower remote reads: existing account-scoped rows reveal now,
   // then refresh quietly. Supabase retains its first-order readiness gate.
-  const initialRevealBlocked =
-    isOnline &&
-    shouldBlockInboxReveal({
+  const initialRevealBlocked = coherentDevInbox ? devInboxBlocked :
+    isOnline && shouldBlockInboxReveal({
       online: isOnline, icp: useIcpLab,
       hasRows: !!hasCachedData || hasAnyDisplayData || !!dmConversations?.length,
       loading: isLoadingFreshData, orderReady: freshSortDataReady,
@@ -1929,6 +1938,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // are never retained indefinitely.
   const settledInbox = useStableInboxReadModel(freshUnifiedConversations, {
     authoritative: !isOnline || (
+      (!coherentDevInbox || !devInboxBlocked) &&
       sortSourcesSettled &&
       !isAppAdminFetching &&
       !isCommitteeMemberFetching &&
@@ -1960,7 +1970,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     userId: user?.id,
     hasCachedData: !!cachedData,
     hasRows: unifiedConversations.length > 0,
-    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched && latestBroadcastFetched,
+    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
+      (coherentDevInbox ? clubAdminFetched : latestBroadcastFetched),
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,
     inboxBootstrapReturnTs: inboxBootstrapReturnTsRef.current,
@@ -2145,7 +2156,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         // failed background refresh over a rendered (cached) inbox is not an
         // error the user needs to act on.
         hasError={
-          !!(teamsError || memberClubsError || chatGroupsError) &&
+          !!(teamsError || memberClubsError || chatGroupsError || (coherentDevInbox && (dmError || clubAdminError))) &&
           unifiedConversations.length === 0
         }
         onRetry={async () => {
@@ -2214,8 +2225,10 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           searchQuery,
           typeFilter,
           isOnline,
-          showSkeletonLoading: (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
-            (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
+          showSkeletonLoading: coherentDevInbox
+            ? devInboxBlocked
+            : (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
+              (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
           hasLocalFilter,
           localClubFilter,
           showClubFilterDrawer,

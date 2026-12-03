@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chatProfileWorkset } from './chatProfileWorkset';
+import { chatProfileWorkset, initialChatSenderIds } from './chatProfileWorkset';
 
 describe('private chat viewport workset', () => {
   const history = Array.from({ length: 180 }, (_, i) => ({ id: `m${i}`, author_id: `p${i}` }));
@@ -12,6 +12,17 @@ describe('private chat viewport workset', () => {
     expect(ids[0]).toBe('p179');
     expect(ids).not.toContain('p0');
     expect(chatProfileWorkset(history, [])).toEqual([]);
+  });
+  it('gates on other senders near a notification target and requests those same names', () => {
+    const rows = history.map(row => row.id === 'm33' ? { ...row, is_system_message: true }
+      : row.id === 'm36' ? { ...row, is_club_announcement: true } : row);
+    const ids = initialChatSenderIds(rows, 'p34', 'm35');
+    expect(ids).toContain('p35');
+    expect(ids).not.toContain('p33');
+    expect(ids).not.toContain('p34');
+    expect(ids).not.toContain('p36');
+    expect(ids).not.toContain('p179');
+    expect(chatProfileWorkset(rows, undefined, [], 'm35')).toEqual(expect.arrayContaining(ids));
   });
   it('includes exact visible replies and forwards without unrelated reactions', () => {
     const rows = [...history, { id: 'reply', author_id: 'speaker', reply_to_id: 'm0', forwarded_from_user_id: 'forward', reactions: [{ user_id: 'reactor' }] }];

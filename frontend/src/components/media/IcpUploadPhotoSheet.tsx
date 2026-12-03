@@ -227,6 +227,7 @@ export function IcpUploadPhotoSheet({
     let noticeStatus = 'queued';
     let chatCardFailed = false;
     let heroUrl = "";
+    let refreshFeed: Promise<unknown> | undefined;
     const registeredAssetIds: string[] = [];
     try {
       await withFeatureBackend("media", {
@@ -328,6 +329,7 @@ export function IcpUploadPhotoSheet({
           // Every photo is published: end the "Uploading" state before the
           // chat card, notifications and Vault copies run.
           onPendingChange?.([]);
+          refreshFeed = finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined);
           const chat = async () => {
             if (!teamId || !registeredAssetIds.length) return;
             const { publishLiveGalleryChatCard } = await import('@/live/features/media');
@@ -357,7 +359,7 @@ export function IcpUploadPhotoSheet({
     } finally {
       notifyClubFreeUsageChanged(clubId);
       void queryClient.invalidateQueries({ queryKey: ['club-free-usage', clubId] });
-      await finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined);
+      await (refreshFeed ?? finishGalleryUpload(queryClient, principal, batchId).catch(() => undefined));
       onPendingChange?.([]);
       setUploading(false);
     }

@@ -22,7 +22,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useClubProAccess } from "@/hooks/useClubProAccess";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Loader2, Users, Search, RefreshCw } from "lucide-react";
+import { ArrowLeft, Loader2, Users, Search, RefreshCw, UserRound } from "lucide-react";
 import { ChatBackButton } from "@/components/chat/ChatBackButton";
 import { ChatEncryptionLabel, sharedChatEncryptionEnabled } from "@/components/chat/ChatEncryptionLabel";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
@@ -75,6 +75,8 @@ import {
 } from "@/lib/chatThreadLoadState";
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
 import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -723,7 +725,7 @@ function SupabaseClubAdminChatPage() {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], conversationId, user?.id, undefined, targetMessageId);
   // One private profile reader serves the header and visible message authors.
   // The parsed DEV thread ID only identifies the request while metadata loads.
   const memberId = conversation?.member_user_id ?? (privateChatNames ? parseIcpClubAdminThreadId(conversationId)?.member : undefined);
@@ -731,6 +733,13 @@ function SupabaseClubAdminChatPage() {
   const privateIds = headerMemberId ? [headerMemberId, ...privateWorkset.ids] : privateWorkset.ids;
   const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateIds, privateChatNames && authReady);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: privateChatNames,
+    scope: JSON.stringify([user?.id, conversationId]),
+    hasMessages: !!localMessages?.length,
+    senderIds: privateWorkset.initialSenderIds,
+    isResolved: getPrivateProfile.isResolved,
+  });
   const privateMember = headerMemberId ? getPrivateProfile(headerMemberId) : null;
   const resolvedMemberName = privateChatNames ? privateMember?.display_name ?? null
     : memberProfile?.display_name || cachedMemberProfile?.display_name ||
@@ -1412,7 +1421,7 @@ function SupabaseClubAdminChatPage() {
             <Avatar className="h-10 w-10 shrink-0">
               <AvatarImage src={isMember ? (club?.logo_url || undefined) : (resolvedMemberAvatar || undefined)} />
               <AvatarFallback className="bg-primary/10 text-primary">
-                {(isMember ? club?.name : resolvedMemberName)?.charAt(0).toUpperCase() || "?"}
+                {(isMember ? club?.name : resolvedMemberName)?.charAt(0).toUpperCase() || <UserRound className="h-4 w-4" aria-hidden="true" />}
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
@@ -1455,7 +1464,7 @@ function SupabaseClubAdminChatPage() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>

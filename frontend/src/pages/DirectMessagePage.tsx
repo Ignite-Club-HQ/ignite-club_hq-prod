@@ -41,10 +41,11 @@ import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Loader2, Crown, Lock, Search } from "lucide-react";
+import { ArrowLeft, Crown, Lock, Search, UserRound } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
+import { useInitialChatNames } from "@/hooks/useInitialChatNames";
 import { ChatHeaderMenu } from "@/components/chat/ChatHeaderMenu";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
 import { markChatOpened } from "@/hooks/useChatCatchUp";
@@ -631,7 +632,7 @@ function DirectMessageThread() {
     staleTime: 5 * 60 * 1000,
   });
   const { data: canDM, isLoading: checkingCanDM } = useQuery({
-    queryKey: ["can-dm", otherUserId],
+    queryKey: ["can-dm", otherUserId, user?.id],
     queryFn: async () => {
       if (!otherUserId) return false;
       // Always allow DMs with Ignite Support
@@ -931,7 +932,7 @@ function DirectMessageThread() {
     (!!conversationId && (conversationLoading || checkingCanDM || showLoading)),
     [
       ["dm-conversation", conversationId],
-      ["can-dm", otherUserId],
+      ["can-dm", otherUserId, user?.id],
       ["dm-messages", conversationId],
     ],
     "dm-chat",
@@ -1530,6 +1531,7 @@ function DirectMessageThread() {
     }
     stopTyping();
     if (encryptedDm) {
+      if (checkingCanDM) return;
       if (!encSession || encSnapshot.phase !== "ready") { toast.message("Encrypted chat is unavailable. Try again."); return; }
       const submitted = message.trim();
       if (!submitted) return;
@@ -1560,7 +1562,7 @@ function DirectMessageThread() {
 
 
   const submitEncrypted = (item: OptimisticEncryptedMessage) => {
-    if (!encSession || !mailbox || !encUser?.id || !conversationId || !otherUserId || encSnapshot.phase !== "ready") return;
+    if (checkingCanDM || canDM === false || !encSession || !mailbox || !encUser?.id || !conversationId || !otherUserId || encSnapshot.phase !== "ready") return;
     const owner = encUser.id;
     const chat = conversationId;
     addPendingEncryptedSend(mailbox, chat, {
@@ -1793,6 +1795,14 @@ function DirectMessageThread() {
   const encryptedMessagesById = useMemo(() => new Map(encryptedMessages.map(message => [message.id, message])), [encryptedMessages]);
   const filteredMessages = useMemo(() => filterChatMessagesForSearch(encryptedDm ? encryptedMessages : localMessages, searchQuery),
     [encryptedDm, encryptedMessages, localMessages, searchQuery]);
+  const waitingForSenderNames = useInitialChatNames({
+    enabled: encryptedDm && !isIgniteSupportConversation,
+    scope: JSON.stringify([user?.id, conversationId]),
+    hasMessages: encryptedMessages.length > 0,
+    senderIds: otherUserId && encryptedMessages.some(row => row.author_id === otherUserId) ? [otherUserId] : [],
+    isResolved: (id) => !!getProfile(id)?.display_name ||
+      (privateChatNames ? getPrivateProfile.isResolved(id) : !otherUserLoading),
+  });
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
   const lastCenteredKeyRef = useRef<string | null>(null);
@@ -1815,7 +1825,9 @@ function DirectMessageThread() {
   // real name from the first frame even while the conversation read is running.
   const rememberedThreadLabel = privateChatNames ? null : getChatThreadLabel(user?.id, "dm", conversationId);
 
-  if (!authReady || conversationLoading || checkingCanDM) {
+  // The authenticated ciphertext read already authorizes an existing DM.
+  // Its first page can paint while the independent send-entitlement check ends.
+  if (!authReady || conversationLoading || (checkingCanDM && !encryptedDm)) {
     return (
       <ChatPageSkeleton
         title={rememberedThreadLabel?.title}
@@ -1848,7 +1860,7 @@ function DirectMessageThread() {
           <div className="flex items-center gap-3">
             <Avatar className="h-10 w-10">
               <AvatarImage src={otherUser?.avatar_url || undefined} />
-              <AvatarFallback>{otherUser?.display_name?.charAt(0).toUpperCase() || "?"}</AvatarFallback>
+              <AvatarFallback>{otherUser?.display_name?.charAt(0).toUpperCase() || <UserRound className="h-4 w-4" aria-hidden="true" />}</AvatarFallback>
             </Avatar>
             <div>
               <h1 className="font-semibold">{otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User")}</h1>
@@ -1982,17 +1994,7 @@ function DirectMessageThread() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading && encryptedDm ? (
-          <div aria-busy="true" aria-label="Loading messages" role="status" className="mt-auto space-y-3 px-3 py-4">
-            <Skeleton className="h-10 w-2/3 rounded-2xl" />
-            <Skeleton className="ml-auto h-10 w-1/2 rounded-2xl" />
-            <Skeleton className="h-10 w-1/3 rounded-2xl" />
-          </div>
-        ) : showLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
+        {showLoading || waitingForSenderNames ? <ChatThreadLoadingRows /> : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
         ) : filteredMessages?.length === 0 ? (
           <ChatEmptyState title={`Start a conversation with ${otherUser?.display_name || "this user"}`} />
@@ -2074,7 +2076,7 @@ function DirectMessageThread() {
                     />
                     {msg.encryptedDelivery === "failed" && (
                       <div className="flex justify-end gap-2 px-2">
-                        <Button variant="link" size="sm" disabled={encSnapshot.phase !== "ready"} onClick={() => {
+                        <Button variant="link" size="sm" disabled={checkingCanDM || encSnapshot.phase !== "ready"} onClick={() => {
                           const item = encOptimistic.find(send => send.id === msg.id);
                           if (item?.status === "failed") submitEncrypted(item);
                         }}>Retry delivery</Button>
@@ -2121,6 +2123,7 @@ function DirectMessageThread() {
         pendingNewsId={pendingNewsId}
         onPendingNewsIdChange={setPendingNewsId}
         isSending={sendMessageMutation.isPending}
+        sendDisabled={encryptedDm && (checkingCanDM || encSnapshot.phase !== "ready")}
         imageUrl={dmImageUrl}
         onImageUploaded={setDmImageUrl}
         message={message}
