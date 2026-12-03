@@ -154,7 +154,7 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
     assert.deepEqual(report.apply, SIX);
     assert.deepEqual(report.applied, SIX);
     assert.deepEqual(report.alreadyApplied, []);
-    assert.equal(report.held.length, 44);
+    assert.equal(report.held.length, 46);
     assert.equal(report.dataCopy, false);
     const input = readSafeInputs(process.cwd());
     const written = readFileSync(log, 'utf8').split('\n=== WRITE ===\n').slice(1);
@@ -177,11 +177,13 @@ for (const file of [
   '20261116085524_4b841888-bc21-4ad7-a0a7-46a281a453f5.sql',
   '20261116085655_e85f1309-b328-4abb-a5d8-08714960627e.sql',
   '20261121225522_160f9101-5bfe-46cc-9f5d-f8de60ed0cac.sql',
+  '20261203091622_801bec81-e9be-4e95-b287-e11da9e9f8a5.sql',
+  '20261203093334_c1e1d98a-cb17-41b6-98b5-1df0df015fd8.sql',
 ]) {
   test(`DEV migration remains fingerprinted and held, even with an attempted approval: ${file}`, () => {
     const input = readSafeInputs(process.cwd());
     const stage = planSafeStaging(input.manifest, input.files, { migrations: [] }, []);
-    assert.equal(stage.sourceInventory.length, 64);
+    assert.equal(stage.sourceInventory.length, 66);
     assert.equal(stage.candidates.length, 20);
     assert.equal(stage.held.find(entry => entry.file === file)?.sha256, digest(input.files[file]));
     assert.equal(stage.deploymentAuthorized, false);
