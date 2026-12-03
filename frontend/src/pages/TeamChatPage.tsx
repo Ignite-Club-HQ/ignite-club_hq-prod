@@ -113,7 +113,7 @@ import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
 import { useInitialChatNames } from "@/hooks/useInitialChatNames";
 import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
-import { useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
+import { useChatOpeningSenders, useChatProfileWorkset } from "@/hooks/useChatProfileWorkset";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { queueMessage } from "@/lib/messageQueue";
@@ -171,6 +171,8 @@ export default function TeamChatPage() {
   const swipeBack = useSwipeBack();
   const queryClient = useQueryClient();
   const authReady = !!user && initialized;
+  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
+  const { openingSenderIds, onOpeningSenders } = useChatOpeningSenders(teamId, user?.id);
   const [searchParams] = useSearchParams();
   // Was this thread opened from a push notification within the last 60s? If
   // so, the prior React Query snapshot (`prev`) predates the new push and is
@@ -548,7 +550,7 @@ export default function TeamChatPage() {
       // canister (deterministic ids; club_domain provisions via
       // ensure_club_conversations). Forwarded metadata is Supabase-only.
       if (isFeatureRoutedToIcp("messaging") && teamId && user?.id) {
-        const page = await fetchIcpTeamLatestPage(queryClient, user.id, teamId, team?.club_id, signal);
+        const page = await fetchIcpTeamLatestPage(queryClient, user.id, teamId, team?.club_id, signal, privateChatNames ? onOpeningSenders : undefined);
         icpOlderCursorRef.current = page.icpOlderCursor;
         return { ...page, messages: page.messages as unknown as Message[] };
       }
@@ -860,9 +862,8 @@ export default function TeamChatPage() {
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
-  const privateChatNames = privateClubNameDisplaysEnabled() && isFeatureRoutedToIcp("messaging");
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
-  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id, undefined, targetMessageId);
+  const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id, undefined, targetMessageId, openingSenderIds);
   const getPrivateProfile = usePrivateChatProfiles(teamId, user?.id, privateWorkset.ids, privateChatNames);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
   const waitingForSenderNames = useInitialChatNames({

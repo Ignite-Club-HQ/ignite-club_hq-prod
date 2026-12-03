@@ -5,6 +5,7 @@ import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
 import type { ChatRecord } from "../threadEncryption";
+import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
@@ -276,10 +277,16 @@ export async function listLiveLatestMessagesPage(
   conversationId: string,
   before: number | null,
   limit: number,
+  onOpeningSenders?: (ids: readonly string[]) => void,
 ) {
   const active = capturePrivateProfileSession();
   const open = (page: Awaited<ReturnType<typeof readLatestMessagesPage>>) => {
     active();
+    if (before === null && onOpeningSenders && page.messages.every(row => row.conversation_id === conversationId)) {
+      const viewer = ctx.identity.getPrincipal().toText();
+      const recent = [...page.messages].sort((a, b) => Number(b.sequence - a.sequence)).slice(0, INITIAL_CHAT_SENDER_ROWS);
+      onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
+    }
     return openThreadPage(ctx, page, limit === 1);
   };
   if (before === null) {

@@ -103,13 +103,14 @@ export async function readRelationshipProfiles(
       const rows = await listLiveProfilesByIds(shared, ids, privateOptions);
       active();
       const known = new Set(rows.map(row => row.account_id));
-      const linked = options.resolveLinkedSenders && relationship.kind === 'club'
-        ? await readLinkedClubProfileNames(shared, ids.filter(id => !known.has(id)), privateOptions, active)
-        : [];
-      active();
-      // People whose club copy doesn't exist yet stay unnamed for members;
-      // app admins (server-checked) read them through the admin name store.
-      const named = await fillUnnamedRowsAsAppAdmin(shared, rows, signal);
+      // Linked lookups cover missing records, while the admin fallback only
+      // covers unnamed records already returned by Identity.
+      const [linked, named] = await Promise.all([
+        options.resolveLinkedSenders && relationship.kind === 'club'
+          ? readLinkedClubProfileNames(shared, ids.filter(id => !known.has(id)), privateOptions, active)
+          : [],
+        fillUnnamedRowsAsAppAdmin(shared, rows, signal),
+      ]);
       active();
       return [...named, ...linked];
     },

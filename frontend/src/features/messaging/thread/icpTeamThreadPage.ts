@@ -92,13 +92,15 @@ export function teamThreadScope(teamId: string, clubId?: string | null) {
 }
 
 /** Newest page of an ICP team chat, in the exact shape the team chat query stores. */
-export async function fetchIcpTeamLatestPage(queryClient: QueryClient, userId: string, teamId: string, clubId?: string | null, signal?: AbortSignal) {
+export async function fetchIcpTeamLatestPage(queryClient: QueryClient, userId: string, teamId: string, clubId?: string | null, signal?: AbortSignal, onOpeningSenders?: (ids: readonly string[]) => void) {
   return withFeatureBackend("messaging", {
     supabase: async () => { throw new Error("unreachable: messaging routed to ICP"); },
     icp: async (ctx) => {
       const club = clubId || getCachedTeam(teamId)?.club_id || null;
       const page = await readIcpThreadPage(
-        () => withReadDeadline(listLiveLatestMessagesPage(ctx, teamId, null, ICP_TEAM_MESSAGES_PER_PAGE), "Chat messages"),
+        () => withReadDeadline(listLiveLatestMessagesPage(ctx, teamId, null, ICP_TEAM_MESSAGES_PER_PAGE, onOpeningSenders && (ids => {
+          if (!signal?.aborted) onOpeningSenders(ids);
+        })), "Chat messages"),
         club ? () => ensureLiveClubConversations(ctx, club) : undefined,
         () => isLiveConversationAbsent(ctx, teamId),
       );

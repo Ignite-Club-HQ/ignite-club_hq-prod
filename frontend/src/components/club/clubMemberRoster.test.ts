@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const f = vi.hoisted(() => ({ read: vi.fn(), scope: vi.fn() }));
-vi.mock('@/lib/icpClubTeamLookup', () => ({ icpCtx: async () => ({ identity: 'caller', target: 'target' }) }));
+vi.mock('@/lib/icpClubTeamLookup', () => ({ icpCtx: async () => ({ identity: { getPrincipal: () => ({ toText: () => 'caller' }) }, target: 'target' }) }));
 vi.mock('@/live/membershipRouting', () => ({ readMembershipInScope: f.scope }));
 vi.mock('@/live/domains', () => ({ connectLiveClubDomain: async () => ({ actor: { read_account_list_role_grants: f.read } }) }));
 import { clubMemberRosterQuery, countClubMemberRoster } from './clubMemberRoster';
@@ -35,6 +35,20 @@ describe('collapsed ICP member totals', () => {
       client.fetchQuery(clubMemberRosterQuery('club', 'caller')),
     ]);
     expect(countRows).toEqual(listRows);
+    expect(f.read).toHaveBeenCalledOnce();
+    client.clear();
+  });
+  it('normalizes the same account in list grants and count', async () => {
+    f.read.mockResolvedValue({ Ok: [
+      { account_id: 'principal:paul', club: ['club'], team: [], role: 'club_admin' },
+      { account_id: 'paul', club: ['club'], team: ['team'], role: 'coach' },
+      { account_id: 'another', club: ['club'], team: ['team'], role: 'parent' },
+    ] });
+    const client = new QueryClient();
+    const grants = await client.fetchQuery(clubMemberRosterQuery('club', 'caller'));
+    expect(grants.map(grant => grant.account_id)).toEqual(['paul', 'paul', 'another']);
+    expect(countClubMemberRoster(grants).total).toBe(2);
+    await expect(client.fetchQuery(clubMemberRosterQuery('club', 'prior-session'))).rejects.toThrow('Club roster session changed');
     expect(f.read).toHaveBeenCalledOnce();
     client.clear();
   });
