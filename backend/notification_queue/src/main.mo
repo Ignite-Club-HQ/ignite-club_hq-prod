@@ -3,6 +3,7 @@ import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
 import BroadcastErasure "../../shared/BroadcastErasure";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
+import OpenCloudDmAuthorities "../../shared/OpenCloudDmAuthorities";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Map "mo:core/Map";
 import ThreadVetKeys "../../shared/ThreadVetKeys";
@@ -104,8 +105,11 @@ persistent actor class Main(governorInit : Principal) = this {
   // messages. Fail-closed while unset. See docs/icp-chat-notify-fanout-spec.md.
   var messagingDomainCanister : ?Principal;
   transient let threadEncryptionRelease = Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  transient let prodThreadMessaging = OpenCloudDmAuthorities.prodThreadMessaging(Principal.fromActor(this));
+  transient let prodSealedSchedules = prodThreadMessaging != null and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_PROD") == ?"1";
 
   func sealedSchedules() : Bool {
+    if (prodSealedSchedules) return true;
     if (not threadEncryptionRelease) return false;
     let ?authority = messagingDomainCanister else return false;
     switch (Principal.fromActor(this).toText()) {
@@ -1367,6 +1371,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func deliverDueScheduled() : async () {
     if (deliveringScheduled) { return };
+    if (prodSealedSchedules and messagingDomainCanister != prodThreadMessaging) { return };
     let messaging = switch (messagingDomainCanister) { case (?m) { m }; case null { return } };
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
     var due : [Types.ScheduledMessage] = [];
@@ -1391,6 +1396,10 @@ persistent actor class Main(governorInit : Principal) = this {
         if (allowed.size() == 0 or getScheduled(item.id) != ?item or scheduledFenced(item.id) or messagingDomainCanister != ?messaging) continue;
       };
       let slot = item.scheduled_for_ms;
+      if (prodSealedSchedules and (item.chat_type == #Direct or ThreadVetKeys.epoch(item.body) == null)) {
+        settleScheduled(item.id, slot, #Failed("Please reschedule this message using encrypted chat"));
+        continue;
+      };
       switch (scheduledConversation(item)) {
         case null { settleScheduled(item.id, slot, #Failed("No chat to post to")) };
         case (?conversation) {

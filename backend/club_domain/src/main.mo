@@ -23,6 +23,7 @@ import Nat64 "mo:core/Nat64";
 import Principal "mo:core/Principal";
 import Map "mo:core/Map";
 import DevDmAuthorities "../../shared/DevDmAuthorities";
+import OpenCloudDmAuthorities "../../shared/OpenCloudDmAuthorities";
 import BroadcastRelay "broadcastRelay";
 import EmailOutbox "../../shared/EmailOutbox";
 import Random "mo:core/Random";
@@ -4153,15 +4154,22 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  // Only the paired DEV messaging service can check a stored thread roster.
+  // Only the paired messaging service can check a stored thread roster.
   public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, adminThreadOwner : ?Principal, candidates : [Principal]) : async ?[Principal] {
-    let expected = switch (Principal.fromActor(this).toText()) {
-      case ("him2v-zqaaa-aaac5-aadta-cai") "gzgek-byaaa-aaac5-aadwq-cai";
-      case ("ed2mw-7iaaa-aaac5-aadzq-cai") "f4s7b-4qaaa-aaac5-aad5a-cai";
-      case (_) return null;
+    let here = Principal.fromActor(this);
+    let (expected, identity) = switch (OpenCloudDmAuthorities.prodThreadMessaging(here)) {
+      case (?messaging) (messaging, OpenCloudDmAuthorities.prodIdentity());
+      case null {
+        let messaging = switch (here.toText()) {
+          case ("him2v-zqaaa-aaac5-aadta-cai") Principal.fromText("gzgek-byaaa-aaac5-aadwq-cai");
+          case ("ed2mw-7iaaa-aaac5-aadzq-cai") Principal.fromText("f4s7b-4qaaa-aaac5-aad5a-cai");
+          case (_) return null;
+        };
+        (messaging, DevDmAuthorities.identity())
+      };
     };
-    if (caller.toText() != expected or messagingDomainCanister != ?caller or
-        accountAdmissionAuthority != ?DevDmAuthorities.identity() or nameCleanup.locked() or
+    if (caller != expected or messagingDomainCanister != ?caller or
+        accountAdmissionAuthority != ?identity or nameCleanup.locked() or
         isTransferFenced(club) or not profiles.any(func p = p.id == club and p.deleted_at_ms == null)) return null;
     let teamMembers = switch (team) {
       case (?id) {

@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { reconciliationPlan, MANAGEMENT_PROXY } from './dev-auto.mjs';
 import { validateMappings } from './deployment.mjs';
-import { clubIdentityBinding, missingProdCutoverSettings, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
+import { clubIdentityBinding, missingProdCutoverSettings, verifyProdEmailRouting, verifyProdThreadBindings } from './prod-dm-cutover-policy.mjs';
 import { spawnSync } from 'node:child_process';
 const [beforeRef, afterRef, work] = process.argv.slice(2);
 
@@ -48,8 +48,11 @@ if(diff.status!==0)throw Error('Cannot determine changes');
 await verifyProdEmailRouting(config.supabase.url, process.env.PROD_SUPABASE_PUBLISHABLE_KEY);
 console.log('Bridgewater and Basket Range PROD email routing verified');
 const repairs = new Map();
-const relevant = rows.filter(row => ['identity_access','club_domain','messaging_domain','pii_access_control'].includes(row.service));
-if (relevant.length !== 7) throw Error('Incomplete PROD DM and private-name settings inventory');
+const threadVetKeys = config.activation?.threadVetKeys === true;
+const relevantServices = ['identity_access', 'club_domain', 'messaging_domain', 'pii_access_control'];
+if (threadVetKeys) relevantServices.push('notification_queue');
+const relevant = rows.filter(row => relevantServices.includes(row.service));
+if (relevant.length !== (threadVetKeys ? 9 : 7)) throw Error('Incomplete PROD messaging and private-name settings inventory');
 for (const row of relevant) {
  const live = await status(row.id); verifyControllers(live);
  if (live.module_hash.length !== 1) throw Error('Missing installed module ' + row.name);
@@ -61,17 +64,34 @@ for (const row of relevant) {
 }
 const clubLinks = rows.filter(row => row.service === 'club_domain').map(row => ({
  name: row.name,
+ messaging: config.groups.find(group => group.id === row.scope).canisterIds.messaging_domain,
  actor: Actor.createActor(() => I.Service({
   read_group_opening_configuration: I.Func([], [I.Vec(I.Tuple(I.Text, I.Text))], []),
   link_display_identity_authority: I.Func([P], [I.Variant({Ok:I.Null,Err:I.Text})], []),
  }), {agent, canisterId: row.id}),
 }));
-for (const {actor} of clubLinks) clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access);
+for (const {actor, messaging} of clubLinks) {
+ const wiring = await actor.read_group_opening_configuration();
+ clubIdentityBinding(wiring, config.shared.identity_access);
+ if (threadVetKeys) verifyProdThreadBindings(wiring, { messaging_domain: messaging });
+}
+const threadLinks = threadVetKeys ? rows.filter(row => ['messaging_domain', 'notification_queue'].includes(row.service)).map(row => {
+ const ids = config.groups.find(group => group.id === row.scope).canisterIds;
+ const links = row.service === 'notification_queue' ? { messaging_domain: ids.messaging_domain } : {
+  club_domain: ids.club_domain, competition_domain: ids.competition_domain, notification_queue: ids.notification_queue,
+ };
+ return { name: row.name, links, actor: Actor.createActor(() => I.Service({
+  read_group_opening_configuration: I.Func([], [I.Vec(I.Tuple(I.Text, I.Text))], []),
+ }), {agent, canisterId: row.id}) };
+}) : [];
+for (const {actor, links} of threadLinks) verifyProdThreadBindings(await actor.read_group_opening_configuration(), links);
 
 // Reconcile the entire release, including services missed by earlier failed pushes.
 const planned=reconciliationPlan(rows,null).targets;
 
-const targets=planned.sort((a,b)=>Number(a.service==='identity_access')-Number(b.service==='identity_access')).map(t=>{
+// Shared-chat readers and scheduler must be ready before messaging enforces encrypted sends.
+const upgradeOrder = service => service === 'identity_access' ? 2 : threadVetKeys && service === 'messaging_domain' ? 1 : 0;
+const targets=planned.sort((a,b)=>upgradeOrder(a.service)-upgradeOrder(b.service)).map(t=>{
  const r=rows.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service&&x.scope===t.scope);
  const a=m.canisters.find(x=>x.name===t.name&&x.id===t.id&&x.service===t.service);
  if(!r||!a||r.service==='frontend')throw Error('Wrong target');
@@ -100,6 +120,7 @@ for (const target of targets) {
  }
  before.set(target.id, live);
 }
+
 const Upgrade=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
 for(const t of targets){
  let old=before.get(t.id);
@@ -128,13 +149,20 @@ for(const t of targets){
 }
 
 // Set-once display-only authority. An already bound foreign service fails preflight.
-for (const {name, actor} of clubLinks) {
+for (const {name, actor, messaging} of clubLinks) {
  if (!clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access)) {
   const result = await actor.link_display_identity_authority(pid(config.shared.identity_access));
   if (!('Ok' in result)) throw Error('PROD private-name binding refused ' + name + ': ' + result.Err);
  }
- if (!clubIdentityBinding(await actor.read_group_opening_configuration(), config.shared.identity_access)) {
+ const wiring = await actor.read_group_opening_configuration();
+ if (!clubIdentityBinding(wiring, config.shared.identity_access)) {
   throw Error('PROD private-name binding readback failed ' + name);
  }
+ if (threadVetKeys) verifyProdThreadBindings(wiring, { messaging_domain: messaging });
  console.log('Private-name club identity verified ' + name);
+}
+
+for (const {name, actor, links} of threadLinks) {
+ verifyProdThreadBindings(await actor.read_group_opening_configuration(), links);
+ console.log('Encrypted thread authorities verified ' + name);
 }
