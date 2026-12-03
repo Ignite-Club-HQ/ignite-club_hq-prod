@@ -5,7 +5,8 @@ import { getDevPiiWrappingKey } from "./devPiiRecovery";
 import type { FeatureBackendContext } from "./featureRouter";
 import { unwrapCandid } from "./features/candid";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./privateProfileSession";
-import { isAutomaticDevTarget } from "./privateChat/automaticSetup";
+import { opencloudEnvironment } from "./opencloudEnvironment";
+import { isAutomaticDevTarget, isAutomaticProdTarget } from "./privateChat/automaticSetup";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
@@ -13,6 +14,7 @@ const copyDomain = "ignite-opencloud-dev-thread-key-copy-v1";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const keyLifetimeMs = 120_000;
+const prodSessionKeyLimit = 64;
 type KeySlot = { work: Promise<VetKey>; ready?: VetKey; expiry?: ReturnType<typeof setTimeout> };
 export class InvalidThreadCiphertext extends Error {}
 let publicKeys = new Map<string, Promise<DerivedPublicKey>>();
@@ -25,7 +27,8 @@ onPrivateProfileSessionRetired(() => {
 
 export function encryptsSharedThreads(ctx: FeatureBackendContext): boolean {
   if (!threadEncryptionBuild()) return false;
-  if (!isAutomaticDevTarget(ctx.target)) throw new Error("Encrypted chat target could not be verified");
+  const match = opencloudEnvironment() === "opencloud-prod" ? isAutomaticProdTarget : isAutomaticDevTarget;
+  if (!match(ctx.target)) throw new Error("Encrypted chat target could not be verified");
   return true;
 }
 
@@ -100,16 +103,27 @@ export async function encryptThreadText(ctx: FeatureBackendContext, authority: P
   } finally { clear.fill(0); }
 }
 
-function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, epoch: bigint, slotId: string) {
+function cachedKeySlot(slotId: string): KeySlot | undefined {
   const existing = dataKeys.get(slotId);
+  if (existing && opencloudEnvironment() === "opencloud-prod") {
+    dataKeys.delete(slotId);
+    dataKeys.set(slotId, existing);
+  }
+  return existing;
+}
+
+function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, epoch: bigint, slotId: string) {
+  const existing = cachedKeySlot(slotId);
   if (existing) return existing.work;
   const active = capturePrivateProfileSession();
   const input = keyInput(authority, id, epoch);
+  const portableKey = opencloudEnvironment() !== "opencloud-prod";
   const associated = JSON.stringify([ctx.target.host, ctx.target.canisterIds.pii_access_control, ctx.identity.getPrincipal().toText(), decoder.decode(input)]);
   async function root() { return (await (await getDevPiiWrappingKey(ctx)).unlock()).asDerivedKeyMaterial(); }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
-    const [copy] = await unwrapCandid(actor.read_thread_key_copy(authority, id, epoch), "Read portable chat key");
+    const [copy] = portableKey
+      ? await unwrapCandid(actor.read_thread_key_copy(authority, id, epoch), "Read portable chat key") : [];
     active();
     if (copy) {
       try {
@@ -127,7 +141,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     ]);
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(ciphertext)).decryptAndVerify(transport, publicKey, input);
-    void (async () => {
+    if (portableKey) void (async () => {
       const material = await root();
       active();
       const clear = Uint8Array.from(key.serialize());
@@ -140,12 +154,16 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     return key;
   })();
   const slot: KeySlot = { work };
+  if (!portableKey && dataKeys.size >= prodSessionKeyLimit) {
+    const oldest = dataKeys.keys().next().value;
+    if (oldest !== undefined) dataKeys.delete(oldest);
+  }
   dataKeys.set(slotId, slot);
   const retire = () => { if (dataKeys.get(slotId) === slot) dataKeys.delete(slotId); };
   void work.then(key => {
     if (dataKeys.get(slotId) !== slot) return;
     slot.ready = key;
-    slot.expiry = setTimeout(retire, keyLifetimeMs);
+    if (portableKey) slot.expiry = setTimeout(retire, keyLifetimeMs);
   }, retire);
   return work;
 }
@@ -157,7 +175,7 @@ export async function decryptThreadText(ctx: FeatureBackendContext, authority: P
   const { epoch, bytes } = parse(body);
   const slot = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.pii_access_control,
     authority.toText(), binding.conversation, epoch.toString()]);
-  const cached = dataKeys.get(slot)?.ready;
+  const cached = cachedKeySlot(slot)?.ready;
   if (previewOnly && !cached) return "";
   const key = cached ?? await readKey(ctx, authority, binding.conversation, epoch, slot);
   active();

@@ -5,6 +5,7 @@ import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
 import BroadcastErasure "../../shared/BroadcastErasure";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
+import OpenCloudDmAuthorities "../../shared/OpenCloudDmAuthorities";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import RemovalEndpoints "../../shared/PrivateNameRemovalEndpoints";
 import Map "mo:core/Map";
@@ -3598,7 +3599,12 @@ persistent actor class Main(governorInit : Principal) = this {
   // as their service principal. Delegate the original human, and disclose
   // only current admin principals after the owning membership checks.
   func threadEncryptionAuthority(caller : Principal) : Bool {
-    let expected = switch (Principal.fromActor(this).toText()) {
+    let here = Principal.fromActor(this);
+    switch (OpenCloudDmAuthorities.prodThreadMessaging(here)) {
+      case (?expected) return caller == expected and accountAdmissionAuthority == ?OpenCloudDmAuthorities.prodIdentity();
+      case null {};
+    };
+    let expected = switch (here.toText()) {
       case ("gcdyp-3aaaa-aaac5-aadua-cai") "gzgek-byaaa-aaac5-aadwq-cai";
       case ("er43p-tyaaa-aaac5-aad2q-cai") "f4s7b-4qaaa-aaac5-aad5a-cai";
       case (_) return false;

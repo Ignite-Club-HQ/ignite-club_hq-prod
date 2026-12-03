@@ -4,6 +4,16 @@ import DevDmAuthorities "DevDmAuthorities";
 module {
   public func prodIdentity() : Principal { Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai") };
 
+  public func prodThreadMessaging(service : Principal) : ?Principal {
+    switch (service.toText()) {
+      case ("fndr2-iyaaa-aaac5-aaeda-cai" or "ehmta-kiaaa-aaac5-aaeea-cai" or "eslcn-laaaa-aaac5-aaehq-cai")
+        ?Principal.fromText("e4jpf-qqaaa-aaac5-aaegq-cai");
+      case ("ggvhz-oaaaa-aaac5-aaejq-cai" or "gutqa-cqaaa-aaac5-aaelq-cai" or "hl3dx-biaaa-aaac5-aaeoa-cai")
+        ?Principal.fromText("hz5uo-nyaaa-aaac5-aaena-cai");
+      case (_) null;
+    }
+  };
+
   public func isProdMessaging(canister : Principal) : Bool {
     switch (canister.toText()) {
       case ("e4jpf-qqaaa-aaac5-aaegq-cai" or "hz5uo-nyaaa-aaac5-aaena-cai") true;

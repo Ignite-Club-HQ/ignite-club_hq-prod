@@ -62,9 +62,12 @@ describe("ChatHeaderShell encryption status", () => {
     );
   }
 
-  it("labels new messages and preserves the club subtitle for encrypted DEV chats", () => {
-    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");
-    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", "1");
+  it.each([
+    ["opencloud-dev", "IGNITE_LIVE_DEV_THREAD_VETKEYS"],
+    ["opencloud-prod", "IGNITE_LIVE_PROD_THREAD_VETKEYS"],
+  ])("shows the encryption lock and preserves the club subtitle in %s", (environment, flag) => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", environment);
+    vi.stubEnv(flag, "1");
     vi.mocked(isFeatureRoutedToIcp).mockReturnValue(true);
     renderEncryptionHeader();
 
@@ -90,13 +93,15 @@ describe("ChatHeaderShell encryption status", () => {
   });
 
   it.each([
-    ["an email chat", "opencloud-dev", "1", false, true],
-    ["a PROD chat", "opencloud-prod", "1", true, true],
-    ["a DEV build with encryption disabled", "opencloud-dev", "0", true, true],
-    ["a header that owns its own status", "opencloud-dev", "1", true, false],
-  ])("omits the shared label for %s", (_name, environment, flag, icp, showEncryptionStatus) => {
+    ["an email chat in DEV", "opencloud-dev", "1", "0", false, true],
+    ["an email chat in PROD", "opencloud-prod", "0", "1", false, true],
+    ["a PROD build with only the DEV flag", "opencloud-prod", "1", "0", true, true],
+    ["a DEV build with only the PROD flag", "opencloud-dev", "0", "1", true, true],
+    ["a header that owns its own status", "opencloud-dev", "1", "0", true, false],
+  ])("omits the shared label for %s", (_name, environment, devFlag, prodFlag, icp, showEncryptionStatus) => {
     vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", environment);
-    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", flag);
+    vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", devFlag);
+    vi.stubEnv("IGNITE_LIVE_PROD_THREAD_VETKEYS", prodFlag);
     vi.mocked(isFeatureRoutedToIcp).mockReturnValue(icp);
     renderEncryptionHeader(showEncryptionStatus);
 

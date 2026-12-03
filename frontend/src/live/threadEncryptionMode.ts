@@ -2,7 +2,9 @@ import { resolveAuthBackend } from "./authBackendMode";
 import { opencloudEnvironment } from "./opencloudEnvironment";
 
 export function threadEncryptionBuild(): boolean {
-  return import.meta.env.IGNITE_LIVE_DEV_THREAD_VETKEYS === "1" && opencloudEnvironment() === "opencloud-dev";
+  const environment = opencloudEnvironment();
+  return (environment === "opencloud-dev" && import.meta.env.IGNITE_LIVE_DEV_THREAD_VETKEYS === "1") ||
+    (environment === "opencloud-prod" && import.meta.env.IGNITE_LIVE_PROD_THREAD_VETKEYS === "1");
 }
 
 export function privateThreadStorage(): boolean {

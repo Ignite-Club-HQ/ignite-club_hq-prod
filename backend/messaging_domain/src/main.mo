@@ -96,7 +96,9 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   // PROD uses the conversation-level vetKey and keeps the retired MLS state.
   transient let dmAccountEncryption = dmConfigured and not prodDm;
-  transient let threadEncryptionEnabled = dmConfigured and not prodDm and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  transient let threadEncryptionEnabled = dmConfigured and (if (prodDm)
+    Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_PROD") == ?"1"
+    else Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1");
   func nativeDmReady() : Bool = dmConfigured and (prodDm or dm_legacy_retired);
   func retainedProdDm(id : Text) : Bool = prodDm and (private_chat_ciphertext.containsKey(id) or
     Iter.any(private_chat_archives.values(), func row = row.conversation_id == id));

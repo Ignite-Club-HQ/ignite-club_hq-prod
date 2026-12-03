@@ -1727,7 +1727,9 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { #Err("DM verification key unavailable") }
   };
 
-  transient let threadVetKeysEnabled = not prodDm and dmMessagingAuthority != null and Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1";
+  transient let threadVetKeysEnabled = dmMessagingAuthority != null and (if (prodDm)
+    Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_PROD") == ?"1"
+    else Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1");
   var dev_thread_recovery_wraps : Map.Map<Principal, [(Text, Blob)]>;
 
   public shared ({ caller }) func get_thread_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
@@ -1760,7 +1762,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func read_thread_key_copy(authority : Principal, id : Text, epoch : Nat64) : async { #Ok : ?Blob; #Err : Text } {
-    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or not removalReceiver.enter(caller))
+    if (prodDm or not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or not removalReceiver.enter(caller))
       return #Err("Thread key copy access denied");
     try {
       let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
@@ -1774,7 +1776,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func save_thread_key_copy(authority : Principal, id : Text, epoch : Nat64, ciphertext : Blob) : async { #Ok; #Err : Text } {
-    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or
+    if (prodDm or not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or
         ciphertext.size() != 84 or not removalReceiver.enter(caller)) return #Err("Thread key copy access denied");
     try {
       let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
