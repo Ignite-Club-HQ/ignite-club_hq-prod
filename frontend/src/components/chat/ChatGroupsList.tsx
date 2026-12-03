@@ -53,7 +53,8 @@ export default function ChatGroupsList({ clubId, teamId, canManage = false }: Ch
           if (!teamId && clubId) {
             // Backfill default staff chats (and new staff) like the Supabase trigger.
             const { ensureLiveDefaultClubChats } = await import("@/live/defaultClubChats");
-            await ensureLiveDefaultClubChats(ctx, clubId).catch(() => undefined);
+            // Existing groups should not wait for optional staff-chat upkeep.
+            void ensureLiveDefaultClubChats(ctx, clubId).catch(() => undefined);
           }
           const summaries = teamId
             ? await listLiveGroupsByTeam(ctx, teamId)

@@ -373,7 +373,9 @@ async function fetchIcpChatGroupsWithMessages() {
   const adminClubIds = new Set(roleGrants.filter((g) => g.role === "club_admin").map(clubOf));
   const { ensureLiveDefaultClubChats } = await import("@/live/defaultClubChats");
   const { listLiveGroupsByClub } = await import("@/live/features/messaging");
-  await Promise.all(liveClubs.filter((c) => adminClubIds.has(c.id)).map(async (c) => {
+  // Optional provisioning must not serialize the existing chat directory.
+  // New defaults are picked up by the ordinary inbox refresh.
+  void Promise.all(liveClubs.filter((c) => adminClubIds.has(c.id)).map(async (c) => {
     try {
       const failed = await readContentInScope(ctx, "messaging", { clubId: c.id }, (scoped) => ensureLiveDefaultClubChats(scoped, c.id));
       // Default Coaches/Team Admins/Committee top-up is background upkeep:
@@ -526,6 +528,22 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     return [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   });
   clubIdsPromise.catch(() => undefined);
+  // Start club roster reads alongside DM discovery, not after it. Keep each
+  // club's outcome isolated; these reads locate names, never authorize DMs.
+  const rosterPromise = clubIdsPromise.catch(() => [] as string[]).then(async clubIds => {
+    const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
+    requireCurrentSession();
+    return Promise.all(clubIds.map(async clubId => {
+      try {
+        const candidates = await fetchLiveMessagingCandidates(ctx, [clubId]);
+        requireCurrentSession();
+        return { clubId, members: new Set(candidates.map(candidate => candidate.id)) };
+      } catch {
+        return { clubId, members: new Set<string>() };
+      }
+    }));
+  });
+  rosterPromise.catch(() => undefined);
   const { readMyRecentLiveConversations, getLiveDirectConversation } = await import("@/live/features/messaging");
   const { withFeatureBackend } = await import("@/live/featureRouter");
   const dm = await import("@/live/privateChat/automaticSetup");
@@ -572,18 +590,14 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const previousNames = new Map<string, any>();
   getPreviousConversations()?.forEach((c: any) => { if (c?.other_user?.id && c.other_user.display_name) previousNames.set(c.other_user.id, c.other_user); });
   const names = new Map<string, string>();
-  const clubIds = await clubIdsPromise.catch(() => [] as string[]);
-  // Which of my clubs each peer shares (drives the club filter and name unlock).
-  const { fetchLiveMessagingCandidates } = await import("@/live/messagingCandidates");
-  requireCurrentSession();
-  await Promise.all(clubIds.map(async (clubId) => {
-    try {
-      const members = new Set((await fetchLiveMessagingCandidates(ctx, [clubId])).map((c) => c.id));
-      for (const v of found.values()) if (members.has(v.other)) { v.sharedClubs.push(clubId); v.clubId ??= clubId; }
-    } catch { /* one unreadable roster must not hide DMs */ }
-  }));
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
   requireCurrentSession();
+  const rosters = await rosterPromise;
+  requireCurrentSession();
+  // Which of my clubs each peer shares (drives the club filter and name unlock).
+  for (const { clubId, members } of rosters) {
+    for (const v of found.values()) if (members.has(v.other)) { v.sharedClubs.push(clubId); v.clubId ??= clubId; }
+  }
   const byClub = new Map<string, string[]>();
   for (const v of found.values()) if (v.clubId) byClub.set(v.clubId, [...(byClub.get(v.clubId) ?? []), v.other]);
   await Promise.all([...byClub].map(async ([clubId, ids]) => {

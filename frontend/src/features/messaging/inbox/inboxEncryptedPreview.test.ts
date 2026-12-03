@@ -1,17 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), warm: vi.fn() }));
+const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), warm: vi.fn(), roles: vi.fn(), candidates: vi.fn(), names: vi.fn() }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/profileCache", () => ({}));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "me" }) }) }));
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
-vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: async () => [], listLiveMembershipTeams: vi.fn() }));
+vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: f.roles, listLiveMembershipTeams: vi.fn() }));
 vi.mock("@/live/features/messaging", () => ({ readLiveInboxMessagePreview: f.latest, readMyRecentLiveConversations: f.recent,
   getLiveDirectConversation: vi.fn() }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) =>
   handlers.icp({ target: { canisterIds: {} }, identity: { getPrincipal: () => ({ toText: () => "me" }) } }) }));
-vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: vi.fn() }));
-vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: vi.fn(), unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
+vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: f.candidates }));
+vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: f.names, unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
 vi.mock("@/live/privateChat/automaticSetup", () => ({ isNativeDmTarget: () => true, warmRecentEncryptedDms: f.warm }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
 import { fetchIcpDirectConversations } from "./inboxPreviewSources";
@@ -25,6 +25,9 @@ describe("confirmed encrypted DM inbox rows", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     clearEncryptedPreviews();
+    f.roles.mockResolvedValue([]);
+    f.candidates.mockResolvedValue([{ id: "peer" }]);
+    f.names.mockResolvedValue(new Map([["peer", "Paul"]]));
     f.inbox.mockResolvedValue({ Ok: [{ conversation_id: "dm", peer: { toText: () => "peer" }, last_message_at_ms: 2_000n, message_count: 1n }] });
   });
 
@@ -50,6 +53,19 @@ describe("confirmed encrypted DM inbox rows", () => {
     expect(f.warm).toHaveBeenCalledWith("me", expect.stringContaining("me"), expect.arrayContaining([
       expect.objectContaining({ conversation_id: "dm", message_count: 1n }),
     ]));
+  });
+
+  it("starts shared-club roster reads before the encrypted DM directory responds", async () => {
+    f.roles.mockResolvedValue([{ club: ["club-1"] }]);
+    let finishInbox: ((value: unknown) => void) | undefined;
+    f.inbox.mockImplementation(() => new Promise(resolve => { finishInbox = resolve; }));
+    const pending = fetchIcpDirectConversations("me", () => []);
+    await vi.waitFor(() => expect(f.candidates).toHaveBeenCalledOnce());
+    expect(f.inbox).toHaveBeenCalledOnce();
+    finishInbox?.({ Ok: [{ conversation_id: "dm", peer: { toText: () => "peer" }, last_message_at_ms: 2_000n, message_count: 1n }] });
+    const rows = await pending;
+    expect(rows[0]).toMatchObject({ id: "dm", club_id: "club-1", shared_club_ids: ["club-1"], other_user: { display_name: "Paul" } });
+    expect(f.latest).not.toHaveBeenCalled();
   });
 
   it("renders known text as soon as it is available while retaining the server inbox activity", async () => {

@@ -72,6 +72,18 @@ describe("ICP inbox directory refresh", () => {
     expect(mocks.list).toHaveBeenCalledTimes(1);
   });
 
+  it("loads existing groups while optional default-chat upkeep is still pending", async () => {
+    let finishUpkeep: ((value: string[]) => void) | undefined;
+    mocks.upkeep.mockImplementation(() => new Promise<string[]>(resolve => { finishUpkeep = resolve; }));
+    try {
+      const result = await fetchChatGroupsWithMessages(client, "paul");
+      expect(result.groups.map(g => g.id)).toEqual(["chat-1"]);
+      expect(mocks.upkeep).toHaveBeenCalledOnce();
+      expect(mocks.list).toHaveBeenCalledOnce();
+      expect(client.from).not.toHaveBeenCalled();
+    } finally { finishUpkeep?.([]); }
+  });
+
   it("rejects failed member reads too, without falling back to Supabase", async () => {
     mocks.roles.mockResolvedValue([{ role: "player", club: ["riverdogs"] }]);
     mocks.list.mockRejectedValueOnce(new Error("access forbidden"));
