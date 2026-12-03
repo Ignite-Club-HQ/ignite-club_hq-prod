@@ -798,7 +798,7 @@ export function IcpMediaFeedPage() {
       const extraAssets = post.assets.filter(asset => !ids.has(asset.id));
       if (extraAssets.length) confirmed.set(post.id, { ...existing, assets: [...existing.assets, ...extraAssets] });
     }
-    return [...confirmed.values()];
+    return [...confirmed.values()].sort((a, b) => b.createdAtMs - a.createdAtMs);
   }, [feedQuery.data?.posts, linkedFeedAsset.data, cardPhotoQuery.data, visibleUploads, deniedClubs, principal]);
   const loadedAssetIds = new Set(allFeedPosts.flatMap(post => post.assets.map(asset => asset.id)));
   const pendingPreviews = visibleUploads.filter(row => (!row.assetId || !loadedAssetIds.has(row.assetId))
