@@ -941,3 +941,8 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Verify account-runtime A/B/A isolation and offline real-WASM two-account switching in one persistent browser: separate sealed keys, five exact ciphertext-only messages, restored history, signed-out connection refusal, no codes and no repeated established setup. Twelve phone-emulated Chromium groups pass; real DEV sign-in is not claimed.
 - [x] Document one-device setup and retain the real-account/physical-phone acceptance hold; no PROD or native changes.
 - [ ] Real two-account same-browser DEV send/readback: requires Paul's existing Internet Identity sessions and phone; deployment of the no-code return correction also needs verification.
+
+## Production Home banner repair
+- [x] Prepare and apply release-safe banner structures on DEV with Pro-only, assigned-club-admin-only write/upload permissions; keep DEV-pinned originals held and register the new sources for existing PROD promotion.
+- [x] Rehearse both exact generated migrations and original DEV-schema compatibility on disposable PostgreSQL; pass access and structural release regressions, with no added security findings.
+- [ ] PROD promotion and signed-in phone upload acceptance: awaiting owner-approved main-to-prod release via the existing pipeline; PROD credentials and member sessions are unavailable in this sandbox. Do not replay held DEV SQL or copy live data.

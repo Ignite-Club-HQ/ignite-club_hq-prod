@@ -100,6 +100,48 @@
       "sha256": "543c84c4ab19bd869e38d39475ec84fa47fbec07099189a78f8ff41e0bc3070d",
       "finding": "SelectStmt: release-time query requires separate review",
       "occurrences": 2
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression length: requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression public.is_club_member: requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression public.is_club_admin: requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression public.has_role: requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression public.home_banner_can_manage: requires separate review",
+      "occurrences": 8
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "finding": "Function expression split_part: requires separate review",
+      "occurrences": 4
+    },
+    {
+      "file": "20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql",
+      "sha256": "22b4c7d32d4fe22cf406166d3363e8cdc2cb0d65c443ad5afd47849f7a773cc5",
+      "finding": "AlterObjectSchemaStmt: not a structural release statement",
+      "occurrences": 1
     }
   ]
 }
