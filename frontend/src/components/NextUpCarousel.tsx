@@ -167,7 +167,7 @@ function WatchLiveCta({ event }: { event: EventItem }) {
 
 // Shared layout budget: two-line details, duties/live actions and household
 // attendance. Large households scroll inside the attendance slot, never resize it.
-const NEXT_UP_CARD_HEIGHT = "h-[15.5rem] max-[359px]:h-[16.5rem]";
+const NEXT_UP_CARD_HEIGHT = "min-h-[15.5rem] max-[359px]:min-h-[16.5rem]";
 
 function NextUpHeroCardSkeleton() {
   return (
@@ -868,9 +868,9 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
       onClick={() => navigate(`/events/${event.id}`)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/events/${event.id}`); } }}
     >
-      <CardContent className="h-full min-h-0 p-4 gap-2 flex flex-col">
+      <CardContent className="flex-1 p-4 gap-2 flex flex-col">
         <NextUpEventHeader event={event} />
-        <div className="max-h-14 shrink-0 overflow-y-auto overscroll-contain empty:hidden" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+        <div className="shrink-0 empty:hidden" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
         {myDuties && myDuties.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 pt-1">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
@@ -904,7 +904,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
         <WatchLiveCta event={event} />
         </div>
           <div
-            className="mt-1 min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border/60 pt-2 flex flex-col"
+            className="mt-auto border-t border-border/60 pt-2 flex flex-col"
             role="region"
             aria-label="Event attendance"
             tabIndex={0}
@@ -1301,7 +1301,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
         <div className="relative">
           {/* Carousel */}
           <div ref={emblaRef} className="overflow-hidden">
-            <div className="flex items-start">
+            <div className="flex">
               {allEvents.map((event, index) => (
                 <div
                   key={event.id}

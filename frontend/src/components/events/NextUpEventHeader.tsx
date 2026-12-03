@@ -46,7 +46,7 @@ export function NextUpEventHeader({ event }: { event: HeaderEvent }) {
     </div>
     <div>
       {venue && <div className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
-        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span title={venue} className="min-w-0 truncate">{venue}</span>
+        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" /><span title={venue} className="min-w-0 line-clamp-2 break-words">{venue}</span>
       </div>}
     </div>
   </div>;
