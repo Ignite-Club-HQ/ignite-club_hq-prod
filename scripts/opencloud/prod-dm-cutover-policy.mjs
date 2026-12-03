@@ -6,6 +6,7 @@ export function prodCutoverSettings(row, config) {
   const identity = config.shared.identity_access;
   const group = config.groups.find(group => group.id === row.scope);
   const display = { IGNITE_PRIVATE_CLUB_NAME_DISPLAY_RELEASE: '1' };
+  const sharedChat = config.activation?.threadVetKeys === true ? { IGNITE_CHAT_VETKEYS_PROD: '1' } : {};
   switch (row.service) {
     case 'identity_access':
       return { ...display, IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE: '1',
@@ -13,13 +14,22 @@ export function prodCutoverSettings(row, config) {
     case 'club_domain':
       return display;
     case 'messaging_domain':
-      return { IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_PII_AUTHORITY: group.canisterIds.pii_access_control };
+      return { ...sharedChat, IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_PII_AUTHORITY: group.canisterIds.pii_access_control };
     case 'pii_access_control':
-      return { ...display, IGNITE_PRIVATE_PROFILE_IDENTITY: identity, IGNITE_SHARED_CLUB_NAME_ENFORCEMENT_RELEASE: '1',
+      return { ...sharedChat, ...display, IGNITE_PRIVATE_PROFILE_IDENTITY: identity, IGNITE_SHARED_CLUB_NAME_ENFORCEMENT_RELEASE: '1',
         IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE: '1', IGNITE_SECURE_ADULT_NAME_IDENTITY: identity,
         IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_MESSAGING_AUTHORITY: group.canisterIds.messaging_domain };
+    case 'notification_queue':
+      return sharedChat;
     default:
       return {};
+  }
+}
+
+export function verifyProdThreadBindings(rows, links) {
+  for (const [service, expected] of Object.entries(links)) {
+    const values = rows.filter(([field]) => field === service);
+    if (!expected || values.length !== 1 || values[0][1] !== expected) throw Error('Missing or foreign PROD thread binding for ' + service);
   }
 }
 

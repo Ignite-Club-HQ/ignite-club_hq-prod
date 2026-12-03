@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { clubIdentityBinding, missingProdCutoverSettings, prodDatabase, verifyProdEmailRouting } from './prod-dm-cutover-policy.mjs';
-import { inventory } from './deployment.mjs';
+import { clubIdentityBinding, missingProdCutoverSettings, prodDatabase, verifyProdEmailRouting, verifyProdThreadBindings } from './prod-dm-cutover-policy.mjs';
+import { frontendEnv, inventory } from './deployment.mjs';
 import { PROPOSED_ROUTING } from '../prod-sign-in-routing-policy.mjs';
 
 const prod = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url)));
@@ -18,12 +18,38 @@ test('both PROD messaging and PII pairs must use their own canisters and preserv
     const messaging = rows.find(row => row.scope === group.id && row.service === 'messaging_domain');
     const pii = rows.find(row => row.scope === group.id && row.service === 'pii_access_control');
     const relay = missingProdCutoverSettings(messaging, prod, settings());
-    assert.deepEqual(relay, { IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_PII_AUTHORITY: pii.id });
-    assert.equal(missingProdCutoverSettings(pii, prod, settings()).IGNITE_DM_MESSAGING_AUTHORITY, messaging.id);
+    assert.deepEqual(relay, { IGNITE_CHAT_VETKEYS_PROD: '1', IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_PII_AUTHORITY: pii.id });
+    const piiPatch = missingProdCutoverSettings(pii, prod, settings());
+    assert.equal(piiPatch.IGNITE_DM_MESSAGING_AUTHORITY, messaging.id);
+    assert.equal(piiPatch.IGNITE_CHAT_VETKEYS_PROD, '1');
     const retained = new Map([...settings(), ...Object.entries(relay), ['UNRELATED', 'value']]);
     assert.deepEqual(missingProdCutoverSettings(messaging, prod, retained), {});
     retained.set('IGNITE_DM_PII_AUTHORITY', dev.groups[0].canisterIds.pii_access_control);
     assert.throws(() => missingProdCutoverSettings(messaging, prod, retained), /Conflicting PROD setting/);
+  }
+});
+
+test('the deployed PROD frontend, key services and notification queues use one release setting and exact group bindings', () => {
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_PROD_THREAD_VETKEYS, '1');
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_DEV_THREAD_VETKEYS, undefined);
+  assert.equal(frontendEnv(dev).IGNITE_LIVE_PROD_THREAD_VETKEYS, undefined);
+  assert.equal(frontendEnv(dev).IGNITE_LIVE_DEV_THREAD_VETKEYS, '1');
+  const off = { ...prod, activation: { threadVetKeys: false } };
+  assert.equal(frontendEnv(off).IGNITE_LIVE_PROD_THREAD_VETKEYS, undefined);
+  for (const group of prod.groups) {
+    const queue = rows.find(row => row.scope === group.id && row.service === 'notification_queue');
+    assert.deepEqual(missingProdCutoverSettings(queue, prod, new Map()), { IGNITE_CHAT_VETKEYS_PROD: '1' });
+    assert.deepEqual(missingProdCutoverSettings(queue, off, new Map()), {});
+    const expected = group.canisterIds.messaging_domain;
+    const foreign = dev.groups.find(candidate => candidate.id === group.id).canisterIds.messaging_domain;
+    assert.doesNotThrow(() => verifyProdThreadBindings([['messaging_domain', expected]], { messaging_domain: expected }));
+    for (const binding of [[], [['messaging_domain', foreign]], [['messaging_domain', expected], ['messaging_domain', foreign]]]) {
+      assert.throws(() => verifyProdThreadBindings(binding, { messaging_domain: expected }), /Missing or foreign PROD thread binding/);
+    }
+    const { club_domain, competition_domain, notification_queue } = group.canisterIds;
+    const messagingLinks = { club_domain, competition_domain, notification_queue };
+    assert.doesNotThrow(() => verifyProdThreadBindings(Object.entries(messagingLinks), messagingLinks));
+    assert.throws(() => verifyProdThreadBindings(Object.entries({ ...messagingLinks, club_domain: '' }), messagingLinks), /thread binding for club_domain/);
   }
 });
 

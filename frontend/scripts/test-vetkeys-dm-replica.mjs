@@ -12,6 +12,8 @@ import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed,
 import { idlFactory as messagingIdl } from "../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { idlFactory as queueIdl } from "../src/lab/bindings/notification_queue/declarations/notification_queue.did.js";
 import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
+import { idlFactory as clubIdl } from "../src/lab/bindings/club_domain/declarations/club_domain.did.js";
+import { idlFactory as competitionIdl } from "../src/lab/bindings/competition_domain/declarations/competition_domain.did.js";
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
@@ -42,6 +44,9 @@ async function run() {
   const [identityId, messagingId, piiId, unknownId, queueId] = await Promise.all(
     Array.from({ length: 5 }, () => replica.createCanister(owner)),
   );
+  const [clubAuthorityId, competitionAuthorityId] = prod ? await Promise.all([
+    replica.createCanister(owner), replica.createCanister(owner),
+  ]) : [];
 
   // The release code is compiled separately with the exact source pins. A
   // disposable PocketIC subnet cannot host OpenCloud IDs. Compile a test-only
@@ -53,7 +58,9 @@ async function run() {
     : ["h5lly-yyaaa-aaac5-aadqq-cai", "gzgek-byaaa-aaac5-aadwq-cai", "ekzhk-jaaaa-aaac5-aadya-cai"];
   const substitute = [identityId, messagingId, piiId].reduce((source, id, index) =>
     source.replaceAll(originalPins[index], id.toText()), readFileSync(pins, "utf8"));
-  writeFileSync(pins, substitute);
+  writeFileSync(pins, prod ? substitute.replaceAll("eslcn-laaaa-aaac5-aaehq-cai", queueId.toText())
+    .replaceAll("fndr2-iyaaa-aaac5-aaeda-cai", clubAuthorityId.toText())
+    .replaceAll("ehmta-kiaaa-aaac5-aaeea-cai", competitionAuthorityId.toText()) : substitute);
 
   const mock = join(work, "admission.mo");
   writeFileSync(mock, `
@@ -227,7 +234,7 @@ async function run() {
   const env = (name, value) => ({ name, value });
   const common = [env(prod ? "IGNITE_DM_VETKEYS_PROD" : "IGNITE_DM_VETKEYS_DEV", "1"), env("IGNITE_ACCOUNT_ADMISSION_RELEASE", "1"),
     env("IGNITE_ACCOUNT_SERVICE_IDENTITY", identityId.toText())];
-  const chatFeature = env("IGNITE_CHAT_VETKEYS_DEV", "1");
+  const chatFeature = env(prod ? "IGNITE_CHAT_VETKEYS_PROD" : "IGNITE_CHAT_VETKEYS_DEV", "1");
   const chatEnv = [...common, chatFeature, env("IGNITE_DM_PII_AUTHORITY", piiId.toText())];
   await replica.updateCanisterSettings({ ...owner, canisterId: messagingId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: unknownId, environmentVariables: chatEnv });
@@ -235,7 +242,7 @@ async function run() {
     ...common, chatFeature, env("IGNITE_DM_MESSAGING_AUTHORITY", messagingId.toText()), env("VETKD_KEY_NAME", "key_1"),
   ] });
 
-  await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: [...common, chatFeature] });
+  await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: prod ? common : [...common, chatFeature] });
 
   const init = IDL.encode([IDL.Principal], [governor]);
   await replica.installCode({ ...owner, canisterId: identityId, wasm: admissionWasm });
@@ -254,6 +261,27 @@ async function run() {
     fixture_enable_general_dm: I.Func([], [], []),
   }), messagingId);
   if (prod) {
+    // Exercise the real roster receivers as well as the synthetic membership
+    // fixture below, so a DEV-only pin cannot make PROD team sends fail closed.
+    const club = replica.createActor(clubIdl, clubAuthorityId);
+    const competition = replica.createActor(competitionIdl, competitionAuthorityId);
+    for (const [name, canisterId] of [["club_domain", clubAuthorityId], ["competition_domain", competitionAuthorityId]]) {
+      await replica.updateCanisterSettings({ ...owner, canisterId, environmentVariables: common });
+      await replica.installCode({ ...owner, canisterId, wasm: compile(name), arg: init });
+    }
+    const clubId = ok(await as(club, governor).create_club("prod-thread-fixture", "Production thread fixture", "thread-fixture", [], [])).id;
+    ok(await as(club, governor).set_messaging_domain_canister(messagingId));
+    ok(await as(club, governor).add_role_grant(alice, clubId, "player", []));
+    const allowedClub = await as(club, messagingId).read_thread_encryption_members(clubId, [], [], [alice, outsider]);
+    assert.deepEqual(allowedClub[0]?.map(id => id.toText()), [alice.toText()]);
+    assert.deepEqual(await as(club, unknownId).read_thread_encryption_members(clubId, [], [], [alice]), []);
+    const competitionId = ok(await as(competition, governor).create_competition(clubId, "Production Cup", "Fixture season")).id;
+    ok(await as(competition, governor).grant_role(alice, "competition_admin", competitionId, []));
+    ok(await as(competition, governor).grant_role(bob, "referee", competitionId, []));
+    const allowedAdmins = await as(competition, messagingId).read_thread_encryption_admins(competitionId, bob);
+    assert.deepEqual(allowedAdmins[0]?.map(id => id.toText()), [alice.toText()]);
+    assert.deepEqual(await as(competition, unknownId).read_thread_encryption_admins(competitionId, bob), []);
+
     const oldDm = ok(await as(chat, alice).get_or_create_dm(bob)).id;
     await as(fixture, governor).fixture_seed_retired_dm(oldDm, alice);
     assert.equal(await fixture.fixture_retired_dm_rows(), 3n);
@@ -265,7 +293,6 @@ async function run() {
     assert.equal(ok(await as(chat, bob).get_or_create_dm(alice)).id, conversation);
     assert.equal(await fixture.fixture_retired_dm_rows(), 3n, "PROD leaves legacy ciphertext and backups untouched");
     denied(await as(chat, alice).send_message(conversation, "New DM rejects plaintext", "plain", [], []));
-    denied(await as(pii, alice).get_thread_vetkey_public_key());
     denied(await as(pii, alice).get_dm_sign_in_public_key());
     const publicKey = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_vetkey_public_key())));
     async function keyFor(participant) {
@@ -289,20 +316,29 @@ async function run() {
     assert.equal(decoder.decode(await (await keyFor(bob)).decryptMessage(Uint8Array.from(stored.envelope.ciphertext), domain, aad)), message);
     assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, conversation);
     console.log("PASS: disposable PROD pins, encrypted participant round trip, plaintext and nonparticipant denial, and retained legacy history");
-    return;
   }
   const today = BigInt(Math.floor((await replica.getTime()) / 86_400_000));
-  assert.deepEqual(ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)), { pilot: [], daily: [] });
-  denied(await as(pii, alice).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
-  denied(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", unknownId, today));
-  ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
-  ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
-  denied(await as(pii, governor).configure_vetkeys_cost_pilot("other-club", identityId, today));
-  denied(await as(pii, governor).read_vetkeys_cost_pilot(today - 1n, 1n));
-  denied(await as(pii, alice).read_vetkeys_cost_pilot(today, 1n));
+  if (!prod) {
+    assert.deepEqual(ok(await as(pii, governor).read_vetkeys_cost_pilot(today, 1n)), { pilot: [], daily: [] });
+    denied(await as(pii, alice).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+    denied(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", unknownId, today));
+    ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+    ok(await as(pii, governor).configure_vetkeys_cost_pilot("cost-pilot", identityId, today));
+    denied(await as(pii, governor).configure_vetkeys_cost_pilot("other-club", identityId, today));
+    denied(await as(pii, governor).read_vetkeys_cost_pilot(today - 1n, 1n));
+    denied(await as(pii, alice).read_vetkeys_cost_pilot(today, 1n));
+  }
   ok(await as(chat, governor).set_notification_queue_canister(queueId));
   ok(await as(chat, governor).set_club_domain_canister(identityId));
   ok(await as(queue, governor).set_messaging_domain_canister(messagingId));
+  if (prod) {
+    const due = BigInt(await replica.getTime()) + 300_000n;
+    ok(await as(queue, alice).schedule_message("pre-cutover", alice.toText(), { Group: null }, [], [], ["prior-chat"], [],
+      "Legacy schedule retained", [], [], due, { None: null }, []));
+    await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: [...common, chatFeature] });
+    await replica.upgradeCanister({ canisterId: queueId, sender: governor, wasm: queueWasm, arg: init,
+      upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
+  }
   await assert.rejects(as(queue, outsider).configure_native_push_worker(pushSender), /Governor required/);
   ok(await as(queue, governor).configure_native_push_worker(pushSender));
   ok(await as(queue, governor).configure_native_push_rollout(true, pushSender));
@@ -413,10 +449,15 @@ async function run() {
     }
     const root = await bobKey.asDerivedKeyMaterial();
     const wrap = await root.encryptMessage(bobKey.serialize(), "fixture-wrap", thread);
-    ok(await as(pii, bob).save_thread_key_copy(messagingId, thread, epoch, wrap));
-    const [saved] = ok(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
-    assert.deepEqual(await root.decryptMessage(Uint8Array.from(saved), "fixture-wrap", thread), bobKey.serialize());
-    assert.deepEqual(ok(await as(pii, alice).read_thread_key_copy(messagingId, thread, epoch)), []);
+    if (prod) {
+      denied(await as(pii, bob).save_thread_key_copy(messagingId, thread, epoch, wrap));
+      denied(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
+    } else {
+      ok(await as(pii, bob).save_thread_key_copy(messagingId, thread, epoch, wrap));
+      const [saved] = ok(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
+      assert.deepEqual(await root.decryptMessage(Uint8Array.from(saved), "fixture-wrap", thread), bobKey.serialize());
+      assert.deepEqual(ok(await as(pii, alice).read_thread_key_copy(messagingId, thread, epoch)), []);
+    }
   }
   const pollMarker = "sealed:fixture-poll";
   const pollBody = sealThread(groupThread, 1n, pollMarker, JSON.stringify(["Fixture question?", ["One", "Two"]]));
@@ -436,6 +477,12 @@ async function run() {
   await replica.tick(15);
   const [delivered] = ok(await as(queue, alice).read_account_list_scheduled(alice.toText(), [groupThread]));
   assert.deepEqual(delivered.status, { Sent: null });
+  if (prod) {
+    const [legacy] = ok(await as(queue, alice).read_account_list_scheduled(alice.toText(), ["prior-chat"]));
+    assert.deepEqual(legacy.status, { Failed: null });
+    assert.deepEqual(legacy.error_message, ["Please reschedule this message using encrypted chat"]);
+    assert.equal(legacy.body, "Legacy schedule retained");
+  }
   const newest = ok(await as(chat, bob).read_account_list_latest_messages_page(groupThread, [], 1)).messages[0];
   assert.equal(newest.body, scheduledThreadBody.wire);
   assert.equal(newest.idempotency_key, `sched:shared-fixture:${slot}`);
@@ -448,6 +495,11 @@ async function run() {
   await assert.rejects(as(chat, bob).read_account_get_group_metadata(teamThread), /access forbidden|membership revoked/i);
   ok(await as(chat, alice).soft_delete_group(groupThread));
   denied(await as(pii, alice).get_thread_vetkey(messagingId, groupThread, 1n, TransportSecretKey.random().publicKeyBytes()));
+
+  if (prod) {
+    console.log("PASS: PROD shared chat encryption, scheduling, member-only keys, revocation and portable-key copy denial");
+    return;
+  }
 
   denied(await as(unknown, governor).retire_dev_dm_mls());
   denied(await as(chat, outsider).retire_dev_dm_mls());

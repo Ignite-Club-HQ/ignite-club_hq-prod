@@ -3,6 +3,9 @@
   "environment": "opencloud-prod",
   "applicationKey": "ignite_prod_v2",
   "branch": "prod",
+  "activation": {
+    "threadVetKeys": true
+  },
   "networkKind": "cloud_engine",
   "commissioningMode": "existing-accounts-admission-only",
   "engineName": "ignite-prod",

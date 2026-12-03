@@ -28,7 +28,7 @@ const prodPiiByMessaging: Readonly<Record<string, string>> = {
   "hz5uo-nyaaa-aaac5-aaena-cai": "hm2fd-mqaaa-aaac5-aaeoq-cai",
 };
 
-function isAutomaticProdTarget(target: IcpTargetConfig): boolean {
+export function isAutomaticProdTarget(target: IcpTargetConfig): boolean {
   const { messaging_domain, pii_access_control, identity_access } = target.canisterIds;
   return target.provider === "icp" && target.networkKind === "cloud_engine" && target.status === "active" &&
     target.host === "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" &&

@@ -11,13 +11,16 @@ import { readThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 import { readLiveInboxMessagePreview } from "./features/messaging";
 
 const mocked = vi.hoisted(() => ({
-  messaging: vi.fn(), relay: vi.fn(), unwrap: vi.fn(), build: true,
+  messaging: vi.fn(), relay: vi.fn(), unwrap: vi.fn(), build: true, prodTarget: true,
 }));
 vi.mock("./domains", () => ({ connectLiveMessagingDomain: mocked.messaging, connectLivePiiAccessControl: mocked.relay }));
 vi.mock("./devPiiRecovery", () => ({
   getDevPiiWrappingKey: () => ({ unlock: async () => ({ asDerivedKeyMaterial: () => ({ decryptMessage: mocked.unwrap }) }) }),
 }));
-vi.mock("./privateChat/automaticSetup", () => ({ isAutomaticDevTarget: () => true }));
+vi.mock("./privateChat/automaticSetup", () => ({
+  isAutomaticDevTarget: () => true,
+  isAutomaticProdTarget: () => mocked.prodTarget,
+}));
 vi.mock("./threadEncryptionMode", async importOriginal => ({
   ...await importOriginal<typeof import("./threadEncryptionMode")>(), threadEncryptionBuild: () => mocked.build,
 }));
@@ -43,6 +46,7 @@ const derive = vi.fn(async () => ({ Err: "fixture access denied" }));
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
   mocked.build = true;
+  mocked.prodTarget = true;
   mocked.messaging.mockResolvedValue({ canisterId: messaging, actor: { read_thread_encryption_epoch: () => ({ Ok: 1n }) } });
   mocked.relay.mockResolvedValue({ canisterId: relay, actor: {
     get_thread_vetkey_public_key: () => ({ Ok: publicKey.publicKeyBytes() }), read_thread_key_copy: saved, get_thread_vetkey: derive,
@@ -50,7 +54,25 @@ beforeEach(() => {
   mocked.unwrap.mockImplementation(async () => signature());
 });
 
-afterEach(() => { retirePrivateProfileSession(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { retirePrivateProfileSession(); vi.clearAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+it("uses one live authorized PROD derivation for concurrent opens and skips DEV portable key storage", async () => {
+  vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-prod");
+  expect(await decryptThreadText(context(bob), messaging, binding, "existing plaintext history")).toBe("existing plaintext history");
+  expect(mocked.relay).not.toHaveBeenCalled();
+  const sealed = await encryptThreadText(context(alice), messaging, binding, "production team message");
+  const reader = context(bob);
+  const results = await Promise.allSettled([
+    decryptThreadText(reader, messaging, binding, sealed), decryptThreadText(reader, messaging, binding, sealed),
+  ]);
+  expect(results.every(result => result.status === "rejected" && String(result.reason).includes("fixture access denied"))).toBe(true);
+  expect(derive).toHaveBeenCalledOnce();
+  expect(derive).toHaveBeenCalledWith(messaging, binding.conversation, 1n, expect.any(Uint8Array));
+  expect(saved).not.toHaveBeenCalled();
+  expect(mocked.unwrap).not.toHaveBeenCalled();
+  mocked.prodTarget = false;
+  await expect(encryptThreadText(context(alice), messaging, binding, "foreign target")).rejects.toThrow("target could not be verified");
+});
 
 it("verifies a portable key once across concurrent decryptions and authenticates the sender and reply", async () => {
   const sealed = await encryptThreadText(context(alice), messaging, binding, "hello team");
