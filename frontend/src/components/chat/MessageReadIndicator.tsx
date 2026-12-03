@@ -5,12 +5,13 @@ interface MessageReadIndicatorProps {
   readCount: number;
   isOwn: boolean;
   readerName?: string | null;
+  deliveryStatus?: "sending" | "failed";
   /** True when the message text has been edited since it was sent. */
   isEdited?: boolean;
 }
 
 /**
- * Compact inline read state shown next to a timestamp when avatar clusters
+ * Compact inline delivery and read state next to a timestamp when avatar clusters
  * aren't available (e.g. non-last own messages). Uses warm, human phrasing
  * ("Seen by …") with a small eye glyph to feel social rather than technical.
  * Deliberately avoids WhatsApp-style ticks.
@@ -19,9 +20,18 @@ export const MessageReadIndicator = memo(function MessageReadIndicator({
   readCount,
   isOwn,
   readerName,
+  deliveryStatus,
   isEdited = false,
 }: MessageReadIndicatorProps) {
   if (!isOwn) return null;
+
+  if (deliveryStatus) {
+    return (
+      <span role="status" className="text-[11px] leading-none text-muted-foreground tracking-tight">
+        {deliveryStatus === "failed" ? "Send failed" : "Sending…"}
+      </span>
+    );
+  }
 
   if (readCount <= 0) {
     return (

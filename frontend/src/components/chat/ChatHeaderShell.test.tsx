@@ -70,8 +70,22 @@ describe("ChatHeaderShell encryption status", () => {
 
     expect(isFeatureRoutedToIcp).toHaveBeenCalledWith("messaging");
     expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(label).parentElement?.querySelector("svg.lucide-lock-keyhole")).toBeInTheDocument();
     expect(screen.getByText("Riverside Club")).toBeVisible();
     expect(screen.getByRole("button", { name: "Open chat details for U10 Rockets" }))
+      .toHaveAccessibleDescription(label);
+  });
+
+  it("shows the same lock and label for a DM with its own encryption status", () => {
+    render(
+      <MemoryRouter>
+        <ChatHeaderShell type="dm" name="Taylor" encrypted onOpenDetails={vi.fn()} />
+      </MemoryRouter>,
+    );
+    const status = screen.getByText(label);
+    expect(status).toBeVisible();
+    expect(status.parentElement?.querySelector("svg.lucide-lock-keyhole")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open chat details for Taylor" }))
       .toHaveAccessibleDescription(label);
   });
 

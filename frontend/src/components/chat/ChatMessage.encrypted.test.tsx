@@ -35,6 +35,7 @@ vi.mock("./MessageActionSheet", () => ({
 }));
 
 import { ChatMessage } from "./ChatMessage";
+import { GroupChatMessageRow } from "./GroupChatMessageRow";
 
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
@@ -114,4 +115,57 @@ it("replaces and removes a reaction in a virtualized encrypted DM during scroll 
   expect(screen.queryByRole("button", { name: "1 like reaction, you reacted" })).toBeNull();
   expect(calls.legacyMutation).not.toHaveBeenCalled();
   act(() => session.close());
+});
+
+it("shows the encrypted DM send state as text before delivery, after failure, and on confirmation", () => {
+  const client = new QueryClient();
+  const message = (deliveryStatus?: "sending" | "failed", groupedWithNext = true) =>
+    <QueryClientProvider client={client}><MemoryRouter>
+      <ChatMessage id="same-message-id" text="Hello" authorId="me" timestamp="8:51 AM" isOwn
+        messageType="dm" currentUserId="me" queryKey={["dm-messages", "thread"]} reactions={[]}
+        deliveryStatus={deliveryStatus} groupedWithNext={groupedWithNext} />
+    </MemoryRouter></QueryClientProvider>;
+
+  const chat = render(message("sending"));
+  expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+  expect(screen.queryByText("Sent")).toBeNull();
+
+  chat.rerender(message("failed"));
+  expect(screen.getByRole("status")).toHaveTextContent("Send failed");
+  expect(screen.queryByText("Sending…")).toBeNull();
+
+  chat.rerender(message(undefined, false));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("Sent")).toBeVisible();
+});
+
+it.each(["team", "club", "club_admin", "broadcast", "dm"] as const)("shows the shared sending label for a queued %s message", (messageType) => {
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+    <ChatMessage id="queued-message" text="Hello" authorId="me" timestamp="8:51 AM" isOwn
+      messageType={messageType} currentUserId="me" queryKey={["messages", "thread"]} reactions={[]} />
+  </MemoryRouter></QueryClientProvider>);
+  expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+  expect(screen.queryByText("Sent")).toBeNull();
+});
+
+it.each(["temp-message", "queued-message"])("shows Sending in a group until %s is confirmed", (pendingId) => {
+  const client = new QueryClient();
+  const message = (id: string, groupedWithNext: boolean) => {
+    const msg = { id, group_id: "group", author_id: "me", text: "Hello", created_at: "2026-12-01T08:51:00Z", image_url: null, reply_to_id: null };
+    return <QueryClientProvider client={client}><MemoryRouter>
+      <GroupChatMessageRow msg={msg} messagesById={new Map([[id, msg]])} isOwnMessage isAdmin={false}
+        highlightedMessageId={null} messageReactions={[]} userId="me" getProfile={() => null}
+        readFrontier={{}} readCounts={{}} handleReply={vi.fn()} handleEdit={vi.fn()}
+        deleteMessageMutation={{ mutate: vi.fn() }} toggleReactionMutation={{ mutate: vi.fn() }}
+        groupedWithNext={groupedWithNext} />
+    </MemoryRouter></QueryClientProvider>;
+  };
+
+  const chat = render(message(pendingId, true));
+  expect(screen.getByRole("status")).toHaveTextContent("Sending…");
+  expect(screen.queryByText("Sent")).toBeNull();
+
+  chat.rerender(message("confirmed-message", false));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByText("Sent")).toBeVisible();
 });
