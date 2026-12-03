@@ -126,9 +126,10 @@ export function HomeDashboardOverview({
                 className="inline-block h-6 w-24 animate-pulse rounded-md bg-muted"
                 aria-label="Loading your name"
               />
+              ! 👋
             </span>
           ) : (
-            <>Welcome{firstName ? `, ${firstName}` : ""}</>
+            <>Welcome{firstName ? `, ${firstName}` : ""}! 👋</>
           )
         }
         actions={

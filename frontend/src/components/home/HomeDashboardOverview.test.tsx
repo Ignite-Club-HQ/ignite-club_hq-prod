@@ -122,6 +122,18 @@ describe("HomeDashboardOverview", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Welcome, Alex");
   });
 
+  it("keeps the welcome message and the selected club name in the welcome panel", () => {
+    renderOverview({ firstName: "Alex", activeClubName: "Basket Range" });
+    expect(screen.getByText("Here's what's coming up")).toBeInTheDocument();
+    expect(screen.getByText("Basket Range")).toBeInTheDocument();
+  });
+
+  it("shows the welcome message without a club name on My Ignite", () => {
+    renderOverview({ firstName: "Alex", activeClubFilter: null, activeClubName: null });
+    expect(screen.getByText("Here's what's coming up")).toBeInTheDocument();
+    expect(screen.queryByText("Basket Range")).not.toBeInTheDocument();
+  });
+
   it("omits the name from the greeting while the encrypted name is still unlocking", () => {
     renderOverview({ firstName: "" });
     const heading = screen.getByRole("heading", { level: 1 });

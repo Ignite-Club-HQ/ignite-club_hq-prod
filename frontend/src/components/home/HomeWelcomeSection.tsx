@@ -25,7 +25,16 @@ export function HomeWelcomeSection({
   actions,
 }: HomeWelcomeSectionProps) {
   const showBanner = !!activeClubId && !!bannerUrl;
-  const subtitle = activeClubName ? activeClubName : "Here's what's coming up";
+  const kicker = activeClubName ? (
+    <p
+      className={`truncate text-[11px] font-semibold uppercase tracking-[0.08em] ${
+        showBanner ? "text-white/70" : "text-primary/80"
+      }`}
+    >
+      {activeClubName}
+    </p>
+  ) : null;
+  const subtitle = "Here's what's coming up";
 
   const viewClub = activeClubId ? (
     <Link
@@ -45,6 +54,7 @@ export function HomeWelcomeSection({
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/35 to-black/10" aria-hidden="true" />
         <div className="relative flex min-h-[132px] items-end justify-between gap-3 p-4">
           <div className="min-w-0">
+            {kicker}
             <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-white">{greeting}</h1>
             <p className="mt-0.5 truncate text-[13px] text-white/80">{subtitle}</p>
             <div className="mt-2">{viewClub}</div>
@@ -62,6 +72,7 @@ export function HomeWelcomeSection({
     >
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
+          {kicker}
           <h1 className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">{greeting}</h1>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">{subtitle}</p>
           {viewClub && <div className="mt-2">{viewClub}</div>}
