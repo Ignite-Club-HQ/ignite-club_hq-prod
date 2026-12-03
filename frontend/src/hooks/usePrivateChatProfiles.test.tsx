@@ -31,7 +31,7 @@ describe('mounted private chat name lifetime', () => {
     mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['missing'], true));
     expect(hook.result.current.isResolved('missing')).toBe(false);
-    await act(async () => finish(new Map()));
+    await act(async () => finish(new Map<string, never>()));
     expect(hook.result.current.isResolved('missing')).toBe(true);
     expect(hook.result.current.isResolved('someone-else')).toBe(false);
     expect(hook.result.current('missing')).toBeNull();
