@@ -56,7 +56,8 @@ describe("encrypted DM sends across navigation", () => {
     const prod = { ...wire.target, canisterIds: { identity_access: "fyeax-jqaaa-aaac5-aaeaq-cai", messaging_domain, pii_access_control } };
     expect(isNativeDmTarget(prod)).toBe(true);
     expect(isNativeDmTarget({ ...prod, canisterIds: { ...prod.canisterIds, pii_access_control: wire.target.canisterIds.pii_access_control } })).toBe(false);
-    expect(isNativeDmTarget({ ...prod, provider: "supabase" })).toBe(false);
+    const misrouted = { ...prod, provider: "supabase" } as unknown as IcpTargetConfig;
+    expect(isNativeDmTarget(misrouted)).toBe(false);
     wire.selectTarget = prod;
     const open = await openEncryptedDm("alice", "dm-v2-1");
     expect(wire.piiConnections).toHaveBeenCalledExactlyOnceWith(pii_access_control);
