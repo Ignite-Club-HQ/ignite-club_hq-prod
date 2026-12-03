@@ -575,6 +575,44 @@ describe('recent OpenCloud DEV club names', () => {
     expect(mocks.decrypt).toHaveBeenLastCalledWith('shared-club-key');
   });
 
+  it('skips the legacy read when current club copies cover every sender', async () => {
+    const { reader, profiles, audience } = setup();
+    vi.stubEnv('IGNITE_LIVE_DEV_VERSIONED_NAMES', '1');
+    mocks.versionedRows.mockResolvedValue({ Ok: [{ subject: Principal.fromText(subject), epoch: 1n, ciphertext: [7] }] });
+    mocks.versionedKey.mockResolvedValue({ decrypt: async () => new TextEncoder().encode('Current name') });
+    expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Current name');
+    expect(mocks.versionedRows).toHaveBeenCalledWith([subject], audience);
+    expect(mocks.scopedRead).not.toHaveBeenCalled();
+    expect(mocks.keys).not.toHaveBeenCalled();
+    expect(mocks.clubKey).not.toHaveBeenCalled();
+  });
+
+  it('reads legacy ciphertext only for senders without a readable current copy', async () => {
+    const { reader, profiles, audience, row } = setup();
+    const other = Principal.fromUint8Array(Uint8Array.of(41, 1)).toText();
+    const otherProfile = { display_name: privateProfileNameReference(reader.target.canisterIds.pii_access_control, other) };
+    vi.stubEnv('IGNITE_LIVE_DEV_VERSIONED_NAMES', '1');
+    mocks.versionedRows.mockResolvedValue({ Ok: [{ subject: Principal.fromText(subject), epoch: 1n, ciphertext: [7] }] });
+    mocks.versionedKey.mockResolvedValue({ decrypt: async () => new TextEncoder().encode('Current name') });
+    mocks.scopedRead.mockResolvedValue({ Ok: [{ ...row, pii_id: other, master_key_id: 'vetkey-club-names-v1:club-1' }] });
+    mocks.clubKey.mockResolvedValue('shared-club-key');
+    const result = await hydratePrivateProfileNames(reader, [...profiles, otherProfile], { audience });
+    expect(result.map(profile => profile.display_name)).toEqual(['Current name', 'Paul Cranwell']);
+    expect(mocks.versionedRows).toHaveBeenCalledWith([subject, other], audience);
+    expect(mocks.scopedRead).toHaveBeenCalledExactlyOnceWith([other], audience);
+    expect(mocks.keys).not.toHaveBeenCalled();
+  });
+
+  it('does not read or display legacy names after a versioned membership refusal', async () => {
+    const { reader, profiles, audience } = setup();
+    vi.stubEnv('IGNITE_LIVE_DEV_VERSIONED_NAMES', '1');
+    mocks.versionedRows.mockResolvedValue({ Err: 'Club membership required' });
+    await expect(hydratePrivateProfileNames(reader, profiles, { audience })).rejects.toThrow('Club membership required');
+    expect(mocks.scopedRead).not.toHaveBeenCalled();
+    expect(mocks.versionedKey).not.toHaveBeenCalled();
+    expect(mocks.decrypt).not.toHaveBeenCalled();
+  });
+
   it('shows an authorised name to a new member with no wrap for an older staged generation', async () => {
     const { reader, profiles, audience, row } = setup();
     vi.stubEnv('IGNITE_LIVE_DEV_VERSIONED_NAMES', '1');

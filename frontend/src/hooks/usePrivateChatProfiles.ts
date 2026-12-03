@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { withFeatureBackend } from '@/live/featureRouter';
 import { readChatRelationshipProfiles, readDirectChatProfiles, type ChatProfile } from '@/live/chatRelationshipProfiles';
 import { onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from '@/live/privateProfileSession';
+import { timeChatOperation } from '@/lib/chatOpenTrace';
 import { readClubAdminInboxProfile } from '@/live/clubAdminInboxProfileHandoff';
 
 const MAX_SENDERS = 100;
@@ -110,12 +111,12 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
       }
 
       try {
-        const profiles = await withFeatureBackend('messaging', {
+        const profiles = await timeChatOperation('chat_sender_profiles', kind, () => withFeatureBackend('messaging', {
           supabase: async () => { throw new Error('Private chat profiles require Internet Identity.'); },
           icp: owner => kind === 'direct'
             ? readDirectChatProfiles(owner, conversation, due, controller.signal, directClubId)
             : readChatRelationshipProfiles(owner, conversation, due, controller.signal, broadcastMessageId),
-        }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' } : { conversationId: conversation });
+        }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' } : { conversationId: conversation }));
         if (!active()) return;
         if (clubAdminHeaderMember && due.includes(clubAdminHeaderMember)) retireHeaderHandoff();
         current.unavailable.clear();
