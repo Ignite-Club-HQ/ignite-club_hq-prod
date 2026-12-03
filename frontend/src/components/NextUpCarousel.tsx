@@ -165,13 +165,13 @@ function WatchLiveCta({ event }: { event: EventItem }) {
   );
 }
 
-// Skeleton height matches the normal collapsed Next Up card. The live card is
-// content-sized so it ends at "Your attendance" and only grows when expanded.
-const NEXT_UP_CARD_SKELETON_HEIGHT = "h-[250px]";
+// Shared layout budget: two-line details, duties/live actions and household
+// attendance. Large households scroll inside the attendance slot, never resize it.
+const NEXT_UP_CARD_HEIGHT = "h-[30rem] max-[359px]:h-[32rem] sm:h-[28rem]";
 
 function NextUpHeroCardSkeleton() {
   return (
-    <Card className={`relative overflow-hidden w-full shrink-0 flex flex-col border-border/50 ${NEXT_UP_CARD_SKELETON_HEIGHT}`} aria-hidden="true">
+    <Card className={`relative overflow-hidden w-full shrink-0 flex flex-col border-border/50 ${NEXT_UP_CARD_HEIGHT}`} aria-hidden="true">
       <span className="absolute left-0 top-0 bottom-0 w-0.5 bg-muted" />
       <CardContent className="p-3.5 pl-4 pr-9 space-y-3 h-full flex flex-col">
         <div className="flex justify-end">
@@ -861,16 +861,16 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
 
   return (
     <Card
-      className={`relative overflow-hidden rounded-lg border border-border/70 shadow-none cursor-pointer w-full shrink-0 flex flex-col ${event.is_cancelled ? "opacity-60" : ""}`}
+      className={`relative overflow-hidden rounded-lg border border-border/70 shadow-none cursor-pointer w-full shrink-0 flex flex-col ${NEXT_UP_CARD_HEIGHT} ${event.is_cancelled ? "opacity-60" : ""}`}
       role="button"
       tabIndex={0}
       aria-label={`${displayTitle}, ${dateLabel} at ${dateTime}`}
       onClick={() => navigate(`/events/${event.id}`)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/events/${event.id}`); } }}
     >
-      <CardContent className="p-3.5 space-y-2.5 flex flex-col">
+      <CardContent className="h-full min-h-0 p-3.5 gap-2.5 flex flex-col">
         <NextUpEventHeader event={event} />
-
+        <div className="h-14 shrink-0 overflow-y-auto overscroll-contain" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
         {myDuties && myDuties.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 pt-1">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
@@ -898,24 +898,23 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
             })}
           </div>
         )}
-
-
-
-
-        {/* RSVP Buttons — outline, status-tinted when selected. Lower visual weight than
-            previous solid-primary "Going" so the team identity reads first, but tap targets
-            stay generous (h-9 = 36px, full row width). */}
+        {/* Keep live actions in their reserved slot; household attendance below
+            remains bottom-anchored and scrollable without resizing the card. */}
         <StartGameCta event={event} />
         <WatchLiveCta event={event} />
-        {!event.is_cancelled && !event.is_bye && (
+        </div>
           <div
-            className="border-t border-border/60 pt-2.5"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-border/60 pt-2.5 flex flex-col"
+            role="region"
+            aria-label="Event attendance"
+            tabIndex={0}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
+            <div className="mt-auto shrink-0">
             {/* Keep only attendance pending; never hide known event details
                 or guess the adult/child response scope before it resolves. */}
-            {heroDataReady ? <NextUpHeroRsvpSection
+            {!event.is_cancelled && !event.is_bye && (heroDataReady ? <NextUpHeroRsvpSection
               needsRsvp={showNeedsRsvp}
               childrenOnEvent={childrenOnEvent ?? []}
               childRsvpPending={childRsvpMutation.isPending}
@@ -936,9 +935,9 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
               rsvpPending={rsvpMutation.isPending}
               rsvpPendingStatus={rsvpMutation.variables}
               rsvpSummaryTotalCount={rsvpSummary?.totalCount || 0}
-            /> : <div className="min-h-[80px]" aria-busy="true" aria-label="Event attendance" />}
+            /> : <div className="h-24" aria-busy="true" aria-label="Attendance loading" />)}
+            </div>
           </div>
-        )}
       </CardContent>
     </Card>
   );
@@ -1168,29 +1167,6 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
     };
   }, [emblaApi, onSelect]);
 
-  // Fit the selected card, not the tallest offscreen sibling. Observe its
-  // natural (unscaled) height so loading, household disclosures and resizing
-  // can grow or shrink the viewport without clipping any RSVP controls.
-  React.useLayoutEffect(() => {
-    if (!emblaApi) return;
-    const viewport = emblaApi.rootNode();
-    const content = emblaApi.slideNodes()[selectedIndex]?.firstElementChild;
-    if (!(content instanceof HTMLElement)) return;
-    const fitSelectedCard = () => {
-      const height = content.offsetHeight;
-      if (height > 0 && viewport.style.height !== `${height}px`) {
-        viewport.style.height = `${height}px`;
-      }
-    };
-    fitSelectedCard();
-    const observer = new ResizeObserver(fitSelectedCard);
-    observer.observe(content);
-    return () => {
-      observer.disconnect();
-      viewport.style.removeProperty("height");
-    };
-  }, [emblaApi, selectedIndex, allEvents]);
-
   // Aggregate "needs RSVP" count — driven by each card's own needsRsvp signal
   // so this badge can never disagree with what's actually shown on the cards
   // (membership, BYE, guardian-children, parent-first events all factor in).
@@ -1281,9 +1257,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
   const pendingCount = pendingIds.size;
 
-  // Show skeleton while loading to reserve space and prevent layout shift.
-  // Height matches live card (340) + dot row reservation (pt-3 + h-6 = 36)
-  // so My Teams below does not move when the live card mounts.
+  // Skeleton and live cards share the same responsive budget and pagination row.
   if (isLoading && allEvents.length === 0) {
     return (
       <section className="space-y-3">
@@ -1291,8 +1265,10 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           <div className="h-6 w-24 rounded bg-muted animate-pulse" />
           <div className="h-4 w-16 rounded bg-muted animate-pulse" />
         </div>
-        <div className="rounded-lg bg-muted animate-pulse h-[250px]" />
-        <div className="h-[24px]" aria-hidden="true" />
+        <div>
+          <div className="flex"><div className="flex-[0_0_96%] min-w-0 pr-2"><NextUpHeroCardSkeleton /></div></div>
+          <div className="h-9" aria-hidden="true" />
+        </div>
       </section>
     );
   }
@@ -1303,7 +1279,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex h-6 items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-[17px] font-semibold">Next Up</h2>
           {pendingCount > 0 && (
@@ -1343,7 +1319,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
           {/* Pagination dots — always reserve row height so My Teams below
               does not shift when Embla finishes initialising. */}
-          <div className="flex items-center justify-center gap-1.5 pt-3 h-[24px]">
+          <div className="flex items-center justify-center gap-1.5 pt-3 h-9">
             {scrollSnaps.length > 1 &&
               scrollSnaps.map((_, index) => (
                 <Button
@@ -1358,8 +1334,11 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           </div>
         </div>
       ) : (
-        <div className="flex">
+        <div>
+          <div className="flex">
           <HeroCard event={allEvents[0]} fullWidth onNeedsRsvpChange={handleNeedsRsvpChange} onReadyChange={handleHeroReadyChange} />
+          </div>
+          <div className="h-9" aria-hidden="true" />
         </div>
       )}
     </section>

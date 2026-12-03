@@ -951,3 +951,7 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Refine event date/header, semantic RSVP indicators and compact accessible controls without changing attendance logic or other Home sections.
 - [x] Validate dates/timezones and RSVP regressions in both backend modes; verify actual presentation and touch swipes at four widths, both appearances and custom club colours in an offline browser fixture. PROD unchanged.
 - [ ] Physical iOS/Android and authenticated save/reopen acceptance: requires member sessions and physical phones, unavailable in this sandbox; see docs/next-up-design-validation-2026-12-03.md.
+
+## Next Up stable carousel height
+- [x] Replace selected-card resizing with shared responsive heights, reserved two-line details and bottom-anchored, bounded family controls; match loading/pagination space.
+- [x] Verify stable positions across swipes, responses, household expansion, missing details, loading and enlarged text: 24 Chromium combinations and 29 regressions per mode passed; preserve all attendance logic and PROD. Physical-phone/signed-in acceptance remains covered by the existing Next Up acceptance task above.
