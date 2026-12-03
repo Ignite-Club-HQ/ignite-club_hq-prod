@@ -54,3 +54,11 @@
   long-content truncation and enlarged text; no horizontal overflow/page errors.
 - Physical-device and authenticated save/reopen checks still require the existing
   member sessions and phones. No backend or PROD changes.
+## Compact-height correction (2026-12-04)
+
+- Replaces the 30rem budget: cards and skeletons share 15.5rem (248px; 16.5rem below 360px),
+  rem-based so it grows with text size. Reserved empty tracks removed; title two lines, venue one.
+- Content is top-anchored: header, venue, divider, RSVP marker and buttons sit together.
+  Multi-child RSVP scrolls inside the card rather than growing it.
+- Chromium 390px fixture: 248px for standard, long-title and three-child cards in light,
+  dark and custom primary. Not physical-device or signed-in testing.
