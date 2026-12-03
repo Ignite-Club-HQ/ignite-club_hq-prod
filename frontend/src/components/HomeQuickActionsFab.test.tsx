@@ -43,21 +43,10 @@ describe("Home quick action handoffs", () => {
   it.each([
     ["Post Photo/Video", "/media?upload=1"],
     ["New Event", "/events/new"],
-    ["Club Files", "/vault"],
-    ["New Thread", "/messages?new=picker"],
-    ["Create Team", "/teams/new"],
-    ["Create Competition", "/competitions/new"],
   ])("preserves the %s destination and closes the menu", (label, destination) => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: label }));
     expect(screen.getByTestId("location").textContent).toBe(destination);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("opens the existing invitation flow directly", () => {
-    const { onInvite } = setup();
-    fireEvent.click(screen.getByRole("button", { name: "Invite Members" }));
-    expect(onInvite).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

@@ -1,20 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import {
-  Plus,
-  UserPlus,
-  Users,
-  Trophy,
-  Calendar,
-  MessageCircle,
-  Users2,
-  Building2,
-  ImagePlus,
-  Folder,
-  Shield,
-  Lock,
-  Newspaper,
-} from "lucide-react";
+import { Plus, Users, Calendar, ImagePlus, Newspaper } from "lucide-react";
 import {
   ResponsiveDialog,
   ResponsiveDialogContent,
@@ -23,7 +9,6 @@ import {
   ResponsiveDialogDescription,
 } from "@/components/ui/responsive-dialog";
 import { CreateActionButton } from "@/components/CreateActionButton";
-import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
 import ClubNewsComposer from "@/components/news/ClubNewsComposer";
 import { useNewsPublishableClubs } from "@/features/news/useClubNews";
@@ -45,22 +30,13 @@ type ActionItem = {
   label: string;
   icon: typeof Plus;
   onClick: () => void;
-  proLocked?: boolean;
 };
 
 export function HomeQuickActionsFab({
-  onInvite,
   onJoinTeam,
-  hasTeams,
-  canCreateTeam = false,
   canCreateEvent = false,
-  canAccessVault = false,
-  isAppAdmin = false,
   activeClubFilter,
-  hasProContext = false,
 }: HomeQuickActionsFabProps) {
-  const proLocked = !hasProContext && !isAppAdmin;
-
   const [open, setOpen] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const navigate = useNavigate();
@@ -74,21 +50,6 @@ export function HomeQuickActionsFab({
 
   // Primary — highest-frequency actions (weekly / monthly use)
   const primary: ActionItem[] = [
-    // New-user primary CTAs: if they have no teams yet, surface the setup entry points at the top.
-    ...(!hasTeams
-      ? [
-          {
-            label: "Start a Club",
-            icon: Building2,
-            onClick: () => go("/clubs/new"),
-          } as ActionItem,
-          {
-            label: "Start a Team",
-            icon: Users2,
-            onClick: () => go("/teams/new"),
-          } as ActionItem,
-        ]
-      : []),
     {
       label: "Post Photo/Video",
       icon: ImagePlus,
@@ -123,73 +84,6 @@ export function HomeQuickActionsFab({
         onJoinTeam();
       },
     },
-    ...(canAccessVault
-      ? [
-          {
-            label: "Club Files",
-            icon: Folder,
-            onClick: () => go("/vault"),
-            proLocked,
-          } as ActionItem,
-        ]
-      : []),
-  ];
-
-  // More — low-frequency administrative actions
-  const more: ActionItem[] = [
-    {
-      label: "New Thread",
-      icon: MessageCircle,
-      onClick: () => go("/messages?new=picker"),
-      proLocked,
-    },
-    ...(hasTeams
-      ? [
-          {
-            label: "Invite Members",
-            icon: UserPlus,
-            onClick: () => {
-              close();
-              onInvite();
-            },
-          } as ActionItem,
-        ]
-      : []),
-    ...(canCreateTeam
-      ? [
-          {
-            label: "Create Team",
-            icon: Users2,
-            onClick: () => go("/teams/new"),
-          } as ActionItem,
-        ]
-      : []),
-    {
-      label: "Create Competition",
-      icon: Trophy,
-      onClick: () => go("/competitions/new"),
-      proLocked,
-    },
-    ...(!activeClubFilter
-      ? [
-          {
-            label: "Start an Association",
-            icon: Building2,
-            onClick: () => go("/associations/new"),
-            proLocked,
-          } as ActionItem,
-
-        ]
-      : []),
-    ...(isAppAdmin
-      ? [
-          {
-            label: "Admin Tools",
-            icon: Shield,
-            onClick: () => go("/admin"),
-          } as ActionItem,
-        ]
-      : []),
   ];
 
   const renderAction = (item: ActionItem) => (
@@ -202,9 +96,6 @@ export function HomeQuickActionsFab({
     >
       <item.icon className="text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">{item.label}</span>
-      {item.proLocked && (
-        <Lock className="text-muted-foreground" aria-label="Pro only" />
-      )}
     </Button>
   );
 
@@ -225,8 +116,6 @@ export function HomeQuickActionsFab({
 
           <div className="pb-2">
             {primary.map(renderAction)}
-            <Separator className="my-2" />
-            {more.map(renderAction)}
           </div>
         </ResponsiveDialogContent>
       </ResponsiveDialog>
