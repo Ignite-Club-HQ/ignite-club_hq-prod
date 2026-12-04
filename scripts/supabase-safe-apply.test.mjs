@@ -185,8 +185,8 @@ for (const file of [
   test(`DEV migration remains fingerprinted and held, even with an attempted approval: ${file}`, () => {
     const input = readSafeInputs(process.cwd());
     const stage = planSafeStaging(input.manifest, input.files, { migrations: [] }, []);
-    assert.equal(stage.sourceInventory.length, 68);
-    assert.equal(stage.candidates.length, 22);
+    assert.equal(stage.sourceInventory.length, 69);
+    assert.equal(stage.candidates.length, 23);
     assert.equal(stage.held.find(entry => entry.file === file)?.sha256, digest(input.files[file]));
     assert.equal(stage.deploymentAuthorized, false);
     assert.throws(() => planSafeApply({ schemaVersion: 1, projectRef: SAFE_TARGET,
