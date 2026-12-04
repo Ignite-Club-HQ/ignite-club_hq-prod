@@ -11,6 +11,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_REF = 'yabcfiuntwqjwvschnji';
 export const hash = value => createHash('sha256').update(value).digest('hex');
 
+// Catalog evidence for the staff RSVP promotion. Never read attendee or points rows.
+const STAFF_ATTENDANCE_CATALOG = `SELECT json_build_object(
+  'rsvpsPresent', to_regclass('public.rsvps') IS NOT NULL,
+  'rsvpsRls', (SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.rsvps')),
+  'pointsIncrementPresent', to_regprocedure('public.increment_user_club_points(uuid,uuid,integer)') IS NOT NULL,
+  'triggers', (SELECT coalesce(json_agg(t), '[]'::json) FROM (
+    SELECT trigger.tgname AS name, trigger.tgenabled AS enabled, trigger.tgtype AS events,
+      ns.nspname AS schema, proc.proname AS function, md5(proc.prosrc) AS checksum,
+      proc.prosrc ~* 'game_attendance|Game attendance [(]staff[)]' AS "writesStaffAttendance",
+      proc.prosrc ~* 'coach_dut|event_dut|duty_assignment' AS "referencesDuties",
+      proc.prosrc ~* 'increment_user_club_points|points_history' AS "referencesPoints"
+    FROM pg_trigger AS trigger
+    JOIN pg_proc AS proc ON proc.oid = trigger.tgfoid
+    JOIN pg_namespace AS ns ON ns.oid = proc.pronamespace
+    WHERE trigger.tgrelid = to_regclass('public.rsvps') AND NOT trigger.tgisinternal
+    ORDER BY trigger.tgname LIMIT 32
+  ) AS t)
+);`;
+
 export const COMPETITION_UPLOAD_FILE = '20261111075407_ba34e1c2-bd8e-48f2-8993-461b53e500a9.sql';
 const competitionUploadHash = '7f622900b4c53cb3f4dd94edd9b0fdd193ed834946bf977827bc723978496418';
 // Fixed source dependencies only: never execute the permission functions or read business rows.
@@ -275,8 +294,12 @@ async function main() {
     const findings = JSON.parse(check.stdout);
     if (!Array.isArray(findings)) throw new Error('Safe-stage SQL result unreadable');
     staged.issues.push(...findings);
+    const staffAttendanceCatalog = JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', STAFF_ATTENDANCE_CATALOG], {
+      releaseStage: 'read-only staff attendance catalog evidence',
+      env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
+    }));
     const report = { ...staged, commit: process.env.GITHUB_SHA, project: PROD_REF,
-      phase: 'safe-plan-held', dataCopy: false, functions: [] };
+      phase: 'safe-plan-held', dataCopy: false, functions: [], staffAttendanceCatalog };
     writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
     console.log(`Safe-only review: ${staged.candidates.length} candidates, ${staged.held.length} held originals. No database or function writes; target acceptance still required.`);
     return;
