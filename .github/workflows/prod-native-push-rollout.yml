@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "inspect, commission both OpenCloud queues for pilot, enable all members or return to pilot"
+        description: "inspect, commission both OpenCloud queues, enable all ICP members, or pause delivery"
         type: choice
         default: inspect
         options: [inspect, commission, enable, disable]
@@ -28,7 +28,6 @@ jobs:
       PROD_GOVERNOR_PRINCIPAL: ${{ vars.PROD_GOVERNOR_PRINCIPAL }}
       ROLLOUT_ACTION: ${{ inputs.action }}
       CONFIRMATION: ${{ inputs.confirmation }}
-      PROD_NATIVE_PUSH_PILOT_JSON: ${{ vars.PROD_NATIVE_PUSH_PILOT_JSON }}
     steps:
       - uses: actions/checkout@v4
       - name: Require the live repository prod branch

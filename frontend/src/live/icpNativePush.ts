@@ -78,7 +78,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     if (permission.receive === 'prompt') {
       let shouldAsk = requestPermission;
       // A permission prompt on automatic startup is only for the PROD
-      // all-member release. The canary can use Settings to opt in explicitly.
+      // all-member release. Members can also opt in from Settings.
       if (!shouldAsk && isOpenCloudProdPushTarget(ctx.target)) {
         try {
           const { connectLiveNotificationQueue } = await import('./domains');
@@ -87,7 +87,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
           shouldAsk = rollout[0]?.enabled === true;
         } catch { /* preserve the current permission state while offline */ }
       }
-      if (shouldAsk && attempt === epoch && lifecycle.isCurrent(ticket)) {
+      if (shouldAsk && attempt === epoch && lifecycle.isCurrent(ticket) && usesDevIcpPush({ native: true })) {
         permission = await PushNotifications.requestPermissions();
       }
     }
@@ -97,10 +97,16 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     }
     if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     if (platform === 'android' && isOpenCloudProdPushTarget(ctx.target)) {
-      await PushNotifications.createChannel({
-        id: 'default', name: 'Default', importance: 5, visibility: 0, sound: 'default', vibration: true,
-      });
-      if (!lifecycle.isCurrent(ticket)) return { success: false, error: 'Account changed' };
+      // Android keeps this channel across sign-in modes. Match the existing
+      // email channel settings so secure sign-in never changes its visibility.
+      try {
+        await PushNotifications.createChannel({
+          id: 'default', name: 'Default', importance: 5, visibility: 1, sound: 'default', vibration: true,
+        });
+      } catch {
+        console.warn('[ICP push] Android default channel could not be configured');
+      }
+      if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     }
     detach?.();
     const handles: PluginListenerHandle[] = [];

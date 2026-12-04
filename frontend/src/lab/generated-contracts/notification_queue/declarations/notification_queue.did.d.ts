@@ -89,11 +89,6 @@ export interface Main {
     DeviceTokenCountResult
   >,
   'clear_inbox' : ActorMethod<[string, [] | [string]], ResultNat16>,
-  'configure_native_push_pilot' : ActorMethod<
-    [Principal, Array<Principal>],
-    { 'Ok' : bigint } |
-      { 'Err' : string }
-  >,
   'configure_native_push_rollout' : ActorMethod<
     [boolean, Principal],
     { 'Ok' : bigint } |

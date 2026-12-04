@@ -288,11 +288,6 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'clear_inbox' : IDL.Func([IDL.Text, IDL.Opt(IDL.Text)], [ResultNat16], []),
-    'configure_native_push_pilot' : IDL.Func(
-        [IDL.Principal, IDL.Vec(IDL.Principal)],
-        [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
-        [],
-      ),
     'configure_native_push_rollout' : IDL.Func(
         [IDL.Bool, IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],

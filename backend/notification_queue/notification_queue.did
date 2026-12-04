@@ -238,11 +238,6 @@ type Main =
    cleanup_stale_device_tokens: (now_ms: nat64, max_age_ms: nat64) ->
     (DeviceTokenCountResult);
    clear_inbox: (user: text, club: opt text) -> (ResultNat16);
-   configure_native_push_pilot: (expected_worker: principal, recipients:
-    vec principal) -> (variant {
-                         Err: text;
-                         Ok: nat;
-                       });
    configure_native_push_rollout: (enabled: bool, expected_worker:
     principal) -> (variant {
                      Err: text;

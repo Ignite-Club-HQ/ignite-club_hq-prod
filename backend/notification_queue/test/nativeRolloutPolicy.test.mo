@@ -1,6 +1,9 @@
 import Policy "../src/nativeRolloutPolicy";
 let start : Nat64 = 2_000_000;
 let state = ?{ enabled = true; started_at_ms = start };
+assert not Policy.allMembersEnabled(null);
+assert not Policy.allMembersEnabled(?{ enabled = false; started_at_ms = start });
+assert Policy.allMembersEnabled(state);
 assert not Policy.allowed(true, false, null);
 assert Policy.allowed(true, true, null);
 assert Policy.allowed(true, false, state);

@@ -26,20 +26,37 @@ export const idlFactory = ({ IDL }) => IDL.Service({
   native_push_rollout: IDL.Func([], [IDL.Opt(IDL.Record({ enabled: IDL.Bool, started_at_ms: IDL.Nat64 }))], ['query']),
   native_push_configuration: IDL.Func([], [IDL.Record({ worker: IDL.Opt(IDL.Principal), queue: IDL.Principal, enabled: IDL.Bool })], ['query']),
   configure_native_push_worker: IDL.Func([IDL.Principal], [IDL.Variant({ Ok: IDL.Null, Err: IDL.Text })], []),
-  configure_native_push_pilot: IDL.Func([IDL.Principal, IDL.Vec(IDL.Principal)], [IDL.Variant({ Ok: IDL.Nat, Err: IDL.Text })], []),
   configure_native_push_rollout: IDL.Func([IDL.Bool, IDL.Principal], [IDL.Variant({ Ok: IDL.Nat64, Err: IDL.Text })], []),
 });
 
-export function parsePilotRecipients(raw, Principal) {
-  const list = JSON.parse(raw ?? 'null');
-  if (!Array.isArray(list) || list.length === 0 || list.length > 10 || list.some(value => typeof value !== 'string')) {
-    throw new Error('PROD commission needs 1 to 10 explicit pilot account principals');
+export async function applyRolloutAction(action, queues, sender, hostedQueues) {
+  if (action === 'inspect') return;
+  if (!['commission', 'enable', 'disable'].includes(action)) throw new Error('Unsupported native push action');
+  for (const { config, canisterId, rollout } of queues) {
+    if (action === 'commission' && rollout?.enabled) throw new Error(`${canisterId} already has all-member push enabled`);
+    if (config.worker.length && config.worker[0].toText() !== sender.toText()) throw new Error(`${canisterId} has a different sender`);
+    if (action !== 'commission' && (!config.enabled || !hostedQueues.some(q => q.queue === canisterId && q.commissioned))) {
+      throw new Error(`${canisterId} is not commissioned`);
+    }
   }
-  const recipients = list.map(value => Principal.fromText(value));
-  if (recipients.some(p => p.isAnonymous()) || new Set(recipients.map(p => p.toText())).size !== recipients.length) {
-    throw new Error('Pilot principal list is invalid');
+  for (const { canisterId, actor, config } of queues) {
+    if (action === 'commission') {
+      if (!config.worker.length) {
+        const res = await actor.configure_native_push_worker(sender);
+        if ('Err' in res) throw new Error(`${canisterId} refused the sender binding`);
+      }
+      const after = await actor.native_push_configuration();
+      if (after.worker[0]?.toText() !== sender.toText() || !after.enabled) throw new Error('Binding readback did not match');
+      if ((await actor.native_push_rollout())[0]?.enabled !== false) throw new Error('Commissioned queue should have delivery paused');
+      console.log(`${canisterId} sender bound, delivery paused`);
+      continue;
+    }
+    const want = action === 'enable';
+    const res = await actor.configure_native_push_rollout(want, sender);
+    if ('Err' in res) throw new Error(`${canisterId} refused the rollout switch`);
+    if ((await actor.native_push_rollout())[0]?.enabled !== want) throw new Error('Rollout readback did not match');
+    console.log(`${canisterId} ${want ? 'all members' : 'paused'}`);
   }
-  return recipients;
 }
 
 async function main() {
@@ -60,7 +77,7 @@ async function main() {
     const config = await actor.native_push_configuration();
     if (config.queue.toText() !== canisterId) throw new Error('Sender configuration does not match the queue inventory');
     const rollout = (await actor.native_push_rollout())[0];
-    console.log(`${canisterId} ${config.worker.length ? 'bound' : 'unbound'}, ${rollout?.enabled ? 'all members' : 'pilot only'}`);
+    console.log(`${canisterId} ${config.worker.length ? 'bound' : 'unbound'}, ${rollout?.enabled ? 'all members' : 'paused'}`);
     return { canisterId, actor, config, rollout };
   }));
   if (env.ROLLOUT_ACTION === 'inspect') return;
@@ -72,34 +89,6 @@ async function main() {
   if (sender.isAnonymous() || LIVE_QUEUES.some(id => !hosted.queues?.some(q => q.queue === id))) {
     throw new Error('Hosted runner does not declare both PROD groups');
   }
-  const pilot = env.ROLLOUT_ACTION === 'commission' ? parsePilotRecipients(env.PROD_NATIVE_PUSH_PILOT_JSON, Principal) : [];
-  for (const { config, canisterId, rollout } of queues) {
-    if (env.ROLLOUT_ACTION === 'commission' && rollout?.enabled) throw new Error(`${canisterId} already has all-member push enabled`);
-    if (config.worker.length && config.worker[0].toText() !== sender.toText()) throw new Error(`${canisterId} has a different sender`);
-    if (env.ROLLOUT_ACTION !== 'commission' && (!config.enabled || !hosted.queues.some(q => q.queue === canisterId && q.commissioned))) {
-      throw new Error(`${canisterId} is not commissioned`);
-    }
-  }
-  for (const { canisterId, actor, config } of queues) {
-    if (env.ROLLOUT_ACTION === 'commission') {
-      if (!config.worker.length) {
-        const res = await actor.configure_native_push_worker(sender);
-        if ('Err' in res) throw new Error(`${canisterId} refused the sender binding`);
-      }
-      const after = await actor.native_push_configuration();
-      if (after.worker[0]?.toText() !== sender.toText() || !after.enabled) throw new Error('Binding readback did not match');
-      const enrolled = await actor.configure_native_push_pilot(sender, pilot);
-      if ('Err' in enrolled || enrolled.Ok !== BigInt(pilot.length) || (await actor.native_push_rollout())[0]?.enabled !== false) {
-        throw new Error(`${canisterId} pilot configuration refused`);
-      }
-      console.log(`${canisterId} sender bound for ${pilot.length} pilot accounts`);
-      continue;
-    }
-    const want = env.ROLLOUT_ACTION === 'enable';
-    const res = await actor.configure_native_push_rollout(want, sender);
-    if ('Err' in res) throw new Error(`${canisterId} refused the rollout switch`);
-    if ((await actor.native_push_rollout())[0]?.enabled !== want) throw new Error('Rollout readback did not match');
-    console.log(`${canisterId} ${want ? 'all members' : 'pilot only'}`);
-  }
+  await applyRolloutAction(env.ROLLOUT_ACTION, queues, sender, hosted.queues);
 }
 if (import.meta.url === `file://${process.argv[1]}`) main().catch((e) => { console.error(String(e.message || e)); process.exit(1); });

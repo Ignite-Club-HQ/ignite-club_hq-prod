@@ -136,7 +136,6 @@ persistent actor class Main(governorInit : Principal) = this {
   var nativePushSequence : Nat;
   var nativePushAttempts : [NativePush.Attempt];
   var nativePushRollout : ?NativeRolloutPolicy.State;
-  var nativeProdPilotRecipients : [Principal];
   var deviceVersions : [{ user : Text; platform : Text; app_version : ?Text; build_number : ?Text }];
   var transferFences : [Text];
   // Local-only bounded polling experiment; resets on upgrade, never authority.
@@ -1955,11 +1954,11 @@ persistent actor class Main(governorInit : Principal) = this {
     null
   };
   func nativeRecipientAllowed(user : Text) : Bool {
-    NativeRolloutPolicy.allowed(openCloudProdNativeQueue or openCloudDevNativeQueue or isLiveNativeQueue(Principal.fromActor(this).toText()),
-      (if (openCloudProdNativeQueue) nativeProdPilotRecipients.any(func principal = principal.toText() == user)
-       else not openCloudDevNativeQueue and liveNativeRecipients.find(func r = r == user) != null), nativePushRollout)
+    if (openCloudProdNativeQueue) return NativeRolloutPolicy.allMembersEnabled(nativePushRollout);
+    NativeRolloutPolicy.allowed(openCloudDevNativeQueue or isLiveNativeQueue(Principal.fromActor(this).toText()),
+      not openCloudDevNativeQueue and liveNativeRecipients.find(func r = r == user) != null, nativePushRollout)
   };
-  // Separate governor action; code upgrades leave the pilot restriction intact.
+  // Separate governor action. Code upgrades preserve the delivery switch.
   public shared ({ caller }) func configure_native_push_rollout(enabled : Bool, expected_worker : Principal) : async { #Ok : Nat64; #Err : Text } {
     governorOnly(caller);
     if (nativeSenderUrl() == null or nativePushWorker != ?expected_worker or Principal.isAnonymous(expected_worker)) return #Err("Native sender binding changed");
@@ -1974,17 +1973,6 @@ persistent actor class Main(governorInit : Principal) = this {
     if (enabled) wakeNativeSender<system>();
     #Ok(boundary)
   };
-  public shared ({ caller }) func configure_native_push_pilot(expected_worker : Principal, recipients : [Principal]) : async { #Ok : Nat; #Err : Text } {
-    governorOnly(caller);
-    if (not openCloudProdNativeQueue or nativePushWorker != ?expected_worker or recipients.size() == 0 or recipients.size() > 10 or
-      recipients.any(Principal.isAnonymous)) return #Err("Invalid PROD pilot configuration");
-    switch (nativePushRollout) { case (?state) { if (state.enabled) return #Err("All-member push is active") }; case null {} };
-    if (items.any(func item = item.status == #Processing)) return #Err("Settle active pilot deliveries first");
-    nativeProdPilotRecipients := recipients;
-    nativePushRollout := ?{ enabled = false; started_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000) };
-    #Ok(recipients.size())
-  };
-
   public query func native_push_rollout() : async ?NativeRolloutPolicy.State { nativePushRollout };
   func wakeNativeSender<system>() {
     if (nativePushWorker == null) return;

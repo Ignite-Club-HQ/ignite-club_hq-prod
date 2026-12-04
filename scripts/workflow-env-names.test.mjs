@@ -85,7 +85,8 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
       assert.match(rollout, /options: \[inspect, commission, enable, disable\]/);
       assert.match(rollout, /COMMISSION PROD OPENCLOUD PUSH/);
       assert.match(rollout, /environment:\s*production/);
-      assert.match(rollout, /vars\.PROD_NATIVE_PUSH_PILOT_JSON/);
+      assert.match(rollout, /ENABLE PUSH FOR ALL MEMBERS/);
+      assert.doesNotMatch(rollout, /PROD_NATIVE_PUSH_PILOT_JSON/);
       continue;
     }
     if (workflow.file === 'opencloud-prod-auto-deploy.yml') {
