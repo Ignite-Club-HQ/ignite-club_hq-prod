@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const state = vi.hoisted(() => ({ failed: false, clubEventsFailed: false, calls: [] as Array<[string, string]>, clubWait: null as Promise<void> | null, slowClub: null as string | null, slowWait: null as Promise<void> | null, teamStarted: null as (() => void) | null }));
+const state = vi.hoisted(() => ({ failed: false, clubEventsFailed: false, calls: [] as Array<[string, string]>, clubWait: null as Promise<void> | null, slowClub: null as string | null, slowWait: null as Promise<void> | null, teamStarted: null as (() => void) | null, teamFailed: false }));
 vi.mock('../contentRouting', () => ({ readContentInScope: async (_ctx: unknown, feature: string, scope: any, fn: any) => {
   const owner = scope.clubId ?? (scope.teamId === 'team-b' ? 'club-b' : scope.teamId === 'team-a' ? 'club-a' : 'shared');
   state.calls.push([feature, owner]);
@@ -10,7 +10,7 @@ vi.mock('./membership', () => ({ getLiveMyRoleGrants: async () => ['a', 'b'].map
 vi.mock('./club', () => ({
   listLivePersonalTeams: async () => [],
   getLiveClubProfile: async (ctx: any, id: string) => { if (ctx.target.alias !== id) throw new Error('wrong club group'); await state.clubWait; if (id === state.slowClub) await state.slowWait; return [{ id, name: id, deleted_at_ms: [] }]; },
-  getLiveTeam: async (ctx: any, id: string) => { state.teamStarted?.(); const club = id.replace('team', 'club'); if (ctx.target.alias !== club) throw new Error('wrong team group'); return [{ id, name: id, club_id: club, deleted_at_ms: [] }]; },
+  getLiveTeam: async (ctx: any, id: string) => { state.teamStarted?.(); if (state.teamFailed) throw new Error('team read refused'); const club = id.replace('team', 'club'); if (ctx.target.alias !== club) throw new Error('wrong team group'); return [{ id, name: id, club_id: club, deleted_at_ms: [] }]; },
 }));
 vi.mock('./events', () => ({ listLiveEvents: async (ctx: any, club: string | null, team: string | null) => {
   if (club && state.clubEventsFailed) throw new Error('Club events unavailable');
@@ -21,7 +21,7 @@ vi.mock('./events', () => ({ listLiveEvents: async (ctx: any, club: string | nul
 vi.mock('./vault', () => ({}));
 import { fetchLiveHomeFeed } from './homeFeed';
 describe('multi-club home content', () => {
-  beforeEach(() => { state.failed = false; state.clubEventsFailed = false; state.calls = []; state.clubWait = null; state.teamStarted = null; state.slowClub = null; state.slowWait = null; });
+  beforeEach(() => { state.failed = false; state.clubEventsFailed = false; state.calls = []; state.clubWait = null; state.teamStarted = null; state.slowClub = null; state.slowWait = null; state.teamFailed = false; });
   it('retains verified team events when the independent club-event read fails', async () => {
     state.clubEventsFailed = true;
     const feed = await fetchLiveHomeFeed({} as never);
@@ -65,5 +65,11 @@ describe('multi-club home content', () => {
     const feed = await fetchLiveHomeFeed({} as never);
     expect(feed.memberships.clubIds).toEqual(['club-a']);
     expect(feed.events.map(event => event.id)).toEqual(['club-a-event']);
+  });
+  it('keeps granted team events in Next Up when the team detail read fails', async () => {
+    state.teamFailed = true;
+    const feed = await fetchLiveHomeFeed({} as never);
+    expect(feed.events.map(event => event.id)).toEqual(['club-a-event', 'club-b-event']);
+    expect(feed.incomplete).toBe(true);
   });
 });

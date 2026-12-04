@@ -205,10 +205,16 @@ export async function fetchLiveHomeFeed(
     const teamIds = [...new Set(raw.roles.filter(r => r.club_id === clubId && r.team_id).map(r => r.team_id as string))];
     const eventRead = read(readContentInScope(ctx, "events", { clubId }, scoped => listLiveEvents(scoped, clubId, null)), "Home club events")
       .then(value => ({ value, error: null }), error => ({ value: [] as LiveEvent[], error }));
+    // Settle each team on its own: one unreadable team must not drop every
+    // team grant in the club (which silently filtered all team events out of
+    // Next Up). A failed read keeps the granted team visible by id; only a
+    // confirmed deleted/foreign team is excluded.
     const teamRead = Promise.all(teamIds.map(async teamId => {
-      const [team] = await read(readContentInScope(ctx, "membership", { clubId }, scoped => getLiveTeam(scoped, teamId)), "Home team");
-      return team && team.club_id === clubId && !team.deleted_at_ms.length ? team : null;
-    })).catch(() => { failures++; return []; });
+      try {
+        const [team] = await read(readContentInScope(ctx, "membership", { clubId }, scoped => getLiveTeam(scoped, teamId)), "Home team");
+        return team && team.club_id === clubId && !team.deleted_at_ms.length ? { id: team.id, name: team.name as string | null } : null;
+      } catch { assertReadNotAborted(signal); failures++; return { id: teamId, name: null }; }
+    }));
     const teamEvents = Promise.all(teamIds.map(teamId =>
       read(readContentInScope(ctx, "events", { clubId }, scoped => listLiveEvents(scoped, null, teamId)), "Home team events")
         .then(value => ({ value, failed: false }), () => ({ value: [] as LiveEvent[], failed: true }))));
@@ -217,7 +223,7 @@ export async function fetchLiveHomeFeed(
       if (!club || club.deleted_at_ms.length) return;
       activeClubs.add(clubId); clubNames.set(clubId, club.name);
       for (const team of await teamRead) {
-        if (team) { activeTeams.add(team.id); teamNames.set(team.id, team.name); }
+        if (team) { activeTeams.add(team.id); if (team.name) teamNames.set(team.id, team.name); }
       }
       const result = await eventRead;
       if (result.error) failures++;
