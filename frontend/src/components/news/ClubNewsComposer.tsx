@@ -485,12 +485,12 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
   return (
     <ResponsiveDialog keyboardSafe open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent className="sm:max-w-lg">
+      <ResponsiveDialogContent className="sm:max-w-lg sm:max-h-[90dvh] sm:flex sm:flex-col">
         <ResponsiveDialogHeader>
           <ResponsiveDialogTitle>{editPost ? "Edit club news" : "New club news"}</ResponsiveDialogTitle>
         </ResponsiveDialogHeader>
 
-        <div className="space-y-4 overflow-y-auto px-4 pb-2 pt-1 sm:px-1">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-2 pt-1 sm:px-1">
           {clubs.length > 1 && (
             <MobileCardSelect
               label="Club"
@@ -552,7 +552,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                   type="button"
                   size="icon"
                   variant="secondary"
-                  className="absolute right-2 top-2 h-7 w-7"
+                  className="absolute right-2 top-2 h-9 w-9"
                   onClick={() => {
                     pickImage(null);
                     setExistingImageUrl(null);
@@ -596,7 +596,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                           type="button"
                           size="icon"
                           variant="secondary"
-                          className="absolute right-1 top-1 h-6 w-6"
+                          className="absolute right-1 top-1 h-8 w-8"
                           onClick={() => dropExistingAttachment(item)}
                           aria-label={`Remove ${item.name}`}
                         >
@@ -607,7 +607,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 w-full px-1 text-[11px]"
+                        className="h-9 w-full px-1 text-xs"
                         onClick={() =>
                           placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
                         }
@@ -631,7 +631,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                           type="button"
                           size="icon"
                           variant="secondary"
-                          className="absolute right-1 top-1 h-6 w-6"
+                          className="absolute right-1 top-1 h-8 w-8"
                           onClick={() => {
                             removeToken(item.id);
                             setExtraImages((prev) => prev.filter((_, idx) => idx !== i));
@@ -645,7 +645,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 w-full px-1 text-[11px]"
+                        className="h-9 w-full px-1 text-xs"
                         onClick={() =>
                           placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
                         }
@@ -707,7 +707,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 px-2 text-[11px]"
+                        className="h-9 px-3 text-xs"
                         onClick={() =>
                           placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
                         }
@@ -718,7 +718,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7"
+                        className="h-9 w-9 shrink-0"
                         onClick={() => dropExistingAttachment(item)}
                         aria-label={`Remove ${item.name}`}
                       >
@@ -748,7 +748,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 px-2 text-[11px]"
+                        className="h-9 px-3 text-xs"
                         onClick={() =>
                           placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
                         }
@@ -759,7 +759,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                         type="button"
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7"
+                        className="h-9 w-9 shrink-0"
                         onClick={() => {
                           removeToken(item.id);
                           setDocFiles((prev) => prev.filter((_, idx) => idx !== i));
@@ -846,7 +846,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                   <p className="text-xs text-muted-foreground">No teams in this club.</p>
                 ) : (
                   teams.map((t) => (
-                    <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label key={t.id} className="flex min-h-9 cursor-pointer items-center gap-3 text-sm">
                       <Checkbox
                         checked={teamIds.includes(t.id)}
                         onCheckedChange={() =>
@@ -863,16 +863,16 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
             )}
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
               <p className="text-sm font-medium">Mark as important</p>
               <p className="text-xs text-muted-foreground">Shows an Important badge</p>
             </div>
             <Switch checked={important} onCheckedChange={setImportant} aria-label="Mark as important" />
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
               <p className="text-sm font-medium">Send push notification</p>
               <p className="text-xs text-muted-foreground">Notify the selected audience</p>
             </div>
@@ -884,11 +884,11 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           </div>
         </div>
 
-        <ResponsiveDialogFooter className="gap-2 sm:gap-0">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={publish.isPending}>
+        <ResponsiveDialogFooter className="grid grid-cols-2 gap-2 border-t pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
+          <Button variant="outline" className="h-11 sm:h-10" onClick={() => onOpenChange(false)} disabled={publish.isPending}>
             Cancel
           </Button>
-          <Button onClick={() => publish.mutate()} disabled={publish.isPending || !title.trim()}>
+          <Button className="h-11 sm:h-10" onClick={() => publish.mutate()} disabled={publish.isPending || !title.trim()}>
             {publish.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {editPost ? "Save changes" : "Publish"}
           </Button>
