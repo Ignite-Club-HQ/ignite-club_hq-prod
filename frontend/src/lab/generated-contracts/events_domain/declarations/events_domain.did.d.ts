@@ -1398,6 +1398,10 @@ export interface Main {
     { 'Ok' : Array<string> } |
       { 'Err' : string }
   >,
+  'read_reward_event' : ActorMethod<
+    [string, string],
+    [] | [{ 'winner' : [] | [string], 'team_id' : [] | [string] }]
+  >,
   'read_shared_board' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [ActiveGame] } |

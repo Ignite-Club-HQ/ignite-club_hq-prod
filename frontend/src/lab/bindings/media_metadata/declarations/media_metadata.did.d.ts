@@ -64,6 +64,12 @@ export interface Comment {
   'created_at_ms' : bigint,
   'asset_id' : string,
 }
+export interface CommentReaction {
+  'kind' : string,
+  'user' : Principal,
+  'asset_id' : string,
+  'comment_id' : string,
+}
 export interface Configuration {
   'protocol' : number,
   'admission_required' : boolean,
@@ -169,6 +175,11 @@ export interface Main {
   >,
   'list_assets' : ActorMethod<[string], Array<Asset>>,
   'list_assets_page' : ActorMethod<[string, [] | [Cursor], bigint], Result>,
+  'list_comment_reactions' : ActorMethod<
+    [string],
+    { 'Ok' : Array<CommentReaction> } |
+      { 'Err' : string }
+  >,
   'list_comments' : ActorMethod<[string], Array<Comment>>,
   'list_gallery_chat_cards' : ActorMethod<
     [string, string],
@@ -306,6 +317,11 @@ export interface Main {
     { 'Ok' : Asset } |
       { 'Err' : string }
   >,
+  'set_comment_reaction' : ActorMethod<
+    [string, [] | [string]],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'set_gallery_authorities' : ActorMethod<
     [Principal, Principal],
     { 'Ok' : null } |
@@ -372,6 +388,7 @@ export interface State {
   'assets' : Array<Asset>,
   'governor' : Principal,
   'comments' : Array<Comment>,
+  'comment_reactions' : [] | [Array<CommentReaction>],
   'galleryChatCards' : Array<GalleryChatCard>,
   'reactions' : Array<Reaction>,
   'roles' : Array<RoleGrant>,

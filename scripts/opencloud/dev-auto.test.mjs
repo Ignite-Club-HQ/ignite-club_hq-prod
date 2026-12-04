@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { rewardAuthoritySettings } from './dev-reward-authorities.mjs';
 import { activation, guard, plan, reconciliationPlan, upgradeArgs, previewEnv, execute, summary } from './dev-auto.mjs';
 
 const config = JSON.parse(readFileSync(new URL('../../deploy/opencloud/dev.json', import.meta.url)));
@@ -77,4 +78,19 @@ test('switched-on preview uses the exact engine host and 32-canister inventory',
     assert.equal(p.frontend, plan(rows, files).frontend);
   }
   assert.throws(() => reconciliationPlan(rows.filter(t => t.name !== 'g2_messaging_domain'), []));
+});
+
+test('reward authorities are paired within each DEV group and reject PROD inventory', () => {
+  const settings = rewardAuthoritySettings(config);
+  assert.equal(settings.size, config.groups.length * 4);
+  for (const { canisterIds: ids } of config.groups) {
+    assert.deepEqual(settings.get(ids.club_points_domain), {
+      IGNITE_REWARDS_EVENTS_CANISTER: ids.events_domain,
+      IGNITE_REWARDS_QUEUE_CANISTER: ids.notification_queue,
+    });
+    for (const id of [ids.club_domain, ids.events_domain, ids.notification_queue]) {
+      assert.equal(settings.get(id).IGNITE_REWARDS_POINTS_CANISTER, ids.club_points_domain);
+    }
+  }
+  assert.throws(() => rewardAuthoritySettings(peer));
 });

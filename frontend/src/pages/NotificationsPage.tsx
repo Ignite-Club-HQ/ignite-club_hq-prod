@@ -844,6 +844,10 @@ export default function NotificationsPage() {
               messageId: notification.idempotency_key ?? null,
             }),
         }, { shared: "person" });
+        if (to !== "/notifications" && notification.club) {
+          const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
+          if (isPointsNotificationType(notification.type)) setActiveClubTheme(notification.club);
+        }
         if (to !== "/notifications") navigate(to);
       } catch {
         /* stay on the inbox */
@@ -1025,7 +1029,7 @@ export default function NotificationsPage() {
             .select("photo_id")
             .eq("id", relatedId)
             .maybeSingle();
-          targetPhotoId = commentData?.photo_id ?? null;
+          targetPhotoId = commentData?.photo_id ?? relatedId;
         }
         if (!targetPhotoId) {
           toast.info("This photo is no longer available.");

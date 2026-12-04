@@ -598,6 +598,11 @@ export const idlFactory = ({ IDL }) => {
         [DigestResult],
         [],
       ),
+    'record_reward_notice' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'recover' : IDL.Func([], [ResultNat16], []),
     'register_browser_push_test' : IDL.Func(
         [IDL.Text, IDL.Text],

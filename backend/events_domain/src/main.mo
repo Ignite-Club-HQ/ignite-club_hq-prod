@@ -1,3 +1,6 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import Queue "mo:core/Queue";
+import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -1155,6 +1158,79 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   };
 
+  type EventRewardJob = { event : Text; recipient : Text; child : ?Text; action : Text; accepted_at_ms : Nat64 };
+  var eventRewardJobs : Queue.Queue<EventRewardJob>;
+  transient let rewardsAuthority = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Events)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER") };
+  transient var sweepingEventRewards = false;
+
+  public shared ({ caller }) func read_reward_event(club : Text, id : Text) : async ?{ team_id : ?Text; winner : ?Text } {
+    if (rewardsAuthority != ?caller.toText() or isFenced(club)) return null;
+    let event = events.find(func(e) = e.id == id and e.club_id == club and not e.deleted and not e.cancelled) ?? return null;
+    let winner = switch (gameResults.find(func(row) = row.event_id == id)) {
+      case (?row) row.mvp_player_id;
+      case null null;
+    };
+    ?{ team_id = event.team_id; winner }
+  };
+
+  func scheduleEarlyRsvp(value : Types.Rsvp, previous : ?Types.Rsvp) {
+    if (rewardsAuthority == null or value.state != "going") return;
+    if (switch (previous) { case (?rsvp) rsvp.state == "going"; case null false }) return;
+    let event = events.find(func(e) = e.id == value.event_id) ?? return;
+    if (event.cancelled or event.deleted or event.starts_at_ms < value.updated_at_ms + 259_200_000) return;
+    Queue.pushBack(eventRewardJobs, { event = value.event_id; recipient = value.account_id; child = value.child_id;
+      action = "early_rsvp"; accepted_at_ms = value.updated_at_ms });
+  };
+
+  func sweepEventRewards() : async () {
+    let authority = rewardsAuthority ?? return;
+    if (sweepingEventRewards) return;
+    sweepingEventRewards := true;
+    try {
+      let points : actor {
+        record_event_reward : shared (Text, Text, Principal, RewardEvents.Subject, Text, ?Text) -> async { #Ok; #Skipped; #Err : Text };
+      } = actor(authority);
+      let count = Nat.min(40, Queue.size(eventRewardJobs));
+      var i = 0;
+      while (i < count) {
+        i += 1;
+        let job = Queue.peekFront(eventRewardJobs) ?? return;
+        let done = label jobCheck : Bool {
+          let event = events.find(func(e) = e.id == job.event) ?? break jobCheck true;
+          if (event.deleted or event.cancelled) break jobCheck true;
+          if (eventFenced(event.id)) break jobCheck false;
+          if (job.action == "duty_points") {
+            if (event.event_type != "game" or not duties.any(func(d) =
+              d.event_id == event.id and d.account_id == job.recipient and d.completed)) break jobCheck true;
+            if (event.ends_at_ms == 0 or nowMs() < event.ends_at_ms + 86_400_000) break jobCheck false;
+          } else if (job.action == "early_rsvp") {
+            // The queue row was written atomically with the canonical member RSVP.
+            if (event.starts_at_ms < job.accepted_at_ms + 259_200_000) break jobCheck true;
+          } else break jobCheck true;
+          let recipient = try { await async { Principal.fromText(job.recipient) } } catch (_) { break jobCheck true };
+          if (removalReceiver.denied(recipient)) break jobCheck true;
+          // Principal parsing can suspend. Recheck the same event revision and duty.
+          if (eventFenced(event.id) or not events.any(func(e) = e == event)) break jobCheck false;
+          if (job.action == "duty_points" and not duties.any(func(d) =
+            d.event_id == event.id and d.account_id == job.recipient and d.completed)) break jobCheck true;
+          let subject : RewardEvents.Subject = switch (job.child) {
+            case (?id) #Child(id);
+            case null #User(job.recipient);
+          };
+          try {
+            switch (await (with timeout = 10) points.record_event_reward(event.club_id, event.id, recipient, subject, job.action, event.team_id)) {
+              case (#Ok or #Skipped) true;
+              case (#Err(_)) false;
+            }
+          } catch (_) { false }
+        };
+        ignore Queue.popFront(eventRewardJobs);
+        if (not done) Queue.pushBack(eventRewardJobs, job);
+      }
+    } finally { sweepingEventRewards := false }
+  };
+
+
   public shared ({ caller }) func set_rsvp(event_id : Text, account_id : Text, state : Text, notes : Text) : async { #Ok : Types.Rsvp; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1186,6 +1262,7 @@ persistent actor class Main(governorInit : Principal) = this {
     rsvps := rsvps.filter(func(item) = not (item.event_id == event_id and item.account_id == account_id and item.child_id == null));
     rsvps := rsvps.concat([value]);
     if (switch (previous) { case (?old) old.state != state; case null true }) ignore queueRsvpNotice(value, caller);
+    scheduleEarlyRsvp(value, previous);
     #Ok(value)
   
     } finally { removalReceiver.leave(caller) };
@@ -1261,6 +1338,7 @@ persistent actor class Main(governorInit : Principal) = this {
     rsvps := rsvps.filter(func(item) = not (item.event_id == event_id and item.account_id == account_id and item.child_id == ?child_id));
     rsvps := rsvps.concat([value]);
     if (switch (previous) { case (?old) old.state != state; case null true }) ignore queueRsvpNotice(value, caller);
+    scheduleEarlyRsvp(value, previous);
     #Ok(value)
   
     } finally { removalReceiver.leave(caller) };
@@ -1425,7 +1503,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if (eventFenced(event_id) or removalReceiver.denied(caller) or not events.any(func(e) = e == event)) return #Err("Event changed");
     let current = duties.find(func(d) = d.event_id == event_id and d.account_id == account_id) ?? return #Err("Duty not found");
     if (current.completed != true) events := events.map(func(e) = if (e.id == event_id) ({ e with revision = e.revision + 1; updated_at_ms = nowMs() }) else e);
-    setDutyCompleted(event_id, account_id, true)
+    let result = setDutyCompleted(event_id, account_id, true);
+    if (rewardsAuthority != null and not current.completed and event.event_type == "game" and not event.deleted and not event.cancelled) {
+      Queue.pushBack(eventRewardJobs, { event = event_id; recipient = account_id; child = null;
+        action = "duty_points"; accepted_at_ms = nowMs() });
+    };
+    result
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -6671,4 +6754,5 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   };
+  transient let _eventRewardTimer = Timer.recurringTimer<system>(#seconds(60), sweepEventRewards);
 };

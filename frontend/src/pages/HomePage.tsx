@@ -1,3 +1,5 @@
+import { useRewardEligibility } from "@/hooks/useRewardEligibility";
+import { redeemClubReward, claimClubReward } from "@/lib/rewardMutations";
 import { readIcpPitchRoster } from '@/lib/pitchEntryRoster';
 import { readGoingGameRsvps } from '@/lib/gameEventReads';
 import { readDiscoveredMiniLeagues } from "@/live/accountDiscovery";
@@ -1137,6 +1139,9 @@ export default function HomePage() {
     }
     return child.ignite_points || 0;
   };
+  const rewardEligibility = useRewardEligibility(user?.id,
+    selectedReward && selectedRewardClubId ? { id: selectedReward.id, club_id: selectedRewardClubId } : null,
+    userChildren.map((child: { id: string }) => child.id));
   // Stable per-attempt idempotency key so retries/double taps can't double-spend.
   const redeemAttemptKeyRef = useRef<string | null>(null);
 
@@ -1148,51 +1153,56 @@ export default function HomePage() {
       idempotencyKey,
     }: { reward: any; forChildId: string | null; idempotencyKey?: string }) => {
       if (useIcpLab) throw new Error("Reward redemption is unavailable in ICP lab mode.");
-      // Single authoritative transaction: authorisation, balance lock, deduction,
-      // redemption row and points history all commit or roll back together.
-      const { data, error } = await (supabase as any).rpc("redeem_club_reward", {
-        _reward_id: reward.id,
-        _child_id: forChildId,
-        _idempotency_key: idempotencyKey ?? null,
-      });
-
-      if (error) throw error;
-
-      const result = (data ?? {}) as {
-        redemption_id: string;
-        reward_id: string;
-        club_id: string;
-        points_spent: number;
-        remaining_points: number;
-        child_id: string | null;
-        child_name: string | null;
-      };
-
-      // Best-effort email — never rolls back the committed redemption.
-      try {
-        const { data: club } = await supabase
-          .from("clubs")
-          .select("name, logo_url")
-          .eq("id", result.club_id)
-          .maybeSingle();
-
-        await supabase.rpc('send_reward_redeemed_email_rpc', {
-          _reward_name: reward.name,
-          _points_spent: result.points_spent,
-          _remaining_points: result.remaining_points,
-          _club_name: club?.name || 'Your Club',
-          _reward_description: reward.description ?? null,
-          _sponsor_name: reward.sponsors?.name ?? null,
-          _show_qr_code: !!reward.show_qr_code,
-          _club_logo_url: club?.logo_url ?? null,
-          _reward_logo_url: reward.logo_url ?? null,
-          _redeemed_for_child_name: result.child_name || null,
+      const requestId = idempotencyKey ?? (redeemAttemptKeyRef.current ??= crypto.randomUUID());
+      return redeemClubReward({
+        clubId: reward.club_id, rewardId: reward.id, childId: forChildId, requestId,
+      }, async () => {
+        // Single authoritative transaction: authorisation, balance lock, deduction,
+        // redemption row and points history all commit or roll back together.
+        const { data, error } = await (supabase as any).rpc("redeem_club_reward", {
+          _reward_id: reward.id,
+          _child_id: forChildId,
+          _idempotency_key: requestId,
         });
-      } catch (emailErr) {
-        console.error("Failed to send reward redeemed email:", emailErr);
-      }
 
-      return result;
+        if (error) throw error;
+
+        const result = (data ?? {}) as {
+          redemption_id: string;
+          reward_id: string;
+          club_id: string;
+          points_spent: number;
+          remaining_points: number;
+          child_id: string | null;
+          child_name: string | null;
+        };
+
+        // Best-effort email — never rolls back the committed redemption.
+        try {
+          const { data: club } = await supabase
+            .from("clubs")
+            .select("name, logo_url")
+            .eq("id", result.club_id)
+            .maybeSingle();
+
+          await supabase.rpc('send_reward_redeemed_email_rpc', {
+            _reward_name: reward.name,
+            _points_spent: result.points_spent,
+            _remaining_points: result.remaining_points,
+            _club_name: club?.name || 'Your Club',
+            _reward_description: reward.description ?? null,
+            _sponsor_name: reward.sponsors?.name ?? null,
+            _show_qr_code: !!reward.show_qr_code,
+            _club_logo_url: club?.logo_url ?? null,
+            _reward_logo_url: reward.logo_url ?? null,
+            _redeemed_for_child_name: result.child_name || null,
+          });
+        } catch (emailErr) {
+          console.error("Failed to send reward redeemed email:", emailErr);
+        }
+
+        return result;
+      });
     },
 
     onSuccess: () => {
@@ -1264,55 +1274,57 @@ export default function HomePage() {
     mutationFn: async (redemption: { id: string; club_id: string; reward_name: string }) => {
       if (useIcpLab) throw new Error("Reward fulfilment is unavailable in ICP lab mode.");
 
-      const { error } = await supabase
-        .from("reward_redemptions")
-        .update({
-          status: "fulfilled",
-          verified_at: new Date().toISOString(),
-          verified_by: user!.id,
-        })
-        .eq("id", redemption.id);
+      return claimClubReward(redemption.club_id, redemption.id, async () => {
+        const { error } = await supabase
+          .from("reward_redemptions")
+          .update({
+            status: "fulfilled",
+            verified_at: new Date().toISOString(),
+            verified_by: user!.id,
+          })
+          .eq("id", redemption.id);
 
-      if (error) throw error;
+        if (error) throw error;
 
-      // Get claimer's name
-      const claimerName = profile?.display_name || "Someone";
+        // Get claimer's name
+        const claimerName = profile?.display_name || "Someone";
 
-      // Notify club admins about the claim
-      const { data: clubAdmins, error: adminsError } = await supabase
-        .from("user_roles")
-        .select("user_id")
-        .eq("club_id", redemption.club_id)
-        .eq("role", "club_admin");
+        // Notify club admins about the claim
+        const { data: clubAdmins, error: adminsError } = await supabase
+          .from("user_roles")
+          .select("user_id")
+          .eq("club_id", redemption.club_id)
+          .eq("role", "club_admin");
 
-      if (adminsError) {
-        throw new RewardNotificationError(
-          `The reward was marked as fulfilled, but administrators could not be notified: ${adminsError.message}`
-        );
-      }
+        if (adminsError) {
+          throw new RewardNotificationError(
+            `The reward was marked as fulfilled, but administrators could not be notified: ${adminsError.message}`
+          );
+        }
 
-      if (clubAdmins && clubAdmins.length > 0) {
-        const notifications = clubAdmins
-          .filter(admin => admin.user_id !== user!.id)
-          .map(admin => ({
-            user_id: admin.user_id,
-            type: "reward_claimed",
-            message: `${claimerName} marked their "${redemption.reward_name}" reward as claimed`,
-            related_id: redemption.id,
-            club_id: redemption.club_id,
-          }));
+        if (clubAdmins && clubAdmins.length > 0) {
+          const notifications = clubAdmins
+            .filter(admin => admin.user_id !== user!.id)
+            .map(admin => ({
+              user_id: admin.user_id,
+              type: "reward_claimed",
+              message: `${claimerName} marked their "${redemption.reward_name}" reward as claimed`,
+              related_id: redemption.id,
+              club_id: redemption.club_id,
+            }));
 
-        if (notifications.length > 0) {
-          const { error: notifyError } = await supabase
-            .from("notifications")
-            .insert(notifications);
-          if (notifyError) {
-            throw new RewardNotificationError(
-              `The reward was marked as fulfilled, but administrator notifications failed: ${notifyError.message}`
-            );
+          if (notifications.length > 0) {
+            const { error: notifyError } = await supabase
+              .from("notifications")
+              .insert(notifications);
+            if (notifyError) {
+              throw new RewardNotificationError(
+                `The reward was marked as fulfilled, but administrator notifications failed: ${notifyError.message}`
+              );
+            }
           }
         }
-      }
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["pending-redemptions-home"] });
@@ -2452,6 +2464,9 @@ export default function HomePage() {
               confirmRedeemDialogOpen,
               selectedRedeemFor,
               redeemPending: redeemMutation.isPending,
+              rewardEligibility: rewardEligibility.isIcp ? rewardEligibility.data ?? null : undefined,
+              rewardEligibilityError: rewardEligibility.isIcp && rewardEligibility.isError,
+              onRetryEligibility: () => void rewardEligibility.refetch(),
               hasProAccess,
               userRoles,
               userClubs,

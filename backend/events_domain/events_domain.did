@@ -1259,6 +1259,11 @@ type Main =
        Err: text;
        Ok: vec text;
      });
+   read_reward_event: (club: text, id: text) ->
+    (opt record {
+           team_id: opt text;
+           winner: opt text;
+         });
    read_shared_board: (club: text, team: text) ->
     (variant {
        Err: text;

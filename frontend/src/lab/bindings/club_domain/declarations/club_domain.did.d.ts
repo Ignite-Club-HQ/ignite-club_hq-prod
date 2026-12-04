@@ -15,6 +15,16 @@ export interface AcceptedInvite {
   'invited_user_id' : string,
   'accepted_at_ms' : bigint,
 }
+export interface Access {
+  'member' : boolean,
+  'team_active' : boolean,
+  'premium' : boolean,
+  'subject_member' : boolean,
+  'guardian_recipient' : [] | [Principal],
+  'guardian' : boolean,
+  'roles' : Array<[string, [] | [string]]>,
+  'team_member' : boolean,
+}
 export interface Account {
   'id' : string,
   'legacy_subject' : Principal,
@@ -1862,6 +1872,14 @@ export interface Main {
     { 'Ok' : { 'stores' : Array<Principal>, 'active' : boolean } } |
       { 'Err' : string }
   >,
+  'read_reward_access' : ActorMethod<
+    [Principal, string, Subject, [] | [string]],
+    [] | [Access]
+  >,
+  'read_reward_child_access_batch' : ActorMethod<
+    [Principal, string, Array<string>, [] | [string]],
+    [] | [Array<[string, boolean]>]
+  >,
   'read_season_club' : ActorMethod<
     [string],
     { 'Ok' : [] | [string] } |
@@ -2865,6 +2883,8 @@ export interface State {
   'roles' : Array<AccountRole>,
   'next_challenge' : bigint,
 }
+export type Subject = { 'User' : string } |
+  { 'Child' : string };
 export interface Submission {
   'ciphertext' : Uint8Array,
   'recipient' : Principal,

@@ -69,6 +69,12 @@ export const idlFactory = ({ IDL }) => {
     'created_at_ms' : IDL.Nat64,
     'club_id' : IDL.Text,
   });
+  const CommentReaction = IDL.Record({
+    'kind' : IDL.Text,
+    'user' : IDL.Principal,
+    'asset_id' : IDL.Text,
+    'comment_id' : IDL.Text,
+  });
   const GalleryChatCard = IDL.Record({
     'id' : IDL.Text,
     'uploader_id' : IDL.Principal,
@@ -98,6 +104,7 @@ export const idlFactory = ({ IDL }) => {
     'assets' : IDL.Vec(Asset),
     'governor' : IDL.Principal,
     'comments' : IDL.Vec(Comment),
+    'comment_reactions' : IDL.Opt(IDL.Vec(CommentReaction)),
     'galleryChatCards' : IDL.Vec(GalleryChatCard),
     'reactions' : IDL.Vec(Reaction),
     'roles' : IDL.Vec(RoleGrant),
@@ -238,6 +245,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Text, IDL.Opt(Cursor), IDL.Nat],
         [Result],
         ['query'],
+      ),
+    'list_comment_reactions' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Vec(CommentReaction), 'Err' : IDL.Text })],
+        [],
       ),
     'list_comments' : IDL.Func([IDL.Text], [IDL.Vec(Comment)], ['query']),
     'list_gallery_chat_cards' : IDL.Func(
@@ -403,6 +415,11 @@ export const idlFactory = ({ IDL }) => {
     'set_blob_ref' : IDL.Func(
         [IDL.Text, IDL.Opt(BlobRef)],
         [IDL.Variant({ 'Ok' : Asset, 'Err' : IDL.Text })],
+        [],
+      ),
+    'set_comment_reaction' : IDL.Func(
+        [IDL.Text, IDL.Opt(IDL.Text)],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'set_gallery_authorities' : IDL.Func(

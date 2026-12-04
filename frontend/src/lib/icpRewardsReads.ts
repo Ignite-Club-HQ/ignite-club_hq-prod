@@ -30,9 +30,10 @@ export async function liveMyRewardClubIds(ctx: FeatureBackendContext): Promise<s
     if (g.club[0]) ids.add(g.club[0]);
     else if (g.team[0]) teamIds.add(g.team[0]);
   }
-  const { values: teams } = await settleAll(
+  const { values: teams, failed } = await settleAll(
     [...teamIds].map((t) => rewardRead(readMembershipInScope(ctx, { teamId: t }, scoped => getLiveTeam(scoped, t)), 'Reward team')),
   );
+  if (failed) throw new Error("Some club memberships could not be loaded. Please try again.");
   for (const t of teams) {
     const clubId = (t[0] as { club_id?: string } | undefined)?.club_id;
     if (clubId) ids.add(clubId);
@@ -53,7 +54,7 @@ export async function liveRewardClubs(
   ctx: FeatureBackendContext,
   clubIds: string[],
 ): Promise<LiveRewardClub[]> {
-  const { values: rows } = await settleAll(
+  const { values: rows, failed } = await settleAll(
     clubIds.map(async (id) => {
       const [profile, settings, hasPro] = await Promise.all([
         rewardRead(readMembershipInScope(ctx, { clubId: id }, scoped => getLiveClubProfile(scoped, id)), 'Reward club'),
@@ -74,6 +75,7 @@ export async function liveRewardClubs(
       } satisfies LiveRewardClub;
     }),
   );
+  if (failed) throw new Error("Some reward clubs could not be loaded. Please try again.");
   return rows.filter((r): r is LiveRewardClub => !!r);
 }
 
@@ -132,27 +134,32 @@ async function clubNameMap(ctx: FeatureBackendContext, clubIds: string[]) {
   return m;
 }
 
-/** Points history for the caller across one club or all of their clubs, newest first. */
-export async function liveMyPointsHistory(
+/** Points history for the caller across one club or all memberships. */
+export async function liveMyPointsHistoryPage(
   ctx: FeatureBackendContext,
   userId: string,
   clubFilter: string | null,
-  limit = 100,
+  offsets: Record<string, number> | null,
+  limit: number,
 ) {
-  const clubIds = clubFilter ? [clubFilter] : await liveMyRewardClubIds(ctx);
+  const clubIds = offsets ? Object.keys(offsets) : clubFilter ? [clubFilter] : await liveMyRewardClubIds(ctx);
   const [pages, names] = await Promise.all([
-    settleAll(
-      clubIds.map((id) =>
-        rewardRead(readPointsInClub(ctx, id, scoped => listLivePointsHistory(scoped, id, subjectForUser(userId), 0, limit)), 'Points history'),
-      ),
-    ).then((r) => r.values),
+    settleAll(clubIds.map(async (id) => {
+      const offset = offsets?.[id] ?? 0;
+      const page = await rewardRead(readPointsInClub(ctx, id, scoped =>
+        listLivePointsHistory(scoped, id, subjectForUser(userId), offset, limit)), 'Points history');
+      return { id, offset, page };
+    })),
     clubNameMap(ctx, clubIds),
   ]);
-  return pages
-    .flatMap((p) => p?.items ?? [])
-    .sort((a, b) => Number(b.created_at_ms) - Number(a.created_at_ms))
-    .slice(0, limit)
-    .map((entry) => ({
+  const next = Object.fromEntries(pages.values.flatMap(({ id, offset, page }) => {
+    const nextOffset = offset + page.items.length;
+    return page.items.length && nextOffset < Number(page.total) ? [[id, nextOffset] as const] : [];
+  }));
+  return {
+    next: Object.keys(next).length ? next : null,
+    partialFailure: pages.failed > 0,
+    items: pages.values.flatMap(({ page }) => page.items).map((entry) => ({
       id: entry.id,
       amount: entry.amount,
       balance_after: entry.balance_after,
@@ -162,7 +169,8 @@ export async function liveMyPointsHistory(
       created_at: new Date(Number(entry.created_at_ms)).toISOString(),
       club_id: entry.club_id,
       clubs: names.has(entry.club_id) ? { name: names.get(entry.club_id) ?? "" } : null,
-    }));
+    })),
+  };
 }
 
 /**

@@ -1,3 +1,5 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import RewardEvents "../../shared/RewardEvents";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -1972,6 +1974,37 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  transient let engagementPoints = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Messaging)) {
+    case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER");
+  };
+  transient var chatEngagementDay : Nat64 = 0;
+  transient var chatEngagementScopes = Map.empty<(Text, Principal), Bool>();
+
+  func recordChatEngagement(conversation : Types.Conversation, message : Types.Message) : async () {
+    let points = engagementPoints ?? return;
+    switch (inferConversationKind(conversation)) {
+      case ("club" or "team" or "group") {};
+      case (_) return;
+    };
+    let day = message.created_at_ms / 86_400_000;
+    if (day != chatEngagementDay) {
+      chatEngagementDay := day;
+      chatEngagementScopes := Map.empty<(Text, Principal), Bool>();
+    };
+    let scope = (conversation.id, message.sender);
+    let compareScope = func(a : (Text, Principal), b : (Text, Principal)) : { #less; #equal; #greater } {
+      switch (Text.compare(a.0, b.0)) { case (#equal) Principal.compare(a.1, b.1); case (order) order }
+    };
+    if (Map.get(chatEngagementScopes, compareScope, scope) != null) return;
+    let tracked = Map.size(chatEngagementScopes) < 20_000;
+    if (tracked) Map.add(chatEngagementScopes, compareScope, scope, true);
+    let service : actor { record_engagement : shared (Text, Principal, RewardEvents.Engagement, Text, Text, Nat64) -> async { #Ok; #Err : Text } } = actor(points);
+    let result = try {
+      await (with timeout = 10) service.record_engagement(conversation.club_id, message.sender, #Chat, conversation.id, message.id, message.created_at_ms)
+    } catch (_) { #Err("Engagement service unavailable") };
+    if (tracked and chatEngagementDay == day and result != #Ok) Map.remove(chatEngagementScopes, compareScope, scope);
+  };
+
   func sendAs(caller : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text, mentions : [Principal]) : async* { #Ok : Types.Message; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -2053,6 +2086,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?i) {
         let posted = postMessage(i, caller, body, idempotency_key, attachment, reply_to_id);
         ignore fanOutChatNotifyWithMentions(posted, mentions);
+        if (engagementPoints != null) ignore recordChatEngagement(conversations[i], posted);
         ignore fanOutWsPokeForMessage(posted);
         #Ok(posted)
       };

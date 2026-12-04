@@ -1822,6 +1822,18 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Text), 'Err' : IDL.Text })],
         [],
       ),
+    'read_reward_event' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [
+          IDL.Opt(
+            IDL.Record({
+              'winner' : IDL.Opt(IDL.Text),
+              'team_id' : IDL.Opt(IDL.Text),
+            })
+          ),
+        ],
+        [],
+      ),
     'read_shared_board' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Opt(ActiveGame), 'Err' : IDL.Text })],

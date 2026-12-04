@@ -422,6 +422,10 @@ type Main =
     DigestSource, chat_scope_id: text, message_created_at_ms: nat64,
     classification: DigestClassification, summary: text, topic: opt text,
     mentions: vec text, provider: opt text) -> (DigestResult);
+   record_reward_notice: (id: text) -> (variant {
+                                          Err: text;
+                                          Ok;
+                                        });
    recover: () -> (ResultNat16);
    register_browser_push_test: (token: text, id: text) ->
     (variant {

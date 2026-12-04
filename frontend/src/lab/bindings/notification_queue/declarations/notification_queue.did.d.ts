@@ -298,6 +298,11 @@ export interface Main {
     ],
     DigestResult
   >,
+  'record_reward_notice' : ActorMethod<
+    [string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'recover' : ActorMethod<[], ResultNat16>,
   'register_browser_push_test' : ActorMethod<
     [string, string],

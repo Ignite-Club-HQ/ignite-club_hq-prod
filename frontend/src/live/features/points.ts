@@ -244,6 +244,21 @@ export async function getLiveLeaderboard(
   );
 }
 
+export async function getLiveRewardEligibility(ctx: FeatureBackendContext, clubId: string, rewardId: string, childIds: string[]) {
+  const a = await actor(ctx);
+  return unwrapCandid(a.read_reward_eligible_subjects(clubId, rewardId, childIds), "Verify reward eligibility");
+}
+
+export async function readLiveLeaderboardOptOut(ctx: FeatureBackendContext) {
+  const a = await actor(ctx);
+  return unwrapCandid(a.read_leaderboard_opt_out(), "Read leaderboard privacy");
+}
+
+export async function saveLiveLeaderboardOptOut(ctx: FeatureBackendContext, hidden: boolean) {
+  const a = await actor(ctx);
+  return unwrapCandid(a.set_leaderboard_opt_out(hidden), "Save leaderboard privacy");
+}
+
 export async function listLivePointsHistory(
   ctx: FeatureBackendContext,
   clubId: string,
@@ -475,23 +490,16 @@ export async function computeLiveTeamLeaderboard(
   window: string,
 ): Promise<LiveTeamLeaderboardRow[]> {
   const { listLiveTeams } = await import("./club");
-  const [teams, userEntries, childEntries] = await Promise.all([
-    listLiveTeams(ctx, clubId).then((rows) => rows.filter((t) => !t.deleted_at_ms.length)),
-    getLiveLeaderboard(ctx, clubId, "User", window, 1000),
-    getLiveLeaderboard(ctx, clubId, "Child", window, 1000),
-  ]);
-  const userPoints = new Map(userEntries.map((e) => [e.subject_id, e.points]));
-  const childPoints = new Map(childEntries.map((e) => [e.subject_id, e.points]));
-
-  const rows = await Promise.all(
-    teams.map(async (team) => {
-      const { userIds, childIds } = await liveTeamRosterSubjectIds(ctx, clubId, team.id);
-      const points =
-        userIds.reduce((sum, id) => sum + (userPoints.get(id) ?? 0), 0) +
-        childIds.reduce((sum, id) => sum + (childPoints.get(id) ?? 0), 0);
-      return { team_id: team.id, team_name: team.name, points };
-    }),
-  );
+  const teams = (await listLiveTeams(ctx, clubId)).filter((t) => !t.deleted_at_ms.length);
+  const rosters = await Promise.all(teams.map((team) => liveTeamRosterSubjectIds(ctx, clubId, team.id)));
+  const { userPoints, childPoints } = await getLiveRosterScores(ctx, clubId, window,
+    [...new Set(rosters.flatMap((r) => r.userIds))], [...new Set(rosters.flatMap((r) => r.childIds))]);
+  const rows = teams.map((team, index) => {
+    const { userIds, childIds } = rosters[index];
+    const points = userIds.reduce((sum, id) => sum + (userPoints.get(id) ?? 0), 0)
+      + childIds.reduce((sum, id) => sum + (childPoints.get(id) ?? 0), 0);
+    return { team_id: team.id, team_name: team.name, points };
+  });
 
   return rows.sort((a, b) => b.points - a.points);
 }
@@ -508,13 +516,25 @@ export async function computeLiveTeamMemberLeaderboard(
   window: string,
 ): Promise<LeaderboardEntry[]> {
   const { userIds, childIds } = await liveTeamRosterSubjectIds(ctx, clubId, teamId);
-  const wantedUsers = new Set(userIds);
-  const wantedChildren = new Set(childIds);
-  const [userEntries, childEntries] = await Promise.all([
-    getLiveLeaderboard(ctx, clubId, "User", window, 1000),
-    getLiveLeaderboard(ctx, clubId, "Child", window, 1000),
-  ]);
-  return [...userEntries.filter((e) => wantedUsers.has(e.subject_id)), ...childEntries.filter((e) => wantedChildren.has(e.subject_id))].sort(
-    (a, b) => b.points - a.points,
-  );
+  const { userPoints, childPoints } = await getLiveRosterScores(ctx, clubId, window, userIds, childIds);
+  const entries = [...userPoints, ...childPoints].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  return entries.map(([subject_id, points], index) => ({
+    subject_id, points, rank: BigInt(index + 1), total: BigInt(entries.length), hidden: false,
+  }));
+}
+
+async function getLiveRosterScores(ctx: FeatureBackendContext, clubId: string, window: string, userIds: string[], childIds: string[]) {
+  const a = await actor(ctx);
+  const userPoints = new Map<string, number>();
+  const childPoints = new Map<string, number>();
+  for (let start = 0; start < Math.max(userIds.length, childIds.length); start += 250) {
+    const rows = await unwrapCandid(a.read_team_reward_scores(
+      clubId, window, userIds.slice(start, start + 250), childIds.slice(start, start + 250),
+    ), "Get team reward scores");
+    for (const [kind, scores] of rows) {
+      const target = kind === "user" ? userPoints : childPoints;
+      for (const [id, points] of scores) target.set(id, points);
+    }
+  }
+  return { userPoints, childPoints };
 }

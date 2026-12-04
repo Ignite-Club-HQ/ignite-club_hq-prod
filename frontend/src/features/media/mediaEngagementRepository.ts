@@ -12,6 +12,8 @@ import {
   addLiveReaction,
   deleteLiveComment,
   listLiveReactions,
+  listLiveCommentReactions,
+  setLiveCommentReaction,
   removeLiveReaction,
 } from "@/live/features/media";
 
@@ -119,14 +121,10 @@ export interface MediaCommentReaction {
   reaction_type: string;
 }
 
-/**
- * Reactions on a photo comment. The media canister has no
- * reactions-on-comments API, so the ICP branch returns none rather than
- * touching Supabase; the comment reaction UI is hidden in ICP mode.
- */
 export async function listMediaCommentReactions(
   commentId: string,
   client: IgniteSupabaseClient = supabase,
+  clubId?: string | null,
 ): Promise<MediaCommentReaction[]> {
   return withFeatureBackend("media", {
     supabase: async () => {
@@ -137,9 +135,23 @@ export async function listMediaCommentReactions(
       if (error) throw error;
       return (data ?? []) as MediaCommentReaction[];
     },
-    // ICP comments carry no reactions yet; no club data is read.
-    icp: async () => [] as MediaCommentReaction[],
-  }, { shared: "app" });
+    icp: async (ctx) => {
+      if (!clubId) throw new Error("Missing club for comment reactions");
+      const rows = await listLiveCommentReactions(ctx, commentId);
+      return rows.map(row => ({
+        id: `${commentId}:${row.user.toText()}`,
+        user_id: row.user.toText(),
+        reaction_type: row.kind,
+      }));
+    },
+  }, clubId ? { clubId } : { shared: "app" });
+}
+
+export async function setIcpMediaCommentReaction(clubId: string, commentId: string, kind: string | null) {
+  return withFeatureBackend("media", {
+    supabase: async () => { throw new Error("ICP comment reaction requires an ICP club"); },
+    icp: ctx => setLiveCommentReaction(ctx, commentId, kind),
+  }, writeOnce({ clubId }));
 }
 
 export async function deleteMediaComment(

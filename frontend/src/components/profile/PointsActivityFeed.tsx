@@ -41,7 +41,10 @@ interface PointsActivityFeedProps {
   onOpenChange: (open: boolean) => void;
   loading: boolean;
   error?: boolean;
+  partialFailure?: boolean;
   onRetry?: () => void;
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
   items: PointsActivityItem[];
   balance: number;
   earned: number;
@@ -103,7 +106,10 @@ export function PointsActivityFeed({
   onOpenChange,
   loading,
   error,
+  partialFailure,
   onRetry,
+  onLoadMore,
+  loadingMore,
   items,
   balance,
   earned,
@@ -282,6 +288,17 @@ export function PointsActivityFeed({
                 <p className="text-sm font-medium">No activity yet</p>
                 <p className="text-xs mt-1">RSVP to events, chat with your team, or share photos to start earning.</p>
               </div>
+            )}
+            {partialFailure && (
+              <div role="alert" className="text-center text-sm">
+                <p>Some clubs’ points history could not be loaded.</p>
+                <Button variant="ghost" size="sm" onClick={onRetry}>Try again</Button>
+              </div>
+            )}
+            {onLoadMore && !error && (showAll || items.length <= 5) && (
+              <Button variant="outline" size="sm" className="w-full" onClick={onLoadMore} disabled={loadingMore}>
+                {loadingMore ? "Loading more activity…" : "Load more activity"}
+              </Button>
             )}
           </CardContent>
         </CollapsibleContent>

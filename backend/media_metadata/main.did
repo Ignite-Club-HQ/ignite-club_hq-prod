@@ -1,7 +1,9 @@
-type State = 
+type State =
  record {
+   albums: vec Album;
    assets: vec Asset;
    capabilities: vec Capability;
+   comment_reactions: opt vec CommentReaction;
    comments: vec Comment;
    galleryChatCards: vec GalleryChatCard;
    governor: principal;
@@ -9,26 +11,26 @@ type State =
    roles: vec RoleGrant;
    schema: nat32;
  };
-type RoleGrant = 
+type RoleGrant =
  record {
    club_id: opt text;
    role: text;
    team_id: opt text;
    user: principal;
  };
-type Result = 
+type Result =
  variant {
    Err: text;
    Ok: Page__1;
  };
-type Request = 
+type Request =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type Reference = 
+type Reference =
  record {
    content_hash: opt text;
    path: opt text;
@@ -36,33 +38,33 @@ type Reference =
    store: opt text;
    url: text;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request;
  };
-type Reaction = 
+type Reaction =
  record {
    asset_id: text;
    created_at_ms: nat64;
    kind: text;
    user: principal;
  };
-type Page__1 = 
+type Page__1 =
  record {
    assets: vec Asset;
    next: opt Cursor;
    scanned: nat;
  };
-type Page = 
+type Page =
  record {
    next: opt nat;
    references: vec Reference;
    revision: nat;
    scanned: nat;
  };
-type Main = 
+type Main =
  service {
    addBulkAccessPrincipal: ("principal": principal) ->
     (variant {
@@ -145,6 +147,11 @@ type Main =
    list_assets: (club_id: text) -> (vec Asset) query;
    list_assets_page: (club_id: text, cursor: opt Cursor, limit: nat) ->
     (Result) query;
+   list_comment_reactions: (comment_id: text) ->
+    (variant {
+       Err: text;
+       Ok: vec CommentReaction;
+     });
    list_comments: (asset_id: text) -> (vec Comment) query;
    list_gallery_chat_cards: (club_id: text, team_id: text) ->
     (vec GalleryChatCard) query;
@@ -178,6 +185,11 @@ type Main =
    read_account_list_gallery_chat_cards: (club_id: text, team_id: text) ->
     (vec GalleryChatCard);
    read_account_list_reactions: (asset_id: text) -> (vec Reaction);
+   read_account_protection_configuration: () ->
+    (variant {
+       Err: text;
+       Ok: Configuration;
+     });
    read_account_removal_drain: (request: Request) ->
     (variant {
        Err: text;
@@ -209,7 +221,7 @@ type Main =
                                                Err: text;
                                                Ok: nat;
                                              });
-   register_asset: (club_id: text, kind: text, mime: text, checksum: 
+   register_asset: (club_id: text, kind: text, mime: text, checksum:
     text, storage_path: text, visibility: text, expires_at_ms: nat64) ->
     (variant {
        Err: text;
@@ -258,6 +270,11 @@ type Main =
        Err: text;
        Ok: Asset;
      });
+   set_comment_reaction: (comment_id: text, kind: opt text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    set_gallery_authorities: (club: principal, vault: principal) ->
     (variant {
        Err: text;
@@ -274,7 +291,7 @@ type Main =
        Ok;
      });
  };
-type GalleryChatCard = 
+type GalleryChatCard =
  record {
    club_id: text;
    created_at_ms: nat64;
@@ -291,13 +308,29 @@ type GalleryChatCard =
    updated_at_ms: nat64;
    uploader_id: principal;
  };
-type Cursor = 
+type Cursor =
  record {
    before: text;
    club_id: text;
    revision: nat;
  };
-type Comment = 
+type Configuration =
+ record {
+   admission_required: bool;
+   authority: opt principal;
+   protocol: nat32;
+   receiver: principal;
+   rehearsal: bool;
+   removal_enabled: bool;
+ };
+type CommentReaction =
+ record {
+   asset_id: text;
+   comment_id: text;
+   kind: text;
+   user: principal;
+ };
+type Comment =
  record {
    asset_id: text;
    author: principal;
@@ -307,7 +340,7 @@ type Comment =
    id: text;
    reply_to_id: opt text;
  };
-type Capability = 
+type Capability =
  record {
    action: text;
    allowed: bool;
@@ -316,13 +349,13 @@ type Capability =
    owner: principal;
    purpose: text;
  };
-type BlobRef = 
+type BlobRef =
  record {
    canister: text;
    content_hash: text;
    path: text;
  };
-type Asset = 
+type Asset =
  record {
    album_id: opt text;
    blob_ref: opt BlobRef;
@@ -346,5 +379,14 @@ type Asset =
    storage_path: text;
    team_id: opt text;
    visibility: text;
+ };
+type Album =
+ record {
+   club_id: text;
+   cover_asset_id: opt text;
+   created_at_ms: nat64;
+   created_by: principal;
+   id: text;
+   title: text;
  };
 service : (governorInit: principal) -> Main

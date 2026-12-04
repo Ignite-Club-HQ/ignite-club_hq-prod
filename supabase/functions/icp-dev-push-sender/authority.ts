@@ -11,10 +11,13 @@ const TITLES: Record<string, string> = {
   message_chat: 'New message', message_mention: 'You were mentioned', message_reply: 'New reply to you', event_invite: 'New event', event_updated: 'Event updated', event_note: 'Event note', duty_assigned: 'Duty assigned', role_assigned: 'New role', reward_redeemed: 'Reward redeemed', event_reminder: 'Event reminder',
   event_cancelled: 'Event cancelled', duty_reminder: 'Duty reminder', duty_completed: 'Duty completed',
   photo_prompt_reminder: 'Add your photos', event_points_reminder: 'Event points', photo_uploaded: 'New photos',
-  photo_comment: 'New comment', photo_reaction: 'New reaction', comment_reply: 'New reply', club_news: 'Club news',
-  payment_reminder: 'Payment reminder', competition_broadcast: 'Competition update', schedule_refresh: 'Schedule updated',
+  photo_comment: 'New comment', photo_reaction: 'New reaction', comment_reaction: 'New comment reaction', comment_reply: 'New reply', club_news: 'Club news',
+  payment_reminder: 'Payment reminder', competition_broadcast: 'Competition update',
   club_invite: 'Club invitation', team_invite: 'Team invitation', membership_removed: 'Membership update',
   role_removed: 'Role update', message_reaction: 'New reaction', rsvp_update: 'RSVP update', join_request: 'Join request', join_request_approved: 'Join request approved',
+  points_awarded: 'Points awarded', early_rsvp_points: 'Early RSVP points', duty_points: 'Duty points',
+  attendance_points: 'Attendance points', reward_claimed: 'Reward claimed', reward_unlocked: 'Reward unlocked',
+  streak_bonus: 'Streak bonus', streak_progress: 'Streak update', leaderboard_update: 'Leaderboard update',
   join_request_declined: 'Join request declined', pitch_board_substitution: 'Sub due',
 };
 
@@ -40,6 +43,10 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       if ('Err' in result) throw new Error('ICP native reservation refused');
       const row = result.Ok[0];
       if (!row) return undefined;
+      if (row.kind === 'schedule_refresh') {
+        if ('Err' in await actor.settle_native_push(row.receipt, 'held')) throw new Error('Could not hold internal ICP notification');
+        return undefined;
+      }
       // Keep the same account-bound navigation convention as existing ICP push.
       let url = '/notifications';
       const related = row.related_id[0];
@@ -61,9 +68,10 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       else if (row.kind === 'club_invite' && related) url = `/clubs/${encodeURIComponent(related)}`;
       else if (row.kind === 'team_invite' && related) url = `/teams/${encodeURIComponent(related)}`;
       else if (row.kind === 'photo_prompt_reminder' && related) url = `/media?event=${encodeURIComponent(related)}&upload=1`;
-      else if (['photo_uploaded', 'photo_reaction', 'photo_comment', 'comment_reply'].includes(row.kind) && related) {
-        url = `/media?photo=${encodeURIComponent(related)}${['photo_comment', 'comment_reply'].includes(row.kind) ? '&comments=1' : ''}`;
-      }
+      else if (['photo_uploaded', 'photo_reaction', 'photo_comment', 'comment_reply', 'comment_reaction'].includes(row.kind) && related) {
+        url = `/media?photo=${encodeURIComponent(related)}${['photo_comment', 'comment_reply', 'comment_reaction'].includes(row.kind) ? '&comments=1' : ''}`;
+      } else if (row.kind === 'leaderboard_update' || row.kind.startsWith('streak_')) url = '/leaderboard';
+      else if (row.kind.startsWith('reward_') || ['points_awarded', 'early_rsvp_points', 'duty_points', 'attendance_points'].includes(row.kind)) url = '/profile?section=points-history';
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {

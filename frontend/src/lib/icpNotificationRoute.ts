@@ -96,6 +96,23 @@ export async function getIcpNotificationRoute(
   if (kind.startsWith("join_request")) {
     return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
   }
+  switch (kind) {
+    case "points_awarded":
+    case "early_rsvp_points":
+    case "attendance_points":
+    case "duty_points":
+    case "reward_redeemed":
+    case "reward_claimed":
+    case "reward_available":
+    case "player_of_match":
+      return "/profile?section=points-history";
+    case "leaderboard_update":
+    case "streak_progress":
+    case "streak_bonus":
+    case "reward_proximity":
+    case "reward_unlocked":
+      return "/leaderboard";
+  }
   if (!relatedId) return FALLBACK;
   if (kind.startsWith("pitch_board")) {
     if (relatedId.startsWith("evt-")) return `/events/${encodeURIComponent(relatedId)}`;

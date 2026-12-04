@@ -1,3 +1,5 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -492,7 +494,8 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func categoryAllowed(prefs : Types.Preferences, kind : Text) : Bool {
-    if (Text.startsWith(kind, #text "message")) { prefs.messages_enabled }
+    if (RewardEvents.rewardKind(kind)) { prefs.rewards_enabled }
+    else if (Text.startsWith(kind, #text "message")) { prefs.messages_enabled }
     else if (Text.startsWith(kind, #text "event") or Text.startsWith(kind, #text "duty_") or kind == "rsvp" or Text.startsWith(kind, #text "rsvp_")) { prefs.events_enabled }
     else if (Text.startsWith(kind, #text "media") or Text.startsWith(kind, #text "photo_") or Text.startsWith(kind, #text "comment_")) { prefs.media_enabled }
     else if (Text.startsWith(kind, #text "membership") or Text.startsWith(kind, #text "role_") or
@@ -500,8 +503,6 @@ persistent actor class Main(governorInit : Principal) = this {
       kind == "club_join" or kind == "team_join" or kind == "invite_accepted") { prefs.membership_enabled }
     else if (Text.startsWith(kind, #text "pitch_board")) { prefs.pitch_board_enabled }
     else if (Text.startsWith(kind, #text "admin")) { prefs.admin_enabled }
-    else if (Text.startsWith(kind, #text "reward") or kind == "points_awarded" or kind == "early_rsvp_points" or
-      kind == "streak" or kind == "leaderboard_update") { prefs.rewards_enabled }
     else if (Text.startsWith(kind, #text "pom")) { prefs.pom_enabled }
     else if (Text.startsWith(kind, #text "player_of_match")) { prefs.pom_enabled }
     else { true }
@@ -550,6 +551,57 @@ persistent actor class Main(governorInit : Principal) = this {
     };
   };
 
+  var settledRewardNotices : Map.Map<Text, Bool>;
+  transient let rewardsAuthority = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Queue)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER") };
+
+  // The caller supplies only an opaque ID. The paired points service returns
+  // the immutable receipt written with the ledger or redemption transition.
+  public shared ({ caller }) func record_reward_notice(id : Text) : async { #Ok; #Err : Text } {
+    if (rewardsAuthority != ?caller.toText() or id == "" or id.size() > 180)
+      return #Err("Trusted reward receipt required");
+    if (Map.get(settledRewardNotices, Text.compare, id) == ?true) return #Ok;
+    let points : actor { read_reward_notice : shared Text -> async ?RewardEvents.Notice } = actor(caller.toText());
+    let receipt = (try { await (with timeout = 10) points.read_reward_notice(id) } catch (_) { null })
+      ?? return #Err("Reward receipt unavailable");
+    if (receipt.id != id or not RewardEvents.receiptKind(receipt.kind) or Principal.isAnonymous(receipt.recipient)
+      or not valid(receipt.club) or isFenced(receipt.club)) return #Err("Invalid reward receipt");
+    let authority = clubDomainCanister ?? return #Err("Membership authority unavailable");
+    let clubs : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(authority.toText());
+    let member = try { await (with timeout = 10) clubs.read_has_club_membership(receipt.recipient, receipt.club) }
+      catch (_) { return #Err("Could not verify reward recipient") };
+    if (clubDomainCanister != ?authority or isFenced(receipt.club)) return #Err("Reward scope changed");
+    let user = receipt.recipient.toText();
+    if (Map.get(settledRewardNotices, Text.compare, id) == ?true) return #Ok;
+    let permitted = if (openCloudProdNativeQueue and member) {
+      try { (await usersWithPreferences([user], receipt.kind)).size() != 0 }
+      catch (_) { return #Err("Notification preferences unavailable") }
+    } else recipientAllowed(user, receipt.kind);
+    if (clubDomainCanister != ?authority or isFenced(receipt.club)) return #Err("Reward scope changed");
+    if (Map.get(settledRewardNotices, Text.compare, id) == ?true) return #Ok;
+    if (not member or not permitted or recipientFenced(user)) {
+      Map.add(settledRewardNotices, Text.compare, id, true);
+      return #Ok;
+    };
+    let noticeId = "reward:" # id;
+    switch (get(noticeId)) {
+      case (?n) {
+        if (n.user != user or n.club != receipt.club or n.kind != receipt.kind or n.body != receipt.body)
+          return #Err("Reward receipt conflict");
+        return #Ok;
+      };
+      case null {};
+    };
+    let notification : Types.Notification = {
+      id = noticeId; user; club = receipt.club; kind = receipt.kind; body = receipt.body;
+      idempotency_key = noticeId; status = #Pending; attempts = 0; next_attempt_ms = 0;
+      read = false; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    };
+    items := items.concat([notification]);
+    Map.add(settledRewardNotices, Text.compare, id, true);
+    if (not openCloudDevNativeQueue) wakeNativeSender<system>();
+    #Ok
+  };
+
   public shared ({ caller }) func enqueue(
     id : Text,
     user : Text,
@@ -561,12 +613,14 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
+    if (RewardEvents.privilegedKind(kind) or Text.startsWith(id, #text "reward:") or Text.startsWith(key, #text "reward:"))
+      return #Err("Trusted reward receipt required");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (openCloudProdNativeQueue and prodNativeKind(kind) and not trustedService) return #Err("Trusted notification authority required");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
-    if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
+    if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply" or kind == "comment_reaction") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Club is temporarily locked for a transfer");
     authenticated(caller);
@@ -631,12 +685,13 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
+    if (RewardEvents.privilegedKind(kind) or Text.startsWith(key_prefix, #text "reward:")) return #Err("Trusted reward receipt required");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if (openCloudProdNativeQueue and prodNativeKind(kind) and not trustedService and not Text.startsWith(kind, #text "pitch_board_")) return #Err("Trusted notification authority required");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
-    if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
+    if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply" or kind == "comment_reaction") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Club is temporarily locked for a transfer");
     authenticated(caller);
@@ -953,7 +1008,7 @@ persistent actor class Main(governorInit : Principal) = this {
       while (scanned < Nat.min(count, 200) and candidates.size() < Nat16.toNat(limit)) {
         let index = (rehearsalClaimCursor + scanned) % count;
         let item = items[index];
-        if (item.status == #Pending and item.next_attempt_ms <= now_ms and not isFenced(item.club)) candidates := candidates.concat([item]);
+        if (item.status == #Pending and item.kind != "schedule_refresh" and item.next_attempt_ms <= now_ms and not isFenced(item.club)) candidates := candidates.concat([item]);
         scanned += 1;
       };
       if (count > 0) rehearsalClaimCursor := (rehearsalClaimCursor + scanned) % count;
@@ -1924,11 +1979,12 @@ persistent actor class Main(governorInit : Principal) = this {
     kind == "native_test" or Text.startsWith(id, #text "chat-encrypted-") or Text.startsWith(key, #text "encrypted-")
   };
   func prodNativeKind(kind : Text) : Bool {
+    if (RewardEvents.receiptKind(kind)) return true;
     switch (kind) {
       case ("native_test" or "message_chat" or "message_mention" or "message_reply" or "message_reaction" or
         "event_invite" or "event_updated" or "event_cancelled" or "event_reminder" or "event_view_reminder" or
         "event_note" or "event_points_reminder" or "rsvp_update" or "duty_assigned" or "duty_completed" or "duty_reminder" or
-        "photo_prompt_reminder" or "photo_uploaded" or "photo_comment" or "photo_reaction" or "comment_reply" or
+        "photo_prompt_reminder" or "photo_uploaded" or "photo_comment" or "photo_reaction" or "comment_reply" or "comment_reaction" or
         "pitch_board_substitution" or "pitch_board_formation" or "pitch_board_team_size" or "pitch_board_half_time" or "pitch_board_full_time" or "pitch_board_game_linked" or
         "club_invite" or "team_invite" or "join_request" or "join_request_approved" or "join_request_declined" or
         "role_assigned" or "role_removed" or "membership_removed" or "club_news" or "fee_reminder" or "payment_reminder" or "competition_broadcast") true;
@@ -1936,7 +1992,9 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
   func nativeNotificationKindAllowed(item : Types.Notification) : Bool {
+    if (item.kind == "schedule_refresh") return false;
     if (openCloudProdNativeQueue) {
+      if (RewardEvents.receiptKind(item.kind)) return Text.startsWith(item.id, #text "reward:") and item.id == item.idempotency_key;
       if (item.kind == "native_test") return item.id == item.idempotency_key and Text.startsWith(item.id, #text ("native-test-" # item.user # "-"));
       return prodNativeKind(item.kind);
     };

@@ -43,6 +43,8 @@ module {
     purpose : Text;
     expires_at_ms : Nat64;
   };
+  public type CommentReaction = { comment_id : Text; asset_id : Text; user : Principal; kind : Text };
+
   public type Reaction = {
     asset_id : Text;
     user : Principal;
@@ -105,6 +107,7 @@ module {
     capabilities : [Capability];
     reactions : [Reaction];
     comments : [Comment];
+    comment_reactions : ?[CommentReaction];
     roles : [RoleGrant];
     galleryChatCards : [GalleryChatCard];
     albums : [Album];

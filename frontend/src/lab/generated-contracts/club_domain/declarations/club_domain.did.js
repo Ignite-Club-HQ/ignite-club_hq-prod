@@ -756,6 +756,17 @@ export const idlFactory = ({ IDL }) => {
     'club' : IDL.Text,
     'revision' : IDL.Nat,
   });
+  const Subject = IDL.Variant({ 'User' : IDL.Text, 'Child' : IDL.Text });
+  const Access = IDL.Record({
+    'member' : IDL.Bool,
+    'team_active' : IDL.Bool,
+    'premium' : IDL.Bool,
+    'subject_member' : IDL.Bool,
+    'guardian_recipient' : IDL.Opt(IDL.Principal),
+    'guardian' : IDL.Bool,
+    'roles' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Opt(IDL.Text))),
+    'team_member' : IDL.Bool,
+  });
   const Result__2 = IDL.Variant({ 'Ok' : IDL.Opt(Personal), 'Err' : IDL.Text });
   const Registration = IDL.Record({
     'email_hint' : IDL.Text,
@@ -2705,6 +2716,16 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'read_reward_access' : IDL.Func(
+        [IDL.Principal, IDL.Text, Subject, IDL.Opt(IDL.Text)],
+        [IDL.Opt(Access)],
+        [],
+      ),
+    'read_reward_child_access_batch' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Vec(IDL.Text), IDL.Opt(IDL.Text)],
+        [IDL.Opt(IDL.Vec(IDL.Tuple(IDL.Text, IDL.Bool)))],
         [],
       ),
     'read_season_club' : IDL.Func(

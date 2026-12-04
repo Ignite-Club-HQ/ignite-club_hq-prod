@@ -92,6 +92,9 @@ export const idlFactory = ({ IDL }) => {
     'disable_team_pom_rewards' : IDL.Bool,
   });
   const LeaderboardEntry = IDL.Record({
+    'total' : IDL.Nat,
+    'rank' : IDL.Nat,
+    'hidden' : IDL.Bool,
     'subject_id' : IDL.Text,
     'points' : IDL.Int32,
   });
@@ -117,6 +120,18 @@ export const idlFactory = ({ IDL }) => {
     'outstanding' : IDL.Nat,
     'request' : Request,
     'receiver' : IDL.Principal,
+  });
+  const Notice = IDL.Record({
+    'id' : IDL.Text,
+    'body' : IDL.Text,
+    'club' : IDL.Text,
+    'kind' : IDL.Text,
+    'recipient' : IDL.Principal,
+  });
+  const Engagement = IDL.Variant({
+    'Chat' : IDL.Null,
+    'PhotoUpload' : IDL.Null,
+    'PhotoComment' : IDL.Null,
   });
   const Main = IDL.Service({
     'addBulkAccessPrincipal' : IDL.Func(
@@ -416,6 +431,61 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_leaderboard_opt_out' : IDL.Func(
+        [],
+        [IDL.Variant({ 'Ok' : IDL.Bool, 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_reward_eligible_subjects' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Vec(IDL.Text)],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'self' : IDL.Bool,
+              'children' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Int32)),
+              'self_points' : IDL.Int32,
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
+    'read_reward_notice' : IDL.Func([IDL.Text], [IDL.Opt(Notice)], []),
+    'read_team_reward_scores' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Vec(IDL.Text), IDL.Vec(IDL.Text)],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(
+              IDL.Tuple(IDL.Text, IDL.Vec(IDL.Tuple(IDL.Text, IDL.Int32)))
+            ),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
+    'record_engagement' : IDL.Func(
+        [IDL.Text, IDL.Principal, Engagement, IDL.Text, IDL.Text, IDL.Nat64],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'record_event_reward' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Principal,
+          Subject,
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+        ],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Null,
+            'Err' : IDL.Text,
+            'Skipped' : IDL.Null,
+          }),
+        ],
+        [],
+      ),
     'redeem_reward' : IDL.Func(
         [IDL.Text, Subject, IDL.Text, IDL.Opt(IDL.Text)],
         [IDL.Variant({ 'Ok' : RewardRedemption, 'Err' : IDL.Text })],
@@ -448,6 +518,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'set_club_domain_canister' : IDL.Func(
         [IDL.Principal],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'set_leaderboard_opt_out' : IDL.Func(
+        [IDL.Bool],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),

@@ -401,7 +401,7 @@ export function AppHeader() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { profile, unreadCount: globalUnreadCount, user, clearUnreadCount, refreshUnreadCount, signOut, profileNamePending } = useAuth();
-  const { activeThemeData, activeClubTheme, activeClubFilter, activeFreeClubData } = useClubTheme();
+  const { activeThemeData, activeClubTheme, activeClubFilter, activeFreeClubData, setActiveClubTheme } = useClubTheme();
   const { setTheme, theme, resolvedTheme } = useTheme();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -922,6 +922,9 @@ export function AppHeader() {
               messageId: (notification as any).idempotency_key ?? null,
             }),
         }, { shared: "person" });
+        const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
+        const club = (notification as { club?: string | null }).club;
+        if (to !== "/notifications" && club && isPointsNotificationType(notification.type)) setActiveClubTheme(club);
         navigateWithFreshJump(to);
       } catch {
         navigate("/notifications");
@@ -1142,7 +1145,7 @@ export function AppHeader() {
               .select("photo_id")
               .eq("id", relatedId)
               .maybeSingle();
-            targetPhotoId = commentData?.photo_id ?? null;
+            targetPhotoId = commentData?.photo_id ?? relatedId;
           }
           if (!targetPhotoId) {
             toast.info("This photo is no longer available.");
