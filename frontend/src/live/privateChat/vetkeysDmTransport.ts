@@ -7,7 +7,7 @@ export { DmAccessError } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = ActorCalls<_SERVICE,
   "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
-  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
+  Partial<ActorCalls<_SERVICE, 'send_dm_vetkeys_with_reply' | 'set_dm_vetkeys_reaction_with_notice' | 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
 type Cursor = Parameters<VetKeysMessagingService["read_dm_vetkeys"]>[1];
 type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1];
 type Reply<T> = { Ok: T } | { Err: string };
@@ -84,8 +84,10 @@ export class VetKeysDmTransport {
     return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext };
   }
 
-  async send(envelope: Envelope): Promise<EncryptedDmMessage> {
-    const receipt = unwrap(await this.service.send_dm_vetkeys(this.conversation, envelope));
+  async send(envelope: Envelope, replyTo?: string): Promise<EncryptedDmMessage> {
+    const receipt = unwrap(await (replyTo && this.service.send_dm_vetkeys_with_reply
+      ? this.service.send_dm_vetkeys_with_reply(this.conversation, envelope, replyTo)
+      : this.service.send_dm_vetkeys(this.conversation, envelope)));
     if (receipt.sender.toText() !== this.keys.account || receipt.envelope.message_id !== envelope.message_id ||
         receipt.envelope.version !== envelope.version || receipt.envelope.ciphertext.length !== envelope.ciphertext.length ||
         !receipt.envelope.ciphertext.every((value, index) => value === envelope.ciphertext[index])) {
@@ -124,7 +126,9 @@ export class VetKeysDmTransport {
     const content = encodeDmReaction(emoji);
     const account = await this.accountCrypto?.encrypt({ purpose: 'reaction', id: messageId, revision }, content);
     const ciphertext = account ?? await this.keys.encrypt(this.conversation, reactionCipherId(messageId, revision), content);
-    const write = () => this.service.set_dm_vetkeys_reaction(this.conversation, messageId, revision, ciphertext);
+    const write = () => emoji !== null && this.service.set_dm_vetkeys_reaction_with_notice
+      ? this.service.set_dm_vetkeys_reaction_with_notice(this.conversation, messageId, revision, ciphertext)
+      : this.service.set_dm_vetkeys_reaction(this.conversation, messageId, revision, ciphertext);
     const result = await write().catch(write);
     if ("Conflict" in result) return undefined;
     const saved = unwrap(result);

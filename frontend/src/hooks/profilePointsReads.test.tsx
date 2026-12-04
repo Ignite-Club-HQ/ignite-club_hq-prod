@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ clubs: vi.fn(), ids: vi.fn(), history: vi.fn()
 vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => "icp" }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: unknown, providers: any) => providers.icp({}) }));
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/icpRewardsReads", () => ({ liveRewardClubs: mocks.clubs, liveMyRewardClubIds: mocks.ids, liveMyPointsHistory: mocks.history }));
+vi.mock("@/lib/icpRewardsReads", () => ({ liveRewardClubs: mocks.clubs, liveMyRewardClubIds: mocks.ids, liveMyPointsHistoryPage: mocks.history }));
 import { useRewardClubDirectory } from "./useRewardClubDirectory";
 import { useProfilePointsHistory } from "./useProfilePointsHistory";
 function setup() {
@@ -18,7 +18,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.ids.mockResolvedValue(["goat"]);
   mocks.clubs.mockResolvedValue([{ id: "goat", name: "Giddy Goat", hasPro: true, logo_url: null }]);
-  mocks.history.mockResolvedValue([{ id: "award", amount: 10, created_at: "2026-10-23T00:00:00Z" }]);
+  mocks.history.mockResolvedValue({ items: [{ id: "award", amount: 10, created_at: "2026-10-23T00:00:00Z" }], next: null, partialFailure: false });
 });
 describe("Shared profile points reads", () => {
   it("shares directory and history between Profile and rewards without duplicate reads", async () => {

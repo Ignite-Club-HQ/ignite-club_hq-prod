@@ -4,8 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
-import { fanOutLiveNotifications } from "@/live/features/notifications";
-import { livePitchEvent, livePitchRecipients } from "./livePitchNotifications";
+import { livePitchEvent } from "./livePitchNotifications";
 import {
   enabledRoleListFromFlags,
   loadPitchNotifyFlags,
@@ -52,21 +51,14 @@ export function usePitchBoardEventLink({
       if (!eventId || eventId === previousLinkedEventId || !userId) return;
       if (resolveAuthBackend() === "icp") {
           try {
-            await withFeatureBackend("membership", {
-              supabase: async () => {},
-              icp: async (ctx) => {
-                const recipients = await livePitchRecipients(ctx, teamId, eventId, userId, false, true);
-                if (recipients.userIds.length === 0) return;
-                await fanOutLiveNotifications(ctx, {
-                  userIds: recipients.userIds,
-                  clubId: recipients.clubId,
-                  kind: "pitch_board",
-                  body: `The pitch board has been linked to "${recipients.event?.title || "a game"}"`,
-                  idempotencyKeyPrefix: `pitch-link-${teamId}-${eventId}`,
-                  relatedId: teamId,
-                });
+            if (!teamId || teamId.startsWith("event-group-")) return;
+            await withFeatureBackend("events", {
+              supabase: async () => { throw new Error("ICP pitch notification required"); },
+              icp: async ctx => {
+                const { notifyLivePitchMatchLinked } = await import("@/live/features/events");
+                return notifyLivePitchMatchLinked(ctx, eventId, teamId);
               },
-            }, writeOnce({ teamId: teamId! }));
+            }, writeOnce({ eventId }));
           } catch (error) {
             console.error("[PitchBoard] Error sending ICP game linked notifications:", error);
           }

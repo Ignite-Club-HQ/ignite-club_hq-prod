@@ -176,6 +176,13 @@ export interface MainInterface {
     }>;
     list_assets(club_id: string): Promise<Array<Asset>>;
     list_assets_page(club_id: string, cursor: Cursor | null, limit: bigint): Promise<Result>;
+    list_comment_reactions(comment_id: string): Promise<{
+        __kind__: "Ok";
+        Ok: Array<CommentReaction>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     list_comments(asset_id: string): Promise<Array<Comment>>;
     list_gallery_chat_cards(club_id: string, team_id: string): Promise<Array<GalleryChatCard>>;
     list_reactions(asset_id: string): Promise<Array<Reaction>>;
@@ -320,6 +327,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    set_comment_reaction(comment_id: string, kind: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     set_gallery_authorities(club: Principal, vault: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -415,6 +429,12 @@ export interface Page {
     scanned: bigint;
     revision: bigint;
 }
+export interface CommentReaction {
+    kind: string;
+    user: Principal;
+    asset_id: string;
+    comment_id: string;
+}
 export interface Configuration {
     protocol: number;
     admission_required: boolean;
@@ -459,6 +479,7 @@ export interface State {
     assets: Array<Asset>;
     governor: Principal;
     comments: Array<Comment>;
+    comment_reactions?: Array<CommentReaction>;
     galleryChatCards: Array<GalleryChatCard>;
     reactions: Array<Reaction>;
     roles: Array<RoleGrant>;
@@ -478,7 +499,7 @@ export interface Reaction {
 }
 export interface media_metadataInterface extends MainInterface {
 }
-import type { Album as _Album, Asset as _Asset, BlobRef as _BlobRef, Capability as _Capability, Comment as _Comment, Configuration as _Configuration, Cursor as _Cursor, GalleryChatCard as _GalleryChatCard, Page as _Page, Page__1 as _Page__1, Reaction as _Reaction, Receipt as _Receipt, Reference as _Reference, Result as _Result, RoleGrant as _RoleGrant, State as _State } from "./declarations/media_metadata.did";
+import type { Album as _Album, Asset as _Asset, BlobRef as _BlobRef, Capability as _Capability, Comment as _Comment, CommentReaction as _CommentReaction, Configuration as _Configuration, Cursor as _Cursor, GalleryChatCard as _GalleryChatCard, Page as _Page, Page__1 as _Page__1, Reaction as _Reaction, Receipt as _Receipt, Reference as _Reference, Result as _Result, RoleGrant as _RoleGrant, State as _State } from "./declarations/media_metadata.did";
 export class Media_metadata implements media_metadataInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async addBulkAccessPrincipal(arg0: Principal): Promise<{
@@ -600,11 +621,11 @@ export class Media_metadata implements media_metadataInterface {
     }
     async get_asset(arg0: string): Promise<Asset | null> {
         const result = await this.actor.get_asset(arg0);
-        return from_candid_opt_n29(result);
+        return from_candid_opt_n30(result);
     }
     async get_gallery_chat_card(arg0: string): Promise<GalleryChatCard | null> {
         const result = await this.actor.get_gallery_chat_card(arg0);
-        return from_candid_opt_n30(result);
+        return from_candid_opt_n31(result);
     }
     async grant_role(arg0: Principal, arg1: string, arg2: string | null, arg3: string | null): Promise<{
         __kind__: "Ok";
@@ -624,7 +645,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.import_club_snapshot(arg0, arg1);
-        return from_candid_variant_n31(result);
+        return from_candid_variant_n32(result);
     }
     async issue_capability(arg0: string, arg1: string, arg2: string, arg3: bigint): Promise<{
         __kind__: "Ok";
@@ -634,7 +655,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.issue_capability(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n32(result);
+        return from_candid_variant_n33(result);
     }
     async listBulkAccessPrincipals(): Promise<{
         __kind__: "Ok";
@@ -644,15 +665,25 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.listBulkAccessPrincipals();
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async list_assets(arg0: string): Promise<Array<Asset>> {
         const result = await this.actor.list_assets(arg0);
         return from_candid_vec_n21(result);
     }
     async list_assets_page(arg0: string, arg1: Cursor | null, arg2: bigint): Promise<Result> {
-        const result = await this.actor.list_assets_page(arg0, to_candid_opt_n34(arg1), arg2);
-        return from_candid_Result_n35(result);
+        const result = await this.actor.list_assets_page(arg0, to_candid_opt_n35(arg1), arg2);
+        return from_candid_Result_n36(result);
+    }
+    async list_comment_reactions(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: Array<CommentReaction>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.list_comment_reactions(arg0);
+        return from_candid_variant_n41(result);
     }
     async list_comments(arg0: string): Promise<Array<Comment>> {
         const result = await this.actor.list_comments(arg0);
@@ -660,7 +691,7 @@ export class Media_metadata implements media_metadataInterface {
     }
     async list_gallery_chat_cards(arg0: string, arg1: string): Promise<Array<GalleryChatCard>> {
         const result = await this.actor.list_gallery_chat_cards(arg0, arg1);
-        return from_candid_vec_n23(result);
+        return from_candid_vec_n24(result);
     }
     async list_reactions(arg0: string): Promise<Array<Reaction>> {
         const result = await this.actor.list_reactions(arg0);
@@ -682,7 +713,7 @@ export class Media_metadata implements media_metadataInterface {
         err: string;
     }> {
         const result = await this.actor.merge_principal(arg0, arg1, arg2);
-        return from_candid_variant_n40(result);
+        return from_candid_variant_n42(result);
     }
     async prepare_account_removal(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -702,23 +733,23 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.purge_club_snapshot(arg0);
-        return from_candid_variant_n31(result);
+        return from_candid_variant_n32(result);
     }
     async read_account_get_asset(arg0: string): Promise<Asset | null> {
         const result = await this.actor.read_account_get_asset(arg0);
-        return from_candid_opt_n29(result);
+        return from_candid_opt_n30(result);
     }
     async read_account_get_gallery_chat_card(arg0: string): Promise<GalleryChatCard | null> {
         const result = await this.actor.read_account_get_gallery_chat_card(arg0);
-        return from_candid_opt_n30(result);
+        return from_candid_opt_n31(result);
     }
     async read_account_list_assets(arg0: string): Promise<Array<Asset>> {
         const result = await this.actor.read_account_list_assets(arg0);
         return from_candid_vec_n21(result);
     }
     async read_account_list_assets_page(arg0: string, arg1: Cursor | null, arg2: bigint): Promise<Result> {
-        const result = await this.actor.read_account_list_assets_page(arg0, to_candid_opt_n34(arg1), arg2);
-        return from_candid_Result_n35(result);
+        const result = await this.actor.read_account_list_assets_page(arg0, to_candid_opt_n35(arg1), arg2);
+        return from_candid_Result_n36(result);
     }
     async read_account_list_comments(arg0: string): Promise<Array<Comment>> {
         const result = await this.actor.read_account_list_comments(arg0);
@@ -726,7 +757,7 @@ export class Media_metadata implements media_metadataInterface {
     }
     async read_account_list_gallery_chat_cards(arg0: string, arg1: string): Promise<Array<GalleryChatCard>> {
         const result = await this.actor.read_account_list_gallery_chat_cards(arg0, arg1);
-        return from_candid_vec_n23(result);
+        return from_candid_vec_n24(result);
     }
     async read_account_list_reactions(arg0: string): Promise<Array<Reaction>> {
         const result = await this.actor.read_account_list_reactions(arg0);
@@ -740,7 +771,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.read_account_protection_configuration();
-        return from_candid_variant_n41(result);
+        return from_candid_variant_n43(result);
     }
     async read_account_removal_drain(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -750,7 +781,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.read_account_removal_drain(arg0);
-        return from_candid_variant_n45(result);
+        return from_candid_variant_n47(result);
     }
     async read_club_media_references(arg0: string, arg1: bigint, arg2: bigint | null): Promise<{
         __kind__: "Ok";
@@ -759,8 +790,8 @@ export class Media_metadata implements media_metadataInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.read_club_media_references(arg0, arg1, to_candid_opt_n46(arg2));
-        return from_candid_variant_n47(result);
+        const result = await this.actor.read_club_media_references(arg0, arg1, to_candid_opt_n48(arg2));
+        return from_candid_variant_n49(result);
     }
     async read_gallery_asset_for_service(arg0: Principal, arg1: string): Promise<{
         __kind__: "Ok";
@@ -780,7 +811,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.read_gallery_view_counts(arg0);
-        return from_candid_variant_n54(result);
+        return from_candid_variant_n56(result);
     }
     async read_group_opening_configuration(): Promise<Array<[string, string]>> {
         const result = await this.actor.read_group_opening_configuration();
@@ -794,7 +825,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.record_gallery_view(arg0);
-        return from_candid_variant_n31(result);
+        return from_candid_variant_n32(result);
     }
     async register_asset(arg0: string, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string, arg6: bigint): Promise<{
         __kind__: "Ok";
@@ -814,7 +845,7 @@ export class Media_metadata implements media_metadataInterface {
         err: string;
     }> {
         const result = await this.actor.rekey_principal(arg0, arg1, arg2);
-        return from_candid_variant_n40(result);
+        return from_candid_variant_n42(result);
     }
     async removeBulkAccessPrincipal(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -836,7 +867,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.remove_gallery_asset(arg0, arg1);
-        return from_candid_variant_n55(result);
+        return from_candid_variant_n57(result);
     }
     async remove_reaction(arg0: string): Promise<{
         __kind__: "Ok";
@@ -856,7 +887,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.save_gallery_chat_card(to_candid_opt_n6(arg0), arg1, arg2, to_candid_opt_n6(arg3), arg4, to_candid_opt_n6(arg5), to_candid_opt_n6(arg6), arg7, arg8, arg9, arg10);
-        return from_candid_variant_n56(result);
+        return from_candid_variant_n58(result);
     }
     async seal_account_removal(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -866,7 +897,7 @@ export class Media_metadata implements media_metadataInterface {
         Err: string;
     }> {
         const result = await this.actor.seal_account_removal(arg0);
-        return from_candid_variant_n45(result);
+        return from_candid_variant_n47(result);
     }
     async set_asset_scope(arg0: string, arg1: string | null, arg2: string | null, arg3: string | null, arg4: string | null, arg5: string | null, arg6: string | null): Promise<{
         __kind__: "Ok";
@@ -885,8 +916,18 @@ export class Media_metadata implements media_metadataInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_blob_ref(arg0, to_candid_opt_n57(arg1));
+        const result = await this.actor.set_blob_ref(arg0, to_candid_opt_n59(arg1));
         return from_candid_variant_n10(result);
+    }
+    async set_comment_reaction(arg0: string, arg1: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.set_comment_reaction(arg0, to_candid_opt_n6(arg1));
+        return from_candid_variant_n1(result);
     }
     async set_gallery_authorities(arg0: Principal, arg1: Principal): Promise<{
         __kind__: "Ok";
@@ -928,26 +969,26 @@ function from_candid_Asset_n11(value: _Asset): Asset {
 function from_candid_Comment_n3(value: _Comment): Comment {
     return from_candid_record_n4(value);
 }
-function from_candid_Configuration_n42(value: _Configuration): Configuration {
-    return from_candid_record_n43(value);
+function from_candid_Configuration_n44(value: _Configuration): Configuration {
+    return from_candid_record_n45(value);
 }
-function from_candid_GalleryChatCard_n24(value: _GalleryChatCard): GalleryChatCard {
-    return from_candid_record_n25(value);
+function from_candid_GalleryChatCard_n25(value: _GalleryChatCard): GalleryChatCard {
+    return from_candid_record_n26(value);
 }
-function from_candid_Page__1_n37(value: _Page__1): Page__1 {
-    return from_candid_record_n38(value);
+function from_candid_Page__1_n38(value: _Page__1): Page__1 {
+    return from_candid_record_n39(value);
 }
-function from_candid_Page_n48(value: _Page): Page {
-    return from_candid_record_n49(value);
+function from_candid_Page_n50(value: _Page): Page {
+    return from_candid_record_n51(value);
 }
-function from_candid_Reference_n51(value: _Reference): Reference {
-    return from_candid_record_n52(value);
+function from_candid_Reference_n53(value: _Reference): Reference {
+    return from_candid_record_n54(value);
 }
-function from_candid_Result_n35(value: _Result): Result {
-    return from_candid_variant_n36(value);
+function from_candid_Result_n36(value: _Result): Result {
+    return from_candid_variant_n37(value);
 }
-function from_candid_RoleGrant_n27(value: _RoleGrant): RoleGrant {
-    return from_candid_record_n28(value);
+function from_candid_RoleGrant_n28(value: _RoleGrant): RoleGrant {
+    return from_candid_record_n29(value);
 }
 function from_candid_State_n16(value: _State): State {
     return from_candid_record_n17(value);
@@ -955,22 +996,25 @@ function from_candid_State_n16(value: _State): State {
 function from_candid_opt_n13(value: [] | [_BlobRef]): BlobRef | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n29(value: [] | [_Asset]): Asset | null {
-    return value.length === 0 ? null : from_candid_Asset_n11(value[0]);
-}
-function from_candid_opt_n30(value: [] | [_GalleryChatCard]): GalleryChatCard | null {
-    return value.length === 0 ? null : from_candid_GalleryChatCard_n24(value[0]);
-}
-function from_candid_opt_n39(value: [] | [_Cursor]): Cursor | null {
+function from_candid_opt_n23(value: [] | [Array<_CommentReaction>]): Array<CommentReaction> | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n44(value: [] | [Principal]): Principal | null {
+function from_candid_opt_n30(value: [] | [_Asset]): Asset | null {
+    return value.length === 0 ? null : from_candid_Asset_n11(value[0]);
+}
+function from_candid_opt_n31(value: [] | [_GalleryChatCard]): GalleryChatCard | null {
+    return value.length === 0 ? null : from_candid_GalleryChatCard_n25(value[0]);
+}
+function from_candid_opt_n40(value: [] | [_Cursor]): Cursor | null {
+    return value.length === 0 ? null : value[0];
+}
+function from_candid_opt_n46(value: [] | [Principal]): Principal | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n5(value: [] | [string]): string | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n53(value: [] | [bigint]): bigint | null {
+function from_candid_opt_n55(value: [] | [bigint]): bigint | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_record_n12(value: {
@@ -1052,6 +1096,7 @@ function from_candid_record_n17(value: {
     assets: Array<_Asset>;
     governor: Principal;
     comments: Array<_Comment>;
+    comment_reactions: [] | [Array<_CommentReaction>];
     galleryChatCards: Array<_GalleryChatCard>;
     reactions: Array<_Reaction>;
     roles: Array<_RoleGrant>;
@@ -1062,6 +1107,7 @@ function from_candid_record_n17(value: {
     assets: Array<Asset>;
     governor: Principal;
     comments: Array<Comment>;
+    comment_reactions?: Array<CommentReaction>;
     galleryChatCards: Array<GalleryChatCard>;
     reactions: Array<Reaction>;
     roles: Array<RoleGrant>;
@@ -1073,9 +1119,10 @@ function from_candid_record_n17(value: {
         assets: from_candid_vec_n21(value.assets),
         governor: value.governor,
         comments: from_candid_vec_n22(value.comments),
-        galleryChatCards: from_candid_vec_n23(value.galleryChatCards),
+        comment_reactions: record_opt_to_undefined(from_candid_opt_n23(value.comment_reactions)),
+        galleryChatCards: from_candid_vec_n24(value.galleryChatCards),
         reactions: value.reactions,
-        roles: from_candid_vec_n26(value.roles)
+        roles: from_candid_vec_n27(value.roles)
     };
 }
 function from_candid_record_n20(value: {
@@ -1102,7 +1149,7 @@ function from_candid_record_n20(value: {
         club_id: value.club_id
     };
 }
-function from_candid_record_n25(value: {
+function from_candid_record_n26(value: {
     id: string;
     uploader_id: Principal;
     photo_ids: Array<string>;
@@ -1150,7 +1197,7 @@ function from_candid_record_n25(value: {
         club_id: value.club_id
     };
 }
-function from_candid_record_n28(value: {
+function from_candid_record_n29(value: {
     role: string;
     user: Principal;
     team_id: [] | [string];
@@ -1168,7 +1215,7 @@ function from_candid_record_n28(value: {
         club_id: record_opt_to_undefined(from_candid_opt_n5(value.club_id))
     };
 }
-function from_candid_record_n38(value: {
+function from_candid_record_n39(value: {
     next: [] | [_Cursor];
     assets: Array<_Asset>;
     scanned: bigint;
@@ -1178,7 +1225,7 @@ function from_candid_record_n38(value: {
     scanned: bigint;
 } {
     return {
-        next: record_opt_to_undefined(from_candid_opt_n39(value.next)),
+        next: record_opt_to_undefined(from_candid_opt_n40(value.next)),
         assets: from_candid_vec_n21(value.assets),
         scanned: value.scanned
     };
@@ -1210,7 +1257,7 @@ function from_candid_record_n4(value: {
         asset_id: value.asset_id
     };
 }
-function from_candid_record_n43(value: {
+function from_candid_record_n45(value: {
     protocol: number;
     admission_required: boolean;
     removal_enabled: boolean;
@@ -1229,12 +1276,12 @@ function from_candid_record_n43(value: {
         protocol: value.protocol,
         admission_required: value.admission_required,
         removal_enabled: value.removal_enabled,
-        authority: record_opt_to_undefined(from_candid_opt_n44(value.authority)),
+        authority: record_opt_to_undefined(from_candid_opt_n46(value.authority)),
         receiver: value.receiver,
         rehearsal: value.rehearsal
     };
 }
-function from_candid_record_n49(value: {
+function from_candid_record_n51(value: {
     references: Array<_Reference>;
     next: [] | [bigint];
     scanned: bigint;
@@ -1246,13 +1293,13 @@ function from_candid_record_n49(value: {
     revision: bigint;
 } {
     return {
-        references: from_candid_vec_n50(value.references),
-        next: record_opt_to_undefined(from_candid_opt_n53(value.next)),
+        references: from_candid_vec_n52(value.references),
+        next: record_opt_to_undefined(from_candid_opt_n55(value.next)),
         scanned: value.scanned,
         revision: value.revision
     };
 }
-function from_candid_record_n52(value: {
+function from_candid_record_n54(value: {
     url: string;
     path: [] | [string];
     content_hash: [] | [string];
@@ -1368,7 +1415,7 @@ function from_candid_variant_n2(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n31(value: {
+function from_candid_variant_n32(value: {
     Ok: bigint;
 } | {
     Err: string;
@@ -1387,7 +1434,7 @@ function from_candid_variant_n31(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n32(value: {
+function from_candid_variant_n33(value: {
     Ok: _Capability;
 } | {
     Err: string;
@@ -1406,7 +1453,7 @@ function from_candid_variant_n32(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n33(value: {
+function from_candid_variant_n34(value: {
     Ok: Array<Principal>;
 } | {
     Err: string;
@@ -1425,7 +1472,7 @@ function from_candid_variant_n33(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n36(value: {
+function from_candid_variant_n37(value: {
     Ok: _Page__1;
 } | {
     Err: string;
@@ -1438,13 +1485,32 @@ function from_candid_variant_n36(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Page__1_n37(value.Ok)
+        Ok: from_candid_Page__1_n38(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n40(value: {
+function from_candid_variant_n41(value: {
+    Ok: Array<_CommentReaction>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<CommentReaction>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n42(value: {
     ok: bigint;
 } | {
     err: string;
@@ -1463,7 +1529,7 @@ function from_candid_variant_n40(value: {
         err: value.err
     } : value;
 }
-function from_candid_variant_n41(value: {
+function from_candid_variant_n43(value: {
     Ok: _Configuration;
 } | {
     Err: string;
@@ -1476,13 +1542,13 @@ function from_candid_variant_n41(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Configuration_n42(value.Ok)
+        Ok: from_candid_Configuration_n44(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n45(value: {
+function from_candid_variant_n47(value: {
     Ok: _Receipt;
 } | {
     Err: string;
@@ -1501,7 +1567,7 @@ function from_candid_variant_n45(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n47(value: {
+function from_candid_variant_n49(value: {
     Ok: _Page;
 } | {
     Err: string;
@@ -1514,55 +1580,55 @@ function from_candid_variant_n47(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Page_n48(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n54(value: {
-    Ok: Array<[string, bigint]>;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: Array<[string, bigint]>;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n55(value: {
-    Ok: {
-        vault_updated: boolean;
-    };
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: {
-        vault_updated: boolean;
-    };
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
+        Ok: from_candid_Page_n50(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
 function from_candid_variant_n56(value: {
+    Ok: Array<[string, bigint]>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<[string, bigint]>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n57(value: {
+    Ok: {
+        vault_updated: boolean;
+    };
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: {
+        vault_updated: boolean;
+    };
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n58(value: {
     Ok: _GalleryChatCard;
 } | {
     Err: string;
@@ -1575,7 +1641,7 @@ function from_candid_variant_n56(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_GalleryChatCard_n24(value.Ok)
+        Ok: from_candid_GalleryChatCard_n25(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -1653,22 +1719,22 @@ function from_candid_vec_n21(value: Array<_Asset>): Array<Asset> {
 function from_candid_vec_n22(value: Array<_Comment>): Array<Comment> {
     return value.map((x)=>from_candid_Comment_n3(x));
 }
-function from_candid_vec_n23(value: Array<_GalleryChatCard>): Array<GalleryChatCard> {
-    return value.map((x)=>from_candid_GalleryChatCard_n24(x));
+function from_candid_vec_n24(value: Array<_GalleryChatCard>): Array<GalleryChatCard> {
+    return value.map((x)=>from_candid_GalleryChatCard_n25(x));
 }
-function from_candid_vec_n26(value: Array<_RoleGrant>): Array<RoleGrant> {
-    return value.map((x)=>from_candid_RoleGrant_n27(x));
+function from_candid_vec_n27(value: Array<_RoleGrant>): Array<RoleGrant> {
+    return value.map((x)=>from_candid_RoleGrant_n28(x));
 }
-function from_candid_vec_n50(value: Array<_Reference>): Array<Reference> {
-    return value.map((x)=>from_candid_Reference_n51(x));
+function from_candid_vec_n52(value: Array<_Reference>): Array<Reference> {
+    return value.map((x)=>from_candid_Reference_n53(x));
 }
-function to_candid_opt_n34(value: Cursor | null): [] | [_Cursor] {
+function to_candid_opt_n35(value: Cursor | null): [] | [_Cursor] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n46(value: bigint | null): [] | [bigint] {
+function to_candid_opt_n48(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n57(value: BlobRef | null): [] | [_BlobRef] {
+function to_candid_opt_n59(value: BlobRef | null): [] | [_BlobRef] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_opt_n6(value: string | null): [] | [string] {

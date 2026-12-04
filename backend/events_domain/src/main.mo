@@ -1,3 +1,6 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import Queue "mo:core/Queue";
+import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -619,7 +622,9 @@ persistent actor class Main(governorInit : Principal) = this {
     let allowed = isGovernor(caller) or hasRole(caller, "club_admin", club_id, null) or teamAllowed;
     if (not allowed) return #Err("Club or team admin required");
     let created : Types.Event = { id = "evt-" # club_id # "-" # Nat.toText(events.size()); club_id; team_id; title; description; event_type; location; cancelled = false; creator = caller; starts_at_ms; ends_at_ms; series_id = null; revision = 1; deleted = false; opponent; address; mini_league_id; updated_at_ms = nowMs(); rsvp_audience; adults_only; restricted_to_roles; target_team_ids };
-    events := events.concat([created]); #Ok(created)
+    events := events.concat([created]);
+    ignore queueEventCreationNotices(created, caller, false);
+    #Ok(created)
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -684,6 +689,8 @@ persistent actor class Main(governorInit : Principal) = this {
       events := events.concat(created);
       let result : EventSetup.Result = { first_event_id = created[0].id; series_id = seriesId; event_ids = created.map(func(e) = e.id) };
       eventSetupReceipts := eventSetupReceipts.concat([(caller, input.request_id, payload, result)]);
+      // One initial invitation for a series. Named creation duties belong to its first occurrence.
+      ignore queueEventCreationNotices(created[0], caller, true);
       #Ok(result)
     } finally { removalReceiver.leave(caller) }
   };
@@ -1151,6 +1158,79 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   };
 
+  type EventRewardJob = { event : Text; recipient : Text; child : ?Text; action : Text; accepted_at_ms : Nat64 };
+  var eventRewardJobs : Queue.Queue<EventRewardJob>;
+  transient let rewardsAuthority = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Events)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER") };
+  transient var sweepingEventRewards = false;
+
+  public shared ({ caller }) func read_reward_event(club : Text, id : Text) : async ?{ team_id : ?Text; winner : ?Text } {
+    if (rewardsAuthority != ?caller.toText() or isFenced(club)) return null;
+    let event = events.find(func(e) = e.id == id and e.club_id == club and not e.deleted and not e.cancelled) ?? return null;
+    let winner = switch (gameResults.find(func(row) = row.event_id == id)) {
+      case (?row) row.mvp_player_id;
+      case null null;
+    };
+    ?{ team_id = event.team_id; winner }
+  };
+
+  func scheduleEarlyRsvp(value : Types.Rsvp, previous : ?Types.Rsvp) {
+    if (rewardsAuthority == null or value.state != "going") return;
+    if (switch (previous) { case (?rsvp) rsvp.state == "going"; case null false }) return;
+    let event = events.find(func(e) = e.id == value.event_id) ?? return;
+    if (event.cancelled or event.deleted or event.starts_at_ms < value.updated_at_ms + 259_200_000) return;
+    Queue.pushBack(eventRewardJobs, { event = value.event_id; recipient = value.account_id; child = value.child_id;
+      action = "early_rsvp"; accepted_at_ms = value.updated_at_ms });
+  };
+
+  func sweepEventRewards() : async () {
+    let authority = rewardsAuthority ?? return;
+    if (sweepingEventRewards) return;
+    sweepingEventRewards := true;
+    try {
+      let points : actor {
+        record_event_reward : shared (Text, Text, Principal, RewardEvents.Subject, Text, ?Text) -> async { #Ok; #Skipped; #Err : Text };
+      } = actor(authority);
+      let count = Nat.min(40, Queue.size(eventRewardJobs));
+      var i = 0;
+      while (i < count) {
+        i += 1;
+        let job = Queue.peekFront(eventRewardJobs) ?? return;
+        let done = label jobCheck : Bool {
+          let event = events.find(func(e) = e.id == job.event) ?? break jobCheck true;
+          if (event.deleted or event.cancelled) break jobCheck true;
+          if (eventFenced(event.id)) break jobCheck false;
+          if (job.action == "duty_points") {
+            if (event.event_type != "game" or not duties.any(func(d) =
+              d.event_id == event.id and d.account_id == job.recipient and d.completed)) break jobCheck true;
+            if (event.ends_at_ms == 0 or nowMs() < event.ends_at_ms + 86_400_000) break jobCheck false;
+          } else if (job.action == "early_rsvp") {
+            // The queue row was written atomically with the canonical member RSVP.
+            if (event.starts_at_ms < job.accepted_at_ms + 259_200_000) break jobCheck true;
+          } else break jobCheck true;
+          let recipient = try { await async { Principal.fromText(job.recipient) } } catch (_) { break jobCheck true };
+          if (removalReceiver.denied(recipient)) break jobCheck true;
+          // Principal parsing can suspend. Recheck the same event revision and duty.
+          if (eventFenced(event.id) or not events.any(func(e) = e == event)) break jobCheck false;
+          if (job.action == "duty_points" and not duties.any(func(d) =
+            d.event_id == event.id and d.account_id == job.recipient and d.completed)) break jobCheck true;
+          let subject : RewardEvents.Subject = switch (job.child) {
+            case (?id) #Child(id);
+            case null #User(job.recipient);
+          };
+          try {
+            switch (await (with timeout = 10) points.record_event_reward(event.club_id, event.id, recipient, subject, job.action, event.team_id)) {
+              case (#Ok or #Skipped) true;
+              case (#Err(_)) false;
+            }
+          } catch (_) { false }
+        };
+        ignore Queue.popFront(eventRewardJobs);
+        if (not done) Queue.pushBack(eventRewardJobs, job);
+      }
+    } finally { sweepingEventRewards := false }
+  };
+
+
   public shared ({ caller }) func set_rsvp(event_id : Text, account_id : Text, state : Text, notes : Text) : async { #Ok : Types.Rsvp; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1180,7 +1260,10 @@ persistent actor class Main(governorInit : Principal) = this {
     recordRsvpCreatedAt(event_id, account_id);
     let value : Types.Rsvp = { event_id; account_id; child_id = null; state; notes = retainedNotes; has_paid = retainedPaid; source = "member"; updated_at_ms = nowMs() };
     rsvps := rsvps.filter(func(item) = not (item.event_id == event_id and item.account_id == account_id and item.child_id == null));
-    rsvps := rsvps.concat([value]); #Ok(value)
+    rsvps := rsvps.concat([value]);
+    if (switch (previous) { case (?old) old.state != state; case null true }) ignore queueRsvpNotice(value, caller);
+    scheduleEarlyRsvp(value, previous);
+    #Ok(value)
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1253,7 +1336,10 @@ persistent actor class Main(governorInit : Principal) = this {
     recordRsvpCreatedAt(event_id, account_id);
     let value : Types.Rsvp = { event_id; account_id; child_id = ?child_id; state; notes = retainedNotes; has_paid = retainedPaid; source = "member"; updated_at_ms = nowMs() };
     rsvps := rsvps.filter(func(item) = not (item.event_id == event_id and item.account_id == account_id and item.child_id == ?child_id));
-    rsvps := rsvps.concat([value]); #Ok(value)
+    rsvps := rsvps.concat([value]);
+    if (switch (previous) { case (?old) old.state != state; case null true }) ignore queueRsvpNotice(value, caller);
+    scheduleEarlyRsvp(value, previous);
+    #Ok(value)
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1417,7 +1503,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if (eventFenced(event_id) or removalReceiver.denied(caller) or not events.any(func(e) = e == event)) return #Err("Event changed");
     let current = duties.find(func(d) = d.event_id == event_id and d.account_id == account_id) ?? return #Err("Duty not found");
     if (current.completed != true) events := events.map(func(e) = if (e.id == event_id) ({ e with revision = e.revision + 1; updated_at_ms = nowMs() }) else e);
-    setDutyCompleted(event_id, account_id, true)
+    let result = setDutyCompleted(event_id, account_id, true);
+    if (rewardsAuthority != null and not current.completed and event.event_type == "game" and not event.deleted and not event.cancelled) {
+      Queue.pushBack(eventRewardJobs, { event = event_id; recipient = account_id; child = null;
+        action = "duty_points"; accepted_at_ms = nowMs() });
+    };
+    result
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1531,6 +1622,12 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     eventTimers := eventTimers.filter(func(item) = item.event_id != event_id);
     eventTimers := eventTimers.concat([updated]);
+    if (current.half_started_at_ms != null and not current.is_game_finished) {
+      if (action == "end_half" and current.current_half == 1 and current.half_ended_at_ms == null) {
+        ignore queuePitchMatchNotice(_authorized, caller, "pitch_board_half_time");
+      };
+      if (action == "end_game") ignore queuePitchMatchNotice(_authorized, caller, "pitch_board_full_time");
+    };
     #Ok(updated)
   
     } finally { removalReceiver.leave(caller) };
@@ -2113,6 +2210,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let value : Types.CoachNote = { event_id; note; updated_by = caller; updated_at_ms = nowMs() };
     coachNotes := coachNotes.filter(func(item) = item.event_id != event_id);
     coachNotes := coachNotes.concat([value]);
+    if (Text.trim(note, #text " ") != "") ignore queueEventNote(value, caller);
     #Ok(value)
   
     } finally { removalReceiver.leave(caller) };
@@ -2530,6 +2628,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if ((switch (timer_json) { case (?t) t.size() > 8192; case null false }) or (switch (pitch_json) { case (?t) t.size() > 262144; case null false })) return #Err("Match state too large");
     let updated : Types.EventGroup = { current with timer_state_json = timer_json; pitch_state_json = pitch_json; state_revision = current.state_revision + 1 };
     eventGroups := eventGroups.map(func(g) = if (g.id == group_id) updated else g);
+    if (current.timer_state_json != timer_json) {
+      switch (groupTimerBoundary(current.timer_state_json, timer_json)) {
+        case (?kind) { ignore queueGroupPitchBoundary(currentEvent, updated, caller, kind) };
+        case null {};
+      };
+    };
     #Ok(updated)
   
     } finally { removalReceiver.leave(caller) };
@@ -3622,6 +3726,48 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Match duties are the event_groups shown by MatchDutiesDialog, not the
   // mini-league's session setup duty/player IDs. Resolve recipients here.
+  public shared ({ caller }) func read_pitch_notice_audience(subject : Principal, club : Text, board : Text, event_id : ?Text, users : [Text]) : async { #Ok : [Text]; #Err : Text } {
+    if (clubDomainCanister != ?caller or users.size() > 500 or not removalReceiver.enter(subject)) return #Err("Pitch authority required");
+    try {
+      let membership = switch (await currentEventMembership(club)) { case (#Ok(m)) m; case (#Err(e)) return #Err(e) };
+      switch (Text.stripStart(board, #text "event-group-")) {
+        case (?group_id) {
+          let group = eventGroups.find(func(row) = row.id == group_id) ?? return #Err("Group not found");
+          let event = events.find(func(row) = row.id == group.event_id and row.club_id == club and not row.deleted and not row.cancelled) ?? return #Err("Match not found");
+          if (event_id != null and event_id != ?event.id) return #Err("Match does not own this group");
+          if (not (await* canViewMatch(subject, event)) or clubDomainCanister != ?caller or groupFenced(group_id) or
+            not eventGroups.any(func(row) = row.id == group_id and row.event_id == event.id) or
+            not events.any(func(row) = row == event) or not canEditGroupState(subject, group)) return #Err("Group access changed");
+          let recipients = BoardSync.dutyRecipients(eventGroupDuties, group_id);
+          #Ok(users.filter(func(id) = recipients.any(func(user) = user == id)))
+        };
+        case null {
+          if (not (await boardAccess(subject, club, board, false)) or clubDomainCanister != ?caller) return #Err("Team access changed");
+          let target = switch (event_id) {
+            case null null;
+            case (?id) {
+              let event = events.find(func(row) = row.id == id and row.club_id == club and row.team_id == ?board and not row.deleted and not row.cancelled) ?? return #Err("Match does not belong to this team");
+              ?event.id
+            };
+          };
+          let subjectId = subject.toText();
+          let hasDuty = func(id : Text) : Bool {
+            switch (target) {
+              case null false;
+              case (?match) duties.any(func(row) = row.event_id == match and row.account_id == id and Text.toLower(row.duty) == "subs manager");
+            }
+          };
+          let staff = func(id : Text) : Bool {
+            membership.roles.any(func(row) = row.user.toText() == id and
+              ((row.role == "club_admin" and row.team_id == null) or (row.team_id == ?board and (row.role == "coach" or row.role == "team_admin"))))
+          };
+          if ((not staff(subjectId) and not hasDuty(subjectId)) or removalReceiver.denied(subject)) return #Err("Match staff required");
+          #Ok(users.filter(func(id) = id == subjectId or staff(id) or hasDuty(id)))
+        };
+      }
+    } finally { removalReceiver.leave(subject) }
+  };
+
   public shared ({ caller }) func notify_group_pitch(group_id : Text, action : Text, detail : Text, key : Text) : async { #Ok : Nat16; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -4638,10 +4784,114 @@ persistent actor class Main(governorInit : Principal) = this {
       }
     }
   };
+  // Match notifications stay on ICP and carry no player or coach-note text.
+  func groupTimerBoundary(previous : ?Text, next : ?Text) : ?Text {
+    let before = switch (Json.parse(previous ?? "")) { case (#ok(state)) state; case (#err(_)) return null };
+    let after = switch (Json.parse(next ?? "")) { case (#ok(state)) state; case (#err(_)) return null };
+    if (Json.getAsBool(before, "isGameFinished") != #ok(true) and Json.getAsBool(after, "isGameFinished") == #ok(true))
+      return ?"pitch_board_full_time";
+    if (Json.getAsNat(before, "currentHalf") == #ok(1) and Json.getAsNat(after, "currentHalf") == #ok(2))
+      return ?"pitch_board_half_time";
+    null
+  };
+
+  func queueGroupPitchBoundary(event : Types.Event, group : Types.EventGroup, caller : Principal, kind : Text) : async () {
+    if (event.deleted or event.cancelled or not removalReceiver.enter(caller)) return;
+    try {
+      if (not (await* canViewMatch(caller, event)) or not events.any(func(row) = row == event) or
+        not eventGroups.any(func(row) = row.id == group.id and row.event_id == event.id) or
+        groupFenced(group.id) or not canEditGroupState(caller, group)) return;
+      let users = BoardSync.dutyRecipients(eventGroupDuties, group.id).filter(func(id) = id != caller.toText());
+      if (users.size() == 0) return;
+      let authority = clubDomainCanister ?? return;
+      let relay : actor { relay_group_pitch_alert : shared ([Text], Text, Text, Text, Text, Text) -> async { #Ok : Nat16; #Err : Text } } = actor(authority.toText());
+      let body = if (kind == "pitch_board_half_time") "The match has reached half-time" else "The match has finished";
+      ignore await (with timeout = 10) relay.relay_group_pitch_alert(users, event.club_id, kind, body, kind # "-" # group.id, "event-group-" # group.id)
+    } catch (_) {} finally { removalReceiver.leave(caller) };
+  };
+
+  func queuePitchMatchNotice(event : Types.Event, caller : Principal, kind : Text) : async () {
+    if (event.deleted or event.cancelled or not removalReceiver.enter(caller)) return;
+    try {
+      let ?team = event.team_id else return;
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      if (not (await freshEventManager(caller, event))) return;
+      let authority = clubDomainCanister ?? return;
+      let service : actor { read_pitch_notice_flags : shared (Text, Text) -> async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } } = actor(authority.toText());
+      let ?flags = await (with timeout = 8) service.read_pitch_notice_flags(event.club_id, team) else return;
+      if (clubDomainCanister != ?authority or removalReceiver.denied(caller)) return;
+      let users = EventAudience.users(membership.roles.filter(func role =
+        role.team_id == ?team and ((flags.coach and role.role == "coach") or (flags.team_admin and role.role == "team_admin"))
+      ).map(func role = { user = role.user.toText(); child = null }));
+      let extras = if (flags.subs_manager) duties.filter(func duty =
+        duty.event_id == event.id and Text.toLower(duty.duty) == "subs manager" and
+        membership.roles.any(func role = role.user.toText() == duty.account_id)
+      ).map(func duty = duty.account_id) else [];
+      let audience = users.concat(extras.filter(func id = not users.any(func user = user == id))).filter(func user = user != caller.toText());
+      ignore await sendEventNotice(event, kind, audience, kind # "-" # event.id);
+    } catch (_) {} finally { removalReceiver.leave(caller) };
+  };
+
+  public shared ({ caller }) func notify_pitch_match_linked(event_id : Text, team : Text) : async { #Ok; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let event = switch (await freshPitchManageEvent(caller, event_id)) { case (#Ok(row)) row; case (#Err(e)) return #Err(e) };
+      if (event.team_id != ?team or event.cancelled) return #Err("The match is not linked to this team");
+      ignore queuePitchMatchNotice(event, caller, "pitch_board_game_linked");
+      #Ok
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  func queueEventCreationNotices(event : Types.Event, creator : Principal, includeDuties : Bool) : async () {
+    // Automatic invitations are part of the PROD notification release.
+    // The existing manual invite path remains available on other deployments.
+    let service = Principal.fromActor(this).toText();
+    let prodIdentity = accountAdmissionAuthority == ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai");
+    if (not prodIdentity or (service != "eanvu-hqaaa-aaac5-aaeeq-cai" and service != "g5q34-uyaaa-aaac5-aaela-cai")) return;
+    if (event.starts_at_ms <= nowMs() or not removalReceiver.enter(creator)) return;
+    try {
+      let subjects = switch (await eventSubjects(event)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      if (not (await freshEventManager(creator, event))) return;
+      let users = EventAudience.users(subjects).filter(func(user) = user != creator.toText());
+      ignore await sendEventNotice(event, "event_invite", users, "event_invite-" # event.id # "-invite");
+      if (not includeDuties or not (await freshEventManager(creator, event))) return;
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      for (duty in duties.filter(func(row) = row.event_id == event.id and row.account_id != creator.toText()).values()) {
+        if (membership.roles.any(func(role) = role.user.toText() == duty.account_id)) {
+          ignore await sendEventNotice(event, "duty_assigned", [duty.account_id], "duty-assigned-" # event.id # "-" # duty.account_id # "-" # duty.duty);
+        };
+      };
+    } catch (_) {} finally { removalReceiver.leave(creator) };
+  };
+
+  func queueRsvpNotice(rsvp : Types.Rsvp, subject : Principal) : async () {
+    if (not removalReceiver.enter(subject)) return;
+    try {
+      let ?event = events.find(func(row) = row.id == rsvp.event_id and not row.deleted and not row.cancelled) else return;
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      if (removalReceiver.denied(subject) or not rsvps.any(func(row) = row == rsvp)) return;
+      let users = EventAudience.managers(event, membership).filter(func(user) = user != subject.toText());
+      let key = "rsvp-update-" # event.id # "-" # rsvp.account_id # "-" # (rsvp.child_id ?? "self") # "-" # rsvp.updated_at_ms.toText() # "-" # rsvp.state;
+      ignore await sendEventNotice(event, "rsvp_update", users, key);
+    } catch (_) {} finally { removalReceiver.leave(subject) };
+  };
+
+  func queueEventNote(note : Types.CoachNote, author : Principal) : async () {
+    if (not removalReceiver.enter(author)) return;
+    try {
+      let ?event = events.find(func(row) = row.id == note.event_id and not row.deleted and not row.cancelled) else return;
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      if (not (await freshEventManager(author, event)) or not coachNotes.any(func(row) = row == note)) return;
+      let users = EventAudience.managers(event, membership).filter(func(user) = user != author.toText());
+      ignore await sendEventNotice(event, "event_note", users, "event-note-" # event.id # "-" # note.updated_at_ms.toText());
+    } catch (_) {} finally { removalReceiver.leave(author) };
+  };
+
   func sendEventNotice(event : Types.Event, kind : Text, selected : [Text], key : Text) : async { #Ok : Nat16; #Err : Text } {
     let users = selected.filter(func(user) = not eventNoticeAttempts.any(func(a) = a.event_id == event.id and a.kind == kind and a.users.any(func(id) = id == user) and
       (a.status == "pending" or a.status == "unknown" or (a.status == "accepted" and
-        (if (kind == "event_reminder") nowMs() < a.created_at_ms + 86_400_000 else a.key == key)))));
+        (if (kind == "event_reminder" or kind == "event_view_reminder") nowMs() < a.created_at_ms + 86_400_000 else a.key == key)))));
     if (users.size() == 0) return #Ok(0);
     if (users.size() > 500) return #Err("Event notice audience exceeds 500");
     if (eventFenced(event.id) or not events.any(func(e) = e == event)) return #Err("Event changed or locked");
@@ -4649,7 +4899,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let service : actor { relay_event_notice : shared ([Text], Text, Text, Text, Text, Text) -> async { #Ok : Nat16; #Err : Text } } = actor(authority.toText());
     let timestamp = nowMs();
     eventNoticeAttempts := eventNoticeAttempts.concat([{ event_id = event.id; kind; users; key; created_at_ms = timestamp; status = "pending"; queued = (0 : Nat16) }]);
-    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") "Please RSVP for the event" else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
+    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "rsvp_update") "A member updated their RSVP" else if (kind == "pitch_board_half_time") "The match has reached half-time" else if (kind == "pitch_board_full_time") "The match has finished" else if (kind == "pitch_board_game_linked") "The Pitch Board was linked to this match" else if (kind == "event_view_reminder") "Please open the event to review its details" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") "Please RSVP for the event" else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
     // Event name leads as the alert title (U+001F), like email mode.
     var eventName = ""; var n = 0;
     label c for (ch in event.title.chars()) { if (n >= 80) break c; if (ch != '\u{1F}') { eventName #= Char.toText(ch); n += 1 } };
@@ -4697,6 +4947,22 @@ persistent actor class Main(governorInit : Principal) = this {
       switch (count) { case (#Ok(0)) #Err("No eligible recipients or already reminded in the last 24 hours"); case _ count }
     } finally { removalReceiver.leave(caller) }
   };
+  public shared ({ caller }) func send_event_view_reminders(event_id : Text, requested : ?Text) : async { #Ok : Nat16; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let event = events.find(func(row) = row.id == event_id) ?? return #Err("Event not found");
+      if (event.deleted or event.cancelled or event.starts_at_ms <= nowMs() or not (await freshEventManager(caller, event))) return #Err("Event is not eligible for reminders");
+      let subjects = switch (await eventSubjects(event)) { case (#Ok(rows)) rows; case (#Err(e)) return #Err(e) };
+      if (not (await freshEventManager(caller, event))) return #Err("Event management forbidden");
+      let viewers = eventViews.filter(func(row) = row.event_id == event_id);
+      let users = EventAudience.users(subjects).filter(func(user) =
+        user != caller.toText() and (requested == null or requested == ?user) and
+        not viewers.any(func(row) = row.viewer.toText() == user));
+      await sendEventNotice(event, "event_view_reminder", users, "event-view-reminder-" # event.id # "-" # nowMs().toText())
+    } finally { removalReceiver.leave(caller) }
+  };
+
   public shared ({ caller }) func read_event_cancellation_audience(event_id : Text) : async { #Ok : Nat32; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account fenced");
     try {
@@ -4714,7 +4980,7 @@ persistent actor class Main(governorInit : Principal) = this {
       await admitAccount(caller);
       let event = events.find(func(e) = e.id == event_id) ?? return #Err("Event not found");
       if (kind != "event_invite" and kind != "event_cancelled" and kind != "event_updated" and kind != "event_note") return #Err("Invalid event notice");
-      if (kind == "event_note" and not coachNotes.any(func(n : Types.CoachNote) : Bool = n.event_id == event.id)) return #Err("Event has no note");
+      if (kind == "event_note") return #Ok(0); // Older clients already triggered the canonical save.
       if (kind == "event_cancelled" and not event.cancelled) return #Err("Event is not cancelled");
       if (not (await freshEventManager(caller, event))) return #Err("Event management forbidden");
       let subjects = switch (await eventSubjects(event)) { case (#Err(e)) return #Err(e); case (#Ok(rows)) rows };
@@ -6488,4 +6754,5 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   };
+  transient let _eventRewardTimer = Timer.recurringTimer<system>(#seconds(60), sweepEventRewards);
 };

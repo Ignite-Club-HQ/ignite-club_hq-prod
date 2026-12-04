@@ -45,3 +45,24 @@ describe("OpenCloud DEV DM recipient device registration", () => {
     expect(isDevIcpPushTarget({ ...target, canisterIds: { ...target.canisterIds, notification_queue: "w263o-3aaaa-aaaai-ayesq-cai" } }, { native: true })).toBe(false);
   });
 });
+
+describe('OpenCloud PROD mobile notifications', () => {
+  const prod = {
+    host: 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net',
+    canisterIds: { identity_access: 'fyeax-jqaaa-aaac5-aaeaq-cai', notification_queue: 'eslcn-laaaa-aaac5-aaehq-cai' },
+  };
+  it('registers both production groups on native only', () => {
+    expect(isDevIcpPushTarget(prod, { native: true })).toBe(true);
+    expect(__groupPushQueues(prod)).toEqual(['hl3dx-biaaa-aaac5-aaeoa-cai']);
+    const second = { ...prod, canisterIds: { ...prod.canisterIds, notification_queue: 'hl3dx-biaaa-aaac5-aaeoa-cai' } };
+    expect(isDevIcpPushTarget(second, { native: true })).toBe(true);
+    expect(__groupPushQueues(second)).toEqual(['eslcn-laaaa-aaac5-aaehq-cai']);
+    expect(isDevIcpPushTarget(prod)).toBe(false);
+  });
+  it('rejects DEV queues on PROD and email mode on the same device', () => {
+    expect(isDevIcpPushTarget({ ...prod, canisterIds: { ...prod.canisterIds, notification_queue: 'gxejc-2iaaa-aaac5-aadxq-cai' } }, { native: true })).toBe(false);
+    state.mode = 'supabase';
+    state.target = prod;
+    expect(usesDevIcpPush({ native: true })).toBe(false);
+  });
+});

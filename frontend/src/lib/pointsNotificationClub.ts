@@ -13,6 +13,7 @@ export const POINTS_NOTIFICATION_TYPES = [
   "attendance_points",
   "duty_points",
   "reward_redeemed",
+  "reward_claimed",
   "reward_unlocked",
   "reward_proximity",
   "player_of_match",

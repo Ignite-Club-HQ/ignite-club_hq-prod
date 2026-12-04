@@ -1,3 +1,5 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -79,6 +81,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var capabilities : [Types.Capability];
   var reactions : [Types.Reaction];
   var comments : [Types.Comment];
+  var commentReactions : [Types.CommentReaction];
   var galleryClubAuthority : ?Principal;
   var galleryVaultAuthority : ?Principal;
   var galleryNoticeAttempts : Map.Map<Text, Text>;
@@ -134,7 +137,7 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok
   };
   func assetFenced(id : Text) : Bool = transferFences.size() > 0 and assets.any(func(x) = x.id == id and isFenced(x.club_id));
-  type FenceSnapshot = { assets : [Types.Asset]; capabilities : [Types.Capability]; reactions : [Types.Reaction]; comments : [Types.Comment]; roles : [Types.RoleGrant]; cards : [Types.GalleryChatCard]; albums : ?[Types.Album] };
+  type FenceSnapshot = { assets : [Types.Asset]; capabilities : [Types.Capability]; reactions : [Types.Reaction]; comments : [Types.Comment]; roles : [Types.RoleGrant]; cards : [Types.GalleryChatCard]; albums : ?[Types.Album]; comment_reactions : ?[Types.CommentReaction] };
   func fenceSnapshot(c : Text) : FenceSnapshot {
     let rootA = assets.filter(func(x) = x.club_id == c);
     let inA = func(k : Text) : Bool = rootA.any(func(x) = x.id == k);
@@ -142,6 +145,7 @@ persistent actor class Main(governorInit : Principal) = this {
       capabilities = capabilities.filter(func(x) = inA(x.asset_id));
       reactions = reactions.filter(func(x) = inA(x.asset_id));
       comments = comments.filter(func(x) = inA(x.asset_id));
+      comment_reactions = ?commentReactions.filter(func x = inA(x.asset_id));
       roles = roles.filter(func(x) = x.club_id == ?c);
       cards = galleryChatCards.filter(func(x) = x.club_id == c);
       albums = ?albums.filter(func(x) = x.club_id == c) }
@@ -157,6 +161,7 @@ persistent actor class Main(governorInit : Principal) = this {
     capabilities := capabilities.filter(func(x) = not (inA(x.asset_id)));
     reactions := reactions.filter(func(x) = not (inA(x.asset_id)));
     comments := comments.filter(func(x) = not (inA(x.asset_id)));
+    commentReactions := commentReactions.filter(func x = not inA(x.asset_id));
     roles := roles.filter(func(x) = not (x.club_id == ?c));
     mediaEvidenceRevision += 1;
     galleryChatCards := galleryChatCards.filter(func(x) = not (x.club_id == c));
@@ -182,6 +187,10 @@ persistent actor class Main(governorInit : Principal) = this {
         or s.comments.any(func(x) = not (inA(x.asset_id)))
         or s.roles.any(func(x) = not (x.club_id == ?c))
         or s.cards.any(func(x) = not (x.club_id == c))) return #Err("Snapshot contains foreign records");
+    let incomingReactions = s.comment_reactions ?? [];
+    if (incomingReactions.any(func row =
+      not s.comments.any(func comment = comment.id == row.comment_id and comment.asset_id == row.asset_id)))
+      return #Err("Reaction references a foreign comment");
     let incomingAlbums = s.albums ?? [];
     if (incomingAlbums.any(func(x) = x.club_id != c)) return #Err("Snapshot contains foreign records");
     if (incomingAlbums.any(func(x) = switch (x.cover_asset_id) { case (?cover) { not inA(cover) }; case null { false } })) return #Err("Album cover references a foreign asset");
@@ -193,6 +202,7 @@ persistent actor class Main(governorInit : Principal) = this {
     capabilities := capabilities.concat(s.capabilities);
     reactions := reactions.concat(s.reactions);
     comments := comments.concat(s.comments);
+    commentReactions := commentReactions.concat(incomingReactions);
     roles := roles.concat(s.roles);
     mediaEvidenceRevision += 1;
     galleryChatCards := galleryChatCards.concat(s.cards);
@@ -651,6 +661,7 @@ persistent actor class Main(governorInit : Principal) = this {
       deleted = false;
     };
     comments := comments.concat([comment]);
+    if (engagementPoints != null) ignore recordGalleryEngagement(asset.club_id, caller, #PhotoComment, asset.id, comment.id, comment.created_at_ms);
     ignore await galleryNotice(asset, caller, "photo_comment", comment.id, null);
     #Ok(comment)
   
@@ -727,13 +738,29 @@ persistent actor class Main(governorInit : Principal) = this {
       galleryNoticeAttempts.add(key, status); status
     } catch (_) { "unknown" }
   };
+  transient let engagementPoints = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Media)) {
+    case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER");
+  };
+
+  func recordGalleryEngagement(club : Text, user : Principal, action : RewardEvents.Engagement, scope : Text, id : Text, stamp : Nat64) : async () {
+    let points = engagementPoints ?? return;
+    let service : actor { record_engagement : shared (Text, Principal, RewardEvents.Engagement, Text, Text, Nat64) -> async { #Ok; #Err : Text } } = actor(points);
+    try { ignore await (with timeout = 10) service.record_engagement(club, user, action, scope, id, stamp) }
+    catch (_) {};
+  };
+
   public shared ({ caller }) func announce_gallery_asset(asset_id : Text) : async { #Ok : Text; #Err : Text } {
     if (not removalReceiver.enter(caller)) return #Err("Account fenced");
     try {
       await admitAccount(caller);
       let asset = assets.find(func a = a.id == asset_id and not a.deleted) ?? return #Err("Asset not found");
       if (not asset.owner.equal(caller) or assetFenced(asset_id)) return #Err("Asset owner required");
-      #Ok(await galleryNotice(asset, caller, "photo_uploaded", "upload-" # (asset.album_id ?? asset.id), null))
+      let upload = "upload-" # (asset.album_id ?? asset.id);
+      let notice = await galleryNotice(asset, caller, "photo_uploaded", upload, null);
+      if (engagementPoints != null and asset.blob_ref != null and not removalReceiver.denied(caller) and not assetFenced(asset.id)) {
+        ignore recordGalleryEngagement(asset.club_id, caller, #PhotoUpload, upload, upload, asset.created_at_ms)
+      };
+      #Ok(notice)
     } finally { removalReceiver.leave(caller) }
   };
   public shared ({ caller }) func add_comment_reply(asset_id : Text, body : Text, reply_to_id : ?Text) : async { #Ok : Types.Comment; #Err : Text } {
@@ -749,10 +776,46 @@ persistent actor class Main(governorInit : Principal) = this {
       }; case null {} };
       let comment : Types.Comment = { id = "comment-" # asset_id # "-" # Nat.toText(comments.size() + 1); asset_id; author = caller; body; reply_to_id; created_at_ms = nowMs(); deleted = false };
       comments := comments.concat([comment]);
+      if (engagementPoints != null) ignore recordGalleryEngagement(asset.club_id, caller, #PhotoComment, asset.id, comment.id, comment.created_at_ms);
       ignore await galleryNotice(asset, caller, if (reply_to_id == null) "photo_comment" else "comment_reply", comment.id, parent);
       #Ok(comment)
     } finally { removalReceiver.leave(caller) }
   };
+  public shared ({ caller }) func list_comment_reactions(comment_id : Text) : async { #Ok : [Types.CommentReaction]; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let comment = comments.find(func row = row.id == comment_id and not row.deleted) ?? return #Err("Comment not found");
+      if ((await* readVisibleGalleryAsset(caller, comment.asset_id)) == null) return #Err("Asset access required");
+      #Ok(commentReactions.filter(func row = row.comment_id == comment_id and not removalReceiver.denied(row.user)))
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func set_comment_reaction(comment_id : Text, kind : ?Text) : async { #Ok; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account fenced");
+    try {
+      await admitAccount(caller);
+      let comment = comments.find(func row = row.id == comment_id and not row.deleted) ?? return #Err("Comment not found");
+      let asset = (await* readVisibleGalleryAsset(caller, comment.asset_id)) ?? return #Err("Asset access required");
+      if (not comments.any(func row = row == comment) or removalReceiver.denied(caller)) return #Err("Comment access changed");
+      let isOwnReaction = func(row : Types.CommentReaction) : Bool = row.comment_id == comment_id and row.user.equal(caller);
+      let previous = commentReactions.find(isOwnReaction);
+      switch kind {
+        case null { commentReactions := commentReactions.filter(func row = not isOwnReaction(row)) };
+        case (?value) {
+          if (not validReactionKind(value)) return #Err("Invalid reaction kind");
+          if (previous == null and commentReactions.size() >= MAX_REACTIONS) return #Err("Reaction limit reached");
+          if (previous == ?{ comment_id; asset_id = asset.id; user = caller; kind = value }) return #Ok;
+          commentReactions := commentReactions.filter(func row = not isOwnReaction(row)).concat([{ comment_id; asset_id = asset.id; user = caller; kind = value }]);
+          if (previous == null and not caller.equal(comment.author)) {
+            ignore await galleryNotice(asset, caller, "comment_reaction", "comment-reaction-" # comment_id # "-" # caller.toText(), ?comment.author);
+          }
+        };
+      };
+      #Ok
+    } finally { removalReceiver.leave(caller) }
+  };
+
   public shared ({ caller }) func record_gallery_view(asset_id : Text) : async { #Ok : Nat; #Err : Text } {
     if (not removalReceiver.enter(caller)) return #Err("Account fenced");
     try { await admitAccount(caller); auth(caller);
@@ -983,7 +1046,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
   public query ({ caller }) func export_state() : async { #Ok : Types.State; #Err : Text } {
     if (not isGovernor(caller) and not hasBulkAccess(caller)) return #Err("Governor only");
-    #Ok({ schema = 4; governor; assets; capabilities; reactions; comments; roles; galleryChatCards; albums })
+    #Ok({ schema = 4; governor; assets; capabilities; reactions; comments; comment_reactions = ?commentReactions; roles; galleryChatCards; albums })
   };
 
   // Governor-only: moves every stored reference of one user's sign-in ID (old) to a new one.
@@ -1011,6 +1074,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (c in capabilities.values()) { if (c.owner.equal(new)) conflicts += 1 };
     for (r in reactions.values()) { if (r.user.equal(new)) conflicts += 1 };
     for (c in comments.values()) { if (c.author.equal(new)) conflicts += 1 };
+    for (r in commentReactions.values()) { if (r.user.equal(new)) conflicts += 1 };
     for (g in roles.values()) { if (g.user.equal(new)) conflicts += 1 };
     for (p in bulkAccessPrincipals.values()) { if (p.equal(new)) conflicts += 1 };
     for (c in galleryChatCards.values()) { if (c.uploader_id.equal(new)) conflicts += 1 };
@@ -1023,6 +1087,13 @@ persistent actor class Main(governorInit : Principal) = this {
     let newCapabilities = Array.map<Types.Capability, Types.Capability>(capabilities, func(c) { if (c.owner.equal(old)) { changed += 1; { c with owner = new } } else c });
     let newReactions = Array.map<Types.Reaction, Types.Reaction>(reactions, func(r) { if (r.user.equal(old)) { changed += 1; { r with user = new } } else r });
     let newComments = Array.map<Types.Comment, Types.Comment>(comments, func(c) { if (c.author.equal(old)) { changed += 1; { c with author = new } } else c });
+
+    let newCommentReactions = commentReactions.filterMap<Types.CommentReaction, Types.CommentReaction>(func row {
+      if (not row.user.equal(old)) return ?row;
+      changed += 1;
+      if (commentReactions.any(func other = other.comment_id == row.comment_id and other.user.equal(new))) null
+      else ?{ row with user = new }
+    });
 
     var newRoles : [Types.RoleGrant] = [];
     for (g in roles.values()) {
@@ -1053,6 +1124,7 @@ persistent actor class Main(governorInit : Principal) = this {
       capabilities := newCapabilities;
       reactions := newReactions;
       comments := newComments;
+      commentReactions := newCommentReactions;
       roles := newRoles;
       bulkAccessPrincipals := newBulk;
       mediaEvidenceRevision += 1;

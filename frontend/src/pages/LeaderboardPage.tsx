@@ -1,4 +1,3 @@
-import { mergeListsById } from "@/live/featureRouter";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -17,9 +16,8 @@ import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { getLocalLabClubList, getLocalLabLeaderboard, getLocalLabTeamList } from "@/lab/fixtureDataLayer";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { computeLiveTeamLeaderboard, computeLiveTeamMemberLeaderboard, getLiveLeaderboard, subjectForUser } from "@/live/features/points";
-import { getLiveClubProfile, listLiveTeams } from "@/live/features/club";
-import { getLiveMyRoleGrants } from "@/live/features/membership";
+import { computeLiveTeamLeaderboard, computeLiveTeamMemberLeaderboard, getLiveLeaderboard } from "@/live/features/points";
+import { listLiveTeams } from "@/live/features/club";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 
 type WindowKey = "week" | "month" | "all";
@@ -70,7 +68,7 @@ export default function LeaderboardPage() {
   const [teamId, setTeamId] = useState<string | null>(searchParams.get("teamId"));
 
   // Clubs the user belongs to (for the selector)
-  const { data: myClubs } = useQuery({
+  const { data: myClubs, isLoading: clubsLoading, isError: clubsError, refetch: retryClubs } = useQuery({
     queryKey: ["leaderboard-my-clubs", user?.id],
     queryFn: async () => {
       if (!user?.id) return [];
@@ -78,11 +76,11 @@ export default function LeaderboardPage() {
       if (isIcpPoints) return withFeatureBackend("membership", {
         supabase: async () => [],
         icp: async (ctx) => {
-          const ids = [...new Set((await getLiveMyRoleGrants(ctx)).map((g) => g.club[0]).filter((id): id is string => !!id))];
-          const profiles = await Promise.all(ids.map((id) => getLiveClubProfile(ctx, id)));
-          return profiles.flatMap((rows) => (rows as Array<{ id: string; name: string; deleted_at_ms: [] | [bigint] }>).filter((p) => !p.deleted_at_ms.length).map((p) => ({ id: p.id, name: p.name })));
+          const { listMyClubsAcrossGroups, completeClubRows } = await import("@/live/crossGroupClubs");
+          const clubs = completeClubRows(await listMyClubsAcrossGroups(ctx));
+          return clubs.map(({ id, name }) => ({ id, name }));
         },
-      }, { everyGroup: true, merge: mergeListsById });
+      }, { shared: "person" });
       const { data, error } = await supabase
         .from("user_roles")
         .select("club_id, clubs:club_id(id, name, deleted_at)")
@@ -111,7 +109,7 @@ export default function LeaderboardPage() {
   }, [activeClubFilter, myClubs, clubId]);
 
   // Teams in the selected club
-  const { data: teams } = useQuery({
+  const { data: teams, isError: teamsError, refetch: retryTeams } = useQuery({
     queryKey: ["leaderboard-teams", clubId],
     queryFn: async () => {
       if (!clubId) return [];
@@ -141,7 +139,7 @@ export default function LeaderboardPage() {
   }, [scope, teams, teamId, setSearchParams]);
 
   // Leaderboard rows (members)
-  const { data: rows, isLoading } = useQuery({
+  const { data: rows, isLoading, isError: rowsError, refetch: retryRows } = useQuery({
     queryKey: ["leaderboard", scope, scope === "team" ? teamId : clubId, windowKey, user?.id],
     queryFn: async () => {
       if (useIcpLab) {
@@ -163,16 +161,16 @@ export default function LeaderboardPage() {
           icp: (ctx) => listLiveProfilesByIds(ctx, entries.map((e) => e.subject_id)),
         }, { shared: 'person' });
         const profileById = new Map(profiles.map((p) => [p.account_id, p]));
-        return entries.map((e, i) => {
+        return entries.map((e) => {
           const profile = profileById.get(e.subject_id);
           return {
-            rank: i + 1,
+            rank: Number(e.rank),
             user_id: e.subject_id,
             display_name: profile?.display_name ?? null,
             avatar_url: profile?.avatar_ref?.[0] ?? null,
             points: e.points,
             is_viewer: e.subject_id === user?.id,
-            hidden: false,
+            hidden: e.hidden,
           };
         }) as Row[];
       }
@@ -203,7 +201,7 @@ export default function LeaderboardPage() {
   });
 
   // Teams ranking
-  const { data: teamRows, isLoading: teamsLoading } = useQuery({
+  const { data: teamRows, isLoading: teamsLoading, isError: teamRowsError, refetch: retryTeamRows } = useQuery({
     queryKey: ["leaderboard-teams-rank", clubId, windowKey],
     queryFn: async () => {
       if (!clubId) return [];
@@ -235,7 +233,7 @@ export default function LeaderboardPage() {
     enabled: scope === "teams" && !!clubId,
   });
 
-  const topRows = useMemo(() => (rows ?? []).filter((r) => r.rank <= 50 && !r.hidden), [rows]);
+  const topRows = useMemo(() => (rows ?? []).filter((r) => !r.hidden && r.rank <= 50), [rows]);
   const myRow = useMemo(() => (rows ?? []).find((r) => r.is_viewer) ?? null, [rows]);
   const myRowInTop = myRow && topRows.some((r) => r.user_id === myRow.user_id);
 
@@ -286,7 +284,17 @@ export default function LeaderboardPage() {
 
 
       {/* Body */}
-      {scope === "teams" ? (
+      {clubsError || (scope === "team" && teamsError) || (scope === "teams" ? teamRowsError : rowsError) ? (
+        <Card><CardContent className="p-8 text-center text-sm">
+          <p role="alert">The leaderboard could not be loaded.</p>
+          <Button variant="outline" size="sm" className="mt-3"
+            onClick={() => void (clubsError ? retryClubs() : scope === "team" && teamsError ? retryTeams() : scope === "teams" ? retryTeamRows() : retryRows())}>
+            Try again
+          </Button>
+        </CardContent></Card>
+      ) : clubsLoading && !clubId ? (
+        <div className="flex justify-center py-10" aria-label="Loading clubs"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
+      ) : scope === "teams" ? (
         teamsLoading ? (
           <div className="flex justify-center py-10"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>
         ) : !teamRows || teamRows.length === 0 ? (

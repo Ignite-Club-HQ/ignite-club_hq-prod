@@ -142,6 +142,11 @@ type Submission =
    ciphertext: blob;
    recipient: principal;
  };
+type Subject =
+ variant {
+   Child: text;
+   User: text;
+ };
 type State =
  record {
    accounts: vec Account;
@@ -2021,6 +2026,18 @@ type Main =
              next: opt text;
            };
      });
+   read_pitch_notice_audience: (subject: principal, club: text, board:
+    text, event_id: opt text, users: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec text;
+     });
+   read_pitch_notice_flags: (club: text, team: text) ->
+    (opt record {
+           coach: bool;
+           subs_manager: bool;
+           team_admin: bool;
+         });
    read_private_name_cleanup_pending: () ->
     (variant {
        Err: text;
@@ -2077,6 +2094,13 @@ type Main =
              stores: vec principal;
            };
      });
+   read_reward_access: (user: principal, club: text, subject: Subject, team:
+    opt text) -> (opt Access);
+   read_reward_child_access_batch: (user: principal, club: text, ids:
+    vec text, team: opt text) -> (opt vec record {
+                                            text;
+                                            bool;
+                                          });
    read_season_club: (id: text) -> (variant {
                                       Err: text;
                                       Ok: opt text;
@@ -3097,6 +3121,20 @@ type Account =
    legacy_subject: principal;
    principals: vec principal;
    version: nat64;
+ };
+type Access =
+ record {
+   guardian: bool;
+   guardian_recipient: opt principal;
+   member: bool;
+   premium: bool;
+   roles: vec record {
+                text;
+                opt text;
+              };
+   subject_member: bool;
+   team_active: bool;
+   team_member: bool;
  };
 type AcceptedInvite =
  record {

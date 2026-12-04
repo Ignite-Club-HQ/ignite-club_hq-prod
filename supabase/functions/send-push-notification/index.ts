@@ -531,6 +531,12 @@ function getPreferenceColumn(notificationType: string | undefined): string | nul
     'streak_bonus': 'rewards_enabled',
     'streak_progress': 'rewards_enabled',
     'leaderboard_position': 'rewards_enabled',
+    'leaderboard_update': 'rewards_enabled',
+    'reward_claimed': 'rewards_enabled',
+    'reward_unlocked': 'rewards_enabled',
+    'attendance_points': 'rewards_enabled',
+    'duty_points': 'rewards_enabled',
+    'streak': 'rewards_enabled',
     'reward_proximity': 'rewards_enabled',
     'weekly_engagement_digest': 'rewards_enabled',
     // POM/Stats types
@@ -676,6 +682,13 @@ Deno.serve(async (req) => {
         console.error('[PUSH] Failed to finalize placeholder', e);
       }
     };
+
+    if (notificationType === 'schedule_refresh') {
+      await finalizePlaceholder('skipped', 'internal-refresh', null);
+      return new Response(JSON.stringify({ sent: 0, reason: 'Internal refresh signal' }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
 
     // Check user preferences before sending
     const shouldSend = await checkUserPreference(supabase, userId, notificationType);

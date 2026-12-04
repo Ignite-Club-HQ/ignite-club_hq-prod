@@ -15,6 +15,7 @@
  * decisions in, side-effects (toast/beep/setState) out.
  */
 import { useCallback, useRef, useState } from "react";
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { Player, SubstitutionEvent } from "@/components/pitch/types";
 import type { GameTimerRef } from "@/components/pitch/GameTimer";
@@ -193,7 +194,7 @@ export function useAutoSubScheduler({
         dueSubs.length > 1
           ? `Time for ${dueSubs.length} substitutions`
           : `Time to sub: ${playerOutName} ➜ ${playerInName}`;
-      playSubAlertBeep(notificationBody);
+      playSubAlertBeep(resolveAuthBackend() === "icp" ? "A planned substitution is due" : notificationBody);
 
       const dueIds = new Set<string>();
       dueSubs.forEach((s) => {
@@ -337,7 +338,7 @@ export function useAutoSubScheduler({
           halftimeSubs.length > 1
             ? `Halftime: ${halftimeSubs.length} substitutions`
             : `Halftime sub: ${primarySub.playerOut.name || `#${primarySub.playerOut.number}`} ➜ ${primarySub.playerIn.name || `#${primarySub.playerIn.number}`}`;
-        playSubAlertBeep(notificationBody);
+        playSubAlertBeep(resolveAuthBackend() === "icp" ? "A half-time substitution is due" : notificationBody);
         setPendingAutoSub(primarySub);
         setPendingBatchSubs(additionalSubs);
         setSubConfirmDialogOpen(true);

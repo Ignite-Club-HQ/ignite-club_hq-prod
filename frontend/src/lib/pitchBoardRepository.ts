@@ -114,6 +114,7 @@ export async function scheduleIcpSubAlerts(
           key: teamId.startsWith('event-group-') ? `pitch-${teamId.slice('event-group-'.length)}-${a.key}` : a.key,
           due_ms: BigInt(Math.max(0, Math.round(a.dueMs))),
         })),
+        eventId ? [eventId] : [],
       );
       if ('Err' in result) throw new Error(result.Err);
       return Number(result.Ok);

@@ -190,6 +190,16 @@ export async function addLiveReaction(
   ));
 }
 
+export async function listLiveCommentReactions(ctx: FeatureBackendContext, commentId: string) {
+  const { actor } = await connectLiveMediaMetadata(ctx.target, ctx.identity);
+  return retryMediaAdmission(() => unwrapCandid(actor.list_comment_reactions(commentId), "Read comment reactions"));
+}
+
+export async function setLiveCommentReaction(ctx: FeatureBackendContext, commentId: string, kind: string | null) {
+  const { actor } = await connectLiveMediaMetadata(ctx.target, ctx.identity);
+  await unwrapCandid(actor.set_comment_reaction(commentId, candidOpt(kind)), "Set comment reaction");
+}
+
 export async function removeLiveReaction(ctx: FeatureBackendContext, reactionId: string) {
   const { actor } = await connectLiveMediaMetadata(ctx.target, ctx.identity);
   return retryMediaAdmission(() => unwrapCandid(actor.remove_reaction(reactionId), "Remove reaction"));

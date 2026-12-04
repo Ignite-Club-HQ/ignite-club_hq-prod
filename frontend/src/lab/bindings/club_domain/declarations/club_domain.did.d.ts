@@ -15,6 +15,16 @@ export interface AcceptedInvite {
   'invited_user_id' : string,
   'accepted_at_ms' : bigint,
 }
+export interface Access {
+  'member' : boolean,
+  'team_active' : boolean,
+  'premium' : boolean,
+  'subject_member' : boolean,
+  'guardian_recipient' : [] | [Principal],
+  'guardian' : boolean,
+  'roles' : Array<[string, [] | [string]]>,
+  'team_member' : boolean,
+}
 export interface Account {
   'id' : string,
   'legacy_subject' : Principal,
@@ -1801,6 +1811,17 @@ export interface Main {
       } |
       { 'Err' : string }
   >,
+  'read_pitch_notice_audience' : ActorMethod<
+    [Principal, string, string, [] | [string], Array<string>],
+    { 'Ok' : Array<string> } |
+      { 'Err' : string }
+  >,
+  'read_pitch_notice_flags' : ActorMethod<
+    [string, string],
+    [] | [
+      { 'subs_manager' : boolean, 'coach' : boolean, 'team_admin' : boolean }
+    ]
+  >,
   'read_private_name_cleanup_pending' : ActorMethod<
     [],
     { 'Ok' : Array<Intent> } |
@@ -1850,6 +1871,14 @@ export interface Main {
     [],
     { 'Ok' : { 'stores' : Array<Principal>, 'active' : boolean } } |
       { 'Err' : string }
+  >,
+  'read_reward_access' : ActorMethod<
+    [Principal, string, Subject, [] | [string]],
+    [] | [Access]
+  >,
+  'read_reward_child_access_batch' : ActorMethod<
+    [Principal, string, Array<string>, [] | [string]],
+    [] | [Array<[string, boolean]>]
   >,
   'read_season_club' : ActorMethod<
     [string],
@@ -2854,6 +2883,8 @@ export interface State {
   'roles' : Array<AccountRole>,
   'next_challenge' : bigint,
 }
+export type Subject = { 'User' : string } |
+  { 'Child' : string };
 export interface Submission {
   'ciphertext' : Uint8Array,
   'recipient' : Principal,

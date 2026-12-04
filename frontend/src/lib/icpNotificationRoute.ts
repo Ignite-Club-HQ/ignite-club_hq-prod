@@ -86,12 +86,51 @@ export async function getIcpNotificationRoute(
   notification: IcpNotificationRouteInput,
 ): Promise<string> {
   const { kind, relatedId, club, messageId } = notification;
-  if (kind === "message_chat" || kind === "message_mention" || kind === "message_reply") {
+  if (kind === "message_chat" || kind === "message_mention" || kind === "message_reply" || kind === "message_reaction") {
     const conversationId = club ?? relatedId;
     if (!conversationId) return "/messages";
     return resolveChatRoute(ctx, conversationId, messageId);
   }
+  if (kind === "fee_reminder" || kind === "payment_reminder") return club ? `/pay-fees/${encodeURIComponent(club)}` : FALLBACK;
+  if (kind === "role_assigned" || kind === "role_removed" || kind.startsWith("membership")) return "/roles";
+  if (kind.startsWith("join_request")) {
+    return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
+  }
+  switch (kind) {
+    case "points_awarded":
+    case "early_rsvp_points":
+    case "attendance_points":
+    case "duty_points":
+    case "reward_redeemed":
+    case "reward_claimed":
+    case "reward_available":
+    case "player_of_match":
+      return "/profile?section=points-history";
+    case "leaderboard_update":
+    case "streak_progress":
+    case "streak_bonus":
+    case "reward_proximity":
+    case "reward_unlocked":
+      return "/leaderboard";
+  }
   if (!relatedId) return FALLBACK;
+  if (kind.startsWith("pitch_board")) {
+    if (relatedId.startsWith("evt-")) return `/events/${encodeURIComponent(relatedId)}`;
+    if (relatedId.startsWith("event-group-")) {
+      const groupId = relatedId.slice("event-group-".length);
+      try {
+        const { getLiveEventGroup } = await import("@/live/features/events");
+        const { withFeatureBackend } = await import("@/live/featureRouter");
+        const group = await withFeatureBackend("events", {
+          supabase: async () => { throw new Error("ICP event group required"); },
+          icp: scoped => getLiveEventGroup(scoped, groupId),
+        }, { eventGroupId: groupId });
+        if (group) return `/events/${encodeURIComponent(group.event_id)}/groups/${encodeURIComponent(groupId)}/pitch`;
+      } catch { return FALLBACK; }
+      return FALLBACK;
+    }
+    return `/teams/${encodeURIComponent(relatedId)}?pitchBoard=1`;
+  }
 
   switch (kind) {
     case "photo_comment":
@@ -110,6 +149,9 @@ export async function getIcpNotificationRoute(
     case "event_updated":
     case "event_reminder":
     case "event_view_reminder":
+    case "event_note":
+    case "event_points_reminder":
+    case "duty_reminder":
     case "duty_assigned":
     case "duty_completed":
     case "rsvp":
@@ -135,14 +177,11 @@ export async function getIcpNotificationRoute(
     }
     case "club_news":
       return `/news/${relatedId}`;
+    case "club_invite":
     case "club_join":
       return `/clubs/${relatedId}`;
-    case "role_assigned":
-    case "role_removed":
-    case "membership":
-      // Role notices open My Roles: related_id may be a club, not a team.
-      return "/roles";
     case "invite_accepted":
+    case "team_invite":
     case "team_join":
       return `/teams/${relatedId}`;
     default:

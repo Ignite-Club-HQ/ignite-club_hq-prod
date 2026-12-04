@@ -10,6 +10,8 @@ import { showBrowserNotification, requestNotificationPermission } from "@/lib/no
 import { supabase } from "@/integrations/supabase/client";
 import { useOptionalAuth } from "@/hooks/useAuth";
 import { resolveAuthBackend } from "@/live/authBackendMode";
+import { isOpenCloudProdPushTarget } from "@/live/icpPushMode";
+import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { usePitchBoardNotifications } from "@/hooks/usePitchBoardNotifications";
 import type { Json } from "@/integrations/supabase/types";
 import { setSyncStatus } from "@/hooks/useSyncStatus";
@@ -170,6 +172,8 @@ export default function GlobalSubMonitor() {
     // monitor must not enqueue another alert with its own unrelated key.
     if (!shouldTriggerImmediatePitchCheck(source, resolveAuthBackend() === 'icp')) return;
     if (resolveAuthBackend() === "icp") {
+      // For PROD the event timer/board services own lifecycle notices.
+      if (isOpenCloudProdPushTarget(getActiveIcpTarget())) return;
       // The `check-pending-subs` cron/edge function has no ICP equivalent, so
       // the client fans the alert out itself via notification_queue to the
       // same audience as the Supabase cron: the team's admins and coaches

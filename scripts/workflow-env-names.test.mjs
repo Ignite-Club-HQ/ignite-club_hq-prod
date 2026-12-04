@@ -80,7 +80,13 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
     if (workflow.file === 'prod-native-push-sender.yml') {
       assert.match(workflow.text, /PROD_REF:\s*yabcfiuntwqjwvschnji/);
       assert.match(workflow.text, /inputs\.action == 'deploy' && github\.ref == 'refs\/heads\/prod'/);
-      assert.match(workflow.text, /inputs\.action == 'commission' && github\.ref == 'refs\/heads\/prod'/);
+      const rollout = readFileSync(path.join(ROOT, '.github/workflows/prod-native-push-rollout.yml'), 'utf8');
+      assert.match(rollout, /github\.event_name == 'workflow_dispatch' && github\.ref == 'refs\/heads\/prod'/);
+      assert.match(rollout, /options: \[inspect, commission, enable, disable\]/);
+      assert.match(rollout, /COMMISSION PROD OPENCLOUD PUSH/);
+      assert.match(rollout, /environment:\s*production/);
+      assert.match(rollout, /ENABLE PUSH FOR ALL MEMBERS/);
+      assert.doesNotMatch(rollout, /PROD_NATIVE_PUSH_PILOT_JSON/);
       continue;
     }
     if (workflow.file === 'opencloud-prod-auto-deploy.yml') {

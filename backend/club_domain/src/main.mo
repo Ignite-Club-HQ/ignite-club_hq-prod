@@ -1,3 +1,5 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import RewardEvents "../../shared/RewardEvents";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -4457,6 +4459,80 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(user) };
   };
 
+  transient let rewardsAuthority = switch (ProdRewardAuthorities.pointsFor(Principal.fromActor(this).toText(), #Club)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER") };
+
+  // Request-scoped permission proof for this group's points service.
+  public shared ({ caller }) func read_reward_access(
+    user : Principal, club : Text, subject : RewardEvents.Subject, team : ?Text
+  ) : async ?RewardEvents.Access {
+    if (rewardsAuthority != ?caller.toText() or not removalReceiver.enter(user)) return null;
+    try {
+      await admitAccount(user);
+      let target = switch (subject) {
+        case (#Child(_)) null;
+        case (#User(id)) {
+          if (id == user.toText()) ?user else try { await async { ?Principal.fromText(id) } } catch (_) { return null };
+        };
+      };
+      if (removalReceiver.denied(user) or isTransferFenced(club) or
+        not profiles.any(func(c) = c.id == club) or isExcluded(user, club)) return null;
+      rewardProof(user, club, subject, team, target)
+    } finally { removalReceiver.leave(user) }
+  };
+
+  func rewardProof(user : Principal, club : Text, subject : RewardEvents.Subject, team : ?Text, adult : ?Principal) : ?RewardEvents.Access {
+    let member = isMember(user, club);
+    let roles = acl.roles.filter(func(r) = r.club == ?club and ownsMembershipPrincipal(user, r.user)
+      and roleEffective(r.club, r.team)).map(func(r) = (r.role, r.team));
+    let teamActive = switch (team) {
+      case null true;
+      case (?id) teams.any(func(t) = t.id == id and t.club_id == club and t.deleted_at_ms == null and not t.archived);
+    };
+    let (subject_member, guardian, team_member, guardian_recipient) = switch (subject) {
+      case (#Child(id)) {
+        switch (acl.children.find(func(c) = c.id == id)) {
+          case null (false, false, false, null);
+          case (?child) {
+            let belongs = child.club_id == ?club or (child.club_id == null and child.teams.any(func(id) =
+              teams.any(func(t) = t.id == id and t.club_id == club and t.deleted_at_ms == null and not t.archived)));
+            let recipient = switch (child.parent) {
+              case (?parent) {
+                if (belongs and currentChildGuardian(parent, id) and isMember(parent, club) and not removalReceiver.denied(parent)) ?parent else null
+              };
+              case null null;
+            };
+            (belongs, belongs and member and currentChildGuardian(user, id),
+              belongs and teamActive and (switch (team) { case (?id) child.teams.any(func(t) = t == id); case null true }), recipient)
+          };
+        };
+      };
+      case (#User(_)) {
+        let target = adult ?? return null;
+        let belongs = not Principal.isAnonymous(target) and not removalReceiver.denied(target) and not isExcluded(target, club) and isMember(target, club);
+        (belongs, false, belongs and teamActive and (switch (team) {
+          case (?id) acl.roles.any(func(r) = r.club == ?club and r.team == ?id and ownsMembershipPrincipal(target, r.user) and roleEffective(r.club, r.team));
+          case null true;
+        }), null)
+      };
+    };
+    let premium = SubscriptionPolicy.premium(clubSubscriptions.find(func(s) = s.club_id == club), nowMs());
+    ?{ member; guardian; subject_member; team_member; guardian_recipient; roles; premium; team_active = teamActive }
+  };
+
+  public shared ({ caller }) func read_reward_child_access_batch(
+    user : Principal, club : Text, ids : [Text], team : ?Text
+  ) : async ?[(Text, Bool)] {
+    if (rewardsAuthority != ?caller.toText() or ids.size() > 100 or not removalReceiver.enter(user)) return null;
+    try {
+      await admitAccount(user);
+      if (removalReceiver.denied(user) or isTransferFenced(club) or isExcluded(user, club)) return null;
+      ?ids.map(func(id) = (id, switch (rewardProof(user, club, #Child(id), team, null)) {
+        case (?access) access.guardian and access.subject_member and access.team_member;
+        case null false;
+      }))
+    } finally { removalReceiver.leave(user) }
+  };
+
   // Authoritative, boolean-only parent/child eligibility for the pinned events
   // domain. Never trust the events canister's older child/team mirror.
   // The caller must be the configured events canister, not a browser/admin.
@@ -7726,7 +7802,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     if (galleryMediaAuthority != ?caller or isTransferFenced(club)) return #Err("Gallery authority required");
-    if (kind != "photo_uploaded" and kind != "photo_comment" and kind != "photo_reaction" and kind != "comment_reply") return #Err("Invalid gallery notice kind");
+    if (kind != "photo_uploaded" and kind != "photo_comment" and kind != "photo_reaction" and kind != "comment_reply" and kind != "comment_reaction") return #Err("Invalid gallery notice kind");
     if (key.size() > 512 or asset_id.size() > 256 or not isMember(user, club) or isExcluded(user, club)) return #Err("Invalid gallery scope");
     switch team { case (?t) { if (not teams.any(func row = row.id == t and row.club_id == club and row.deleted_at_ms == null)) return #Err("Foreign team") }; case null {} };
     let eligible = func(p : Principal) : Bool = not Principal.isAnonymous(p) and not p.equal(user) and not removalReceiver.denied(p) and not isExcluded(p, club) and isMember(p, club);
@@ -7742,7 +7818,10 @@ persistent actor class Main(governorInit : Principal) = this {
           for (g in acl.guardians.values()) if (g.child == child.id) add(g.user)
         }
       }
-    } else { add(owner); switch parent { case (?p) add(p); case null {} } };
+    } else {
+      if (kind != "comment_reaction") add(owner);
+      switch parent { case (?p) add(p); case null {} }
+    };
     if (recipients.size() > 500) return #Err("Gallery audience exceeds bound");
     if (recipients.size() == 0) return #Ok(0);
     for (p in recipients.values()) {
@@ -7752,7 +7831,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (galleryMediaAuthority != ?caller or isTransferFenced(club) or not isMember(user, club) or isExcluded(user, club) or recipients.any(func p = not eligible(p))) return #Err("Gallery audience changed");
     let id = notificationQueueCanister ?? return #Err("Queue not configured");
     let queue : actor { fan_out : shared ([Text], Text, Text, Text, Text, ?Text) -> async { #Ok : Nat16; #Err : Text } } = actor(id.toText());
-    let body = switch kind { case ("photo_uploaded") "New photos were shared in your gallery."; case ("photo_reaction") "Someone reacted to your photo."; case ("comment_reply") "Someone replied to your gallery comment."; case _ "Someone commented on your photo." };
+    let body = switch kind { case ("photo_uploaded") "New photos were shared in your gallery."; case ("photo_reaction") "Someone reacted to your photo."; case ("comment_reaction") "Someone reacted to your gallery comment."; case ("comment_reply") "Someone replied to your gallery comment."; case _ "Someone commented on your photo." };
     await (with timeout = 10) queue.fan_out(recipients.map(func p = p.toText()), club, kind, body, "gallery-" # key, ?asset_id)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
@@ -7761,6 +7840,25 @@ persistent actor class Main(governorInit : Principal) = this {
   // Only the already configured events authority can supply its verified
   // match-duty audience. The queue sees its existing trusted club authority,
   // rather than trying to admit a service principal as a human account.
+  public shared ({ caller }) func read_pitch_notice_flags(club : Text, team : Text) : async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } {
+    if (eventsDomainCanister != ?caller or teamClub(team) != ?club or isTransferFenced(club)) return null;
+    switch (pitchNotifyFlags.find(func row = row.team_id == team)) {
+      case (?flags) ?{ coach = flags.coach; team_admin = flags.team_admin; subs_manager = flags.subs_manager };
+      case null ?{ coach = true; team_admin = true; subs_manager = true };
+    }
+  };
+
+  public shared ({ caller }) func read_pitch_notice_audience(subject : Principal, club : Text, board : Text, event_id : ?Text, users : [Text]) : async { #Ok : [Text]; #Err : Text } {
+    if (notificationQueueCanister != ?caller or isTransferFenced(club) or not removalReceiver.enter(subject)) return #Err("Notification authority required");
+    try {
+      let authority = eventsDomainCanister ?? return #Err("Events authority unavailable");
+      let service : actor { read_pitch_notice_audience : shared (Principal, Text, Text, ?Text, [Text]) -> async { #Ok : [Text]; #Err : Text } } = actor(authority.toText());
+      let result = await (with timeout = 10) service.read_pitch_notice_audience(subject, club, board, event_id, users);
+      if (notificationQueueCanister != ?caller or eventsDomainCanister != ?authority or removalReceiver.denied(subject) or isTransferFenced(club)) return #Err("Pitch authority changed");
+      result
+    } finally { removalReceiver.leave(subject) }
+  };
+
   public shared ({ caller }) func relay_group_pitch_alert(users : [Text], club : Text, kind : Text, body : Text, key : Text, related : Text) : async { #Ok : Nat16; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -7768,7 +7866,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (eventsDomainCanister != ?caller) return #Err("Events authority required");
     if (isTransferFenced(club)) return #Err("Club is temporarily locked for a transfer");
     if (users.size() == 0 or users.size() > 500 or body.size() > 128 or key.size() > 512 or not Text.startsWith(related, #text "event-group-")) return #Err("Invalid pitch alert");
-    if (kind != "pitch_board_formation" and kind != "pitch_board_team_size" and kind != "pitch_board_substitution") return #Err("Invalid pitch kind");
+    if (kind != "pitch_board_formation" and kind != "pitch_board_team_size" and kind != "pitch_board_substitution" and kind != "pitch_board_half_time" and kind != "pitch_board_full_time") return #Err("Invalid pitch kind");
     let id = notificationQueueCanister ?? return #Err("Notification queue not configured");
     let queue : actor { fan_out : shared ([Text], Text, Text, Text, Text, ?Text) -> async { #Ok : Nat16; #Err : Text } } = actor(id.toText());
     await (with timeout = 10) queue.fan_out(users, club, kind, body, key, ?related)
@@ -7811,7 +7909,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (eventsDomainCanister != ?caller) return #Err("Events authority required");
     if (isTransferFenced(club)) return #Err("Club is temporarily locked for a transfer");
     if (users.size() == 0 or users.size() > 500 or body.size() > 512 or key.size() > 512 or not Text.startsWith(event_id, #text "evt-")) return #Err("Invalid event notice");
-    if (kind != "event_reminder" and kind != "event_updated" and kind != "event_note" and kind != "duty_assigned" and kind != "event_invite" and kind != "event_cancelled" and kind != "duty_completed" and kind != "duty_reminder" and kind != "event_points_reminder" and kind != "photo_prompt_reminder") return #Err("Invalid event notice kind");
+    if (kind != "event_reminder" and kind != "event_updated" and kind != "event_note" and kind != "duty_assigned" and kind != "event_invite" and kind != "event_cancelled" and kind != "duty_completed" and kind != "duty_reminder" and kind != "event_points_reminder" and kind != "photo_prompt_reminder" and kind != "event_view_reminder" and kind != "rsvp_update" and kind != "pitch_board_half_time" and kind != "pitch_board_full_time" and kind != "pitch_board_game_linked") return #Err("Invalid event notice kind");
     // Check every recipient before any queue call, including through admission awaits.
     var principals : [Principal] = [];
     for (user in users.values()) {

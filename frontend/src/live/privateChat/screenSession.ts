@@ -314,13 +314,14 @@ export class EncryptedScreenSession {
         }
         const envelope = await this.transport.prepare(id, text, replyTo);
         if (!current()) return false;
+        const commitEnvelope = () => replyTo === undefined ? this.transport.send(envelope) : this.transport.send(envelope, replyTo);
         let confirmed: EncryptedDmMessage;
         try {
-          confirmed = await this.transport.send(envelope);
+          confirmed = await commitEnvelope();
         } catch (error) {
           if (!current() || error instanceof DmAccessError) throw error;
           // A lost response is safe to retry with the exact same envelope.
-          try { confirmed = await this.transport.send(envelope); }
+          try { confirmed = await commitEnvelope(); }
           catch (retryError) {
             if (!current() || retryError instanceof DmAccessError) throw retryError;
             const saved = await this.transport.find(id);

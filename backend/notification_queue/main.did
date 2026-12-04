@@ -1,28 +1,33 @@
-type Status = 
+type Status =
  variant {
    Delivered;
    Failed;
    Pending;
    Processing;
  };
-type ScheduledStatus = 
+type State =
+ record {
+   enabled: bool;
+   started_at_ms: nat64;
+ };
+type ScheduledStatus =
  variant {
    Cancelled;
    Failed;
    Pending;
    Sent;
  };
-type ScheduledResults = 
+type ScheduledResults =
  variant {
    Err: text;
    Ok: vec ScheduledMessage;
  };
-type ScheduledResult = 
+type ScheduledResult =
  variant {
    Err: text;
    Ok: ScheduledMessage;
  };
-type ScheduledMessage = 
+type ScheduledMessage =
  record {
    attempted_at_ms: opt nat64;
    author: text;
@@ -45,47 +50,56 @@ type ScheduledMessage =
    team_id: opt text;
    updated_at_ms: nat64;
  };
-type Results = 
+type Row =
+ record {
+   expires: nat64;
+   id: text;
+   owner: principal;
+   status: text;
+   token: text;
+   worker: opt principal;
+ };
+type Results =
  variant {
    Err: text;
    Ok: vec Notification;
  };
-type ResultNat16 = 
+type ResultNat16 =
  variant {
    Err: text;
    Ok: nat16;
  };
-type Result = 
+type Result =
  variant {
    Err: text;
    Ok: Notification;
  };
-type Request = 
+type Request =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type Recurrence = 
+type Recurrence =
  variant {
    Daily;
    Monthly;
    None;
    Weekly;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request;
  };
-type PushDeliveryHealthResult = 
+type PushDeliveryHealthResult =
  variant {
    Err: text;
    Ok: PushDeliveryHealth;
  };
-type PushDeliveryHealth = 
+type PushDeliveryHealth =
  record {
    delivered_24h: nat32;
    device_token_count: nat32;
@@ -96,7 +110,7 @@ type PushDeliveryHealth =
    total_24h: nat32;
    window_hours: nat32;
  };
-type PushAlertSettingsInput = 
+type PushAlertSettingsInput =
  record {
    alerts_enabled: bool;
    check_window_hours: nat32;
@@ -104,7 +118,7 @@ type PushAlertSettingsInput =
    failure_threshold_percent: nat32;
    min_notifications: nat32;
  };
-type PushAlertSettings = 
+type PushAlertSettings =
  record {
    alerts_enabled: bool;
    check_window_hours: nat32;
@@ -114,22 +128,22 @@ type PushAlertSettings =
    updated_at_ms: nat64;
    updated_by: opt text;
  };
-type PreferencesResult = 
+type PreferencesResult =
  variant {
    Err: text;
    Ok: Preferences;
  };
-type PreferencesPageResult = 
+type PreferencesPageResult =
  variant {
    Err: text;
    Ok: PreferencesPage;
  };
-type PreferencesPage = 
+type PreferencesPage =
  record {
    items: vec Preferences;
    total: nat32;
  };
-type PreferencesInput = 
+type PreferencesInput =
  record {
    admin_enabled: bool;
    email_admin_enabled: bool;
@@ -149,7 +163,7 @@ type PreferencesInput =
    rewards_enabled: bool;
    show_message_preview: bool;
  };
-type Preferences = 
+type Preferences =
  record {
    admin_enabled: bool;
    created_at_ms: nat64;
@@ -172,7 +186,7 @@ type Preferences =
    updated_at_ms: nat64;
    user: text;
  };
-type Notification = 
+type Notification =
  record {
    attempts: nat32;
    body: text;
@@ -187,7 +201,20 @@ type Notification =
    status: Status;
    user: text;
  };
-type Main = 
+type NativeReservation =
+ record {
+   body: text;
+   key: text;
+   kind: text;
+   notification_id: text;
+   platform: text;
+   receipt: text;
+   related_id: opt text;
+   scope: text;
+   token: text;
+   user: text;
+ };
+type Main =
  service {
    acknowledge: (id: text, key: text) -> (Result);
    authorize_delivery: (id: text, key: text) ->
@@ -195,11 +222,32 @@ type Main =
        Err: text;
        Ok: bool;
      });
+   authorize_native_push: (id: text, key: text, sender: principal) ->
+    (variant {
+       Err: text;
+       Ok: bool;
+     });
+   browser_push_test_ready: () -> (bool);
+   browser_push_test_status: (id: text) -> (text);
    cancel_scheduled: (id: text, author: text) -> (ScheduledResult);
    claim: (now_ms: nat64, limit: nat16) -> (Results);
+   claim_browser_push_test: (id: text) -> (variant {
+                                             Err: text;
+                                             Ok: opt Row;
+                                           });
    cleanup_stale_device_tokens: (now_ms: nat64, max_age_ms: nat64) ->
     (DeviceTokenCountResult);
    clear_inbox: (user: text, club: opt text) -> (ResultNat16);
+   configure_native_push_rollout: (enabled: bool, expected_worker:
+    principal) -> (variant {
+                     Err: text;
+                     Ok: nat64;
+                   });
+   configure_native_push_worker: (candidate: principal) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    /// Public: remaining cycles (shown in admin settings).
    cycles_balance: () -> (nat) query;
    delete_notification: (id: text) -> (variant {
@@ -222,8 +270,19 @@ type Main =
    fail: (id: text, error: text, retry_at_ms: opt nat64) -> (Result);
    fan_out: (inputUsers: vec text, club: text, kind: text, body: text,
     key_prefix: text, related_id: opt text) -> (ResultNat16);
-   get_digest: (source: DigestSource, chat_scope_id: text, since_ms: 
+   get_digest: (source: DigestSource, chat_scope_id: text, since_ms:
     nat64, limit: nat16) -> (DigestResults) query;
+   get_my_native_test_alert: (id: text) ->
+    (variant {
+       Err: text;
+       Ok:
+        record {
+          devices: nat;
+          outcomes: vec text;
+          shared_devices: nat;
+          status: text;
+        };
+     }) query;
    get_notification: (id: text) -> (opt Notification);
    get_preferences: (user: text) -> (Preferences) query;
    get_push_alert_settings: () -> (PushAlertSettings) query;
@@ -255,6 +314,8 @@ type Main =
        Err: text;
        Ok: nat;
      });
+   list_admin_preferences: (limit: nat32, offset: nat32) ->
+    (PreferencesPageResult);
    list_device_tokens: (users: vec text) -> (DeviceTokensResult);
    list_inbox: (user: text, club: opt text, limit: nat16) -> (Results);
    list_preferences_by_club: (club_id: text, limit: nat32, offset: nat32) ->
@@ -271,19 +332,38 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
+   native_push_configuration: () ->
+    (record {
+       enabled: bool;
+       queue: principal;
+       worker: opt principal;
+     }) query;
+   native_push_rollout: () -> (opt State) query;
    prepare_account_removal: (request: Request) -> (variant {
                                                      Err: text;
                                                      Ok;
                                                    });
+   prepare_my_broadcast_erasure: () -> (variant {
+                                          Err: text;
+                                          Ok;
+                                        });
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
                                          });
+   purge_my_data: () -> (variant {
+                           Err: text;
+                           Ok: nat;
+                         });
+   queue_my_native_test_alert: () -> (variant {
+                                        Err: text;
+                                        Ok: text;
+                                      });
    read_account_get_digest: (source: DigestSource, chat_scope_id: text,
     since_ms: nat64, limit: nat16) -> (DigestResults);
    read_account_get_preferences: (user: text) -> (Preferences);
@@ -296,6 +376,11 @@ type Main =
          });
    read_account_list_scheduled: (author: text, target: opt text) ->
     (ScheduledResults);
+   read_account_protection_configuration: () ->
+    (variant {
+       Err: text;
+       Ok: Configuration;
+     });
    read_account_removal_drain: (request: Request) ->
     (variant {
        Err: text;
@@ -318,6 +403,18 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_peer_preference_decisions: (users: vec text, kind: text) ->
+    (vec text);
+   read_trusted_dev_test2_event_delivery: (event_id: text, recipient:
+    principal) ->
+    (variant {
+       Err: text;
+       Ok: opt record {
+                 attempts: nat32;
+                 created_at_ms: nat64;
+                 status: text;
+               };
+     });
    record_chat_notify_batch: (message_id: text, conversation_id: text,
     sender: text, preview: text, recipients: vec text, mute_list:
     vec text) -> (ChatNotifyBatchResult);
@@ -325,7 +422,16 @@ type Main =
     DigestSource, chat_scope_id: text, message_created_at_ms: nat64,
     classification: DigestClassification, summary: text, topic: opt text,
     mentions: vec text, provider: opt text) -> (DigestResult);
+   record_reward_notice: (id: text) -> (variant {
+                                          Err: text;
+                                          Ok;
+                                        });
    recover: () -> (ResultNat16);
+   register_browser_push_test: (token: text, id: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    register_device_token: (platform: text, token: text, p256dh: opt text,
     auth: opt text) -> (variant {
                           Err: text;
@@ -336,18 +442,45 @@ type Main =
                                   Err: text;
                                   Ok;
                                 });
-   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    remove_device_tokens: (user: text, tokens: vec text) ->
     (DeviceTokenCountResult);
+   request_browser_push_test: (id: text) -> (variant {
+                                               Err: text;
+                                               Ok;
+                                             });
+   reserve_native_push: () ->
+    (variant {
+       Err: text;
+       Ok: opt NativeReservation;
+     });
+   retire_competition_broadcast: (club: text, key: text, audience: vec text,
+    count: nat16) -> (variant {
+                        Err: text;
+                        Ok;
+                      });
+   revoke_browser_push_test: (id: text) -> (variant {
+                                              Err: text;
+                                              Ok;
+                                            });
    schedule_message: (id: text, author: text, chat_type: ChatType, team_id:
     opt text, club_id: opt text, group_id: opt text, conversation_id:
     opt text, body: text, image_url: opt text, reply_to_id: opt text,
     scheduled_for_ms: nat64, recurrence: Recurrence, recurrence_until_ms:
     opt nat64) -> (ScheduledResult);
+   schedule_pitch_sub_alerts: (board: text, club: text, inputUsers: vec text,
+    related: text, alerts: vec record {
+                                 due_ms: nat64;
+                                 key: text;
+                               }, event_id: opt text) ->
+    (variant {
+       Err: text;
+       Ok: nat;
+     });
    seal_account_removal: (request: Request) ->
     (variant {
        Err: text;
@@ -371,6 +504,16 @@ type Main =
        Err: text;
        Ok;
      });
+   settle_browser_push_test: (id: text, outcome: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
+   settle_native_push: (receipt: text, outcome: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    transfer_governorship: (new_governor: principal) ->
     (variant {
        Err: text;
@@ -385,23 +528,23 @@ type Main =
    upsert_push_alert_settings: (input: PushAlertSettingsInput) ->
     (PushAlertSettings);
  };
-type DigestSource = 
+type DigestSource =
  variant {
    Club;
    Group;
    Team;
  };
-type DigestResults = 
+type DigestResults =
  variant {
    Err: text;
    Ok: vec DigestItem;
  };
-type DigestResult = 
+type DigestResult =
  variant {
    Err: text;
    Ok: DigestItem;
  };
-type DigestItem = 
+type DigestItem =
  record {
    chat_scope_id: text;
    classification: DigestClassification;
@@ -415,7 +558,7 @@ type DigestItem =
    summary: text;
    topic: opt text;
  };
-type DigestClassification = 
+type DigestClassification =
  variant {
    Action;
    Decision;
@@ -423,17 +566,17 @@ type DigestClassification =
    Question;
    Social;
  };
-type DeviceTokensResult = 
+type DeviceTokensResult =
  variant {
    Err: text;
    Ok: vec DeviceToken;
  };
-type DeviceTokenCountResult = 
+type DeviceTokenCountResult =
  variant {
    Err: text;
    Ok: nat16;
  };
-type DeviceToken = 
+type DeviceToken =
  record {
    auth: opt text;
    p256dh: opt text;
@@ -442,7 +585,16 @@ type DeviceToken =
    updated_at_ms: nat64;
    user: text;
  };
-type ChatType = 
+type Configuration =
+ record {
+   admission_required: bool;
+   authority: opt principal;
+   protocol: nat32;
+   receiver: principal;
+   rehearsal: bool;
+   removal_enabled: bool;
+ };
+type ChatType =
  variant {
    Broadcast;
    Club;
@@ -451,7 +603,7 @@ type ChatType =
    Group;
    Team;
  };
-type ChatNotifyBatchResult = 
+type ChatNotifyBatchResult =
  variant {
    Err: text;
    Ok: nat16;

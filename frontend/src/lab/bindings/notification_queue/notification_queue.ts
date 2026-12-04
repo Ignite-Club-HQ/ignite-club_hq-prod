@@ -370,6 +370,7 @@ export interface MainInterface {
         Err: string;
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
+    read_peer_preference_decisions(users: Array<string>, kind: string): Promise<Array<string>>;
     read_trusted_dev_test2_event_delivery(event_id: string, recipient: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -383,6 +384,13 @@ export interface MainInterface {
     }>;
     record_chat_notify_batch(message_id: string, conversation_id: string, sender: string, preview: string, recipients: Array<string>, mute_list: Array<string>): Promise<ChatNotifyBatchResult>;
     record_digest_item(id: string, message_id: string, message_type: DigestSource, chat_scope_id: string, message_created_at_ms: bigint, classification: DigestClassification, summary: string, topic: string | null, mentions: Array<string>, provider: string | null): Promise<DigestResult>;
+    record_reward_notice(id: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     recover(): Promise<ResultNat16>;
     register_browser_push_test(token: string, id: string): Promise<{
         __kind__: "Ok";
@@ -445,7 +453,7 @@ export interface MainInterface {
     schedule_pitch_sub_alerts(board: string, club: string, inputUsers: Array<string>, related: string, alerts: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, event_id: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
@@ -567,10 +575,10 @@ export interface Preferences {
     membership_enabled: boolean;
 }
 export interface NativeReservation {
-    body: string;
     key: string;
     token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1104,6 +1112,10 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.read_group_opening_configuration();
         return result;
     }
+    async read_peer_preference_decisions(arg0: Array<string>, arg1: string): Promise<Array<string>> {
+        const result = await this.actor.read_peer_preference_decisions(arg0, arg1);
+        return result;
+    }
     async read_trusted_dev_test2_event_delivery(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1125,6 +1137,16 @@ export class Notification_queue implements notification_queueInterface {
     async record_digest_item(arg0: string, arg1: string, arg2: DigestSource, arg3: string, arg4: bigint, arg5: DigestClassification, arg6: string, arg7: string | null, arg8: Array<string>, arg9: string | null): Promise<DigestResult> {
         const result = await this.actor.record_digest_item(arg0, arg1, to_candid_DigestSource_n39(arg2), arg3, arg4, to_candid_DigestClassification_n82(arg5), arg6, to_candid_opt_n30(arg7), arg8, to_candid_opt_n30(arg9));
         return from_candid_DigestResult_n84(result);
+    }
+    async record_reward_notice(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.record_reward_notice(arg0);
+        return from_candid_variant_n33(result);
     }
     async recover(): Promise<ResultNat16> {
         const result = await this.actor.recover();
@@ -1221,14 +1243,14 @@ export class Notification_queue implements notification_queueInterface {
     async schedule_pitch_sub_alerts(arg0: string, arg1: string, arg2: Array<string>, arg3: string, arg4: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, arg5: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4);
+        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4, to_candid_opt_n30(arg5));
         return from_candid_variant_n61(result);
     }
     async seal_account_removal(arg0: Request): Promise<{
@@ -1751,9 +1773,10 @@ function from_candid_record_n75(value: {
     };
 }
 function from_candid_record_n89(value: {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1761,9 +1784,10 @@ function from_candid_record_n89(value: {
     notification_id: string;
     related_id: [] | [string];
 }): {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1772,10 +1796,10 @@ function from_candid_record_n89(value: {
     related_id?: string;
 } {
     return {
-        body: value.body,
         key: value.key,
         token: value.token,
         receipt: value.receipt,
+        body: value.body,
         kind: value.kind,
         user: value.user,
         platform: value.platform,

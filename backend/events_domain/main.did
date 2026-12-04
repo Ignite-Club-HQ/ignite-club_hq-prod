@@ -1,11 +1,11 @@
-type Value = 
+type Value =
  variant {
    "bool": bool;
    "int": int;
    "null";
    "text": text;
  };
-type TestPlayer = 
+type TestPlayer =
  record {
    age_group: opt text;
    club_id: text;
@@ -18,7 +18,7 @@ type TestPlayer =
    team_id: text;
    updated_at_ms: nat64;
  };
-type TeamTrainingPause = 
+type TeamTrainingPause =
  record {
    club_id: text;
    created_at_ms: nat64;
@@ -29,7 +29,7 @@ type TeamTrainingPause =
    starts_at_ms: nat64;
    team_id: text;
  };
-type SavedLocation = 
+type SavedLocation =
  record {
    account_id: text;
    address: text;
@@ -39,17 +39,17 @@ type SavedLocation =
    lng: float64;
    location_label: text;
  };
-type RsvpWithChild = 
+type RsvpWithChild =
  record {
    child: opt Child;
    rsvp: Rsvp;
  };
-type RsvpSubject = 
+type RsvpSubject =
  variant {
    account: text;
    mini_league_player: text;
  };
-type Rsvp = 
+type Rsvp =
  record {
    account_id: text;
    child_id: opt text;
@@ -61,38 +61,38 @@ type Rsvp =
    updated_at_ms: nat64;
  };
 type Row = vec Cell;
-type RosterEntry = 
+type RosterEntry =
  record {
    account_id: text;
    child_id: opt text;
    event_id: text;
  };
-type RoleGrant = 
+type RoleGrant =
  record {
    club_id: text;
    role: text;
    team_id: opt text;
    user: principal;
  };
-type Result__1 = 
+type Result__1 =
  record {
    event_ids: vec text;
    first_event_id: text;
    series_id: opt text;
  };
-type Result = 
+type Result =
  record {
    hasMore: bool;
    rows: vec Row;
  };
-type Request = 
+type Request =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type ReminderLog = 
+type ReminderLog =
  record {
    channel: text;
    event_id: text;
@@ -100,19 +100,19 @@ type ReminderLog =
    recipient: text;
    sent_at_ms: nat64;
  };
-type Recurrence = 
+type Recurrence =
  record {
    event_id: text;
    frequency: text;
    until_ms: nat64;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request;
  };
-type Read = 
+type Read =
  record {
    away_label: text;
    away_score: opt nat32;
@@ -130,13 +130,13 @@ type Read =
    team_id: text;
    updated_at_ms: nat64;
  };
-type PushReachability = 
+type PushReachability =
  record {
    reachable: bool;
    updated_at_ms: nat64;
    user: principal;
  };
-type PlayerStatRow = 
+type PlayerStatRow =
  record {
    captain_count: nat32;
    goalkeeper_count: nat32;
@@ -145,7 +145,7 @@ type PlayerStatRow =
    ref_kind: text;
    vice_count: nat32;
  };
-type PlayHQTeamSync = 
+type PlayHQTeamSync =
  record {
    auto: bool;
    club_id: text;
@@ -156,32 +156,32 @@ type PlayHQTeamSync =
    team_id: text;
    updated_by: principal;
  };
-type PlayHQMatch = 
+type PlayHQMatch =
  record {
    away_team_name: opt text;
    external_away_team_id: opt text;
    external_home_team_id: opt text;
    home_team_name: opt text;
  };
-type PlayHQImportResult = 
+type PlayHQImportResult =
  record {
    cancelled: nat32;
    created: nat32;
    updated: nat32;
  };
-type PlayHQConfig = 
+type PlayHQConfig =
  record {
    api_key: text;
    base_url: text;
    updated_at_ms: nat64;
  };
-type PlayHQCompetition = 
+type PlayHQCompetition =
  record {
    id: text;
    name: text;
    season: opt text;
  };
-type PitchBoardSettings = 
+type PitchBoardSettings =
  record {
    disable_batch_subs: bool;
    disable_position_swaps: bool;
@@ -196,7 +196,7 @@ type PitchBoardSettings =
    team_size: nat16;
    updated_at_ms: nat64;
  };
-type OpenDuty = 
+type OpenDuty =
  record {
    claimed_by: opt text;
    created_at_ms: nat64;
@@ -204,14 +204,14 @@ type OpenDuty =
    event_id: text;
    id: text;
  };
-type MiniLeagueRsvp = 
+type MiniLeagueRsvp =
  record {
    event_id: text;
    state: text;
    subject: RsvpSubject;
    updated_at_ms: nat64;
  };
-type MatchGoalkeeperAssignment = 
+type MatchGoalkeeperAssignment =
  record {
    assigned_by: principal;
    event_id: text;
@@ -220,7 +220,7 @@ type MatchGoalkeeperAssignment =
    ref_kind: text;
    updated_at_ms: nat64;
  };
-type MatchEventInput = 
+type MatchEventInput =
  record {
    competition_id: text;
    creator: principal;
@@ -231,7 +231,7 @@ type MatchEventInput =
    title: text;
    venue: opt text;
  };
-type MatchCaptainAssignment = 
+type MatchCaptainAssignment =
  record {
    assigned_by: principal;
    event_id: text;
@@ -240,7 +240,7 @@ type MatchCaptainAssignment =
    role: text;
    updated_at_ms: nat64;
  };
-type Main = 
+type Main =
  service {
    addBulkAccessPrincipal: ("principal": principal) ->
     (variant {
@@ -313,7 +313,7 @@ type Main =
        Ok: Duty;
      });
    create_association_event: (association_id: text, club_ids: vec text,
-    title: text, description: text, location: opt text, starts_at_ms: 
+    title: text, description: text, location: opt text, starts_at_ms:
     nat64, ends_at_ms: nat64) -> (variant {
                                     Err: text;
                                     Ok: nat16;
@@ -351,7 +351,7 @@ type Main =
        Err: text;
        Ok: OpenDuty;
      });
-   create_recurring_series: (club_id: text, team_id: opt text, title: 
+   create_recurring_series: (club_id: text, team_id: opt text, title:
     text, description: text, event_type: text, location: opt text, frequency:
     text, first_starts_at_ms: nat64, first_ends_at_ms: nat64, occurrences:
     opt nat32, until_ms: opt nat64, rsvp_audience: opt text, adults_only:
@@ -365,7 +365,7 @@ type Main =
            };
      });
    create_series: (club_id: text, team_id: opt text, title: text,
-    description: text, event_type: text, location: opt text, frequency: 
+    description: text, event_type: text, location: opt text, frequency:
     text, first_starts_at_ms: nat64, first_ends_at_ms: nat64, until_ms:
     nat64, rsvp_audience: opt text, adults_only: bool, restricted_to_roles:
     opt vec text, target_team_ids: opt vec text) ->
@@ -865,6 +865,11 @@ type Main =
      }) query;
    my_children: () -> (vec Child) query;
    my_rsvps: () -> (vec Rsvp) query;
+   notify_duty_assigned: (event_id: text, account_id: text) ->
+    (variant {
+       Err: text;
+       Ok: nat16;
+     });
    notify_duty_completion: (event_id: text, account_id: text) ->
     (variant {
        Err: text;
@@ -880,6 +885,11 @@ type Main =
                 Err: text;
                 Ok: nat16;
               });
+   notify_pitch_match_linked: (event_id: text, team: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    playhqTransform: (record {
                        context: blob;
                        response: HttpRequestResult;
@@ -1243,6 +1253,17 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_pitch_notice_audience: (subject: principal, club: text, board:
+    text, event_id: opt text, users: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec text;
+     });
+   read_reward_event: (club: text, id: text) ->
+    (opt record {
+           team_id: opt text;
+           winner: opt text;
+         });
    read_shared_board: (club: text, team: text) ->
     (variant {
        Err: text;
@@ -1337,7 +1358,7 @@ type Main =
                                    Ok: vec GamePlayerStat;
                                  });
    save_game_result: (team_id: text, event_id: opt text, sport: text,
-    home_label: text, away_label: text, home_score: nat32, away_score: 
+    home_label: text, away_label: text, home_score: nat32, away_score:
     nat32, period_scores_json: text, player_stats_json: text, mvp_player_id:
     opt text, mvp_player_name: opt text) ->
     (variant {
@@ -1352,7 +1373,7 @@ type Main =
        Err: text;
        Ok: GameResult;
      });
-   save_game_summary: (event_id: text, team_id: text, total_game_time: 
+   save_game_summary: (event_id: text, team_id: text, total_game_time:
     nat32, half_duration: nat32, formation_used: opt text,
     total_substitutions: nat16) -> (variant {
                                       Err: text;
@@ -1377,7 +1398,7 @@ type Main =
    save_pitch_board_settings: (team_id: text, rotation_speed: nat16,
     disable_position_swaps: bool, disable_batch_subs: bool,
     rotate_gk_at_halftime: bool, minutes_per_half: nat16, max_spread_minutes:
-    nat16, team_size: nat16, formation: opt text, show_match_header: 
+    nat16, team_size: nat16, formation: opt text, show_match_header:
     bool, show_lineup_picker: bool) ->
     (variant {
        Err: text;
@@ -1393,6 +1414,11 @@ type Main =
                                                 Err: text;
                                                 Ok: nat16;
                                               });
+   send_event_view_reminders: (event_id: text, requested: opt text) ->
+    (variant {
+       Err: text;
+       Ok: nat16;
+     });
    send_individual_event_reminder: (event_id: text, account_id: opt text,
     child_id: opt text) -> (variant {
                               Err: text;
@@ -1584,7 +1610,7 @@ type Main =
        Err: text;
        Ok: Duty;
      });
-   update_event: (id: text, title: text, description: text, event_type: 
+   update_event: (id: text, title: text, description: text, event_type:
     text, location: opt text, opponent: opt text, address: opt text,
     mini_league_id: opt text, starts_at_ms: nat64, ends_at_ms: nat64,
     rsvp_audience: opt text, adults_only: bool, restricted_to_roles:
@@ -1619,7 +1645,7 @@ type Main =
                          rsvps: nat;
                        }) query;
  };
-type LineupSnapshot = 
+type LineupSnapshot =
  record {
    ball_x: opt float64;
    ball_y: opt float64;
@@ -1632,7 +1658,7 @@ type LineupSnapshot =
    updated_at_ms: nat64;
    updated_by: principal;
  };
-type LineupPlayer = 
+type LineupPlayer =
  record {
    bench: bool;
    member: text;
@@ -1641,14 +1667,14 @@ type LineupPlayer =
    x: opt float64;
    y: opt float64;
  };
-type LineupEntry = 
+type LineupEntry =
  record {
    event_id: text;
    member: text;
    slot: text;
    team_id: opt text;
  };
-type Input = 
+type Input =
  record {
    address: opt text;
    adults_only: bool;
@@ -1675,18 +1701,18 @@ type Input =
    team_id: opt text;
    title: text;
  };
-type HttpRequestResult = 
+type HttpRequestResult =
  record {
    body: blob;
    headers: vec HttpHeader;
    status: nat;
  };
-type HttpHeader = 
+type HttpHeader =
  record {
    name: text;
    value: text;
  };
-type GroupSpecInput = 
+type GroupSpecInput =
  record {
    ability_band: opt text;
    display_order: nat16;
@@ -1697,17 +1723,17 @@ type GroupSpecInput =
    team_a_colour: opt text;
    team_b_colour: opt text;
  };
-type GroupPlayerInput = 
+type GroupPlayerInput =
  record {
    account_id: text;
    team_letter: opt text;
  };
-type GroupDutyInput = 
+type GroupDutyInput =
  record {
    account_id: opt text;
    duty: text;
  };
-type GameSummary = 
+type GameSummary =
  record {
    event_id: text;
    formation_used: opt text;
@@ -1717,7 +1743,7 @@ type GameSummary =
    total_substitutions: nat16;
    updated_at_ms: nat64;
  };
-type GameResult = 
+type GameResult =
  record {
    away_label: text;
    away_score: nat32;
@@ -1734,7 +1760,7 @@ type GameResult =
    team_id: text;
    updated_at_ms: nat64;
  };
-type GamePlayerStatInput = 
+type GamePlayerStatInput =
  record {
    fill_in_player_name: opt text;
    goals_scored: nat16;
@@ -1745,7 +1771,7 @@ type GamePlayerStatInput =
    substitutions_count: nat16;
    user_id: opt text;
  };
-type GamePlayerStat = 
+type GamePlayerStat =
  record {
    event_id: text;
    fill_in_player_name: opt text;
@@ -1758,7 +1784,7 @@ type GamePlayerStat =
    team_id: text;
    user_id: opt text;
  };
-type GamePlayerDetail = 
+type GamePlayerDetail =
  record {
    child_id: opt text;
    position_seconds: opt vec record {
@@ -1767,13 +1793,13 @@ type GamePlayerDetail =
                              };
    user_id: opt text;
  };
-type EventView = 
+type EventView =
  record {
    event_id: text;
    viewed_at_ms: nat64;
    viewer: principal;
  };
-type EventTimer = 
+type EventTimer =
  record {
    accumulated_pause_ms: nat64;
    current_half: nat8;
@@ -1788,7 +1814,7 @@ type EventTimer =
    schema_version: nat8;
    updated_by: principal;
  };
-type EventSeries = 
+type EventSeries =
  record {
    adults_only: bool;
    club_id: text;
@@ -1809,12 +1835,12 @@ type EventSeries =
    title: text;
    until_ms: nat64;
  };
-type EventRoster = 
+type EventRoster =
  record {
    guests: vec EventGuest;
    rsvps: vec RsvpWithChild;
  };
-type EventGuest = 
+type EventGuest =
  record {
    added_by: principal;
    created_at_ms: nat64;
@@ -1822,20 +1848,20 @@ type EventGuest =
    guest_name: text;
    id: text;
  };
-type EventGroupPlayer = 
+type EventGroupPlayer =
  record {
    account_id: text;
    group_id: text;
    team_letter: opt text;
  };
-type EventGroupDuty = 
+type EventGroupDuty =
  record {
    account_id: opt text;
    duty: text;
    group_id: text;
    id: text;
  };
-type EventGroup = 
+type EventGroup =
  record {
    ability_band: opt text;
    colour: opt text;
@@ -1851,12 +1877,12 @@ type EventGroup =
    team_letter: opt text;
    timer_state_json: opt text;
  };
-type EventDutyTeam = 
+type EventDutyTeam =
  record {
    event_id: text;
    team_id: text;
  };
-type EventAttendance = 
+type EventAttendance =
  record {
    event_id: text;
    marked_at_ms: nat64;
@@ -1866,7 +1892,7 @@ type EventAttendance =
    subject_id: text;
    subject_kind: text;
  };
-type Event = 
+type Event =
  record {
    address: opt text;
    adults_only: bool;
@@ -1891,19 +1917,19 @@ type Event =
    title: text;
    updated_at_ms: nat64;
  };
-type Duty = 
+type Duty =
  record {
    account_id: text;
    completed: bool;
    duty: text;
    event_id: text;
  };
-type DetailedGamePlayerStat = 
+type DetailedGamePlayerStat =
  record {
    detail: opt GamePlayerDetail;
    stat: GamePlayerStat;
  };
-type Configuration = 
+type Configuration =
  record {
    admission_required: bool;
    authority: opt principal;
@@ -1912,61 +1938,61 @@ type Configuration =
    rehearsal: bool;
    removal_enabled: bool;
  };
-type CompetitionEventTarget = 
+type CompetitionEventTarget =
  record {
    club_id: text;
    team_id: text;
  };
-type CompetitionEventOperation = 
+type CompetitionEventOperation =
  record {
    competition_id: text;
    event_ids: vec text;
    operation_id: text;
  };
-type CoachNote = 
+type CoachNote =
  record {
    event_id: text;
    note: text;
    updated_at_ms: nat64;
    updated_by: principal;
  };
-type ChildTeamAssignment = 
+type ChildTeamAssignment =
  record {
    child_id: text;
    club_id: text;
    team_id: text;
  };
-type ChildGuardian = 
+type ChildGuardian =
  record {
    child_id: text;
    guardian_id: text;
    is_primary: bool;
  };
-type Child = 
+type Child =
  record {
    id: text;
    parent_id: opt text;
  };
-type Cell = 
+type Cell =
  record {
    name: text;
    value: Value;
  };
-type AttendanceInput = 
+type AttendanceInput =
  record {
    notes: text;
    status: text;
    subject_id: text;
    subject_kind: text;
  };
-type Attendance = 
+type Attendance =
  record {
    account_id: text;
    event_id: text;
    note: text;
    present: bool;
  };
-type AssociationEvent = 
+type AssociationEvent =
  record {
    association_id: text;
    child_event_ids: vec text;
@@ -1980,7 +2006,7 @@ type AssociationEvent =
    starts_at_ms: nat64;
    title: text;
  };
-type ActiveGame = 
+type ActiveGame =
  record {
    board_session_id: text;
    id: text;

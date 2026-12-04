@@ -411,6 +411,12 @@
       "sha256": "22b4c7d32d4fe22cf406166d3363e8cdc2cb0d65c443ad5afd47849f7a773cc5",
       "disposition": "candidate",
       "reason": "Paul approved the production banner repair 2026-12-03; release-safe Pro/club-admin structural setup tested in isolated PostgreSQL and applied on DEV. Original DEV-pinned migrations remain held."
+    },
+    {
+      "file": "20261204060000_notify_photo_comment_reactions.sql",
+      "sha256": "6326153335ebf45e3213cd0f79984ae6dc1ff4d9c6bfa4c2dfe58dcac566fcc2",
+      "disposition": "candidate",
+      "reason": "Adds the authenticated photo-comment reaction notification trigger. Production dependency and target approval are separate."
     }
   ]
 }

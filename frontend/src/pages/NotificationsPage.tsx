@@ -4,7 +4,7 @@ import { writeOnce } from "@/live/clubScope";
 import { useEffect, useCallback, useState, useRef } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { 
   Bell,
   CheckCheck, 
@@ -210,6 +210,8 @@ export default function NotificationsPage() {
   const { activeClubFilter, setActiveClubTheme } = useClubTheme();
   usePageTitle("Notifications");
   const navigate = useNavigate();
+  const { search: noticeSearch } = useLocation();
+  const openedNativeNotice = useRef<string>();
   const routerNavigate = navigate;
 
   const queryClient = useQueryClient();
@@ -842,6 +844,10 @@ export default function NotificationsPage() {
               messageId: notification.idempotency_key ?? null,
             }),
         }, { shared: "person" });
+        if (to !== "/notifications" && notification.club) {
+          const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
+          if (isPointsNotificationType(notification.type)) setActiveClubTheme(notification.club);
+        }
         if (to !== "/notifications") navigate(to);
       } catch {
         /* stay on the inbox */
@@ -1023,7 +1029,7 @@ export default function NotificationsPage() {
             .select("photo_id")
             .eq("id", relatedId)
             .maybeSingle();
-          targetPhotoId = commentData?.photo_id ?? null;
+          targetPhotoId = commentData?.photo_id ?? relatedId;
         }
         if (!targetPhotoId) {
           toast.info("This photo is no longer available.");
@@ -1213,6 +1219,35 @@ export default function NotificationsPage() {
         break;
     }
   };
+
+  // An event-group alert needs the canonical group-to-event lookup. Read
+  // only the signed-in recipient's inbox row across the configured groups.
+  useEffect(() => {
+    const id = new URLSearchParams(noticeSearch).get("open");
+    if (!id || id.length > 256 || openedNativeNotice.current === id || resolveAuthBackend() !== "icp") return;
+    if (!user?.id) return;
+    openedNativeNotice.current = id;
+    let active = true;
+    const open = async () => {
+      const { withFeatureBackend } = await import("@/live/featureRouter");
+      const { getLiveNotification } = await import("@/live/features/notifications");
+      const { getIcpNotificationRoute } = await import("@/lib/icpNotificationRoute");
+      const to = await withFeatureBackend("notifications", {
+        supabase: async () => null,
+        icp: async ctx => {
+          const row = await getLiveNotification(ctx, id);
+          return row ? getIcpNotificationRoute(ctx, {
+            kind: row.kind, relatedId: row.related_id[0] ?? null, club: row.club, messageId: row.idempotency_key,
+          }) : null;
+        },
+      }, { everyGroup: true, merge: results => results.find(Boolean) ?? null });
+      if (!active || !to || to === "/notifications") return;
+      await requestClubSwitchForNotificationUrl(null, to);
+      if (active) routerNavigate(to, { replace: true });
+    };
+    void open().catch(() => { if (active) openedNativeNotice.current = undefined; });
+    return () => { active = false; if (openedNativeNotice.current === id) openedNativeNotice.current = undefined; };
+  }, [noticeSearch, user?.id, routerNavigate]);
 
   const unreadCount = notifications?.filter((n) => !n.read).length || 0;
 
