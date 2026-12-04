@@ -4761,6 +4761,11 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func queueEventCreationNotices(event : Types.Event, creator : Principal, includeDuties : Bool) : async () {
+    // Automatic invitations are part of the PROD notification release.
+    // The existing manual invite path remains available on other deployments.
+    let service = Principal.fromActor(this).toText();
+    let prodIdentity = accountAdmissionAuthority == ?Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai");
+    if (not prodIdentity or (service != "eanvu-hqaaa-aaac5-aaeeq-cai" and service != "g5q34-uyaaa-aaac5-aaela-cai")) return;
     if (event.starts_at_ms <= nowMs() or not removalReceiver.enter(creator)) return;
     try {
       let subjects = switch (await eventSubjects(event)) { case (#Ok(rows)) rows; case (#Err(_)) return };
