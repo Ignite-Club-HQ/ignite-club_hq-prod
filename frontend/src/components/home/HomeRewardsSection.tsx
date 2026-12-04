@@ -101,6 +101,9 @@ interface HomeRewardsSectionProps {
   confirmRedeemDialogOpen: boolean;
   selectedRedeemFor: string;
   redeemPending: boolean;
+  rewardEligibility?: { self: boolean; self_points: number; children: Array<[string, number]> } | null;
+  rewardEligibilityError?: boolean;
+  onRetryEligibility?: () => void;
   hasProAccess: boolean | undefined;
   userRoles: Array<{ role: string }> | undefined;
   userClubs: HomeRewardClub[];
@@ -163,6 +166,9 @@ export function HomeRewardsSection({
   confirmRedeemDialogOpen,
   selectedRedeemFor,
   redeemPending,
+  rewardEligibility,
+  rewardEligibilityError,
+  onRetryEligibility,
   hasProAccess,
   userRoles,
   userClubs,
@@ -194,10 +200,13 @@ export function HomeRewardsSection({
   const proRewardClubs = rewardClubs.filter(
     (club) => isAppAdmin || club.hasPro,
   );
-  const eligibleChildren = userChildren.filter(
-    (child) =>
-      childPointsFor(child) >= (selectedReward?.points_required || 0),
-  );
+  const eligiblePoints = new Map(rewardEligibility?.children ?? []);
+  const eligibleChildren = userChildren.filter((child) =>
+    rewardEligibility !== undefined
+      ? eligiblePoints.has(child.id)
+      : childPointsFor(child) >= (selectedReward?.points_required || 0));
+  const selfEligible = rewardEligibility === undefined || !!rewardEligibility?.self;
+  const canConfirm = selectedRedeemFor === "myself" ? selfEligible : eligibleChildren.some(c => c.id === selectedRedeemFor);
 
   const handleRewardsDialogChange = (open: boolean) => {
     onRewardsDialogOpenChange(open);
@@ -213,7 +222,7 @@ export function HomeRewardsSection({
     }
   };
   const handleRedeem = () => {
-    if (!selectedReward) return;
+    if (!selectedReward || !canConfirm) return;
     if (!redeemAttemptKeyRef.current) {
       redeemAttemptKeyRef.current =
         typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -486,21 +495,33 @@ export function HomeRewardsSection({
               <strong>{selectedReward?.points_required} points</strong>.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {rewardEligibilityError && (
+            <Button variant="outline" onClick={onRetryEligibility}>Retry reward eligibility</Button>
+          )}
+          {rewardEligibility === null && !rewardEligibilityError && (
+            <p className="text-sm text-muted-foreground">Checking reward eligibility…</p>
+          )}
+          {rewardEligibility && !selfEligible && eligibleChildren.length === 0 && (
+            <p className="text-sm text-muted-foreground">No eligible balances can cover this reward.</p>
+          )}
           {eligibleChildren.length > 0 && (
             <div className="space-y-2 py-2">
               <Label>Redeem for</Label>
               <Select
                 value={selectedRedeemFor}
-                onValueChange={onSelectedRedeemForChange}
+                onValueChange={(value) => {
+                  if (value !== selectedRedeemFor) redeemAttemptKeyRef.current = null;
+                  onSelectedRedeemForChange(value);
+                }}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="myself">Myself ({myPoints} pts)</SelectItem>
+                  {selfEligible && <SelectItem value="myself">Myself ({rewardEligibility?.self_points ?? myPoints} pts)</SelectItem>}
                   {eligibleChildren.map((child) => (
                     <SelectItem key={child.id} value={child.id}>
-                      {child.name} ({childPointsFor(child)} pts)
+                      {child.name} ({eligiblePoints.get(child.id) ?? childPointsFor(child)} pts)
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -509,7 +530,7 @@ export function HomeRewardsSection({
           )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={redeemPending}>Cancel</AlertDialogCancel>
-            <Button onClick={handleRedeem} disabled={redeemPending}>
+            <Button onClick={handleRedeem} disabled={redeemPending || !canConfirm}>
               {redeemPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />
               ) : (

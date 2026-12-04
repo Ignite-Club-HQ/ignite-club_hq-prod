@@ -1,3 +1,7 @@
+import Iter "mo:core/Iter";
+import RewardEvents "../../shared/RewardEvents";
+import Queue "mo:core/Queue";
+import Timer "mo:core/Timer";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -81,6 +85,57 @@ persistent actor class Main(governorInit : Principal) = this {
   var clubPointsSettings : [Types.ClubPointsSettings];
   var clubDomainCanister : ?Principal;
   var transferFences : [Text];
+
+  var rewardSequence : Nat;
+  var redemptionRequests : Map.Map<Text, Text>;
+  var rewardNotices : Map.Map<Text, RewardEvents.Notice>;
+  var pendingRewardNotices : Queue.Queue<Text>;
+  var hiddenLeaderboardMembers : Map.Map<Text, Bool>;
+
+  transient let rewardsQueue = Runtime.envVar<system>("IGNITE_REWARDS_QUEUE_CANISTER");
+  transient let rewardsEvents = Runtime.envVar<system>("IGNITE_REWARDS_EVENTS_CANISTER");
+  transient var sweepingRewardNotices = false;
+
+  func newId(prefix : Text) : Text {
+    rewardSequence += 1;
+    prefix # "-v2-" # Principal.fromActor(this).toText() # "-" # Nat.toText(rewardSequence)
+  };
+
+  func recordNotice(receipt : Text, club : Text, recipient : Principal, kind : Text, body : Text) {
+    if (rewardsQueue == null or Principal.isAnonymous(recipient)) return;
+    let id = receipt # ":" # kind;
+    Map.add(rewardNotices, Text.compare, id, { id; club; recipient; kind; body });
+    Queue.pushBack(pendingRewardNotices, id);
+  };
+
+  public shared ({ caller }) func read_reward_notice(id : Text) : async ?RewardEvents.Notice {
+    if (rewardsQueue != ?caller.toText()) return null;
+    let notice = Map.get(rewardNotices, Text.compare, id) ?? return null;
+    if (isFenced(notice.club) or removalReceiver.denied(notice.recipient)) return null;
+    ?notice
+  };
+
+  func flushRewardNotices() : async () {
+    let queue = rewardsQueue ?? return;
+    if (sweepingRewardNotices) return;
+    sweepingRewardNotices := true;
+    try {
+      let relay : actor { record_reward_notice : shared Text -> async { #Ok; #Err : Text } } = actor(queue);
+      let limit = Nat.min(20, Queue.size(pendingRewardNotices));
+      var i = 0;
+      while (i < limit) {
+        i += 1;
+        let id = Queue.peekFront(pendingRewardNotices) ?? return;
+        let notice = Map.get(rewardNotices, Text.compare, id) ?? return;
+        let done = if (removalReceiver.denied(notice.recipient)) true
+        else if (isFenced(notice.club)) false
+        else try { (await (with timeout = 10) relay.record_reward_notice(id)) == #Ok } catch (_) { false };
+        ignore Queue.popFront(pendingRewardNotices);
+        if (done) Map.remove(rewardNotices, Text.compare, id) else Queue.pushBack(pendingRewardNotices, id);
+      };
+    } finally { sweepingRewardNotices := false }
+  };
+
 
   func auth(caller : Principal) { if (caller.equal(Principal.anonymous())) Runtime.trap("Authenticated caller required") };
   func valid(value : Text) : Bool { value != "" and value.size() <= 128 };
@@ -166,7 +221,7 @@ persistent actor class Main(governorInit : Principal) = this {
     not caller.equal(Principal.anonymous()) and bulkAccessPrincipals.any(func(p) = p.equal(caller))
   };
   func hasRole(caller : Principal, role : Text, club : Text) : Bool {
-    roles.any(func(grant) { grant.user.equal(caller) and grant.role == role and grant.club_id == club })
+    roles.any(func(grant) { grant.user.equal(caller) and grant.role == role and grant.club_id == club and grant.team_id == null })
   };
   // Only the governor chooses the trusted membership source. Never accept
   // roles from the browser; refresh this caller's mirror from club_domain.
@@ -215,7 +270,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // mirrors the Supabase RLS "club admin/coach" write policies on
   // points_history, club_rewards and reward_redemptions.
   func isClubAdminOrCoach(caller : Principal, club_id : Text) : Bool {
-    isGovernor(caller) or hasRole(caller, "club_admin", club_id) or hasRole(caller, "team_admin", club_id) or hasRole(caller, "coach", club_id)
+    isGovernor(caller) or hasRole(caller, "club_admin", club_id)
   };
   // Any role grant scoped to the club counts as membership for read
   // visibility (leaderboards, reward catalog) — mirrors events_domain's
@@ -237,6 +292,83 @@ persistent actor class Main(governorInit : Principal) = this {
       // balances/history are admin/coach-only for now (provisional, like
       // events_domain's account-id trust note).
       case (#Child(_)) false;
+    }
+  };
+
+  func rewardAccess(caller : Principal, club : Text, subject : Types.Subject, team : ?Text) : async* ?RewardEvents.Access {
+    let authority = clubDomainCanister ?? return null;
+    let cd : actor {
+      read_reward_access : shared (Principal, Text, RewardEvents.Subject, ?Text) -> async ?RewardEvents.Access;
+    } = actor(authority.toText());
+    try {
+      let access = await (with timeout = 10) cd.read_reward_access(caller, club, subject, team);
+      if (clubDomainCanister != ?authority or isFenced(club) or removalReceiver.denied(caller)) return null;
+      switch (access) {
+        case (?proof) { roles := RewardRoleMirror.replace(roles, caller, club, proof.roles) };
+        case null {};
+      };
+      access
+    } catch (_) { null }
+  };
+
+  func clubAdmin(caller : Principal, access : RewardEvents.Access) : Bool {
+    isGovernor(caller) or (access.member and access.roles.any(func((role, team)) = role == "club_admin" and team == null))
+  };
+
+  func staffForTeam(access : RewardEvents.Access, team : ?Text) : Bool {
+    team != null and access.member and access.roles.any(func((role, scope)) =
+      scope == team and (role == "team_admin" or role == "coach"))
+  };
+
+  func ownsSubject(caller : Principal, subject : Types.Subject, access : RewardEvents.Access) : Bool {
+    access.member and access.subject_member and (switch (subject) {
+      case (#User(id)) isSelfUser(caller, id);
+      case (#Child(_)) access.guardian;
+    })
+  };
+
+  func eligibleChildren(caller : Principal, club : Text, ids : [Text], team : ?Text) : async* ?[(Text, Bool)] {
+    if (ids.size() == 0) return ?[];
+    if (ids.size() > 100) return null;
+    let authority = clubDomainCanister ?? return null;
+    let cd : actor { read_reward_child_access_batch : shared (Principal, Text, [Text], ?Text) -> async ?[(Text, Bool)] } = actor(authority.toText());
+    try {
+      let result = await (with timeout = 10) cd.read_reward_child_access_batch(caller, club, ids, team);
+      if (clubDomainCanister != ?authority or isFenced(club) or removalReceiver.denied(caller)) return null;
+      result
+    } catch (_) { null }
+  };
+
+  public shared ({ caller }) func read_reward_eligible_subjects(club : Text, reward_id : Text, child_ids : [Text])
+    : async { #Ok : { self : Bool; self_points : Int32; children : [(Text, Int32)] }; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+    try {
+      auth(caller);
+      await admitAccount(caller);
+      let reward = clubRewards.find(func(r) = r.id == reward_id and r.club_id == club and r.is_active) ?? return #Err("Reward unavailable");
+      let subject : Types.Subject = #User(caller.toText());
+      let access = (await* rewardAccess(caller, club, subject, reward.team_id)) ?? return #Err("Reward scope unavailable");
+      let children = (await* eligibleChildren(caller, club, child_ids, reward.team_id)) ?? return #Err("Could not verify child reward eligibility");
+      if (not clubRewards.any(func(r) = r == reward)) return #Err("Reward changed");
+      let self_points = findUserPoints(club, caller.toText());
+      let cost : Int = Nat32.toNat(reward.points_required);
+      let candidates = children.filter(func((_, allowed)) = allowed).map(func((id, _)) = (id, findChildPoints(club, id)));
+      #Ok({ self = ownsSubject(caller, subject, access) and access.team_member and Int32.toInt(self_points) >= cost;
+        self_points; children = candidates.filter(func((_, points)) = Int32.toInt(points) >= cost) })
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  func subjectIds(subject : Types.Subject) : (?Text, ?Text) {
+    switch (subject) { case (#User(id)) (?id, null); case (#Child(id)) (null, ?id) }
+  };
+
+  func disabled(club : Text) : Bool = clubPointsSettings.any(func(setting) = setting.club_id == club and setting.disabled);
+
+  func isAutomatic(action : Text) : Bool {
+    switch (action) {
+      case ("early_rsvp" or "early_rsvp_points" or "weekly_chat_streak" or "streak_bonus" or "streak_progress" or
+        "duty" or "duty_points" or "attendance" or "attendance_points") true;
+      case (_) false;
     }
   };
 
@@ -307,7 +439,8 @@ persistent actor class Main(governorInit : Principal) = this {
     season_id : ?Text,
     daily_cap : ?Nat32,
   ) : async { #Ok : Types.PointsHistoryEntry; #Err : Text } {
-    await* awardPointsAs(caller, club_id, subject, action_type, scope_id, amount, description, source_id, season_id, daily_cap)
+    if (isAutomatic(action_type)) return #Err("Use the canonical points award");
+    await* awardPointsAs(caller, club_id, subject, action_type, scope_id, amount, description, source_id, season_id, daily_cap, false)
   };
 
   func awardPointsAs(caller : Principal,
@@ -320,6 +453,7 @@ persistent actor class Main(governorInit : Principal) = this {
     source_id : ?Text,
     season_id : ?Text,
     daily_cap : ?Nat32,
+    once : Bool,
   ) : async* { #Ok : Types.PointsHistoryEntry; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -334,8 +468,62 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (target) { case (?p) { await admitAccount(p); if (removalReceiver.denied(p)) return #Err("Account subject fenced") }; case null {} };
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    if (not valid(club_id) or not valid(action_type) or not valid(scope_id) or not validDesc(description) or amount == 0) return #Err("Invalid award");
-    if (not isClubAdminOrCoach(caller, club_id)) return #Err("Club admin or coach required");
+    let pom = action_type == "player_of_match";
+    let reversePom = action_type == "pom_removed";
+    if (not valid(club_id) or not valid(action_type) or not valid(scope_id) or not validDesc(description)
+      or (amount == 0 and not pom)) return #Err("Invalid award");
+    let team = if (pom or reversePom) {
+      if (source_id != null and source_id != ?scope_id) return #Err("Player-of-match event mismatch");
+      let env = rewardsEvents ?? return #Err("Event authority unavailable");
+      let eventService : actor { read_reward_event : shared (Text, Text) -> async ?{ team_id : ?Text; winner : ?Text } } = actor(env);
+      let event = (try { await (with timeout = 10) eventService.read_reward_event(club_id, scope_id) } catch (_) { null })
+        ?? return #Err("Player-of-match event unavailable");
+      let winner = switch (subject) { case (#User(id)) "user:" # id; case (#Child(id)) "child:" # id };
+      if ((pom and event.winner != ?winner) or (reversePom and event.winner == ?winner))
+        return #Err("Player-of-match subject does not match the event");
+      event.team_id
+    } else null;
+    let access = (await* rewardAccess(caller, club_id, subject, team)) ?? return #Err("Reward scope unavailable");
+    if (not access.subject_member or not access.team_member) return #Err("Subject is outside the eligible club or team");
+    let isStreak = action_type == "weekly_chat_streak";
+    let (actualAmount, actualDescription) = if (isStreak) {
+      if (not ownsSubject(caller, subject, access) or subject != #User(caller.toText()) or not access.premium or disabled(club_id))
+        return #Err("Streak award is unavailable");
+      let day = (nowMs() / 86_400_000);
+      let monday = (day - ((day + 3) % 7)) * 86_400_000;
+      if (source_id != ?("week:" # Nat64.toText(monday))) return #Err("Invalid streak source");
+      let streak = engagementStreak(club_id, caller.toText());
+      if (streak < 3) return #Err("Streak not earned");
+      let (tier, bonus) : (Text, Int32) = if (streak >= 7) ("7", 5) else if (streak >= 5) ("5", 3) else ("3", 2);
+      (bonus, tier # "-day engagement streak bonus")
+    } else {
+      if (not (clubAdmin(caller, access) or staffForTeam(access, team))) return #Err("Authorized club or event team staff required");
+      (amount, description)
+    };
+    if (removalReceiver.denied(caller) or isFenced(club_id)) return #Err("Reward scope unavailable");
+    switch (target) { case (?p) { if (removalReceiver.denied(p)) return #Err("Account subject fenced") }; case null {} };
+    if (not once and isAutomatic(action_type)) return #Err("Use the canonical points award");
+    let canonical = if (pom or reversePom) ?scope_id else source_id;
+    if (pom) {
+      if (amount < 0 or (amount > 0 and not clubRewards.any(func(reward) = reward.club_id == club_id
+        and reward.is_active and reward.reward_type == "player_of_match" and
+        (reward.team_id == null or reward.team_id == team) and Nat32.toNat(reward.points_required) == Int32.toInt(amount))))
+        return #Err("Player-of-match reward does not match the catalog");
+    };
+    if (reversePom) {
+      let credit = findAward(club_id, subject, "player_of_match", scope_id);
+      switch (credit) {
+        case (?entry) { if (amount != -entry.amount) return #Err("Player-of-match refund mismatch") };
+        case null return #Err("Player-of-match award not found");
+      }
+    };
+    if (once or pom or reversePom) {
+      let source = canonical ?? return #Err("Canonical award source is required");
+      switch (findAward(club_id, subject, action_type, source)) {
+        case (?existing) { if (existing.amount == actualAmount) return #Ok(existing); return #Err("Award source already recorded") };
+        case null {};
+      }
+    };
     let ts = nowMs();
 
     if (amount > 0) {
@@ -354,6 +542,30 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
 
+    #Ok(recordAward(caller, club_id, subject, action_type, actualAmount, actualDescription, canonical, season_id,
+      switch (target) { case (?p) ?p; case null access.guardian_recipient }))
+    } finally { switch (target) { case (?p) removalReceiver.leave(p); case null {} } };
+    } finally { removalReceiver.leave(caller) };
+  };
+
+  func findAward(club : Text, subject : Types.Subject, action : Text, source : Text) : ?Types.PointsHistoryEntry {
+    let (user, child) = subjectIds(subject);
+    pointsHistory.find(func(item) =
+      item.club_id == club and item.user_id == user and item.child_id == child and
+      item.source_type == action and item.source_id == ?source)
+  };
+
+  // Ledger, balance, rank transition and notification receipt commit together.
+  // This function cannot suspend.
+  func recordAward(caller : Principal, club_id : Text, subject : Types.Subject,
+    action_type : Text, amount : Int32, description : Text, source_id : ?Text,
+    season_id : ?Text, recipient : ?Principal) : Types.PointsHistoryEntry {
+    let ts = nowMs();
+    let priorRank = if (amount > 0 and rewardsQueue != null) switch (subject) { case (#User(id)) rankFor(club_id, id); case (_) null } else null;
+    let prior = switch (subject) {
+      case (#User(id)) findUserPoints(club_id, id);
+      case (#Child(id)) findChildPoints(club_id, id);
+    };
     let (user_id, child_id, balance_after) = switch (subject) {
       case (#User(uid)) {
         let updated = findUserPoints(club_id, uid) + amount;
@@ -368,53 +580,74 @@ persistent actor class Main(governorInit : Principal) = this {
     };
 
     let entry : Types.PointsHistoryEntry = {
-      id = "ph-" # club_id # "-" # Nat.toText(pointsHistory.size());
+      id = newId("ph");
       club_id; user_id; child_id; amount; balance_after;
       source_type = action_type; source_id; description;
       created_at_ms = ts; created_by = ?caller; season_id;
     };
     pointsHistory := pointsHistory.concat([entry]);
-    #Ok(entry)
-  
-    } finally { switch (target) { case (?p) removalReceiver.leave(p); case null {} } };
-    } finally { removalReceiver.leave(caller) };
+    if (amount > 0 or action_type == "player_of_match") switch (recipient) {
+      case (?p) {
+        let gained = Int.toText(Int32.toInt(amount));
+        let (kind, body) = switch (action_type) {
+          case ("early_rsvp") ("early_rsvp_points", "+" # gained # " reward points for responding early!");
+          case ("duty_points") ("duty_points", "+" # gained # " reward points for completing a duty!");
+          case ("player_of_match") ("player_of_match", switch (subject) {
+            case (#User(_)) "🏆 Congratulations! You were selected as Player of the Match!";
+            case (#Child(_)) "🏆 Your child was selected as Player of the Match!";
+          });
+          case ("weekly_chat_streak") ("streak_bonus", description # "! +" # gained # " bonus reward points!");
+          case (_) ("points_awarded", "You earned " # gained # " reward points!");
+        };
+        recordNotice(entry.id, club_id, p, kind, body);
+        switch (priorRank, if (priorRank == null) null else rankFor(club_id, p.toText())) {
+          case (?before, ?after) {
+            if (after < before and after <= 20) {
+              let emoji = if (after <= 3) "🏆" else if (after <= 10) "🔥" else "📈";
+              recordNotice(entry.id, club_id, p, "leaderboard_update",
+                emoji # " You're now #" # Nat.toText(after) # " on the leaderboard! Keep going!");
+            }
+          };
+          case (_) {};
+        };
+        if (clubRewards.any(func(r) = r.club_id == club_id and r.is_active and r.team_id == null
+          and Int32.toInt(prior) < Nat32.toNat(r.points_required)
+          and Int32.toInt(balance_after) >= Nat32.toNat(r.points_required))) {
+          recordNotice(entry.id, club_id, p, "reward_unlocked", "You earned enough points to unlock a reward!");
+        }
+      };
+      case null {};
+    };
+    entry
   };
 
-  // Like award_points, but rejects the award when a points_history entry
-  // with the same (club, subject, source_type, scope_id) already exists —
-  // the canister-side counterpart of the Supabase early_rsvp_points_awarded
-  // optimistic lock. Atomic: the dedup check and the award happen in the
-  // same update call.
   public shared ({ caller }) func award_points_once(
-    club_id : Text,
-    subject : Types.Subject,
-    action_type : Text,
-    scope_id : Text,
-    amount : Int32,
-    description : Text,
-    source_id : ?Text,
-    season_id : ?Text,
+    club_id : Text, subject : Types.Subject, action_type : Text, scope_id : Text,
+    amount : Int32, description : Text, source_id : ?Text, season_id : ?Text,
   ) : async { #Ok : Types.PointsHistoryEntry; #Err : Text } {
-    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
-    try {
+    if (source_id != ?scope_id or not valid(scope_id)) return #Err("Canonical award source must match scope");
+    if (isAutomatic(action_type) and action_type != "weekly_chat_streak") return #Err("Trusted event producer required");
+    await* awardPointsAs(caller, club_id, subject, action_type, scope_id, amount, description, source_id, season_id, null, true)
+  };
 
-    do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
-    auth(caller);
-    if (not valid(club_id) or not valid(action_type) or not valid(scope_id) or not validDesc(description) or amount == 0) return #Err("Invalid award");
-    if (not isClubAdminOrCoach(caller, club_id)) return #Err("Club admin or coach required");
-    let (uid, cid) = switch (subject) {
-      case (#User(u)) (?u, null : ?Text);
-      case (#Child(c)) (null : ?Text, ?c);
+  // Only the paired events service can submit a stored canonical event award.
+  public shared ({ caller }) func record_event_reward(club : Text, event : Text, recipient : Principal,
+    subject : Types.Subject, action : Text, team : ?Text) : async { #Ok; #Skipped; #Err : Text } {
+    if (rewardsEvents != ?caller.toText()) return #Err("Trusted event producer required");
+    if (not valid(club) or not valid(event) or Principal.isAnonymous(recipient)) return #Skipped;
+    let (amount, description) : (Int32, Text) = switch (action) {
+      case ("early_rsvp") (5, "Early RSVP bonus");
+      case ("duty_points") (10, "Completed event duty");
+      case (_) return #Err("Unsupported event reward");
     };
-    let already = pointsHistory.any(func(item) =
-      item.club_id == club_id and item.user_id == uid and item.child_id == cid and
-      item.source_type == action_type and item.source_id == ?scope_id
-    );
-    if (already) return #Err("Already awarded");
-    do { let removalReply = await* awardPointsAs(caller, club_id, subject, action_type, scope_id, amount, description, source_id, season_id, null); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply }
-  
-    } finally { removalReceiver.leave(caller) };
+    if (action == "duty_points" and subject != #User(recipient.toText())) return #Err("Duty assignee mismatch");
+    if (removalReceiver.denied(recipient)) return #Skipped;
+    let access = (await* rewardAccess(recipient, club, subject, team)) ?? return #Err("Reward scope unavailable");
+    if (not ownsSubject(recipient, subject, access) or not access.team_member or not access.premium or disabled(club))
+      return #Skipped;
+    if (findAward(club, subject, action, event) != null) return #Ok;
+    ignore recordAward(caller, club, subject, action, amount, description, ?event, null, ?recipient);
+    #Ok
   };
 
   // Consecutive UTC days (ending today or yesterday) with an engagement
@@ -424,6 +657,10 @@ persistent actor class Main(governorInit : Principal) = this {
   public query ({ caller }) func get_engagement_streak(club_id : Text, user_id : Text) : async { #Ok : Nat32; #Err : Text } {
     denyLegacyAccountQuery();
     if (not canReadSubject(caller, club_id, #User(user_id))) return #Err("Forbidden");
+    #Ok(engagementStreak(club_id, user_id))
+  };
+
+  func engagementStreak(club_id : Text, user_id : Text) : Nat32 {
     var days : [Nat64] = [];
     for (item in pointsHistory.values()) {
       if (item.club_id == club_id and item.user_id == ?user_id and
@@ -434,16 +671,16 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     var cursor = nowMs() / 86_400_000;
     if (not days.any(func(x) = x == cursor)) {
-      if (cursor == 0) return #Ok(0);
+      if (cursor == 0) return 0;
       cursor -= 1;
     };
     var streak : Nat32 = 0;
     while (days.any(func(x) = x == cursor)) {
       streak += 1;
-      if (cursor == 0) return #Ok(streak);
+      if (cursor == 0) return streak;
       cursor -= 1;
     };
-    #Ok(streak)
+    streak
   };
 
   // ---------------------------------------------------------------------
@@ -541,39 +778,112 @@ persistent actor class Main(governorInit : Principal) = this {
     else 0
   };
 
-  public type LeaderboardEntry = { subject_id : Text; points : Int32 };
+  public type LeaderboardEntry = { subject_id : Text; points : Int32; rank : Nat; total : Nat; hidden : Bool };
 
-  // Sums points_history.amount within the window per subject and ranks
-  // descending. Governor/leaderboard visibility mirrors isClubMember (any
-  // role grant in the club); opted-out members are filtered by the caller
-  // (profiles.leaderboard_opt_out has no canister-side mirror here).
+  func leaderboardHidden(id : Text) : Bool = Map.get(hiddenLeaderboardMembers, Text.compare, id) == ?true;
+
+  func rankingTotals(club : Text, subjectKind : { #User; #Child }, start : Nat64, viewer : ?Text) : Map.Map<Text, Int32> {
+    let totals = Map.empty<Text, Int32>();
+    for (item in pointsHistory.values()) {
+      if (item.club_id == club and item.created_at_ms >= start) {
+        let id = switch (subjectKind) { case (#User) item.user_id; case (#Child) item.child_id };
+        switch (id) {
+          case (?id) {
+            if (subjectKind == #Child or not leaderboardHidden(id) or viewer == ?id) {
+              let previous : Int32 = Map.get(totals, Text.compare, id) ?? 0;
+              Map.add(totals, Text.compare, id, previous + item.amount);
+            }
+          };
+          case null {};
+        }
+      }
+    };
+    totals
+  };
+
+  func rankFor(club : Text, id : Text) : ?Nat {
+    let totals = rankingTotals(club, #User, 0, null);
+    let points = Map.get(totals, Text.compare, id) ?? return null;
+    var rank = 1;
+    for ((other, score) in Map.entries(totals)) {
+      if (score > points or (score == points and Text.compare(other, id) == #less)) rank += 1;
+    };
+    ?rank
+  };
+
+  func leaderboard(club : Text, kind : { #User; #Child }, window : Text, limit : Nat, viewer : ?Text) : [LeaderboardEntry] {
+    let totals = rankingTotals(club, kind, windowStartMs(window, nowMs()), viewer);
+    let entries = Iter.toArray(Map.entries(totals)).sort(func(a, b) =
+      if (a.1 == b.1) Text.compare(a.0, b.0) else Int32.compare(b.1, a.1));
+    let total = entries.size();
+    let cap = Nat.min(limit, 1000);
+    let result = Queue.empty<LeaderboardEntry>();
+    var rank = 0;
+    var shown = 0;
+    for ((subject_id, points) in entries.values()) {
+      rank += 1;
+      let hidden = kind == #User and leaderboardHidden(subject_id);
+      if ((not hidden and shown < cap) or viewer == ?subject_id) {
+        Queue.pushBack(result, { subject_id; points; rank; total; hidden });
+        if (not hidden) shown += 1;
+      }
+    };
+    Queue.toArray(result)
+  };
+
+  // A caller may request scores for their roster in bounded batches; never
+  // derive a team total from an accidentally truncated club ranking.
+  public shared ({ caller }) func read_team_reward_scores(
+    club : Text, window : Text, user_ids : [Text], child_ids : [Text],
+  ) : async { #Ok : [(Text, [(Text, Int32)])]; #Err : Text } {
+    if (user_ids.size() + child_ids.size() > 500 or not removalReceiver.enter(caller)) return #Err("Reward score scope unavailable");
+    try {
+      auth(caller);
+      await admitAccount(caller);
+      let scope = (await* rewardAccess(caller, club, #User(caller.toText()), null)) ?? return #Err("Club membership unavailable");
+      if (not scope.member and not isGovernor(caller)) return #Err("Forbidden");
+      let start = windowStartMs(window, nowMs());
+      let adults = rankingTotals(club, #User, start, null);
+      let children = rankingTotals(club, #Child, start, null);
+      func selected(ids : [Text], totals : Map.Map<Text, Int32>) : [(Text, Int32)] {
+        let result = Queue.empty<(Text, Int32)>();
+        for (id in ids.values()) {
+          switch (Map.get(totals, Text.compare, id)) {
+            case (?points) Queue.pushBack(result, (id, points));
+            case null {};
+          }
+        };
+        Queue.toArray(result)
+      };
+      #Ok([("user", selected(user_ids, adults)), ("child", selected(child_ids, children))])
+    } finally { removalReceiver.leave(caller) };
+  };
+
   public query ({ caller }) func get_leaderboard(club_id : Text, subjectKind : { #User; #Child }, window : Text, top_n : Nat) : async { #Ok : [LeaderboardEntry]; #Err : Text } {
     denyLegacyAccountQuery();
     if (not isClubMember(caller, club_id)) return #Err("Forbidden");
-    let start = windowStartMs(window, nowMs());
-    let relevant = pointsHistory.filter(func(item) = item.club_id == club_id and item.created_at_ms >= start);
-    var ids : [Text] = [];
-    var totals : [Int32] = [];
-    for (item in relevant.values()) {
-      let idOpt : ?Text = switch (subjectKind, item.user_id, item.child_id) {
-        case (#User, ?uid, _) ?uid;
-        case (#Child, _, ?cid) ?cid;
-        case (_, _, _) null;
-      };
-      switch (idOpt) {
-        case null {};
-        case (?id) {
-          switch (ids.findIndex(func(x) = x == id)) {
-            case (?index) { totals := Array.tabulate<Int32>(totals.size(), func(i) = if (i == index) totals[i] + item.amount else totals[i]) };
-            case null { ids := ids.concat([id]); totals := totals.concat([item.amount]) };
-          };
-        };
-      };
-    };
-    var entries = Array.tabulate<LeaderboardEntry>(ids.size(), func(i) = { subject_id = ids[i]; points = totals[i] });
-    entries := entries.sort(func(a, b) = Int32.compare(b.points, a.points));
-    let limit = Nat.min(top_n, entries.size());
-    #Ok(Array.tabulate<LeaderboardEntry>(limit, func(i) = entries[i]))
+    #Ok(leaderboard(club_id, subjectKind, window, top_n, null))
+  };
+
+  public shared ({ caller }) func set_leaderboard_opt_out(hidden : Bool) : async { #Ok; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+    try {
+      auth(caller);
+      await admitAccount(caller);
+      if (removalReceiver.denied(caller)) return #Err("Account unavailable");
+      if (hidden) Map.add(hiddenLeaderboardMembers, Text.compare, caller.toText(), true)
+      else Map.remove(hiddenLeaderboardMembers, Text.compare, caller.toText());
+      #Ok
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_leaderboard_opt_out() : async { #Ok : Bool; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+    try {
+      auth(caller);
+      await admitAccount(caller);
+      #Ok(leaderboardHidden(caller.toText()))
+    } finally { removalReceiver.leave(caller) }
   };
 
   // ---------------------------------------------------------------------
@@ -598,10 +908,10 @@ persistent actor class Main(governorInit : Principal) = this {
         }
       )
     );
-    let sorted = matches.sort(func(a, b) = Nat64.compare(b.created_at_ms, a.created_at_ms));
+    let sorted = matches.sort(func(a, b) = if (a.created_at_ms == b.created_at_ms) Text.compare(b.id, a.id) else Nat64.compare(b.created_at_ms, a.created_at_ms));
     let total = sorted.size();
     if (offset >= total) return #Ok({ items = []; total });
-    let count = Nat.min(limit, total - offset);
+    let count = Nat.min(Nat.min(limit, 100), Nat.sub(total, offset));
     #Ok({ items = Array.tabulate<Types.PointsHistoryEntry>(count, func(i) = sorted[offset + i]); total })
   };
 
@@ -621,11 +931,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not valid(club_id) or not valid(name) or not valid(reward_type)) return #Err("Invalid reward");
-    switch (do { let removalReply = await syncClubRoles(caller, club_id); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply }) { case (#Err(e)) return #Err(e); case (#Ok) {} };
-    if (not (isGovernor(caller) or hasRole(caller, "club_admin", club_id))) return #Err("Club admin required");
+    let access = (await* rewardAccess(caller, club_id, #User(caller.toText()), team_id)) ?? return #Err("Reward scope unavailable");
+    if (not clubAdmin(caller, access)) return #Err("Club admin required");
+    if (not access.team_active or points_required > 2_147_483_647) return #Err("Invalid reward team or cost");
     let ts = nowMs();
     let reward : Types.ClubReward = {
-      id = "rwd-" # club_id # "-" # Nat.toText(clubRewards.size());
+      id = newId("rwd");
       club_id; name; description; points_required; is_default; is_active = true;
       logo_url; reward_type; qr_code_url = null; show_qr_code; sponsor_id;
       created_at_ms = ts; updated_at_ms = ts; team_id;
@@ -649,10 +960,12 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (clubRewards.find(func(item) = item.id == id)) {
       case null #Err("Reward not found");
       case (?current) {
-        switch (do { let removalReply = await syncClubRoles(caller, current.club_id); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply }) { case (#Err(e)) return #Err(e); case (#Ok) {} };
-        if (not (isGovernor(caller) or hasRole(caller, "club_admin", current.club_id))) return #Err("Club admin required");
-        if (not valid(name) or not valid(reward_type)) return #Err("Invalid reward update");
-        let updated : Types.ClubReward = { current with name; description; points_required; is_default; is_active; reward_type; logo_url; qr_code_url; show_qr_code; sponsor_id; team_id; updated_at_ms = nowMs() };
+        let access = (await* rewardAccess(caller, current.club_id, #User(caller.toText()), team_id)) ?? return #Err("Reward scope unavailable");
+        if (not clubAdmin(caller, access)) return #Err("Club admin required");
+        if (not valid(name) or not valid(reward_type) or not access.team_active or points_required > 2_147_483_647)
+          return #Err("Invalid reward update");
+        let latest = clubRewards.find(func(item) = item.id == id and item.club_id == current.club_id) ?? return #Err("Reward not found");
+        let updated : Types.ClubReward = { latest with name; description; points_required; is_default; is_active; reward_type; logo_url; qr_code_url; show_qr_code; sponsor_id; team_id; updated_at_ms = nowMs() };
         clubRewards := clubRewards.map(func(item) = if (item.id == id) updated else item);
         #Ok(updated)
       };
@@ -671,8 +984,8 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (clubRewards.find(func(item) = item.id == id)) {
       case null #Err("Reward not found");
       case (?current) {
-        switch (do { let removalReply = await syncClubRoles(caller, current.club_id); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply }) { case (#Err(e)) return #Err(e); case (#Ok) {} };
-        if (not (isGovernor(caller) or hasRole(caller, "club_admin", current.club_id))) return #Err("Club admin required");
+        let access = (await* rewardAccess(caller, current.club_id, #User(caller.toText()), null)) ?? return #Err("Reward scope unavailable");
+        if (not clubAdmin(caller, access)) return #Err("Club admin required");
         clubRewards := clubRewards.filter(func(item) = item.id != id);
         #Ok
       };
@@ -695,12 +1008,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Redemptions
   // ---------------------------------------------------------------------
 
-  // Members redeem for themselves (#User subject bound to caller, provisional
-  // principal-text match) or club admins/coaches redeem on behalf of a child
-  // (no child principal link exists canister-side). Debits the balance
-  // immediately and logs a negative points_history entry; status starts
-  // "pending" pending admin verification (verified_by/verified_at/redeemed_at
-  // mirror the Supabase columns).
+  // A redemption request belongs to its authenticated requester and exact subject.
   public shared ({ caller }) func redeem_reward(club_id : Text, subject : Types.Subject, reward_id : Text, idempotency_key : ?Text) : async { #Ok : Types.RewardRedemption; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -715,24 +1023,39 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (target) { case (?p) { await admitAccount(p); if (removalReceiver.denied(p)) return #Err("Account subject fenced") }; case null {} };
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    let selfOk = switch (subject) {
-      case (#User(uid)) isSelfUser(caller, uid) or isClubAdminOrCoach(caller, club_id);
-      case (#Child(_)) isClubAdminOrCoach(caller, club_id);
-    };
-    if (not selfOk) return #Err("Forbidden");
-    switch (idempotency_key) {
-      case (?key) {
-        switch (redemptions.find(func(item) = item.club_id == club_id and item.idempotency_key == ?key)) {
-          case (?existing) return #Ok(existing);
-          case null {};
-        };
+    let key = idempotency_key ?? return #Err("Redemption request key required");
+    if (not valid(key)) return #Err("Invalid redemption request key");
+    let request = caller.toText() # ":" # key;
+    let catalog = clubRewards.find(func(item) = item.id == reward_id and item.club_id == club_id);
+    let team = switch (catalog) { case (?r) r.team_id; case null null };
+    let access = (await* rewardAccess(caller, club_id, subject, team)) ?? return #Err("Reward scope unavailable");
+    if (not ownsSubject(caller, subject, access) or not access.team_member) return #Err("Forbidden");
+    if (isFenced(club_id) or removalReceiver.denied(caller)) return #Err("Reward scope unavailable");
+    let (user, child) = subjectIds(subject);
+    switch (Map.get(redemptionRequests, Text.compare, request)) {
+      case (?id) {
+        let existing = redemptions.find(func(r) = r.id == id) ?? return #Err("Redemption request receipt unavailable");
+        if (existing.club_id != club_id or existing.reward_id != reward_id or existing.user_id != user or existing.child_id != child)
+          return #Err("Redemption request does not match its receipt");
+        return #Ok(existing);
       };
+      case null {};
+    };
+    // Bind legacy retries only when the debit proves who requested the exact
+    // redemption. Historical rows and their source references are preserved.
+    switch (redemptions.find(func(r) = r.club_id == club_id and r.reward_id == reward_id and
+      r.user_id == user and r.child_id == child and r.idempotency_key == ?key and
+      pointsHistory.any(func(h) = h.club_id == club_id and h.user_id == user and h.child_id == child
+        and h.created_by == ?caller and h.source_type == "redemption" and (h.source_id == ?r.id or h.source_id == ?reward_id)
+        and h.created_at_ms == r.created_at_ms))) {
+      case (?existing) return #Ok(existing);
       case null {};
     };
     switch (clubRewards.find(func(item) = item.id == reward_id and item.club_id == club_id)) {
       case null #Err("Reward not found");
       case (?reward) {
-        if (not reward.is_active) return #Err("Reward not active");
+        if (not reward.is_active or reward.team_id != team) return #Err("Reward changed");
+        if (reward.points_required > 2_147_483_647) return #Err("Invalid reward cost");
         let (user_id, child_id, balance) = switch (subject) {
           case (#User(uid)) (?uid, null : ?Text, findUserPoints(club_id, uid));
           case (#Child(cid)) (null : ?Text, ?cid, findChildPoints(club_id, cid));
@@ -745,20 +1068,23 @@ persistent actor class Main(governorInit : Principal) = this {
           case (#User(uid)) setUserPoints(club_id, uid, newBalance);
           case (#Child(cid)) setChildPoints(club_id, cid, newBalance);
         };
+        let redemptionId = newId("rdm");
         let historyEntry : Types.PointsHistoryEntry = {
-          id = "ph-" # club_id # "-" # Nat.toText(pointsHistory.size());
+          id = newId("ph");
           club_id; user_id; child_id; amount = -cost; balance_after = newBalance;
-          source_type = "redemption"; source_id = ?reward_id; description = "Redeemed: " # reward.name;
+          source_type = "redemption"; source_id = ?redemptionId; description = "Redeemed: " # reward.name;
           created_at_ms = ts; created_by = ?caller; season_id = null;
         };
         pointsHistory := pointsHistory.concat([historyEntry]);
         let redemption : Types.RewardRedemption = {
-          id = "rdm-" # club_id # "-" # Nat.toText(redemptions.size());
+          id = redemptionId;
           reward_id; club_id; user_id; child_id; points_spent = reward.points_required;
           status = "pending"; verified_by = null; verified_at_ms = null;
           created_at_ms = ts; redeemed_at_ms = null; idempotency_key;
         };
         redemptions := redemptions.concat([redemption]);
+        Map.add(redemptionRequests, Text.compare, request, redemption.id);
+        recordNotice(historyEntry.id, club_id, caller, "reward_redeemed", "You redeemed a reward.");
         #Ok(redemption)
       };
     }
@@ -767,11 +1093,35 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   };
 
-  func requireRedemptionAdmin(caller : Principal, id : Text) : { #Ok : Types.RewardRedemption; #Err : Text } {
-    switch (redemptions.find(func(item) = item.id == id)) {
-      case null #Err("Redemption not found");
-      case (?current) { if (not isClubAdminOrCoach(caller, current.club_id)) #Err("Club admin or coach required") else #Ok(current) };
+  func redemptionSubject(redemption : Types.RewardRedemption) : ?Types.Subject {
+    switch (redemption.user_id, redemption.child_id) {
+      case (?uid, null) ?#User(uid);
+      case (null, ?cid) ?#Child(cid);
+      case (_) null;
     }
+  };
+
+  func requireRedemptionAccess(caller : Principal, id : Text, allowClaim : Bool) : async* { #Ok : Types.RewardRedemption; #Err : Text } {
+    let original = redemptions.find(func(item) = item.id == id) ?? return #Err("Redemption not found");
+    let subject = redemptionSubject(original) ?? return #Err("Invalid redemption subject");
+    let team = switch (clubRewards.find(func(item) = item.id == original.reward_id and item.club_id == original.club_id)) {
+      case (?reward) reward.team_id;
+      case null null;
+    };
+    let access = (await* rewardAccess(caller, original.club_id, subject, team)) ?? return #Err("Reward scope unavailable");
+    if (not access.subject_member or not (clubAdmin(caller, access) or
+      (access.team_member and (staffForTeam(access, team) or (allowClaim and ownsSubject(caller, subject, access))))))
+      return #Err("Redemption access denied");
+    if (isFenced(original.club_id) or removalReceiver.denied(caller)) return #Err("Reward scope unavailable");
+    let current = redemptions.find(func(item) = item.id == id) ?? return #Err("Redemption not found");
+    if (current.club_id != original.club_id or redemptionSubject(current) != ?subject or current.reward_id != original.reward_id)
+      return #Err("Redemption changed");
+    let currentTeam = switch (clubRewards.find(func(r) = r.id == current.reward_id and r.club_id == current.club_id)) {
+      case (?reward) reward.team_id;
+      case null null;
+    };
+    if (currentTeam != team) return #Err("Reward changed");
+    #Ok(current)
   };
 
   public shared ({ caller }) func approve_redemption(id : Text) : async { #Ok : Types.RewardRedemption; #Err : Text } {
@@ -781,9 +1131,10 @@ persistent actor class Main(governorInit : Principal) = this {
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (redemptionFenced(id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    switch (requireRedemptionAdmin(caller, id)) {
+    switch (await* requireRedemptionAccess(caller, id, false)) {
       case (#Err(e)) #Err(e);
       case (#Ok(current)) {
+        if (current.status == "approved") return #Ok(current);
         if (current.status != "pending") return #Err("Redemption not pending");
         let updated = { current with status = "approved"; verified_by = ?caller; verified_at_ms = ?nowMs() };
         redemptions := redemptions.map(func(item) = if (item.id == id) updated else item);
@@ -801,13 +1152,24 @@ persistent actor class Main(governorInit : Principal) = this {
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (redemptionFenced(id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    switch (requireRedemptionAdmin(caller, id)) {
+    switch (await* requireRedemptionAccess(caller, id, true)) {
       case (#Err(e)) #Err(e);
       case (#Ok(current)) {
+        if (current.status == "fulfilled") return #Ok(current);
         if (current.status != "pending" and current.status != "approved") return #Err("Redemption not fulfillable");
         let ts = nowMs();
         let updated = { current with status = "fulfilled"; verified_by = ?caller; verified_at_ms = ?ts; redeemed_at_ms = ?ts };
         redemptions := redemptions.map(func(item) = if (item.id == id) updated else item);
+        // New redemptions always have a bound debit. Resolve recipients from
+        // that receipt, never from data supplied by a browser.
+        switch (pointsHistory.find(func(h) = h.club_id == current.club_id and h.source_type == "redemption" and h.source_id == ?id
+          and h.user_id == current.user_id and h.child_id == current.child_id)) {
+          case (?receipt) switch (receipt.created_by) {
+            case (?recipient) recordNotice(receipt.id, current.club_id, recipient, "reward_claimed", "Your reward was claimed.");
+            case null {};
+          };
+          case null {};
+        };
         #Ok(updated)
       };
     }
@@ -824,10 +1186,11 @@ persistent actor class Main(governorInit : Principal) = this {
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (redemptionFenced(id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
-    switch (requireRedemptionAdmin(caller, id)) {
+    switch (await* requireRedemptionAccess(caller, id, false)) {
       case (#Err(e)) #Err(e);
       case (#Ok(current)) {
-        if (current.status == "cancelled" or current.status == "fulfilled") return #Err("Redemption cannot be cancelled");
+        if (current.status == "cancelled") return #Ok(current);
+        if (current.status == "fulfilled") return #Err("Redemption cannot be cancelled");
         let refund = Int32.fromNat32(current.points_spent);
         let ts = nowMs();
         let newBalance = switch (current.user_id, current.child_id) {
@@ -836,7 +1199,7 @@ persistent actor class Main(governorInit : Principal) = this {
           case (_, _) (0 : Int32);
         };
         let historyEntry : Types.PointsHistoryEntry = {
-          id = "ph-" # current.club_id # "-" # Nat.toText(pointsHistory.size());
+          id = newId("ph");
           club_id = current.club_id; user_id = current.user_id; child_id = current.child_id;
           amount = refund; balance_after = newBalance; source_type = "redemption_refund"; source_id = ?current.reward_id;
           description = "Refund for cancelled redemption"; created_at_ms = ts; created_by = ?caller; season_id = null;
@@ -997,6 +1360,11 @@ persistent actor class Main(governorInit : Principal) = this {
 
 
 
+  func canReadCurrentSubject(caller : Principal, club : Text, subject : Types.Subject) : async* Bool {
+    let access = (await* rewardAccess(caller, club, subject, null)) ?? return false;
+    access.subject_member and (ownsSubject(caller, subject, access) or clubAdmin(caller, access))
+  };
+
   // Additive protected consensus reads; live UI rollout is a separate release gate.
   public shared ({ caller }) func read_account_get_engagement_streak(club_id : Text, user_id : Text) : async { #Ok : Nat32; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
@@ -1055,7 +1423,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (not canReadSubject(caller, club_id, #Child(child_id))) return #Err("Forbidden");
+    if (not (await* canReadCurrentSubject(caller, club_id, #Child(child_id)))) return #Err("Forbidden");
     #Ok(findChildPoints(club_id, child_id))
   
     } finally { removalReceiver.leave(caller) };
@@ -1093,11 +1461,9 @@ persistent actor class Main(governorInit : Principal) = this {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     auth(caller);
-    if (child_ids.size() > 500) return #Err("At most 500 child ids per batch");
-    #Ok(childClubPoints
-      .filter(func(item) = item.club_id == club_id and child_ids.any(func(id) = id == item.child_id) and canReadSubject(caller, club_id, #Child(item.child_id)))
-      .map(func(item) = (item.child_id, item.points)))
-  
+    let allowed = (await* eligibleChildren(caller, club_id, child_ids, null)) ?? return #Err("Could not verify child reward eligibility");
+    #Ok(allowed.filter(func((_, eligible)) = eligible).map(func((id, _)) = (id, findChildPoints(club_id, id))))
+
     } finally { removalReceiver.leave(caller) };
   };
 
@@ -1106,32 +1472,10 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (not isClubMember(caller, club_id)) return #Err("Forbidden");
-    let start = windowStartMs(window, nowMs());
-    let relevant = pointsHistory.filter(func(item) = item.club_id == club_id and item.created_at_ms >= start);
-    var ids : [Text] = [];
-    var totals : [Int32] = [];
-    for (item in relevant.values()) {
-      let idOpt : ?Text = switch (subjectKind, item.user_id, item.child_id) {
-        case (#User, ?uid, _) ?uid;
-        case (#Child, _, ?cid) ?cid;
-        case (_, _, _) null;
-      };
-      switch (idOpt) {
-        case null {};
-        case (?id) {
-          switch (ids.findIndex(func(x) = x == id)) {
-            case (?index) { totals := Array.tabulate<Int32>(totals.size(), func(i) = if (i == index) totals[i] + item.amount else totals[i]) };
-            case null { ids := ids.concat([id]); totals := totals.concat([item.amount]) };
-          };
-        };
-      };
-    };
-    var entries = Array.tabulate<LeaderboardEntry>(ids.size(), func(i) = { subject_id = ids[i]; points = totals[i] });
-    entries := entries.sort(func(a, b) = Int32.compare(b.points, a.points));
-    let limit = Nat.min(top_n, entries.size());
-    #Ok(Array.tabulate<LeaderboardEntry>(limit, func(i) = entries[i]))
-  
+    let scope = (await* rewardAccess(caller, club_id, #User(caller.toText()), null)) ?? return #Err("Club membership unavailable");
+    if (not scope.member and not isGovernor(caller)) return #Err("Forbidden");
+    #Ok(leaderboard(club_id, subjectKind, window, top_n, if (subjectKind == #User) ?caller.toText() else null))
+
     } finally { removalReceiver.leave(caller) };
   };
 
@@ -1141,7 +1485,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     let allowed = switch (subject) {
-      case (?s) canReadSubject(caller, club_id, s);
+      case (?s) await* canReadCurrentSubject(caller, club_id, s);
       case null isClubAdminOrCoach(caller, club_id);
     };
     if (not allowed) return #Err("Forbidden");
@@ -1154,10 +1498,10 @@ persistent actor class Main(governorInit : Principal) = this {
         }
       )
     );
-    let sorted = matches.sort(func(a, b) = Nat64.compare(b.created_at_ms, a.created_at_ms));
+    let sorted = matches.sort(func(a, b) = if (a.created_at_ms == b.created_at_ms) Text.compare(b.id, a.id) else Nat64.compare(b.created_at_ms, a.created_at_ms));
     let total = sorted.size();
     if (offset >= total) return #Ok({ items = []; total });
-    let count = Nat.min(limit, total - offset);
+    let count = Nat.min(Nat.min(limit, 100), Nat.sub(total, offset));
     #Ok({ items = Array.tabulate<Types.PointsHistoryEntry>(count, func(i) = sorted[offset + i]); total })
   
     } finally { removalReceiver.leave(caller) };
@@ -1186,7 +1530,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let isAdmin = isClubAdminOrCoach(caller, club_id);
     switch (subject) {
       case null { if (not isAdmin) return #Err("Forbidden") };
-      case (?s) { if (not isAdmin and not canReadSubject(caller, club_id, s)) return #Err("Forbidden") };
+      case (?s) { if (not (await* canReadCurrentSubject(caller, club_id, s))) return #Err("Forbidden") };
     };
     #Ok(redemptions.filter(func(item) =
       item.club_id == club_id and (
@@ -1200,4 +1544,5 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   };
+  transient let _rewardNoticeTimer = Timer.recurringTimer<system>(#seconds(30), flushRewardNotices);
 };

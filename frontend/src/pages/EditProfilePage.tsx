@@ -1,3 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { withFeatureBackend } from "@/live/featureRouter";
+import { readLiveLeaderboardOptOut, saveLiveLeaderboardOptOut } from "@/live/features/points";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, User, Camera, Trash2, Trophy } from "lucide-react";
@@ -40,6 +43,19 @@ export default function EditProfilePage() {
   const [avatarPreview, setAvatarPreview] = useState("");
   const [saving, setSaving] = useState(false);
   const [leaderboardOptOut, setLeaderboardOptOut] = useState(false);
+  const queryClient = useQueryClient();
+  const privacyKey = ["leaderboard-opt-out", user?.id];
+  const privacy = useQuery({
+    queryKey: privacyKey,
+    enabled: isIcpLive && !!user?.id,
+    queryFn: () => withFeatureBackend("points", {
+      supabase: () => { throw new Error("Internet Identity required"); },
+      icp: readLiveLeaderboardOptOut,
+    }, { everyGroup: true, merge: states => states.some(Boolean), requireComplete: true }),
+  });
+  useEffect(() => {
+    if (isIcpLive && privacy.data !== undefined) setLeaderboardOptOut(privacy.data);
+  }, [isIcpLive, privacy.data]);
   const [country, setCountry] = useState<string>("");
   const [countrySupported, setCountrySupported] = useState(false);
 
@@ -65,10 +81,10 @@ export default function EditProfilePage() {
     if (profile) {
       setDisplayName(profile.display_name || "");
       setAvatarUrl(profile.avatar_url || "");
-      setLeaderboardOptOut(((profile as any).leaderboard_opt_out as boolean) ?? false);
+      if (!isIcpLive) setLeaderboardOptOut(((profile as any).leaderboard_opt_out as boolean) ?? false);
       setCountry(((profile as any).country as string | null) ?? "");
     }
-  }, [profile]);
+  }, [profile, isIcpLive]);
 
 
   const isNative = shouldUseNativePicker();
@@ -317,6 +333,16 @@ export default function EditProfilePage() {
             console.warn('[profile] club name copy not refreshed', error);
           }
         }
+        if (privacy.isSuccess && privacy.data !== leaderboardOptOut) {
+          await withFeatureBackend("points", {
+            supabase: () => { throw new Error("Internet Identity required"); },
+            icp: (ctx) => saveLiveLeaderboardOptOut(ctx, leaderboardOptOut),
+          }, { everyGroup: true, merge: () => undefined, requireComplete: true });
+          saveSessionActive();
+          queryClient.setQueryData(privacyKey, leaderboardOptOut);
+          void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+          void queryClient.invalidateQueries({ queryKey: ["leaderboard-teams-rank"] });
+        }
         // Re-sync avatar club grants — covers clubs joined after the photo
         // was uploaded. Best-effort (never throws).
         const { syncLiveAvatarClubGrants } = await import("@/live/avatarUpload");
@@ -512,10 +538,15 @@ export default function EditProfilePage() {
                 Hide me from the leaderboard
               </Label>
               <p className="text-xs text-muted-foreground mt-1">
-                You'll still see your own rank, but other members won't see you on club or team ladders.
+                Other members won't see you on club or team ladders.
               </p>
+              {isIcpLive && privacy.isError && (
+                <button type="button" className="text-sm underline" onClick={() => void privacy.refetch()}>
+                  Retry loading leaderboard privacy
+                </button>
+              )}
             </div>
-            <Switch checked={leaderboardOptOut} onCheckedChange={setLeaderboardOptOut} />
+            <Switch checked={leaderboardOptOut} onCheckedChange={setLeaderboardOptOut} disabled={isIcpLive && !privacy.isSuccess} />
           </div>
 
           <Button

@@ -1,3 +1,4 @@
+import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -498,7 +499,7 @@ persistent actor class Main(governorInit : Principal) = this {
     else if (Text.startsWith(kind, #text "membership")) { prefs.membership_enabled }
     else if (Text.startsWith(kind, #text "pitch_board")) { prefs.pitch_board_enabled }
     else if (Text.startsWith(kind, #text "admin")) { prefs.admin_enabled }
-    else if (Text.startsWith(kind, #text "reward")) { prefs.rewards_enabled }
+    else if (RewardEvents.rewardKind(kind)) { prefs.rewards_enabled }
     else if (Text.startsWith(kind, #text "pom")) { prefs.pom_enabled }
     else if (Text.startsWith(kind, #text "player_of_match")) { prefs.pom_enabled }
     else { true }
@@ -532,6 +533,51 @@ persistent actor class Main(governorInit : Principal) = this {
     };
   };
 
+  var settledRewardNotices : Map.Map<Text, Bool>;
+  transient let rewardsAuthority = Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER");
+
+  // The caller supplies only an opaque ID. The paired points service returns
+  // the immutable receipt written with the ledger or redemption transition.
+  public shared ({ caller }) func record_reward_notice(id : Text) : async { #Ok; #Err : Text } {
+    if (rewardsAuthority != ?caller.toText() or id == "" or id.size() > 180)
+      return #Err("Trusted reward receipt required");
+    if (Map.get(settledRewardNotices, Text.compare, id) == ?true) return #Ok;
+    let points : actor { read_reward_notice : shared Text -> async ?RewardEvents.Notice } = actor(caller.toText());
+    let receipt = (try { await (with timeout = 10) points.read_reward_notice(id) } catch (_) { null })
+      ?? return #Err("Reward receipt unavailable");
+    if (receipt.id != id or not RewardEvents.receiptKind(receipt.kind) or Principal.isAnonymous(receipt.recipient)
+      or not valid(receipt.club) or isFenced(receipt.club)) return #Err("Invalid reward receipt");
+    let authority = clubDomainCanister ?? return #Err("Membership authority unavailable");
+    let clubs : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(authority.toText());
+    let member = try { await (with timeout = 10) clubs.read_has_club_membership(receipt.recipient, receipt.club) }
+      catch (_) { return #Err("Could not verify reward recipient") };
+    if (clubDomainCanister != ?authority or isFenced(receipt.club)) return #Err("Reward scope changed");
+    let user = receipt.recipient.toText();
+    if (Map.get(settledRewardNotices, Text.compare, id) == ?true) return #Ok;
+    if (not member or not recipientAllowed(user, receipt.kind)) {
+      Map.add(settledRewardNotices, Text.compare, id, true);
+      return #Ok;
+    };
+    let noticeId = "reward:" # id;
+    switch (get(noticeId)) {
+      case (?n) {
+        if (n.user != user or n.club != receipt.club or n.kind != receipt.kind or n.body != receipt.body)
+          return #Err("Reward receipt conflict");
+        return #Ok;
+      };
+      case null {};
+    };
+    let notification : Types.Notification = {
+      id = noticeId; user; club = receipt.club; kind = receipt.kind; body = receipt.body;
+      idempotency_key = noticeId; status = #Pending; attempts = 0; next_attempt_ms = 0;
+      read = false; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    };
+    items := items.concat([notification]);
+    Map.add(settledRewardNotices, Text.compare, id, true);
+    if (not openCloudDevNativeQueue) wakeNativeSender<system>();
+    #Ok
+  };
+
   public shared ({ caller }) func enqueue(
     id : Text,
     user : Text,
@@ -543,6 +589,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
+    if (RewardEvents.privilegedKind(kind) or Text.startsWith(id, #text "reward:") or Text.startsWith(key, #text "reward:"))
+      return #Err("Trusted reward receipt required");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
@@ -608,6 +656,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
+    if (RewardEvents.privilegedKind(kind) or Text.startsWith(key_prefix, #text "reward:")) return #Err("Trusted reward receipt required");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");

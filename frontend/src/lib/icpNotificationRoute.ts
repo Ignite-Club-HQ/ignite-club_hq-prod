@@ -91,6 +91,22 @@ export async function getIcpNotificationRoute(
     if (!conversationId) return "/messages";
     return resolveChatRoute(ctx, conversationId, messageId);
   }
+  switch (kind) {
+    case "points_awarded":
+    case "early_rsvp_points":
+    case "attendance_points":
+    case "duty_points":
+    case "reward_redeemed":
+    case "reward_claimed":
+    case "player_of_match":
+      return "/profile?section=points-history";
+    case "leaderboard_update":
+    case "streak_progress":
+    case "streak_bonus":
+    case "reward_proximity":
+    case "reward_unlocked":
+      return "/leaderboard";
+  }
   if (!relatedId) return FALLBACK;
 
   switch (kind) {

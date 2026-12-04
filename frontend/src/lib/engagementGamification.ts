@@ -3,14 +3,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { recordPointsHistory } from "@/lib/pointsHistory";
 import { checkRewardThreshold } from "@/lib/rewardThresholdCheck";
 import { sendGamificationNotification } from "@/lib/gamificationNotify";
+import { resolveAuthBackend } from "@/live/authBackendMode";
+import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import {
-  awardLivePoints,
   awardLivePointsOnce,
   getLiveEngagementStreak,
-  getLiveLeaderboard,
   listLiveClubRewards,
-  listLivePointsHistory,
   subjectForUser,
 } from "@/live/features/points";
 
@@ -65,12 +64,8 @@ export function buildEngagementNotification(
 }
 
 /**
- * Checks if user's leaderboard rank improved and sends a notification.
- *
- * Supabase: `get_user_leaderboard_rank` RPC (all-time ignite_points order).
- * ICP: club_points_domain `get_leaderboard` with the "all" window (any value
- * other than "week"/"month" sums all history, matching the RPC's ordering);
- * the user ranks by their position in the top-20 page, 0 when not ranked.
+ * Sends the existing email-mode leaderboard alert. ICP records changes
+ * to rank when the corresponding points ledger entry is committed.
  */
 export async function checkLeaderboardPosition({
   userId,
@@ -80,20 +75,9 @@ export async function checkLeaderboardPosition({
   clubId: string;
 }): Promise<void> {
   try {
-    const rank = await withFeatureBackend("points", {
-      supabase: async () => {
-        const { data } = await supabase.rpc('get_user_leaderboard_rank', {
-          _user_id: userId,
-          _club_id: clubId,
-        });
-        return (data ?? 0) as number;
-      },
-      icp: async (ctx) => {
-        const entries = await getLiveLeaderboard(ctx, clubId, "User", "all", 20);
-        const idx = entries.findIndex((e) => e.subject_id === userId);
-        return idx >= 0 ? idx + 1 : 0;
-      },
-    }, { clubId });
+    if (resolveAuthBackend() === "icp" || isFeatureRoutedToIcp("points")) return;
+    const { data } = await supabase.rpc("get_user_leaderboard_rank", { _user_id: userId, _club_id: clubId });
+    const rank = (data ?? 0) as number;
 
     if (!rank || rank <= 0) return;
 
@@ -115,28 +99,9 @@ export async function checkLeaderboardPosition({
   }
 }
 
-/** Points history source types that count as "engagement" for streaks. */
-const ENGAGEMENT_SOURCE_TYPES = new Set(["chat_engagement", "photo_upload", "photo_comment"]);
-
-const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-
 /**
- * Checks for weekly engagement streaks and awards bonus points.
- * Streak tiers:
- * - 3 days: +2 bonus pts
- * - 5 days: +3 bonus pts
- * - 7 days: +5 bonus pts (full week)
- *
- * Supabase: `get_engagement_streak` / `try_award_streak_bonus` RPCs (atomic
- * weekly dedup). ICP: no canister equivalent exists, so the streak is
- * reconstructed client-side from the points history (consecutive UTC days
- * with an engagement entry) and the weekly dedup is a best-effort history
- * scan for a weekly_chat_streak entry inside the current ISO week —
- * race-tolerant because this path is fire-and-forget and the award itself
- * is additionally scope-deduped by award_points for same-day repeats.
- * club_points_domain computes the streak and awards the weekly bonus
- * atomically (get_engagement_streak + award_points_once), so no canister
- * gap remains here.
+ * Checks the weekly engagement streak. ICP independently verifies the streak
+ * and week and records the bonus once alongside its ledger receipt.
  */
 export async function checkEngagementStreak({
   userId,
@@ -168,17 +133,7 @@ export async function checkEngagementStreak({
         // today or yesterday) — same contract as the Supabase RPC.
         const s = await getLiveEngagementStreak(ctx, clubId, userId);
         if (s < 3) return { streak: s, canAward: false };
-        // Weekly dedup is scope-based: one award per ISO week via
-        // awardLivePointsOnce ("Already awarded" is a no-op), mirroring the
-        // try_award_streak_bonus RPC's weekly uniqueness.
-        const now = new Date();
-        const mondayOffset = (now.getUTCDay() + 6) % 7;
-        const weekStartMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - mondayOffset);
-        const page = await listLivePointsHistory(ctx, clubId, subjectForUser(userId), 0, 500);
-        const awardedThisWeek = page.items.some(
-          (i) => i.source_type === "weekly_chat_streak" && Number(i.created_at_ms) >= weekStartMs,
-        );
-        return { streak: s, canAward: !awardedThisWeek };
+        return { streak: s, canAward: s >= 3 };
       },
     }, { clubId });
 
@@ -252,6 +207,7 @@ export async function checkEngagementStreak({
           `week:${weekStartMs}`,
           bonusPoints,
           `🔥 ${streakLabel} engagement streak bonus!`,
+          `week:${weekStartMs}`,
         );
         return entry.balance_after;
       },

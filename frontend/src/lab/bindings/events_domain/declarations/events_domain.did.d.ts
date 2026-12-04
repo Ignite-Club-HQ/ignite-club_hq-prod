@@ -1388,6 +1388,10 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_reward_event' : ActorMethod<
+    [string, string],
+    [] | [{ 'winner' : [] | [string], 'team_id' : [] | [string] }]
+  >,
   'read_shared_board' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [ActiveGame] } |

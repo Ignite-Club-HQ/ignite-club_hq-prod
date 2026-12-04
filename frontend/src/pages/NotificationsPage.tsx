@@ -842,6 +842,10 @@ export default function NotificationsPage() {
               messageId: notification.idempotency_key ?? null,
             }),
         }, { shared: "person" });
+        if (to !== "/notifications" && notification.club) {
+          const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
+          if (isPointsNotificationType(notification.type)) setActiveClubTheme(notification.club);
+        }
         if (to !== "/notifications") navigate(to);
       } catch {
         /* stay on the inbox */

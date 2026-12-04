@@ -355,6 +355,42 @@ export interface MainInterface {
         Err: string;
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
+    read_leaderboard_opt_out(): Promise<{
+        __kind__: "Ok";
+        Ok: boolean;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    read_reward_eligible_subjects(club: string, reward_id: string, child_ids: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: {
+            self: boolean;
+            children: Array<[string, number]>;
+            self_points: number;
+        };
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    read_reward_notice(id: string): Promise<Notice | null>;
+    read_team_reward_scores(club: string, window: string, user_ids: Array<string>, child_ids: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: Array<[string, Array<[string, number]>]>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    record_event_reward(club: string, event: string, recipient: Principal, subject: Subject, action: string, team: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    } | {
+        __kind__: "Skipped";
+        Skipped: null;
+    }>;
     redeem_reward(club_id: string, subject: Subject, reward_id: string, idempotency_key: string | null): Promise<{
         __kind__: "Ok";
         Ok: RewardRedemption;
@@ -369,7 +405,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    rekey_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
+    rekey_principal(old: Principal, new_: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -404,6 +440,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    set_leaderboard_opt_out(hidden: boolean): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     set_transfer_fence(club: string, fenced: boolean): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -427,6 +470,9 @@ export interface MainInterface {
     }>;
 }
 export interface LeaderboardEntry {
+    total: bigint;
+    rank: bigint;
+    hidden: boolean;
     subject_id: string;
     points: number;
 }
@@ -496,6 +542,19 @@ export interface Configuration {
     receiver: Principal;
     rehearsal: boolean;
 }
+export interface Notice {
+    id: string;
+    body: string;
+    club: string;
+    kind: string;
+    recipient: Principal;
+}
+export interface UserClubPoints {
+    updated_at_ms: bigint;
+    user_id: string;
+    club_id: string;
+    points: number;
+}
 export interface ClubPointsSettings {
     points_icon_url?: string;
     updated_at_ms: bigint;
@@ -503,12 +562,6 @@ export interface ClubPointsSettings {
     disabled: boolean;
     club_id: string;
     disable_team_pom_rewards: boolean;
-}
-export interface UserClubPoints {
-    updated_at_ms: bigint;
-    user_id: string;
-    club_id: string;
-    points: number;
 }
 export type Subject = {
     __kind__: "User";
@@ -537,7 +590,7 @@ export enum Variant_User_Child {
 }
 export interface club_points_domainInterface extends MainInterface {
 }
-import type { ChildClubPoints as _ChildClubPoints, ClubPointsSettings as _ClubPointsSettings, ClubReward as _ClubReward, Configuration as _Configuration, HistoryPage as _HistoryPage, LeaderboardEntry as _LeaderboardEntry, PointsCooldown as _PointsCooldown, PointsHistoryEntry as _PointsHistoryEntry, Receipt as _Receipt, RewardRedemption as _RewardRedemption, RoleGrant as _RoleGrant, Subject as _Subject, UserClubPoints as _UserClubPoints } from "./declarations/club_points_domain.did";
+import type { ChildClubPoints as _ChildClubPoints, ClubPointsSettings as _ClubPointsSettings, ClubReward as _ClubReward, Configuration as _Configuration, HistoryPage as _HistoryPage, LeaderboardEntry as _LeaderboardEntry, Notice as _Notice, PointsCooldown as _PointsCooldown, PointsHistoryEntry as _PointsHistoryEntry, Receipt as _Receipt, RewardRedemption as _RewardRedemption, RoleGrant as _RoleGrant, Subject as _Subject, UserClubPoints as _UserClubPoints } from "./declarations/club_points_domain.did";
 export class Club_points_domain implements club_points_domainInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async addBulkAccessPrincipal(arg0: Principal): Promise<{
@@ -956,6 +1009,57 @@ export class Club_points_domain implements club_points_domainInterface {
         const result = await this.actor.read_group_opening_configuration();
         return result;
     }
+    async read_leaderboard_opt_out(): Promise<{
+        __kind__: "Ok";
+        Ok: boolean;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_leaderboard_opt_out();
+        return from_candid_variant_n48(result);
+    }
+    async read_reward_eligible_subjects(arg0: string, arg1: string, arg2: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: {
+            self: boolean;
+            children: Array<[string, number]>;
+            self_points: number;
+        };
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_reward_eligible_subjects(arg0, arg1, arg2);
+        return from_candid_variant_n49(result);
+    }
+    async read_reward_notice(arg0: string): Promise<Notice | null> {
+        const result = await this.actor.read_reward_notice(arg0);
+        return from_candid_opt_n50(result);
+    }
+    async read_team_reward_scores(arg0: string, arg1: string, arg2: Array<string>, arg3: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: Array<[string, Array<[string, number]>]>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_team_reward_scores(arg0, arg1, arg2, arg3);
+        return from_candid_variant_n51(result);
+    }
+    async record_event_reward(arg0: string, arg1: string, arg2: Principal, arg3: Subject, arg4: string, arg5: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    } | {
+        __kind__: "Skipped";
+        Skipped: null;
+    }> {
+        const result = await this.actor.record_event_reward(arg0, arg1, arg2, to_candid_Subject_n8(arg3), arg4, to_candid_opt_n10(arg5));
+        return from_candid_variant_n52(result);
+    }
     async redeem_reward(arg0: string, arg1: Subject, arg2: string, arg3: string | null): Promise<{
         __kind__: "Ok";
         Ok: RewardRedemption;
@@ -984,7 +1088,7 @@ export class Club_points_domain implements club_points_domainInterface {
         err: string;
     }> {
         const result = await this.actor.rekey_principal(arg0, arg1, arg2);
-        return from_candid_variant_n48(result);
+        return from_candid_variant_n53(result);
     }
     async removeBulkAccessPrincipal(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1004,7 +1108,7 @@ export class Club_points_domain implements club_points_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_club_points_settings(arg0, to_candid_opt_n10(arg1), arg2, to_candid_opt_n10(arg3), arg4);
-        return from_candid_variant_n49(result);
+        return from_candid_variant_n54(result);
     }
     async seal_account_removal(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -1024,6 +1128,16 @@ export class Club_points_domain implements club_points_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_domain_canister(arg0);
+        return from_candid_variant_n1(result);
+    }
+    async set_leaderboard_opt_out(arg0: boolean): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.set_leaderboard_opt_out(arg0);
         return from_candid_variant_n1(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
@@ -1082,6 +1196,9 @@ function from_candid_opt_n30(value: [] | [_ClubPointsSettings]): ClubPointsSetti
     return value.length === 0 ? null : from_candid_ClubPointsSettings_n31(value[0]);
 }
 function from_candid_opt_n5(value: [] | [bigint]): bigint | null {
+    return value.length === 0 ? null : value[0];
+}
+function from_candid_opt_n50(value: [] | [_Notice]): Notice | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n6(value: [] | [string]): string | null {
@@ -1699,6 +1816,98 @@ function from_candid_variant_n47(value: {
     } : value;
 }
 function from_candid_variant_n48(value: {
+    Ok: boolean;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: boolean;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n49(value: {
+    Ok: {
+        self: boolean;
+        children: Array<[string, number]>;
+        self_points: number;
+    };
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: {
+        self: boolean;
+        children: Array<[string, number]>;
+        self_points: number;
+    };
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n51(value: {
+    Ok: Array<[string, Array<[string, number]>]>;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: Array<[string, Array<[string, number]>]>;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n52(value: {
+    Ok: null;
+} | {
+    Err: string;
+} | {
+    Skipped: null;
+}): {
+    __kind__: "Ok";
+    Ok: null;
+} | {
+    __kind__: "Err";
+    Err: string;
+} | {
+    __kind__: "Skipped";
+    Skipped: null;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : "Skipped" in value ? {
+        __kind__: "Skipped",
+        Skipped: value.Skipped
+    } : value;
+}
+function from_candid_variant_n53(value: {
     ok: bigint;
 } | {
     err: string;
@@ -1717,7 +1926,7 @@ function from_candid_variant_n48(value: {
         err: value.err
     } : value;
 }
-function from_candid_variant_n49(value: {
+function from_candid_variant_n54(value: {
     Ok: _ClubPointsSettings;
 } | {
     Err: string;

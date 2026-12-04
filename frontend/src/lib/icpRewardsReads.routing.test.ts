@@ -13,7 +13,7 @@ vi.mock('@/live/features/points', () => ({
   listLivePointsHistory: state.history, listLiveRedemptions: state.redemptions,
   subjectForUser: (id: string) => ({ user: id }), subjectForChild: (id: string) => ({ child: id }),
 }));
-import { liveRedeemableRewards, liveRewardClubs, liveMyPointsHistory, liveMyRedemptions } from './icpRewardsReads';
+import { liveRedeemableRewards, liveRewardClubs, liveMyPointsHistoryPage, liveMyRedemptions } from './icpRewardsReads';
 import type { FeatureBackendContext } from '@/live/featureRouter';
 const shared = {} as FeatureBackendContext;
 beforeEach(() => {
@@ -27,7 +27,7 @@ beforeEach(() => {
   });
   state.history.mockImplementation(async (ctx, id) => {
     if (ctx.club !== id) throw new Error('wrong group');
-    return { items: [{ id, club_id: id, amount: 5, source_id: [], created_at_ms: 1000n }] };
+    return { total: 1n, items: [{ id, club_id: id, amount: 5, source_id: [], created_at_ms: 1000n }] };
   });
   state.redemptions.mockImplementation(async (ctx, id) => {
     if (ctx.club !== id) throw new Error('wrong group');
@@ -49,18 +49,20 @@ describe('cross-club rewards', () => {
   });
   it('reveals authorized points history despite failed club-name hydration', async () => {
     state.profile.mockRejectedValue(new Error('Name unavailable'));
-    const rows = await liveMyPointsHistory(shared, 'user', 'club-a');
-    expect(rows[0].amount).toBe(5);
-    expect(rows[0].clubs).toBeNull();
+    const rows = await liveMyPointsHistoryPage(shared, 'user', 'club-a', null, 100);
+    expect(rows.items[0].amount).toBe(5);
+    expect(rows.items[0].clubs).toBeNull();
   });
   it('retains healthy history when another club read stalls', async () => {
     vi.useFakeTimers();
     try {
       state.history.mockImplementation(async (_ctx, id) => id === 'club-b' ? new Promise(() => {})
         : { items: [{ id, club_id: id, amount: 5, source_id: [], created_at_ms: 1000n }] });
-      const pending = liveMyPointsHistory(shared, 'user', null);
+      const pending = liveMyPointsHistoryPage(shared, 'user', null, null, 100);
       await vi.advanceTimersByTimeAsync(12_001);
-      expect((await pending).map(row => row.club_id)).toEqual(['club-a']);
+      const result = await pending;
+      expect(result.items.map(row => row.club_id)).toEqual(['club-a']);
+      expect(result.partialFailure).toBe(true);
     } finally { vi.useRealTimers(); }
   });
   it('loads each catalog and club metadata from its own group', async () => {
@@ -69,7 +71,7 @@ describe('cross-club rewards', () => {
     expect((await liveRewardClubs(shared, ['club-a', 'club-b'])).map(r => r.name)).toEqual(['club-a', 'club-b']);
   });
   it('joins history and redemption names without reusing another club context', async () => {
-    expect((await liveMyPointsHistory(shared, 'user', null)).map(r => r.clubs?.name)).toEqual(['club-a', 'club-b']);
+    expect((await liveMyPointsHistoryPage(shared, 'user', null, null, 100)).items.map(r => r.clubs?.name)).toEqual(['club-a', 'club-b']);
     expect((await liveMyRedemptions(shared, 'user', null)).map(r => r.club_rewards?.id))
       .toEqual(['reward-club-a', 'reward-club-b']);
   });
@@ -82,10 +84,26 @@ describe('cross-club rewards', () => {
       if (id === 'club-b') throw new Error('group unavailable');
       return { items: [{ id, club_id: id, amount: 5, source_id: [], created_at_ms: 1000n }] };
     });
-    expect((await liveMyPointsHistory(shared, 'user', null)).map(r => r.club_id)).toEqual(['club-a']);
+    const result = await liveMyPointsHistoryPage(shared, 'user', null, null, 100);
+    expect(result.items.map(r => r.club_id)).toEqual(['club-a']);
+    expect(result.partialFailure).toBe(true);
+  });
+  it('requests another bounded page only for clubs with older ledger entries', async () => {
+    state.history.mockImplementation(async (_ctx, id, _subject, offset) => ({
+      total: id === 'club-a' ? 2n : 1n,
+      items: [{ id: `${id}-${offset}`, club_id: id, amount: offset ? -5 : 0, source_id: [], created_at_ms: 1000n }],
+    }));
+    const first = await liveMyPointsHistoryPage(shared, 'user', null, null, 1);
+    expect(first.next).toEqual({ 'club-a': 1 });
+    expect(first.items.map((row) => row.amount)).toEqual([0, 0]);
+    const older = await liveMyPointsHistoryPage(shared, 'user', null, first.next, 1);
+    expect(older.items.map((row) => row.amount)).toEqual([-5]);
+    expect(older.next).toBeNull();
+    expect(state.history.mock.calls.map(([, club, , offset, limit]) => [club, offset, limit]))
+      .toEqual([['club-a', 0, 1], ['club-b', 0, 1], ['club-a', 1, 1]]);
   });
   it('still fails when every club read fails', async () => {
     state.history.mockRejectedValue(new Error('group unavailable'));
-    await expect(liveMyPointsHistory(shared, 'user', null)).rejects.toThrow('group unavailable');
+    await expect(liveMyPointsHistoryPage(shared, 'user', null, null, 100)).rejects.toThrow('group unavailable');
   });
 });

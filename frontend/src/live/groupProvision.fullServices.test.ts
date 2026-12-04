@@ -37,6 +37,19 @@ describe.skipIf(!enabled)('complete closed new-group real-service wiring', () =>
       return service;
     };
     for (const domain of PER_GROUP_DOMAINS) await install(domain);
+    // Existing group wiring uses the same pinned reward services as DEV.
+    for (const name of ['club_domain', 'events_domain', 'club_points_domain', 'notification_queue']) {
+      const service = services.get(name);
+      const affinity = name === 'club_points_domain'
+        ? { IGNITE_REWARDS_EVENTS_CANISTER: services.get('events_domain').canisterId.toText(),
+            IGNITE_REWARDS_QUEUE_CANISTER: services.get('notification_queue').canisterId.toText() }
+        : { IGNITE_REWARDS_POINTS_CANISTER: services.get('club_points_domain').canisterId.toText() };
+      await pic.updateCanisterSettings({ canisterId: service.canisterId, sender: governor,
+        environmentVariables: Object.entries(affinity).map(([name, value]) => ({ name, value })) });
+      await pic.upgradeCanister({ canisterId: service.canisterId, sender: governor, wasm: process.env[`${name.toUpperCase()}_WASM`]!,
+        upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] },
+        arg: IDL.encode([IDL.Principal], [governor]) });
+    }
     const blob = await install('media_blob_store');
     const identityModule = await load('identity_access');
     const identity = await pic.setupCanister<any>({ idlFactory: identityModule.idlFactory, wasm: process.env.IDENTITY_ACCESS_WASM,
@@ -99,7 +112,7 @@ describe.skipIf(!enabled)('complete closed new-group real-service wiring', () =>
     expect(folder.id).toBe('folder');
     const points = actor('club_points_domain', member);
     ok(await points.refresh_club_roles('new-club'));
-    ok(await points.award_points('new-club', { User: member.toText() }, 'attendance', 'new-event', 7, 'Attendance', [], [], []));
+    ok(await points.award_points('new-club', { User: member.toText() }, 'admin_award', 'test-award', 7, 'Test award', [], [], []));
     expect(ok(await points.get_user_points('new-club', member.toText()))).toBe(7);
     const competition = ok(await actor('competition_domain', member).create_competition('new-club', 'Cup', '2026'));
     expect(competition.id).toBeTruthy();

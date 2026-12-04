@@ -53,7 +53,13 @@ export interface HistoryPage {
   'total' : bigint,
   'items' : Array<PointsHistoryEntry>,
 }
-export interface LeaderboardEntry { 'subject_id' : string, 'points' : number }
+export interface LeaderboardEntry {
+  'total' : bigint,
+  'rank' : bigint,
+  'hidden' : boolean,
+  'subject_id' : string,
+  'points' : number,
+}
 export interface Main {
   'addBulkAccessPrincipal' : ActorMethod<
     [Principal],
@@ -297,6 +303,34 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_leaderboard_opt_out' : ActorMethod<
+    [],
+    { 'Ok' : boolean } |
+      { 'Err' : string }
+  >,
+  'read_reward_eligible_subjects' : ActorMethod<
+    [string, string, Array<string>],
+    {
+        'Ok' : {
+          'self' : boolean,
+          'children' : Array<[string, number]>,
+          'self_points' : number,
+        }
+      } |
+      { 'Err' : string }
+  >,
+  'read_reward_notice' : ActorMethod<[string], [] | [Notice]>,
+  'read_team_reward_scores' : ActorMethod<
+    [string, string, Array<string>, Array<string>],
+    { 'Ok' : Array<[string, Array<[string, number]>]> } |
+      { 'Err' : string }
+  >,
+  'record_event_reward' : ActorMethod<
+    [string, string, Principal, Subject, string, [] | [string]],
+    { 'Ok' : null } |
+      { 'Err' : string } |
+      { 'Skipped' : null }
+  >,
   'redeem_reward' : ActorMethod<
     [string, Subject, string, [] | [string]],
     { 'Ok' : RewardRedemption } |
@@ -332,6 +366,11 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'set_leaderboard_opt_out' : ActorMethod<
+    [boolean],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'set_transfer_fence' : ActorMethod<
     [string, boolean],
     { 'Ok' : null } |
@@ -360,6 +399,13 @@ export interface Main {
     { 'Ok' : ClubReward } |
       { 'Err' : string }
   >,
+}
+export interface Notice {
+  'id' : string,
+  'body' : string,
+  'club' : string,
+  'kind' : string,
+  'recipient' : Principal,
 }
 export interface PointsCooldown {
   'id' : string,
