@@ -3,6 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { listLiveCompetitions } from "@/live/features/competitions";
 import { listLiveMiniLeaguesByClub } from "@/live/features/miniLeagues";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 
 type Option = { id: string; name: string; organizer_club_id?: string | null };
 
@@ -37,19 +38,32 @@ export function useNewsAudienceTargets(clubId: string | null) {
             })),
         }, { clubId: clubId ?? "" }),
       );
-      const miniLeagues = await safe<Option>(() =>
-        withFeatureBackend("mini_leagues", {
-          supabase: async () => {
-            const { data } = await supabase.from("mini_leagues").select("id, name").eq("club_id", clubId!).order("name");
-            return (data ?? []) as Option[];
-          },
-          icp: async (ctx) =>
-            ((await listLiveMiniLeaguesByClub(ctx, clubId!)) as Array<{ id: string; name: string }>).map((m) => ({
-              id: m.id,
-              name: m.name,
-            })),
-        }, { clubId: clubId ?? "" }),
-      );
+      // Mini leagues are switched off app-wide: don't read them at all.
+      const miniLeagues = MINI_LEAGUES_ENABLED
+        ? await safe<Option>(() =>
+            withFeatureBackend(
+              "mini_leagues",
+              {
+                supabase: async () => {
+                  const { data } = await supabase
+                    .from("mini_leagues")
+                    .select("id, name")
+                    .eq("club_id", clubId!)
+                    .order("name");
+                  return (data ?? []) as Option[];
+                },
+                icp: async (ctx) =>
+                  ((await listLiveMiniLeaguesByClub(ctx, clubId!)) as Array<
+                    { id: string; name: string }
+                  >).map((m) => ({
+                    id: m.id,
+                    name: m.name,
+                  })),
+              },
+              { clubId: clubId ?? "" },
+            ),
+          )
+        : ([] as Option[]);
       return { competitions, miniLeagues };
     },
   });

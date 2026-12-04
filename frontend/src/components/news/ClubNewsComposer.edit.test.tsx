@@ -1,11 +1,14 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
-import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   toast: vi.fn(),
+  targets: {
+    competitions: [] as Array<{ id: string; name: string }>,
+    miniLeagues: [] as Array<{ id: string; name: string }>,
+  },
 }));
 
 vi.mock("@/features/news/useClubNews", () => ({
@@ -14,7 +17,7 @@ vi.mock("@/features/news/useClubNews", () => ({
   useNewsPublishableClubs: () => ({ data: [{ id: "club-1", name: "Club One" }] }),
 }));
 vi.mock("@/features/news/useNewsAudienceTargets", () => ({
-  useNewsAudienceTargets: () => ({ data: { competitions: [], miniLeagues: [] } }),
+  useNewsAudienceTargets: () => ({ data: mocks.targets }),
 }));
 vi.mock("@/live/mediaUpload", () => ({
   tryUploadMediaToBlobStore: vi.fn(),
@@ -60,6 +63,11 @@ function setup(editPost: ClubNewsRow | null = savedPost) {
 }
 
 describe("Club News composer editing", () => {
+  beforeEach(() => {
+    mocks.targets.competitions = [];
+    mocks.targets.miniLeagues = [];
+  });
+
   it("loads the saved post into the form instead of an empty one", () => {
     setup();
     expect(screen.getByDisplayValue("Wicket Keeping 2026–27")).toBeInTheDocument();
@@ -97,9 +105,9 @@ describe("Club News composer editing", () => {
         { kind: "file", url: "https://files.test/plan.pdf", name: "plan.pdf", size: 1200 },
       ],
     });
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "News updated" }),
-    ));
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "News updated" })),
+    );
   });
 
   it("still publishes a brand new post when nothing is being edited", async () => {
@@ -107,5 +115,15 @@ describe("Club News composer editing", () => {
     expect(screen.getByRole("button", { name: "Publish" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
     expect(screen.queryByDisplayValue("Wicket Keeping 2026–27")).not.toBeInTheDocument();
+  });
+
+  it("never offers a mini league audience, even where old ones still exist", () => {
+    mocks.targets.miniLeagues = [{ id: "ml-1", name: "Summer Sixes" }];
+    mocks.targets.competitions = [{ id: "comp-1", name: "Friday League" }];
+    setup(null);
+    expect(screen.queryByRole("button", { name: "Mini league" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Entire club" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Selected teams" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Competition" })).toBeInTheDocument();
   });
 });

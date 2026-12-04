@@ -33,6 +33,7 @@ import {
 } from "@/features/news/useClubNews";
 import { resolveNewsAudienceTarget, type NewsAudience } from "@/features/news/newsAudience";
 import { useNewsAudienceTargets } from "@/features/news/useNewsAudienceTargets";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { setLiveNewsPostTarget } from "@/live/features/club";
 import {
   attachmentToken,
@@ -285,6 +286,25 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
   const existingImages = existingAttachments.filter((a) => a.kind === "image");
   const existingFiles = existingAttachments.filter((a) => a.kind !== "image");
+
+  // Who the post can be addressed to. Mini leagues are switched off app-wide,
+  // so they are never offered here even where old ones still exist.
+  const audienceOptions: Array<{ key: NewsAudience; label: string }> = [
+    { key: "club", label: "Entire club" },
+    { key: "teams", label: "Selected teams" },
+    ...(competitions.length > 0
+      ? [{ key: "competition" as NewsAudience, label: "Competition" }]
+      : []),
+    ...(MINI_LEAGUES_ENABLED && miniLeagues.length > 0
+      ? [{ key: "mini_league" as NewsAudience, label: "Mini league" }]
+      : []),
+  ];
+  const audienceGrid =
+    audienceOptions.length === 2
+      ? "grid-cols-2"
+      : audienceOptions.length === 4
+        ? "grid-cols-4"
+        : "grid-cols-3";
 
   const publish = useMutation({
     mutationFn: async () => {
@@ -789,15 +809,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
           <div className="space-y-2">
             <Label>Who's this for?</Label>
-            <div className={`grid gap-2 ${competitions.length > 0 ? "grid-cols-4" : "grid-cols-3"}`}>
-              {(
-                [
-                  { key: "club" as NewsAudience, label: "Entire club" },
-                  { key: "teams" as NewsAudience, label: "Selected teams" },
-                  ...(competitions.length > 0 ? [{ key: "competition" as NewsAudience, label: "Competition" }] : []),
-                  ...(miniLeagues.length > 0 ? [{ key: "mini_league" as NewsAudience, label: "Mini league" }] : []),
-                ]
-              ).map((o) => (
+            <div className={`grid gap-2 ${audienceGrid}`}>
+              {audienceOptions.map((o) => (
                 <button
                   key={o.key}
                   type="button"
