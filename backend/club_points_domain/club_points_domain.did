@@ -1,23 +1,23 @@
-type UserClubPoints = 
+type UserClubPoints =
  record {
    club_id: text;
    points: int32;
    updated_at_ms: nat64;
    user_id: text;
  };
-type Subject = 
+type Subject =
  variant {
    Child: text;
    User: text;
  };
-type RoleGrant = 
+type RoleGrant =
  record {
    club_id: text;
    role: text;
    team_id: opt text;
    user: principal;
  };
-type RewardRedemption = 
+type RewardRedemption =
  record {
    child_id: opt text;
    club_id: text;
@@ -32,20 +32,20 @@ type RewardRedemption =
    verified_at_ms: opt nat64;
    verified_by: opt principal;
  };
-type Request = 
+type Request =
  record {
    account_id: text;
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
  };
-type Receipt = 
+type Receipt =
  record {
    outstanding: nat;
    receiver: principal;
    request: Request;
  };
-type PointsHistoryEntry = 
+type PointsHistoryEntry =
  record {
    amount: int32;
    balance_after: int32;
@@ -60,7 +60,7 @@ type PointsHistoryEntry =
    source_type: text;
    user_id: opt text;
  };
-type PointsCooldown = 
+type PointsCooldown =
  record {
    action_type: text;
    awarded_date: text;
@@ -71,7 +71,15 @@ type PointsCooldown =
    scope_id: text;
    user_id: text;
  };
-type Main = 
+type Notice =
+ record {
+   body: text;
+   club: text;
+   id: text;
+   kind: text;
+   recipient: principal;
+ };
+type Main =
  service {
    addBulkAccessPrincipal: ("principal": principal) ->
     (variant {
@@ -90,7 +98,7 @@ type Main =
        Err: text;
        Ok: PointsHistoryEntry;
      });
-   award_points_once: (club_id: text, subject: Subject, action_type: 
+   award_points_once: (club_id: text, subject: Subject, action_type:
     text, scope_id: text, amount: int32, description: text, source_id:
     opt text, season_id: opt text) ->
     (variant {
@@ -208,7 +216,7 @@ type Main =
        Err: text;
        Ok: vec principal;
      }) query;
-   list_points_history: (club_id: text, subject: opt Subject, offset: 
+   list_points_history: (club_id: text, subject: opt Subject, offset:
     nat, limit: nat) -> (variant {
                            Err: text;
                            Ok: HistoryPage;
@@ -319,6 +327,44 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_leaderboard_opt_out: () -> (variant {
+                                      Err: text;
+                                      Ok: bool;
+                                    });
+   read_reward_eligible_subjects: (club: text, reward_id: text, child_ids:
+    vec text) ->
+    (variant {
+       Err: text;
+       Ok:
+        record {
+          children: vec record {
+                          text;
+                          int32;
+                        };
+          self: bool;
+          self_points: int32;
+        };
+     });
+   read_reward_notice: (id: text) -> (opt Notice);
+   read_team_reward_scores: (club: text, window: text, user_ids: vec text,
+    child_ids: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec record {
+                 text;
+                 vec record {
+                       text;
+                       int32;
+                     };
+               };
+     });
+   record_event_reward: (club: text, event: text, recipient: principal,
+    subject: Subject, action: text, team: opt text) ->
+    (variant {
+       Err: text;
+       Ok;
+       Skipped;
+     });
    redeem_reward: (club_id: text, subject: Subject, reward_id: text,
     idempotency_key: opt text) -> (variant {
                                      Err: text;
@@ -328,7 +374,7 @@ type Main =
                                              Err: text;
                                              Ok;
                                            });
-   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
+   rekey_principal: (old: principal, new_: principal, dry_run: bool) ->
     (variant {
        err: text;
        ok: nat;
@@ -353,6 +399,10 @@ type Main =
                                                    Err: text;
                                                    Ok;
                                                  });
+   set_leaderboard_opt_out: (hidden: bool) -> (variant {
+                                                 Err: text;
+                                                 Ok;
+                                               });
    set_transfer_fence: (club: text, fenced: bool) ->
     (variant {
        Err: text;
@@ -372,17 +422,20 @@ type Main =
        Ok: ClubReward;
      });
  };
-type LeaderboardEntry = 
+type LeaderboardEntry =
  record {
+   hidden: bool;
    points: int32;
+   rank: nat;
    subject_id: text;
+   total: nat;
  };
-type HistoryPage = 
+type HistoryPage =
  record {
    items: vec PointsHistoryEntry;
    total: nat;
  };
-type Configuration = 
+type Configuration =
  record {
    admission_required: bool;
    authority: opt principal;
@@ -391,7 +444,7 @@ type Configuration =
    rehearsal: bool;
    removal_enabled: bool;
  };
-type ClubReward = 
+type ClubReward =
  record {
    club_id: text;
    created_at_ms: nat64;
@@ -409,7 +462,7 @@ type ClubReward =
    team_id: opt text;
    updated_at_ms: nat64;
  };
-type ClubPointsSettings = 
+type ClubPointsSettings =
  record {
    club_id: text;
    disable_team_pom_rewards: bool;
@@ -418,7 +471,7 @@ type ClubPointsSettings =
    points_icon_url: opt text;
    updated_at_ms: nat64;
  };
-type ChildClubPoints = 
+type ChildClubPoints =
  record {
    child_id: text;
    club_id: text;

@@ -133,7 +133,7 @@ export default function ProfilePage() {
   const hasProAccess = rewardDirectory.data === undefined
     ? undefined : rewardDirectory.data.some((club) => club.hasPro);
 
-  const { data: pointsHistoryData, isLoading: pointsHistoryLoading, isError: pointsHistoryError, refetch: retryPointsHistory } = useProfilePointsHistory(user?.id, activeClubFilter);
+  const { data: pointsHistoryData, isLoading: pointsHistoryLoading, isError: pointsHistoryError, refetch: retryPointsHistory, hasNextPage, fetchNextPage, isFetchingNextPage, partialFailure } = useProfilePointsHistory(user?.id, activeClubFilter);
 
   // Legacy duty history
   const { data: dutyHistory } = useQuery({
@@ -240,7 +240,7 @@ export default function ProfilePage() {
 
     if (redemptionHistory) {
       redemptionHistory.forEach((redemption: any) => {
-        if (addedSourceIds.has(redemption.reward_id || redemption.id)) return;
+        if (isIcpAuth || addedSourceIds.has(redemption.reward_id || redemption.id)) return;
         items.push({
           id: `redemption-${redemption.id}`,
           type: 'spent',
@@ -255,7 +255,7 @@ export default function ProfilePage() {
 
     items.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
     return items;
-  }, [pointsHistoryData, dutyHistory, redemptionHistory]);
+  }, [pointsHistoryData, dutyHistory, redemptionHistory, isIcpAuth]);
 
   const pointsEarned = useMemo(() => {
     return pointsHistory.filter(p => p.type === 'earned').reduce((sum, p) => sum + p.points, 0);
@@ -290,14 +290,11 @@ export default function ProfilePage() {
             points: row.points as number,
           };
         },
-        // No dedicated "my rank" canister method — rank within the club's
-        // top-1000 all-time leaderboard (members outside it show no badge).
         icp: async (ctx) => {
           const { getLiveLeaderboard } = await import("@/live/features/points");
-          const entries = await getLiveLeaderboard(ctx, activeClubFilter, "User", "all", 1000);
-          const idx = entries.findIndex((e) => e.subject_id === user.id);
-          if (idx < 0) return null;
-          return { rank: idx + 1, total: entries.length, points: entries[idx].points };
+          const entries = await getLiveLeaderboard(ctx, activeClubFilter, "User", "all", 0);
+          const viewer = entries.find((e) => e.subject_id === user.id);
+          return viewer ? { rank: Number(viewer.rank), total: Number(viewer.total), points: viewer.points } : null;
         },
       }, { clubId: activeClubFilter });
     },
@@ -689,8 +686,11 @@ export default function ProfilePage() {
               onOpenChange={setPointsHistoryOpen}
               loading={pointsHistoryLoading && pointsHistory.length === 0}
               error={pointsHistoryError}
+              partialFailure={partialFailure}
               onRetry={() => void retryPointsHistory()}
               items={pointsHistory}
+              onLoadMore={hasNextPage ? () => void fetchNextPage() : undefined}
+              loadingMore={isFetchingNextPage}
               balance={balance}
               earned={pointsEarned}
               spent={pointsSpent}

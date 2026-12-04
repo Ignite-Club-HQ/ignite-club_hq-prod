@@ -125,6 +125,22 @@ describe("HomeRewardsSection", () => {
     expect(screen.getByRole("button", { name: /Free drink/ })).toBeDisabled();
   });
 
+  it("waits for ICP eligibility and restricts confirmation to the allowed child", () => {
+    const approvedChild = { id: "allowed", name: "Allowed child", ignite_points: 0 };
+    const otherChild = { id: "other", name: "Other child", ignite_points: 100 };
+    const { rerender, props } = renderSection({
+      selectedReward: reward, confirmRedeemDialogOpen: true,
+      userChildren: [approvedChild, otherChild], rewardEligibility: null,
+    });
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    const eligibility = { self: false, self_points: 100, children: [[approvedChild.id, 60]] as Array<[string, number]> };
+    rerender(<HomeRewardsSection {...props} rewardEligibility={eligibility} selectedRedeemFor={otherChild.id} />);
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeDisabled();
+    rerender(<HomeRewardsSection {...props} rewardEligibility={eligibility} selectedRedeemFor={approvedChild.id} />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(props.onRedeem).toHaveBeenCalledWith(expect.objectContaining({ forChildId: approvedChild.id }));
+  });
+
   it("creates one idempotency key per redemption attempt", () => {
     const redeemAttemptKeyRef = createRef<string | null>();
     const onRedeem = vi.fn();

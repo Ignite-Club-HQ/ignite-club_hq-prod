@@ -168,3 +168,39 @@ Use two DEV accounts, one club admin and one ordinary parent, plus one child and
 8. Simulate one club read failing in a multi-club account; verify the UI says data is incomplete rather than showing an empty or complete-looking result.
 
 Physical push, native tap and actual email acceptance remain separate from browser emulation and mocked tests.
+
+## DEV implementation follow-up
+
+This follow-up applies to the DEV release branch based on audit commit `2c85ff087`.
+
+| Audit item | Implementation |
+|---|---|
+| Home and Profile redemption | Both entry points use the points feature router with a stable request key. ICP writes use the signed principal. The email callbacks run only in email mode. The confirmation remains open when eligibility or the write fails. |
+| Once-only awards | The points canister checks the club, subject, rule and canonical source after authorization. The receipt, signed balance and ledger commit together. A matching retry returns the original receipt. |
+| Early RSVP and duty | Events persist an early-RSVP job with the accepted RSVP. A qualifying early response earns 5 points. A completed game duty earns 10 points at or after game end plus 24 hours. The points canister accepts these events only from its paired events service and checks membership, club entitlement and the subject. |
+| Attendance | Pending the existing email-mode eligibility rule, amount and timing. The checked-in email migrations include an `attendance_points_awarded` flag, with no matching award policy or job implementation. Generic points writes reject attendance event types. |
+| Reward notices | Points records the notice in the same update as its ledger or redemption receipt. The paired queue pulls the receipt, checks current club membership and preferences, and deduplicates across retries and inbox cleanup. Browser enqueue and fan-out reject reward kinds and the reward notice namespace. Notification bodies omit names, chat content and private reward details. |
+| Leaderboard alerts | An award compares rank before and after the ledger write. A strict improvement into or within the top 20 creates one alert, formatted as `#1`, `#2` or `#3`. Ties use a stable subject-ID order. |
+| Notification navigation | Points and claim notifications open Profile Points History. Existing streak and leaderboard notices open the leaderboard. Both paths use the notification's club and work without a related ID. |
+| Guardian redemption and administration | The club service verifies current membership, team scope and the guardian link. Confirmation options and canister writes use that proof. Club admins, team-scoped staff, app admins and ordinary members have distinct permissions. Current membership and grants replace stale caller mirrors before privileged writes. |
+| Stable reward and redemption identity | New IDs use a canister-local monotonic sequence with a canister namespace. Redemption retries are bound to the authenticated requester, club, subject and reward. Historical IDs and references are retained. |
+| Notification preferences | Points, RSVP, duty, attendance, streak, leaderboard and reward kinds share the rewards preference. Player of the Match keeps its separate preference. A disabled category creates no new unread reward row. |
+| Leaderboard and history reads | The server excludes opted-out members from other viewers' rankings and returns the viewer's actual club rank beyond the top 50. Team scores use bounded batches. Profile history loads in pages with a partial-read warning. A leaderboard read failure presents a retry. |
+
+The migration adds durable counters and queues without rewriting historical rows. Historical once-only entries with a null source lack evidence tying them to a specific event or week. Existing records remain intact. DEV settings pin each points service to the club, events and queue authorities in its own group.
+
+### Validation and release evidence
+
+- Motoko 1.16.1 compiled all four service modules. Their stable signatures passed the compiler's upgrade compatibility check against `2c85ff087`.
+- The full frontend TypeScript check passed using `npx tsc -p tsconfig.app.json --pretty false`. Strict type checking and lint passed.
+- The affected frontend suite passed 110 tests in email/Supabase mode and 103 in ICP mode across 17 files in each mode. The suite covers mocked canister routing, rendered redemption eligibility and leaderboard states, notification navigation and paginated reads.
+- Both generated Candid binding sets were rebuilt. The contract drift check passed for 17 active services.
+- Eight PocketIC tests passed on the actual club, points, events and notification canisters. The tests covered concurrent awards and redemptions, invalid source IDs, forged notifications and foreign scopes, linked guardians, team-scoped coach denial, revoked club-admin ledger access, early RSVP, delayed duty, an off-page rank, a real rank improvement and notification preferences.
+- The Motoko role-mirror and reward-kind regressions passed. Eight DEV reconciliation and per-group authority tests passed.
+- The DEV ICP-only release-mode web bundle built locally. Headless Chromium loaded Home, Profile Points History, Leaderboard and Notifications with a mobile viewport, unsigned and without uncaught script errors. The bundle and tests used no Resend configuration or email credentials.
+
+### Remaining acceptance
+
+- Confirm the email-mode attendance rule before enabling an attendance producer and publishing the coordinated DEV release.
+- After deployment, use signed-in DEV accounts to redeem and claim on Home and Profile, verify recipient balances and the unread inbox, tap a reward alert with no related ID, and toggle leaderboard visibility. Include a linked guardian, an unrelated adult and accounts in both DEV groups where available.
+- Verify alert delivery on physical iOS and Android devices and confirm email-mode club flows. The existing DEV native sender's allowlist covers test and encrypted-chat alerts. Reward inbox entries are queued through the notification service. Reward email and physical-device push remain unverified.

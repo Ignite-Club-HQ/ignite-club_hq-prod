@@ -220,10 +220,10 @@ export const idlFactory = ({ IDL }) => {
   });
   const DigestResult = IDL.Variant({ 'Ok' : DigestItem, 'Err' : IDL.Text });
   const NativeReservation = IDL.Record({
-    'body' : IDL.Text,
     'key' : IDL.Text,
     'token' : IDL.Text,
     'receipt' : IDL.Text,
+    'body' : IDL.Text,
     'kind' : IDL.Text,
     'user' : IDL.Text,
     'platform' : IDL.Text,
@@ -591,6 +591,11 @@ export const idlFactory = ({ IDL }) => {
           IDL.Opt(IDL.Text),
         ],
         [DigestResult],
+        [],
+      ),
+    'record_reward_notice' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'recover' : IDL.Func([], [ResultNat16], []),

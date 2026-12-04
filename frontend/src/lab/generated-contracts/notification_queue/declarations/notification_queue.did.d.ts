@@ -294,6 +294,11 @@ export interface Main {
     ],
     DigestResult
   >,
+  'record_reward_notice' : ActorMethod<
+    [string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'recover' : ActorMethod<[], ResultNat16>,
   'register_browser_push_test' : ActorMethod<
     [string, string],
@@ -431,10 +436,10 @@ export interface Main {
   >,
 }
 export interface NativeReservation {
-  'body' : string,
   'key' : string,
   'token' : string,
   'receipt' : string,
+  'body' : string,
   'kind' : string,
   'user' : string,
   'platform' : string,

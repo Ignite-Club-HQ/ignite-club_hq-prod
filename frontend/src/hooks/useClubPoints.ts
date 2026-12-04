@@ -125,7 +125,7 @@ export function useChildrenClubPoints(
           return map;
         },
         icp: async (ctx) => {
-          const chunkSize = 500;
+          const chunkSize = 100;
           for (let i = 0; i < ids.length; i += chunkSize) {
             const chunk = ids.slice(i, i + chunkSize);
             const rows = await getLiveChildPointsBatch(ctx, clubId, chunk);

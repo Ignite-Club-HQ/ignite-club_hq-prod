@@ -285,7 +285,7 @@ export interface MainInterface {
         stable_bytes: bigint;
         heap_bytes: bigint;
     }>;
-    merge_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
+    merge_principal(old: Principal, new_: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -383,6 +383,13 @@ export interface MainInterface {
     }>;
     record_chat_notify_batch(message_id: string, conversation_id: string, sender: string, preview: string, recipients: Array<string>, mute_list: Array<string>): Promise<ChatNotifyBatchResult>;
     record_digest_item(id: string, message_id: string, message_type: DigestSource, chat_scope_id: string, message_created_at_ms: bigint, classification: DigestClassification, summary: string, topic: string | null, mentions: Array<string>, provider: string | null): Promise<DigestResult>;
+    record_reward_notice(id: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     recover(): Promise<ResultNat16>;
     register_browser_push_test(token: string, id: string): Promise<{
         __kind__: "Ok";
@@ -405,7 +412,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    rekey_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
+    rekey_principal(old: Principal, new_: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -567,10 +574,10 @@ export interface Preferences {
     membership_enabled: boolean;
 }
 export interface NativeReservation {
-    body: string;
     key: string;
     token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1125,6 +1132,16 @@ export class Notification_queue implements notification_queueInterface {
     async record_digest_item(arg0: string, arg1: string, arg2: DigestSource, arg3: string, arg4: bigint, arg5: DigestClassification, arg6: string, arg7: string | null, arg8: Array<string>, arg9: string | null): Promise<DigestResult> {
         const result = await this.actor.record_digest_item(arg0, arg1, to_candid_DigestSource_n39(arg2), arg3, arg4, to_candid_DigestClassification_n82(arg5), arg6, to_candid_opt_n30(arg7), arg8, to_candid_opt_n30(arg9));
         return from_candid_DigestResult_n84(result);
+    }
+    async record_reward_notice(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.record_reward_notice(arg0);
+        return from_candid_variant_n33(result);
     }
     async recover(): Promise<ResultNat16> {
         const result = await this.actor.recover();
@@ -1751,9 +1768,10 @@ function from_candid_record_n75(value: {
     };
 }
 function from_candid_record_n89(value: {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1761,9 +1779,10 @@ function from_candid_record_n89(value: {
     notification_id: string;
     related_id: [] | [string];
 }): {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1772,10 +1791,10 @@ function from_candid_record_n89(value: {
     related_id?: string;
 } {
     return {
-        body: value.body,
         key: value.key,
         token: value.token,
         receipt: value.receipt,
+        body: value.body,
         kind: value.kind,
         user: value.user,
         platform: value.platform,

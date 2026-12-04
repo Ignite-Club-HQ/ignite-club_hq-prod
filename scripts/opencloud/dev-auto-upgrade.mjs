@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { identityFromPem } from '../prod-connection-check.mjs';
 import { guard, activation, MANAGEMENT_PROXY } from './dev-auto.mjs';
+import { rewardAuthoritySettings } from './dev-reward-authorities.mjs';
 import { dmCutoverSettings, threadCutoverSettings } from './dev-dm-cutover-policy.mjs';
 const [planFile, work] = process.argv.slice(2);
 
@@ -57,6 +58,8 @@ const before=new Map();
 for(const t of targets){const s=await status(t.id);verifyControllers(s);if(!moduleHash(s))throw Error('Empty target '+t.name);before.set(t.id,s);}
 const dm = dmCutoverSettings(config);
 const thread = threadCutoverSettings(config);
+const rewards = rewardAuthoritySettings(config);
+if ([...rewards.keys()].some(id => !targets.some(target => target.id === id))) throw Error('DEV rewards requires complete authority pairs');
 if ([...dm.keys(), ...thread.keys()].some(id => !targets.some(target => target.id === id))) throw Error('DEV encryption cutover needs both complete canister groups');
 if (thread.size && config.groups.some(group => ['club_domain', 'competition_domain'].some(service =>
   !targets.some(target => target.id === group.canisterIds[service])))) throw Error('DEV thread cutover needs the current roster authorities');
@@ -64,7 +67,7 @@ const EnvUpdate = I.Record({ canister_id: P, settings: I.Record({ environment_va
 const Upgrade=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
 for(const t of targets){
  let old=before.get(t.id);
- const desired = dm.has(t.id) || thread.has(t.id) ? { ...dm.get(t.id), ...thread.get(t.id) } : null;
+ const desired = dm.has(t.id) || thread.has(t.id) || rewards.has(t.id) ? { ...dm.get(t.id), ...thread.get(t.id), ...rewards.get(t.id) } : null;
  let settingsChanged = false;
  if (desired) {
   const live = await status(t.id);

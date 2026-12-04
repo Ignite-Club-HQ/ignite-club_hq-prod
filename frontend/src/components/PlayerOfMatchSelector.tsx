@@ -31,9 +31,7 @@ import { recordPointsHistory } from "@/lib/pointsHistory";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { awardLivePoints, subjectForChild, subjectForUser } from "@/live/features/points";
-import { fanOutLiveNotifications } from "@/live/features/notifications";
-import { getLiveEventChild, getLiveGameResult, saveLiveGameResult } from "@/live/features/events";
-import { resolveLivePiiTextBatch } from "@/live/features/vault";
+import { getLiveGameResult, saveLiveGameResult } from "@/live/features/events";
 import { readPlayerOfMatchAdults, readPlayerOfMatchRewards, readProfileSummaries } from "@/lib/playerOfMatchReads";
 
 interface PlayerOfMatchSelectorProps {
@@ -244,11 +242,6 @@ export default function PlayerOfMatchSelector({
           const existing = await getLiveGameResult(ctx, eventId);
           const prior = existing.length > 0 ? (existing[0] as any) : null;
           const mvpPlayerId = userId ? `user:${userId}` : childId ? `child:${childId}` : null;
-          const mvpPlayerName = userId
-            ? profileFallbacks.get(userId)?.display_name ?? "Player"
-            : childId
-              ? childNameFallbacks.get(childId) ?? "Player"
-              : null;
 
           await saveLiveGameResult(ctx, {
             teamId: teamId ?? `club-${clubId}`,
@@ -261,7 +254,7 @@ export default function PlayerOfMatchSelector({
             periodScoresJson: prior?.period_scores_json ?? "[]",
             playerStatsJson: prior?.player_stats_json ?? "[]",
             mvpPlayerId,
-            mvpPlayerName,
+            mvpPlayerName: null,
           });
         },
       }, { eventId: eventId });
@@ -331,23 +324,11 @@ export default function PlayerOfMatchSelector({
                 related_id: eventId,
               });
             },
-            icp: async (ctx) => {
-              // Reward-unlock interpolation stays Supabase-side (threshold
-              // check reads the Supabase rewards tables); the canister gets
-              // the base award body.
-              await fanOutLiveNotifications(ctx, {
-                userIds: [userId],
-                clubId,
-                kind: "player_of_match",
-                body: `🏆 Congratulations! You were selected as Player of the Match and earned ${pointsToAward} points!`,
-                idempotencyKeyPrefix: `pom-${eventId}-${userId}`,
-                relatedId: eventId,
-              });
-            },
+            icp: async () => undefined,
           }, writeOnce({ clubId }));
         } else if (childId) {
-          // Child display record for the notification: Supabase children
-          // row, or events_domain's get_event_child (manager-gated) in ICP.
+          // The email notification retains its existing lookup. ICP uses the
+          // guardian resolved by the trusted points receipt.
           const child = await withFeatureBackend("points", {
             supabase: async () =>
               (await supabase
@@ -355,16 +336,7 @@ export default function PlayerOfMatchSelector({
                 .select("parent_id, name")
                 .eq("id", childId)
                 .single()).data,
-            icp: async (ctx) => {
-              const c = await getLiveEventChild(ctx, eventId, childId);
-              // Child names live on pii_access_control (events_domain stores
-              // nameless Child records); resolve best-effort for the
-              // notification/ledger text.
-              const names = await resolveLivePiiTextBatch(ctx, [childId], "name", "player_of_match", "Player of the Match child name");
-              // Empty string = no linked parent; the child?.parent_id truthy
-              // guards below treat it the same as Supabase's null.
-              return { parent_id: c.parent_id[0] ?? "", name: names.get(childId) ?? "Your child" };
-            },
+            icp: async () => null,
           }, { clubId });
 
           // Atomic child points increment (+ matching history entry,
@@ -402,7 +374,7 @@ export default function PlayerOfMatchSelector({
                 'player_of_match',
                 eventId,
                 pointsToAward,
-                `Player of the Match award for ${child?.name}`,
+                "Player of the Match award",
               );
               return entry.balance_after;
             },
@@ -429,16 +401,7 @@ export default function PlayerOfMatchSelector({
                   related_id: eventId,
                 });
               },
-              icp: async (ctx) => {
-                await fanOutLiveNotifications(ctx, {
-                  userIds: [child.parent_id],
-                  clubId,
-                  kind: "player_of_match",
-                  body: `🏆 ${child.name} was selected as Player of the Match and earned ${pointsToAward} points!`,
-                  idempotencyKeyPrefix: `pom-${eventId}-${childId}-parent`,
-                  relatedId: eventId,
-                });
-              },
+              icp: async () => undefined,
             }, writeOnce({ clubId }));
           }
         }
@@ -471,31 +434,8 @@ export default function PlayerOfMatchSelector({
             }
           },
           icp: async (ctx) => {
-            if (userId) {
-              await fanOutLiveNotifications(ctx, {
-                userIds: [userId],
-                clubId,
-                kind: "player_of_match",
-                body: `🏆 Congratulations! You were selected as Player of the Match!`,
-                idempotencyKeyPrefix: `pom-nopoints-${eventId}-${userId}`,
-                relatedId: eventId,
-              });
-            } else if (childId) {
-              const child = await getLiveEventChild(ctx, eventId, childId);
-              const parentId = child.parent_id[0];
-              if (parentId) {
-                const names = await resolveLivePiiTextBatch(ctx, [childId], "name", "player_of_match", "Player of the Match child name");
-                const childName = names.get(childId) ?? "Your child";
-                await fanOutLiveNotifications(ctx, {
-                  userIds: [parentId],
-                  clubId,
-                  kind: "player_of_match",
-                  body: `🏆 ${childName} was selected as Player of the Match!`,
-                  idempotencyKeyPrefix: `pom-nopoints-${eventId}-${childId}-parent`,
-                  relatedId: eventId,
-                });
-              }
-            }
+            const subject = userId ? subjectForUser(userId) : childId ? subjectForChild(childId) : null;
+            if (subject) await awardLivePoints(ctx, clubId, subject, "player_of_match", eventId, 0, "Player of the Match award", eventId);
           },
         }, writeOnce({ clubId }));
       }

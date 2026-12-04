@@ -1,5 +1,6 @@
-import { writeOnce } from "@/live/clubScope";
-import { useState, useEffect, useMemo } from "react";
+import { useRewardEligibility } from "@/hooks/useRewardEligibility";
+import { redeemClubReward, claimClubReward } from "@/lib/rewardMutations";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Trophy, Gift, Loader2, CheckCircle2, ChevronRight, Star, Users, QrCode, Building2, Flame, HelpCircle, ChevronsUpDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,6 @@ import { useUserClubPoints } from "@/hooks/useClubPoints";
 import { useRewardClubDirectory } from "@/hooks/useRewardClubDirectory";
 import { useProfilePointsHistory } from "@/hooks/useProfilePointsHistory";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { redeemLiveReward, fulfillLiveRedemption, subjectForChild, subjectForUser } from "@/live/features/points";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { getLiveChildPointsBatch } from "@/live/features/points";
@@ -288,10 +288,17 @@ export default function RewardRedemptionCard() {
     staleTime: 5 * 60 * 1000,
   });
 
+  const redeemAttempt = useRef<{ subjectKey: string; requestId: string } | null>(null);
   const redeemMutation = useMutation({
     mutationFn: async ({ reward, forChildId }: { reward: ClubReward; forChildId: string | null }) => {
-      await withFeatureBackend("points", {
-        supabase: async () => {
+      const subjectKey = JSON.stringify([user?.id, reward.club_id, reward.id, forChildId]);
+      if (redeemAttempt.current?.subjectKey !== subjectKey) {
+        redeemAttempt.current = { subjectKey, requestId: crypto.randomUUID() };
+      }
+      await redeemClubReward({
+        clubId: reward.club_id, rewardId: reward.id, childId: forChildId,
+        requestId: redeemAttempt.current.requestId,
+      }, async () => {
           // Determine whose points to use — and verify against the per-club balance,
           // since reward points are scoped to each club.
           let pointsSource: { id: string; points: number; isChild: boolean };
@@ -405,30 +412,13 @@ export default function RewardRedemptionCard() {
             console.error("Failed to send reward redeemed email:", emailErr);
             // Don't throw - redemption was still successful
           }
-        },
-        icp: async (ctx) => {
-          // The canister's `redeem_reward` validates the balance, deducts
-          // points, and records the history entry atomically — no separate
-          // balance pre-check or recordPointsHistory() call needed/allowed.
-          const subject = forChildId ? subjectForChild(forChildId) : subjectForUser(user!.id);
-          const redemption = await redeemLiveReward(ctx, reward.club_id, subject, reward.id);
-          // Confirmation alert to the person redeeming (no child names).
-          // Best-effort: the redemption already succeeded.
-          void import("@/live/features/notifications")
-            .then(({ enqueueLiveNotification }) => {
-              const me = ctx.identity.getPrincipal().toText();
-              const key = `reward-redeemed-${redemption.id}`;
-              return enqueueLiveNotification(ctx, {
-                id: key, userId: me, clubId: reward.club_id, kind: "reward_redeemed",
-                body: `You redeemed ${reward.name}`.slice(0, 240), idempotencyKey: key,
-              });
-            })
-            .catch((error) => console.warn("[reward-redeemed alert] not sent", error));
-          // The redemption-confirmation email has no canister equivalent.
-        },
-      }, writeOnce({ clubId: reward.club_id }));
+      });
     },
     onSuccess: () => {
+      redeemAttempt.current = null;
+      for (const key of ["user-club-points", "children-club-points", "points-history", "pending-redemptions-home"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       queryClient.invalidateQueries({ queryKey: ["user-redemptions"] });
       queryClient.invalidateQueries({ queryKey: ["user-children-for-rewards"] });
       refreshProfile();
@@ -452,63 +442,13 @@ export default function RewardRedemptionCard() {
   // Mutation to mark reward as claimed
   const claimMutation = useMutation({
     mutationFn: async (redemption: { id: string; club_id: string; reward_name: string }) => {
-      await withFeatureBackend("points", {
-        supabase: async () => {
-          const { error } = await supabase
-            .from("reward_redemptions")
-            .update({
-              status: "fulfilled",
-              verified_at: new Date().toISOString(),
-              verified_by: user!.id,
-            })
-            .eq("id", redemption.id);
-
-          if (error) throw error;
-        },
-        icp: async (ctx) => {
-          await fulfillLiveRedemption(ctx, redemption.id);
-        },
-      }, writeOnce({ clubId: redemption.club_id }));
-
-      // Get claimer's name
-      const { data: claimerProfile } = await selectCachedProfileById(user!.id);
-
-      const claimerName = claimerProfile?.display_name || "Someone";
-
-      // Notify club admins about the claim
-      const { resolveAuthBackend } = await import("@/live/authBackendMode");
-      if (resolveAuthBackend() === "icp") {
-        try {
-          const { withFeatureBackend } = await import("@/live/featureRouter");
-          const { listLiveRoleGrants } = await import("@/live/features/membership");
-          const { fanOutLiveNotifications } = await import("@/live/features/notifications");
-          await withFeatureBackend("notifications", {
-            supabase: async () => {},
-            icp: async (ctx) => {
-              const grants = await listLiveRoleGrants(ctx, redemption.club_id);
-              const adminIds = Array.from(
-                new Set(
-                  grants
-                    .filter((g) => g.role === "club_admin")
-                    .map((g) => g.account_id)
-                    .filter((id) => id !== user!.id),
-                ),
-              );
-              if (adminIds.length === 0) return;
-              await fanOutLiveNotifications(ctx, {
-                userIds: adminIds,
-                clubId: redemption.club_id,
-                kind: "reward_claimed",
-                body: `${claimerName} marked their "${redemption.reward_name}" reward as claimed`,
-                idempotencyKeyPrefix: `reward-claimed-${redemption.id}`,
-                relatedId: redemption.id,
-              });
-            },
-          }, writeOnce({ clubId: redemption.club_id }));
-        } catch (e) {
-          console.error("[RewardRedemptionCard] Failed to notify club admins of claim:", e);
-        }
-      } else {
+      await claimClubReward(redemption.club_id, redemption.id, async () => {
+        const { error } = await supabase.from("reward_redemptions").update({
+          status: "fulfilled", verified_at: new Date().toISOString(), verified_by: user!.id,
+        }).eq("id", redemption.id);
+        if (error) throw error;
+        const { data: claimerProfile } = await selectCachedProfileById(user!.id);
+        const claimerName = claimerProfile?.display_name || "Someone";
         const { data: clubAdmins } = await supabase
           .from("user_roles")
           .select("user_id")
@@ -530,7 +470,7 @@ export default function RewardRedemptionCard() {
             await supabase.from("notifications").insert(notifications);
           }
         }
-      }
+      });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["user-redemptions"] });
@@ -560,7 +500,7 @@ export default function RewardRedemptionCard() {
   };
 
   const handleConfirmRedeem = () => {
-    if (selectedReward) {
+    if (selectedReward && canRedeemSelection) {
       const forChildId = selectedRedeemFor === "myself" ? null : selectedRedeemFor;
       redeemMutation.mutate({ reward: selectedReward, forChildId });
     }
@@ -583,7 +523,7 @@ export default function RewardRedemptionCard() {
 
   // Per-club balance for the active/selected club. When no club is in context,
   // fall back to 0 (the user must pick a club to redeem).
-  const contextClubId = selectedClubId || activeClubFilter || (userClubs.length === 1 ? (userClubs[0] as any).id : null);
+  const contextClubId = selectedReward?.club_id || selectedClubId || activeClubFilter || (userClubs.length === 1 ? (userClubs[0] as any).id : null);
   const { data: userClubBalance = 0 } = useUserClubPoints(user?.id, contextClubId);
   const currentPoints = contextClubId ? userClubBalance : 0;
 
@@ -618,6 +558,16 @@ export default function RewardRedemptionCard() {
       return { ...c, ignite_points: row?.points ?? 0 };
     });
   }, [children, contextClubId, childClubRows]);
+
+  const rewardEligibility = useRewardEligibility(user?.id, selectedReward, childIds);
+  const eligibleChildPoints = new Map(rewardEligibility.isIcp ? rewardEligibility.data?.children ?? [] : []);
+  const redeemableChildren = rewardEligibility.isIcp
+    ? children.filter(c => eligibleChildPoints.has(c.id)).map(c => ({ ...c, ignite_points: eligibleChildPoints.get(c.id)! }))
+    : childrenScoped;
+  const canRedeemSelf = rewardEligibility.isIcp ? !!rewardEligibility.data?.self : currentPoints >= (selectedReward?.points_required ?? 0);
+  const canRedeemSelection = selectedRedeemFor === "myself"
+    ? canRedeemSelf
+    : redeemableChildren.some(c => c.id === selectedRedeemFor && c.ignite_points >= (selectedReward?.points_required ?? 0));
 
   const pendingRedemptions = redemptions.filter(r => r.status === "pending");
   const hasClubs = userClubs.length > 0;
@@ -1216,7 +1166,16 @@ export default function RewardRedemptionCard() {
                   <strong>{selectedReward?.points_required} points</strong>.
                 </p>
                 
-                {childrenScoped.filter(c => c.ignite_points >= (selectedReward?.points_required || 0)).length > 0 && (
+                {rewardEligibility.isIcp && rewardEligibility.isError && (
+                  <Button variant="outline" onClick={() => void rewardEligibility.refetch()}>Retry reward eligibility</Button>
+                )}
+                {rewardEligibility.isIcp && rewardEligibility.isFetching && (
+                  <p className="text-sm text-muted-foreground">Checking reward eligibility…</p>
+                )}
+                {rewardEligibility.isIcp && rewardEligibility.isSuccess && !canRedeemSelf && redeemableChildren.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No eligible balances can cover this reward.</p>
+                )}
+                {redeemableChildren.filter(c => c.ignite_points >= (selectedReward?.points_required || 0)).length > 0 && (
                   <div className="space-y-2">
                     <Label htmlFor="redeem-for" className="text-foreground">Redeem for:</Label>
                     <Select value={selectedRedeemFor} onValueChange={setSelectedRedeemFor}>
@@ -1224,13 +1183,13 @@ export default function RewardRedemptionCard() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="myself">
+                        {(!rewardEligibility.isIcp || canRedeemSelf) && <SelectItem value="myself">
                           <div className="flex items-center gap-2">
                             <span>Myself</span>
-                            <Badge variant="outline" className="text-xs">{currentPoints} pts</Badge>
+                            <Badge variant="outline" className="text-xs">{rewardEligibility.data?.self_points ?? currentPoints} pts</Badge>
                           </div>
-                        </SelectItem>
-                        {childrenScoped.map(child => (
+                        </SelectItem>}
+                        {redeemableChildren.map(child => (
                           <SelectItem key={child.id} value={child.id}>
                             <div className="flex items-center gap-2">
                               <Users className="h-3 w-3" />
@@ -1263,11 +1222,7 @@ export default function RewardRedemptionCard() {
                 e.stopPropagation();
                 handleConfirmRedeem();
               }}
-              disabled={redeemMutation.isPending || (
-                selectedRedeemFor === "myself" 
-                  ? currentPoints < (selectedReward?.points_required || 0)
-                  : (childrenScoped.find(c => c.id === selectedRedeemFor)?.ignite_points || 0) < (selectedReward?.points_required || 0)
-              )}
+              disabled={redeemMutation.isPending || !canRedeemSelection}
             >
               {redeemMutation.isPending ? (
                 <Loader2 className="h-4 w-4 animate-spin mr-2" />

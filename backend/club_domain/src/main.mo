@@ -1,3 +1,4 @@
+import RewardEvents "../../shared/RewardEvents";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -4455,6 +4456,80 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
     await admitAccount(user); currentChildGuardian(user, child_id) 
     } finally { removalReceiver.leave(user) };
+  };
+
+  transient let rewardsAuthority = Runtime.envVar<system>("IGNITE_REWARDS_POINTS_CANISTER");
+
+  // Request-scoped permission proof for this group's points service.
+  public shared ({ caller }) func read_reward_access(
+    user : Principal, club : Text, subject : RewardEvents.Subject, team : ?Text
+  ) : async ?RewardEvents.Access {
+    if (rewardsAuthority != ?caller.toText() or not removalReceiver.enter(user)) return null;
+    try {
+      await admitAccount(user);
+      let target = switch (subject) {
+        case (#Child(_)) null;
+        case (#User(id)) {
+          if (id == user.toText()) ?user else try { await async { ?Principal.fromText(id) } } catch (_) { return null };
+        };
+      };
+      if (removalReceiver.denied(user) or isTransferFenced(club) or
+        not profiles.any(func(c) = c.id == club) or isExcluded(user, club)) return null;
+      rewardProof(user, club, subject, team, target)
+    } finally { removalReceiver.leave(user) }
+  };
+
+  func rewardProof(user : Principal, club : Text, subject : RewardEvents.Subject, team : ?Text, adult : ?Principal) : ?RewardEvents.Access {
+    let member = isMember(user, club);
+    let roles = acl.roles.filter(func(r) = r.club == ?club and ownsMembershipPrincipal(user, r.user)
+      and roleEffective(r.club, r.team)).map(func(r) = (r.role, r.team));
+    let teamActive = switch (team) {
+      case null true;
+      case (?id) teams.any(func(t) = t.id == id and t.club_id == club and t.deleted_at_ms == null and not t.archived);
+    };
+    let (subject_member, guardian, team_member, guardian_recipient) = switch (subject) {
+      case (#Child(id)) {
+        switch (acl.children.find(func(c) = c.id == id)) {
+          case null (false, false, false, null);
+          case (?child) {
+            let belongs = child.club_id == ?club or (child.club_id == null and child.teams.any(func(id) =
+              teams.any(func(t) = t.id == id and t.club_id == club and t.deleted_at_ms == null and not t.archived)));
+            let recipient = switch (child.parent) {
+              case (?parent) {
+                if (belongs and currentChildGuardian(parent, id) and isMember(parent, club) and not removalReceiver.denied(parent)) ?parent else null
+              };
+              case null null;
+            };
+            (belongs, belongs and member and currentChildGuardian(user, id),
+              belongs and teamActive and (switch (team) { case (?id) child.teams.any(func(t) = t == id); case null true }), recipient)
+          };
+        };
+      };
+      case (#User(_)) {
+        let target = adult ?? return null;
+        let belongs = not Principal.isAnonymous(target) and not removalReceiver.denied(target) and not isExcluded(target, club) and isMember(target, club);
+        (belongs, false, belongs and teamActive and (switch (team) {
+          case (?id) acl.roles.any(func(r) = r.club == ?club and r.team == ?id and ownsMembershipPrincipal(target, r.user) and roleEffective(r.club, r.team));
+          case null true;
+        }), null)
+      };
+    };
+    let premium = SubscriptionPolicy.premium(clubSubscriptions.find(func(s) = s.club_id == club), nowMs());
+    ?{ member; guardian; subject_member; team_member; guardian_recipient; roles; premium; team_active = teamActive }
+  };
+
+  public shared ({ caller }) func read_reward_child_access_batch(
+    user : Principal, club : Text, ids : [Text], team : ?Text
+  ) : async ?[(Text, Bool)] {
+    if (rewardsAuthority != ?caller.toText() or ids.size() > 100 or not removalReceiver.enter(user)) return null;
+    try {
+      await admitAccount(user);
+      if (removalReceiver.denied(user) or isTransferFenced(club) or isExcluded(user, club)) return null;
+      ?ids.map(func(id) = (id, switch (rewardProof(user, club, #Child(id), team, null)) {
+        case (?access) access.guardian and access.subject_member and access.team_member;
+        case null false;
+      }))
+    } finally { removalReceiver.leave(user) }
   };
 
   // Authoritative, boolean-only parent/child eligibility for the pinned events
