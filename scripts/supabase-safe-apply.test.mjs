@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { planSafeApply } from './supabase-safe-apply.mjs';
 import { planSafeStaging, readSafeInputs, SAFE_TARGET } from './supabase-safe-staging.mjs';
 import { approvedEmailPushSource, competitionUploadDependencies, PHOTO_COMMENT_NOTICE_FILE,
-  publishEmailPushFunctions } from './supabase-structural-release.mjs';
+  publishEmailPushFunctions, STAFF_GAME_RSVP_POINTS_FILE } from './supabase-structural-release.mjs';
 
 const digest = t => createHash('sha256').update(t).digest('hex');
 const a = '20261104000000_safe.sql', b = '20261104000001_held.sql';
@@ -78,6 +78,7 @@ const APPROVED_FILES = [
   '20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql',
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
   PHOTO_COMMENT_NOTICE_FILE,
+  STAFF_GAME_RSVP_POINTS_FILE,
 ].sort();
 
 function realRelease() {
@@ -131,14 +132,19 @@ test('the five batch files are the reviewed candidates split without edits', () 
 test('the safe-apply runner applies exactly the existing approved batches, one transaction each', () => {
   const temp = mkdtempSync(path.join(tmpdir(), 'safe-apply-runner-'));
   const log = path.join(temp, 'commands');
+  const catalog = { rsvpsPresent: true, rsvpsRls: true, pointsIncrementPresent: true, triggers: [] };
+  const readback = { ...catalog, triggers: [{ name: 'award_staff_game_rsvp_points',
+    schema: 'public', function: 'award_staff_game_rsvp_points', enabled: 'O', events: 29, writesStaffAttendance: true }] };
   try {
     writeFileSync(path.join(temp, 'psql'), [
       '#!/bin/sh',
       'for a in "$@"; do',
       `  case "$a" in *competition-upload-dependency-preflight*) printf '%s' '${JSON.stringify(competitionUploadDependencies.map((_, id) => ({ id, exists: true })))}'; exit 0;; esac`,
+      `  case "$a" in *staff-attendance-catalog*) if [ -f "$SAFE_TEST_LOG.attendance" ]; then printf '%s' '${JSON.stringify(readback)}'; else printf '%s' '${JSON.stringify(catalog)}'; fi; exit 0;; esac`,
       '  if [ "$a" = "--single-transaction" ]; then',
       '    printf "\\n=== WRITE ===\\n" >> "$SAFE_TEST_LOG"',
       '    cat >> "$SAFE_TEST_LOG"',
+      '    if grep -q "CREATE TRIGGER award_staff_game_rsvp_points" "$SAFE_TEST_LOG"; then touch "$SAFE_TEST_LOG.attendance"; fi',
       '    exit 0',
       '  fi',
       'done',
@@ -187,8 +193,8 @@ for (const file of [
   test(`DEV migration remains fingerprinted and held, even with an attempted approval: ${file}`, () => {
     const input = readSafeInputs(process.cwd());
     const stage = planSafeStaging(input.manifest, input.files, { migrations: [] }, []);
-    assert.equal(stage.sourceInventory.length, 69);
-    assert.equal(stage.candidates.length, 23);
+    assert.equal(stage.sourceInventory.length, 70);
+    assert.equal(stage.candidates.length, 24);
     assert.equal(stage.held.find(entry => entry.file === file)?.sha256, digest(input.files[file]));
     assert.equal(stage.deploymentAuthorized, false);
     assert.throws(() => planSafeApply({ schemaVersion: 1, projectRef: SAFE_TARGET,

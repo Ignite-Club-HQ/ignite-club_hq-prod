@@ -3,7 +3,7 @@
   "projectRef": "yabcfiuntwqjwvschnji",
   "approvedBy": "Paul Cranwell",
   "approvedAt": "2026-11-05T00:08:00Z",
-  "scope": "Six structural batches only: email signup invitation check, competition fixture visibility, competition Vault manager access, official email invitations for competition officials, club invitation message defaults, and the one-time welcome direct message. No data rows, no score changes, no bucket or scheduler settings. Added 2026-11-30: DM deletion structures (per-member deletion cutoff table, delete_dm_for_me, app-admin delete_dm_for_everyone, cutoff-aware DM reads). No data rows written. Added 2026-12-03: missing Home banner settings and Pro-only assigned-club-admin settings/Storage fences, with internal permission helper moved off the public API. Structures only; no photos, club records, subscriptions, bucket settings or other data copied or changed. Added 2026-12-04: the photo-comment reaction trigger and the two existing email push functions, approved for the production Supabase project.",
+  "scope": "Six structural batches only: email signup invitation check, competition fixture visibility, competition Vault manager access, official email invitations for competition officials, club invitation message defaults, and the one-time welcome direct message. No data rows, no score changes, no bucket or scheduler settings. Added 2026-11-30: DM deletion structures (per-member deletion cutoff table, delete_dm_for_me, app-admin delete_dm_for_everyone, cutoff-aware DM reads). No data rows written. Added 2026-12-03: missing Home banner settings and Pro-only assigned-club-admin settings/Storage fences, with internal permission helper moved off the public API. Structures only; no photos, club records, subscriptions, bucket settings or other data copied or changed. Added 2026-12-04: the photo-comment reaction trigger and the two existing email push functions, approved for the production Supabase project. Added 2026-12-04: staff game RSVP points and signed reversals, approved for the production Supabase project. No historical rows are changed by the migration.",
   "migrations": [
     {
       "file": "20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql",
@@ -76,6 +76,10 @@
     {
       "file": "20261204060000_notify_photo_comment_reactions.sql",
       "sha256": "6326153335ebf45e3213cd0f79984ae6dc1ff4d9c6bfa4c2dfe58dcac566fcc2"
+    },
+    {
+      "file": "20261204074000_staff_game_rsvp_points.sql",
+      "sha256": "985df5b8a9743ec12fb39d8c6777fc0fba2b407bf75ffed25eca697f30f9c7a2"
     }
   ],
   "emailPushRelease": {

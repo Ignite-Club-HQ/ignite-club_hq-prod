@@ -417,6 +417,12 @@
       "sha256": "6326153335ebf45e3213cd0f79984ae6dc1ff4d9c6bfa4c2dfe58dcac566fcc2",
       "disposition": "candidate",
       "reason": "Adds the authenticated photo-comment reaction notification trigger. Production dependency and target approval are separate."
+    },
+    {
+      "file": "20261204074000_staff_game_rsvp_points.sql",
+      "sha256": "985df5b8a9743ec12fb39d8c6777fc0fba2b407bf75ffed25eca697f30f9c7a2",
+      "disposition": "candidate",
+      "reason": "Promotes the DEV 10-point staff game RSVP rule with signed reversals that preserve ledger history."
     }
   ]
 }
