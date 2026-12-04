@@ -1,5 +1,12 @@
 # Roadmap
 
+## Editable Club News posts — 4 December 2026
+- [x] Offer Edit and Delete on the article page only to the post's own manager (a club admin for club news, the competition admin for competition news); both backends still enforce the write server-side.
+- [x] Editing reuses the existing composer: it saves the same post in place, keeps its photos and files, sends the canister the post's own revision, and does not re-notify an audience that has already seen the post unless the author asks.
+- [x] Deleting asks for confirmation, removes the post for everyone and returns to the previous screen.
+- [x] 47 news, composer, filter and Home checks pass in both backend modes; product type check and preview build pass. Fixed a pre-existing filter bug that read the mini-league list before it existed.
+- [ ] Signed-in edit/delete acceptance on a real post: unavailable because the user-managed backend cannot provide a member session here.
+
 ## Production structural-check repair — 3 December 2026
 - [x] Reproduce run 47085503625 locally: the two new DEV-pinned Home banner migrations were absent from the complete release inventory.
 - [x] Registered both exact source fingerprints as held, retained all existing production approvals, and passed 60 structural checks plus 29 source/publication-gate checks. The exact offline workflow inventory reports 66 originals, 20 candidates and 46 held. No PROD deployment or migration authorization.

@@ -78,12 +78,12 @@ export function ClubTeamFilter({
   const [clubDrawerOpen, setClubDrawerOpen] = useState(false);
   const [teamDrawerOpen, setTeamDrawerOpen] = useState(false);
 
+  const miniLeagues = MINI_LEAGUES_ENABLED ? rawMiniLeagues : [];
   const selectedClub = clubs.find((c) => c.id === selectedClubId);
   const selectedMiniLeague = selectedTeamId.startsWith("ml:")
     ? miniLeagues.find((m) => `ml:${m.id}` === selectedTeamId)
     : null;
   const selectedTeam = selectedMiniLeague ? null : teams.find((t) => t.id === selectedTeamId);
-  const miniLeagues = MINI_LEAGUES_ENABLED ? rawMiniLeagues : [];
   const selectedLabel = selectedMiniLeague?.name ?? selectedTeam?.name ?? null;
 
   // Only show clear button if there are visible filters with active selections
