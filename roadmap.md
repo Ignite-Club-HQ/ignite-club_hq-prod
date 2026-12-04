@@ -955,3 +955,9 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 ## Next Up stable carousel height
 - [x] Replace selected-card resizing with shared responsive heights, reserved two-line details and bottom-anchored, bounded family controls; match loading/pagination space.
 - [x] Verify stable positions across swipes, responses, household expansion, missing details, loading and enlarged text: 24 Chromium combinations and 29 regressions per mode passed; preserve all attendance logic and PROD. Physical-phone/signed-in acceptance remains covered by the existing Next Up acceptance task above.
+
+## Next Up aligned participant controls
+- [x] Replace expanded household answers with a child-first individual participant selector; retain self/child saves.
+- [x] Give cards compact equal heights and aligned RSVP buttons, with concise duties and attendance summaries.
+- [x] Run focused regressions and inspect rendered mobile light/dark/custom-theme cards; keep PROD unchanged.
+- [ ] Signed-in DEV phone save/reopen acceptance: member sessions and physical phones unavailable; see docs/next-up-aligned-rsvp-validation-2026-12-04.md.

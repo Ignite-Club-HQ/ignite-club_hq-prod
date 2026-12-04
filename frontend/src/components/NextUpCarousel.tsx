@@ -79,10 +79,10 @@ function StartGameCta({ event }: { event: EventItem }) {
   if (!canStart || !boardKind) return null;
   const label = phase === "live" ? "Open Match" : "Start Game";
   return (
-    <div className="pt-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <div className="shrink-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Button
         size="sm"
-        className="w-full h-10 gap-2 font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90"
+        className="h-5 shrink-0 px-1.5 text-[11px] gap-1 font-semibold bg-destructive text-destructive-foreground hover:bg-destructive/90"
         onClick={() => navigate(`/events/${event.id}?openPitchBoard=1`)}
       >
         <Play className="h-4 w-4" />
@@ -150,11 +150,11 @@ function WatchLiveCta({ event }: { event: EventItem }) {
   if (!eligible || !hasLive) return null;
 
   return (
-    <div className="pt-1" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <div className="shrink-0" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       <Button
         size="sm"
         variant="outline"
-        className="w-full h-10 gap-2 font-semibold border-destructive/40 text-destructive hover:bg-destructive/10"
+        className="h-5 shrink-0 px-1.5 text-[11px] gap-1 font-semibold border-destructive/40 text-destructive hover:bg-destructive/10"
         onClick={() => navigate(`/teams/${event.team_id}/watch-live`)}
       >
         <Eye className="h-4 w-4" />
@@ -164,10 +164,9 @@ function WatchLiveCta({ event }: { event: EventItem }) {
   );
 }
 
-// Shared layout budget: two-line details, duties/live actions and household
-// attendance. Large households scroll inside the attendance slot, never resize it.
-// Fixed (rem-based, so it scales with text size) — never sized by content.
-const NEXT_UP_CARD_HEIGHT = "min-h-[14.25rem] max-[359px]:min-h-[15.25rem]";
+// Compact shared budget: two-line details, one duty/summary line and one
+// participant response. Rem sizing follows text scale, never household size.
+const NEXT_UP_CARD_HEIGHT = "h-[18rem] max-[359px]:h-[19rem]";
 
 function NextUpHeroCardSkeleton() {
   return (
@@ -862,41 +861,15 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
     >
       <CardContent className="flex-1 min-h-0 p-4 gap-2 flex flex-col">
         <NextUpEventHeader event={event} />
-        <div className="min-h-0 overflow-hidden empty:hidden" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
-        {myDuties && myDuties.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1 pt-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
-              Your duty:
-            </span>
-            {myDuties.map((d: any) => {
-              const isDone = d.status === "completed";
-              const range = d.start_time
-                ? `${new Date(d.start_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${d.end_time ? `–${new Date(d.end_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}`
-                : null;
-              return (
-                <Badge
-                  key={d.id}
-                  variant="outline"
-                  className={
-                    isDone
-                      ? "text-[10.5px] h-[18px] px-1.5 font-semibold bg-success/15 text-success border-success/30"
-                      : "text-[10.5px] h-[18px] px-1.5 font-semibold bg-warning/15 text-warning border-warning/30"
-                  }
-                >
-                  {isDone && <CheckCircle2 className="h-2.5 w-2.5 mr-0.5" />}
-                  {d.name}{range ? ` · ${range}` : ""}
-                </Badge>
-              );
-            })}
-          </div>
-        )}
-        {/* Keep live actions in their reserved slot; household attendance below
-            remains bottom-anchored and scrollable without resizing the card. */}
-        <StartGameCta event={event} />
-        <WatchLiveCta event={event} />
+        <div className="flex h-5 shrink-0 min-w-0 items-center gap-2 text-[11px] text-muted-foreground" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+          {myDuties && myDuties.length > 0 ? <Button variant="ghost" type="button" className="h-5 min-w-0 flex-1 justify-start truncate px-0 text-left text-[11px] font-normal" onClick={() => navigate(`/events/${event.id}`)} title={myDuties.map(d => `${d.name}${d.start_time ? ` · ${new Date(d.start_time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}`).join(", ")}>
+            <span className="font-medium">Your duty: </span>{myDuties[0].name}{myDuties[0].status === "completed" ? " ✓" : ""}{myDuties.length > 1 ? ` +${myDuties.length - 1} more` : ""}
+          </Button> : rsvpSummary && rsvpSummary.totalCount > 0 ? <span className="min-w-0 flex-1 truncate">{rsvpSummary.totalCount} {rsvpSummary.totalCount === 1 ? "teammate" : "teammates"} going</span> : null}
+          <StartGameCta event={event} />
+          <WatchLiveCta event={event} />
         </div>
           <div
-            className="mt-auto border-t border-border/60 pt-2 flex flex-col"
+            className="mt-auto shrink-0 border-t border-border/60 pt-2 flex flex-col"
             role="region"
             aria-label="Event attendance"
             tabIndex={0}
@@ -927,7 +900,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
               rsvpPending={rsvpMutation.isPending}
               rsvpPendingStatus={rsvpMutation.variables}
               rsvpSummaryTotalCount={rsvpSummary?.totalCount || 0}
-            /> : <div className="h-24" aria-busy="true" aria-label="Attendance loading" />)}
+            /> : <div className="h-[5.5rem]" aria-busy="true" aria-label="Attendance loading" />)}
             </div>
           </div>
       </CardContent>
@@ -1259,7 +1232,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
         </div>
         <div>
           <div className="flex"><div className="flex-[0_0_96%] min-w-0 pr-2"><NextUpHeroCardSkeleton /></div></div>
-          <div className="h-9" aria-hidden="true" />
+          <div className="h-7" aria-hidden="true" />
         </div>
       </section>
     );
@@ -1330,7 +1303,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
           <div className="flex">
           <HeroCard event={allEvents[0]} fullWidth onNeedsRsvpChange={handleNeedsRsvpChange} onReadyChange={handleHeroReadyChange} />
           </div>
-          <div className="h-9" aria-hidden="true" />
+          <div className="h-7" aria-hidden="true" />
         </div>
       )}
     </section>

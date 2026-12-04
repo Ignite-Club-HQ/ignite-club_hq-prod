@@ -1,0 +1,9 @@
+# Compact Next Up participant controls
+
+- DEV frontend only. No backend, authentication, destination pages or PROD changes.
+- All previews use 18rem (288px at default text size), or 19rem below 360px, rather than inheriting expanded household heights. Event details have a two-line title/venue budget; duty or attendance count occupies one compact line. Additional duties open the existing event page.
+- One set of Going/Maybe/Can't go buttons remains bottom-anchored. Team events select the first rostered child by default; the selector offers every authorized rostered child and the parent's own attendance. Club-wide socials remain parent-first. No bulk RSVP dispatch.
+- All saves, optimistic responses, rollback, event navigation and admission logic remain existing code. Changing participant changes neither card height nor saved responses for another participant. Stale child selections fall back to a current participant.
+- Regression checks passed in both configured backend modes: event loading/navigation, exact self and child dispatch, parent-first socials, independent parent selection, disabled saves and date/timezone rules.
+- Chromium offline fixture used the production HeroCard return markup and real header/RSVP components at 320/390/411/768px in light/dark/custom-primary appearances. Across three events and participant/response switches, cards measured identical heights and RSVP buttons identical vertical positions. Screenshots inspected; no overflow or browser errors.
+- Browser fixture does not prove authenticated saves or physical iOS/Android behavior. The app's user-managed Supabase service cannot mint an assistant sign-in session. On a signed-in DEV phone, choose child/parent individually, save each, reopen the event and confirm both responses; swipe between a duty event and a plain event and verify stable button/pagination placement.
