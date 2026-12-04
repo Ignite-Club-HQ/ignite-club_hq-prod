@@ -11,8 +11,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_REF = 'yabcfiuntwqjwvschnji';
 export const hash = value => createHash('sha256').update(value).digest('hex');
 
+export const STAFF_GAME_RSVP_POINTS_FILE = '20261204074000_staff_game_rsvp_points.sql';
+const staffGameRsvpTrigger = 'award_staff_game_rsvp_points';
+
 // Catalog evidence for the staff RSVP promotion. Never read attendee or points rows.
-const STAFF_ATTENDANCE_CATALOG = `SELECT json_build_object(
+const STAFF_ATTENDANCE_CATALOG = `/* staff-attendance-catalog */ SELECT json_build_object(
   'rsvpsPresent', to_regclass('public.rsvps') IS NOT NULL,
   'rsvpsRls', (SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.rsvps')),
   'pointsIncrementPresent', to_regprocedure('public.increment_user_club_points(uuid,uuid,integer)') IS NOT NULL,
@@ -174,6 +177,28 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
+function readStaffAttendanceCatalog(connection) {
+  return JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', STAFF_ATTENDANCE_CATALOG], {
+    releaseStage: 'read-only staff attendance catalog evidence',
+    env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
+  }));
+}
+
+export function checkStaffAttendanceCatalog(catalog, installed) {
+  if (catalog?.rsvpsPresent !== true || catalog.rsvpsRls !== true ||
+      catalog.pointsIncrementPresent !== true || !Array.isArray(catalog.triggers) ||
+      catalog.triggers.length >= 32 || catalog.triggers.some(trigger => typeof trigger?.writesStaffAttendance !== 'boolean')) {
+    throw new Error('Staff attendance release requires the RSVP table with RLS, points function, and a complete trigger inventory');
+  }
+  const awarding = catalog.triggers.filter(trigger => trigger.writesStaffAttendance || trigger.name === staffGameRsvpTrigger);
+  if (!installed && awarding.length) throw new Error('Staff attendance release held because an existing RSVP trigger may already award staff game points');
+  if (installed && (awarding.length !== 1 || awarding[0].name !== staffGameRsvpTrigger ||
+      awarding[0].schema !== 'public' || awarding[0].function !== staffGameRsvpTrigger ||
+      awarding[0].events !== 29 || awarding[0].enabled !== 'O' || !awarding[0].writesStaffAttendance)) {
+    throw new Error('Staff attendance trigger readback did not match the approved deployment');
+  }
+}
+
 function checkCompetitionUpload(connection, files, pending, report, save) {
   const sql = competitionUploadPreflightSql(files, pending);
   if (!sql) return;
@@ -270,6 +295,11 @@ async function main() {
     const save = () => writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
     save();
     checkCompetitionUpload(connection, input.files, apply, report, save);
+    if (apply.some(item => item.file === STAFF_GAME_RSVP_POINTS_FILE)) {
+      report.staffAttendancePreflight = readStaffAttendanceCatalog(connection);
+      save();
+      checkStaffAttendanceCatalog(report.staffAttendancePreflight, false);
+    }
     for (const item of apply) {
       // One transaction per approved file: its exact SQL plus its own truthful ledger row.
       const sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
@@ -278,6 +308,15 @@ async function main() {
         input: sql, env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c statement_timeout=60000 -c lock_timeout=5000' },
       });
       report.applied = [...(report.applied || []), item.file]; save();
+      if (item.file === STAFF_GAME_RSVP_POINTS_FILE) {
+        report.staffAttendanceReadback = readStaffAttendanceCatalog(connection);
+        save();
+        checkStaffAttendanceCatalog(report.staffAttendanceReadback, true);
+        const existing = report.staffAttendanceReadback.triggers.filter(trigger => trigger.name !== staffGameRsvpTrigger);
+        if (JSON.stringify(existing) !== JSON.stringify(report.staffAttendancePreflight.triggers)) {
+          throw new Error('An existing RSVP trigger changed during the staff attendance rollout');
+        }
+      }
     }
     report.phase = 'safe-apply-complete'; save();
     console.log(`Safe-apply complete: ${apply.length} approved migrations applied, ${skipped.length} already present, ${staged.held.length} held untouched; no data copy.`);
@@ -294,10 +333,7 @@ async function main() {
     const findings = JSON.parse(check.stdout);
     if (!Array.isArray(findings)) throw new Error('Safe-stage SQL result unreadable');
     staged.issues.push(...findings);
-    const staffAttendanceCatalog = JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', STAFF_ATTENDANCE_CATALOG], {
-      releaseStage: 'read-only staff attendance catalog evidence',
-      env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
-    }));
+    const staffAttendanceCatalog = readStaffAttendanceCatalog(connection);
     const report = { ...staged, commit: process.env.GITHUB_SHA, project: PROD_REF,
       phase: 'safe-plan-held', dataCopy: false, functions: [], staffAttendanceCatalog };
     writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));

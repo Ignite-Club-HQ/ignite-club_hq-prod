@@ -81,7 +81,7 @@ test('workflow runner safe-plan stops before every write and records a held phas
     assert.equal(report.phase, 'safe-plan-held');
     assert.equal(report.deploymentAuthorized, false);
     assert.deepEqual(report.functions, []);
-    assert.equal(report.candidates.length, 23);
+    assert.equal(report.candidates.length, 24);
     assert.ok(report.candidates.some(candidate => candidate.file === "20261204060000_notify_photo_comment_reactions.sql"));
     assert.equal(report.held.length, 46);
     const approved = JSON.parse(readFileSync('docs/release-review/safe-apply-approval.json', 'utf8')).migrations.map(m => m.file);
