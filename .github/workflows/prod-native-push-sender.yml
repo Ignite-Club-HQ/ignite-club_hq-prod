@@ -1,8 +1,8 @@
-name: "[PROD] Native push sender (deploy / commission / wake)"
+name: "[PROD] Native push sender (deploy / wake)"
 
 # Live fast sender for native ICP push. Runs only from the prod branch behind the
-# production environment. The live notification service itself limits delivery
-# to its approved recipient allowlist (Paul only). Supabase push is untouched.
+# production environment. Queue commissioning and audience changes use the
+# separate governor workflow.
 on:
   workflow_dispatch:
     inputs:
