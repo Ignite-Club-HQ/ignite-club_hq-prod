@@ -1979,7 +1979,7 @@ persistent actor class Main(governorInit : Principal) = this {
     kind == "native_test" or Text.startsWith(id, #text "chat-encrypted-") or Text.startsWith(key, #text "encrypted-")
   };
   func prodNativeKind(kind : Text) : Bool {
-    if (RewardEvents.receiptKind(kind)) return true;
+    if (RewardEvents.rewardKind(kind) and RewardEvents.receiptKind(kind)) return true;
     switch (kind) {
       case ("native_test" or "message_chat" or "message_mention" or "message_reply" or "message_reaction" or
         "event_invite" or "event_updated" or "event_cancelled" or "event_reminder" or "event_view_reminder" or
@@ -1994,7 +1994,9 @@ persistent actor class Main(governorInit : Principal) = this {
   func nativeNotificationKindAllowed(item : Types.Notification) : Bool {
     if (item.kind == "schedule_refresh") return false;
     if (openCloudProdNativeQueue) {
-      if (RewardEvents.receiptKind(item.kind)) return Text.startsWith(item.id, #text "reward:") and item.id == item.idempotency_key;
+      if (RewardEvents.receiptKind(item.kind)) {
+        return prodNativeKind(item.kind) and Text.startsWith(item.id, #text "reward:") and item.id == item.idempotency_key;
+      };
       if (item.kind == "native_test") return item.id == item.idempotency_key and Text.startsWith(item.id, #text ("native-test-" # item.user # "-"));
       return prodNativeKind(item.kind);
     };
