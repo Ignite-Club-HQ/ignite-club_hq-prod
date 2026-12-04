@@ -8,11 +8,13 @@ const native = vi.hoisted(() => ({
   color: vi.fn().mockResolvedValue(undefined),
   style: vi.fn().mockResolvedValue(undefined),
   systemStyle: vi.fn().mockResolvedValue(undefined),
+  appearance: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => native.platform !== 'web', getPlatform: () => native.platform },
-  registerPlugin: () => ({ setBackgroundColor: native.backdrop }),
+  registerPlugin: (name: string) => name === 'IgniteAppearance'
+    ? { setAppearance: native.appearance } : { setBackgroundColor: native.backdrop },
   SystemBars: { setStyle: native.systemStyle },
   SystemBarsStyle: { Dark: 'DARK', Light: 'LIGHT' },
   SystemBarType: { StatusBar: 'StatusBar' },
@@ -29,7 +31,7 @@ describe('Android transparent system-bar backdrop', () => {
     native.platform = 'android';
   });
 
-  afterEach(() => { document.documentElement.className = ''; });
+  afterEach(() => { document.documentElement.className = ''; document.documentElement.removeAttribute('style'); vi.restoreAllMocks(); });
 
   it('paints the native light backdrop and applies readable dark icons', async () => {
     const { applyStatusBar } = await import('./statusBarControl');
@@ -86,6 +88,29 @@ describe('Android transparent system-bar backdrop', () => {
     expect(native.systemStyle).not.toHaveBeenCalled();
     expect(native.backdrop).not.toHaveBeenCalled();
     expect(native.overlay).not.toHaveBeenCalled();
+    expect(native.appearance).toHaveBeenCalledWith({ color: '#0f1512', dark: true, persist: true, mode: 'dark' });
+    expect(native.color).toHaveBeenCalledWith({ color: '#0f1512' });
+  });
+
+  it('updates iOS for a changed club background even when the appearance mode stays light', async () => {
+    native.platform = 'ios';
+    const computed = vi.spyOn(window, 'getComputedStyle');
+    computed.mockReturnValue({ backgroundColor: 'rgb(245, 246, 247)' } as CSSStyleDeclaration);
+    const { applyStatusBar } = await import('./statusBarControl');
+    applyStatusBar('light');
+    await vi.waitFor(() => expect(native.appearance).toHaveBeenCalledTimes(1));
+    computed.mockReturnValue({ backgroundColor: 'rgb(20, 30, 40)' } as CSSStyleDeclaration);
+    applyStatusBar('light');
+    await vi.waitFor(() => expect(native.appearance).toHaveBeenCalledTimes(2));
+    expect(native.appearance).toHaveBeenLastCalledWith({ color: '#141e28', dark: true, persist: true, mode: 'light' });
+    expect(native.style).toHaveBeenLastCalledWith({ style: 'DARK' });
+  });
+
+  it('never persists fullscreen black as the iOS startup appearance', async () => {
+    native.platform = 'ios';
+    const { applyStatusBarForViewer } = await import('./statusBarControl');
+    applyStatusBarForViewer();
+    await vi.waitFor(() => expect(native.appearance).toHaveBeenCalledWith({ color: '#000000', dark: true, persist: false }));
   });
 
   it('does not call native plugins in a browser', async () => {
@@ -97,5 +122,6 @@ describe('Android transparent system-bar backdrop', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(native.show).not.toHaveBeenCalled();
     expect(native.systemStyle).not.toHaveBeenCalled();
+    expect(native.appearance).not.toHaveBeenCalled();
   });
 });

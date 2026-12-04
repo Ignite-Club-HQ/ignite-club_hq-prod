@@ -1,5 +1,11 @@
 # Roadmap
 
+## iOS shared status-bar appearance — 4 December 2026
+- [x] Match native status-bar/WebView backgrounds to the resolved header token, including custom themes and viewer recovery; keep Android behaviour unchanged.
+- [x] Persist WebView startup appearance and wire native iOS preparation into both Codemagic builds; hide the iOS 26 top scroll-edge effect and keep CSS as the only top-inset owner. Preserve Firebase callbacks in AppDelegate's own class.
+- [x] Passed 28 appearance/navigation tests per backend mode, 12 native preparation checks and six browser colour checks; preview compilation succeeds. Evidence and limitations: docs/ios-status-bar-appearance-check-2026-12-04.md; no PROD release.
+- [ ] Xcode compilation and physical-iPhone launch/resume/rotation/theme/push acceptance require the next approved Codemagic build and an owner test device; unavailable here. OS launch snapshot/launch storyboard colours are not certified by browser checks.
+
 ## ICP rewards and leaderboard deep audit — 4 December 2026
 - [x] Traced points, rewards and leaderboards across ICP backend, frontend and notification delivery; verdict is partial, not fully working. Confirmed wrong-backend Home writes, broken once-only dedup, missing duty/attendance producers, dead-end reward taps and unauthorized browser-created reward notices.
 - [x] Passed 152 focused tests per backend mode plus 55 ICP delivery tests; compiled both canisters and ran points role-mirror assertions. Current DEV deployments succeeded and both groups' points/queue services answered read-only health checks.
