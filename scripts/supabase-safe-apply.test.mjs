@@ -7,7 +7,8 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { planSafeApply } from './supabase-safe-apply.mjs';
 import { planSafeStaging, readSafeInputs, SAFE_TARGET } from './supabase-safe-staging.mjs';
-import { competitionUploadDependencies } from './supabase-structural-release.mjs';
+import { approvedEmailPushSource, competitionUploadDependencies, PHOTO_COMMENT_NOTICE_FILE,
+  publishEmailPushFunctions } from './supabase-structural-release.mjs';
 
 const digest = t => createHash('sha256').update(t).digest('hex');
 const a = '20261104000000_safe.sql', b = '20261104000001_held.sql';
@@ -64,7 +65,7 @@ test('a review for the wrong target is rejected', () => {
     { ...ledger(), projectRef: 'other_project' }), /ledger/);
 });
 
-const SIX = [
+const APPROVED_FILES = [
   '20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261105000000_competition_fixture_visibility.sql',
   '20261105000100_competition_vault_access.sql',
@@ -76,6 +77,7 @@ const SIX = [
   '20261130112839_a3dcaa85-212d-4c84-9b80-b4ca75473e46.sql', '20261130112959_42498a7b-0603-46ca-a7c2-c0fee295098a.sql', '20261130113138_3886c60d-3a49-4344-b488-3e2ef46ebfc6.sql', '20261130113842_e6c28c89-6330-4e33-aa66-2254b086d29c.sql',
   '20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql',
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
+  PHOTO_COMMENT_NOTICE_FILE,
 ].sort();
 
 function realRelease() {
@@ -94,7 +96,7 @@ function realRelease() {
 test('repository approval selects exactly the existing owner-approved structural batches', () => {
   const { input, staged, findings, approval: ok, reviewed } = realRelease();
   const { apply } = planSafeApply(ok, staged, input.files, findings, reviewed);
-  assert.deepEqual(apply.map(x => x.file), SIX);
+  assert.deepEqual(apply.map(x => x.file), APPROVED_FILES);
 });
 test('without the reviewed-findings ledger the flagged batches stop the release', () => {
   const { input, staged, findings, approval: ok } = realRelease();
@@ -153,15 +155,15 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(readFileSync(path.join(temp, 'release-report.json'), 'utf8'));
     assert.equal(report.phase, 'safe-apply-complete');
-    assert.deepEqual(report.apply, SIX);
-    assert.deepEqual(report.applied, SIX);
+    assert.deepEqual(report.apply, APPROVED_FILES);
+    assert.deepEqual(report.applied, APPROVED_FILES);
     assert.deepEqual(report.alreadyApplied, []);
     assert.equal(report.held.length, 46);
     assert.equal(report.dataCopy, false);
     const input = readSafeInputs(process.cwd());
     const written = readFileSync(log, 'utf8').split('\n=== WRITE ===\n').slice(1);
-    assert.equal(written.length, SIX.length, 'one transaction per approved file');
-    for (const file of SIX) {
+    assert.equal(written.length, APPROVED_FILES.length, 'one transaction per approved file');
+    for (const file of APPROVED_FILES) {
       const version = file.split('_')[0];
       const name = file.slice(15, -4);
       const chunk = written.find(part => part.startsWith(input.files[file]));
@@ -194,3 +196,43 @@ for (const file of [
       stage, input.files, []), /held original cannot be approved/);
   });
 }
+
+test('email push deployment is bound to the approved source and requires the exact migration on PROD', () => {
+  const { files: sources } = readSafeInputs(process.cwd());
+  const ownerApproval = JSON.parse(readFileSync('docs/release-review/safe-apply-approval.json', 'utf8'));
+  const installed = [{ version: PHOTO_COMMENT_NOTICE_FILE.split('_')[0] }];
+  assert.equal(approvedEmailPushSource(ownerApproval, sources, installed), ownerApproval.emailPushRelease.sourceCommit);
+  assert.throws(() => approvedEmailPushSource(ownerApproval, sources, []), /before publishing/);
+  const changed = { ...sources, [PHOTO_COMMENT_NOTICE_FILE]: sources[PHOTO_COMMENT_NOTICE_FILE] + '\n' };
+  assert.throws(() => approvedEmailPushSource(ownerApproval, changed, installed), /approval required/);
+  const expanded = structuredClone(ownerApproval);
+  expanded.emailPushRelease.functions.push('another-function');
+  assert.throws(() => approvedEmailPushSource(expanded, sources, installed), /approval required/);
+});
+
+test('email push deploys the two existing functions with their live JWT settings', async () => {
+  const sender = 'send-push-notification';
+  const retry = 'retry-missed-push-notifications';
+  const versions = new Map([[sender, 4], [retry, 8]]);
+  const read = async slug => ({ slug, status: 'ACTIVE', version: versions.get(slug), verify_jwt: slug === sender });
+  const deploys = [];
+  const receipts = [];
+  await publishEmailPushFunctions(read, (slug, jwtFlag) => {
+    deploys.push([slug, jwtFlag]);
+    versions.set(slug, versions.get(slug) + 1);
+  }, state => receipts.push(state));
+  assert.deepEqual(deploys, [[sender, '--no-verify-jwt=false'], [retry, '--no-verify-jwt=true']]);
+  assert.deepEqual(receipts, [{ name: sender, version: 5, verifyJwt: true }, { name: retry, version: 9, verifyJwt: false }]);
+});
+
+test('missing function metadata blocks the whole release and bad readback stops the second deployment', async () => {
+  const sender = 'send-push-notification';
+  const ready = slug => ({ slug, status: 'ACTIVE', version: 4, verify_jwt: true });
+  const deploys = [];
+  await assert.rejects(publishEmailPushFunctions(async slug => slug === sender ? ready(slug) : null,
+    slug => deploys.push(slug), () => assert.fail('unexpected receipt')), /Could not verify/);
+  assert.deepEqual(deploys, []);
+  await assert.rejects(publishEmailPushFunctions(async slug => ready(slug),
+    slug => deploys.push(slug), () => assert.fail('unexpected receipt')), /readback did not match/);
+  assert.deepEqual(deploys, [sender]);
+});
