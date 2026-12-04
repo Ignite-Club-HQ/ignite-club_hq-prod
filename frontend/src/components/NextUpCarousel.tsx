@@ -167,7 +167,7 @@ function WatchLiveCta({ event }: { event: EventItem }) {
 // Shared layout budget: two-line details, duties/live actions and household
 // attendance. Large households scroll inside the attendance slot, never resize it.
 // Fixed (rem-based, so it scales with text size) — never sized by content.
-const NEXT_UP_CARD_HEIGHT = "h-[14.25rem] max-[359px]:h-[15.25rem]";
+const NEXT_UP_CARD_HEIGHT = "min-h-[14.25rem] max-[359px]:min-h-[15.25rem]";
 
 function NextUpHeroCardSkeleton() {
   return (
@@ -896,7 +896,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
         <WatchLiveCta event={event} />
         </div>
           <div
-            className="mt-auto min-h-0 shrink overflow-y-auto overscroll-contain border-t border-border/60 pt-2 flex flex-col"
+            className="mt-auto border-t border-border/60 pt-2 flex flex-col"
             role="region"
             aria-label="Event attendance"
             tabIndex={0}
