@@ -79,14 +79,13 @@ describe('mounted carousel resume data path', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Team A — Club A' })).not.toBeInTheDocument());
     await waitFor(() => expect(m.save).toHaveBeenCalledWith('paul', null, expect.objectContaining({ items: [] })));
   });
-  it('waits for complete first-login details and only enriches the selected club', async () => {
+  it('shows team cards without waiting for slow detail reads and only enriches the selected club', async () => {
     let release: ((value: null) => void) | undefined;
     m.trial.mockImplementation(() => new Promise(resolve => { release = resolve; }));
     const { client } = mount();
     await waitFor(() => expect(m.trial).toHaveBeenCalledTimes(1), { timeout: 2500 });
-    expect(screen.queryByRole('button', { name: 'Team A — Club A' })).not.toBeInTheDocument();
-    await act(async () => { release?.(null); });
     await screen.findByRole('button', { name: 'Team A — Club A' });
+    await act(async () => { release?.(null); });
     expect(screen.queryByRole('button', { name: 'Team B — Club B' })).not.toBeInTheDocument();
     expect(m.items).toHaveBeenCalledWith({}, null, { includeTrial: false, inventory: 'teams' });
     expect(m.items).toHaveBeenCalledWith({}, null, { includeTrial: false, inventory: 'leagues' });

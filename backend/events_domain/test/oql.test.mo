@@ -6,7 +6,7 @@ let member = Principal.fromText("rrkah-fqaaa-aaaaa-aaaaq-cai");
 let owner = Principal.fromText("ryjl3-tyaaa-aaaaa-aaaba-cai");
 let governor = Principal.fromText("aaaaa-aa");
 let stranger = Principal.fromText("r7inp-6aaaa-aaaaa-aaabq-cai");
-let roles : [Types.RoleGrant] = [{ user = member; club_id = "club-a"; team_id = null; role = "player" }];
+let roles : [Types.RoleGrant] = [{ user = member; club_id = "club-a"; team_id = ?"team-a"; role = "player" }];
 let event : Types.Event = {
   id = "event-a"; club_id = "club-a"; team_id = ?"team-a"; title = "Match";
   description = "private notes"; event_type = "game"; location = null; cancelled = false;
@@ -39,3 +39,16 @@ assert run(owner, next).rows == [[Oql.text("id", "event-a")]];
 assert not run(owner, next).hasMore;
 let grouped = Oql.parse("{\"entity\":\"events\",\"aggregate\":\"count\",\"groupBy\":\"club_id\"}", [Events.entity]);
 assert run(member, grouped).rows == [[Oql.text("club_id", "club-a"), Oql.integer("count", 1)]];
+
+// Team events stay inside the team: club-wide non-admin roles and other teams are refused.
+let otherTeam = Principal.fromText("rkp4c-7iaaa-aaaaa-aaaca-cai");
+let clubAdmin = Principal.fromText("rno2w-sqaaa-aaaaa-aaacq-cai");
+let scoped : [Types.RoleGrant] = [
+  { user = stranger; club_id = "club-a"; team_id = null; role = "committee_member" },
+  { user = otherTeam; club_id = "club-a"; team_id = ?"team-b"; role = "player" },
+  { user = clubAdmin; club_id = "club-a"; team_id = null; role = "club_admin" },
+];
+assert not Events.canView(stranger, governor, scoped, event);
+assert not Events.canView(otherTeam, governor, scoped, event);
+assert Events.canView(clubAdmin, governor, scoped, event);
+assert Events.canView(stranger, governor, scoped, { event with team_id = null });

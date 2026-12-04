@@ -966,7 +966,10 @@ export function MyTeamsPremiumCarousel({ onReadyChange }: MyTeamsPremiumCarousel
   // A failed read must end the wait: before, any refused or timed-out ICP
   // read left members (especially those with no teams) on skeletons forever.
   const icpReadsFailed = isIcp && !isFetching && isError;
-  const showSkeleton = isIcp ? (!initialized || (!completeFirstLoad && !icpReadsFailed)) : ((!initialized || isLoading || (isFetching && scopedItems.length === 0)) && !snapshot && scopedItems.length === 0);
+  // Cards show only team name/club/badges now, so on ICP paint them once the
+  // team list itself is in; trial/competition/unread extras fill in after.
+  // Waiting for every per-team side read made the slowest one hold the row.
+  const showSkeleton = isIcp ? (!initialized || (!completeFirstLoad && !isSuccess && !hasSavedCards && !icpReadsFailed)) : ((!initialized || isLoading || (isFetching && scopedItems.length === 0)) && !snapshot && scopedItems.length === 0);
   const snapshotItems = filterDeletedTeams(
     activeClubFilter
       ? (snapshot?.items ?? []).filter(i => i.club_id === activeClubFilter)

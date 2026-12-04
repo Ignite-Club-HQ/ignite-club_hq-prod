@@ -15,7 +15,19 @@ module {
   public func canView(caller : Principal, governor : Principal, roles : [Types.RoleGrant], event : Types.Event) : Bool {
     not caller.equal(Principal.anonymous()) and (
       governor.equal(caller) or event.creator.equal(caller) or
-      roles.any(func(grant) = grant.user.equal(caller) and grant.club_id == event.club_id)
+      roles.any(func(grant) =
+        grant.user.equal(caller) and (
+          grant.role == "app_admin" or (
+            grant.club_id == event.club_id and (
+              switch (event.team_id) {
+                // Team events: that team's members, or club-wide club admins
+                // (Supabase "Members can view events" parity).
+                case (?team) { grant.team_id == ?team or (grant.role == "club_admin" and grant.team_id == null) };
+                case null true;
+              }
+            )
+          )
+        ))
     )
   };
   public func row(event : Types.Event) : Oql.Row {
