@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   club: 'winter-cats' as string | null, reads: vi.fn(), pending: [] as any[], posts: [] as any[],
-  comments: vi.fn(), reconcile: vi.fn(),
+  comments: vi.fn(), reconcile: vi.fn(), memberTeamIds: ['peanut', 'hawks'],
 }));
 vi.mock('./pendingGalleryUploads', () => ({ usePendingGalleryUploads: () => state.pending, reconcileGalleryUploads: state.reconcile }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: vi.fn(async () => []) }));
@@ -25,6 +25,7 @@ vi.mock('@tanstack/react-query', async (importOriginal) => ({
       data: { posts: state.posts, options: {
         clubs: [{ id: 'winter-cats', name: 'Winter Cats' }, { id: 'riverdogs', name: 'Riverdogs' }],
         teams: [{ id: 'peanut', name: 'Peanut', club_id: 'winter-cats' }, { id: 'hawks', name: 'Hawks', club_id: 'riverdogs' }],
+        memberTeamIds: state.memberTeamIds,
         miniLeagues: [{ id: 'cats-league', name: 'Cats League', club_id: 'winter-cats' }, { id: 'dogs-league', name: 'Dogs League', club_id: 'riverdogs' }],
         competitions: [],
       } },
@@ -43,9 +44,10 @@ vi.mock('@/components/media/MediaHeaderSponsorStrip', () => ({ MediaHeaderSponso
 vi.mock('@/components/MediaCommentSheet', () => ({ MediaCommentSheet: (props: any) => { state.comments(props); return null; } }));
 vi.mock('@/components/PhotoLightbox', () => ({ PhotoLightbox: () => null }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
+vi.mock('@/lib/miniLeaguesFeature', () => ({ MINI_LEAGUES_ENABLED: true }));
 import { IcpMediaFeedPage } from './IcpMediaFeedPage';
 import { acknowledgedGalleryPosts } from './acknowledgedGalleryPosts';
-afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.comments.mockClear(); state.reconcile.mockClear(); });
+afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.memberTeamIds = ['peanut', 'hawks']; state.comments.mockClear(); state.reconcile.mockClear(); });
 describe('gallery theme club scope', () => {
   it('opens comments on the actual acknowledged asset before canonical feed or details finish', () => {
     state.pending = [{ id:'local', batchId:'batch', src:'blob:local', clubId:'winter-cats', clubName:'Winter Cats', teamId:'peanut', scopeName:'Peanut', competitionId:null, isVideo:false,
@@ -88,6 +90,13 @@ describe('gallery theme club scope', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Peanut' }));
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('button', { name: 'Peanut' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Hawks' })).toBeNull();
+  });
+  it('offers no team filters for a club administrator without personal team memberships', () => {
+    state.memberTeamIds = [];
+    render(<IcpMediaFeedPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    expect(screen.queryByRole('button', { name: 'Peanut' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Hawks' })).toBeNull();
   });
   it('keeps club selection available without a theme club and narrows teams locally', () => {

@@ -6,6 +6,7 @@ on:
       - "backend/club_domain/src/main.mo"
       - "backend/events_domain/src/main.mo"
       - "backend/messaging_domain/src/main.mo"
+      - "backend/media_metadata/src/main.mo"
       - "frontend/scripts/test-deleted-team-cross-service-replica.mjs"
       - ".github/workflows/test-deleted-team-cross-service.yml"
 
@@ -32,18 +33,19 @@ jobs:
           bun add -g ic-mops@3.5.1
           mops toolchain use moc 1.16.1
           (cd frontend && node node_modules/@dfinity/pic/postinstall.mjs)
-      - name: Compile only disposable club, chat and event services
+      - name: Compile disposable club, chat, events and gallery services
         run: |
           set -euo pipefail
           MOC="$HOME/.cache/mops/moc/1.16.1/moc"
-          for d in club_domain messaging_domain events_domain; do
+          for d in club_domain messaging_domain events_domain media_metadata; do
             (cd backend/$d && mops install && mkdir -p .mops/.build && "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o .mops/.build/$d.wasm src/main.mo)
           done
-      - name: Verify deleted U10 team cannot grant chat or event access
+      - name: Verify current club and team access and deleted-team revocation
         working-directory: frontend
         env:
           POCKET_IC_BIN: ${{ github.workspace }}/frontend/node_modules/@dfinity/pic/pocket-ic
           CLUB_DOMAIN_WASM: ${{ github.workspace }}/backend/club_domain/.mops/.build/club_domain.wasm
           MESSAGING_DOMAIN_WASM: ${{ github.workspace }}/backend/messaging_domain/.mops/.build/messaging_domain.wasm
           EVENTS_DOMAIN_WASM: ${{ github.workspace }}/backend/events_domain/.mops/.build/events_domain.wasm
+          MEDIA_METADATA_WASM: ${{ github.workspace }}/backend/media_metadata/.mops/.build/media_metadata.wasm
         run: node scripts/test-deleted-team-cross-service-replica.mjs

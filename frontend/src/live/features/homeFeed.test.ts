@@ -4,6 +4,7 @@ import {
   mapLiveHomeEvent,
   type LiveRoleGrantLike,
 } from "./homeFeed";
+import { isHomeEventForMember } from "@/components/home/homeEventSelection";
 
 const grant = (
   role: string,
@@ -70,6 +71,7 @@ describe("mapLiveHomeEvent", () => {
     opponent: [] as [] | [string],
     address: [] as [] | [string],
     mini_league_id: [] as [] | [string],
+    target_team_ids: [] as [] | [string[]],
     updated_at_ms: BigInt(1_800_000_000_000),
   };
 
@@ -98,7 +100,43 @@ describe("mapLiveHomeEvent", () => {
   it("maps the mini_league type to social (HomePage union has no mini_league)", () => {
     // @ts-expect-error -- test fixture intentionally narrower than the generated service type
     const mapped = mapLiveHomeEvent({ ...canisterEvent, event_type: "mini_league" }, new Map());
-    expect(mapped.type).toBe("training");
+    expect(mapped.type).toBe("social");
+  });
+
+  it.each([
+    ["club admin without teams", []],
+    ["club admin with a team", ["team-1"]],
+    ["club member without teams", []],
+    ["team admin", ["team-1"]],
+    ["coach", ["team-1"]],
+    ["guardian without a personal team grant", []],
+    ["parent with a team grant", ["team-1"]],
+  ])("matches email Next Up eligibility for %s", (_viewer, teamIds) => {
+    const audiences = [
+      { team_id: null, target_team_ids: null },
+      { team_id: "team-1", target_team_ids: null },
+      { team_id: "team-2", target_team_ids: null },
+      { team_id: null, target_team_ids: ["team-1"] },
+      { team_id: null, target_team_ids: ["team-2"] },
+    ];
+    const scope = { clubIds: ["club-1"], teamIds, miniLeagueIds: [] };
+    const hasTeam = teamIds.includes("team-1");
+    const expected = [true, hasTeam, false, hasTeam, false];
+    const email = audiences.map(audience => isHomeEventForMember({ club_id: "club-1", ...audience }, scope));
+    const icp = audiences.map(audience => {
+      // @ts-expect-error -- the fixture omits unrelated RSVP fields
+      const row = mapLiveHomeEvent({ ...canisterEvent, team_id: audience.team_id ? [audience.team_id] : [],
+        target_team_ids: audience.target_team_ids ? [audience.target_team_ids] : [] }, new Map());
+      return isHomeEventForMember(row, scope);
+    });
+    expect(email).toEqual(expected);
+    expect(icp).toEqual(expected);
+  });
+
+  it("passes the real series ID to the shared recurring-event cap", () => {
+    // @ts-expect-error -- the fixture omits unrelated RSVP fields
+    const mapped = mapLiveHomeEvent({ ...canisterEvent, series_id: ["series-1"] }, new Map());
+    expect(mapped).toMatchObject({ is_recurring: true, parent_event_id: "series-1" });
   });
 
   it("handles missing team, club profile, and provisional fields", () => {
