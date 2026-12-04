@@ -1,5 +1,11 @@
 # Roadmap
 
+## ICP rewards and leaderboard deep audit — 4 December 2026
+- [x] Traced points, rewards and leaderboards across ICP backend, frontend and notification delivery; verdict is partial, not fully working. Confirmed wrong-backend Home writes, broken once-only dedup, missing duty/attendance producers, dead-end reward taps and unauthorized browser-created reward notices.
+- [x] Passed 152 focused tests per backend mode plus 55 ICP delivery tests; compiled both canisters and ran points role-mirror assertions. Current DEV deployments succeeded and both groups' points/queue services answered read-only health checks.
+- [x] Recorded severity, evidence, functionality matrix, repair order and acceptance tests in docs/icp-rewards-leaderboard-audit-2026-12-04.md. No application code, live mutations or PROD changes.
+- [ ] Signed-in end-to-end writes and physical reward push/tap acceptance remain unverified because this user-managed backend cannot mint a member session here and no test phone/provider delivery was used.
+
 ## Editable Club News posts — 4 December 2026
 - [x] Offer Edit and Delete on the article page only to the post's own manager (a club admin for club news, the competition admin for competition news); both backends still enforce the write server-side.
 - [x] Editing reuses the existing composer: it saves the same post in place, keeps its photos and files, sends the canister the post's own revision, and does not re-notify an audience that has already seen the post unless the author asks.
