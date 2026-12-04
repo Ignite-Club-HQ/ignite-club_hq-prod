@@ -10,13 +10,14 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Safe-plan checks candidates read-only; full retains complete-plan deployment gates"
+        description: "Safe-plan is read-only, safe-apply applies approved SQL, email-push-functions publishes the approved notification functions, and full retains complete-plan gates"
         required: true
         default: safe-plan
         type: choice
         options:
           - safe-plan
           - safe-apply
+          - email-push-functions
           - full
       before:
         description: "Exact prior prod commit for edge-function change comparison"

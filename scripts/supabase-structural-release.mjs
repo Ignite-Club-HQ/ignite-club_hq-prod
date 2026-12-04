@@ -86,6 +86,46 @@ export function selectFunctions(changedPaths, available) {
   return names.sort();
 }
 
+export const PHOTO_COMMENT_NOTICE_FILE = '20261204060000_notify_photo_comment_reactions.sql';
+const emailPushFunctions = ['send-push-notification', 'retry-missed-push-notifications'];
+
+export function approvedEmailPushSource(approval, files, ledger) {
+  const release = approval.emailPushRelease;
+  const receipt = approval.migrations?.find(item => item.file === PHOTO_COMMENT_NOTICE_FILE);
+  if (!release || approval.projectRef !== PROD_REF || typeof release.approvedBy !== 'string' || !release.approvedBy.trim()
+      || typeof release.approvedAt !== 'string' || !Number.isFinite(Date.parse(release.approvedAt))
+      || !/^[a-f0-9]{40}$/.test(release.sourceCommit ?? '')
+      || JSON.stringify(release.functions) !== JSON.stringify(emailPushFunctions)
+      || !receipt || receipt.sha256 !== hash(files[PHOTO_COMMENT_NOTICE_FILE] ?? '')) {
+    throw new Error('Exact production email push approval required');
+  }
+  if (!ledger.some(row => row.version === PHOTO_COMMENT_NOTICE_FILE.split('_')[0])) {
+    throw new Error('Apply the approved photo-comment reaction migration before publishing its push functions');
+  }
+  return release.sourceCommit;
+}
+
+export async function publishEmailPushFunctions(readFunction, deployFunction, recordFunction) {
+  async function readExisting(slug) {
+    const state = await readFunction(slug);
+    if (state?.slug !== slug || state.status !== 'ACTIVE' || typeof state.verify_jwt !== 'boolean'
+        || !Number.isSafeInteger(state.version) || state.version < 1) {
+      throw new Error(`Could not verify the current production settings for ${slug}`);
+    }
+    return state;
+  }
+
+  const before = await Promise.all(emailPushFunctions.map(readExisting));
+  for (const state of before) {
+    await deployFunction(state.slug, `--no-verify-jwt=${!state.verify_jwt}`);
+    const after = await readExisting(state.slug);
+    if (after.verify_jwt !== state.verify_jwt || after.version <= state.version) {
+      throw new Error(`Production function readback did not match for ${state.slug}`);
+    }
+    recordFunction({ name: state.slug, version: after.version, verifyJwt: after.verify_jwt });
+  }
+}
+
 export function databaseFailureCategory(result) {
   // Inspect locally, but never publish stderr: it may contain credentials or row values.
   const diagnostic = String(result.stderr || '');
@@ -133,7 +173,7 @@ function checkCompetitionUpload(connection, files, pending, report, save) {
   }
 }
 
-function main() {
+async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/prod' || process.env.PROJECT_REF !== PROD_REF) throw new Error('Exact PROD branch and database required');
   for (const key of ['SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_PASSWORD', 'GITHUB_SHA']) {
     if (!process.env[key]) throw new Error(`${key} is required`);
@@ -148,8 +188,52 @@ function main() {
     releaseStage: 'migration ledger read (before any writes)',
     env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
   }));
-  // Safe-only mode is an exact diagnostic staging path, not a filtered db push.
-  // It always returns before linking, schema writes or edge-function deployment.
+  if (process.env.RELEASE_MODE === 'email-push-functions') {
+    if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Manual production dispatch required');
+    const approval = JSON.parse(readFileSync(path.join(root, 'docs/release-review/safe-apply-approval.json'), 'utf8'));
+    const source = approvedEmailPushSource(approval, files, ledger);
+    run('git', ['merge-base', '--is-ancestor', source, process.env.GITHUB_SHA]);
+    run('git', ['diff', '--quiet', source, process.env.GITHUB_SHA, '--', 'supabase/config.toml',
+      'supabase/functions/_shared', ...emailPushFunctions.map(name => `supabase/functions/${name}`)]);
+    const triggerPresent = run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', `SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger AS t
+      WHERE t.tgrelid = pg_catalog.to_regclass('public.photo_comment_reactions')
+      AND t.tgname = 'notify_photo_comment_reaction' AND t.tgenabled IN ('O', 'A')
+      AND t.tgfoid = pg_catalog.to_regprocedure('public.notify_photo_comment_reaction()')
+    )`], {
+      releaseStage: 'comment-reaction trigger readback (before function deployment)',
+      env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD,
+        PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000' },
+    }).trim();
+    if (triggerPresent !== 't') throw new Error('Production photo-comment reaction trigger is unavailable');
+
+    const report = { commit: process.env.GITHUB_SHA, source, project: PROD_REF,
+      phase: 'email-push-functions-checked', functions: [], dataCopy: false };
+    const save = () => writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
+    save();
+    await publishEmailPushFunctions(async name => {
+      try {
+        const result = await fetch(`https://api.supabase.com/v1/projects/${PROD_REF}/functions/${name}`, {
+          headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}` },
+          redirect: 'error', signal: AbortSignal.timeout(15_000),
+        });
+        return result.ok ? await result.json() : null;
+      } catch {
+        return null;
+      }
+    }, (name, jwtOption) => {
+      run('supabase', ['functions', 'deploy', name, '--project-ref', PROD_REF, '--use-api', jwtOption, '--yes']);
+    }, state => {
+      report.functions.push(state);
+      save();
+      console.log(`Verified ${state.name} version ${state.version} with its existing JWT setting`);
+    });
+    report.phase = 'email-push-functions-complete';
+    save();
+    return;
+  }
+
+  // Safe-apply uses the exact owner-approved SQL and leaves Edge Functions alone.
   if (process.env.RELEASE_MODE === 'safe-apply') {
     const input = readSafeInputs(root);
     const staged = planSafeStaging(input.manifest, input.files, policy, ledger);
@@ -235,5 +319,5 @@ function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { await main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }
