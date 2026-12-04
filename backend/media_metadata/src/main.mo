@@ -274,30 +274,66 @@ persistent actor class Main(governorInit : Principal) = this {
     asset.owner.equal(caller) or isGovernor(caller) or asset.visibility == "public"
   };
 
-  func visibleAsset(caller : Principal, asset : Types.Asset, member : Bool) : Bool {
-    galleryAssetAvailable(asset, nowMs()) and (member or hasDirectAssetAccess(caller, asset))
+  // Request-local gallery scope: club membership plus the caller's exact
+  // team grants. Team/competition-linked media is visible only to that
+  // scope's members, club staff (club_admin/committee) and app admins.
+  type GalleryAccess = { member : Bool; admin : Bool; teams : [Text] };
+  func noGalleryAccess() : GalleryAccess { { member = false; admin = false; teams = [] } };
+
+  func galleryScopeAllowed(asset : Types.Asset, access : GalleryAccess) : Bool {
+    if (access.admin) return true;
+    switch (asset.team_id) {
+      case (?team) { return access.teams.any(func t = t == team) };
+      case null {};
+    };
+    // Competition membership is not held by club roles, so without a team
+    // link only staff/app admins (and the uploader) may see competition media.
+    asset.competition_id == null and asset.mini_league_id == null
+  };
+
+  func localGalleryAccess(caller : Principal, club_id : Text) : GalleryAccess {
+    if (isGovernor(caller)) return { member = true; admin = true; teams = [] };
+    let mine = roles.filter(func g = g.user.equal(caller) and g.club_id == ?club_id);
+    {
+      member = isClubMember(caller, club_id);
+      admin = mine.any(func g = g.role == "club_admin");
+      teams = mine.filterMap(func g = g.team_id);
+    }
+  };
+
+  func visibleAsset(caller : Principal, asset : Types.Asset, access : GalleryAccess) : Bool {
+    galleryAssetAvailable(asset, nowMs()) and (hasDirectAssetAccess(caller, asset) or (access.member and galleryScopeAllowed(asset, access)))
   };
 
   func canView(caller : Principal, asset : Types.Asset) : Bool {
-    galleryAssetAvailable(asset, nowMs()) and (hasDirectAssetAccess(caller, asset) or isClubMember(caller, asset.club_id))
+    visibleAsset(caller, asset, localGalleryAccess(caller, asset.club_id))
   };
 
   // Notifications and encrypted photo keys use this same owning club.
   // Gallery access is request-local so removed members cannot keep a role
   // mirror alive, and parents with verified membership need no second grant.
-  func readGalleryMembership(caller : Principal, clubId : Text) : async* Bool {
-    if (caller.isAnonymous() or isFenced(clubId) or removalReceiver.denied(caller)) return false;
-    if (isGovernor(caller)) return true;
+  func readGalleryMembership(caller : Principal, clubId : Text) : async* GalleryAccess {
+    if (caller.isAnonymous() or isFenced(clubId) or removalReceiver.denied(caller)) return noGalleryAccess();
+    if (isGovernor(caller)) return { member = true; admin = true; teams = [] };
     let ?authority = galleryClubAuthority else {
       if (accountAdmissionEnabled or removalReceiver.protectedReadsRequired())
         throw Error.reject("Gallery club authority unavailable");
-      return isClubMember(caller, clubId);
+      return localGalleryAccess(caller, clubId);
     };
-    let club : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(authority.toText());
-    let member = await (with timeout = 10) club.read_has_club_membership(caller, clubId);
+    let club : actor {
+      read_has_club_membership : shared (Principal, Text) -> async Bool;
+      read_account_list_user_club_roles : shared (Principal, Text) -> async [(Text, ?Text)];
+      read_account_is_app_admin : shared (Principal) -> async Bool;
+    } = actor(authority.toText());
+    let memberCall = club.read_has_club_membership(caller, clubId);
+    let grantsCall = club.read_account_list_user_club_roles(caller, clubId);
+    let member = await memberCall;
+    let grants = await grantsCall;
+    let staff = grants.any(func (role, _) = role == "club_admin" or role == "committee");
+    let admin = staff or (member and (await club.read_account_is_app_admin(caller)));
     if (galleryClubAuthority != ?authority or isFenced(clubId) or removalReceiver.denied(caller))
       throw Error.reject("Gallery authorization changed");
-    member
+    { member; admin; teams = grants.filterMap(func (_, team) = team) }
   };
 
   func readVisibleGalleryAsset(caller : Principal, assetId : Text) : async* ?Types.Asset {
@@ -305,9 +341,9 @@ persistent actor class Main(governorInit : Principal) = this {
     let ?asset = assets.find(func row = row.id == assetId) else return null;
     if (isFenced(asset.club_id) or not galleryAssetAvailable(asset, nowMs())) return null;
     if (hasDirectAssetAccess(caller, asset)) return ?asset;
-    let member = await* readGalleryMembership(caller, asset.club_id);
+    let access = await* readGalleryMembership(caller, asset.club_id);
     let ?current = assets.find(func row = row.id == assetId) else return null;
-    if (current.club_id != asset.club_id or not visibleAsset(caller, current, member)) return null;
+    if (current.club_id != asset.club_id or not visibleAsset(caller, current, access)) return null;
     ?current
   };
 
@@ -558,18 +594,18 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok({ scanned = end - start; complete = end == assets.size() })
   };
 
-  func assetPage(caller : Principal, club_id : Text, cursor : ?AssetPaging.Cursor, limit : Nat, member : Bool) : AssetPaging.Result {
+  func assetPage(caller : Principal, club_id : Text, cursor : ?AssetPaging.Cursor, limit : Nat, access : GalleryAccess) : AssetPaging.Result {
     if (caller.equal(Principal.anonymous())) return #Err("Authenticated caller required");
     if (assetPageBuildPosition != assets.size()) return #Err("Media page index not ready");
     // Resolve club-role visibility once, rather than scanning roles per asset.
     let now = nowMs();
     AssetPaging.read(assetPageIndex, assets, club_id, mediaEvidenceRevision, cursor, limit,
-      func a = galleryAssetAvailable(a, now) and (member or hasDirectAssetAccess(caller, a)))
+      func a = galleryAssetAvailable(a, now) and (hasDirectAssetAccess(caller, a) or (access.member and galleryScopeAllowed(a, access))))
   };
 
   public query ({ caller }) func list_assets_page(club_id : Text, cursor : ?AssetPaging.Cursor, limit : Nat) : async AssetPaging.Result {
     denyLegacyAccountQuery();
-    assetPage(caller, club_id, cursor, limit, isClubMember(caller, club_id))
+    assetPage(caller, club_id, cursor, limit, localGalleryAccess(caller, club_id))
   };
 
   public shared ({ caller }) func read_account_list_assets_page(club_id : Text, cursor : ?AssetPaging.Cursor, limit : Nat) : async AssetPaging.Result {
@@ -580,8 +616,8 @@ persistent actor class Main(governorInit : Principal) = this {
       if (caller.isAnonymous()) return #Err("Authenticated caller required");
       if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
       if (limit == 0 or limit > 60 or not valid(club_id)) return #Err("Invalid media page request");
-      let member = await* readGalleryMembership(caller, club_id);
-      assetPage(caller, club_id, cursor, limit, member)
+      let access = await* readGalleryMembership(caller, club_id);
+      assetPage(caller, club_id, cursor, limit, access)
     } finally { removalReceiver.leave(caller) }
   };
 
@@ -766,7 +802,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try { await admitAccount(caller); auth(caller);
       if (ids.size() > 300) return #Err("Too many assets");
       let authority = galleryClubAuthority;
-      let memberships = Map.empty<Text, Bool>();
+      let memberships = Map.empty<Text, GalleryAccess>();
       for (id in ids.values()) { switch (assets.find(func a = a.id == id)) {
         case (?a) {
           if (galleryAssetAvailable(a, nowMs()) and not isFenced(a.club_id) and not hasDirectAssetAccess(caller, a) and memberships.get(a.club_id) == null) {
@@ -778,7 +814,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (galleryClubAuthority != authority or removalReceiver.denied(caller)) return #Err("Gallery authorization changed");
       #Ok(ids.filterMap(func id {
         let ?a = assets.find(func a = a.id == id) else return null;
-        if (isFenced(a.club_id) or not visibleAsset(caller, a, memberships.get(a.club_id) == ?true)) return null;
+        if (isFenced(a.club_id) or not visibleAsset(caller, a, memberships.get(a.club_id) ?? noGalleryAccess())) return null;
         ?(id, galleryViewCounts.get(id) ?? 0)
       }))
     } finally { removalReceiver.leave(caller) }
@@ -787,7 +823,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (galleryVaultAuthority != ?caller) return #Err("Vault authority required");
     await admitAccount(user);
     let asset = assets.find(func a = a.id == asset_id and not a.deleted) ?? return #Err("Asset not found");
-    if (not (asset.expires_at_ms > nowMs() and (asset.owner.equal(user) or isGovernor(user) or asset.visibility == "public" or isClubMember(user, asset.club_id))) or assetFenced(asset_id) or galleryVaultAuthority != ?caller) return #Err("Asset access required");
+    if (not (asset.expires_at_ms > nowMs() and (asset.owner.equal(user) or isGovernor(user) or asset.visibility == "public" or canView(user, asset))) or assetFenced(asset_id) or galleryVaultAuthority != ?caller) return #Err("Asset access required");
     #Ok(asset)
   };
   public shared ({ caller }) func remove_gallery_asset(asset_id : Text, mode : Text) : async { #Ok : { vault_updated : Bool }; #Err : Text } {
@@ -1097,8 +1133,8 @@ persistent actor class Main(governorInit : Principal) = this {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (caller.isAnonymous() or isFenced(club_id) or not valid(club_id)) return [];
-    let member = await* readGalleryMembership(caller, club_id);
-    assets.filter(func a = a.club_id == club_id and visibleAsset(caller, a, member))
+    let access = await* readGalleryMembership(caller, club_id);
+    assets.filter(func a = a.club_id == club_id and visibleAsset(caller, a, access))
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1131,7 +1167,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     let ?card = galleryChatCards.find(func row = row.id == card_id) else return null;
-    if (not (await* readGalleryMembership(caller, card.club_id))) return null;
+    if (not (await* readGalleryMembership(caller, card.club_id)).member) return null;
     galleryChatCards.find(func row = row.id == card_id and row.club_id == card.club_id)
   
     } finally { removalReceiver.leave(caller) };
@@ -1142,7 +1178,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (not valid(club_id) or not (await* readGalleryMembership(caller, club_id))) return [];
+    if (not valid(club_id) or not (await* readGalleryMembership(caller, club_id)).member) return [];
     galleryChatCards.filter(func card = card.club_id == club_id and card.team_id == team_id)
   
     } finally { removalReceiver.leave(caller) };
