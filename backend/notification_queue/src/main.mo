@@ -2475,15 +2475,15 @@ persistent actor class Main(governorInit : Principal) = this {
   // Not touched: governor (governor variable itself), workers (worker wiring),
   // Lease.owner (always a worker principal), messagingDomainCanister
   // (canister wiring), chat_notified_messages (message ids, not identities).
-  public shared ({ caller }) func rekey_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
-    if (removalReceiver.denied(old) or removalReceiver.denied(new)) return #err("Account removal fenced");
-    rekeyImpl(caller, old, new, dry_run, false)
+  public shared ({ caller }) func rekey_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+    if (removalReceiver.denied(old) or removalReceiver.denied(new_principal)) return #err("Account removal fenced");
+    rekeyImpl(caller, old, new_principal, dry_run, false)
   };
 
   // Same as rekey_principal, but allowed when the new sign-in ID already has data:
   // both IDs' records end up under the new one (keyed duplicates keep the new row).
-  public shared ({ caller }) func merge_principal(old : Principal, new : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
-    rekeyImpl(caller, old, new, dry_run, true)
+  public shared ({ caller }) func merge_principal(old : Principal, new_principal : Principal, dry_run : Bool) : async { #ok : Nat; #err : Text } {
+    rekeyImpl(caller, old, new_principal, dry_run, true)
   };
 
   func rekeyImpl(caller : Principal, old : Principal, new : Principal, dry_run : Bool, allowMerge : Bool) : { #ok : Nat; #err : Text } {

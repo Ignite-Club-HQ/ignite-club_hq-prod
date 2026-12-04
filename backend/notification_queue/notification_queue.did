@@ -337,11 +337,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    native_push_configuration: () ->
     (record {
        enabled: bool;
@@ -443,11 +443,11 @@ type Main =
                                   Err: text;
                                   Ok;
                                 });
-   rekey_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    remove_device_tokens: (user: text, tokens: vec text) ->
     (DeviceTokenCountResult);
    request_browser_push_test: (id: text) -> (variant {

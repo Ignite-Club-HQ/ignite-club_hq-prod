@@ -1179,6 +1179,11 @@ type Main =
        Err: text;
        Ok: Receipt;
      });
+   send_dm_vetkeys_with_reply: (id: text, envelope: Envelope, reply_id:
+    text) -> (variant {
+                Err: text;
+                Ok: Receipt;
+              });
    send_message: (conversation_id: text, body: text, idempotency_key:
     text, attachment: opt Attachment, reply_to_id: opt text) ->
     (variant {
@@ -1245,6 +1250,13 @@ type Main =
                             Err: text;
                             Ok: Row;
                           });
+   set_dm_vetkeys_reaction_with_notice: (id: text, message_id: text,
+    revision: nat64, ciphertext: blob) ->
+    (variant {
+       Conflict;
+       Err: text;
+       Ok: Row;
+     });
    set_group_join_policy: (conversation_id: text, join_policy: text,
     category: opt text) -> (variant {
                               Err: text;
