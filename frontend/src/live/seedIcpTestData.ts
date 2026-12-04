@@ -14,7 +14,8 @@ import { registerLiveAsset, setLiveAssetScope } from "./features/media";
 import { registerLiveVaultFile } from "./features/vault";
 import { tryUploadMediaToBlobStore } from "./mediaUpload";
 import { connectLiveMessagingDomain } from "./domains";
-import { icpCtx } from "@/lib/icpClubTeamLookup";
+import { withFeatureBackend, type FeatureBackendContext } from "./featureRouter";
+import { writeOnce } from "./clubScope";
 
 export interface SeedOptions {
   clubName: string;
@@ -147,23 +148,30 @@ function makePhoto(label: string, hue: number): Promise<File> {
   );
 }
 
-export async function seedIcpTestData(opts: SeedOptions): Promise<{ clubId: string; failures: string[]; total: number; summary: string }> {
+export function seedIcpTestData(opts: SeedOptions): Promise<{ clubId: string; failures: string[]; total: number; summary: string }> {
+  const scope = opts.existingClubId ? writeOnce({ clubId: opts.existingClubId }) : { newClubId: crypto.randomUUID() };
+  return withFeatureBackend("membership", {
+    supabase: async () => { throw new Error("ICP test data requires an Internet Identity sign-in"); },
+    icp: ctx => seedClubData(ctx, opts, scope),
+  }, scope);
+}
+
+async function seedClubData(ctx: FeatureBackendContext, opts: SeedOptions, scope: { clubId: string } | { newClubId: string }) {
   seedFailures.length = 0;
-  const ctx = await icpCtx();
   const me: Principal = ctx.identity.getPrincipal();
   const step = opts.onProgress;
 
-  const real = !!opts.existingClubId;
+  const real = "clubId" in scope;
   const teamNames = real ? REAL_TEAMS : TEAMS;
   const lines = real ? REAL_LINES : LINES;
   let clubId: string;
-  if (opts.existingClubId) {
-    clubId = opts.existingClubId;
+  if ("clubId" in scope) {
+    clubId = scope.clubId;
   } else {
     step("Creating club", 0, 1);
     const club = await createLiveClub(
       ctx,
-      crypto.randomUUID(),
+      scope.newClubId,
       opts.clubName,
       `${opts.clubName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${Date.now().toString(36)}`,
       "Synthetic club for testing",
@@ -297,7 +305,7 @@ export async function seedIcpTestData(opts: SeedOptions): Promise<{ clubId: stri
         step("Adding chat images", ci, chats.length);
         const file = await makePhoto(`Chat photo ${ci + 1}`, (ci * 90 + 30) % 360);
         const storagePath = `clubs/${clubId}/chat/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
-        const up = await tryUploadMediaToBlobStore({ storagePath, file, mime: "image/jpeg" });
+        const up = await tryUploadMediaToBlobStore({ context: ctx, storagePath, file, mime: "image/jpeg" });
         if (!up) throw new Error("Media upload canisters are not configured");
         await sendLiveMessage(ctx, c.id, " ", crypto.randomUUID(), {
           kind: "image",
@@ -334,7 +342,7 @@ export async function seedIcpTestData(opts: SeedOptions): Promise<{ clubId: stri
     try {
       const file = await makePhoto(real ? (i % 2 ? `Match day vs ${OPPONENTS[i % OPPONENTS.length]}` : `Training ${i + 1}`) : `Test photo ${i + 1}`, (i * 47) % 360);
       const storagePath = `clubs/${clubId}/${Date.now()}-${Math.random().toString(36).slice(2, 10)}.jpg`;
-      const up = await tryUploadMediaToBlobStore({ storagePath, file, mime: "image/jpeg" });
+      const up = await tryUploadMediaToBlobStore({ context: ctx, storagePath, file, mime: "image/jpeg" });
       if (!up) throw new Error("Media upload canisters are not configured");
       const asset = await registerLiveAsset(ctx, {
         clubId, kind: "photo", mime: "image/jpeg", checksum: up.blobRef.content_hash,
@@ -359,7 +367,7 @@ export async function seedIcpTestData(opts: SeedOptions): Promise<{ clubId: stri
       const blob = f.kind === "pdf" ? makePdf(f.title, f.lines) : new Blob([f.lines.join("\n")], { type: "text/csv" });
       const file = new File([blob], f.name, { type: blob.type });
       const storagePath = `clubs/${clubId}/vault/${Date.now()}-${f.name.replace(/[^A-Za-z0-9.]+/g, "_")}`;
-      const up = await tryUploadMediaToBlobStore({ storagePath, file, mime: file.type, lock: "own" });
+      const up = await tryUploadMediaToBlobStore({ context: ctx, storagePath, file, mime: file.type, lock: "own" });
       if (!up) throw new Error("Media upload canisters are not configured");
       await registerLiveVaultFile(ctx, crypto.randomUUID(), "", clubId, null, f.name, up.url, file.size, file.type, false, up.blobRef as any);
       fOk++;
