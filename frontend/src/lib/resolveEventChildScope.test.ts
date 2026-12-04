@@ -13,6 +13,7 @@ const backendMocks = vi.hoisted(() => ({
   assignments: vi.fn(),
   piiNames: vi.fn(),
   supabaseTables: [] as string[],
+  groups: [] as unknown[],
 }));
 
 /** Minimal PostgREST-ish stub: filters are applied over the in-memory tables. */
@@ -43,8 +44,17 @@ vi.mock("@/live/loadBackendRouting", () => ({
   isFeatureRoutedToIcp: () => backendMocks.mode === "icp",
 }));
 vi.mock("@/live/featureRouter", () => ({
-  withFeatureBackend: (_feature: string, providers: { supabase: () => unknown; icp: (ctx: unknown) => unknown }) =>
-    backendMocks.mode === "icp" ? providers.icp(backendMocks.context) : providers.supabase(),
+  withFeatureBackend: async (
+    _feature: string,
+    providers: { supabase: () => unknown; icp: (ctx: unknown) => unknown },
+    scope?: { everyGroup?: true; merge?: (parts: unknown[]) => unknown },
+  ) => {
+    if (backendMocks.mode !== "icp") return providers.supabase();
+    if (scope?.everyGroup && backendMocks.groups.length > 0) {
+      return scope.merge!(await Promise.all(backendMocks.groups.map((ctx) => providers.icp(ctx))));
+    }
+    return providers.icp(backendMocks.context);
+  },
 }));
 vi.mock("@/live/features/events", () => ({
   getLiveMyChildren: (...args: unknown[]) => backendMocks.children(...args),
@@ -91,6 +101,7 @@ beforeEach(() => {
   ]);
   backendMocks.piiNames.mockReset().mockResolvedValue(new Map([["kidA", "A"], ["kidB", "B"]]));
   backendMocks.supabaseTables = [];
+  backendMocks.groups = [];
 });
 
 describe("resolveRsvpChildren", () => {
@@ -152,7 +163,7 @@ describe.runIf(backendMocks.mode === "icp")("ICP child RSVP scope", () => {
       event: { ...base, target_team_ids: ["t1"] },
       userId: "principal-me",
     });
-    expect(out).toEqual([{ id: "kidA", name: "A", parent_id: "principal-me", teamIds: ["t1"] }]);
+    expect(out).toEqual([{ id: "kidA", name: "A", parent_id: "principal-me" }]);
     expect(backendMocks.children).toHaveBeenCalledWith(backendMocks.context);
     expect(backendMocks.assignments).toHaveBeenCalledWith(backendMocks.context, "kidA");
     expect(backendMocks.piiNames).toHaveBeenCalledWith(
@@ -163,6 +174,28 @@ describe.runIf(backendMocks.mode === "icp")("ICP child RSVP scope", () => {
       "RSVP child names",
     );
     expect(backendMocks.supabaseTables).toEqual([]);
+  });
+
+  it("finds a child stored in another club group for a team event", async () => {
+    const groupA = { identity: {}, target: { alias: "group-a" } };
+    const groupB = { identity: {}, target: { alias: "group-b" } };
+    backendMocks.groups = [groupA, groupB];
+    backendMocks.children.mockImplementation(async (ctx: unknown) =>
+      ctx === groupB ? [{ id: "teddy", parent_id: ["principal-me"] }] : []);
+    backendMocks.assignments.mockImplementation(async () => [{ team_id: "team-1" }]);
+    backendMocks.piiNames.mockResolvedValue(new Map([["teddy", "Teddy"]]));
+    const out = await resolveRsvpChildren({ event: { ...base, team_id: "team-1" }, userId: "principal-me" });
+    expect(out).toEqual([{ id: "teddy", name: "Teddy", parent_id: "principal-me" }]);
+  });
+
+  it("does not show a child from another group who is on a different team", async () => {
+    const groupB = { identity: {}, target: { alias: "group-b" } };
+    backendMocks.groups = [backendMocks.context, groupB];
+    backendMocks.children.mockImplementation(async (ctx: unknown) =>
+      ctx === groupB ? [{ id: "teddy", parent_id: ["principal-me"] }] : []);
+    backendMocks.assignments.mockImplementation(async () => [{ team_id: "team-2" }]);
+    const out = await resolveRsvpChildren({ event: { ...base, team_id: "team-1" }, userId: "principal-me" });
+    expect(out).toEqual([]);
   });
 
   it("returns an empty child roster for adults-only events without canister reads", async () => {

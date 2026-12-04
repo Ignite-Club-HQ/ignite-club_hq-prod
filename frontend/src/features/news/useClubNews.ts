@@ -1,16 +1,27 @@
+import { useMemo } from "react";
 import { acrossLists } from "@/live/featureScopes";
 import { mergeListsById } from "@/live/featureRouter";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { writeOnce } from "@/live/clubScope";
 import { readHomeSectionSnapshot, writeHomeSectionSnapshot } from "@/lib/homeSectionSnapshot";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { getLocalLabNewsPost, getLocalLabNewsPosts, getLocalLabTeamList } from "@/lab/fixtureDataLayer";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { listLiveNews, listLiveNewsMulti, listLiveTeams, getLiveTeam } from "@/live/features/club";
+import {
+  deleteLiveNewsPost,
+  getLiveTeam,
+  listLiveNews,
+  listLiveNewsMulti,
+  listLiveTeams,
+  setLiveNewsPostTarget,
+  updateLiveNewsPost,
+} from "@/live/features/club";
 import { getLiveMyRoleGrants, listLiveMembershipClubs } from "@/live/features/membership";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { newsPostKey, NEWS_POST_FRESH_MS } from "./newsQueryKeys";
+import type { NewsAttachment } from "./newsAttachments";
 
 const opt = <T,>(v: [] | [T] | null | undefined): T | null =>
   v && v.length ? v[0] : null;
@@ -28,6 +39,7 @@ function liveNewsPostToRow(post: {
   status: string;
   created_by: { toText?: () => string };
   created_at_ms: bigint;
+  revision?: bigint;
   target_team_ids?: [] | [string[]];
   target_mini_league_id?: [] | [string];
   target_competition_id?: [] | [string];
@@ -54,6 +66,9 @@ function liveNewsPostToRow(post: {
     target_competition_id: opt(post.target_competition_id),
     is_important: post.is_important ?? false,
     published_at: new Date(Number(post.created_at_ms)).toISOString(),
+    // The canister's own write counter; an edit must send it back so a stale
+    // copy can't silently overwrite a newer save.
+    revision: typeof post.revision === "bigint" ? Number(post.revision) : undefined,
     attachments: (post.attachments ?? []).map((a) => ({
       kind: a.kind === "image" ? "image" : "file",
       url: a.url,
@@ -86,6 +101,8 @@ export interface ClubNewsRow {
   target_competition_id?: string | null;
   is_important: boolean;
   published_at: string;
+  /** Canister write counter (ICP posts only); used for conflict-safe edits. */
+  revision?: number;
   attachments?: unknown;
 }
 
@@ -482,4 +499,147 @@ export function useTeamNamesByIds(teamIds?: string[] | null, clubIdHint?: string
     enabled: ids.length > 0,
     staleTime: 5 * 60 * 1000,
   });
+}
+
+/**
+ * Whether the viewer may edit or delete this post. Both backends enforce this
+ * server-side (club admins for club news, competition admins for competition
+ * news); this only decides whether the controls are offered at all.
+ */
+export function canManageNewsPost(
+  post: ClubNewsRow | null | undefined,
+  access: {
+    publishableClubs: Array<{ id: string }>;
+    publishableCompetitions: Array<{ id: string }>;
+  },
+): boolean {
+  if (!post) return false;
+  if (access.publishableClubs.some((club) => club.id === post.club_id)) return true;
+  const competitionId = post.target_competition_id;
+  return (
+    !!competitionId &&
+    access.publishableCompetitions.some((competition) => competition.id === competitionId)
+  );
+}
+
+export function useCanManageNewsPost(post: ClubNewsRow | null | undefined) {
+  const { data: publishableClubs = [] } = useNewsPublishableClubs();
+  const { data: publishableCompetitions = [] } = useNewsPublishableCompetitions();
+  return useMemo(
+    () => canManageNewsPost(post, { publishableClubs, publishableCompetitions }),
+    [post, publishableClubs, publishableCompetitions],
+  );
+}
+
+/** Everything an edited post can change. */
+export interface ClubNewsEditPayload {
+  title: string;
+  content: string;
+  imageUrl: string | null;
+  targetTeamIds: string[] | null;
+  targetMiniLeagueId: string | null;
+  targetCompetitionId: string | null;
+  isImportant: boolean;
+  sendPush: boolean;
+  attachments: NewsAttachment[];
+}
+
+/**
+ * Save an edited post in place. The canister needs the post's own revision so a
+ * stale editor cannot silently overwrite a newer save; Supabase enforces the
+ * same authorisation through RLS.
+ */
+export async function saveClubNewsPostEdit(
+  post: ClubNewsRow,
+  payload: ClubNewsEditPayload,
+): Promise<string> {
+  let wentToCanister = false;
+  const data = await withFeatureBackend(
+    "news",
+    {
+      supabase: async () => {
+        const { data, error } = await supabase
+          .from("club_news")
+          .update({
+            title: payload.title,
+            content: payload.content,
+            image_url: payload.imageUrl,
+            target_team_ids: payload.targetTeamIds,
+            target_mini_league_id: payload.targetMiniLeagueId,
+            target_competition_id: payload.targetCompetitionId,
+            is_important: payload.isImportant,
+            attachments: payload.attachments as unknown as never,
+          })
+          .eq("id", post.id)
+          .select("id")
+          .single();
+        if (error) throw error;
+        return data;
+      },
+      icp: async (ctx) => {
+        wentToCanister = true;
+        const updated = await updateLiveNewsPost(
+          ctx,
+          post.id,
+          payload.title,
+          payload.content,
+          "published",
+          {
+            targetTeamIds: payload.targetTeamIds,
+            targetMiniLeagueId: payload.targetMiniLeagueId,
+            targetCompetitionId: payload.targetCompetitionId,
+            sendPush: payload.sendPush,
+            isImportant: payload.isImportant,
+            imageUrl: payload.imageUrl,
+            attachments: payload.attachments.map((a) => ({
+              kind: a.kind,
+              url: a.url,
+              name: a.name,
+              size: a.size ?? 0,
+              mimeType: a.mimeType ?? null,
+              anchor: a.anchor ?? null,
+            })),
+          },
+          post.revision ?? 1,
+        );
+        // Keep the audience registry in step with the stored post, exactly as
+        // the create path does.
+        if (payload.targetCompetitionId) {
+          await setLiveNewsPostTarget(ctx, post.id, "competition", payload.targetCompetitionId);
+        } else if (payload.targetMiniLeagueId) {
+          await setLiveNewsPostTarget(ctx, post.id, "mini_league", payload.targetMiniLeagueId);
+        }
+        return { id: updated.id };
+      },
+    },
+    writeOnce({ clubId: post.club_id }),
+  );
+
+  // Push only when the author asks for it: an edit must not re-notify an
+  // audience that has already seen the post.
+  if (!wentToCanister && payload.sendPush) {
+    const { error } = await supabase.rpc("notify_club_news", {
+      _news_id: post.id,
+      _send_push: true,
+    });
+    if (error) console.warn("[ClubNews] notify after edit failed", error.message);
+  }
+  return data.id;
+}
+
+/** Remove a post for everyone. The backend decides who is allowed to do this. */
+export async function deleteClubNewsPost(post: ClubNewsRow): Promise<void> {
+  await withFeatureBackend(
+    "news",
+    {
+      supabase: async () => {
+        const { error } = await supabase.from("club_news").delete().eq("id", post.id);
+        if (error) throw error;
+      },
+      icp: async (ctx) => {
+        await deleteLiveNewsPost(ctx, post.id);
+      },
+    },
+    writeOnce({ clubId: post.club_id }),
+  );
 }

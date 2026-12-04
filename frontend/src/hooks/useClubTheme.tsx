@@ -163,6 +163,7 @@ const clearAllThemeCSS = () => {
   root.style.removeProperty("--border");
   root.style.removeProperty("--input");
   root.style.removeProperty("--muted");
+  root.style.removeProperty("--muted-foreground");
   root.style.removeProperty("--popover");
   root.style.removeProperty("--popover-foreground");
   // Reset throttle signature so next applyThemeCSS will run
@@ -237,15 +238,16 @@ const applyThemeCSS = (theme: ClubTheme | null, isDarkMode: boolean) => {
   if (!isDarkMode && primary) {
     const h = primary.h;
     // Soft blue-grey/cool tinted page background
-    root.style.setProperty("--background", `${h} 12% 95%`);
+    root.style.setProperty("--background", `${h} 6% 96.5%`);
     // Cards slightly whiter than page background for separation
-    root.style.setProperty("--card", `${h} 8% 99%`);
+    root.style.setProperty("--card", `0 0% 100%`);
     root.style.setProperty("--card-foreground", `${h} 10% 10%`);
     // Subtly clearer borders
-    root.style.setProperty("--border", `${h} 14% 82%`);
-    root.style.setProperty("--input", `${h} 14% 82%`);
+    root.style.setProperty("--border", `${h} 8% 86%`);
+    root.style.setProperty("--input", `${h} 8% 84%`);
     // Tinted muted backgrounds
-    root.style.setProperty("--muted", `${h} 10% 91%`);
+    root.style.setProperty("--muted", `${h} 6% 92%`);
+    root.style.setProperty("--muted-foreground", `${h} 8% 33%`);
     root.style.setProperty("--popover", `${h} 8% 98%`);
     root.style.setProperty("--popover-foreground", `${h} 10% 10%`);
   } else {
@@ -256,6 +258,7 @@ const applyThemeCSS = (theme: ClubTheme | null, isDarkMode: boolean) => {
     root.style.removeProperty("--border");
     root.style.removeProperty("--input");
     root.style.removeProperty("--muted");
+    root.style.removeProperty("--muted-foreground");
     root.style.removeProperty("--popover");
     root.style.removeProperty("--popover-foreground");
   }

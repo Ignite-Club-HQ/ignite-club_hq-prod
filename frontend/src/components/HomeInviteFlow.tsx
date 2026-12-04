@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, Suspense } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Loader2, Trophy, UserPlus, Users, Shield } from "lucide-react";
@@ -281,7 +282,7 @@ export default function HomeInviteFlow({ open, onOpenChange }: HomeInviteFlowPro
 
   const allTeams = invitables?.teams || [];
   const clubs = invitables?.clubs || [];
-  const allLeagues = invitables?.miniLeagues || [];
+  const allLeagues = MINI_LEAGUES_ENABLED ? invitables?.miniLeagues || [] : [];
   const allCompetitions = invitables?.competitions || [];
 
   // Filter by effective club
@@ -545,7 +546,7 @@ export default function HomeInviteFlow({ open, onOpenChange }: HomeInviteFlowPro
                       {([
                         { k: "all" as const, label: "All", count: totalFiltered },
                         { k: "team" as const, label: "Teams", count: kindCounts.team },
-                        { k: "mini_league" as const, label: "Mini-leagues", count: kindCounts.mini_league },
+                        ...(MINI_LEAGUES_ENABLED ? [{ k: "mini_league" as const, label: "Mini-leagues", count: kindCounts.mini_league }] : []),
                         { k: "competition" as const, label: "Competitions", count: kindCounts.competition },
                       ])
                         .filter(c => c.k === "all" || c.count > 0)

@@ -20,7 +20,7 @@ export function HomeClubWelcome({ userId, canManageBanner, clubHasPro, actions, 
   return <>
     <HomeWelcomeSection key={`${props.activeClubId ?? "my-ignite"}:${banner.data?.imageUrl ?? "none"}:${banner.data?.enabled ?? false}`} {...props} bannerUrl={homeBannerImage(props.activeClubId, banner.data, clubHasPro)} actions={
       <div className="flex shrink-0 items-center gap-1">
-        {canManageBanner && <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Club Home banner" title="Club Home banner" onClick={() => setEditing(true)}><ImagePlus className="h-4 w-4" /></Button>}
+        {canManageBanner && <Button variant="ghost" size="icon" className="home-banner-control h-8 w-8 rounded-full" aria-label="Club Home banner" title="Club Home banner" onClick={() => setEditing(true)}><ImagePlus className="h-4 w-4" /></Button>}
         {actions}
       </div>
     } />

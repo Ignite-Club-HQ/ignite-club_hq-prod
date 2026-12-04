@@ -1,4 +1,5 @@
 import { Suspense, type ComponentProps } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { ContactClubButton } from "@/components/ContactClubButton";
 import { ContactCompetitionAdminsList } from "@/components/competitions/ContactCompetitionAdminsButton";
 import { HomeQuickActionsFab } from "@/components/HomeQuickActionsFab";
@@ -210,7 +211,7 @@ export function HomeDashboardOverview({
             readOnlyTeams={readOnlyTeams}
             onOpenPitchBoard={onOpenPitchBoard}
           />
-          <MiniLeagueGameWidgets activeClubFilter={activeClubFilter} />
+          {MINI_LEAGUES_ENABLED && <MiniLeagueGameWidgets activeClubFilter={activeClubFilter} />}
           {userId && (
             <Suspense fallback={null}>
               <AccountRecoveryBanner

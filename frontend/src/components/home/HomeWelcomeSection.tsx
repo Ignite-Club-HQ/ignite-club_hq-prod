@@ -30,7 +30,7 @@ export function HomeWelcomeSection({
   const kicker = activeClubName ? (
     <p
       className={`truncate text-[11px] font-semibold uppercase tracking-[0.08em] ${
-        showBanner ? "home-banner-muted" : "text-primary/80"
+        showBanner ? "home-banner-accent" : "text-primary/80"
       }`}
     >
       {activeClubName}
@@ -42,7 +42,7 @@ export function HomeWelcomeSection({
     <Link
       to={`/clubs/${activeClubId}`}
       className={`inline-flex items-center gap-0.5 text-[13px] font-medium transition-opacity hover:opacity-80 ${
-        showBanner ? "home-banner-foreground" : "text-primary"
+        showBanner ? "home-banner-accent" : "text-primary"
       }`}
     >
       View club <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -51,17 +51,17 @@ export function HomeWelcomeSection({
 
   if (showBanner && signedUrl) {
     return (
-      <section className="relative overflow-hidden rounded-2xl" data-testid="home-welcome">
+      <section className="relative overflow-hidden rounded-2xl border border-border/70 dark:border-transparent" data-testid="home-welcome">
         <img src={signedUrl} alt="" className="absolute inset-0 h-full w-full object-cover" onError={() => setImageFailed(true)} />
         <div className="home-banner-overlay absolute inset-0" aria-hidden="true" />
-        <div className="relative flex min-h-[132px] items-end justify-between gap-3 p-4">
+        <div className="relative flex min-h-[116px] items-end justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             {kicker}
-            <h1 className="home-banner-foreground text-[22px] font-semibold leading-tight">{greeting}</h1>
+            <h1 className="home-banner-foreground text-[20px] font-semibold leading-tight">{greeting}</h1>
             <p className="home-banner-muted mt-0.5 text-[13px]">{subtitle}</p>
-            <div className="mt-2">{viewClub}</div>
+            <div className="mt-1.5">{viewClub}</div>
           </div>
-          <div className="home-banner-foreground shrink-0">{actions}</div>
+          <div className="shrink-0">{actions}</div>
         </div>
       </section>
     );
@@ -69,7 +69,7 @@ export function HomeWelcomeSection({
 
   return (
     <section
-      className="rounded-2xl bg-primary/[0.07] px-4 py-4 dark:bg-primary/[0.10]"
+      className="rounded-2xl bg-primary/[0.07] px-4 py-3.5 dark:bg-primary/[0.10]"
       data-testid="home-welcome"
     >
       <div className="flex items-start justify-between gap-3">

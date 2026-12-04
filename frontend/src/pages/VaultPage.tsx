@@ -1,3 +1,4 @@
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { useState, useMemo, useCallback, useRef, useEffect, Suspense } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
@@ -373,7 +374,7 @@ function SupabaseVaultPage() {
         return filtered;
       }
     },
-    enabled: currentView.type === "club" && !!user,
+    enabled: MINI_LEAGUES_ENABLED && currentView.type === "club" && !!user,
   });
 
   const getCurrentFolderId = () => {

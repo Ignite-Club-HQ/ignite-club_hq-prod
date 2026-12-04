@@ -1,3 +1,4 @@
+import { FILTER_CHIP_ACTIVE, FILTER_CHIP_BASE, FILTER_CHIP_INACTIVE } from "@/lib/filterChip";
 import { Fragment, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { Building2, Check, MessageCircle, Search, WifiOff } from "lucide-react";
@@ -186,10 +187,10 @@ export function MessagesInboxSections({
                       style={activeStyle}
                       aria-pressed={active}
                       aria-label={showCount ? `${chip.label}, ${chip.unread} unread` : chip.label}
-                      className={`shrink-0 inline-flex items-center gap-2 px-4 h-10 min-h-[40px] rounded-full text-sm border transition-colors touch-manipulation ${
+                      className={`${FILTER_CHIP_BASE} ${
                         active
-                          ? `font-semibold ${hasActiveAccent ? "" : "bg-primary text-primary-foreground border-primary"}`
-                          : `${showCount ? "font-semibold text-foreground" : "font-medium text-muted-foreground"} bg-background border-border hover:text-foreground`
+                          ? hasActiveAccent ? "font-semibold" : FILTER_CHIP_ACTIVE
+                          : showCount ? `${FILTER_CHIP_INACTIVE} font-semibold text-foreground` : FILTER_CHIP_INACTIVE
                       }`}
                     >
                       <span>{chip.label}</span>

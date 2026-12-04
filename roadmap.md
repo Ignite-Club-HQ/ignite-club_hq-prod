@@ -1,5 +1,12 @@
 # Roadmap
 
+## Editable Club News posts — 4 December 2026
+- [x] Offer Edit and Delete on the article page only to the post's own manager (a club admin for club news, the competition admin for competition news); both backends still enforce the write server-side.
+- [x] Editing reuses the existing composer: it saves the same post in place, keeps its photos and files, sends the canister the post's own revision, and does not re-notify an audience that has already seen the post unless the author asks.
+- [x] Deleting asks for confirmation, removes the post for everyone and returns to the previous screen.
+- [x] 47 news, composer, filter and Home checks pass in both backend modes; product type check and preview build pass. Fixed a pre-existing filter bug that read the mini-league list before it existed.
+- [ ] Signed-in edit/delete acceptance on a real post: unavailable because the user-managed backend cannot provide a member session here.
+
 ## Production structural-check repair — 3 December 2026
 - [x] Reproduce run 47085503625 locally: the two new DEV-pinned Home banner migrations were absent from the complete release inventory.
 - [x] Registered both exact source fingerprints as held, retained all existing production approvals, and passed 60 structural checks plus 29 source/publication-gate checks. The exact offline workflow inventory reports 66 originals, 20 candidates and 46 held. No PROD deployment or migration authorization.
@@ -941,3 +948,23 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Verify account-runtime A/B/A isolation and offline real-WASM two-account switching in one persistent browser: separate sealed keys, five exact ciphertext-only messages, restored history, signed-out connection refusal, no codes and no repeated established setup. Twelve phone-emulated Chromium groups pass; real DEV sign-in is not claimed.
 - [x] Document one-device setup and retain the real-account/physical-phone acceptance hold; no PROD or native changes.
 - [ ] Real two-account same-browser DEV send/readback: requires Paul's existing Internet Identity sessions and phone; deployment of the no-code return correction also needs verification.
+
+## Production Home banner repair
+- [x] Prepare and apply release-safe banner structures on DEV with Pro-only, assigned-club-admin-only write/upload permissions; keep DEV-pinned originals held and register the new sources for existing PROD promotion.
+- [x] Rehearse both exact generated migrations and original DEV-schema compatibility on disposable PostgreSQL; pass access and structural release regressions, with no added security findings.
+- [ ] PROD promotion and signed-in phone upload acceptance: awaiting owner-approved main-to-prod release via the existing pipeline; PROD credentials and member sessions are unavailable in this sandbox. Do not replay held DEV SQL or copy live data.
+
+## Next Up compact visual redesign
+- [x] Refine event date/header, semantic RSVP indicators and compact accessible controls without changing attendance logic or other Home sections.
+- [x] Validate dates/timezones and RSVP regressions in both backend modes; verify actual presentation and touch swipes at four widths, both appearances and custom club colours in an offline browser fixture. PROD unchanged.
+- [ ] Physical iOS/Android and authenticated save/reopen acceptance: requires member sessions and physical phones, unavailable in this sandbox; see docs/next-up-design-validation-2026-12-03.md.
+
+## Next Up stable carousel height
+- [x] Replace selected-card resizing with shared responsive heights, reserved two-line details and bottom-anchored, bounded family controls; match loading/pagination space.
+- [x] Verify stable positions across swipes, responses, household expansion, missing details, loading and enlarged text: 24 Chromium combinations and 29 regressions per mode passed; preserve all attendance logic and PROD. Physical-phone/signed-in acceptance remains covered by the existing Next Up acceptance task above.
+
+## Next Up aligned participant controls
+- [x] Replace expanded household answers with a child-first individual participant selector; retain self/child saves.
+- [x] Give cards compact equal heights and aligned RSVP buttons, with concise duties and attendance summaries.
+- [x] Run focused regressions and inspect rendered mobile light/dark/custom-theme cards; keep PROD unchanged.
+- [ ] Signed-in DEV phone save/reopen acceptance: member sessions and physical phones unavailable; see docs/next-up-aligned-rsvp-validation-2026-12-04.md.

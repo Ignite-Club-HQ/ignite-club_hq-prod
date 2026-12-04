@@ -1,4 +1,5 @@
 import { useState, useMemo, useRef, useEffect } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ClubSetupProgressCard } from "@/components/club/ClubSetupProgressCard";
 import ClubLinksManager from "@/components/clubs/ClubLinksManager";
@@ -2040,7 +2041,7 @@ export default function ClubDetailPage() {
       })()}
 
       {/* Mini Leagues Section - Ignite Football Pro clubs only, hidden for class-mode clubs */}
-      {isSoccerClub && hasProFootball && !club?.class_mode_enabled && (isAdmin || miniLeagues.length > 0) && (
+      {MINI_LEAGUES_ENABLED && isSoccerClub && hasProFootball && !club?.class_mode_enabled && (isAdmin || miniLeagues.length > 0) && (
         <ClubMiniLeaguesSection clubId={id!} isAdmin={isAdmin} miniLeagues={miniLeagues} />
       )}
 

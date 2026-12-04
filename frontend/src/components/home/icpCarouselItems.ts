@@ -16,6 +16,7 @@ export interface TeamOrLeague {
   isOnTrial?: boolean;
   /** For competition cards: comma-separated list of the user's teams entered */
   competitionTeamsLabel?: string;
+  competitionTeamCount?: number;
 }
 
 

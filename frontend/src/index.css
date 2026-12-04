@@ -55,10 +55,10 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --safe-area-bottom: env(safe-area-inset-bottom, 0px);
     
     /* Warmer, slightly off-white with a hint of green undertone for richer light-mode depth */
-    --background: 150 18% 97%;
+    --background: 220 14% 96.5%;
     /* Chat scroller surface — a touch cooler/darker than --background so
        --card bubbles (white) read as elevated and the thread no longer feels flat. */
-    --chat-surface: 160 14% 94%;
+    --chat-surface: 220 13% 94%;
     --foreground: 160 14% 12%;
 
     --card: 0 0% 100%;
@@ -75,12 +75,12 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --primary: 160 84% 32%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 160 20% 90%;
-    --secondary-foreground: 160 40% 20%;
+    --secondary: 220 13% 92%;
+    --secondary-foreground: 220 20% 18%;
 
-    --muted: 160 10% 90%;
+    --muted: 220 13% 92%;
     /* Darkened from 40% → 35% lightness for 4.5:1 on light backgrounds */
-    --muted-foreground: 160 10% 35%;
+    --muted-foreground: 220 9% 33%;
 
     --accent: 160 60% 90%;
     /* Darkened from 30% → 26% for stronger contrast on accent bg */
@@ -89,8 +89,8 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 160 15% 85%;
-    --input: 160 15% 85%;
+    --border: 220 13% 86%;
+    --input: 220 13% 84%;
     --ring: 160 84% 32%;
 
     --radius: 0.75rem;
@@ -115,6 +115,13 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --info: 200 80% 42%;
     --rsvp-selected: 217 76% 44%;
     --rsvp-selected-foreground: 0 0% 100%;
+    /* Next Up response colours are independent of club branding. */
+    --rsvp-going: 152 65% 26%;
+    --rsvp-going-surface: 152 40% 93%;
+    --rsvp-maybe: 36 85% 29%;
+    --rsvp-maybe-surface: 42 80% 94%;
+    --rsvp-declined: 0 48% 38%;
+    --rsvp-declined-surface: 0 40% 96%;
 
     /* Event type accents — premium, semantic, theme-aware */
     --event-game: 32 95% 44%;       /* amber for matches */
@@ -185,6 +192,12 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --info: 200 80% 55%;
     --rsvp-selected: 217 70% 52%;
     --rsvp-selected-foreground: 0 0% 100%;
+    --rsvp-going: 152 55% 70%;
+    --rsvp-going-surface: 152 30% 17%;
+    --rsvp-maybe: 42 80% 72%;
+    --rsvp-maybe-surface: 36 35% 17%;
+    --rsvp-declined: 0 55% 76%;
+    --rsvp-declined-surface: 0 25% 19%;
 
     /* Event type accents — brightened for dark surfaces */
     --event-game: 32 95% 56%;
@@ -212,15 +225,21 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 }
 
 @layer utilities {
-  .home-banner-foreground {
-    color: hsl(var(--home-banner-foreground));
-  }
-  .home-banner-muted {
-    color: hsl(var(--home-banner-foreground) / 0.85);
-  }
+  /* Light mode: soft near-white wash, strongest behind the text, photo clear on the right. */
+  .home-banner-foreground { color: hsl(var(--foreground)); }
+  .home-banner-muted { color: hsl(var(--muted-foreground)); }
+  .home-banner-accent { color: hsl(var(--primary)); }
   .home-banner-overlay {
-    background: hsl(var(--home-banner-overlay) / 0.48);
+    background: linear-gradient(90deg, hsl(var(--background) / 0.96) 0%, hsl(var(--background) / 0.88) 38%, hsl(var(--background) / 0.35) 68%, hsl(var(--background) / 0) 100%);
   }
+  .home-banner-control { background: hsl(var(--background) / 0.85); color: hsl(var(--foreground)); border: 1px solid hsl(var(--border)); }
+  /* Dark mode keeps the photographic treatment. */
+  .dark .home-banner-foreground, .dark .home-banner-accent { color: hsl(var(--home-banner-foreground)); }
+  .dark .home-banner-muted { color: hsl(var(--home-banner-foreground) / 0.85); }
+  .dark .home-banner-overlay {
+    background: linear-gradient(90deg, hsl(var(--home-banner-overlay) / 0.6) 0%, hsl(var(--home-banner-overlay) / 0.3) 55%, hsl(var(--home-banner-overlay) / 0.05) 100%);
+  }
+  .dark .home-banner-control { background: hsl(0 0% 0% / 0.35); color: hsl(var(--home-banner-foreground)); border-color: hsl(0 0% 100% / 0.2); }
   /* M3 perf: skip layout/paint for off-screen media cards. Reserves
      ~640px of vertical space so scroll position stays stable. Remove
      this class from MediaPage cards to revert. */

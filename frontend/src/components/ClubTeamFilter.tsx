@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { Check, ChevronDown, X, Building2, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -61,7 +62,7 @@ interface ClubTeamFilterProps {
 export function ClubTeamFilter({
   clubs,
   teams,
-  miniLeagues = [],
+  miniLeagues: rawMiniLeagues = [],
   selectedClubId,
   selectedTeamId,
   onClubChange,
@@ -77,6 +78,7 @@ export function ClubTeamFilter({
   const [clubDrawerOpen, setClubDrawerOpen] = useState(false);
   const [teamDrawerOpen, setTeamDrawerOpen] = useState(false);
 
+  const miniLeagues = MINI_LEAGUES_ENABLED ? rawMiniLeagues : [];
   const selectedClub = clubs.find((c) => c.id === selectedClubId);
   const selectedMiniLeague = selectedTeamId.startsWith("ml:")
     ? miniLeagues.find((m) => `ml:${m.id}` === selectedTeamId)

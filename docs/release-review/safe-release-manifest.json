@@ -399,6 +399,18 @@
       "sha256": "c87c113427397ad1a1b0114d24ff6c5c74d980f72311f2430690b7cc79493eee",
       "disposition": "hold",
       "reason": "DEV-pinned club Home banner permission changes; requires separately reviewed PROD-specific structural SQL and authorization, never automatic replay"
+    },
+    {
+      "file": "20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql",
+      "sha256": "b036473e0a34cdf44a3cf21fdac90724e551f6e9108177b3a5b0ba57d998ea6c",
+      "disposition": "candidate",
+      "reason": "Paul approved the production banner repair 2026-12-03; release-safe Pro/club-admin structural setup tested in isolated PostgreSQL and applied on DEV. Original DEV-pinned migrations remain held."
+    },
+    {
+      "file": "20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql",
+      "sha256": "22b4c7d32d4fe22cf406166d3363e8cdc2cb0d65c443ad5afd47849f7a773cc5",
+      "disposition": "candidate",
+      "reason": "Paul approved the production banner repair 2026-12-03; release-safe Pro/club-admin structural setup tested in isolated PostgreSQL and applied on DEV. Original DEV-pinned migrations remain held."
     }
   ]
 }

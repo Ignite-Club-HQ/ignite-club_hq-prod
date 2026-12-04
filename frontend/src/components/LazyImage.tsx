@@ -1,3 +1,4 @@
+import { ImageOff, RotateCw } from "lucide-react";
 import { useState, useRef, useEffect } from "react";
 import { useSignedPhotoUrl, resolveSignedUrl } from "@/hooks/useSignedPhotoUrl";
 import { isVideoUrl } from "@/lib/videoUtils";
@@ -54,6 +55,7 @@ export function LazyImage({ src, alt, className = "", priority = false, thumbWid
   const [isInView, setIsInView] = useState(priority);
   const [retrySrc, setRetrySrc] = useState<string | null>(null);
   const [retryAttempts, setRetryAttempts] = useState(0);
+  const [failed, setFailed] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const prevSrcRef = useRef(safeSrc);
 
@@ -73,6 +75,7 @@ export function LazyImage({ src, alt, className = "", priority = false, thumbWid
       setLqipLoaded(false);
       setRetrySrc(null);
       setRetryAttempts(0);
+      setFailed(false);
       prevSrcRef.current = safeSrc;
     }
   }, [safeSrc]);
@@ -114,7 +117,11 @@ export function LazyImage({ src, alt, className = "", priority = false, thumbWid
   // beyond one retry the placeholder is the better UX.
   const MAX_RETRIES = 1;
   const handleError = async () => {
-    if (retryAttempts >= MAX_RETRIES || !safeSrc) return;
+    if (!safeSrc) return;
+    if (retryAttempts >= MAX_RETRIES) {
+      setFailed(true);
+      return;
+    }
     const attempt = retryAttempts + 1;
     setRetryAttempts(attempt);
     await new Promise((r) => setTimeout(r, 500));
@@ -124,9 +131,41 @@ export function LazyImage({ src, alt, className = "", priority = false, thumbWid
       const bust = `${transformed}${transformed.includes("?") ? "&" : "?"}r=${Date.now()}`;
       setRetrySrc(bust);
     } catch {
-      // give up silently — placeholder will remain
+      setFailed(true);
     }
   };
+
+  // Manual retry: fetch a fresh signed URL once more on request.
+  const handleManualRetry = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setFailed(false);
+    setIsLoaded(false);
+    try {
+      const fresh = await resolveSignedUrl(safeSrc);
+      const transformed = applyImageTransform(fresh, thumbWidth);
+      setRetrySrc(`${transformed}${transformed.includes("?") ? "&" : "?"}r=${Date.now()}`);
+    } catch {
+      setFailed(true);
+    }
+  };
+
+  if (failed) {
+    return (
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-muted text-muted-foreground" role="status">
+        <ImageOff className="h-6 w-6" aria-hidden="true" />
+        <span className="text-xs">Couldn't load this photo</span>
+        <button
+          type="button"
+          onClick={handleManualRetry}
+          onTouchStart={(e) => e.stopPropagation()}
+          className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground hover:bg-accent"
+        >
+          <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   return (
     <>

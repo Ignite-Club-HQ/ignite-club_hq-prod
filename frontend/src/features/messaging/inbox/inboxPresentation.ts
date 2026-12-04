@@ -11,10 +11,11 @@ const TYPE_ACCENT_HSL: Record<string, string | undefined> = {
   support: undefined,
 };
 
-export function conversationTypeAccentStyle(type: string): CSSProperties | undefined {
+export function conversationTypeAccentStyle(type: string, unread = true): CSSProperties | undefined {
   const hue = TYPE_ACCENT_HSL[type];
+  // Read rows keep a quiet category hint; unread rows keep the full accent.
   return hue
-    ? { borderLeftWidth: 3, borderLeftStyle: "solid", borderLeftColor: `hsl(${hue})` }
+    ? { borderLeftWidth: unread ? 3 : 2, borderLeftStyle: "solid", borderLeftColor: unread ? `hsl(${hue})` : `hsl(${hue} / 0.35)` }
     : undefined;
 }
 

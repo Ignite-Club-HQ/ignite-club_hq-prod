@@ -1,6 +1,6 @@
 import { writeOnce } from "@/live/clubScope";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
 
@@ -25,9 +25,15 @@ import { tryUploadMediaToBlobStore, isIcpMediaUploadUnavailable } from "@/live/m
 import { createLiveNewsPost } from "@/live/features/club";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "@/hooks/use-toast";
-import { useClubTeamsForNews, useNewsPublishableClubs } from "@/features/news/useClubNews";
+import {
+  saveClubNewsPostEdit,
+  useClubTeamsForNews,
+  useNewsPublishableClubs,
+  type ClubNewsRow,
+} from "@/features/news/useClubNews";
 import { resolveNewsAudienceTarget, type NewsAudience } from "@/features/news/newsAudience";
 import { useNewsAudienceTargets } from "@/features/news/useNewsAudienceTargets";
+import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { setLiveNewsPostTarget } from "@/live/features/club";
 import {
   attachmentToken,
@@ -35,8 +41,10 @@ import {
   NEWS_ATTACHMENT_MAX_BYTES,
   NEWS_MAX_FILES,
   NEWS_MAX_IMAGES,
+  parseNewsAttachments,
   type NewsAttachment,
 } from "@/features/news/newsAttachments";
+import { SecureImage } from "@/components/SecureImage";
 
 
 
@@ -47,6 +55,8 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   /** Preferred club (usually the active club filter). */
   defaultClubId?: string | null;
+  /** When set, the composer edits this existing post instead of publishing a new one. */
+  editPost?: ClubNewsRow | null;
 }
 
 /**
@@ -55,7 +65,7 @@ interface Props {
  * existing notifications pipeline (`notify_club_news`) for the optional push —
  * no new notification infrastructure.
  */
-export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: Props) {
+export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, editPost }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { data: clubs = [] } = useNewsPublishableClubs();
@@ -85,6 +95,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
     [],
   );
   const [docFiles, setDocFiles] = useState<Array<{ id: string; file: File }>>([]);
+  const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
+  const [existingAttachments, setExistingAttachments] = useState<NewsAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const extraImagesInputRef = useRef<HTMLInputElement>(null);
   const docsInputRef = useRef<HTMLInputElement>(null);
@@ -133,7 +145,74 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
     setImagePreview(null);
     setExtraImages([]);
     setDocFiles([]);
+    setExistingImageUrl(null);
+    setExistingAttachments([]);
     caretRef.current = null;
+  };
+
+  /**
+   * Editing loads the saved post into the same form; publishing keeps whatever
+   * the author had typed. The marker stops a re-open from throwing away
+   * in-progress changes.
+   */
+  const seededRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    if (editPost) {
+      if (seededRef.current === editPost.id) return;
+      seededRef.current = editPost.id;
+      const teamIds = editPost.target_team_ids ?? [];
+      if (editPost.target_competition_id) {
+        setAudience("competition");
+        setTargetId(editPost.target_competition_id);
+        setTeamIds([]);
+      } else if (editPost.target_mini_league_id) {
+        setAudience("mini_league");
+        setTargetId(editPost.target_mini_league_id);
+        setTeamIds([]);
+      } else if (teamIds.length > 0) {
+        setAudience("teams");
+        setTeamIds(teamIds);
+        setTargetId("");
+      } else {
+        setAudience("club");
+        setTeamIds([]);
+        setTargetId("");
+      }
+      setTitle(editPost.title);
+      setContent(editPost.content || "");
+      setImportant(editPost.is_important);
+      // An edit must not re-notify people who have already seen the post.
+      setSendPush(false);
+      setImageFile(null);
+      setImagePreview(null);
+      setExtraImages([]);
+      setDocFiles([]);
+      setExistingImageUrl(editPost.image_url ?? null);
+      setExistingAttachments(parseNewsAttachments(editPost.attachments));
+      caretRef.current = null;
+      return;
+    }
+    if (seededRef.current === null) return;
+    seededRef.current = null;
+    reset();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editPost]);
+
+  const dropExistingAttachment = (item: NewsAttachment) => {
+    if (item.anchor) removeToken(item.anchor);
+    setExistingAttachments((prev) => prev.filter((a) => a !== item));
+  };
+
+  const placeExistingAttachment = (item: NewsAttachment) => {
+    const anchor = item.anchor ?? crypto.randomUUID();
+    setExistingAttachments((prev) => prev.map((a) => (a === item ? { ...a, anchor } : a)));
+    insertAtCaret(anchor, item.name);
+  };
+
+  const unplaceExistingAttachment = (item: NewsAttachment) => {
+    if (item.anchor) removeToken(item.anchor);
+    setExistingAttachments((prev) => prev.map((a) => (a === item ? { ...a, anchor: null } : a)));
   };
 
   const tooBig = (file: File) => {
@@ -205,6 +284,28 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
   };
 
 
+  const existingImages = existingAttachments.filter((a) => a.kind === "image");
+  const existingFiles = existingAttachments.filter((a) => a.kind !== "image");
+
+  // Who the post can be addressed to. Mini leagues are switched off app-wide,
+  // so they are never offered here even where old ones still exist.
+  const audienceOptions: Array<{ key: NewsAudience; label: string }> = [
+    { key: "club", label: "Entire club" },
+    { key: "teams", label: "Selected teams" },
+    ...(competitions.length > 0
+      ? [{ key: "competition" as NewsAudience, label: "Competition" }]
+      : []),
+    ...(MINI_LEAGUES_ENABLED && miniLeagues.length > 0
+      ? [{ key: "mini_league" as NewsAudience, label: "Mini league" }]
+      : []),
+  ];
+  const audienceGrid =
+    audienceOptions.length === 2
+      ? "grid-cols-2"
+      : audienceOptions.length === 4
+        ? "grid-cols-4"
+        : "grid-cols-3";
+
   const publish = useMutation({
     mutationFn: async () => {
       const miniLeagueId = audience === "mini_league" ? targetId : "";
@@ -227,7 +328,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
         throw new Error(audience === "competition" ? "Select a competition" : "Select a mini league");
       }
 
-      let imageUrl: string | null = null;
+      // An edit keeps the saved header unless the author picks a new one.
+      let imageUrl: string | null = existingImageUrl;
       if (imageFile) {
         imageUrl = await uploadToBucket(imageFile, postClubId);
       }
@@ -255,6 +357,22 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
         });
       }
 
+
+      // Editing writes the same post in place instead of publishing a new one.
+      if (editPost) {
+        await saveClubNewsPostEdit(editPost, {
+          title: title.trim().slice(0, TITLE_MAX),
+          content: body,
+          imageUrl,
+          targetTeamIds: target.targetTeamIds,
+          targetMiniLeagueId: target.targetMiniLeagueId,
+          targetCompetitionId: target.targetCompetitionId,
+          isImportant: important,
+          sendPush,
+          attachments: [...existingAttachments, ...attachments],
+        });
+        return editPost.id;
+      }
 
       // Capture the routing decision so post-publish Supabase-only steps can
       // be skipped when the post went to the canister.
@@ -347,13 +465,18 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["club-news"] });
-      toast({ title: "News published", description: "Members can see it now." });
+      queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
+      toast(
+        editPost
+          ? { title: "News updated", description: "Members see the changes now." }
+          : { title: "News published", description: "Members can see it now." },
+      );
       reset();
       onOpenChange(false);
     },
     onError: (e: unknown) => {
       toast({
-        title: "Couldn't publish",
+        title: editPost ? "Couldn't save changes" : "Couldn't publish",
         description: e instanceof Error && /NotReadable|could not be read/i.test(`${e.name} ${e.message}`) ? "A photo or file could no longer be read from your phone. Remove it, pick it again and publish." : e instanceof Error ? e.message : "Please try again.",
         variant: "destructive",
       });
@@ -362,12 +485,12 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
 
   return (
     <ResponsiveDialog keyboardSafe open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent className="sm:max-w-lg">
+      <ResponsiveDialogContent className="sm:max-w-lg sm:max-h-[90dvh] sm:flex sm:flex-col">
         <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle>New club news</ResponsiveDialogTitle>
+          <ResponsiveDialogTitle>{editPost ? "Edit club news" : "New club news"}</ResponsiveDialogTitle>
         </ResponsiveDialogHeader>
 
-        <div className="space-y-4 overflow-y-auto px-4 pb-2 pt-1 sm:px-1">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-2 pt-1 sm:px-1">
           {clubs.length > 1 && (
             <MobileCardSelect
               label="Club"
@@ -414,28 +537,40 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
 
           <div className="space-y-1.5">
             <Label>Header image (optional)</Label>
-            {imagePreview ? (
+            {(imagePreview || existingImageUrl) && (
               <div className="relative w-full overflow-hidden rounded-lg border">
-                <img src={imagePreview} alt="News image preview" className="h-32 w-full object-cover" />
+                {imagePreview ? (
+                  <img src={imagePreview} alt="News image preview" className="h-32 w-full object-cover" />
+                ) : (
+                  <SecureImage
+                    src={existingImageUrl ?? ""}
+                    alt="News image preview"
+                    className="h-32 w-full object-cover"
+                  />
+                )}
                 <Button
                   type="button"
                   size="icon"
                   variant="secondary"
-                  className="absolute right-2 top-2 h-7 w-7"
-                  onClick={() => pickImage(null)}
+                  className="absolute right-2 top-2 h-9 w-9"
+                  onClick={() => {
+                    pickImage(null);
+                    setExistingImageUrl(null);
+                  }}
                   aria-label="Remove image"
                 >
                   <X className="h-4 w-4" />
                 </Button>
               </div>
-            ) : isIcpMediaUploadUnavailable() ? null : (
+            )}
+            {!imagePreview && !isIcpMediaUploadUnavailable() && (
               <Button
                 type="button"
                 variant="outline"
                 className="w-full"
                 onClick={() => fileInputRef.current?.click()}
               >
-                <ImagePlus className="mr-2 h-4 w-4" /> Add image
+                <ImagePlus className="mr-2 h-4 w-4" /> {existingImageUrl ? "Replace image" : "Add image"}
               </Button>
             )}
             <input
@@ -449,6 +584,41 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
 
           <div className="space-y-1.5">
             <Label>More images (optional)</Label>
+            {existingImages.length > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                {existingImages.map((item) => {
+                  const placed = !!item.anchor && content.includes(attachmentToken(item.anchor));
+                  return (
+                    <div key={item.url} className="space-y-1">
+                      <div className="relative overflow-hidden rounded-lg border">
+                        <SecureImage src={item.url} alt="" className="h-20 w-full object-cover" />
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="secondary"
+                          className="absolute right-1 top-1 h-8 w-8"
+                          onClick={() => dropExistingAttachment(item)}
+                          aria-label={`Remove ${item.name}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={placed ? "secondary" : "outline"}
+                        className="h-9 w-full px-1 text-xs"
+                        onClick={() =>
+                          placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
+                        }
+                      >
+                        {placed ? "Unplace" : "Insert here"}
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {extraImages.length > 0 && (
               <div className="grid grid-cols-3 gap-2">
                 {extraImages.map((item, i) => {
@@ -461,7 +631,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
                           type="button"
                           size="icon"
                           variant="secondary"
-                          className="absolute right-1 top-1 h-6 w-6"
+                          className="absolute right-1 top-1 h-8 w-8"
                           onClick={() => {
                             removeToken(item.id);
                             setExtraImages((prev) => prev.filter((_, idx) => idx !== i));
@@ -475,7 +645,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 w-full px-1 text-[11px]"
+                        className="h-9 w-full px-1 text-xs"
                         onClick={() =>
                           placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
                         }
@@ -520,6 +690,45 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
 
           <div className="space-y-1.5">
             <Label>Attachments (optional)</Label>
+            {existingFiles.length > 0 && (
+              <div className="space-y-2">
+                {existingFiles.map((item) => {
+                  const placed = !!item.anchor && content.includes(attachmentToken(item.anchor));
+                  return (
+                    <div key={item.url} className="flex items-center gap-2 rounded-lg border px-3 py-2">
+                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm">{item.name}</p>
+                        {formatFileSize(item.size) && (
+                          <p className="text-xs text-muted-foreground">{formatFileSize(item.size)}</p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={placed ? "secondary" : "outline"}
+                        className="h-9 px-3 text-xs"
+                        onClick={() =>
+                          placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
+                        }
+                      >
+                        {placed ? "Unplace" : "Insert here"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-9 w-9 shrink-0"
+                        onClick={() => dropExistingAttachment(item)}
+                        aria-label={`Remove ${item.name}`}
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {docFiles.length > 0 && (
               <div className="space-y-2">
                 {docFiles.map((item, i) => {
@@ -539,7 +748,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
                         type="button"
                         size="sm"
                         variant={placed ? "secondary" : "outline"}
-                        className="h-7 px-2 text-[11px]"
+                        className="h-9 px-3 text-xs"
                         onClick={() =>
                           placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
                         }
@@ -550,7 +759,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
                         type="button"
                         size="icon"
                         variant="ghost"
-                        className="h-7 w-7"
+                        className="h-9 w-9 shrink-0"
                         onClick={() => {
                           removeToken(item.id);
                           setDocFiles((prev) => prev.filter((_, idx) => idx !== i));
@@ -600,15 +809,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
 
           <div className="space-y-2">
             <Label>Who's this for?</Label>
-            <div className={`grid gap-2 ${competitions.length > 0 ? "grid-cols-4" : "grid-cols-3"}`}>
-              {(
-                [
-                  { key: "club" as NewsAudience, label: "Entire club" },
-                  { key: "teams" as NewsAudience, label: "Selected teams" },
-                  ...(competitions.length > 0 ? [{ key: "competition" as NewsAudience, label: "Competition" }] : []),
-                  ...(miniLeagues.length > 0 ? [{ key: "mini_league" as NewsAudience, label: "Mini league" }] : []),
-                ]
-              ).map((o) => (
+            <div className={`grid gap-2 ${audienceGrid}`}>
+              {audienceOptions.map((o) => (
                 <button
                   key={o.key}
                   type="button"
@@ -644,7 +846,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
                   <p className="text-xs text-muted-foreground">No teams in this club.</p>
                 ) : (
                   teams.map((t) => (
-                    <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label key={t.id} className="flex min-h-9 cursor-pointer items-center gap-3 text-sm">
                       <Checkbox
                         checked={teamIds.includes(t.id)}
                         onCheckedChange={() =>
@@ -661,30 +863,34 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId }: 
             )}
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
               <p className="text-sm font-medium">Mark as important</p>
               <p className="text-xs text-muted-foreground">Shows an Important badge</p>
             </div>
-            <Switch checked={important} onCheckedChange={setImportant} />
+            <Switch checked={important} onCheckedChange={setImportant} aria-label="Mark as important" />
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-3">
-            <div>
+          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
+            <div className="min-w-0">
               <p className="text-sm font-medium">Send push notification</p>
               <p className="text-xs text-muted-foreground">Notify the selected audience</p>
             </div>
-            <Switch checked={sendPush} onCheckedChange={setSendPush} />
+            <Switch
+              checked={sendPush}
+              onCheckedChange={setSendPush}
+              aria-label="Send push notification"
+            />
           </div>
         </div>
 
-        <ResponsiveDialogFooter className="gap-2 sm:gap-0">
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={publish.isPending}>
+        <ResponsiveDialogFooter className="grid grid-cols-2 gap-2 border-t pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
+          <Button variant="outline" className="h-11 sm:h-10" onClick={() => onOpenChange(false)} disabled={publish.isPending}>
             Cancel
           </Button>
-          <Button onClick={() => publish.mutate()} disabled={publish.isPending || !title.trim()}>
+          <Button className="h-11 sm:h-10" onClick={() => publish.mutate()} disabled={publish.isPending || !title.trim()}>
             {publish.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Publish
+            {editPost ? "Save changes" : "Publish"}
           </Button>
         </ResponsiveDialogFooter>
       </ResponsiveDialogContent>
