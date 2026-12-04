@@ -2114,7 +2114,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         item={item}
         currentUserId={user?.id}
         typeLabel={typeLabel}
-        accentStyle={conversationTypeAccentStyle(item.type)}
+        accentStyle={conversationTypeAccentStyle(item.type, item.unreadCount > 0)}
         badgeStyle={conversationTypeBadgeStyle(item.type)}
         eventTitleMap={eventTitleMap}
         vaultFolderNameMap={vaultFolderNameMap}

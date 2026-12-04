@@ -21,6 +21,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { EventCard } from "@/components/events/EventCard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { FILTER_CHIP_ACTIVE, FILTER_CHIP_BASE, FILTER_CHIP_INACTIVE } from "@/lib/filterChip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PageLoading } from "@/components/ui/page-loading";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -1315,7 +1316,7 @@ export default function EventsPage() {
             >
               <Filter className="h-4 w-4" />
               {hasActiveFilters && (
-                <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-primary" />
+                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
               )}
             </Button>
           )}
@@ -1474,14 +1475,13 @@ export default function EventsPage() {
       </div>
 
       {/* Filter Pills */}
-      <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4">
+      <div className="flex gap-2 overflow-x-auto py-1 -mx-4 px-4">
         {(["all", "game", "training", "social"] as const).map((type) => (
           <Button
             key={type}
-            variant={filter === type ? "default" : "outline"}
-            size="sm"
+            variant="outline"
             onClick={() => setFilter(type)}
-            className="shrink-0"
+            className={`${FILTER_CHIP_BASE} ${filter === type ? FILTER_CHIP_ACTIVE : FILTER_CHIP_INACTIVE}`}
             aria-label={`Filter by ${type === "all" ? "all events" : type}`}
             aria-pressed={filter === type}
           >

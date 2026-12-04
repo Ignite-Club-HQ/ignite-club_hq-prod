@@ -55,10 +55,10 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --safe-area-bottom: env(safe-area-inset-bottom, 0px);
     
     /* Warmer, slightly off-white with a hint of green undertone for richer light-mode depth */
-    --background: 150 18% 97%;
+    --background: 220 14% 96.5%;
     /* Chat scroller surface — a touch cooler/darker than --background so
        --card bubbles (white) read as elevated and the thread no longer feels flat. */
-    --chat-surface: 160 14% 94%;
+    --chat-surface: 220 13% 94%;
     --foreground: 160 14% 12%;
 
     --card: 0 0% 100%;
@@ -75,12 +75,12 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --primary: 160 84% 32%;
     --primary-foreground: 0 0% 100%;
 
-    --secondary: 160 20% 90%;
-    --secondary-foreground: 160 40% 20%;
+    --secondary: 220 13% 92%;
+    --secondary-foreground: 220 20% 18%;
 
-    --muted: 160 10% 90%;
+    --muted: 220 13% 92%;
     /* Darkened from 40% → 35% lightness for 4.5:1 on light backgrounds */
-    --muted-foreground: 160 10% 35%;
+    --muted-foreground: 220 9% 33%;
 
     --accent: 160 60% 90%;
     /* Darkened from 30% → 26% for stronger contrast on accent bg */
@@ -89,8 +89,8 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 160 15% 85%;
-    --input: 160 15% 85%;
+    --border: 220 13% 86%;
+    --input: 220 13% 84%;
     --ring: 160 84% 32%;
 
     --radius: 0.75rem;

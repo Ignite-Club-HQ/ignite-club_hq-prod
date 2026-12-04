@@ -70,7 +70,7 @@ export function MessagesPageHeader({
             >
               <Filter className="h-4 w-4" />
               {hasLocalFilter && (
-                <span className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full bg-primary" />
+                <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-primary ring-2 ring-background" />
               )}
             </Button>
           )}
@@ -84,7 +84,7 @@ export function MessagesPageHeader({
               aria-label="Recap all chats"
               title="Recap all unread chats"
             >
-              <Sparkles className="h-5 w-5" />
+              <Sparkles className="h-4 w-4" />
             </Button>
           )}
 
@@ -100,7 +100,7 @@ export function MessagesPageHeader({
             aria-label="Scheduled messages"
             title="Scheduled messages"
           >
-            <Clock className="h-5 w-5" />
+            <Clock className="h-4 w-4" />
           </Button>
           )}
           <CreateActionButton ariaLabel="New message" onClick={onOpenNewMessage} />

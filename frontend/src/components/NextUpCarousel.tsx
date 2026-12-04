@@ -166,7 +166,8 @@ function WatchLiveCta({ event }: { event: EventItem }) {
 
 // Shared layout budget: two-line details, duties/live actions and household
 // attendance. Large households scroll inside the attendance slot, never resize it.
-const NEXT_UP_CARD_HEIGHT = "min-h-[15.5rem] max-[359px]:min-h-[16.5rem]";
+// Fixed (rem-based, so it scales with text size) — never sized by content.
+const NEXT_UP_CARD_HEIGHT = "h-[14.25rem] max-[359px]:h-[15.25rem]";
 
 function NextUpHeroCardSkeleton() {
   return (
@@ -191,8 +192,6 @@ function NextUpHeroCardSkeleton() {
             <div className="h-9 rounded-full bg-muted animate-pulse" />
             <div className="h-9 rounded-full bg-muted animate-pulse" />
           </div>
-          <div className="h-12 rounded-xl bg-muted/50 animate-pulse" />
-          <div className="h-4 w-36 rounded bg-muted/60 animate-pulse" />
         </div>
       </CardContent>
     </Card>
@@ -861,9 +860,9 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
       onClick={() => navigate(`/events/${event.id}`)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/events/${event.id}`); } }}
     >
-      <CardContent className="flex-1 p-4 gap-2 flex flex-col">
+      <CardContent className="flex-1 min-h-0 p-4 gap-2 flex flex-col">
         <NextUpEventHeader event={event} />
-        <div className="shrink-0 empty:hidden" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
+        <div className="min-h-0 overflow-hidden empty:hidden" onClick={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}>
         {myDuties && myDuties.length > 0 && (
           <div className="flex flex-wrap items-center gap-1 pt-1">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mr-0.5">
@@ -897,7 +896,7 @@ function HeroCard({ event, fullWidth, onNeedsRsvpChange, onReadyChange }: { even
         <WatchLiveCta event={event} />
         </div>
           <div
-            className="mt-auto border-t border-border/60 pt-2 flex flex-col"
+            className="mt-auto min-h-0 shrink overflow-y-auto overscroll-contain border-t border-border/60 pt-2 flex flex-col"
             role="region"
             aria-label="Event attendance"
             tabIndex={0}
@@ -1312,7 +1311,7 @@ export function NextUpCarousel({ events, isLoading, onReadyChange }: NextUpCarou
 
           {/* Pagination dots — always reserve row height so My Teams below
               does not shift when Embla finishes initialising. */}
-          <div className="flex items-center justify-center gap-1.5 pt-3 h-9">
+          <div className="flex items-center justify-center gap-1.5 pt-1 h-7">
             {scrollSnaps.length > 1 &&
               scrollSnaps.map((_, index) => (
                 <Button

@@ -17,13 +17,13 @@ export interface SponsorSlotPlacement {
 export const CARD_SPONSOR_SLOT_PLACEMENT: SponsorSlotPlacement = {
   containerClassName: "rounded-lg border bg-card",
   sponsorLabel: "Club Sponsor",
-  adLabel: "Sponsor",
+  adLabel: "From Ignite",
 };
 
 export const CHAT_THREAD_SPONSOR_SLOT_PLACEMENT: SponsorSlotPlacement = {
   containerClassName: "shrink-0 border-b bg-card",
   sponsorLabel: "Club Sponsor",
-  adLabel: "Sponsor",
+  adLabel: "From Ignite",
 };
 
 interface SponsorSlotBase {

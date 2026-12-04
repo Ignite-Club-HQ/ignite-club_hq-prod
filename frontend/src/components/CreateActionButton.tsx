@@ -14,7 +14,7 @@ export function CreateActionButton({ onClick, ariaLabel, className }: CreateActi
       aria-label={ariaLabel}
       onClick={onClick}
       className={cn(
-        "inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md hover:bg-primary/90 active:scale-95 transition-all touch-manipulation select-none cursor-pointer shrink-0",
+        "inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 transition-all touch-manipulation select-none cursor-pointer shrink-0",
         className
       )}
     >

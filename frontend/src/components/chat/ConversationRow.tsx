@@ -120,7 +120,7 @@ function ConversationRowImpl({
       <Link to={item.link} onClick={handleOpen} onPointerDown={handleWarm}>
 
         <Card className="hover:border-primary/50 transition-colors bg-primary/5">
-          <CardContent className="py-[18px] px-3 flex items-center gap-3">
+          <CardContent className="py-4 px-3 flex items-center gap-3">
             <div className="shrink-0">
               <ConversationAvatar type="broadcast" name="Announcements" className="h-9 w-9" />
             </div>
@@ -168,7 +168,7 @@ function ConversationRowImpl({
     return (
       <Link to={item.link} onClick={handleOpen} onPointerDown={handleWarm}>
         <Card className="hover:border-primary/50 transition-colors" style={accentStyle}>
-          <CardContent className="py-[18px] px-3 flex items-center gap-3">
+          <CardContent className="py-4 px-3 flex items-center gap-3">
             <ConversationAvatar type="support" name="Ignite Support" className="h-9 w-9" />
             <div className="flex-1 min-w-0">
               <div className="flex items-start justify-between gap-1">
@@ -239,7 +239,7 @@ function ConversationRowImpl({
     const dmCard = (
       <Link to={item.link} onClick={handleOpen} onPointerDown={handleWarm}>
         <Card className="hover:border-primary/50 transition-colors">
-          <CardContent className="py-[18px] px-3 flex items-center gap-3">
+          <CardContent className="py-4 px-3 flex items-center gap-3">
             <div className="shrink-0">
               {isSupport ? (
                 <ConversationAvatar type="support" name="Ignite Support" className="h-9 w-9" />
@@ -327,7 +327,7 @@ function ConversationRowImpl({
         tabIndex={0}
         role="link"
       >
-        <CardContent className="py-[18px] px-3 flex items-center gap-3">
+        <CardContent className="py-4 px-3 flex items-center gap-3">
           <div className="relative shrink-0">
             <ConversationAvatar type="dm" name={item.name} avatarUrl={item.avatarUrl} className="h-9 w-9" />
             <span className="absolute -bottom-0.5 -right-0.5 h-4 w-4 rounded-full bg-primary flex items-center justify-center border-2 border-background">
@@ -379,7 +379,7 @@ function ConversationRowImpl({
         tabIndex={0}
         role="link"
       >
-        <CardContent className="py-[18px] px-3 flex items-center gap-3">
+        <CardContent className="py-4 px-3 flex items-center gap-3">
           <div className="shrink-0">
             <ConversationAvatar type={item.type} name={item.name} avatarUrl={item.avatarUrl} category={item.category} className="h-9 w-9" />
           </div>
@@ -448,7 +448,7 @@ function ConversationRowImpl({
   return (
     <Link to={item.link} onClick={handleOpen} onPointerDown={handleWarm}>
       <Card className="hover:border-primary/50 transition-colors" style={accentStyle}>
-        <CardContent className="py-[18px] px-3 flex items-center gap-3">
+        <CardContent className="py-4 px-3 flex items-center gap-3">
           <div className="shrink-0">
             <ConversationAvatar type={item.type} name={item.name} avatarUrl={item.avatarUrl} className="h-9 w-9" />
           </div>
