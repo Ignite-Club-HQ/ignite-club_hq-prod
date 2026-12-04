@@ -1,5 +1,21 @@
 # Roadmap
 
+## DEV and PROD promotion reconciliation — 4 December 2026
+- [x] PROD already includes the ICP rewards implementation and the iOS appearance/Firebase fixes. The signed iOS workflow uses the generated Xcode project. Signed build and device verification remain pending.
+- [x] PROD applied the staff game RSVP rule through `20261204074000_staff_game_rsvp_points.sql`. It records withdrawals as signed entries and preserves existing RSVP triggers and points history. The original DEV-only migration stays on DEV.
+
+## iOS shared status-bar appearance — 4 December 2026
+- [x] Match native status-bar/WebView backgrounds to the resolved header token, including custom themes and viewer recovery; keep Android behaviour unchanged.
+- [x] Persist WebView startup appearance and wire native iOS preparation into both Codemagic builds; hide the iOS 26 top scroll-edge effect and keep CSS as the only top-inset owner. Preserve Firebase callbacks in AppDelegate's own class.
+- [x] Passed 28 appearance/navigation tests per backend mode, 12 native preparation checks and six browser colour checks during DEV validation. See docs/ios-status-bar-appearance-check-2026-12-04.md for evidence and limitations.
+- [ ] Xcode compilation and physical-iPhone launch/resume/rotation/theme/push acceptance require the next approved Codemagic build and an owner test device; unavailable here. OS launch snapshot/launch storyboard colours are not certified by browser checks.
+
+## ICP rewards and leaderboard deep audit — 4 December 2026
+- [x] Traced points, rewards and leaderboards across ICP backend, frontend and notification delivery; verdict is partial, not fully working. Confirmed wrong-backend Home writes, broken once-only dedup, missing duty/attendance producers, dead-end reward taps and unauthorized browser-created reward notices.
+- [x] Passed 152 focused tests per backend mode plus 55 ICP delivery tests; compiled both canisters and ran points role-mirror assertions. Current DEV deployments succeeded and both groups' points/queue services answered read-only health checks.
+- [x] Recorded severity, evidence, functionality matrix, repair order and acceptance tests in docs/icp-rewards-leaderboard-audit-2026-12-04.md. No application code, live mutations or PROD changes.
+- [ ] Signed-in end-to-end writes and physical reward push/tap acceptance remain unverified because this user-managed backend cannot mint a member session here and no test phone/provider delivery was used.
+
 ## Editable Club News posts — 4 December 2026
 - [x] Offer Edit and Delete on the article page only to the post's own manager (a club admin for club news, the competition admin for competition news); both backends still enforce the write server-side.
 - [x] Editing reuses the existing composer: it saves the same post in place, keeps its photos and files, sends the canister the post's own revision, and does not re-notify an audience that has already seen the post unless the author asks.
