@@ -59,8 +59,22 @@ if "FirebaseCore" not in s:
         NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
     }
 '''
-    i = s.rstrip().rfind("}")
-    s = s[:i] + extra + "}\n"
+    # Custom bridge/plugin classes are appended to this file. The last brace
+    # no longer belongs to AppDelegate; insert callbacks into its own body.
+    import re
+    match = re.search(r'class\s+AppDelegate\b[^\{]*\{', s)
+    if not match:
+        raise RuntimeError('Missing AppDelegate class')
+    i = match.end()
+    depth = 1
+    while i < len(s) and depth:
+        if s[i] == '{': depth += 1
+        elif s[i] == '}': depth -= 1
+        i += 1
+    if depth:
+        raise RuntimeError('Unclosed AppDelegate class')
+    i -= 1
+    s = s[:i] + extra + s[i:]
     open(p, "w").write(s)
 PY
 echo "iOS push wired"

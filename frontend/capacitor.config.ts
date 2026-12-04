@@ -10,6 +10,9 @@ const config: CapacitorConfig = {
   appId: "app.lovable.igniteteamhub",
   appName: "Ignite",
   webDir: "dist-live",
+  ios: {
+    contentInset: "never", // CSS owns safe-area padding; no UIKit duplication.
+  },
   android: {
     // Mixed content off: all traffic is https (Supabase, ICP boundary nodes).
     allowMixedContent: false,
