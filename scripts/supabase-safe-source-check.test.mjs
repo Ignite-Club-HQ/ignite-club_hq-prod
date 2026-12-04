@@ -16,7 +16,8 @@ const APPROVED = ['20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261130113138_3886c60d-3a49-4344-b488-3e2ef46ebfc6.sql',
   '20261130113842_e6c28c89-6330-4e33-aa66-2254b086d29c.sql',
   '20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql',
-  '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql'];
+  '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
+  '20261204060000_notify_photo_comment_reactions.sql'];
 
 test('offline validation preserves all originals and the exact previously approved sources without granting deployment authority', () => {
   const r = validateSafeSources(root);
