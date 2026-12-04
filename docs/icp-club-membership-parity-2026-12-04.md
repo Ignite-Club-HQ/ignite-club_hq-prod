@@ -1,0 +1,26 @@
+# Club and team visibility in email and Internet Identity
+
+## Email baseline
+
+| Surface | Club admin with no team | Club admin with a team, team admin, or coach | Ordinary member with no team | Parent or guardian with a linked child |
+| --- | --- | --- | --- | --- |
+| Home Next Up | Upcoming untargeted club events | Club events, events on their own teams, and club events targeted to one of those teams | Upcoming untargeted club events | The same personal-grant rule. A child assignment alone does not add a Home team. |
+| Schedule | Club events in the main list. An explicit team link can show an authorized team in a club they administer. | Club events and events on their own teams. The club-admin team-link rule still applies. | Club events | The child's current team counts for Schedule, even with no personal team grant. |
+| Messages | Club chat in the personal inbox. Team chats are listed only for personal team grants. | Club chat and their own team chats | Club chat | Club/team inbox entries follow personal roles. A child link alone does not add a team row. |
+| Media | Club gallery and photos readable under the existing policy. Team filter choices depend on personal team grants. | Club gallery and photos readable under the existing policy. Own teams are offered as filters. | Club gallery and photos readable under the existing policy. No personal team filters. | A child link alone does not add a team filter. The photo query remains subject to the backend's audience checks. |
+| My Teams | No regular team card without a personal team grant | Own teams, with management controls for the applicable roles | No regular team card | Regular teams require a personal team grant. The league inventory is evaluated separately. |
+
+Home selects from role-scoped event queries and filters dates, team targets and mini-leagues. Today's event stays eligible for 30 minutes after it starts. The selected club and carousel limit apply at render time. Schedule resolves team IDs through direct roles and primary-parent or guardian links, then applies club/team/league filters and the 48-hour cancellation window. Its separate competition fixture rules still apply. RSVP role restrictions and adult/child choices are a separate check from the list's visibility.
+
+Source paths: [Home](../frontend/src/pages/HomePage.tsx), [Next Up selectors](../frontend/src/components/home/homeEventSelection.ts), [Schedule](../frontend/src/pages/EventsPage.tsx), [Schedule selectors](../frontend/src/features/events/scheduleVisibilityPolicy.ts), [Messages](../frontend/src/features/messaging/inbox/inboxPreviewSources.ts), [Media query](../frontend/src/features/media/mediaReadRepository.ts), [Media filters](../frontend/src/pages/MediaPage.tsx) and [My Teams](../frontend/src/components/MyTeamsPremiumCarousel.tsx).
+
+## Confirmed ICP discrepancies
+
+- **Next Up.** The existing shared selector correctly requires a personal team grant for team fixtures. A club admin can therefore have events available through Schedule and still have no eligible card if the upcoming inventory consists of team fixtures. The ICP mapper dropped `target_team_ids` and the recurring series ID, so targeted events could look club-wide and series could take more slots than in email mode. ICP Home now retains those fields and uses the protected personal-team reader.
+- **Event authorization.** The protected reader accepted a null team on any role in its whitelist and excluded ordinary `member` grants. It also received no evidence for guardians without grants. The current club authority now returns exact, active child-team evidence to the existing trusted events caller. The event service recognizes a verified club grant for club-wide events and requires an exact team grant, child assignment or club-wide club admin for team events. Events still check current club, team tombstone, revision, removal and transfer fences. The same list rule applies to single and batched reads. RSVP write authorization is unchanged.
+- **Schedule.** The ICP list showed all teams in a club to its admin on the unfiltered Schedule, unlike email. The ICP roster lookup also depended on there already being a discoverable event and could read each event's roster. Schedule now uses caller-authorized child assignments and the shared list filter. A team selected by link still requires server authorization.
+- **Personal views.** The ICP team inbox and My Teams added teams from an administrator's whole club. Both now use personal team grants, like the email queries. The ICP gallery team filter also uses personal team grants. Photo retrieval, upload targets, chat authorization, management routes and encryption keep their existing controls.
+
+## Validation boundaries
+
+The baseline above describes the email code and its existing visibility selectors. Hosted Supabase RLS separately decides which event and photo rows reach those selectors. Frontend fixtures exercise both modes and the disposable PocketIC checks exercise authenticated canister calls with synthetic roles. Paul's PROD event inventory and a corresponding pair of hosted signed-in sessions remain unverified. Managed PlayHQ competition cards still follow the existing Supabase-only exception. Competition and mini-league discovery and backend-specific storage/encryption continue to use their own authorization paths.

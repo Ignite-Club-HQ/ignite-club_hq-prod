@@ -16,7 +16,7 @@ vi.mock('./events', () => ({ listLiveEvents: async (ctx: any, club: string | nul
   if (club && state.clubEventsFailed) throw new Error('Club events unavailable');
   const owner = club ?? team?.replace('team', 'club');
   if (ctx.target.alias !== owner) throw new Error('wrong events group');
-  return [{ id: `${owner}-event`, club_id: owner, team_id: [owner?.replace('club', 'team')], title: 'Training', event_type: 'training', starts_at_ms: BigInt(Date.now() + 86400000), opponent: [], address: [], location: [], mini_league_id: [], cancelled: false }];
+  return [{ id: `${owner}-event`, club_id: owner, team_id: [owner?.replace('club', 'team')], title: 'Training', event_type: 'training', starts_at_ms: BigInt(Date.now() + 86400000), opponent: [], address: [], location: [], mini_league_id: [], target_team_ids: [], series_id: [], cancelled: false }];
 } }));
 vi.mock('./vault', () => ({}));
 import { fetchLiveHomeFeed } from './homeFeed';

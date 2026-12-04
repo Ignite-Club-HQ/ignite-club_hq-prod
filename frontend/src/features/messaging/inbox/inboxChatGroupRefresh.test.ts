@@ -3,13 +3,13 @@ import { QueryClient } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
   identity: { getPrincipal: () => ({ toText: () => "paul" }) },
-  roles: vi.fn(), clubs: vi.fn(), list: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), remember: vi.fn(),
+  roles: vi.fn(), clubs: vi.fn(), list: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), remember: vi.fn(), icp: true,
 }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/messagesPageCache", () => ({ cacheMessagesPageData: vi.fn(), getCachedMessagesPageData: vi.fn() }));
 vi.mock("@/lib/profileCache", () => ({}));
 vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => "icp" }));
-vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => true }));
+vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => mocks.icp }));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => mocks.identity }));
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ host: "https://icp-api.io", canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
@@ -22,7 +22,7 @@ vi.mock("./inboxPreviewHydration", () => ({}));
 vi.mock("@/live/defaultClubChats", () => ({ ensureLiveDefaultClubChats: mocks.upkeep }));
 vi.mock("@/live/groupDispatch", () => ({ clubDispatch: { remember: mocks.remember } }));
 
-import { fetchChatGroupsWithMessages, fetchTeamsWithMessages } from "./inboxPreviewSources";
+import { fetchChatGroupsWithMessages, fetchMemberClubsWithMessages, fetchTeamsWithMessages } from "./inboxPreviewSources";
 import { settleAll } from "@/live/crossGroupClubs";
 import { readMembershipInScope } from "@/live/membershipRouting";
 const client = { from: vi.fn(), rpc: vi.fn() };
@@ -30,6 +30,7 @@ const chat = { conversationId: "chat-1", name: "U10 friends", isMember: true, te
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.icp = true;
   mocks.roles.mockResolvedValue([{ role: "club_admin", club: ["riverdogs"] }]);
   mocks.clubs.mockResolvedValue({ values: [{ id: "riverdogs", name: "Riverdogs" }] });
   mocks.list.mockResolvedValue([chat]);
@@ -106,13 +107,50 @@ describe("ICP inbox team chats", () => {
     vi.mocked(settleAll).mockImplementation(async (ps: any[]) => ({ values: await Promise.all(ps) }) as any);
     vi.mocked(readMembershipInScope).mockResolvedValue(teams as any);
   });
-  it("lists every team chat for a club admin without team grants", async () => {
+  it("leaves the team inbox empty for a club admin without team grants", async () => {
     const result = await fetchTeamsWithMessages(client as any, "paul", false);
-    expect(result.teams.map(t => t.id)).toEqual(["u10", "u12"]);
+    expect(result.teams).toEqual([]);
+    expect(readMembershipInScope).not.toHaveBeenCalled();
   });
   it("lists only assigned teams for an ordinary member", async () => {
     mocks.roles.mockResolvedValue([{ role: "player", club: ["riverdogs"], team: ["u12"] }]);
     const result = await fetchTeamsWithMessages(client as any, "paul", false);
     expect(result.teams.map(t => t.id)).toEqual(["u12"]);
+  });
+  it.each([
+    ["club_admin", []], ["club_admin", ["u12"]], ["member", []], ["team_admin", ["u12"]],
+    ["coach", ["u12"]], ["parent", []], ["parent", ["u12"]],
+  ])("matches the email inbox for %s with team grants %j", async (role, team) => {
+    mocks.roles.mockResolvedValue([{ role, club: ["riverdogs"], team }]);
+    const icp = await fetchTeamsWithMessages(client, "paul", false);
+    const icpClubs = await fetchMemberClubsWithMessages(client, "paul", false);
+    expect(client.from).not.toHaveBeenCalled();
+    mocks.icp = false;
+    client.from.mockImplementation(table => {
+      const select = vi.fn();
+      if (table === "user_roles") select.mockReturnValue({
+        eq: () => ({ not: async (column: string) => ({ data: column === "club_id"
+          ? [{ club_id: "riverdogs" }] : team.map(team_id => ({ team_id })) }) }),
+      });
+      else if (table === "teams") select.mockReturnValue({
+        in: (_column: string, ids: string[]) => ({
+          is: async () => ({ data: teams.filter(row => ids.includes(row.id)) }),
+        }),
+      });
+      else if (table === "clubs") select.mockReturnValue({
+        in: (_column: string, ids: string[]) => ({
+          is: () => ({ neq: async () => ({ data: ids.map(id => ({ id, name: "Riverdogs" })) }) }),
+        }),
+      });
+      else throw new Error(`Unexpected email table ${table}`);
+      return { select };
+    });
+    client.rpc.mockResolvedValue({ data: [], error: null });
+    const email = await fetchTeamsWithMessages(client, "email-user", false);
+    const emailClubs = await fetchMemberClubsWithMessages(client, "email-user", false);
+    expect(icp.teams.map(row => row.id)).toEqual(team);
+    expect(email.teams.map(row => row.id)).toEqual(team);
+    expect(icpClubs.clubs.map(row => row.id)).toEqual(["riverdogs"]);
+    expect(emailClubs.clubs.map(row => row.id)).toEqual(["riverdogs"]);
   });
 });
