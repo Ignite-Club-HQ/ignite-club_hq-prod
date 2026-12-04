@@ -64,7 +64,7 @@ export function StatusBarManager() {
         window.getComputedStyle(document.documentElement).getPropertyValue('--safe-area-top') || '0',
       );
       const safeTopBase = isIOSLike
-        ? Math.max(measuredTop, getNativeSafeAreaTopFloor())
+        ? (isNativeIOS ? measuredTop : Math.max(measuredTop, getNativeSafeAreaTopFloor()))
         : measuredTop; // Native-reserved space must not be added a second time.
       const preservedTop = isIOSLike && !options?.resetTopLock
         ? Math.max(
@@ -158,6 +158,18 @@ export function StatusBarManager() {
 
     // Initial apply (synchronous theme read inside statusBarControl)
     applyStatusBar();
+    // The existing app toggle uses explicit light/dark. Honour a stored system
+    // preference on iOS as well, without changing browser/Android behaviour.
+    const systemAppearance = isNativeIOS ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    const syncSystemAppearance = () => {
+      try { if (localStorage.getItem('app-theme') !== 'system') return; } catch { return; }
+      const root = document.documentElement;
+      root.classList.toggle('dark', systemAppearance?.matches ?? false);
+      root.classList.toggle('light', !(systemAppearance?.matches ?? false));
+      root.style.colorScheme = systemAppearance?.matches ? 'dark' : 'light';
+      applyStatusBar();
+    };
+    if (systemAppearance) { syncSystemAppearance(); systemAppearance.addEventListener('change', syncSystemAppearance); }
 
     // iOS keyboard config
     if (isNativeIOS) {
@@ -244,6 +256,8 @@ export function StatusBarManager() {
     let wasDark = document.documentElement.classList.contains('dark');
     const observer = new MutationObserver(() => {
       const isDark = document.documentElement.classList.contains('dark');
+      // Club themes update --background without changing light/dark classes.
+      if (isNativeIOS) { wasDark = isDark; applyStatusBar(); return; }
       if (isDark === wasDark) return;
       wasDark = isDark;
       applyStatusBar();
@@ -251,11 +265,12 @@ export function StatusBarManager() {
 
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class'],
+      attributeFilter: isNativeIOS ? ['class', 'style'] : ['class'],
     });
 
     return () => {
       observer.disconnect();
+      systemAppearance?.removeEventListener('change', syncSystemAppearance);
       appListener?.remove();
       keyboardShowListener?.remove();
       cancelIOSRecovery?.();
