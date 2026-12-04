@@ -1651,6 +1651,16 @@ export default function TeamDetailPage() {
     }
   };
 
+  // Keep the deep link pending while the canonical team/role data loads.
+  // Use the same launcher and access gate as the button.
+  useEffect(() => {
+    if (!showPitch || !team || new URLSearchParams(location.search).get("pitchBoard") !== "1") return;
+    const next = new URLSearchParams(location.search);
+    next.delete("pitchBoard");
+    navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
+    void launchPitchBoard();
+  }, [showPitch, team, location.search, location.pathname, navigate, launchPitchBoard]);
+
   if (isLoading || (teamQueryPaused && !team)) {
     return (
       <div className="py-6 space-y-6" role="status" aria-label="Loading team">

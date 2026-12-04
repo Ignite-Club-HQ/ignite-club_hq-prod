@@ -2021,6 +2021,18 @@ type Main =
              next: opt text;
            };
      });
+   read_pitch_notice_audience: (subject: principal, club: text, board:
+    text, event_id: opt text, users: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec text;
+     });
+   read_pitch_notice_flags: (club: text, team: text) ->
+    (opt record {
+           coach: bool;
+           subs_manager: bool;
+           team_admin: bool;
+         });
    read_private_name_cleanup_pending: () ->
     (variant {
        Err: text;

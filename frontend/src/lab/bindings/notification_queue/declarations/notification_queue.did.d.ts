@@ -89,6 +89,11 @@ export interface Main {
     DeviceTokenCountResult
   >,
   'clear_inbox' : ActorMethod<[string, [] | [string]], ResultNat16>,
+  'configure_native_push_pilot' : ActorMethod<
+    [Principal, Array<Principal>],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
   'configure_native_push_rollout' : ActorMethod<
     [boolean, Principal],
     { 'Ok' : bigint } |
@@ -266,6 +271,10 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_peer_preference_decisions' : ActorMethod<
+    [Array<string>, string],
+    Array<string>
+  >,
   'read_trusted_dev_test2_event_delivery' : ActorMethod<
     [string, Principal],
     {
@@ -364,6 +373,7 @@ export interface Main {
       Array<string>,
       string,
       Array<{ 'key' : string, 'due_ms' : bigint }>,
+      [] | [string],
     ],
     { 'Ok' : bigint } |
       { 'Err' : string }
@@ -431,10 +441,10 @@ export interface Main {
   >,
 }
 export interface NativeReservation {
-  'body' : string,
   'key' : string,
   'token' : string,
   'receipt' : string,
+  'body' : string,
   'kind' : string,
   'user' : string,
   'platform' : string,

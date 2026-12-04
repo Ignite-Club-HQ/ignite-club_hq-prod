@@ -1866,6 +1866,22 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(msg.sender) };
   };
 
+  // Source identity includes the reactor, so retrying a write or toggling
+  // the same target repeatedly cannot generate repeated alerts.
+  func notifyMessageReaction(conversation : Text, message : Text, jump : Text, author : Principal, reactor : Principal) : async () {
+    if (author == reactor or isBlockedPair(author, reactor) or not removalReceiver.enter(reactor)) return;
+    try {
+      let queueId = notificationQueueCanister ?? return;
+      if (convFenced(conversation)) return;
+      let queue : actor { record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text } } = actor(queueId.toText());
+      let muted = mutePreferences.any(func row = row.user == author and row.conversation_id == conversation and row.muted);
+      let key = "message-reaction-" # conversation # "-" # message # "-" # reactor.toText();
+      ignore await queue.record_chat_notify_batch(key, conversation, reactor.toText(),
+        "\u{1F}Reacted to your message\u{1F}\u{1F}\u{1F}" # jump,
+        [author.toText()], if (muted) [author.toText()] else []);
+    } catch (_) {} finally { removalReceiver.leave(reactor) };
+  };
+
   // Realtime poke fan-out: hands each chat member (including the sender —
   // their other devices need it too) a tiny {conversation_id, sequence} poke
   // via the WS channel. Never carries message content; clients refetch
@@ -4192,7 +4208,10 @@ persistent actor class Main(governorInit : Principal) = this {
             return #Err("Encrypted reaction required");
           if (not messages.any(func row = row.id == message_id and row.conversation_id == m.conversation_id)) return #Err("Message moved");
           reactions := reactions.filter(func row = not (row.message_id == message_id and row.user == caller));
-          if (emoji != "ignite-thread-remove-v1") reactions := reactions.concat([{ message_id; user = caller; emoji }]);
+          if (emoji != "ignite-thread-remove-v1") {
+            reactions := reactions.concat([{ message_id; user = caller; emoji }]);
+            ignore notifyMessageReaction(m.conversation_id, m.id, m.id, m.sender, caller);
+          };
           mediaEvidenceRevision += 1;
           ignore fanOutWsReactionPoke(message_id);
           return #Ok;
@@ -4204,6 +4223,10 @@ persistent actor class Main(governorInit : Principal) = this {
       reactions := reactions.filter(func(r) = not (r.message_id == message_id and r.user.equal(caller) and r.emoji == emoji));
     } else {
       reactions := reactions.concat([{ message_id; user = caller; emoji }]);
+      switch (messages.find(func(row) = row.id == message_id)) {
+        case (?row) { ignore notifyMessageReaction(row.conversation_id, row.id, row.id, row.sender, caller) };
+        case null {};
+      };
     };
     mediaEvidenceRevision += 1;
     ignore fanOutWsReactionPoke(message_id);
@@ -7458,6 +7481,14 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func send_dm_vetkeys(id : Text, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    await* sendDmEnvelope(caller, id, envelope, null)
+  };
+
+  public shared ({ caller }) func send_dm_vetkeys_with_reply(id : Text, envelope : VetKeysDmEnvelope.Envelope, reply_id : Text) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    await* sendDmEnvelope(caller, id, envelope, ?reply_id)
+  };
+
+  func sendDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, reply_id : ?Text) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
     switch (dm_account_jobs.get(id)) {
       case (?thread) {
         switch (thread.get(DmAccountSchedule.key(caller, envelope.message_id))) {
@@ -7467,10 +7498,10 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       case null {};
     };
-    await* storeDmEnvelope(caller, id, envelope, func() = true)
+    await* storeDmEnvelope(caller, id, envelope, func() = true, reply_id)
   };
 
-  func storeDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, mayCommit : () -> Bool) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+  func storeDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, mayCommit : () -> Bool, reply_id : ?Text) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
     if (not VetKeysDmEnvelope.valid(envelope)) return #Err("Invalid ciphertext envelope");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
@@ -7495,6 +7526,15 @@ persistent actor class Main(governorInit : Principal) = this {
           if (plan.current == null or VetKeysDmEnvelope.accountEpoch(envelope) != plan.current) return #Err("DM audience changed; encrypt again");
         } else if (dmAccountEncryption) return #Err("Account-encrypted DM required");
         if (not mayCommit()) return #Err("Scheduled DM was cancelled");
+        let replyAuthor = switch (reply_id) {
+          case null "";
+          case (?target) {
+            let ?existing = vetkeys_dm_threads.get(id) else return #Err("Reply target is unavailable");
+            let ?prior = VetKeysDmStore.byId(existing, target) else return #Err("Reply target is unavailable");
+            if (not encryptedMessageVisible(caller, id, prior.created_at_ms)) return #Err("Reply target is unavailable");
+            prior.sender.toText()
+          };
+        };
         vetkeys_dm_audiences.add(id, conversation.participants);
         let thread = switch (vetkeys_dm_threads.get(id)) {
           case (?thread) thread;
@@ -7524,7 +7564,7 @@ persistent actor class Main(governorInit : Principal) = this {
           case null {};
         };
         let receipt = VetKeysDmStore.append(thread, envelope, caller, at);
-        ignore privateChatNotify(id, envelope.message_id, caller);
+        ignore privateChatNotify(id, envelope.message_id, caller, replyAuthor);
         ignore privateChatWsPoke(id, receipt.sequence, conversation.participants);
         #Ok(receipt)
       } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
@@ -7575,7 +7615,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let stillPending = func() : Bool {
         switch (dm_account_jobs.get(reference.conversation)) { case (?current) current.get(reference.job_key) == ?job; case null false }
       };
-      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending);
+      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending, null);
       if (stillPending()) {
         thread.add(reference.job_key, { job with status = switch (result) { case (#Ok(_)) #Sent; case (#Err(_)) #Reencrypt } });
       };
@@ -7710,6 +7750,18 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func set_dm_vetkeys_reaction(id : Text, message_id : Text, revision : Nat64, ciphertext : Blob) : async {
     #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
   } {
+    await* saveDmReaction(caller, id, message_id, revision, ciphertext, false)
+  };
+
+  public shared ({ caller }) func set_dm_vetkeys_reaction_with_notice(id : Text, message_id : Text, revision : Nat64, ciphertext : Blob) : async {
+    #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
+  } {
+    await* saveDmReaction(caller, id, message_id, revision, ciphertext, true)
+  };
+
+  func saveDmReaction(caller : Principal, id : Text, message_id : Text, revision : Nat64, ciphertext : Blob, notify : Bool) : async* {
+    #Ok : VetKeysDmReactions.Row; #Conflict; #Err : Text
+  } {
     let signInEpoch = DmAccountAudience.signInEpoch(ciphertext);
     let signIn = signInEpoch != null;
     let newEpoch = if (signIn) signInEpoch else DmAccountAudience.messageEpoch(ciphertext);
@@ -7746,6 +7798,7 @@ persistent actor class Main(governorInit : Principal) = this {
         switch (VetKeysDmReactions.put(byMessage, row)) {
           case (#Ok(saved)) {
             ignore privateChatWsPoke(id, message.sequence, conversation.participants);
+            if (notify) ignore notifyMessageReaction(id, message_id, "encrypted-" # id # "-" # message_id, message.sender, caller);
             #Ok(saved)
           };
           case (#Conflict) #Conflict;
@@ -7820,7 +7873,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  func privateChatNotify(id : Text, message_id : Text, sender : Principal) : async () {
+  func privateChatNotify(id : Text, message_id : Text, sender : Principal, replyAuthor : Text) : async () {
     if (not removalReceiver.enter(sender)) return;
     try {
       let nq = notificationQueueCanister ?? return;
@@ -7829,7 +7882,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let muted = recipients.filter(func p = mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
       let queue : actor { record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text } } = actor(nq.toText());
       try {
-        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), "\u{1F}New encrypted message",
+        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), "\u{1F}New encrypted message\u{1F}" # replyAuthor,
           recipients.map<Principal, Text>(func p = p.toText()), muted.map<Principal, Text>(func p = p.toText()));
       } catch (_) {};
     } finally { removalReceiver.leave(sender) }

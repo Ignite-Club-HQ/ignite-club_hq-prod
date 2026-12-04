@@ -17,8 +17,13 @@ export function IcpDevPushManager() {
       release = () => native.releaseDevIcpNativePush(userId);
       await taps.installDevIcpPushTaps();
       if (disposed) return;
-      disposeTaps = taps.subscribeDevIcpPushTaps(userId.replace(/^principal:/, ''), navigate);
-      // Never prompt or delay login/Home. Permission requests remain explicit user taps.
+      disposeTaps = taps.subscribeDevIcpPushTaps(userId.replace(/^principal:/, ''), path => {
+        void import('@/lib/notificationClubSwitch').then(async ({ requestClubSwitchForNotificationUrl }) => {
+          await requestClubSwitchForNotificationUrl(null, path).catch(() => undefined);
+          if (!disposed) navigate(path);
+        }).catch(() => { if (!disposed) navigate(path); });
+      });
+      // Startup does not delay Home. PROD may prompt after its all-member switch is enabled.
       void native.initializeDevIcpNativePush(userId, false);
       const { App } = await import('@capacitor/app');
       if (disposed) return;

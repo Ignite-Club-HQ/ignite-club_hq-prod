@@ -1801,6 +1801,17 @@ export interface Main {
       } |
       { 'Err' : string }
   >,
+  'read_pitch_notice_audience' : ActorMethod<
+    [Principal, string, string, [] | [string], Array<string>],
+    { 'Ok' : Array<string> } |
+      { 'Err' : string }
+  >,
+  'read_pitch_notice_flags' : ActorMethod<
+    [string, string],
+    [] | [
+      { 'subs_manager' : boolean, 'coach' : boolean, 'team_admin' : boolean }
+    ]
+  >,
   'read_private_name_cleanup_pending' : ActorMethod<
     [],
     { 'Ok' : Array<Intent> } |

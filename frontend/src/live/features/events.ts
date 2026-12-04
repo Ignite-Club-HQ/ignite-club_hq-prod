@@ -1074,12 +1074,17 @@ export async function getLiveCoachNote(ctx: FeatureBackendContext, eventId: stri
 
 export async function setLiveCoachNote(ctx: FeatureBackendContext, eventId: string, note: string) {
   const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
-  const saved = await unwrapCandid(actor.set_coach_note(eventId, note), "Set coach note");
-  if (note.trim()) {
-    void unwrapCandid(actor.notify_event_audience(eventId, "event_note"), "Queue event note")
-      .catch((error) => console.warn("[event-note alert] not sent", error));
-  }
-  return saved;
+  return unwrapCandid(actor.set_coach_note(eventId, note), "Set coach note");
+}
+
+export async function notifyLivePitchMatchLinked(ctx: FeatureBackendContext, eventId: string, teamId: string) {
+  const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.notify_pitch_match_linked(eventId, teamId), "Queue linked-match notice");
+}
+
+export async function sendLiveEventViewReminders(ctx: FeatureBackendContext, eventId: string, recipient?: string) {
+  const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.send_event_view_reminders(eventId, recipient ? [recipient.replace(/^principal:/, "")] : []), "Queue event view reminders");
 }
 
 /**

@@ -180,6 +180,13 @@ export interface MainInterface {
     }>;
     cleanup_stale_device_tokens(now_ms: bigint, max_age_ms: bigint): Promise<DeviceTokenCountResult>;
     clear_inbox(user: string, club: string | null): Promise<ResultNat16>;
+    configure_native_push_pilot(expected_worker: Principal, recipients: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: bigint;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     configure_native_push_rollout(enabled: boolean, expected_worker: Principal): Promise<{
         __kind__: "Ok";
         Ok: bigint;
@@ -370,6 +377,7 @@ export interface MainInterface {
         Err: string;
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
+    read_peer_preference_decisions(users: Array<string>, kind: string): Promise<Array<string>>;
     read_trusted_dev_test2_event_delivery(event_id: string, recipient: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -445,7 +453,7 @@ export interface MainInterface {
     schedule_pitch_sub_alerts(board: string, club: string, inputUsers: Array<string>, related: string, alerts: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, event_id: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
@@ -567,10 +575,10 @@ export interface Preferences {
     membership_enabled: boolean;
 }
 export interface NativeReservation {
-    body: string;
     key: string;
     token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -776,6 +784,16 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.clear_inbox(arg0, to_candid_opt_n30(arg1));
         return from_candid_ResultNat16_n31(result);
     }
+    async configure_native_push_pilot(arg0: Principal, arg1: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: bigint;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.configure_native_push_pilot(arg0, arg1);
+        return from_candid_variant_n32(result);
+    }
     async configure_native_push_rollout(arg0: boolean, arg1: Principal): Promise<{
         __kind__: "Ok";
         Ok: bigint;
@@ -784,7 +802,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.configure_native_push_rollout(arg0, arg1);
-        return from_candid_variant_n32(result);
+        return from_candid_variant_n33(result);
     }
     async configure_native_push_worker(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -794,7 +812,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.configure_native_push_worker(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async cycles_balance(): Promise<bigint> {
         const result = await this.actor.cycles_balance();
@@ -808,11 +826,11 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.delete_notification(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async due_scheduled(arg0: bigint, arg1: number): Promise<ScheduledResults> {
         const result = await this.actor.due_scheduled(arg0, arg1);
-        return from_candid_ScheduledResults_n34(result);
+        return from_candid_ScheduledResults_n35(result);
     }
     async enqueue(arg0: string, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string): Promise<Result> {
         const result = await this.actor.enqueue(arg0, arg1, arg2, arg3, arg4, arg5);
@@ -836,10 +854,10 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.export_club_snapshot(arg0);
-        return from_candid_variant_n37(result);
+        return from_candid_variant_n38(result);
     }
     async fail(arg0: string, arg1: string, arg2: bigint | null): Promise<Result> {
-        const result = await this.actor.fail(arg0, arg1, to_candid_opt_n38(arg2));
+        const result = await this.actor.fail(arg0, arg1, to_candid_opt_n39(arg2));
         return from_candid_Result_n1(result);
     }
     async fan_out(arg0: Array<string>, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string | null): Promise<ResultNat16> {
@@ -847,8 +865,8 @@ export class Notification_queue implements notification_queueInterface {
         return from_candid_ResultNat16_n31(result);
     }
     async get_digest(arg0: DigestSource, arg1: string, arg2: bigint, arg3: number): Promise<DigestResults> {
-        const result = await this.actor.get_digest(to_candid_DigestSource_n39(arg0), arg1, arg2, arg3);
-        return from_candid_DigestResults_n41(result);
+        const result = await this.actor.get_digest(to_candid_DigestSource_n40(arg0), arg1, arg2, arg3);
+        return from_candid_DigestResults_n42(result);
     }
     async get_my_native_test_alert(arg0: string): Promise<{
         __kind__: "Ok";
@@ -863,11 +881,11 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.get_my_native_test_alert(arg0);
-        return from_candid_variant_n50(result);
+        return from_candid_variant_n51(result);
     }
     async get_notification(arg0: string): Promise<Notification | null> {
         const result = await this.actor.get_notification(arg0);
-        return from_candid_opt_n51(result);
+        return from_candid_opt_n52(result);
     }
     async get_preferences(arg0: string): Promise<Preferences> {
         const result = await this.actor.get_preferences(arg0);
@@ -875,11 +893,11 @@ export class Notification_queue implements notification_queueInterface {
     }
     async get_push_alert_settings(): Promise<PushAlertSettings> {
         const result = await this.actor.get_push_alert_settings();
-        return from_candid_PushAlertSettings_n52(result);
+        return from_candid_PushAlertSettings_n53(result);
     }
     async get_push_delivery_health(arg0: bigint): Promise<PushDeliveryHealthResult> {
         const result = await this.actor.get_push_delivery_health(arg0);
-        return from_candid_PushDeliveryHealthResult_n54(result);
+        return from_candid_PushDeliveryHealthResult_n55(result);
     }
     async get_schedule_refreshes(arg0: Array<string>): Promise<Array<{
         key: string;
@@ -887,7 +905,7 @@ export class Notification_queue implements notification_queueInterface {
         team?: string;
     }>> {
         const result = await this.actor.get_schedule_refreshes(arg0);
-        return from_candid_vec_n56(result);
+        return from_candid_vec_n57(result);
     }
     async get_update_reminder_audience(arg0: Array<string>, arg1: string): Promise<{
         __kind__: "Ok";
@@ -902,7 +920,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.get_update_reminder_audience(arg0, arg1);
-        return from_candid_variant_n58(result);
+        return from_candid_variant_n59(result);
     }
     async grant_worker(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -912,7 +930,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.grant_worker(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async import_club_snapshot(arg0: string, arg1: Uint8Array): Promise<{
         __kind__: "Ok";
@@ -922,7 +940,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.import_club_snapshot(arg0, arg1);
-        return from_candid_variant_n61(result);
+        return from_candid_variant_n32(result);
     }
     async list_admin_preferences(arg0: number, arg1: number): Promise<PreferencesPageResult> {
         const result = await this.actor.list_admin_preferences(arg0, arg1);
@@ -942,7 +960,7 @@ export class Notification_queue implements notification_queueInterface {
     }
     async list_scheduled(arg0: string, arg1: string | null): Promise<ScheduledResults> {
         const result = await this.actor.list_scheduled(arg0, to_candid_opt_n30(arg1));
-        return from_candid_ScheduledResults_n34(result);
+        return from_candid_ScheduledResults_n35(result);
     }
     async mark_all_read(arg0: string, arg1: string | null): Promise<ResultNat16> {
         const result = await this.actor.mark_all_read(arg0, to_candid_opt_n30(arg1));
@@ -998,7 +1016,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.prepare_account_removal(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async prepare_my_broadcast_erasure(): Promise<{
         __kind__: "Ok";
@@ -1008,7 +1026,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.prepare_my_broadcast_erasure();
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async purge_club_snapshot(arg0: string): Promise<{
         __kind__: "Ok";
@@ -1018,7 +1036,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.purge_club_snapshot(arg0);
-        return from_candid_variant_n61(result);
+        return from_candid_variant_n32(result);
     }
     async purge_my_data(): Promise<{
         __kind__: "Ok";
@@ -1028,7 +1046,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.purge_my_data();
-        return from_candid_variant_n61(result);
+        return from_candid_variant_n32(result);
     }
     async queue_my_native_test_alert(): Promise<{
         __kind__: "Ok";
@@ -1041,8 +1059,8 @@ export class Notification_queue implements notification_queueInterface {
         return from_candid_variant_n72(result);
     }
     async read_account_get_digest(arg0: DigestSource, arg1: string, arg2: bigint, arg3: number): Promise<DigestResults> {
-        const result = await this.actor.read_account_get_digest(to_candid_DigestSource_n39(arg0), arg1, arg2, arg3);
-        return from_candid_DigestResults_n41(result);
+        const result = await this.actor.read_account_get_digest(to_candid_DigestSource_n40(arg0), arg1, arg2, arg3);
+        return from_candid_DigestResults_n42(result);
     }
     async read_account_get_preferences(arg0: string): Promise<Preferences> {
         const result = await this.actor.read_account_get_preferences(arg0);
@@ -1050,7 +1068,7 @@ export class Notification_queue implements notification_queueInterface {
     }
     async read_account_get_push_alert_settings(): Promise<PushAlertSettings> {
         const result = await this.actor.read_account_get_push_alert_settings();
-        return from_candid_PushAlertSettings_n52(result);
+        return from_candid_PushAlertSettings_n53(result);
     }
     async read_account_get_schedule_refreshes(arg0: Array<string>): Promise<Array<{
         key: string;
@@ -1058,11 +1076,11 @@ export class Notification_queue implements notification_queueInterface {
         team?: string;
     }>> {
         const result = await this.actor.read_account_get_schedule_refreshes(arg0);
-        return from_candid_vec_n56(result);
+        return from_candid_vec_n57(result);
     }
     async read_account_list_scheduled(arg0: string, arg1: string | null): Promise<ScheduledResults> {
         const result = await this.actor.read_account_list_scheduled(arg0, to_candid_opt_n30(arg1));
-        return from_candid_ScheduledResults_n34(result);
+        return from_candid_ScheduledResults_n35(result);
     }
     async read_account_protection_configuration(): Promise<{
         __kind__: "Ok";
@@ -1104,6 +1122,10 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.read_group_opening_configuration();
         return result;
     }
+    async read_peer_preference_decisions(arg0: Array<string>, arg1: string): Promise<Array<string>> {
+        const result = await this.actor.read_peer_preference_decisions(arg0, arg1);
+        return result;
+    }
     async read_trusted_dev_test2_event_delivery(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1123,7 +1145,7 @@ export class Notification_queue implements notification_queueInterface {
         return from_candid_ChatNotifyBatchResult_n81(result);
     }
     async record_digest_item(arg0: string, arg1: string, arg2: DigestSource, arg3: string, arg4: bigint, arg5: DigestClassification, arg6: string, arg7: string | null, arg8: Array<string>, arg9: string | null): Promise<DigestResult> {
-        const result = await this.actor.record_digest_item(arg0, arg1, to_candid_DigestSource_n39(arg2), arg3, arg4, to_candid_DigestClassification_n82(arg5), arg6, to_candid_opt_n30(arg7), arg8, to_candid_opt_n30(arg9));
+        const result = await this.actor.record_digest_item(arg0, arg1, to_candid_DigestSource_n40(arg2), arg3, arg4, to_candid_DigestClassification_n82(arg5), arg6, to_candid_opt_n30(arg7), arg8, to_candid_opt_n30(arg9));
         return from_candid_DigestResult_n84(result);
     }
     async recover(): Promise<ResultNat16> {
@@ -1138,7 +1160,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.register_browser_push_test(arg0, arg1);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async register_device_token(arg0: string, arg1: string, arg2: string | null, arg3: string | null): Promise<{
         __kind__: "Ok";
@@ -1148,7 +1170,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.register_device_token(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3));
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async register_device_version(arg0: string, arg1: string | null, arg2: string | null): Promise<{
         __kind__: "Ok";
@@ -1158,7 +1180,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.register_device_version(arg0, to_candid_opt_n30(arg1), to_candid_opt_n30(arg2));
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<{
         __kind__: "ok";
@@ -1182,7 +1204,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.request_browser_push_test(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async reserve_native_push(): Promise<{
         __kind__: "Ok";
@@ -1202,7 +1224,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.retire_competition_broadcast(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async revoke_browser_push_test(arg0: string): Promise<{
         __kind__: "Ok";
@@ -1212,24 +1234,24 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.revoke_browser_push_test(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async schedule_message(arg0: string, arg1: string, arg2: ChatType, arg3: string | null, arg4: string | null, arg5: string | null, arg6: string | null, arg7: string, arg8: string | null, arg9: string | null, arg10: bigint, arg11: Recurrence, arg12: bigint | null): Promise<ScheduledResult> {
-        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n90(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n92(arg11), to_candid_opt_n38(arg12));
+        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n90(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n92(arg11), to_candid_opt_n39(arg12));
         return from_candid_ScheduledResult_n9(result);
     }
     async schedule_pitch_sub_alerts(arg0: string, arg1: string, arg2: Array<string>, arg3: string, arg4: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, arg5: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4);
-        return from_candid_variant_n61(result);
+        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4, to_candid_opt_n30(arg5));
+        return from_candid_variant_n32(result);
     }
     async seal_account_removal(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -1249,7 +1271,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_domain_canister(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async set_identity_access_canister(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1259,7 +1281,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.set_identity_access_canister(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async set_messaging_domain_canister(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1269,7 +1291,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.set_messaging_domain_canister(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
         __kind__: "Ok";
@@ -1279,7 +1301,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.set_transfer_fence(arg0, arg1);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async settle_browser_push_test(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -1289,7 +1311,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.settle_browser_push_test(arg0, arg1);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async settle_native_push(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -1299,7 +1321,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.settle_native_push(arg0, arg1);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async transfer_governorship(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1309,14 +1331,14 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.transfer_governorship(arg0);
-        return from_candid_variant_n33(result);
+        return from_candid_variant_n34(result);
     }
     async unregister_device_token(arg0: string): Promise<DeviceTokenCountResult> {
         const result = await this.actor.unregister_device_token(arg0);
         return from_candid_DeviceTokenCountResult_n28(result);
     }
     async update_scheduled_message(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: bigint | null, arg5: Recurrence | null, arg6: bigint | null): Promise<ScheduledResult> {
-        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n38(arg4), to_candid_opt_n94(arg5), to_candid_opt_n38(arg6));
+        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n39(arg4), to_candid_opt_n94(arg5), to_candid_opt_n39(arg6));
         return from_candid_ScheduledResult_n9(result);
     }
     async upsert_preferences(arg0: string, arg1: PreferencesInput): Promise<PreferencesResult> {
@@ -1325,7 +1347,7 @@ export class Notification_queue implements notification_queueInterface {
     }
     async upsert_push_alert_settings(arg0: PushAlertSettingsInput): Promise<PushAlertSettings> {
         const result = await this.actor.upsert_push_alert_settings(arg0);
-        return from_candid_PushAlertSettings_n52(result);
+        return from_candid_PushAlertSettings_n53(result);
     }
 }
 function from_candid_ChatNotifyBatchResult_n81(value: _ChatNotifyBatchResult): ChatNotifyBatchResult {
@@ -1346,20 +1368,20 @@ function from_candid_DeviceToken_n67(value: _DeviceToken): DeviceToken {
 function from_candid_DeviceTokensResult_n64(value: _DeviceTokensResult): DeviceTokensResult {
     return from_candid_variant_n65(value);
 }
-function from_candid_DigestClassification_n48(value: _DigestClassification): DigestClassification {
-    return from_candid_variant_n49(value);
+function from_candid_DigestClassification_n49(value: _DigestClassification): DigestClassification {
+    return from_candid_variant_n50(value);
 }
-function from_candid_DigestItem_n44(value: _DigestItem): DigestItem {
-    return from_candid_record_n45(value);
+function from_candid_DigestItem_n45(value: _DigestItem): DigestItem {
+    return from_candid_record_n46(value);
 }
 function from_candid_DigestResult_n84(value: _DigestResult): DigestResult {
     return from_candid_variant_n85(value);
 }
-function from_candid_DigestResults_n41(value: _DigestResults): DigestResults {
-    return from_candid_variant_n42(value);
+function from_candid_DigestResults_n42(value: _DigestResults): DigestResults {
+    return from_candid_variant_n43(value);
 }
-function from_candid_DigestSource_n46(value: _DigestSource): DigestSource {
-    return from_candid_variant_n47(value);
+function from_candid_DigestSource_n47(value: _DigestSource): DigestSource {
+    return from_candid_variant_n48(value);
 }
 function from_candid_NativeReservation_n88(value: _NativeReservation): NativeReservation {
     return from_candid_record_n89(value);
@@ -1373,11 +1395,11 @@ function from_candid_PreferencesPageResult_n62(value: _PreferencesPageResult): P
 function from_candid_PreferencesResult_n95(value: _PreferencesResult): PreferencesResult {
     return from_candid_variant_n96(value);
 }
-function from_candid_PushAlertSettings_n52(value: _PushAlertSettings): PushAlertSettings {
-    return from_candid_record_n53(value);
+function from_candid_PushAlertSettings_n53(value: _PushAlertSettings): PushAlertSettings {
+    return from_candid_record_n54(value);
 }
-function from_candid_PushDeliveryHealthResult_n54(value: _PushDeliveryHealthResult): PushDeliveryHealthResult {
-    return from_candid_variant_n55(value);
+function from_candid_PushDeliveryHealthResult_n55(value: _PushDeliveryHealthResult): PushDeliveryHealthResult {
+    return from_candid_variant_n56(value);
 }
 function from_candid_Recurrence_n16(value: _Recurrence): Recurrence {
     return from_candid_variant_n17(value);
@@ -1400,8 +1422,8 @@ function from_candid_ScheduledMessage_n11(value: _ScheduledMessage): ScheduledMe
 function from_candid_ScheduledResult_n9(value: _ScheduledResult): ScheduledResult {
     return from_candid_variant_n10(value);
 }
-function from_candid_ScheduledResults_n34(value: _ScheduledResults): ScheduledResults {
-    return from_candid_variant_n35(value);
+function from_candid_ScheduledResults_n35(value: _ScheduledResults): ScheduledResults {
+    return from_candid_variant_n36(value);
 }
 function from_candid_ScheduledStatus_n13(value: _ScheduledStatus): ScheduledStatus {
     return from_candid_variant_n14(value);
@@ -1418,7 +1440,7 @@ function from_candid_opt_n24(value: [] | [_Row]): Row | null {
 function from_candid_opt_n27(value: [] | [Principal]): Principal | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n51(value: [] | [_Notification]): Notification | null {
+function from_candid_opt_n52(value: [] | [_Notification]): Notification | null {
     return value.length === 0 ? null : from_candid_Notification_n3(value[0]);
 }
 function from_candid_opt_n7(value: [] | [string]): string | null {
@@ -1588,7 +1610,7 @@ function from_candid_record_n4(value: {
         idempotency_key: value.idempotency_key
     };
 }
-function from_candid_record_n45(value: {
+function from_candid_record_n46(value: {
     id: string;
     topic: [] | [string];
     provider: [] | [string];
@@ -1619,15 +1641,15 @@ function from_candid_record_n45(value: {
         provider: record_opt_to_undefined(from_candid_opt_n7(value.provider)),
         message_created_at_ms: value.message_created_at_ms,
         summary: value.summary,
-        message_type: from_candid_DigestSource_n46(value.message_type),
+        message_type: from_candid_DigestSource_n47(value.message_type),
         mentions: value.mentions,
         message_id: value.message_id,
         chat_scope_id: value.chat_scope_id,
         digested_at_ms: value.digested_at_ms,
-        classification: from_candid_DigestClassification_n48(value.classification)
+        classification: from_candid_DigestClassification_n49(value.classification)
     };
 }
-function from_candid_record_n53(value: {
+function from_candid_record_n54(value: {
     updated_by: [] | [string];
     alerts_enabled: boolean;
     updated_at_ms: bigint;
@@ -1654,7 +1676,7 @@ function from_candid_record_n53(value: {
         failure_threshold_percent: value.failure_threshold_percent
     };
 }
-function from_candid_record_n57(value: {
+function from_candid_record_n58(value: {
     key: string;
     club: string;
     team: [] | [string];
@@ -1669,7 +1691,7 @@ function from_candid_record_n57(value: {
         team: record_opt_to_undefined(from_candid_opt_n7(value.team))
     };
 }
-function from_candid_record_n60(value: {
+function from_candid_record_n61(value: {
     user: string;
     build_number: [] | [string];
     platform: string;
@@ -1751,9 +1773,10 @@ function from_candid_record_n75(value: {
     };
 }
 function from_candid_record_n89(value: {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1761,9 +1784,10 @@ function from_candid_record_n89(value: {
     notification_id: string;
     related_id: [] | [string];
 }): {
-    body: string;
-    key: string;    token: string;
+    key: string;
+    token: string;
     receipt: string;
+    body: string;
     kind: string;
     user: string;
     platform: string;
@@ -1772,10 +1796,10 @@ function from_candid_record_n89(value: {
     related_id?: string;
 } {
     return {
-        body: value.body,
         key: value.key,
         token: value.token,
         receipt: value.receipt,
+        body: value.body,
         kind: value.kind,
         user: value.user,
         platform: value.platform,
@@ -1936,6 +1960,25 @@ function from_candid_variant_n32(value: {
     } : value;
 }
 function from_candid_variant_n33(value: {
+    Ok: bigint;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: bigint;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n34(value: {
     Ok: null;
 } | {
     Err: string;
@@ -1954,7 +1997,7 @@ function from_candid_variant_n33(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n35(value: {
+function from_candid_variant_n36(value: {
     Ok: Array<_ScheduledMessage>;
 } | {
     Err: string;
@@ -1967,13 +2010,13 @@ function from_candid_variant_n35(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_vec_n36(value.Ok)
+        Ok: from_candid_vec_n37(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n37(value: {
+function from_candid_variant_n38(value: {
     Ok: Uint8Array;
 } | {
     Err: string;
@@ -1992,7 +2035,7 @@ function from_candid_variant_n37(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n42(value: {
+function from_candid_variant_n43(value: {
     Ok: Array<_DigestItem>;
 } | {
     Err: string;
@@ -2005,13 +2048,13 @@ function from_candid_variant_n42(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_vec_n43(value.Ok)
+        Ok: from_candid_vec_n44(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n47(value: {
+function from_candid_variant_n48(value: {
     Club: null;
 } | {
     Group: null;
@@ -2020,7 +2063,7 @@ function from_candid_variant_n47(value: {
 }): DigestSource {
     return "Club" in value ? DigestSource.Club : "Group" in value ? DigestSource.Group : "Team" in value ? DigestSource.Team : value;
 }
-function from_candid_variant_n49(value: {
+function from_candid_variant_n50(value: {
     Question: null;
 } | {
     Info: null;
@@ -2033,7 +2076,7 @@ function from_candid_variant_n49(value: {
 }): DigestClassification {
     return "Question" in value ? DigestClassification.Question : "Info" in value ? DigestClassification.Info : "Action" in value ? DigestClassification.Action : "Social" in value ? DigestClassification.Social : "Decision" in value ? DigestClassification.Decision : value;
 }
-function from_candid_variant_n50(value: {
+function from_candid_variant_n51(value: {
     Ok: {
         status: string;
         shared_devices: bigint;
@@ -2062,7 +2105,7 @@ function from_candid_variant_n50(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n55(value: {
+function from_candid_variant_n56(value: {
     Ok: _PushDeliveryHealth;
 } | {
     Err: string;
@@ -2081,7 +2124,7 @@ function from_candid_variant_n55(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n58(value: {
+function from_candid_variant_n59(value: {
     Ok: Array<{
         user: string;
         build_number: [] | [string];
@@ -2104,7 +2147,7 @@ function from_candid_variant_n58(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_vec_n59(value.Ok)
+        Ok: from_candid_vec_n60(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2120,25 +2163,6 @@ function from_candid_variant_n6(value: {
     Pending: null;
 }): Status {
     return "Failed" in value ? Status.Failed : "Delivered" in value ? Status.Delivered : "Processing" in value ? Status.Processing : "Pending" in value ? Status.Pending : value;
-}
-function from_candid_variant_n61(value: {
-    Ok: bigint;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: bigint;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
 }
 function from_candid_variant_n63(value: {
     Ok: _PreferencesPage;
@@ -2344,7 +2368,7 @@ function from_candid_variant_n85(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_DigestItem_n44(value.Ok)
+        Ok: from_candid_DigestItem_n45(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2391,13 +2415,13 @@ function from_candid_variant_n96(value: {
 function from_candid_vec_n22(value: Array<_Notification>): Array<Notification> {
     return value.map((x)=>from_candid_Notification_n3(x));
 }
-function from_candid_vec_n36(value: Array<_ScheduledMessage>): Array<ScheduledMessage> {
+function from_candid_vec_n37(value: Array<_ScheduledMessage>): Array<ScheduledMessage> {
     return value.map((x)=>from_candid_ScheduledMessage_n11(x));
 }
-function from_candid_vec_n43(value: Array<_DigestItem>): Array<DigestItem> {
-    return value.map((x)=>from_candid_DigestItem_n44(x));
+function from_candid_vec_n44(value: Array<_DigestItem>): Array<DigestItem> {
+    return value.map((x)=>from_candid_DigestItem_n45(x));
 }
-function from_candid_vec_n56(value: Array<{
+function from_candid_vec_n57(value: Array<{
     key: string;
     club: string;
     team: [] | [string];
@@ -2406,9 +2430,9 @@ function from_candid_vec_n56(value: Array<{
     club: string;
     team?: string;
 }> {
-    return value.map((x)=>from_candid_record_n57(x));
+    return value.map((x)=>from_candid_record_n58(x));
 }
-function from_candid_vec_n59(value: Array<{
+function from_candid_vec_n60(value: Array<{
     user: string;
     build_number: [] | [string];
     platform: string;
@@ -2419,7 +2443,7 @@ function from_candid_vec_n59(value: Array<{
     platform: string;
     app_version?: string;
 }> {
-    return value.map((x)=>from_candid_record_n60(x));
+    return value.map((x)=>from_candid_record_n61(x));
 }
 function from_candid_vec_n66(value: Array<_DeviceToken>): Array<DeviceToken> {
     return value.map((x)=>from_candid_DeviceToken_n67(x));
@@ -2430,8 +2454,8 @@ function to_candid_ChatType_n90(value: ChatType): _ChatType {
 function to_candid_DigestClassification_n82(value: DigestClassification): _DigestClassification {
     return to_candid_variant_n83(value);
 }
-function to_candid_DigestSource_n39(value: DigestSource): _DigestSource {
-    return to_candid_variant_n40(value);
+function to_candid_DigestSource_n40(value: DigestSource): _DigestSource {
+    return to_candid_variant_n41(value);
 }
 function to_candid_Recurrence_n92(value: Recurrence): _Recurrence {
     return to_candid_variant_n93(value);
@@ -2439,13 +2463,13 @@ function to_candid_Recurrence_n92(value: Recurrence): _Recurrence {
 function to_candid_opt_n30(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n38(value: bigint | null): [] | [bigint] {
+function to_candid_opt_n39(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_opt_n94(value: Recurrence | null): [] | [_Recurrence] {
     return value === null ? candid_none() : candid_some(to_candid_Recurrence_n92(value));
 }
-function to_candid_variant_n40(value: DigestSource): {
+function to_candid_variant_n41(value: DigestSource): {
     Club: null;
 } | {
     Group: null;

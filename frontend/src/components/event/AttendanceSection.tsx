@@ -26,7 +26,7 @@ import { EventViewMemberRow } from "@/components/EventViewMemberRow";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
-import { getLiveReminderLog, sendLiveEventReminders, sendLiveIndividualEventReminder } from "@/live/features/events";
+import { getLiveReminderLog, sendLiveEventReminders, sendLiveIndividualEventReminder, sendLiveEventViewReminders } from "@/live/features/events";
 import { useEventViewsAdmin } from "@/hooks/useEventViews";
 
 interface AttendanceCounts {
@@ -230,13 +230,14 @@ export function AttendanceSection({
   const handleSendReminders = async (
     channels: "push" | "email" | "both",
     userIds?: string[],
+    unopened = false,
   ) => {
     if (!isAdmin) return;
     if (!canSendReminders) {
       onProRequired?.();
       return;
     }
-    const targets = userIds && userIds.length > 0 ? userIds : notRespondedUserIds;
+    const targets = userIds && userIds.length > 0 ? userIds : unopened ? notViewedIds : notRespondedUserIds;
     if (targets.length === 0) return;
     const isPerUser = !!(userIds && userIds.length === 1);
     if (isPerUser) setSendingForUser(targets[0]);
@@ -245,7 +246,9 @@ export function AttendanceSection({
       if (usesIcpReminders) {
         const queued = await withFeatureBackend("events", {
           supabase: async () => { throw new Error("Event reminders are unavailable right now."); },
-          icp: async (ctx) => Number(isPerUser
+          icp: async (ctx) => Number(unopened
+            ? await sendLiveEventViewReminders(ctx, eventId, isPerUser ? targets[0] : undefined)
+            : isPerUser
             ? await sendLiveIndividualEventReminder(ctx, eventId, targets[0])
             : await sendLiveEventReminders(ctx, eventId)),
         }, writeOnce({ eventId }));
@@ -398,7 +401,7 @@ export function AttendanceSection({
                           usesIcpReminders={usesIcpReminders}
                           isBusy={sendingForUser === m.id}
                           onSendReminder={(channels, userIds) =>
-                            handleSendReminders(channels, userIds)
+                            handleSendReminders(channels, userIds, usesIcpReminders)
                           }
                           onNudge={handleNudgeUser}
                           onShareLink={onShareLink}

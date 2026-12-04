@@ -1523,6 +1523,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Receipt, 'Err' : IDL.Text })],
         [],
       ),
+    'send_dm_vetkeys_with_reply' : IDL.Func(
+        [IDL.Text, Envelope, IDL.Text],
+        [IDL.Variant({ 'Ok' : Receipt, 'Err' : IDL.Text })],
+        [],
+      ),
     'send_message' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text, IDL.Opt(Attachment), IDL.Opt(IDL.Text)],
         [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
@@ -1591,6 +1596,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'set_dm_vetkeys_reaction' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
+        [IDL.Variant({ 'Ok' : Row, 'Err' : IDL.Text, 'Conflict' : IDL.Null })],
+        [],
+      ),
+    'set_dm_vetkeys_reaction_with_notice' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Nat64, IDL.Vec(IDL.Nat8)],
         [IDL.Variant({ 'Ok' : Row, 'Err' : IDL.Text, 'Conflict' : IDL.Null })],
         [],

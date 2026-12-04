@@ -14,7 +14,7 @@ const TITLES: Record<string, string> = {
   photo_comment: 'New comment', photo_reaction: 'New reaction', comment_reply: 'New reply', club_news: 'Club news',
   payment_reminder: 'Payment reminder', competition_broadcast: 'Competition update', schedule_refresh: 'Schedule updated',
   club_invite: 'Club invitation', team_invite: 'Team invitation', membership_removed: 'Membership update',
-  role_removed: 'Role update', join_request: 'Join request', join_request_approved: 'Join request approved',
+  role_removed: 'Role update', message_reaction: 'New reaction', rsvp_update: 'RSVP update', join_request: 'Join request', join_request_approved: 'Join request approved',
   join_request_declined: 'Join request declined', pitch_board_substitution: 'Sub due',
 };
 
@@ -44,13 +44,26 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       let url = '/notifications';
       const related = row.related_id[0];
       const encryptedPrefix = `encrypted-${row.scope}-`;
-      if (row.kind === 'message_chat' && related === row.scope && row.key.startsWith(encryptedPrefix) && row.key.length > encryptedPrefix.length) {
+      if (['message_chat', 'message_reply', 'message_reaction'].includes(row.kind) && related === row.scope && row.key.startsWith(encryptedPrefix) && row.key.length > encryptedPrefix.length) {
         const message = row.key.slice(encryptedPrefix.length);
         url = `/messages/dm/${encodeURIComponent(related)}?${new URLSearchParams({ message })}`;
-      } else if (['message_chat', 'message_mention', 'message_reply'].includes(row.kind) && (related || row.scope)) {
+      } else if (['message_chat', 'message_mention', 'message_reply', 'message_reaction'].includes(row.kind) && (related || row.scope)) {
         url = `/messages?${new URLSearchParams({ conversation: related || row.scope, message: row.key })}`;
       } else if ((row.kind.startsWith('event') || row.kind.startsWith('duty')) && related) url = `/events/${encodeURIComponent(related)}`;
+      else if (row.kind.startsWith('rsvp_') && related) url = `/events/${encodeURIComponent(related)}`;
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
+      else if (row.kind.startsWith('pitch_board') && related?.startsWith('evt-')) url = `/events/${encodeURIComponent(related)}`;
+      else if (row.kind.startsWith('pitch_board') && related && !related.startsWith('event-group-')) url = `/teams/${encodeURIComponent(related)}?pitchBoard=1`;
+      else if (row.kind.startsWith('pitch_board') && related?.startsWith('event-group-')) url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
+      else if ((row.kind === 'fee_reminder' || row.kind === 'payment_reminder') && row.scope) url = `/pay-fees/${encodeURIComponent(row.scope)}`;
+      else if (row.kind.startsWith('role_') || row.kind.startsWith('membership')) url = '/roles';
+      else if (row.kind.startsWith('join_request') && row.scope) url = `/clubs/${encodeURIComponent(row.scope)}`;
+      else if (row.kind === 'club_invite' && related) url = `/clubs/${encodeURIComponent(related)}`;
+      else if (row.kind === 'team_invite' && related) url = `/teams/${encodeURIComponent(related)}`;
+      else if (row.kind === 'photo_prompt_reminder' && related) url = `/media?event=${encodeURIComponent(related)}&upload=1`;
+      else if (['photo_uploaded', 'photo_reaction', 'photo_comment', 'comment_reply'].includes(row.kind) && related) {
+        url = `/media?photo=${encodeURIComponent(related)}${['photo_comment', 'comment_reply'].includes(row.kind) ? '&comments=1' : ''}`;
+      }
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {

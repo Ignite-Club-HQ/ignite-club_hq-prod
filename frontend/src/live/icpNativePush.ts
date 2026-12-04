@@ -2,7 +2,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import type { Identity } from '@icp-sdk/core/agent';
 import type { IcpTargetConfig } from './targetRegistry';
 import { createIcpPushLifecycle } from './icpPushLifecycle';
-import { groupPushQueues, isDevIcpPushTarget, usesDevIcpPush } from './icpPushMode';
+import { groupPushQueues, isDevIcpPushTarget, isOpenCloudProdPushTarget, usesDevIcpPush } from './icpPushMode';
 
 const lifecycle = createIcpPushLifecycle();
 let currentTicket: number | undefined;
@@ -19,7 +19,7 @@ async function ownerContext(userId: string): Promise<{ identity: Identity; targe
   const target = getActiveIcpTarget();
   if (!usesDevIcpPush({ native: true }) || !isDevIcpPushTarget(target, { native: true }) || !identity ||
     identity.getPrincipal().isAnonymous() || identity.getPrincipal().toText() !== userId.replace(/^principal:/, '')) {
-    throw new Error('Push registration requires the current TEST account');
+    throw new Error('Push registration requires the current Internet Identity account');
   }
   return { identity, target };
 }
@@ -75,12 +75,33 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const { FirebaseMessaging } = await import('@capacitor-firebase/messaging');
     let permission = await PushNotifications.checkPermissions();
     if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
-    if (permission.receive === 'prompt' && requestPermission) permission = await PushNotifications.requestPermissions();
+    if (permission.receive === 'prompt') {
+      let shouldAsk = requestPermission;
+      // A permission prompt on automatic startup is only for the PROD
+      // all-member release. The canary can use Settings to opt in explicitly.
+      if (!shouldAsk && isOpenCloudProdPushTarget(ctx.target)) {
+        try {
+          const { connectLiveNotificationQueue } = await import('./domains');
+          const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
+          const rollout = await actor.native_push_rollout();
+          shouldAsk = rollout[0]?.enabled === true;
+        } catch { /* preserve the current permission state while offline */ }
+      }
+      if (shouldAsk && attempt === epoch && lifecycle.isCurrent(ticket)) {
+        permission = await PushNotifications.requestPermissions();
+      }
+    }
     if (permission.receive !== 'granted') {
       if (attempt === epoch) await revokeDevIcpNativePush();
       return { success: false, error: 'Notifications are not enabled on this phone' };
     }
     if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
+    if (platform === 'android' && isOpenCloudProdPushTarget(ctx.target)) {
+      await PushNotifications.createChannel({
+        id: 'default', name: 'Default', importance: 5, visibility: 0, sound: 'default', vibration: true,
+      });
+      if (!lifecycle.isCurrent(ticket)) return { success: false, error: 'Account changed' };
+    }
     detach?.();
     const handles: PluginListenerHandle[] = [];
     let disposed = false;

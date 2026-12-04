@@ -220,10 +220,10 @@ export const idlFactory = ({ IDL }) => {
   });
   const DigestResult = IDL.Variant({ 'Ok' : DigestItem, 'Err' : IDL.Text });
   const NativeReservation = IDL.Record({
-    'body' : IDL.Text,
     'key' : IDL.Text,
     'token' : IDL.Text,
     'receipt' : IDL.Text,
+    'body' : IDL.Text,
     'kind' : IDL.Text,
     'user' : IDL.Text,
     'platform' : IDL.Text,
@@ -288,6 +288,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'clear_inbox' : IDL.Func([IDL.Text, IDL.Opt(IDL.Text)], [ResultNat16], []),
+    'configure_native_push_pilot' : IDL.Func(
+        [IDL.Principal, IDL.Vec(IDL.Principal)],
+        [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
+        [],
+      ),
     'configure_native_push_rollout' : IDL.Func(
         [IDL.Bool, IDL.Principal],
         [IDL.Variant({ 'Ok' : IDL.Nat64, 'Err' : IDL.Text })],
@@ -549,6 +554,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_peer_preference_decisions' : IDL.Func(
+        [IDL.Vec(IDL.Text), IDL.Text],
+        [IDL.Vec(IDL.Text)],
+        [],
+      ),
     'read_trusted_dev_test2_event_delivery' : IDL.Func(
         [IDL.Text, IDL.Principal],
         [
@@ -665,6 +675,7 @@ export const idlFactory = ({ IDL }) => {
           IDL.Vec(IDL.Text),
           IDL.Text,
           IDL.Vec(IDL.Record({ 'key' : IDL.Text, 'due_ms' : IDL.Nat64 })),
+          IDL.Opt(IDL.Text),
         ],
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
         [],
