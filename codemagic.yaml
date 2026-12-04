@@ -523,7 +523,7 @@ workflows:
         script: |
           set -euo pipefail
           xcode-project build-ipa \
-            --workspace "$XCODE_WORKSPACE" \
+            --project "$XCODE_PROJECT" \
             --scheme "$XCODE_SCHEME"
           IPA=$(python3 -c 'import glob; files=glob.glob("build/ios/ipa/*.ipa"); assert len(files)==1, "Expected exactly one IPA"; print(files[0])')
           VERIFY_DIR=$(mktemp -d)

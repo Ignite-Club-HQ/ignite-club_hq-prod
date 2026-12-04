@@ -46,6 +46,8 @@ class CodemagicEnvironmentTests(unittest.TestCase):
         store = re.search(r"^  ios-workflow:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.M | re.S)
         self.assertIsNotNone(store)
         self.assertIn("XCODE_PROJECT: App.xcodeproj", store.group(1))
+        self.assertIn('--project "$XCODE_PROJECT"', store.group(1))
+        self.assertNotIn("XCODE_WORKSPACE", store.group(1))
 
 
 if __name__ == "__main__":
