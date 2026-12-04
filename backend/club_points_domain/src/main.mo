@@ -1365,13 +1365,18 @@ persistent actor class Main(governorInit : Principal) = this {
     access.subject_member and (ownsSubject(caller, subject, access) or clubAdmin(caller, access))
   };
 
+  func canReadCurrentClubLedger(caller : Principal, club : Text) : async* Bool {
+    let access = (await* rewardAccess(caller, club, #User(caller.toText()), null)) ?? return false;
+    clubAdmin(caller, access)
+  };
+
   // Additive protected consensus reads; live UI rollout is a separate release gate.
   public shared ({ caller }) func read_account_get_engagement_streak(club_id : Text, user_id : Text) : async { #Ok : Nat32; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (not canReadSubject(caller, club_id, #User(user_id))) return #Err("Forbidden");
+    if (not isSelfUser(caller, user_id) and not (await* canReadCurrentSubject(caller, club_id, #User(user_id)))) return #Err("Forbidden");
     var days : [Nat64] = [];
     for (item in pointsHistory.values()) {
       if (item.club_id == club_id and item.user_id == ?user_id and
@@ -1412,7 +1417,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    if (not canReadSubject(caller, club_id, #User(user_id))) return #Err("Forbidden");
+    if (not isSelfUser(caller, user_id) and not (await* canReadCurrentSubject(caller, club_id, #User(user_id)))) return #Err("Forbidden");
     #Ok(findUserPoints(club_id, user_id))
   
     } finally { removalReceiver.leave(caller) };
@@ -1486,7 +1491,7 @@ persistent actor class Main(governorInit : Principal) = this {
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     let allowed = switch (subject) {
       case (?s) await* canReadCurrentSubject(caller, club_id, s);
-      case null isClubAdminOrCoach(caller, club_id);
+      case null await* canReadCurrentClubLedger(caller, club_id);
     };
     if (not allowed) return #Err("Forbidden");
     let matches = pointsHistory.filter(func(item) =
@@ -1527,9 +1532,8 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
-    let isAdmin = isClubAdminOrCoach(caller, club_id);
     switch (subject) {
-      case null { if (not isAdmin) return #Err("Forbidden") };
+      case null { if (not (await* canReadCurrentClubLedger(caller, club_id))) return #Err("Forbidden") };
       case (?s) { if (not (await* canReadCurrentSubject(caller, club_id, s))) return #Err("Forbidden") };
     };
     #Ok(redemptions.filter(func(item) =

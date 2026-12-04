@@ -134,6 +134,17 @@ describe.skipIf(!run)("real ICP rewards integrity", () => {
       .toHaveProperty("Err");
   });
 
+  it("revokes club-wide ledger and redemption reads while a team grant remains", async () => {
+    const clubs = actor("club_domain", governor);
+    ok(await clubs.add_role_grant(staff, club, "club_admin", []));
+    ok(await points(staff).read_account_list_redemptions(club, []));
+    ok(await points(staff).read_account_list_points_history(club, [], 0n, 100n));
+    ok(await clubs.remove_role_grant(staff, club, "club_admin", []));
+    expect(await points(staff).read_account_list_redemptions(club, [])).toHaveProperty("Err");
+    expect(await points(staff).read_account_list_points_history(club, [], 0n, 100n)).toHaveProperty("Err");
+    expect(await points(staff).read_account_get_user_points(club, member.toText())).toHaveProperty("Err");
+  });
+
   it("denies forged notices regardless of recipient, club or browser privilege", async () => {
     const queue = actor("notification_queue", admin);
     const kinds = ["points_awarded", "early_rsvp_points", "duty_points", "attendance_points", "streak_bonus",

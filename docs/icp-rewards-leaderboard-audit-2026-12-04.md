@@ -195,9 +195,9 @@ The migration adds durable counters and queues without rewriting historical rows
 - The full frontend TypeScript check passed using `npx tsc -p tsconfig.app.json --pretty false`. Strict type checking and lint passed.
 - The affected frontend suite passed 110 tests in email/Supabase mode and 103 in ICP mode across 17 files in each mode. The suite covers mocked canister routing, rendered redemption eligibility and leaderboard states, notification navigation and paginated reads.
 - Both generated Candid binding sets were rebuilt. The contract drift check passed for 17 active services.
-- Seven PocketIC tests passed on the actual club, points, events and notification canisters. The tests covered concurrent awards and redemptions, invalid source IDs, forged notifications and foreign scopes, linked guardians, team-scoped coach denial, early RSVP, delayed duty, an off-page rank, a real rank improvement and notification preferences.
+- Eight PocketIC tests passed on the actual club, points, events and notification canisters. The tests covered concurrent awards and redemptions, invalid source IDs, forged notifications and foreign scopes, linked guardians, team-scoped coach denial, revoked club-admin ledger access, early RSVP, delayed duty, an off-page rank, a real rank improvement and notification preferences.
 - The Motoko role-mirror and reward-kind regressions passed. Eight DEV reconciliation and per-group authority tests passed.
-- The DEV ICP-only release-mode web bundle built locally. The bundle and tests used no Resend configuration or email credentials.
+- The DEV ICP-only release-mode web bundle built locally. Headless Chromium loaded Home, Profile Points History, Leaderboard and Notifications with a mobile viewport, unsigned and without uncaught script errors. The bundle and tests used no Resend configuration or email credentials.
 
 ### Remaining acceptance
 
