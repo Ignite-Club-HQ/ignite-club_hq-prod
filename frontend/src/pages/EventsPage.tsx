@@ -13,7 +13,7 @@ import { Calendar as CalendarIcon, List, CalendarDays, Filter, CalendarPlus, Ref
 import { exportEventsIcs, mapEventToCalendar, calendarExportError } from "@/lib/icsExport";
 import { getEventTypeLabel } from "@/lib/eventTypeLabel";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { CreateActionButton } from "@/components/CreateActionButton";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,7 +50,7 @@ import { WifiOff } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { mark as coldMark, snapshotStages } from "@/lib/coldStartMarks";
 import { logScheduleOpenLatency, resetScheduleOpenLog } from "@/lib/scheduleOpenLatency";
-import { format, parseISO, startOfDay, isSameDay, subHours } from "date-fns";
+import { format, parseISO, startOfDay, startOfMonth, isSameDay, subHours } from "date-fns";
 import { hasValidScheduleDate } from "@/lib/scheduleDates";
 import { formatCompactDateTime } from "@/lib/eventRelativeDate";
 import { getSportEmoji } from "@/lib/sportEmojis";
@@ -73,6 +73,12 @@ import { withReadDeadline } from "@/live/readDeadline";
 import { loadMemberSchedule, type MemberScheduleSnapshot } from "@/live/scheduleMembers";
 import { scheduleRefreshIssue } from "@/features/events/scheduleRefreshIssue";
 import { retryScheduleRefresh } from "@/features/events/retryScheduleRefresh";
+
+function readCalendarDate(value: string | null): Date | undefined {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const date = parseISO(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
 
 type EventType = "game" | "training" | "social";
 
@@ -140,6 +146,7 @@ export default function EventsPage() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   usePageTitle("Schedule");
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { activeClubFilter, setActiveClubTheme } = useClubTheme();
   const useIcpLab = resolveLocalAuthMode(window.location.search, true);
@@ -155,17 +162,29 @@ export default function EventsPage() {
   // Initialize from profile preference or default to list
   const savedViewMode = (profile as any)?.events_view_mode as "list" | "calendar" | undefined;
   const viewChangedRef = useRef(false);
-  const [viewMode, setViewMode] = useState<"list" | "calendar">(savedViewMode || "list");
+  const [preferredViewMode, setPreferredViewMode] = useState<"list" | "calendar">(savedViewMode || "list");
+  const entryView = searchParams.get("view");
+  const viewMode = entryView === "calendar" || entryView === "list" ? entryView : preferredViewMode;
   useEffect(() => {
     if (!isIcpAuthBackend || !user) return;
     let disposed = false;
-    void getIcpScheduleView().then(view => { if (!disposed && !viewChangedRef.current && view) setViewMode(view); }).catch(() => undefined);
+    void getIcpScheduleView().then(view => { if (!disposed && !viewChangedRef.current && view) setPreferredViewMode(view); }).catch(() => undefined);
     return () => { disposed = true; };
   }, [isIcpAuthBackend, user?.id]);
-  // Default to today so events for the visually-highlighted date appear
-  // immediately on entering calendar view (users were having to click today
-  // to "wake up" the day summary even though it already looked selected).
-  const [selectedDate, setSelectedDate] = useState<Date | undefined>(() => new Date());
+  // Keep the selected day separate from the month being browsed. The same
+  // Schedule history entry is restored when leaving an event with Back.
+  const [today] = useState(() => startOfDay(new Date()));
+  const monthParam = searchParams.get("month");
+  const dayParam = searchParams.get("day");
+  const selectedDate = useMemo(() => dayParam === "" ? undefined : readCalendarDate(dayParam) ?? today, [dayParam, today]);
+  const calendarMonth = useMemo(() => readCalendarDate(monthParam && `${monthParam}-01`) ?? startOfMonth(selectedDate ?? today), [monthParam, selectedDate, today]);
+  const replaceScheduleView = (changes: Record<string, string>) => {
+    const params = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(changes)) params.set(key, value);
+    if (params.toString() !== searchParams.toString()) {
+      navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, { replace: true, state: location.state });
+    }
+  };
   // Day filter for list view (separate from calendar's selectedDate)
   const [listSelectedDate, setListSelectedDate] = useState<Date | null>(null);
   const [stripWeekAnchor, setStripWeekAnchor] = useState<Date>(() => new Date());
@@ -208,14 +227,15 @@ export default function EventsPage() {
   // Update view mode when profile loads
   useEffect(() => {
     if (savedViewMode) {
-      setViewMode(savedViewMode);
+      setPreferredViewMode(savedViewMode);
     }
   }, [savedViewMode]);
 
   // Persist view mode preference to profile
   const handleViewModeChange = async (newMode: "list" | "calendar") => {
     viewChangedRef.current = true;
-    setViewMode(newMode);
+    setPreferredViewMode(newMode);
+    replaceScheduleView({ view: newMode });
     if (user && isIcpAuthBackend) {
       await setIcpScheduleView(newMode).catch(() => toast({ title: "Schedule preference couldn't be saved", variant: "destructive" }));
     }
@@ -239,7 +259,9 @@ export default function EventsPage() {
     } else {
       params.delete("club");
     }
-    setSearchParams(params, { replace: true });
+    if (params.toString() !== searchParams.toString()) {
+      setSearchParams(params, { replace: true });
+    }
   }, [activeClubFilter]);
 
   // ─── Diagnostic logging for hung-spinner debugging ───
@@ -1419,8 +1441,14 @@ export default function EventsPage() {
             <CardContent className="p-4">
               <Calendar
                 mode="single"
+                month={calendarMonth}
+                onMonthChange={(month) => replaceScheduleView({ view: "calendar", month: format(month, "yyyy-MM") })}
                 selected={selectedDate}
-                onSelect={setSelectedDate}
+                onSelect={(date) => replaceScheduleView({
+                  view: "calendar",
+                  month: format(date ?? calendarMonth, "yyyy-MM"),
+                  day: date ? format(date, "yyyy-MM-dd") : "",
+                })}
                 modifiers={{
                   hasEvent: eventDates,
                 }}
