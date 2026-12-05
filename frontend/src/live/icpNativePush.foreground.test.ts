@@ -7,6 +7,9 @@ const state = vi.hoisted(() => ({
   firebase: new Map<string, (event: any) => void>(),
   present: vi.fn().mockResolvedValue(undefined),
   registerToken: vi.fn().mockResolvedValue(undefined),
+  preview: vi.fn(),
+  toast: vi.fn().mockReturnValue({ id: 'toast-1' }),
+  removeToast: vi.fn(),
 }));
 vi.mock('./icpPushMode', () => ({ usesDevIcpPush: () => state.mode, isDevIcpPushTarget: () => true, groupPushQueues: () => [] }));
 vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () => ({
@@ -16,6 +19,8 @@ vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https:/
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => state.platform },
   registerPlugin: () => ({ present: state.present }) }));
 vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: async () => undefined }));
+vi.mock('./icpForegroundAlertPreview', () => ({ resolveIcpForegroundAlert: state.preview }));
+vi.mock('@/hooks/use-toast', () => ({ toast: state.toast, removeToast: state.removeToast }));
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {
   checkPermissions: async () => ({ receive: 'granted' }),
   addListener: async (name: string, callback: (event: any) => void) => {
@@ -41,9 +46,12 @@ beforeEach(() => {
   state.mode = true; state.platform = 'android';
   state.present.mockClear();
   state.registerToken.mockClear();
+  state.preview.mockReset();
+  state.toast.mockClear();
+  state.removeToast.mockClear();
   vi.stubEnv('IGNITE_LIVE_DEV_ICP_PUSH_ENABLED', undefined);
 });
-afterEach(async () => { await revokeDevIcpNativePush(); vi.unstubAllEnvs(); });
+afterEach(async () => { await revokeDevIcpNativePush(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 it.each(['account-a', 'principal:account-a'])('links the signed-in account %s without the obsolete build flag', async account => {
   expect(await initializeDevIcpNativePush(account, false)).toEqual({ success: true });
@@ -104,4 +112,19 @@ it('does not re-present PushNotifications receipts already displayed by the nati
   state.firebase.get('notificationReceived')?.({ notification: notification() });
   await Promise.resolve();
   expect(state.present).not.toHaveBeenCalled();
+});
+
+it('passes only the public alert kind to the native presenter and clears the in-app preview on hiding', async () => {
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  state.preview.mockResolvedValue({ title: 'Sub due', description: 'Player off: Alex · Player on: Sam' });
+  await initializeDevIcpNativePush('account-a', false);
+  const alert = notification();
+  state.firebase.get('notificationReceived')?.({ notification: { ...alert, data: { ...alert.data, kind: 'pitch_board_substitution' } } });
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledWith({ title: 'Sub due', description: 'Player off: Alex · Player on: Sam' }));
+  expect(state.present).toHaveBeenCalledOnce();
+  expect(state.present).toHaveBeenCalledWith({ backend: 'icp-dev', recipient: 'account-a', account: 'account-a',
+    id: 'alert-1', url: '/notifications', kind: 'pitch_board_substitution' });
+  visible.mockReturnValue('hidden');
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(state.removeToast).toHaveBeenCalledWith('toast-1');
 });

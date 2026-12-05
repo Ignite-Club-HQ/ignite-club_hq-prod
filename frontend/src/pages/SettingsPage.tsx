@@ -95,6 +95,9 @@ const pushPreferenceDescriptors: readonly NotificationPreferenceDescriptor<Notif
 const nativePushPreferenceDescriptors = pushPreferenceDescriptors.filter(
   ({ key }) => key !== "rewards_enabled",
 );
+const icpNativePushPreferenceDescriptors = nativePushPreferenceDescriptors.map(item => item.key === "show_message_preview"
+  ? { ...item, description: "Show the message text in alerts while Ignite is open." }
+  : item);
 
 const emailPreferenceDescriptors: readonly NotificationPreferenceDescriptor<EmailPreferenceKey>[] = [
   { key: "email_events_enabled", icon: Calendar, label: "Events & Reminders", description: "Event invites, reminders & duty assignments" },
@@ -838,7 +841,7 @@ export default function SettingsPage() {
           </CardHeader>
           <CardContent className="space-y-3">
             <NotificationPreferenceList
-              descriptors={nativePushPreferenceDescriptors}
+              descriptors={isIcpAccount ? icpNativePushPreferenceDescriptors : nativePushPreferenceDescriptors}
               values={preferences}
               onChange={handlePreferenceChange}
               disabled={prefsLoading}

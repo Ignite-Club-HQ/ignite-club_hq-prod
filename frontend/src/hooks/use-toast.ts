@@ -132,6 +132,12 @@ function dispatch(action: Action) {
   });
 }
 
+export function removeToast(id: string) {
+  clearTimeout(toastTimeouts.get(id));
+  toastTimeouts.delete(id);
+  dispatch({ type: "REMOVE_TOAST", toastId: id });
+}
+
 type Toast = Omit<ToasterToast, "id">;
 
 const isSuppressedCreationSuccessToast = ({ title, description, variant }: Toast) => {

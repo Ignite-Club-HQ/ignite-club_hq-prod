@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { FeatureBackendContext } from './featureRouter';
+import { retirePrivateProfileSession } from './privateProfileSession';
+import { resolveIcpForegroundAlert, substitutionWindow } from './icpForegroundAlertPreview';
+
+const mocks = vi.hoisted(() => ({
+  preferences: vi.fn(), notification: vi.fn(), dm: vi.fn(), thread: vi.fn(), board: vi.fn(), group: vi.fn(), names: vi.fn(),
+}));
+vi.mock('./features/notifications', () => ({ getLiveNotification: mocks.notification, getLiveNotificationPreferences: mocks.preferences }));
+vi.mock('./privateChat/automaticSetup', () => ({ readEncryptedDmAlertMessage: mocks.dm }));
+vi.mock('./features/messaging', () => ({ readLiveMessageAlertPreview: mocks.thread }));
+vi.mock('./features/events', () => ({ getLiveEventGroup: mocks.group, readLiveSharedBoardSnapshot: mocks.board }));
+vi.mock('./features/vault', () => ({ resolveLivePiiTextBatch: mocks.names }));
+vi.mock('./contentRouting', () => ({ readContentInScope: (ctx: unknown, _area: string, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
+
+const context = { identity: { getPrincipal: () => ({ toText: () => 'account-a' }) } } as FeatureBackendContext;
+const dmAlert = { id: 'chat-encrypted-dm-id-sent-id-account-a', kind: 'message_chat', url: '/messages/dm/dm-id?message=sent-id' };
+const preview = (alert = dmAlert) => resolveIcpForegroundAlert([context], 'account-a', alert, () => true);
+const run = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+const subKey = `pitch-sub-${run}-2-0`;
+const subAlert = { id: `${subKey}-account-a`, kind: 'pitch_board_substitution', url: '/teams/team-1?pitchBoard=1' };
+const pair = { half: 2, time: 0, playerOut: { name: 'Player A' }, playerIn: { name: 'Player B' } };
+const pitch = { subAlertRunId: run, linkedEventId: 'evt-1', autoSubPlan: [pair] };
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  mocks.preferences.mockResolvedValue({ messagesEnabled: true, showMessagePreview: true, pitchBoardEnabled: true });
+  mocks.dm.mockResolvedValue({ author: 'account-b', body: 'Hi @[Alex](private-id)' });
+  mocks.thread.mockResolvedValue({ sender: { toText: () => 'account-b' }, body: 'The team message', attachment: [] });
+  mocks.notification.mockResolvedValue({ id: subAlert.id, user: 'account-a', club: 'club-1', related_id: ['team-1\u001fevt-1'],
+    created_at_ms: BigInt(Date.now()), idempotency_key: subKey, kind: subAlert.kind });
+  mocks.board.mockResolvedValue({ pitch });
+});
+afterEach(() => vi.restoreAllMocks());
+
+it('loads only the exact DM from the authorised transport and formats the preview in the app', async () => {
+  expect(await preview()).toEqual({ title: 'New message', description: 'Hi @Alex' });
+  expect(mocks.dm).toHaveBeenCalledWith('account-a', 'dm-id', 'sent-id');
+  expect(mocks.thread).not.toHaveBeenCalled();
+});
+
+it('loads the exact shared-thread reply instead of using push text or the latest message', async () => {
+  expect(await preview({ id: 'chat-msg-45-account-a', kind: 'message_reply', url: '/messages?conversation=team-1&message=msg-45' }))
+    .toEqual({ title: 'New reply', description: 'The team message' });
+  expect(mocks.thread).toHaveBeenCalledWith(context, 'team-1', 'msg-45');
+});
+
+it.each(['messagesEnabled', 'showMessagePreview'])('does not decrypt message details when %s is off', async setting => {
+  mocks.preferences.mockResolvedValue({ messagesEnabled: true, showMessagePreview: true, [setting]: false });
+  expect(await preview()).toBeUndefined();
+  expect(mocks.dm).not.toHaveBeenCalled();
+});
+
+it('refuses another alert id and drops content resolved after the session retires', async () => {
+  expect(await preview({ ...dmAlert, id: 'chat-something-else-account-a' })).toBeUndefined();
+  expect(mocks.dm).not.toHaveBeenCalled();
+  mocks.dm.mockImplementation(async () => { retirePrivateProfileSession(); return { author: 'account-b', body: 'Private message' }; });
+  expect(await preview()).toBeUndefined();
+});
+
+it('shows the matched substitution only on a board with the matching plan run and match', async () => {
+  expect(await preview(subAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
+  expect(mocks.board).toHaveBeenCalledWith(context, 'club-1', 'team-1');
+  mocks.board.mockResolvedValueOnce({ pitch: { ...pitch, linkedEventId: 'evt-2' } });
+  expect(await preview(subAlert)).toBeUndefined();
+  mocks.board.mockResolvedValueOnce({ pitch: { ...pitch, subAlertRunId: 'another-run' } });
+  expect(await preview(subAlert)).toBeUndefined();
+  expect(substitutionWindow({ ...pitch, autoSubPlan: [{ ...pair, skipped: true }] }, subKey)).toEqual([]);
+});
+
+it('does not show private substitutions for another recipient or when the app is hidden', async () => {
+  mocks.notification.mockImplementationOnce(async () => ({ user: 'someone-else', id: subAlert.id, kind: subAlert.kind }));
+  expect(await preview(subAlert)).toBeUndefined();
+  expect(mocks.board).not.toHaveBeenCalled();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  expect(await preview()).toBeUndefined();
+  expect(mocks.dm).not.toHaveBeenCalled();
+});
+
+it('unlocks only the matching group substitution names and hides unresolved references', async () => {
+  const off = 'pitchname:event-group-grp-1:out';
+  const on = 'pitchname:event-group-grp-1:in';
+  mocks.notification.mockImplementation(async () => ({ id: subAlert.id, user: 'account-a', club: 'club-1',
+    related_id: ['event-group-grp-1'], created_at_ms: BigInt(Date.now()), idempotency_key: `pitch-grp-1-${subKey}`, kind: subAlert.kind }));
+  mocks.group.mockResolvedValue({ event_id: 'evt-1', pitch_state_json: [JSON.stringify({ ...pitch,
+    players: [{ name: 'pitchname:other' }],
+    autoSubPlan: [{ ...pair, playerOut: { name: off }, playerIn: { name: on } }],
+  })] });
+  mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A'], [on, 'Player B']]));
+  expect(await preview(subAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
+  expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
+  mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A']]));
+  expect(await preview(subAlert)).toBeUndefined();
+});

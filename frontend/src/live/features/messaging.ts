@@ -102,13 +102,24 @@ export async function getLiveDirectConversation(ctx: FeatureBackendContext, conv
   return { id: conversation.id, participant_1: conversation.participants[0].toText(), participant_2: conversation.participants[1].toText() };
 }
 
-export async function getLiveMessageWindow(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+async function readMessageWindow(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   const page = await unwrapCandid(actor.get_message_window(conversationId, messageId), "Get message window");
   if (!page.messages.some(m => m.id === messageId) || page.messages.some(m => m.conversation_id !== conversationId)) {
     throw new Error("Message window identity mismatch");
   }
-  return openThreadPage(ctx, page);
+  return page;
+}
+
+export async function getLiveMessageWindow(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+  return openThreadPage(ctx, await readMessageWindow(ctx, conversationId, messageId));
+}
+
+export async function readLiveMessageAlertPreview(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+  const page = await readMessageWindow(ctx, conversationId, messageId);
+  const message = page.messages.find(row => row.id === messageId);
+  if (!message || (isEncryptedThreadBody(message.body) && !threadEncryptionBuild())) return undefined;
+  return (await openThreadRows(ctx, [message]))[0];
 }
 
 export async function listLiveConversationOnlineUsers(ctx: FeatureBackendContext, conversationId: string): Promise<string[]> {
