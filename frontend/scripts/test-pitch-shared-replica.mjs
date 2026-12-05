@@ -86,5 +86,61 @@ try {
   assert.ok('Err' in await events.actor.notify_group_pitch(group.id,'substitution','','denied'));
   club.actor.setPrincipal(stranger);
   assert.equal((await club.actor.relay_group_pitch_alert([stranger.toText()],'club-a','pitch_board_substitution','fake','fake','event-group-fake')).Err,'Events authority required');
+  for (const kind of ['pitch_board_half_time', 'pitch_board_full_time']) {
+    assert.ok('Err' in await queue.actor.fan_out([coach.toText()], 'club-a', kind, 'Fake notice', kind + '-fake', [match.id]));
+    assert.ok('Err' in await queue.actor.enqueue('fake-' + kind, coach.toText(), 'club-a', kind, 'Fake notice', kind + '-fake'));
+  }
+  assert.ok('Err' in await queue.actor.fan_out([coach.toText()], 'club-a', 'club_news', 'Fake notice', 'pitch_board_half_time-' + match.id, [match.id]));
+  // Drive the replica clock without any foreground client or timer reads.
+  events.actor.setPrincipal(coach);
+  const timed = ok(await events.actor.create_event('club-a',['team-a'],'Automatic boundaries','Local round','game',[],[],[],[],1000n,2000n,[],false,[],[]));
+  const started = ok(await events.actor.set_event_timer(timed.id,'start_half',[1],[]));
+  await pic.advanceTime(29_000);
+  const paused = ok(await events.actor.set_event_timer(timed.id,'pause',[],[]));
+  await pic.advanceTime(90_000);
+  await pic.tick(8);
+  assert.deepEqual(ok(await events.actor.get_event_timer(timed.id))[0], paused);
+  const resumed = ok(await events.actor.set_event_timer(timed.id,'resume',[],[]));
+  await pic.advanceTime(32_000);
+  await pic.tick(12);
+  const half = ok(await events.actor.get_event_timer(timed.id))[0]; // A query cannot stop the clock.
+  assert.equal(half.is_running, false);
+  assert.equal(half.current_half, 1);
+  assert.equal(half.is_game_finished, false);
+  assert.deepEqual(half.half_ended_at_ms, [started.half_started_at_ms[0] + resumed.accumulated_pause_ms + 60_000n]);
+  assert.deepEqual(ok(await events.actor.set_event_timer(timed.id,'end_half',[],[])), half);
+  await pic.advanceTime(91_000);
+  await pic.tick(12);
+  assert.deepEqual(ok(await events.actor.get_event_timer(timed.id))[0], half);
+  const reminders = async (kind) => ok(await queue.actor.list_inbox(coach.toText(),['club-a'],20))
+    .filter(row => row.kind === kind && row.related_id[0] === timed.id);
+  assert.equal((await reminders('pitch_board_half_time')).length, 1, 'The eligible coach operating the clock receives half-time once');
+  const second = ok(await events.actor.set_event_timer(timed.id,'start_half_2',[],[]));
+  assert.equal(second.current_half, 2);
+  assert.equal(second.is_running, true);
+  assert.deepEqual(ok(await events.actor.set_event_timer(timed.id,'end_half',[],[])), second, 'A delayed first-half command cannot stop the second half');
+  await pic.upgradeCanister({
+    canisterId: events.canisterId, wasm: process.env.EVENTS_DOMAIN_WASM, sender: governor,
+    arg: IDL.encode([IDL.Principal], [governor]),
+    upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] },
+  });
+  await pic.tick(4);
+  await pic.advanceTime(61_000);
+  await pic.tick(12);
+  const full = ok(await events.actor.get_event_timer(timed.id))[0];
+  assert.equal(full.is_running, false);
+  assert.equal(full.is_game_finished, true);
+  assert.deepEqual(full.half_ended_at_ms, [second.half_started_at_ms[0] + 60_000n]);
+  assert.equal((await reminders('pitch_board_full_time')).length, 1);
+  club.actor.setPrincipal(governor);
+  ok(await club.actor.set_team_pitch_notify('team-a', false, false, false));
+  const muted = ok(await events.actor.create_event('club-a',['team-a'],'Muted match','Local round','game',[],[],[],[],1000n,2000n,[],false,[],[]));
+  ok(await events.actor.set_event_timer(muted.id,'start_half',[1],[]));
+  await pic.advanceTime(61_000);
+  await pic.tick(12);
+  assert.equal(ok(await events.actor.get_event_timer(muted.id))[0].is_running, false);
+  assert.equal(ok(await queue.actor.list_inbox(coach.toText(),['club-a'],20))
+    .filter(row => row.kind === 'pitch_board_half_time' && row.related_id[0] === muted.id).length, 0);
+  console.log('PASS: no-device half/full-time, pause/resume, manual second-half start, timer recovery after upgrade and one queued notice per milestone.');
   console.log('PASS: peer readback, stale CAS refused, spectator and foreign access enforced, authoritative duties deduplicated, inbox readback and spoofed relay denied.');
 } finally { await pic?.tearDown(); await server.stop(); }

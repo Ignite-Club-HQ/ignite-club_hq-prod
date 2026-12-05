@@ -351,6 +351,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
   // localStorage only when the server has no row (offline, brand-new game).
   const serverTimerRef = useRef<ServerTimer | null>(null);
   const clockSkewMsRef = useRef<number>(0); // server_now - Date.now()
+  const pendingHalftimeRef = useRef<"live" | "reconcile" | null>(null);
 
   // Live refs of the displayed timer state so the snapshot guard can compare
   // an incoming server response against what the user is currently seeing
@@ -360,11 +361,12 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
 
   useEffect(() => {
     serverTimerRef.current = null;
+    pendingHalftimeRef.current = null;
     liveStateRef.current = { isRunning: false, currentHalf: 1, elapsedSeconds: 0, isGameFinished: false };
     setIsRunning(false); setCurrentHalf(1); setElapsedSeconds(0); setIsGameFinished(false); setHasInitialized(false);
   }, [teamId, eventId]);
 
-  const applyServerSnapshot = useCallback((t: ServerTimer, serverNowIso: string) => {
+  const applyServerSnapshot = useCallback((t: ServerTimer, serverNowIso: string, source: "live" | "reconcile" = "reconcile") => {
     if (timerScopeRef.current.teamId !== teamId || timerScopeRef.current.eventId !== eventId) return;
     const decision = shouldAcceptServerSnapshot(serverTimerRef.current, t, liveStateRef.current);
     if (!decision.accept) {
@@ -382,15 +384,22 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
     // half 1 at full time on the next resume.
     const isHalfTimeBreak =
       !!t.half_ended_at && !t.is_running && !t.is_game_finished && ((t.current_half as number) || 1) === 1;
-    setCurrentHalf(isHalfTimeBreak ? 2 : ((t.current_half as 1 | 2) || 1));
-    setIsGameFinished(!!t.is_game_finished);
+    const half = isHalfTimeBreak || t.current_half === 2 ? 2 : 1;
     const elapsed = isHalfTimeBreak ? 0 : deriveElapsedSeconds(t, Date.now() + clockSkewMsRef.current);
+    const reachedHalftime = icpServerClock && isHalfTimeBreak && liveStateRef.current.currentHalf === 1;
+    // Polling, foreground reads and an in-flight control can observe the same
+    // boundary before React renders. Advance the ref before notifying the board.
+    if (icpServerClock) liveStateRef.current = { currentHalf: half, elapsedSeconds: elapsed, isRunning: t.is_running, isGameFinished: t.is_game_finished };
+    setCurrentHalf(half);
+    setIsGameFinished(t.is_game_finished);
     setElapsedSeconds(elapsed);
-    setIsRunning(!!t.is_running);
+    setIsRunning(t.is_running);
+    if (reachedHalftime) pendingHalftimeRef.current = source;
+    else if (!isHalfTimeBreak) pendingHalftimeRef.current = null;
 
     // Note: tick anchor is reset by the running-tick effect when isRunning flips true.
     console.info('[TimerAudit] server-hydrate', { teamId, reason: decision.reason, t, elapsed });
-  }, [externalMinutesPerHalf, teamId, eventId]);
+  }, [externalMinutesPerHalf, teamId, eventId, icpServerClock]);
 
   const handleTimerFailure = useCallback(async (error: unknown) => {
     if (teamId?.startsWith('event-group-')) return; // separate group CAS owner
@@ -412,12 +421,11 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
     try {
       const response = await sendTimerEvent({ teamId: teamId ?? null, eventId, event: action, minutesPerHalf: mph });
       if (!isServerAnchoredTimer(response.timer_state)) throw new Error('Invalid timer acknowledgement');
-      applyServerSnapshot(response.timer_state, response.server_now);
+      applyServerSnapshot(response.timer_state, response.server_now, "live");
       if (timerScopeRef.current.teamId === teamId && timerScopeRef.current.eventId === eventId) {
         // A slow mount read must not keep acknowledged starts out of storage.
         setHasInitialized(true);
         if (action === 'set_minutes') onMinutesPerHalfChange?.(response.timer_state.minutes_per_half);
-        if (action === 'end_half') onHalfChangeRef.current?.(2, 'live');
       }
     } catch (error) { await handleTimerFailure(error); }
     finally { pendingRef.current = false; setTimerPending(false); }
@@ -435,7 +443,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
           if (pendingRef.current) return;
           const actionRevision = timerActionRevision.current;
           const res = await readServerTimer(teamId ?? null, eventId);
-          if (!cancelled && !pendingRef.current && timerActionRevision.current === actionRevision && res.found && isServerAnchoredTimer(res.timer_state)) applyServerSnapshot(res.timer_state, res.server_now);
+          if (!cancelled && !pendingRef.current && timerActionRevision.current === actionRevision && res.found && isServerAnchoredTimer(res.timer_state)) applyServerSnapshot(res.timer_state, res.server_now, "live");
         }
       } catch (error) { console.warn('[GameTimer] Clock refresh failed', error); }
       finally { if (!cancelled) timer = setTimeout(refresh, 5000); }
@@ -480,7 +488,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
             let running = true;
             let finished = false;
             if (half === 1 && elapsed >= halfDuration) {
-              half = 2; elapsed = elapsed - halfDuration; running = false;
+              half = 2; elapsed = resolveAuthBackend() === "icp" ? 0 : elapsed - halfDuration; running = false;
               onHalfChangeRef.current?.(2, 'reconcile');
             }
             if (half === 2 && elapsed >= halfDuration) {
@@ -726,13 +734,14 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
         // sub-second remainder so we don't drift over a full half.
         tickAnchorRef.current = anchor + deltaSec * 1000;
         setElapsedSeconds(prev => {
+          // A server stop can arrive before React tears down this interval.
+          if (icpServerClock && serverTimerRef.current?.is_running === false) return prev;
           const newValue = prev + deltaSec;
           // Check if half is complete
           if (newValue >= halfDurationSeconds) {
-            if (icpServerClock) {
-              void commitTimerAction(currentHalf === 1 ? 'end_half' : 'end_game', minutesPerHalf);
-              return halfDurationSeconds;
-            }
+            // Linked ICP matches settle on the canister. Avoid competing
+            // timer writes from every open board when the clock hits zero.
+            if (icpServerClock) return halfDurationSeconds;
             if (currentHalf === 1) {
               // End of first half - pause and switch to second half
               setIsRunning(false);
@@ -780,7 +789,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
         clearInterval(intervalRef.current);
       }
     };
-  }, [isRunning, halfDurationSeconds, currentHalf, teamId, eventId, minutesPerHalf, commitTimerAction, icpServerClock]);
+  }, [isRunning, halfDurationSeconds, currentHalf, teamId, eventId, minutesPerHalf, icpServerClock]);
 
   // Reconcile timer when app resumes from background (no 30s cap)
   // CRITICAL: register listeners ONCE per teamId. Previously the dep array
@@ -870,7 +879,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
       let finished = false;
       let crossedHalf = false;
       if (half === 1 && elapsed >= halfDur) {
-        half = 2; elapsed = elapsed - halfDur; running = false; crossedHalf = true;
+        half = 2; elapsed = resolveAuthBackend() === "icp" ? 0 : elapsed - halfDur; running = false; crossedHalf = true;
       }
       if (half === 2 && elapsed >= halfDur) {
         elapsed = halfDur; running = false; finished = true;
@@ -941,6 +950,13 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
       appListener?.remove?.();
     };
   }, [teamId]);
+
+  useEffect(() => {
+    const source = pendingHalftimeRef.current;
+    if (!source || currentHalf !== 2 || isRunning || elapsedSeconds !== 0) return;
+    pendingHalftimeRef.current = null;
+    if (!readOnly) onHalfChangeRef.current?.(2, source);
+  }, [currentHalf, elapsedSeconds, isRunning, readOnly]);
 
   // Notify parent of time updates — use stable ref to avoid re-firing
   // when the callback identity changes (which was doubling player minutes).

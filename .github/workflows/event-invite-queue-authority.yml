@@ -7,6 +7,7 @@ on:
       - "backend/events_domain/src/main.mo"
       - "backend/club_domain/src/main.mo"
       - "frontend/scripts/test-event-invite-queue-authority-replica.mjs"
+      - "frontend/scripts/test-pitch-shared-replica.mjs"
       - "scripts/event-invite-queue-authority.test.mjs"
       - ".github/workflows/event-invite-queue-authority.yml"
 
@@ -53,7 +54,7 @@ jobs:
             (cd "backend/$domain" && mops install && mkdir -p .mops/.build &&
              "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o ".mops/.build/$domain.wasm" src/main.mo)
           done
-      - name: Test both entry points plus real local event route and existing reminders
+      - name: Test local event routes, reminders and Pitch Board deadlines
         working-directory: frontend
         env:
           CI: "true"
@@ -65,3 +66,4 @@ jobs:
           export POCKET_IC_BIN="$PWD/node_modules/@dfinity/pic/pocket-ic"
           node scripts/test-event-invite-queue-authority-replica.mjs
           node scripts/test-event-setup-replica.mjs
+          node scripts/test-pitch-shared-replica.mjs
