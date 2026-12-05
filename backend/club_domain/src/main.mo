@@ -17,6 +17,7 @@ import Array "mo:core/Array";
 import Char "mo:core/Char";
 import Int "mo:core/Int";
 import Iter "mo:core/Iter";
+import List "mo:core/List";
 import Nat "mo:core/Nat";
 import Nat8 "mo:core/Nat8";
 import Nat16 "mo:core/Nat16";
@@ -1819,15 +1820,15 @@ persistent actor class Main(governorInit : Principal) = this {
     else recipients.concat([user])
   };
 
-  func competitionNewsRecipients(audience : { club_id : Text; competition_id : Text; team_ids : [Text]; recipients : [Principal]; can_publish : Bool }) : [Principal] {
-    var recipients = audience.recipients;
+  func teamAudienceMembers(team_ids : [Text], initial : [Principal]) : [Principal] {
+    var recipients = initial;
     for (grant in acl.roles.values()) {
-      if (switch (grant.team) { case (?teamId) audience.team_ids.any(func(id) = id == teamId); case null false }) {
+      if (switch (grant.team) { case (?teamId) team_ids.any(func(id) = id == teamId); case null false }) {
         recipients := addNewsPrincipal(recipients, grant.user);
       };
     };
     for (child in acl.children.values()) {
-      if (child.teams.any(func(teamId) = audience.team_ids.any(func(id) = id == teamId))) {
+      if (child.teams.any(func(teamId) = team_ids.any(func(id) = id == teamId))) {
         switch (child.parent) { case (?parent) recipients := addNewsPrincipal(recipients, parent); case null {} };
         for (guardian in acl.guardians.values()) {
           if (guardian.child == child.id) recipients := addNewsPrincipal(recipients, guardian.user);
@@ -1851,11 +1852,11 @@ persistent actor class Main(governorInit : Principal) = this {
     if (team_ids.size() > 100 or officials.size() > 500 or body.size() > 4000 or key.size() > 512) return #Err("Invalid broadcast");
     if (team_ids.any(func t = liveTeamClub(t) != ?club)) return #Err("Foreign competition team");
     let audience = { club_id = club; competition_id = competition; team_ids; recipients = officials; can_publish = true };
-    let recipients = competitionNewsRecipients(audience).filter(func p = not Principal.isAnonymous(p) and not removalReceiver.denied(p) and not isExcluded(p, club)).sort(Principal.compare);
+    let recipients = teamAudienceMembers(audience.team_ids, audience.recipients).filter(func p = not Principal.isAnonymous(p) and not removalReceiver.denied(p) and not isExcluded(p, club)).sort(Principal.compare);
     if (recipients.size() > 500) return #Err("Broadcast audience exceeds bound");
     for (p in recipients.values()) { await admitAccount(p) };
     if (not trustedCompetition(caller) or isTransferFenced(club) or removalReceiver.denied(user) or team_ids.any(func t = liveTeamClub(t) != ?club)) return #Err("Broadcast authority changed");
-    let current = competitionNewsRecipients(audience).filter(func p = not Principal.isAnonymous(p) and not removalReceiver.denied(p) and not isExcluded(p, club)).sort(Principal.compare);
+    let current = teamAudienceMembers(audience.team_ids, audience.recipients).filter(func p = not Principal.isAnonymous(p) and not removalReceiver.denied(p) and not isExcluded(p, club)).sort(Principal.compare);
     if (current != recipients) return #Err("Broadcast audience changed");
     let queueId = notificationQueueCanister ?? return #Err("Notification queue unavailable");
     if (broadcastErasureSubjects.get(user) != null or recipients.any(func p = broadcastErasureSubjects.get(p) != null)) return #Err("Broadcast account cleanup pending");
@@ -1867,6 +1868,22 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
+  public shared ({ caller }) func read_broadcast_official_push_access(subject : Principal, club : Text, competition : Text, key : Text) : async Bool {
+    if (notificationQueueCanister != ?caller or isTransferFenced(club) or not removalReceiver.enter(subject)) return false;
+    try {
+      let receiptKey = club # "\u{1f}" # key;
+      let receipt = broadcastRelayReceipts.get(receiptKey) ?? return false;
+      if (receipt.queue != caller or receipt.club != club or receipt.competition != competition or receipt.key != key or
+        not receipt.officials.any(func user = user == subject) or not receipt.audience.any(func user = user == subject.toText()) or
+        not trustedCompetition(receipt.authority) or broadcastErasureSubjects.containsKey(subject) or isExcluded(subject, club)) return false;
+      let service : actor { read_broadcast_official_access : shared (Principal, Text, Text) -> async Bool } = actor(receipt.authority.toText());
+      let permitted = await (with timeout = 5) service.read_broadcast_official_access(subject, club, competition);
+      permitted and notificationQueueCanister == ?caller and trustedCompetition(receipt.authority) and not isTransferFenced(club) and
+        not removalReceiver.denied(subject) and not broadcastErasureSubjects.containsKey(subject) and not isExcluded(subject, club) and
+        broadcastRelayReceipts.get(receiptKey) == ?receipt
+    } finally { removalReceiver.leave(subject) }
+  };
+
   public shared ({caller}) func reconcile_competition_broadcast(club:Text,key:Text) : async {#Ok:?Nat16;#Err:Text} {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -1930,7 +1947,7 @@ persistent actor class Main(governorInit : Principal) = this {
             if (audience.club_id != club_id or audience.competition_id != competition_id) return #Err("Competition does not belong to this club");
             if (not audience.can_publish) return #Err("Competition admin required");
             if (audience.team_ids.size() > 100) return #Err("Competition audience exceeds 100 teams");
-            let recipients = competitionNewsRecipients(audience);
+            let recipients = teamAudienceMembers(audience.team_ids, audience.recipients);
             if (recipients.size() > 500) return #Err("Competition audience exceeds 500 members");
             return #Ok(recipients);
           };
@@ -2569,6 +2586,41 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  public shared ({ caller }) func notify_season_members(season_id : Text, resend : Bool) : async { #Ok : Nat; #Err : Text } {
+    if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+    try {
+      await admitAccount(caller);
+      let season = seasons.find(func row = row.id == season_id) ?? return #Err("Season not found");
+      let club = season.club_id;
+      if (removalReceiver.denied(caller) or isTransferFenced(club) or not isAdmin(caller, club)) return #Err("Club admin required");
+      let (kind, body) = switch (season.status) {
+        case "active" ("season_published", "A new club season has been published.");
+        case ("archived" or "closed") ("season_archived", "A club season has ended.");
+        case (_) return #Err("Season must be published or ended");
+      };
+      let assignments = Map.empty<Text, Bool>();
+      for (row in seasonTeamAssignments.values()) {
+        if (row.season_id == season_id) assignments.add(row.member_id, true);
+      };
+      var recipients = List.empty<Principal>();
+      for (grant in acl.roles.values()) {
+        if (grant.club == ?club and roleEffective(grant.club, grant.team) and
+          (assignments.containsKey(grant.user.toText()) or assignments.containsKey("principal:" # grant.user.toText()) or assignments.containsKey(accountIdFor(grant.user)))) {
+          List.add(recipients, grant.user);
+        };
+      };
+      for (child in acl.children.values()) {
+        if (child.club_id == ?club and assignments.containsKey(child.id)) {
+          switch (child.parent) { case (?parent) List.add(recipients, parent); case null {} };
+          for (guardian in acl.guardians.values()) if (guardian.child == child.id) List.add(recipients, guardian.user);
+        };
+      };
+      let key = "trusted-membership:" # kind # ":" # season_id #
+        (if (resend) ":resend:" # Nat64.toText(nowMs() / 300_000) else "");
+      await queueClubNotices(recipients.toArray(), club, kind, body, key, season_id)
+    } finally { removalReceiver.leave(caller) }
   };
 
   // Season rollover: closes the source season and creates a new draft season
@@ -4880,11 +4932,17 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     auth(caller);
     if (not isAdmin(caller, club)) return #Err("Club admin required");
+    if (isTransferFenced(club)) return #Err("Club is temporarily locked for a transfer");
+    let removed = acl.roles.any(func g = g.user == user and g.role == role and g.club == ?club and g.team == team);
     bumpMembershipDiscovery();
     acl := { acl with roles = acl.roles.filter(func(g) = not (g.user.equal(user) and g.role == role and g.club == ?club and g.team == team)) };
     let accountId = accountIdFor(user);
     accountRoles := accountRoles.filter(func(g) = not (g.account_id == accountId and g.role == role and g.club == ?club and g.team == team));
     if (automaticNameCleanup and not isMember(user, club)) { ignore nameCleanup.enqueue(club, user, membershipEpoch()); ignore runNameCleanup() };
+    if (removed) {
+      ignore notifyClubJoin([user.toText()], club, "role_removed", "A club or team role was removed.",
+        "trusted-membership:role-removed:" # Nat.toText(membershipEpoch()), team ?? club);
+    };
     #Ok
   
     } finally { removalReceiver.leave(caller) };
@@ -4908,12 +4966,17 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isTransferFenced(club)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not isAdmin(caller, club)) return #Err("Club admin required");
+    let wasMember = not isExcluded(user, club) and (isFamilyMember(user, club) or
+      acl.roles.any(func grant = grant.user == user and grant.club == ?club and roleEffective(grant.club, grant.team)));
     bumpMembershipDiscovery();
     acl := { acl with roles = acl.roles.filter(func(g) = not (g.user.equal(user) and g.club == ?club)) };
     let accountId = accountIdFor(user);
     accountRoles := accountRoles.filter(func(g) = not (g.account_id == accountId and g.club == ?club));
     if (not removedMembers.any(func(m) = m.club == club and m.user.equal(user))) {
-      removedMembers := removedMembers.concat([{ club; user; removed_at_ms = nowMs(); removed_by = caller }]);
+      let stamp = nowMs();
+      removedMembers := removedMembers.concat([{ club; user; removed_at_ms = stamp; removed_by = caller }]);
+      if (wasMember) ignore notifyClubJoin([user.toText()], club, "membership_removed", "Your club membership was removed.",
+        "trusted-membership:club-member-removed:" # club # ":" # Nat64.toText(stamp), club);
     };
     if (automaticNameCleanup) { ignore nameCleanup.enqueue(club, user, membershipEpoch()); ignore runNameCleanup() };
     #Ok
@@ -5090,7 +5153,7 @@ persistent actor class Main(governorInit : Principal) = this {
         if (req.status != "pending") return #Err("Request already processed");
         let updated : Types.RoleRequest = { req with status = "rejected"; decided_at_ms = ?nowMs(); decided_by = ?caller };
         roleRequests := roleRequests.map(func(r) = if (r.id == id) updated else r);
-        ignore notifyClubJoin([req.user.toText()], req.club, "join_request_denied", "Your request to join " # (switch (req.team) { case (?t) teamNameOf(t); case null clubNameOf(req.club) }) # " was declined", "role_request_denied:" # id, switch (req.team) { case (?t) t; case null req.club });
+        ignore notifyClubJoin([req.user.toText()], req.club, "join_request_declined", "Your request to join was declined.", "trusted-membership:role-request-declined:" # id, switch (req.team) { case (?t) t; case null req.club });
         #Ok(updated)
       };
     }
@@ -5140,6 +5203,10 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Team not found") };
       case (?team) {
         if (not isAdmin(caller, team.club_id)) return #Err("Club admin required");
+        if (isTransferFenced(team.club_id)) return #Err("Club is temporarily locked for a transfer");
+        let recipients = if (team.deleted_at_ms == null) {
+          teamAudienceMembers([id], [])
+        } else [];
         let updated : Types.ClubTeam = { team with deleted_at_ms = if (team.deleted_at_ms == null) ?nowMs() else team.deleted_at_ms };
         bumpMembershipDiscovery();
         teams := teams.map(func(t) = if (t.id == id) updated else t);
@@ -5148,6 +5215,7 @@ persistent actor class Main(governorInit : Principal) = this {
         // other team memberships and independent club-wide roles intact.
         acl := { acl with roles = acl.roles.filter(func(g) = g.team != ?id) };
         accountRoles := accountRoles.filter(func(g) = g.team != ?id);
+        ignore notifyMembershipAudience(recipients, team.club_id, "A team you belonged to was removed.", "team-deleted:" # id # ":" # Nat64.toText(updated.deleted_at_ms ?? 0), id);
         #Ok(updated)
       };
     }
@@ -5237,6 +5305,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?club) {
         if (club.deleted_at_ms != null) return #Ok(club);
         if (isTransferFenced(id)) return #Err("Club is temporarily locked for a transfer");
+        let recipients = versionedAudienceMembers(id);
         let now = nowMs();
         let updated : Types.ClubProfile = { club with deleted_at_ms = ?now };
         recordDeletionAudit("club", id, id, "deleted", caller);
@@ -5246,6 +5315,7 @@ persistent actor class Main(governorInit : Principal) = this {
           bumpMembershipDiscovery();
           teams := teams.map(func(t) = if (t.club_id == id and t.deleted_at_ms == null) ({ t with deleted_at_ms = ?now }) else t);
         };
+        ignore notifyMembershipAudience(recipients, id, "A club you belonged to was removed.", "club-deleted:" # id # ":" # Nat64.toText(now), id);
         #Ok(updated)
       };
     }
@@ -6215,8 +6285,13 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (not canManageChild(caller, child_id)) return #Err("Club admin required");
     if (not acl.guardians.any(func(g) = g.child == child_id and g.user.equal(user))) {
+      let clubs = childClubIds(child_id).filter(func club = isAdmin(caller, club) and not isTransferFenced(club) and not isExcluded(user, club));
       bumpMembershipDiscovery();
       acl := { acl with guardians = acl.guardians.concat([{ child = child_id; user }]) };
+      for (club in clubs.values()) {
+        ignore notifyClubJoin([user.toText()], club, "guardian_added", "You were linked as a guardian in a club.",
+          "trusted-membership:guardian-added:" # club # ":" # child_id # ":" # Nat.toText(membershipEpoch()), club);
+      };
     };
     #Ok
   
@@ -6715,6 +6790,8 @@ persistent actor class Main(governorInit : Principal) = this {
         teams := teams.concat([team]);
         let updated : Types.TeamCreationRequest = { req with status = "approved"; decided_at_ms = ?now; decided_by = ?caller; team_id = ?team.id };
         teamCreationRequests := teamCreationRequests.map(func(r) = if (r.id == id) updated else r);
+        ignore notifyClubJoin([req.requested_by.toText()], req.club_id, "team_approved",
+          "Your team creation request was approved.", "trusted-membership:team-approved:" # id, team.id);
         #Ok(updated)
       };
     }
@@ -6739,6 +6816,8 @@ persistent actor class Main(governorInit : Principal) = this {
         if (req.status != "pending") return #Err("Request already processed");
         let updated : Types.TeamCreationRequest = { req with status = "rejected"; decided_at_ms = ?nowMs(); decided_by = ?caller };
         teamCreationRequests := teamCreationRequests.map(func(r) = if (r.id == id) updated else r);
+        ignore notifyClubJoin([req.requested_by.toText()], req.club_id, "team_rejected",
+          "Your team creation request was declined.", "trusted-membership:team-rejected:" # id, req.club_id);
         #Ok(updated)
       };
     }
@@ -7004,6 +7083,41 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  func notifyMembershipAudience(users : [Principal], club : Text, body : Text, key : Text, related : Text) : async () {
+    ignore await queueClubNotices(users, club, "membership_removed", body, "trusted-membership:" # key, related)
+  };
+
+  func queueClubNotices(users : [Principal], club : Text, kind : Text, body : Text, key : Text, related : Text) : async { #Ok : Nat; #Err : Text } {
+    if (users.size() == 0) return #Ok(0);
+    let queueId = notificationQueueCanister ?? return #Err("Notification queue unavailable");
+    let queue : actor { fan_out : shared ([Text], Text, Text, Text, Text, ?Text) -> async { #Ok : Nat16; #Err : Text } } = actor(queueId.toText());
+    let seen = Map.empty<Principal, Bool>();
+    var queued : Nat = 0;
+    var batch = List.empty<Text>();
+    for (user in users.values()) {
+      if (not user.isAnonymous() and not removalReceiver.denied(user) and not isExcluded(user, club) and not seen.containsKey(user)) {
+        seen.add(user, true);
+        List.add(batch, user.toText());
+        if (batch.size() == 200) {
+          if (notificationQueueCanister != ?queueId or isTransferFenced(club)) return #Err("Notification scope changed");
+          switch (await (with timeout = 10) queue.fan_out(batch.toArray(), club, kind, body, key, ?related)) {
+            case (#Ok(count)) queued += Nat16.toNat(count);
+            case (#Err(reason)) return #Err(reason);
+          };
+          batch := List.empty<Text>();
+        };
+      };
+    };
+    if (batch.size() > 0) {
+      if (notificationQueueCanister != ?queueId or isTransferFenced(club)) return #Err("Notification scope changed");
+      switch (await (with timeout = 10) queue.fan_out(batch.toArray(), club, kind, body, key, ?related)) {
+        case (#Ok(count)) queued += Nat16.toNat(count);
+        case (#Err(reason)) return #Err(reason);
+      };
+    };
+    #Ok(queued)
+  };
+
   public shared ({ caller }) func request_club_join(club_id : Text) : async { #Ok : Types.ClubJoinRequest; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -7085,7 +7199,7 @@ persistent actor class Main(governorInit : Principal) = this {
         if (req.status != "pending") return #Err("Request already processed");
         let updated : Types.ClubJoinRequest = { req with status = "rejected"; decided_at_ms = ?nowMs(); decided_by = ?caller };
         clubJoinRequests := clubJoinRequests.map(func(r) = if (r.id == id) updated else r);
-        ignore notifyClubJoin([req.user.toText()], req.club_id, "join_request_denied", "Your request to join " # clubNameOf(req.club_id) # " was declined", "club_join_denied:" # id, req.club_id);
+        ignore notifyClubJoin([req.user.toText()], req.club_id, "join_request_declined", "Your request to join was declined.", "trusted-membership:club-join-declined:" # id, req.club_id);
         #Ok(updated)
       };
     }

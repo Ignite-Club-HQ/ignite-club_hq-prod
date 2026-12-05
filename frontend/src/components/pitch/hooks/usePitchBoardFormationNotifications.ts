@@ -90,11 +90,11 @@ export function usePitchBoardFormationNotifications({
             await fanOutLiveNotifications(ctx, {
               userIds: recipients.userIds,
               clubId: recipients.clubId,
-              kind: "pitch_board",
+              kind: changeType === "formation" ? "pitch_board_formation" : "pitch_board_team_size",
               // Player names are child PII; notifications store only the summary.
               body: buildFormationNotificationMessage(changeType, detail),
-              idempotencyKeyPrefix: `formation-${teamId}-${Date.now()}`,
-              relatedId: teamId,
+              idempotencyKeyPrefix: `pitch-${teamId}-${crypto.randomUUID()}`,
+              relatedId: linkedEventId ? `${teamId}\u001f${linkedEventId}` : teamId,
             });
           },
         }, writeOnce(teamId.startsWith('event-group-') ? { eventGroupId: teamId.slice('event-group-'.length) } : { teamId }));

@@ -3737,6 +3737,17 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   // ---------------- Competition broadcasts ----------------
+  public shared ({ caller }) func read_broadcast_official_access(subject : Principal, club : Text, competition : Text) : async Bool {
+    if (clubDomainCanister != ?caller or subject.isAnonymous() or not removalReceiver.enter(subject)) return false;
+    try {
+      await admitAccount(subject);
+      clubDomainCanister == ?caller and not removalReceiver.denied(subject) and not compFenced(competition) and
+        not broadcastErasureSubjects.containsKey(subject) and
+        competitions.any(func row = row.id == competition and row.club_id == club) and
+        roles.any(func row = row.competition_id == competition and row.user == subject)
+    } finally { removalReceiver.leave(subject) }
+  };
+
   public shared ({ caller }) func queue_competition_broadcast(operation : Text, competition : Text, divisions : [Text], title : Text, body : Text) : async { #Ok : Nat; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {

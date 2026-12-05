@@ -7,6 +7,8 @@ import { PocketIc } from '@dfinity/pic';
 import { Principal } from '@icp-sdk/core/principal';
 import { IDL } from '@icp-sdk/core/candid';
 import { idlFactory } from '../src/lab/bindings/notification_queue/declarations/notification_queue.did.js';
+import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
+import { idlFactory as competitionIdl } from '../src/lab/bindings/competition_domain/declarations/competition_domain.did.js';
 import { removalHostPreflight } from './removal-host-preflight.mjs';
 import { startRemovalLocalServer, finishRemovalLocalTest } from './removal-local-supervisor.mjs';
 
@@ -24,6 +26,7 @@ try {
   // Refuse this sandbox's incompatible memory tracker before any installation.
   report.host = removalHostPreflight();
   assert.ok(process.env.NOTIFICATION_QUEUE_WASM, 'Exact queue Wasm required; no skipped proof');
+  assert.ok(process.env.NATIVE_PUSH_PROD_POLICY_WASM, 'Production policy fixture Wasm required');
   const wasm = readFileSync(process.env.NOTIFICATION_QUEUE_WASM);
   report.wasmSha256 = createHash('sha256').update(wasm).digest('hex');
   server = await startRemovalLocalServer({ binary: process.env.POCKET_IC_BIN, hardTtlSeconds: 300 });
@@ -177,6 +180,110 @@ try {
   l.setPrincipal(member);
   assert.ok('Err' in await l.queue_my_native_test_alert());
   report.checks.push('LIVE-address ordinary member pilot refusal; governor/worker activation; no old-alert flood; activation survives upgrade; disabling re-closes ordinary users');
+
+  // PocketIC cannot allocate the OpenCloud address range. A second replica
+  // uses a fixture compiled from the same source with only the G1 ID replaced.
+  {
+    const policyReplica = await PocketIc.create(server.url, { processingTimeoutMs: 60000 });
+    try {
+      const prod = await policyReplica.setupCanister({
+        wasm: readFileSync(process.env.NATIVE_PUSH_PROD_POLICY_WASM), idlFactory, sender: governor, controllers: [governor],
+        arg: IDL.encode([IDL.Principal], [governor]),
+        targetCanisterId: Principal.fromText('w263o-3aaaa-aaaai-ayesq-cai'),
+        environmentVariables: [{ name: 'IGNITE_ACCOUNT_SERVICE_IDENTITY', value: 'fyeax-jqaaa-aaac5-aaeaq-cai' }],
+      });
+      const queue = prod.actor;
+      const clubAuthority = p(7);
+      const clubId = 'fixture-club';
+      const recipient = member.toText();
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(clubAuthority));
+      ok(await queue.grant_worker(worker));
+      ok(await queue.configure_native_push_worker(worker));
+      ok(await queue.configure_native_push_rollout(true, worker));
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('android', 'fixture-android', [], []));
+      ok(await queue.register_device_token('web', 'fixture-web', [], []));
+      queue.setPrincipal(stranger);
+      for (const kind of ['team_rejected', 'guardian_added', 'season_published', 'join_request_declined', 'player_of_match', 'update_reminder']) {
+        const key = `forged-${kind}`;
+        assert.ok('Err' in await queue.fan_out([recipient], clubId, kind, 'Forged alert', key, []), kind);
+        assert.ok('Err' in await queue.enqueue(key, recipient, clubId, kind, 'Forged alert', key), kind);
+      }
+      assert.ok('Err' in await queue.fan_out([recipient], clubId, 'membership', 'Wrong source', 'trusted-membership:forged', []));
+      queue.setPrincipal(clubAuthority);
+      const decisionKey = 'trusted-membership:team-rejected:fixture';
+      const enqueueDecision = () => queue.fan_out([recipient], clubId, 'team_rejected', 'Team request declined', decisionKey, [clubId]);
+      assert.equal(ok(await enqueueDecision()), 1);
+      assert.equal(ok(await enqueueDecision()), 0);
+      assert.equal(ok(await queue.fan_out([recipient], clubId, 'team_rejected', 'Legacy inbox entry', 'legacy-rejected', [clubId])), 1);
+      queue.setPrincipal(worker);
+      const decision = ok(await queue.reserve_native_push())[0];
+      assert.equal(decision.notification_id, `${decisionKey}-${recipient}`);
+      assert.equal(decision.token, 'fixture-android', 'A nonmember decision can reach a native phone only');
+      ok(await queue.settle_native_push(decision.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      ok(await queue.upsert_preferences(recipient, { ...prefs, membership_enabled: false }));
+      queue.setPrincipal(clubAuthority);
+      assert.equal(ok(await queue.fan_out([recipient], clubId, 'guardian_added', 'Guardian access', 'trusted-membership:guardian-fixture', [clubId])), 0);
+      report.checks.push('production policy rejects browser-origin privileged kinds; an exact trusted team decision queues and reserves once for a nonmember on native only; membership opt-out suppresses guardian notice');
+
+      const setupAuthority = (wasmPath, factory) => policyReplica.setupCanister({
+        wasm: readFileSync(wasmPath), idlFactory: factory, sender: governor, controllers: [governor],
+        arg: IDL.encode([IDL.Principal], [governor]),
+      });
+      const club = await setupAuthority(process.env.NATIVE_PUSH_CLUB_WASM, clubIdl);
+      const competition = await setupAuthority(process.env.NATIVE_PUSH_COMPETITION_WASM, competitionIdl);
+      club.actor.setPrincipal(governor);
+      competition.actor.setPrincipal(governor);
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(club.canisterId));
+      ok(await club.actor.set_notification_queue_canister(prod.canisterId));
+      ok(await club.actor.set_competition_authorities([competition.canisterId]));
+      ok(await competition.actor.set_club_domain_canister(club.canisterId));
+      const comp = ok(await competition.actor.create_competition(clubId, 'Fixture competition', 'Fixture season'));
+      ok(await competition.actor.grant_role(member, 'referee', comp.id, []));
+      ok(await competition.actor.grant_role(stranger, 'committee', comp.id, []));
+      assert.equal(await club.actor.read_has_club_membership(member, clubId), false);
+      assert.ok(!(await club.actor.read_broadcast_official_push_access(member, clubId, comp.id, 'forged')));
+      queue.setPrincipal(stranger);
+      ok(await queue.register_device_token('ios', 'fixture-ios', [], []));
+      assert.equal(ok(await competition.actor.queue_competition_broadcast('fixture-broadcast', comp.id, [], 'Reminder', 'Fixture competition alert')), 2n);
+      ok(await competition.actor.remove_competition_role(comp.id, stranger, 'committee', []));
+      queue.setPrincipal(worker);
+      const official = ok(await queue.reserve_native_push())[0];
+      assert.equal(official.user, recipient, 'An official without club membership may receive their authorized broadcast');
+      assert.equal(official.kind, 'competition_broadcast');
+      assert.deepEqual(official.related_id, [comp.id]);
+      ok(await queue.settle_native_push(official.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('three-canister competition broadcast: nonmember official allowed; role removed while queued is denied; ordinary caller cannot assert proof');
+
+      const updatesClub = 'fixture-updates';
+      club.actor.setPrincipal(member);
+      ok(await club.actor.create_club(updatesClub, 'Fixture updates', 'fixture-updates', [], []));
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('ios', 'fixture-member-ios', [], []));
+      ok(await queue.register_device_version('ios', ['1.2.3'], []));
+      ok(await queue.register_device_version('android', [], ['42']));
+      const queueUpdate = (key, related) => queue.fan_out([recipient], updatesClub, 'update_reminder', 'Please update', key, related);
+      const iosTarget = ['update-reminder\u001fios\u001f1.2.3'];
+      assert.ok('Err' in await queueUpdate('club-admin-update', iosTarget));
+      queue.setPrincipal(governor);
+      assert.equal(ok(await queueUpdate('verified-update', iosTarget)), 1);
+      assert.equal(ok(await queueUpdate('stale-version-update', ['update-reminder\u001fios\u001f1.0'])), 1);
+      assert.equal(ok(await queueUpdate('legacy-update', [])), 1);
+      queue.setPrincipal(worker);
+      const update = ok(await queue.reserve_native_push())[0];
+      assert.equal(update.token, 'fixture-member-ios');
+      assert.equal(update.kind, 'update_reminder');
+      ok(await queue.settle_native_push(update.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('app-update authorization denies club-only admins; a scoped reminder reaches only the matching iOS version and no Android, web or unscoped legacy device');
+    } finally { await policyReplica.tearDown(); }
+  }
+
   report.passed = true;
 } catch (error) { primaryError = error; }
 finally { await finishRemovalLocalTest({ pic, server, report, primaryError, writeReport: save }); }

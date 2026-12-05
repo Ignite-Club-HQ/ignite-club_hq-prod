@@ -64,6 +64,23 @@ describe('Native reward and comment reaction reservations', () => {
     });
   });
 
+  it.each([
+    ['pitch_board_formation', ['team-1\u001fevt-1'], '/events/evt-1', 'Formation changed'],
+    ['pitch_board_team_size', ['team-1'], '/teams/team-1?pitchBoard=1', 'Team size changed'],
+    ['competition_broadcast', ['comp-1'], '/competitions/comp-1', 'Competition update'],
+    ['season_archived', ['season-1'], '/clubs/club/seasons/season-1', 'Season ended'],
+    ['team_rejected', [], '/clubs/club', 'Team request declined'],
+    ['guardian_added', [], '/clubs/club', 'Guardian access'],
+    ['player_of_match', [], '/profile?section=points-history', 'Player of the match'],
+    ['update_reminder', [], '/notifications?open=notice', 'App update available'],
+  ] as const)('uses the native title and destination for %s', async (kind, related, url, title) => {
+    const authority = createNativeQueueAuthority({
+      reserve_native_push: async () => ({ Ok: [{ ...row, kind, related_id: [...related] }] }),
+      settle_native_push: async () => ({ Ok: null }),
+    });
+    expect(await authority.reserveNext()).toMatchObject({ payload: { notification: { title }, data: { url } } });
+  });
+
   it('holds an internal refresh reservation without passing it to Firebase', async () => {
     const settled: string[][] = [];
     const authority = createNativeQueueAuthority({

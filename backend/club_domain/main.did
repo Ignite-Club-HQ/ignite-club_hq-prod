@@ -1456,6 +1456,11 @@ type Main =
                                    Ok: Mutation;
                                  });
    my_role_grants: () -> (vec RoleGrant) query;
+   notify_season_members: (season_id: text, resend: bool) ->
+    (variant {
+       Err: text;
+       Ok: nat;
+     });
    open_private_name_writer_window: (request: Request) ->
     (variant {
        Err: text;
@@ -1846,6 +1851,8 @@ type Main =
                                  Err: text;
                                  Ok: Account;
                                });
+   read_broadcast_official_push_access: (subject: principal, club: text,
+    competition: text, key: text) -> (bool);
    read_can_guardian_rsvp_child: (user: principal, child_id: text, club_id:
     text, team_id: opt text, target_team_ids: vec text) -> (bool);
    read_can_list_guardian_children: (user: principal) ->

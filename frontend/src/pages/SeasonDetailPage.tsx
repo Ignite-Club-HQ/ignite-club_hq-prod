@@ -38,9 +38,9 @@ import {
   listLiveSeasonTeamAssignment,
   publishLiveSeason,
   archiveLiveSeason,
-  listLiveSeasons
+  listLiveSeasons,
+  notifyLiveSeasonMembers,
 } from "@/live/features/club";
-import { fanOutLiveNotifications } from "@/live/features/notifications";
 
 export default SupabaseSeasonDetailPage;
 
@@ -181,42 +181,26 @@ function SupabaseSeasonDetailPage() {
             "notify_season_archived",
             { _season_id: seasonId! },
           );
-          return { notified: notified ?? 0, notifyError };
+          return { notified: notified ?? 0, notifyError, queued: false };
         },
         icp: async (ctx) => {
           await archiveLiveSeason(ctx, seasonId!);
-          // Fan out notification
-          const assignments = await listLiveSeasonTeamAssignment(ctx, seasonId!);
-          const userIds = Array.from(new Set(assignments.map((a) => a.member_id)));
-          let notified = 0;
-          let notifyError = null;
-          if (userIds.length > 0) {
-            try {
-              await fanOutLiveNotifications(ctx, {
-                userIds,
-                clubId: clubId!,
-                kind: "season_archived",
-                body: `The ${season?.name || "current"} season has ended and teams are now read-only.`,
-                idempotencyKeyPrefix: `archive-season-${seasonId}-${Date.now()}`,
-                relatedId: seasonId,
-              });
-              notified = userIds.length;
-            } catch (e: any) {
-              notifyError = e;
-            }
+          try {
+            return { notified: await notifyLiveSeasonMembers(ctx, seasonId!), notifyError: null, queued: true };
+          } catch (notifyError) {
+            return { notified: 0, notifyError, queued: true };
           }
-          return { notified, notifyError };
         },
       }, writeOnce({ clubId: clubId! }));
     },
-    onSuccess: ({ notified, notifyError }) => {
+    onSuccess: ({ notified, notifyError, queued }) => {
       if (notifyError) {
         toast.success("Season archived");
         toast.warning("Could not send all member notifications");
       } else {
         toast.success(
           notified > 0
-            ? `Season archived — ${notified} member${notified === 1 ? "" : "s"} notified`
+            ? `Season archived — ${queued ? `${notified} notification${notified === 1 ? "" : "s"} queued` : `${notified} member${notified === 1 ? "" : "s"} notified`}`
             : "Season archived",
         );
       }
@@ -234,32 +218,16 @@ function SupabaseSeasonDetailPage() {
           const rpc = season?.status === "active" ? "notify_season_published" : "notify_season_archived";
           const { data, error } = await supabase.rpc(rpc as any, { _season_id: seasonId! });
           if (error) throw error;
-          return data ?? 0;
+          return { count: data ?? 0, queued: false };
         },
-        icp: async (ctx) => {
-          const assignments = await listLiveSeasonTeamAssignment(ctx, seasonId!);
-          const userIds = Array.from(new Set(assignments.map((a) => a.member_id)));
-          if (userIds.length === 0) return 0;
-          const isActive = season?.status === "active";
-          await fanOutLiveNotifications(ctx, {
-            userIds,
-            clubId: clubId!,
-            kind: isActive ? "season_published" : "season_archived",
-            body: isActive 
-              ? `The ${season?.name || "new"} season is now live!`
-              : `The ${season?.name || "current"} season has ended.`,
-            idempotencyKeyPrefix: `notify-season-${seasonId}-${Date.now()}`,
-            relatedId: seasonId,
-          });
-          return userIds.length;
-        },
+        icp: async (ctx) => ({ count: await notifyLiveSeasonMembers(ctx, seasonId!, true), queued: true }),
       }, { clubId: clubId! });
     },
-    onSuccess: (count) => {
+    onSuccess: ({ count, queued }) => {
       toast.success(
         count > 0
-          ? `Notified ${count} member${count === 1 ? "" : "s"}`
-          : "No members to notify",
+          ? `${queued ? "Queued notifications for" : "Notified"} ${count} member${count === 1 ? "" : "s"}`
+          : queued ? "No new notifications queued" : "No members to notify",
       );
     },
     onError: (e: Error) => toast.error(e.message),
@@ -277,41 +245,26 @@ function SupabaseSeasonDetailPage() {
             "notify_season_published",
             { _season_id: seasonId! },
           );
-          return { notified: notified ?? 0, notifyError };
+          return { notified: notified ?? 0, notifyError, queued: false };
         },
         icp: async (ctx) => {
           await publishLiveSeason(ctx, seasonId!);
-          const assignments = await listLiveSeasonTeamAssignment(ctx, seasonId!);
-          const userIds = Array.from(new Set(assignments.map((a) => a.member_id)));
-          let notified = 0;
-          let notifyError = null;
-          if (userIds.length > 0) {
-            try {
-              await fanOutLiveNotifications(ctx, {
-                userIds,
-                clubId: clubId!,
-                kind: "season_published",
-                body: `The ${season?.name || "new"} season is now live!`,
-                idempotencyKeyPrefix: `publish-season-${seasonId}-${Date.now()}`,
-                relatedId: seasonId,
-              });
-              notified = userIds.length;
-            } catch (e: any) {
-              notifyError = e;
-            }
+          try {
+            return { notified: await notifyLiveSeasonMembers(ctx, seasonId!), notifyError: null, queued: true };
+          } catch (notifyError) {
+            return { notified: 0, notifyError, queued: true };
           }
-          return { notified, notifyError };
         },
       }, writeOnce({ clubId: clubId! }));
     },
-    onSuccess: ({ notified, notifyError }) => {
+    onSuccess: ({ notified, notifyError, queued }) => {
       if (notifyError) {
         toast.success("Season published");
         toast.warning("Could not send all member notifications");
       } else {
         toast.success(
           notified > 0
-            ? `Season published — ${notified} member${notified === 1 ? "" : "s"} notified`
+            ? `Season published — ${queued ? `${notified} notification${notified === 1 ? "" : "s"} queued` : `${notified} member${notified === 1 ? "" : "s"} notified`}`
             : "Season published — it is now active",
         );
       }

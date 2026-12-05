@@ -1708,6 +1708,11 @@ export async function archiveLiveSeason(ctx: FeatureBackendContext, seasonId: st
   return unwrapCandid(actor.archive_season(seasonId), "Archive season");
 }
 
+export async function notifyLiveSeasonMembers(ctx: FeatureBackendContext, seasonId: string, resend = false) {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  return Number(await unwrapCandid(actor.notify_season_members(seasonId, resend), "Queue season notifications"));
+}
+
 export async function rolloverLiveSeason(
   ctx: FeatureBackendContext,
   fromSeasonId: string,

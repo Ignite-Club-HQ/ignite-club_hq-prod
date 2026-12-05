@@ -54,13 +54,20 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const account = ctx.identity.getPrincipal().toText();
     const { registerLiveDeviceToken, unregisterLiveDeviceToken } = await import('./features/notifications');
     if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
+    const production = isOpenCloudProdPushTarget(ctx.target);
+    const version = production ? await import('@capacitor/app').then(async ({ App }) => {
+      const info = await App.getInfo();
+      return { appVersion: info.version, buildNumber: info.build };
+    }).catch(() => null) : null;
+    if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     const groupCtxs = groupPushQueues(ctx.target).map(queue => ({ ...ctx,
       target: { ...ctx.target, canisterIds: { ...ctx.target.canisterIds, notification_queue: queue } } }));
     const ticket = lifecycle.bind({ account, target: JSON.stringify([ctx.target.host, ctx.target.canisterIds]),
       register: async (token, p) => {
-        await registerLiveDeviceToken(ctx, { token, platform: p });
+        const device = { token, platform: p, ...version };
+        await registerLiveDeviceToken(ctx, device);
         // Other member groups: best-effort, so a group outage never blocks main-group alerts.
-        await Promise.all(groupCtxs.map(g => registerLiveDeviceToken(g, { token, platform: p })
+        await Promise.all(groupCtxs.map(g => registerLiveDeviceToken(g, device)
           .catch(() => console.warn('[ICP push] Group alert link not confirmed'))));
       },
       unregister: async token => {
@@ -79,7 +86,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
       let shouldAsk = requestPermission;
       // A permission prompt on automatic startup is only for the PROD
       // all-member release. Members can also opt in from Settings.
-      if (!shouldAsk && isOpenCloudProdPushTarget(ctx.target)) {
+      if (!shouldAsk && production) {
         try {
           const { connectLiveNotificationQueue } = await import('./domains');
           const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
@@ -96,7 +103,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
       return { success: false, error: 'Notifications are not enabled on this phone' };
     }
     if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
-    if (platform === 'android' && isOpenCloudProdPushTarget(ctx.target)) {
+    if (platform === 'android' && production) {
       // Android keeps this channel across sign-in modes. Match the existing
       // email channel settings so secure sign-in never changes its visibility.
       try {

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 const backendMocks = vi.hoisted(() => ({
   mode: process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase",
   saveLiveSeason: vi.fn(),
+  notifyLiveSeasonMembers: vi.fn().mockResolvedValue(1),
   addLiveSeasonTeamAssignment: vi.fn().mockResolvedValue(undefined),
   assignReturningLiveSeasonPlayers: vi.fn().mockResolvedValue(1),
   context: { identity: {}, target: {} },
@@ -28,6 +29,7 @@ vi.mock("@/live/featureRouter", () => ({
 }));
 vi.mock("@/live/features/club", () => ({
   saveLiveSeason: (...args: unknown[]) => backendMocks.saveLiveSeason(...args),
+  notifyLiveSeasonMembers: (...args: unknown[]) => backendMocks.notifyLiveSeasonMembers(...args),
   addLiveSeasonTeamAssignment: (...args: unknown[]) => backendMocks.addLiveSeasonTeamAssignment(...args),
   assignReturningLiveSeasonPlayers: (...args: unknown[]) => backendMocks.assignReturningLiveSeasonPlayers(...args),
 }));
@@ -226,7 +228,8 @@ describe.runIf(backendMocks.mode === "icp")("StartNewSeasonWizard ICP club-seaso
     ));
     expect(mocks.rpc).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();
-    expect(mocks.onComplete).toHaveBeenCalledOnce();
+    expect(backendMocks.notifyLiveSeasonMembers).toHaveBeenCalledExactlyOnceWith(backendMocks.context, "season-new");
+    await waitFor(() => expect(mocks.onComplete).toHaveBeenCalledOnce());
   });
 
   it("does not advance or create a draft when archiving the current canister season fails", async () => {

@@ -763,6 +763,8 @@ type Main =
        Err: text;
        Ok: Receipt;
      });
+   read_broadcast_official_access: (subject: principal, club: text,
+    competition: text) -> (bool);
    read_competition_club: (id: text) -> (variant {
                                            Err: text;
                                            Ok: opt text;
@@ -908,7 +910,7 @@ type Main =
        Err: text;
        Ok: TeamEntry;
      });
-   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
+   rekey_principal: (old: principal, new_principal: principal, dry_run: bool) ->
     (variant {
        err: text;
        ok: nat;
