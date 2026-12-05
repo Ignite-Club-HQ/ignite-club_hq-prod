@@ -101,6 +101,8 @@ jobs:
         run: npm run test:single -- src/features/messaging/emailRecipientPicker.test.ts src/components/chat/chatSessionIsolation.test.tsx
       - name: Verify shared chat encryption labels respect environment and sign-in mode
         run: npm run test:single -- src/components/chat/ChatHeaderShell.test.tsx
+      - name: Verify private Android substitution notification previews
+        run: npm run test:single -- src/live/icpNativePush.foreground.test.ts src/live/icpForegroundAlertPreview.test.ts
       - name: Verify DEV Ted-U10 transfer read-only preflight contract
         run: node --test scripts/test-dev-ted-transfer-preflight.mjs
       - name: Test DEV Ted-U10 source/target preflight and transfer refusal

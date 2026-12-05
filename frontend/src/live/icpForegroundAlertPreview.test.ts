@@ -81,15 +81,24 @@ it('does not show private substitutions for another recipient or when the app is
 it('unlocks only the matching group substitution names and hides unresolved references', async () => {
   const off = 'pitchname:event-group-grp-1:out';
   const on = 'pitchname:event-group-grp-1:in';
-  mocks.notification.mockImplementation(async () => ({ id: subAlert.id, user: 'account-a', club: 'club-1',
-    related_id: ['event-group-grp-1'], created_at_ms: BigInt(Date.now()), idempotency_key: `pitch-grp-1-${subKey}`, kind: subAlert.kind }));
+  const groupKey = `pitch-grp-1-${subKey}`;
+  const groupAlert = { ...subAlert, id: `${groupKey}-account-a` };
+  mocks.notification.mockImplementation(async () => ({ id: groupAlert.id, user: 'account-a', club: 'club-1',
+    related_id: ['event-group-grp-1'], created_at_ms: BigInt(Date.now()), idempotency_key: groupKey, kind: groupAlert.kind }));
   mocks.group.mockResolvedValue({ event_id: 'evt-1', pitch_state_json: [JSON.stringify({ ...pitch,
     players: [{ name: 'pitchname:other' }],
     autoSubPlan: [{ ...pair, playerOut: { name: off }, playerIn: { name: on } }],
   })] });
   mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A'], [on, 'Player B']]));
-  expect(await preview(subAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
+  expect(await preview(groupAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
   expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
   mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A']]));
+  expect(await preview(groupAlert)).toBeUndefined();
+});
+
+it('rejects the alert when its receipt points at a different due window', async () => {
+  const original = await mocks.notification();
+  mocks.notification.mockResolvedValueOnce({ ...original, idempotency_key: `pitch-sub-${run}-2-60` });
   expect(await preview(subAlert)).toBeUndefined();
+  expect(mocks.board).not.toHaveBeenCalled();
 });

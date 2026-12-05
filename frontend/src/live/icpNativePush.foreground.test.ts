@@ -6,6 +6,9 @@ const state = vi.hoisted(() => ({
   push: new Map<string, (event: any) => void>(),
   firebase: new Map<string, (event: any) => void>(),
   present: vi.fn().mockResolvedValue(undefined),
+  listPendingSubstitutions: vi.fn(),
+  updateSubstitutionPreview: vi.fn().mockResolvedValue(undefined),
+  clearSubstitutionPreviews: vi.fn().mockResolvedValue(undefined),
   registerToken: vi.fn().mockResolvedValue(undefined),
   preview: vi.fn(),
   toast: vi.fn().mockReturnValue({ id: 'toast-1' }),
@@ -17,7 +20,8 @@ vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () 
 }) }));
 vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https://icp-api.io', canisterIds: {} }) }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => state.platform },
-  registerPlugin: () => ({ present: state.present }) }));
+  registerPlugin: () => ({ present: state.present, listPendingSubstitutions: state.listPendingSubstitutions,
+    updateSubstitutionPreview: state.updateSubstitutionPreview, clearSubstitutionPreviews: state.clearSubstitutionPreviews }) }));
 vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: async () => undefined }));
 vi.mock('./icpForegroundAlertPreview', () => ({ resolveIcpForegroundAlert: state.preview }));
 vi.mock('@/hooks/use-toast', () => ({ toast: state.toast, removeToast: state.removeToast }));
@@ -37,14 +41,21 @@ vi.mock('@capacitor-firebase/messaging', () => ({ FirebaseMessaging: {
   },
 } }));
 import { initializeDevIcpNativePush, revokeDevIcpNativePush } from './icpNativePush';
+import { retirePrivateProfileSession } from './privateProfileSession';
 
 const notification = (id = 'alert-1', recipient = 'account-a', backend = 'icp-dev') => ({
   id, data: { notification_id: id, recipient, ignite_backend: backend },
 });
+const subId = 'pitch-sub-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee-2-0-account-a';
+const subAlert = { ...notification(subId), data: { ...notification(subId).data, kind: 'pitch_board_substitution' } };
+const subPreview = { title: 'Sub due', description: 'Player off: Alex · Player on: Sam' };
 
 beforeEach(() => {
   state.mode = true; state.platform = 'android';
   state.present.mockClear();
+  state.listPendingSubstitutions.mockReset().mockResolvedValue({ ids: [] });
+  state.updateSubstitutionPreview.mockClear();
+  state.clearSubstitutionPreviews.mockClear();
   state.registerToken.mockClear();
   state.preview.mockReset();
   state.toast.mockClear();
@@ -114,17 +125,61 @@ it('does not re-present PushNotifications receipts already displayed by the nati
   expect(state.present).not.toHaveBeenCalled();
 });
 
-it('passes only the public alert kind to the native presenter and clears the in-app preview on hiding', async () => {
+it('updates the existing Android alert after private names resolve on the device', async () => {
   const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
-  state.preview.mockResolvedValue({ title: 'Sub due', description: 'Player off: Alex · Player on: Sam' });
+  state.preview.mockResolvedValue(subPreview);
   await initializeDevIcpNativePush('account-a', false);
-  const alert = notification();
-  state.firebase.get('notificationReceived')?.({ notification: { ...alert, data: { ...alert.data, kind: 'pitch_board_substitution' } } });
-  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledWith({ title: 'Sub due', description: 'Player off: Alex · Player on: Sam' }));
+  state.firebase.get('notificationReceived')?.({ notification: subAlert });
+  state.push.get('pushNotificationReceived')?.(subAlert);
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledWith(subPreview));
   expect(state.present).toHaveBeenCalledOnce();
-  expect(state.present).toHaveBeenCalledWith({ backend: 'icp-dev', recipient: 'account-a', account: 'account-a',
-    id: 'alert-1', url: '/notifications', kind: 'pitch_board_substitution' });
+  expect(state.present).toHaveBeenCalledWith({ backend: 'icp-dev', recipient: 'account-a', account: 'account-a', id: subId,
+    url: '/notifications', kind: 'pitch_board_substitution' });
+  expect(state.updateSubstitutionPreview).toHaveBeenCalledExactlyOnceWith({ account: 'account-a', id: subId, description: subPreview.description });
   visible.mockReturnValue('hidden');
   document.dispatchEvent(new Event('visibilitychange'));
   expect(state.removeToast).toHaveBeenCalledWith('toast-1');
+});
+
+it('resolves an Android notification delivered while the app was asleep when the app becomes visible', async () => {
+  const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  state.listPendingSubstitutions.mockResolvedValue({ ids: [subId] });
+  state.preview.mockResolvedValue(subPreview);
+  await initializeDevIcpNativePush('account-a', false);
+  expect(state.listPendingSubstitutions).not.toHaveBeenCalled();
+  expect(state.preview).not.toHaveBeenCalled();
+
+  visible.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.waitFor(() => {
+    expect(state.updateSubstitutionPreview).toHaveBeenCalledExactlyOnceWith({ account: 'account-a', id: subId, description: subPreview.description });
+  });
+  expect(state.present).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it('clears system details and discards the in-flight preview when local authorization retires', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let finish: (value: typeof subPreview) => void;
+  state.preview.mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  await initializeDevIcpNativePush('account-a', false);
+  state.push.get('pushNotificationReceived')?.(subAlert);
+  await vi.waitFor(() => expect(state.preview).toHaveBeenCalledOnce());
+  retirePrivateProfileSession();
+  finish(subPreview);
+  await revokeDevIcpNativePush();
+  expect(state.clearSubstitutionPreviews).toHaveBeenCalledWith({ account: 'account-a' });
+  expect(state.updateSubstitutionPreview).not.toHaveBeenCalled();
+  expect(state.toast).not.toHaveBeenCalled();
+});
+
+it.each(['android', 'ios'])('keeps private message text in the app on %s', async platform => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  state.platform = platform;
+  state.preview.mockResolvedValue({ title: 'New message', description: 'Private message' });
+  await initializeDevIcpNativePush('account-a', false);
+  const alert = notification();
+  state.push.get('pushNotificationReceived')?.({ ...alert, data: { ...alert.data, kind: 'message_chat' } });
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledOnce());
+  expect(state.updateSubstitutionPreview).not.toHaveBeenCalled();
 });
