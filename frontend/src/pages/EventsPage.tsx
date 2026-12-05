@@ -260,7 +260,7 @@ export default function EventsPage() {
       params.delete("club");
     }
     if (params.toString() !== searchParams.toString()) {
-      navigate({ pathname: location.pathname, search: `?${params}`, hash: location.hash }, { replace: true, state: location.state });
+      setSearchParams(params, { replace: true });
     }
   }, [activeClubFilter]);
 
