@@ -781,14 +781,14 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  func isChildGuardian(caller : Principal, child : Types.Child) : Bool {
+    child.parent == ?caller or acl.guardians.any(func g = g.child == child.id and g.user.equal(caller))
+  };
+
   // A parent or guardian of a child assigned to one of the club's teams is
   // a member of that club, even without an explicit role grant.
   func isFamilyMember(caller : Principal, club : Text) : Bool {
-    acl.children.any(func(c) {
-      let isParent = switch (c.parent) { case (?p) p.equal(caller); case null false };
-      let isGuardian = acl.guardians.any(func(g) = g.child == c.id and g.user.equal(caller));
-      (isParent or isGuardian) and c.teams.any(func(teamId) = teamInClub(teamId, club))
-    })
+    acl.children.any(func c = isChildGuardian(caller, c) and c.teams.any(func team = teamInClub(team, club)))
   };
 
   // Transient candidate index (account principal -> clubs). Every write to
@@ -4129,17 +4129,27 @@ persistent actor class Main(governorInit : Principal) = this {
         await admitAccount(user);
         if (eventsDomainCanister != ?caller or nameCleanup.locked() or removalReceiver.denied(user))
           return #Err("Event membership authority changed");
-        // Equivalent to read_has_club_membership, followed by
-        // read_account_list_user_club_roles only for a current member.
         if (isExcluded(user, club_id) or not isMember(user, club_id))
           return #Err("Club membership unavailable");
+        let aliases = membershipAliases(user);
         let grants = acl.roles.filter(func(grant) =
-          not isExcluded(user, club_id) and ownsMembershipPrincipal(user, grant.user) and
+          aliases.any(func p = p == grant.user) and
           grant.club == ?club_id and roleEffective(grant.club, grant.team)
         ).map(func(grant) = (grant.role, grant.team));
+        // This is evidence for event reads only. Family assignments do not
+        // create role grants, and a child only confers their own live team.
+        let familyTeams = Map.empty<Text, Bool>();
+        for (child in acl.children.values()) {
+          if (aliases.any(func p = isChildGuardian(p, child))) {
+            for (team in child.teams.values()) {
+              if (teamInClub(team, club_id)) familyTeams.add(team, true);
+            };
+          };
+        };
+        let familyGrants : [(Text, ?Text)] = Array.fromIter(familyTeams.keys()).map(func team = ("guardian", ?team));
         if (eventsDomainCanister != ?caller or nameCleanup.locked() or removalReceiver.denied(user))
           return #Err("Event membership authority changed");
-        #Ok(grants)
+        #Ok(grants.concat(familyGrants))
       } finally { removalReceiver.leave(user) };
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
@@ -6353,11 +6363,6 @@ persistent actor class Main(governorInit : Principal) = this {
   // ---- Parent self-service children (Children page) ----
   // Parents manage their own children without a club admin. Names are never
   // stored here — they live encrypted on pii_access_control (pii_id = child id).
-
-  func isChildGuardian(caller : Principal, child : Types.Child) : Bool {
-    (switch (child.parent) { case (?p) p.equal(caller); case null false })
-    or acl.guardians.any(func(g) = g.child == child.id and g.user.equal(caller))
-  };
 
   func isChildPrimary(caller : Principal, child : Types.Child) : Bool {
     switch (child.parent) { case (?p) p.equal(caller); case null false }

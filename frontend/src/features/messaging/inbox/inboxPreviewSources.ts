@@ -241,18 +241,10 @@ export async function fetchTeamsWithMessages(
     const teamIds = [...new Set(
       (roleGrants as any[]).map((grant) => grant.team?.[0] ?? grant.team_id?.[0]).filter(Boolean),
     )] as string[];
-    const clubIds = [...new Set(
-      (roleGrants as any[]).map((grant) => grant.club?.[0] ?? grant.club_id?.[0] ?? grant.club_id).filter(Boolean),
-    )] as string[];
-    // Club admins take part in every team chat in their club (club_domain
-    // teamChatParticipants), so list those teams even without a team grant.
-    const adminClubIds = new Set(
-      (roleGrants as any[])
-        .filter((grant) => grant.role === "club_admin")
-        .map((grant) => grant.club?.[0] ?? grant.club_id?.[0] ?? grant.club_id)
-        .filter(Boolean) as string[],
-    );
-    if ((teamIds.length === 0 && adminClubIds.size === 0) || clubIds.length === 0) return { teams: [] as InboxTeam[], latestMessages: {} };
+    // The personal inbox lists team memberships. A club-wide admin role
+    // still permits any existing management entry points outside this list.
+    const clubIds = [...new Set(roleGrants.flatMap(grant => grant.team?.length ? grant.club : []))];
+    if (teamIds.length === 0 || clubIds.length === 0) return { teams: [] as InboxTeam[], latestMessages: {} };
     const [allClubs, teamLists] = await Promise.all([
       readClubsInOwnGroups(ctx, clubIds).then(completeValues),
       settleAll(clubIds.map((clubId) => readMembershipInScope(ctx, { clubId }, (scoped) => listLiveMembershipTeams(scoped, clubId)))).then(completeValues),
@@ -261,7 +253,7 @@ export async function fetchTeamsWithMessages(
     const teams: InboxTeam[] = [];
     for (const teamList of teamLists) {
       for (const team of teamList as any[]) {
-        if (!teamIds.includes(team.id) && !adminClubIds.has(team.club_id)) continue;
+        if (!teamIds.includes(team.id)) continue;
         if (team.deleted_at_ms?.[0] !== undefined) continue;
         const club = clubById.get(team.club_id);
         if (!club || club.deleted_at_ms?.[0] !== undefined) continue;

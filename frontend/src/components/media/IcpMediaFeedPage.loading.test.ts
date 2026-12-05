@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureBackendContext } from '@/live/featureRouter';
-const mocks = vi.hoisted(() => ({ assets: vi.fn(), teams: vi.fn(), comments: vi.fn(), reactions: vi.fn(), profiles: vi.fn(), memberIds: vi.fn() }));
+const mocks = vi.hoisted(() => ({ assets: vi.fn(), teams: vi.fn(), grants: vi.fn(), comments: vi.fn(), reactions: vi.fn(), profiles: vi.fn(), memberIds: vi.fn() }));
 vi.mock('@/live/contentRouting', () => ({ readContentInScope: async (ctx: unknown, _feature: unknown, _scope: unknown, read: (ctx: unknown) => Promise<unknown>) => read(ctx) }));
 vi.mock('@/live/crossGroupClubs', () => ({ readClubsInOwnGroups: (...args: unknown[]) => mocks.profiles(...args) }));
 vi.mock('@/live/groupDispatch', () => ({ clubDispatch: { memberClubIds: () => mocks.memberIds() } }));
-vi.mock('@/live/features/membership', () => ({ getLiveMyRoleGrants: async () => [{ club: ['club-1'], team: [] }] }));
+vi.mock('@/live/features/membership', () => ({ getLiveMyRoleGrants: mocks.grants }));
 vi.mock('@/live/features/club', () => ({ listLiveTeams: (...args: unknown[]) => mocks.teams(...args), getLiveTeam: async () => [] }));
 vi.mock('@/live/features/miniLeagues', () => ({ listLiveMiniLeaguesByClub: async () => [] }));
 vi.mock('@/live/features/competitions', () => ({ listLiveCompetitions: async () => [] }));
@@ -25,9 +25,33 @@ const photo = { id: 'photo-1', club_id: 'club-1', owner: { toText: () => 'upload
 const club = { id: 'club-1', name: 'Cats', sport: [], deleted_at_ms: [] };
 beforeEach(() => {
   vi.clearAllMocks(); mocks.assets.mockResolvedValue([photo, photo]); mocks.teams.mockResolvedValue([]);
+  mocks.grants.mockResolvedValue([{ club: ['club-1'], team: [] }]);
   mocks.memberIds.mockResolvedValue(['club-1']); mocks.profiles.mockResolvedValue({ values: [club], failed: 0 });
 });
 describe('media loading stages', () => {
+  it.each([
+    ['club_admin', [], ['photo-1', 'own-photo', 'other-photo']],
+    ['club_admin', ['own-team'], ['photo-1', 'own-photo', 'other-photo']],
+    ['member', [], ['photo-1']],
+    ['team_admin', ['own-team'], ['photo-1', 'own-photo']],
+    ['coach', ['own-team'], ['photo-1', 'own-photo']],
+    ['parent', ['own-team'], ['photo-1', 'own-photo']],
+  ] as const)('uses the email team-filter scope while retaining authorized photos for %s %j', async (role, team, authorized) => {
+    const teams = [
+      { id: 'own-team', name: 'U10', club_id: 'club-1', deleted_at_ms: [] },
+      { id: 'other-team', name: 'U12', club_id: 'club-1', deleted_at_ms: [] },
+    ];
+    const photos = [photo, { ...photo, id: 'own-photo', team_id: ['own-team'] },
+      { ...photo, id: 'other-photo', team_id: ['other-team'] }];
+    mocks.grants.mockResolvedValue([{ club: ['club-1'], role, team }]);
+    mocks.teams.mockResolvedValue(teams);
+    mocks.assets.mockResolvedValue(photos.filter(row => authorized.some(id => id === row.id)));
+    const result = await loadLiveMediaFeed(ctx);
+    expect(result.options.memberTeamIds).toEqual(team);
+    expect(result.posts.map(row => row.representativeAssetId).sort()).toEqual([...authorized].sort());
+    if (role === 'club_admin') expect(result.posts.find(row => row.representativeAssetId === 'other-photo')?.teamName).toBe('U12');
+  });
+
   it('keeps visible gallery photos throughout a second-source refresh', async () => {
     const cached = await loadLiveMediaFeed(ctx);
     mocks.memberIds.mockResolvedValue(['club-1', 'club-2']);

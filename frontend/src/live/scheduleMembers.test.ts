@@ -11,6 +11,7 @@ vi.mock('./membershipRouting', () => ({ readMembershipInScope: (ctx: unknown, sc
 vi.mock('./features/events', () => ({ listLiveEvents: (_ctx: unknown, id: string) => mocks.events(id), listLiveEventDutyTeams: (_ctx: unknown, ids: string[]) => mocks.duties(ids) }));
 vi.mock('./features/club', () => ({ getLiveClubProfile: (_ctx: unknown, id: string) => mocks.profile(id), getLiveTeam: (_ctx: unknown, id: string) => mocks.team(id) }));
 import { loadMemberSchedule, type MemberScheduleSnapshot } from './scheduleMembers';
+import { filterVisibleScheduleEvents } from '@/features/events/scheduleVisibilityPolicy';
 const ctx = {} as FeatureBackendContext;
 const scope = { clubIds: ['g1', 'g2'], teamIds: ['my-team'], adminClubIds: [], selectedTeamId: null, filter: 'all', fromMs: 0, toMs: 10000 };
 const event = { id: 'event-1', title: 'Training', event_type: 'training', starts_at_ms: 5000n, ends_at_ms: 6000n,
@@ -23,6 +24,29 @@ beforeEach(() => {
   mocks.profile.mockResolvedValue([{ name: 'Cats', sport: [] }]); mocks.team.mockResolvedValue([{ name: 'U9' }]); mocks.duties.mockResolvedValue([]);
 });
 describe('progressive member schedule', () => {
+  it.each([
+    ['club administrator without a team', [] as string[], ['g1'], null, ['club']],
+    ['club administrator on one team', ['my-team'], ['g1'], null, ['club', 'own-team']],
+    ['club administrator selecting a team', [] as string[], ['g1'], 'other-team', ['other']],
+    ['ordinary club member', [] as string[], [] as string[], null, ['club']],
+    ['team administrator', ['my-team'], [] as string[], null, ['club', 'own-team']],
+    ['coach', ['my-team'], [] as string[], null, ['club', 'own-team']],
+    ['linked guardian', ['my-team'], [] as string[], null, ['club', 'own-team']],
+  ] as const)('matches the email Schedule policy for a %s', async (_viewer, teams, admins, selectedTeamId, expected) => {
+    const rows = [
+      { id: 'club', club_id: 'g1', team_id: null },
+      { id: 'own-team', club_id: 'g1', team_id: 'my-team' },
+      { id: 'other', club_id: 'g1', team_id: 'other-team' },
+    ];
+    const teamIds = [...teams], clubAdminClubIds = [...admins];
+    const email = filterVisibleScheduleEvents(rows, { clubIds: ['g1'], teamIds, clubAdminClubIds, miniLeagueIds: [] },
+      selectedTeamId, null);
+    mocks.events.mockResolvedValue(rows.map(row => ({ ...event, ...row, team_id: row.team_id ? [row.team_id] : [] })));
+    const icp = await loadMemberSchedule(ctx, { ...scope, clubIds: ['g1'], teamIds, adminClubIds: clubAdminClubIds, selectedTeamId });
+    expect(email.map(row => row.id)).toEqual(expected);
+    expect(icp.events.map(row => row.id)).toEqual(expected);
+  });
+
   it('does not time out a healthy event service while cold group routing is still resolving', async () => {
     vi.useFakeTimers();
     try {

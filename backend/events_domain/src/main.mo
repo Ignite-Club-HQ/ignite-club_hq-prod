@@ -5666,9 +5666,17 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not current.deleted and not isFenced(event.club_id) and
             current.revision == event.revision and current.club_id == event.club_id and
             current.team_id == event.team_id and not removalReceiver.denied(subject) and
-            grants.any(func((role, team)) =
-              (role == "club_admin" or role == "team_admin" or role == "coach" or
-               role == "player" or role == "parent") and teamInEventScope(current, team))) return true;
+            grants.any(func((role, team)) {
+              if (current.mini_league_id != null) {
+                // Keep existing mini-league visibility and its separate authority.
+                return (role == "club_admin" or role == "team_admin" or role == "coach" or
+                        role == "player" or role == "parent") and teamInEventScope(current, team);
+              };
+              switch (current.team_id) {
+                case (?eventTeam) OqlEvents.roleCanViewTeamEvent(role, team, eventTeam);
+                case null teamInEventScope(current, team);
+              }
+            })) return true;
       };
       case null {};
     };

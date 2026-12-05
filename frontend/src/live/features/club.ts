@@ -1975,7 +1975,7 @@ export async function saveLiveAccessibilityPrefs(ctx: FeatureBackendContext, pre
  */
 export async function listLivePersonalTeams(ctx: FeatureBackendContext): Promise<LiveClubTeam[]> {
   const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.list_my_personal_teams(), "List my personal teams");
+  return unwrapCandid(actor.read_account_list_my_personal_teams(), "List my personal teams");
 }
 
 // ---- Pitch board: named formations + alert role switches (club_domain) ----

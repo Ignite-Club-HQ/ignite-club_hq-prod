@@ -23,8 +23,7 @@ import { resolveLivePiiTextBatch } from "./vault";
  * - event type/location/cancellation now come from the canister Event
  *   record; a "mini_league" type maps to "social" because HomePage's Event
  *   union only covers game/training/social and mini-leagues stay Supabase-only;
- * - recurrences are not exposed by list_events, so is_recurring maps to
- *   false and the recurring-series cap is a no-op on this branch;
+ * - the event series ID supplies the recurring-series key for Next Up;
  * - account ids are matched against principal text until account ids are
  *   bound to principals post-deploy;
  * - soft-deleted clubs/teams are filtered out of memberships before use:
@@ -98,6 +97,7 @@ export interface LiveHomeEvent {
   suburb: string | null;
   club_id: string;
   team_id: string | null;
+  target_team_ids: string[] | null;
   mini_league_id: string | null;
   is_cancelled: boolean;
   is_bye: boolean;
@@ -130,7 +130,7 @@ export function mapLiveHomeEvent(
   return {
     id: event.id,
     title,
-    type: event.event_type === "game" || event.event_type === "social" ? event.event_type : "training",
+    type: event.event_type === "game" || event.event_type === "training" ? event.event_type : "social",
     event_date: new Date(Number(event.starts_at_ms)).toISOString(),
     start_time: null,
     address: event.address[0] ?? null,
@@ -138,11 +138,12 @@ export function mapLiveHomeEvent(
     suburb: null,
     club_id: event.club_id,
     team_id: teamId,
+    target_team_ids: event.target_team_ids[0] ?? null,
     mini_league_id: event.mini_league_id[0] ?? null,
     is_cancelled: event.cancelled,
     is_bye: false,
-    is_recurring: false,
-    parent_event_id: null,
+    is_recurring: event.series_id.length > 0,
+    parent_event_id: event.series_id[0] ?? null,
     amount: null,
     opponent,
     arrival_minutes_before: null,

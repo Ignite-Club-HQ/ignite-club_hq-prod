@@ -76,6 +76,12 @@ jobs:
         run: node --test ../scripts/dev-team-cross-service-security-contract.test.mjs
       - name: Verify protected event, RSVP and child frontend reads
         run: node --test ../scripts/frontend-protected-read-contract.test.mjs
+      - name: Verify club and team visibility in both sign-in modes
+        run: >-
+          node scripts/run-tests-all-backend-modes.mjs --maxWorkers=2
+          src/live/features/homeFeed.test.ts src/live/scheduleMembers.test.ts src/live/scheduleMemberships.test.ts
+          src/components/home/icpCarouselItems.test.ts src/features/messaging/inbox/inboxChatGroupRefresh.test.ts
+          src/components/media/IcpMediaFeedPage.loading.test.ts src/components/media/IcpMediaFeedPage.filters.test.tsx
       - name: Verify home performance outliers and timeout instrumentation
         run: node --test ../scripts/home-performance-telemetry-contract.test.mjs
       - name: Check protected message-page equivalence and cursors

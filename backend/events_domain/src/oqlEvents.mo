@@ -12,6 +12,12 @@ module {
     { name = "starts_at_ms"; kind = "int" }, { name = "ends_at_ms"; kind = "int" },
     { name = "cancelled"; kind = "bool" }, { name = "opponent"; kind = "text" }
   ] };
+  // The caller's club has already been verified. Only a club-wide admin
+  // grant stands in for an exact team grant on a team event.
+  public func roleCanViewTeamEvent(role : Text, grantedTeam : ?Text, eventTeam : Text) : Bool {
+    grantedTeam == ?eventTeam or (role == "club_admin" and grantedTeam == null)
+  };
+
   public func canView(caller : Principal, governor : Principal, roles : [Types.RoleGrant], event : Types.Event) : Bool {
     not caller.equal(Principal.anonymous()) and (
       governor.equal(caller) or event.creator.equal(caller) or
@@ -22,7 +28,7 @@ module {
               switch (event.team_id) {
                 // Team events: that team's members, or club-wide club admins
                 // (Supabase "Members can view events" parity).
-                case (?team) { grant.team_id == ?team or (grant.role == "club_admin" and grant.team_id == null) };
+                case (?team) roleCanViewTeamEvent(grant.role, grant.team_id, team);
                 case null true;
               }
             )

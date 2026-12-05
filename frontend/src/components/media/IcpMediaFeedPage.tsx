@@ -116,6 +116,7 @@ interface LiveMediaPost {
 interface LiveFilterOptions {
   clubs: { id: string; name: string; sport: string | null }[];
   teams: { id: string; name: string; club_id: string }[];
+  memberTeamIds: string[];
   miniLeagues: { id: string; name: string; club_id: string }[];
   competitions: { id: string; name: string; club_id: string }[];
 }
@@ -288,7 +289,9 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
   }));
   const clubIds = [...new Set([...verifiedIds, ...grantClubIds])];
 
-  const options: LiveFilterOptions = { clubs: [], teams: [], miniLeagues: [], competitions: [] };
+  const options: LiveFilterOptions = {
+    clubs: [], teams: [], memberTeamIds: [...grantTeamIds], miniLeagues: [], competitions: [],
+  };
   const rawAssets: {
     id: string;
     club_id: string;
@@ -357,9 +360,8 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
         club_id: string;
         deleted_at_ms: [] | [bigint];
       }[]) {
-        if (team.deleted_at_ms.length === 0) {
-          options.teams.push({ id: team.id, name: team.name, club_id: team.club_id });
-        }
+        if (team.club_id !== club.id || team.deleted_at_ms.length > 0) continue;
+        options.teams.push({ id: team.id, name: team.name, club_id: team.club_id });
       }
       for (const ml of miniLeagues as unknown as { id: string; name: string; club_id: string }[]) {
         options.miniLeagues.push({ id: ml.id, name: ml.name, club_id: ml.club_id });
@@ -392,7 +394,7 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
     });
   }
 
-  const teamNameById = new Map(options.teams.map((t) => [t.id, t.name]));
+  const teamNameById = new Map(options.teams.map((team) => [team.id, team.name]));
   const mlNameById = new Map(options.miniLeagues.map((m) => [m.id, m.name]));
   const compNameById = new Map(options.competitions.map((c) => [c.id, c.name]));
   const clubNameById = new Map(options.clubs.map((c) => [c.id, c.name]));
@@ -441,7 +443,7 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
 
   posts.sort((a, b) => b.createdAtMs - a.createdAtMs);
   options.clubs.sort((a, b) => a.name.localeCompare(b.name));
-  return { posts, options: { clubs: [...options.clubs], teams: [...options.teams], miniLeagues: [...options.miniLeagues], competitions: [...options.competitions] }, sources: [...sources], hasMore: cursors.size > 0, incomplete: cursors.size > 0 || sources.some(source => source.state !== "ready") };
+  return { posts, options: { ...options, clubs: [...options.clubs], teams: [...options.teams], miniLeagues: [...options.miniLeagues], competitions: [...options.competitions] }, sources: [...sources], hasMore: cursors.size > 0, incomplete: cursors.size > 0 || sources.some(source => source.state !== "ready") };
   }
   await sourceRead;
   if (continuation) {
@@ -864,7 +866,8 @@ export function IcpMediaFeedPage() {
   }, [commentPost, feedQuery.data?.posts, commentsQuery.data, pendingComments, principal, profile?.display_name, profile?.avatar_url]);
 
   const options = feedQuery.data?.options;
-  const filterTeams = options?.teams.filter(team => effectiveClubId === "all" || team.club_id === effectiveClubId) ?? [];
+  const filterTeams = options?.teams.filter(team => options.memberTeamIds?.includes(team.id) &&
+    (effectiveClubId === "all" || team.club_id === effectiveClubId)) ?? [];
   const filterMiniLeagues = options?.miniLeagues.filter(league => effectiveClubId === "all" || league.club_id === effectiveClubId) ?? [];
   const hasFilters = (!activeClubFilter && (options?.clubs.length ?? 0) > 1) || filterTeams.length > 0 || filterMiniLeagues.length > 0;
   const hasActiveFilters = (!activeClubFilter && selectedClubId !== "all") || selectedTeamId !== "all";
