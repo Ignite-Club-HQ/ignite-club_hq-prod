@@ -375,6 +375,16 @@ persistent actor class Main(governorInit : Principal) = this {
     not reserved or clubDomainCanister == ?caller
   };
 
+  // The event canister owns the boundary and routes it through its club.
+  // Reserve its idempotency namespace so arbitrary browser rows cannot
+  // impersonate a milestone or consume a real notice's key.
+  func pitchBoundaryWriteAllowed(kind : Text, id : Text, key : Text, caller : Principal) : Bool {
+    let reserved = kind == "pitch_board_half_time" or kind == "pitch_board_full_time" or
+      Text.startsWith(id, #text "pitch_board_half_time-") or Text.startsWith(id, #text "pitch_board_full_time-") or
+      Text.startsWith(key, #text "pitch_board_half_time-") or Text.startsWith(key, #text "pitch_board_full_time-");
+    not reserved or clubDomainCanister == ?caller
+  };
+
   func valid(value : Text) : Bool { value != "" };
 
   func findIndex(id : Text) : ?Nat {
@@ -594,6 +604,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
+    if (not pitchBoundaryWriteAllowed(kind, id, key, caller)) return #Err("Trusted Pitch Board boundary required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
@@ -611,6 +622,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Notification scope changed");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Event invitation authority changed");
+    if (not pitchBoundaryWriteAllowed(kind, id, key, caller)) return #Err("Trusted Pitch Board boundary required");
     switch (get(id)) {
       case (?existing) {
         if (existing.idempotency_key != key) return #Err("Notification id already exists with a different idempotency key");
@@ -660,6 +672,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");
+    if (not pitchBoundaryWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted Pitch Board boundary required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
@@ -714,6 +727,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Notification scope changed");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Event invitation authority changed");
+    if (not pitchBoundaryWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted Pitch Board boundary required");
     let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
     var created : Nat16 = 0;
     for (user in users.values()) {

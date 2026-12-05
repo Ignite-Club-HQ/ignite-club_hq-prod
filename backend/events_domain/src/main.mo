@@ -287,6 +287,63 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  // Timer ids are transient. Running clocks already store their anchors in
+  // stable state, so an upgrade can recreate their deadlines without a migration.
+  transient let matchClockJobs = Map.empty<Text, Timer.TimerId>();
+
+  func matchClockDeadline(timer : Types.EventTimer) : ?Nat64 {
+    if (not timer.is_running or timer.is_game_finished or timer.minutes_per_half == 0) return null;
+    let start = timer.half_started_at_ms ?? return null;
+    let duration = Nat64.fromNat(Nat16.toNat(timer.minutes_per_half)) * 60_000;
+    // Use Nat for the sum so a legacy clock with a corrupt anchor cannot wrap.
+    let due = start.toNat() + timer.accumulated_pause_ms.toNat() + duration.toNat();
+    if (due > 18_446_744_073_709_551_615) return null;
+    ?Nat64.fromNat(due)
+  };
+
+  func storeMatchClock(timer : Types.EventTimer) {
+    eventTimers := eventTimers.filter(func(row) = row.event_id != timer.event_id).concat([timer]);
+  };
+
+  func armMatchClock<system>(timer : Types.EventTimer) {
+    let id = timer.event_id;
+    switch (Map.get(matchClockJobs, Text.compare, id)) {
+      case (?job) { Timer.cancelTimer(job); Map.remove(matchClockJobs, Text.compare, id) };
+      case null {};
+    };
+    let due = matchClockDeadline(timer) ?? return;
+    if (eventFenced(id) or not events.any(func(event) = event.id == id and not event.deleted and not event.cancelled)) return;
+    let now = nowMs();
+    let delay = if (due > now) (due - now).toNat() else 0;
+    let job = Timer.setTimer<system>(#nanoseconds(delay * 1_000_000), func() : async () {
+      if (eventTimers.find(func(row) = row.event_id == id) != ?timer) return;
+      Map.remove(matchClockJobs, Text.compare, id);
+      if (nowMs() < due) { armMatchClock<system>(timer); return };
+      let event = events.find(func(row) = row.id == id and not row.deleted and not row.cancelled) ?? return;
+      if (isFenced(event.club_id)) return;
+      ignore await* settleMatchClock(event, timer, nowMs())
+    });
+    Map.add(matchClockJobs, Text.compare, id, job)
+  };
+
+  func settleMatchClock(event : Types.Event, timer : Types.EventTimer, now : Nat64) : async* Types.EventTimer {
+    let due = matchClockDeadline(timer) ?? return timer;
+    if (now < due or event.deleted or event.cancelled or isFenced(event.club_id)) return timer;
+    let halftime = timer.current_half == 1;
+    let stopped = {
+      timer with is_running = false; is_game_finished = not halftime;
+      half_paused_at_ms = ?due; half_ended_at_ms = ?due; last_event_at_ms = Nat64.max(now, timer.last_event_at_ms + 1);
+    };
+    storeMatchClock(stopped);
+    armMatchClock<system>(stopped);
+    // Recover old clocks silently. A production device alert is valid only
+    // for the existing 30-minute window, measured from the actual deadline.
+    if (now - due < 1_800_000) {
+      ignore queuePitchMatchNotice(event, timer.updated_by, if (halftime) "pitch_board_half_time" else "pitch_board_full_time");
+    };
+    stopped
+  };
+
   // ---- Club transfer fence + snapshot (governor-only operator tooling) ----
   // Hard checks on the main write paths; the ingress inspect gate is advisory.
   // The transfer runner re-digests before cutover to catch anything else.
@@ -310,6 +367,10 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not isGovernor(caller)) return #Err("Governor required");
     transferFences := transferFences.filter(func(c) = c != club);
     if (fenced) transferFences := transferFences.concat([club]);
+    let scope = events.filter(func(event) = event.club_id == club);
+    for (timer in eventTimers.values()) {
+      if (scope.any(func(event) = event.id == timer.event_id)) armMatchClock<system>(timer);
+    };
     #Ok
   };
   public shared ({ caller }) func purge_club_snapshot(club : Text) : async { #Ok : Nat; #Err : Text } {
@@ -1568,11 +1629,19 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not validTimerAction(action)) return #Err("Invalid timer action");
     let resolvedMinutes = switch (minutes_per_half) { case (?m) m; case null (45 : Nat16) };
     if (resolvedMinutes == 0 or resolvedMinutes > 200) return #Err("Invalid minutes per half");
-    let current = switch (eventTimers.find(func(item) = item.event_id == event_id)) {
+    if (_authorized.cancelled) return #Err("Match is cancelled");
+    let saved = switch (eventTimers.find(func(item) = item.event_id == event_id)) {
       case (?existing) existing;
       case null defaultEventTimer(event_id, resolvedMinutes, caller);
     };
-    let now = nowMs();
+    let wallTime = nowMs();
+    let current = await* settleMatchClock(_authorized, saved, wallTime);
+    let now = Nat64.max(wallTime, current.last_event_at_ms + 1);
+    // Older native apps still write their own boundary. Treat those retries
+    // as acknowledgements and never stop a second half with a late H1 write.
+    if (action == "end_half" and (current.current_half != 1 or current.half_ended_at_ms != null)) return #Ok(current);
+    if (action == "end_game" and current.is_game_finished) return #Ok(current);
+    if (action == "pause" and saved != current) return #Ok(current);
     let updated : Types.EventTimer = switch (action) {
       case "start_half" {
         { current with current_half = 1; minutes_per_half = resolvedMinutes; half_started_at_ms = ?now; half_paused_at_ms = null; accumulated_pause_ms = 0; is_running = true; is_game_finished = false; half_ended_at_ms = null; last_event_at_ms = now; updated_by = caller }
@@ -1583,6 +1652,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       case "resume" {
         if (current.is_running) return #Err("Timer is already running");
+        if (current.half_ended_at_ms != null or current.is_game_finished) return #Ok(current);
         let extraPause = switch (current.half_paused_at_ms) { case (?pausedAt) if (now > pausedAt) now - pausedAt else (0 : Nat64); case null (0 : Nat64) };
         { current with half_paused_at_ms = null; accumulated_pause_ms = current.accumulated_pause_ms + extraPause; is_running = true; last_event_at_ms = now; updated_by = caller }
       };
@@ -1590,6 +1660,7 @@ persistent actor class Main(governorInit : Principal) = this {
         { current with is_running = false; half_paused_at_ms = null; half_ended_at_ms = ?now; last_event_at_ms = now; updated_by = caller }
       };
       case "start_half_2" {
+        if (current.current_half == 2 and current.is_running) return #Ok(current);
         { current with current_half = 2; half_started_at_ms = ?now; half_paused_at_ms = null; accumulated_pause_ms = 0; is_running = true; is_game_finished = false; half_ended_at_ms = null; last_event_at_ms = now; updated_by = caller }
       };
       case "end_game" {
@@ -1613,8 +1684,14 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       case (_) { current };
     };
-    eventTimers := eventTimers.filter(func(item) = item.event_id != event_id);
-    eventTimers := eventTimers.concat([updated]);
+    storeMatchClock(updated);
+    armMatchClock<system>(updated);
+    if (current.half_started_at_ms != null and not current.is_game_finished) {
+      if (action == "end_half" and current.current_half == 1 and current.half_ended_at_ms == null) {
+        ignore queuePitchMatchNotice(_authorized, caller, "pitch_board_half_time");
+      };
+      if (action == "end_game") ignore queuePitchMatchNotice(_authorized, caller, "pitch_board_full_time");
+    };
     #Ok(updated)
   
     } finally { removalReceiver.leave(caller) };
@@ -4722,6 +4799,29 @@ persistent actor class Main(governorInit : Principal) = this {
       }
     }
   };
+  func queuePitchMatchNotice(event : Types.Event, caller : Principal, kind : Text) : async () {
+    if (event.deleted or event.cancelled or not removalReceiver.enter(caller)) return;
+    try {
+      let ?team = event.team_id else return;
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(_)) return };
+      if (not (await freshEventManager(caller, event))) return;
+      let authority = clubDomainCanister ?? return;
+      let service : actor { read_pitch_notice_flags : shared (Text, Text) -> async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } } = actor(authority.toText());
+      let ?flags = await (with timeout = 8) service.read_pitch_notice_flags(event.club_id, team) else return;
+      if (clubDomainCanister != ?authority or removalReceiver.denied(caller)) return;
+      let users = EventAudience.users(membership.roles.filter(func role =
+        role.team_id == ?team and ((flags.coach and role.role == "coach") or (flags.team_admin and role.role == "team_admin"))
+      ).map(func role = { user = role.user.toText(); child = null }));
+      let extras = if (flags.subs_manager) duties.filter(func duty =
+        duty.event_id == event.id and Text.toLower(duty.duty) == "subs manager" and
+        membership.roles.any(func role = role.user.toText() == duty.account_id)
+      ).map(func duty = duty.account_id) else [];
+      let audience = users.concat(extras.filter(func id = not users.any(func user = user == id)))
+        .filter(func user = kind != "pitch_board_game_linked" or user != caller.toText());
+      ignore await sendEventNotice(event, kind, audience, kind # "-" # event.id);
+    } catch (_) {} finally { removalReceiver.leave(caller) };
+  };
+
   func sendEventNotice(event : Types.Event, kind : Text, selected : [Text], key : Text) : async { #Ok : Nat16; #Err : Text } {
     let users = selected.filter(func(user) = not eventNoticeAttempts.any(func(a) = a.event_id == event.id and a.kind == kind and a.users.any(func(id) = id == user) and
       (a.status == "pending" or a.status == "unknown" or (a.status == "accepted" and
@@ -4733,7 +4833,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let service : actor { relay_event_notice : shared ([Text], Text, Text, Text, Text, Text) -> async { #Ok : Nat16; #Err : Text } } = actor(authority.toText());
     let timestamp = nowMs();
     eventNoticeAttempts := eventNoticeAttempts.concat([{ event_id = event.id; kind; users; key; created_at_ms = timestamp; status = "pending"; queued = (0 : Nat16) }]);
-    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") "Please RSVP for the event" else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
+    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "pitch_board_half_time") "The match has reached half-time" else if (kind == "pitch_board_full_time") "The match has finished" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") "Please RSVP for the event" else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
     // Event name leads as the alert title (U+001F), like email mode.
     var eventName = ""; var n = 0;
     label c for (ch in event.title.chars()) { if (n >= 80) break c; if (ch != '\u{1F}') { eventName #= Char.toText(ch); n += 1 } };
@@ -5397,7 +5497,11 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Event not found") };
       case (?event) {
         if (not (await freshVisibleEvent(caller, event))) return #Err("Forbidden");
-        #Ok(eventTimers.find(func(item) = item.event_id == event_id))
+        let currentEvent = events.find(func(row) = row == event) ?? return #Err("Event changed");
+        switch (eventTimers.find(func(row) = row.event_id == event_id)) {
+          case (?timer) #Ok(?(await* settleMatchClock(currentEvent, timer, nowMs())));
+          case null #Ok(null);
+        }
       };
     };
   
@@ -6580,5 +6684,8 @@ persistent actor class Main(governorInit : Principal) = this {
   
     } finally { removalReceiver.leave(caller) };
   };
+  transient let restoreMatchClockJobs = Timer.setTimer<system>(#seconds 0, func() : async () {
+    for (timer in eventTimers.values()) armMatchClock<system>(timer)
+  });
   transient let _eventRewardTimer = Timer.recurringTimer<system>(#seconds(60), sweepEventRewards);
 };

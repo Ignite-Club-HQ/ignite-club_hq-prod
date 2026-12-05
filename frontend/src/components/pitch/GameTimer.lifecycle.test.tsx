@@ -95,6 +95,29 @@ describe("GameTimer lock, background and hydration lifecycle", () => {
     expect(ref.current?.getElapsedSeconds()).toBe(90);
     expect(server.send).not.toHaveBeenCalled();
   });
+  it.runIf(icpMode)("observes the canister's half-time stop once without a client timer write", async () => {
+    server.read.mockResolvedValue(response(snapshot(39 * 60 + 58, { is_running: true, half_paused_at: null })));
+    const ref = createRef<GameTimerRef>();
+    const onHalfChange = vi.fn(() => expect(ref.current?.getElapsedSeconds()).toBe(0));
+    render(<GameTimer ref={ref} teamId="team-a" eventId="fixture-exact" compact onHalfChange={onHalfChange} />);
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(ref.current?.getElapsedSeconds()).toBe(40 * 60);
+    expect(server.send).not.toHaveBeenCalled();
+
+    const stoppedAt = new Date(NOW + 2000).toISOString();
+    server.read.mockResolvedValue(response(snapshot(39 * 60 + 58, {
+      half_paused_at: stoppedAt,
+      half_ended_at: stoppedAt,
+      last_event_at: stoppedAt,
+    })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+    expect(ref.current?.isRunning()).toBe(false);
+    expect(ref.current?.getCurrentHalf()).toBe(2);
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+    expect(onHalfChange).toHaveBeenCalledExactlyOnceWith(2, "live");
+    expect(server.send).not.toHaveBeenCalled();
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);

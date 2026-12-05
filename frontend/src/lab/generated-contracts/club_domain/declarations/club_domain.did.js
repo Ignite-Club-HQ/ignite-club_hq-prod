@@ -2636,6 +2636,19 @@ export const idlFactory = ({ IDL }) => {
         ],
         [],
       ),
+    'read_pitch_notice_flags' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [
+          IDL.Opt(
+            IDL.Record({
+              'subs_manager' : IDL.Bool,
+              'coach' : IDL.Bool,
+              'team_admin' : IDL.Bool,
+            })
+          ),
+        ],
+        [],
+      ),
     'read_private_name_cleanup_pending' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : IDL.Vec(Intent), 'Err' : IDL.Text })],

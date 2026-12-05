@@ -7884,6 +7884,14 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  public shared ({ caller }) func read_pitch_notice_flags(club : Text, team : Text) : async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } {
+    if (eventsDomainCanister != ?caller or teamClub(team) != ?club or isTransferFenced(club)) return null;
+    switch (pitchNotifyFlags.find(func row = row.team_id == team)) {
+      case (?flags) ?{ coach = flags.coach; team_admin = flags.team_admin; subs_manager = flags.subs_manager };
+      case null ?{ coach = true; team_admin = true; subs_manager = true };
+    }
+  };
+
   public shared ({ caller }) func relay_event_notice(users : [Text], club : Text, kind : Text, body : Text, key : Text, event_id : Text) : async { #Ok : Nat16; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -7891,7 +7899,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (eventsDomainCanister != ?caller) return #Err("Events authority required");
     if (isTransferFenced(club)) return #Err("Club is temporarily locked for a transfer");
     if (users.size() == 0 or users.size() > 500 or body.size() > 512 or key.size() > 512 or not Text.startsWith(event_id, #text "evt-")) return #Err("Invalid event notice");
-    if (kind != "event_reminder" and kind != "event_updated" and kind != "event_note" and kind != "duty_assigned" and kind != "event_invite" and kind != "event_cancelled" and kind != "duty_completed" and kind != "duty_reminder" and kind != "event_points_reminder" and kind != "photo_prompt_reminder") return #Err("Invalid event notice kind");
+    if (kind != "event_reminder" and kind != "event_updated" and kind != "event_note" and kind != "duty_assigned" and kind != "event_invite" and kind != "event_cancelled" and kind != "duty_completed" and kind != "duty_reminder" and kind != "event_points_reminder" and kind != "photo_prompt_reminder" and kind != "pitch_board_half_time" and kind != "pitch_board_full_time") return #Err("Invalid event notice kind");
     // Check every recipient before any queue call, including through admission awaits.
     var principals : [Principal] = [];
     for (user in users.values()) {

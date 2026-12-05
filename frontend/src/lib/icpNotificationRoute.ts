@@ -110,6 +110,9 @@ export async function getIcpNotificationRoute(
   if (!relatedId) return FALLBACK;
 
   switch (kind) {
+    case "pitch_board_half_time":
+    case "pitch_board_full_time":
+      return relatedId.startsWith("evt-") ? `/events/${encodeURIComponent(relatedId)}` : FALLBACK;
     case "photo_comment":
     case "comment_reply":
     case "comment_reaction":

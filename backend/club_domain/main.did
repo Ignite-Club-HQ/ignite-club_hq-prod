@@ -2026,6 +2026,12 @@ type Main =
              next: opt text;
            };
      });
+   read_pitch_notice_flags: (club: text, team: text) ->
+    (opt record {
+           coach: bool;
+           subs_manager: bool;
+           team_admin: bool;
+         });
    read_private_name_cleanup_pending: () ->
     (variant {
        Err: text;
