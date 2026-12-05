@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { format } from "date-fns";
 import React from "react";
+import { useOpenEvent, useReturnToSchedule } from "@/features/events/scheduleEventNavigation";
 
 // ---- feature routing mocks ----
 let eventsRoutedToIcp = false;
@@ -23,6 +25,7 @@ const competitionMocks = vi.hoisted(() => ({
   listLiveMyNewsCompetitions: vi.fn(),
 }));
 const getLiveTeamMock = vi.fn();
+const listMyLiveOwnChildrenMock = vi.fn();
 const scheduleMocks = vi.hoisted(() => ({ events: vi.fn(), grants: vi.fn(), duties: vi.fn(), profile: vi.fn() }));
 vi.mock('@/live/contentRouting', () => ({ readContentInScope: (ctx: unknown, _feature: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
 vi.mock('@/live/membershipRouting', () => ({ readMembershipInScope: (ctx: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
@@ -38,6 +41,7 @@ vi.mock("@/live/features/membership", () => ({
 
 vi.mock("@/live/features/club", () => ({
   getLiveTeam: (...args: unknown[]) => getLiveTeamMock(...args),
+  listMyLiveOwnChildren: (...args: unknown[]) => listMyLiveOwnChildrenMock(...args),
   getLiveClubProfile: (...args: unknown[]) => scheduleMocks.profile(...args),
   listLiveTeams: async () => [],
   listLiveSponsors: async () => [],
@@ -83,7 +87,14 @@ vi.mock("@/components/ClubTeamFilter", () => ({ ClubTeamFilter: () => null }));
 vi.mock("@/components/QueryErrorBanner", () => ({ QueryErrorBanner: () => null }));
 vi.mock("@/components/events/EventsHeaderSponsorStrip", () => ({ EventsHeaderSponsorStrip: () => null }));
 vi.mock("@/components/events/ScheduleDateStrip", () => ({ ScheduleDateStrip: () => null }));
-vi.mock("@/components/events/ClubDaySummary", () => ({ ClubDaySummary: () => null }));
+vi.mock("@/components/events/ClubDaySummary", () => ({
+  ClubDaySummary: ({ myDayEvents }: { myDayEvents: Array<{ id: string; title: string }> }) => {
+    const openEvent = useOpenEvent();
+    return myDayEvents.map(event => (
+      <button key={event.id} onClick={() => openEvent(event.id)}>{event.title}</button>
+    ));
+  },
+}));
 vi.mock("@/components/SponsorOrAdCarousel", () => ({ SponsorOrAdCarousel: () => null }));
 
 vi.mock("@/lab/fixtureDataLayer", () => ({
@@ -139,14 +150,31 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 import EventsPage from "./EventsPage";
 
-function renderPage() {
+function TestEventDetail() {
+  const returnToSchedule = useReturnToSchedule();
+  const navigate = useNavigate();
+  return <>
+    <button onClick={returnToSchedule}>Event back arrow</button>
+    <button onClick={() => navigate(-1)}>Browser Back</button>
+  </>;
+}
+
+function ScheduleLocation() {
+  const { search, hash } = useLocation();
+  return <output aria-label="Schedule location">{search}{hash}</output>;
+}
+
+function renderPage(initialEntry = "/events") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/events"]}>
-        <EventsPage />
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/events" element={<><EventsPage /><ScheduleLocation /></>} />
+          <Route path="/events/:eventId" element={<TestEventDetail />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -168,6 +196,8 @@ beforeEach(() => {
   getLiveAccountRosterScopeMock.mockResolvedValue({ teamIds: ["icp-team-1"], clubIds: [], miniLeagueIds: [] });
   getLiveTeamMock.mockReset();
   getLiveTeamMock.mockResolvedValue([]);
+  listMyLiveOwnChildrenMock.mockReset();
+  listMyLiveOwnChildrenMock.mockResolvedValue([]);
   competitionMocks.listLivePublicCompetitions.mockReset();
   competitionMocks.listLivePublicCompetitions.mockResolvedValue([]);
   competitionMocks.listLiveCompetitionMatches.mockReset();
@@ -178,6 +208,56 @@ beforeEach(() => {
   competitionMocks.listLiveMyNewsCompetitions.mockResolvedValue([]);
   fromMock.mockClear();
   queriedTables.length = 0;
+});
+
+describe("Schedule calendar return navigation", () => {
+  it.each([
+    ["icp", "Event back arrow", 1],
+    ["icp", "Browser Back", -1],
+    ["supabase", "Event back arrow", -1],
+    ["supabase", "Browser Back", 1],
+  ])("restores the month and day for %s after %s", async (mode, backButton, offset) => {
+    eventsRoutedToIcp = mode === "icp";
+    const today = new Date();
+    const eventDate = new Date(today.getFullYear(), today.getMonth() + offset, 15, 12);
+    const title = "Training session on the 15th";
+    if (eventsRoutedToIcp) {
+      scheduleMocks.grants.mockResolvedValue([{ club: ["club-1"], team: [], role: "club_member" }]);
+      scheduleMocks.events.mockResolvedValue([{
+        id: "training", title, event_type: "training", starts_at_ms: BigInt(eventDate.getTime()),
+        ends_at_ms: BigInt(eventDate.getTime() + 3600000), updated_at_ms: BigInt(today.getTime()),
+        deleted: false, club_id: "club-1", team_id: [], address: [], location: [], mini_league_id: [],
+        cancelled: false, series_id: [], opponent: [], description: "",
+      }]);
+      scheduleMocks.profile.mockResolvedValue([{ name: "Cats", sport: [] }]);
+    } else {
+      supabaseRoleRows = [{ role: "club_member", club_id: "club-1", team_id: null }];
+      supabaseEventRows = [{
+        id: "training", title, type: "training", event_date: eventDate.toISOString(),
+        club_id: "club-1", team_id: null, mini_league_id: null, is_cancelled: false,
+        is_recurring: false, clubs: { name: "Cats", sport: null },
+      }];
+    }
+
+    renderPage("/events?view=calendar&keep=1");
+    fireEvent.click(await screen.findByRole("button", { name: `Go to ${offset > 0 ? "next" : "previous"} month` }));
+    const dayButton = () => screen.getByRole("gridcell", { name: String(eventDate.getDate()) });
+    fireEvent.click(dayButton());
+    fireEvent.click(await screen.findByRole("button", { name: title }));
+    expect(screen.queryByRole("button", { name: "Calendar view" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: backButton }));
+    expect(await screen.findByRole("button", { name: title })).toBeInTheDocument();
+    expect(screen.getByText(format(eventDate, "LLLL yyyy"))).toBeInTheDocument();
+    expect(dayButton()).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByLabelText("Schedule location")).toHaveTextContent(`keep=1&month=${format(eventDate, "yyyy-MM")}&day=${format(eventDate, "yyyy-MM-dd")}`);
+  });
+
+  it("opens Schedule from a directly opened event", async () => {
+    renderPage("/events/direct-link");
+    fireEvent.click(screen.getByRole("button", { name: "Event back arrow" }));
+    expect(await screen.findByRole("button", { name: "Calendar view" })).toBeInTheDocument();
+  });
 });
 
 describe("EventsPage roster-derived team scope routing", () => {
@@ -323,11 +403,17 @@ describe("EventsPage roster-derived team scope routing", () => {
     expect(getLiveAccountRosterScopeMock).not.toHaveBeenCalled();
   });
 
-  it("ICP branch (events routed to ICP): resolves roster-derived team ids via getLiveAccountRosterScope using the II principal, skipping the Supabase child tables", async () => {
+  it("ICP resolves linked child teams from the authenticated membership reader without querying Supabase child tables", async () => {
     eventsRoutedToIcp = true;
-    renderPage();
+    listMyLiveOwnChildrenMock.mockResolvedValue([{ teams: ["child-team"] }]);
+    getLiveTeamMock.mockResolvedValue([{ id: "child-team", name: "Child team", club_id: "child-club", deleted_at_ms: [] }]);
+    const client = renderPage();
 
-    await waitFor(() => expect(getLiveAccountRosterScopeMock).toHaveBeenCalledWith(expect.anything(), "principal-abc"));
+    await waitFor(() => expect(client.getQueriesData({ queryKey: ["user-memberships-for-events"] })[0]?.[1]).toMatchObject({
+      teamIds: ["child-team"], clubIds: ["child-club"],
+    }));
+    expect(listMyLiveOwnChildrenMock).toHaveBeenCalled();
+    expect(getLiveAccountRosterScopeMock).not.toHaveBeenCalled();
     expect(queriedTables).not.toContain("child_guardians");
     expect(queriedTables).not.toContain("child_team_assignments");
   });

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useOpenEvent } from "@/features/events/scheduleEventNavigation";
 import { format, isValid } from "date-fns";
 import { MapPin, Clock, Dumbbell, Users, Building2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -366,7 +366,7 @@ export function ClubDaySummary({
 }
 
 function DayEventRow({ event, hideVenue = false }: { event: ClubDayEvent; hideVenue?: boolean }) {
-  const navigate = useNavigate();
+  const openEvent = useOpenEvent();
   const time = formatTimeOnly(event.start_time);
   const venue = hideVenue ? null : venueLabel(event);
   const isTraining = event.type === "training";
@@ -375,11 +375,11 @@ function DayEventRow({ event, hideVenue = false }: { event: ClubDayEvent; hideVe
     <Card
       role="button"
       tabIndex={0}
-      onClick={() => navigate(`/events/${event.id}`)}
+      onClick={() => openEvent(event.id)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          navigate(`/events/${event.id}`);
+          openEvent(event.id);
         }
       }}
       className="cursor-pointer hover:bg-accent/50 active:bg-accent transition-colors"
