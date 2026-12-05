@@ -78,3 +78,4 @@ if "FirebaseCore" not in s:
     open(p, "w").write(s)
 PY
 echo "iOS push wired"
+ruby ../scripts/configure-ios-preview-extension.rb

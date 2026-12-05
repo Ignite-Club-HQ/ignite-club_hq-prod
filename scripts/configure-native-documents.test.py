@@ -48,7 +48,7 @@ class DocumentWiring(unittest.TestCase):
                   '<resources><style name="AppTheme"/><style name="AppTheme.NoActionBar"/>'
                   '<style name="AppTheme.NoActionBarLaunch"/></resources>')
             write('android/app/src/main/assets/capacitor.plugins.json', '[{"classpath":"FileOpenerPlugin"}]')
-            write('android/app/src/main/AndroidManifest.xml', '<manifest><application /></manifest>')
+            write('android/app/src/main/AndroidManifest.xml', '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>')
             write('android/app/build.gradle', 'dependencies {\n}\n')
             # Capacitor 8 ships SystemBars.java with exactly one window-backdrop reset,
             # which configure-android-status-bar.py replaces with its marker.

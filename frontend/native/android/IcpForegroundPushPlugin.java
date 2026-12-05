@@ -1,5 +1,7 @@
 package com.igniteclubhq.app;
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.os.Bundle;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -13,6 +15,31 @@ import java.util.LinkedHashSet;
 @CapacitorPlugin(name = "IcpForegroundPush")
 public class IcpForegroundPushPlugin extends Plugin {
     private final LinkedHashSet<String> presented = new LinkedHashSet<>();
+
+    @PluginMethod
+    public void registerPreviewKey(PluginCall call) {
+        try {
+            IcpNativePreviewKeys.Registration key = IcpNativePreviewKeys.bind(getContext(), call.getString("account"), call.getString("environment"));
+            NotificationManager manager = getContext().getSystemService(NotificationManager.class);
+            if (manager.getNotificationChannel("default") == null) {
+                NotificationChannel channel = new NotificationChannel("default", "Default", NotificationManager.IMPORTANCE_HIGH);
+                channel.enableVibration(true);
+                manager.createNotificationChannel(channel);
+            }
+            com.getcapacitor.JSObject result = new com.getcapacitor.JSObject();
+            result.put("p256dh", key.publicKey());
+            result.put("auth", key.auth());
+            call.resolve(result);
+        } catch (Exception error) { call.reject("Private preview key unavailable"); }
+    }
+
+    @PluginMethod
+    public void retirePreviewKey(PluginCall call) {
+        String account = call.getString("account");
+        if (account == null) { call.reject("Missing account"); return; }
+        try { IcpNativePreviewKeys.clear(getContext(), account); call.resolve(); }
+        catch (Exception error) { call.reject("Private preview key retirement failed"); }
+    }
 
     @PluginMethod
     public void present(PluginCall call) {

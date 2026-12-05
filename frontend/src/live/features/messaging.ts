@@ -479,6 +479,10 @@ async function sendLiveMessageOnce(
   // (the full address still travels in `url`, which allows 2048 chars).
   const clearBody = body.trim() === "" && attachment ? " " : body;
   const encrypted = threadEncryptionBuild();
+  const previews = encrypted ? import('../nativeChatPreview').then(({ prepareNativeChatPreviews }) =>
+    prepareNativeChatPreviews(() => actor.plan_native_chat_preview(conversationId), conversationId, idempotencyKey,
+      body.trim() || (attachment ? attachment.kind === "image" ? "Photo" : "Attachment" : ""), actor),
+  ).catch(() => []) : Promise.resolve([]);
   const safeBody = encrypted
     ? await (await import("../threadEncryption")).encryptThreadText(ctx, canisterId, {
       conversation: conversationId, author: ctx.identity.getPrincipal(), key: idempotencyKey, reply: replyToId,
@@ -494,7 +498,12 @@ async function sendLiveMessageOnce(
     const mentions = [...new Set(extractMentionedUserIds(clearBody))].slice(0, 20).flatMap(id => {
       try { return [Principal.fromText(id)]; } catch { return []; }
     });
-    sent = await unwrapCandid(actor.send_thread_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions), "Send encrypted message");
+    const sealed = await previews;
+    active();
+    const result = sealed.length
+      ? actor.send_thread_message_with_previews(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions, sealed)
+      : actor.send_thread_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions);
+    sent = await unwrapCandid(result, "Send encrypted message");
   } else {
     sent = await unwrapCandid(actor.send_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply), "Send message");
   }

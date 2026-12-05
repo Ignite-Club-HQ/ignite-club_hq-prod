@@ -48,6 +48,12 @@ type TypingPing =
    name: text;
    user: principal;
  };
+type Target =
+ record {
+   auth_secret: text;
+   public_key: text;
+   recipient: text;
+ };
 type Status =
  variant {
    Cancelled;
@@ -90,6 +96,12 @@ type Settings =
    enabled: bool;
    window_end_hours: nat32;
    window_start_hours: nat32;
+ };
+type Sealed =
+ record {
+   payload: text;
+   public_key: text;
+   recipient: text;
  };
 type ScheduledMessage =
  record {
@@ -760,6 +772,7 @@ type Main =
                           nat64;
                         };
               });
+   plan_native_chat_preview: (conversation_id: text) -> (vec Target);
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -1179,6 +1192,11 @@ type Main =
        Err: text;
        Ok: Receipt;
      });
+   send_dm_vetkeys_with_previews: (id: text, envelope: Envelope,
+    native_previews: vec Sealed) -> (variant {
+                                       Err: text;
+                                       Ok: Receipt;
+                                     });
    send_message: (conversation_id: text, body: text, idempotency_key:
     text, attachment: opt Attachment, reply_to_id: opt text) ->
     (variant {
@@ -1192,6 +1210,13 @@ type Main =
               });
    send_thread_message: (conversation: text, body: text, key: text,
     attachment: opt Attachment, reply: opt text, mentions: vec principal) ->
+    (variant {
+       Err: text;
+       Ok: Message;
+     });
+   send_thread_message_with_previews: (conversation: text, body: text, key:
+    text, attachment: opt Attachment, reply: opt text, mentions:
+    vec principal, native_previews: vec Sealed) ->
     (variant {
        Err: text;
        Ok: Message;

@@ -191,6 +191,11 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : IDL.Vec(DeviceToken),
     'Err' : IDL.Text,
   });
+  const Target = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'auth_secret' : IDL.Text,
+  });
   const State = IDL.Record({
     'started_at_ms' : IDL.Nat64,
     'enabled' : IDL.Bool,
@@ -218,7 +223,13 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : IDL.Nat16,
     'Err' : IDL.Text,
   });
+  const Sealed = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'payload' : IDL.Text,
+  });
   const DigestResult = IDL.Variant({ 'Ok' : DigestItem, 'Err' : IDL.Text });
+  const Delivery = IDL.Record({ 'binding' : IDL.Text, 'payload' : IDL.Text });
   const NativeReservation = IDL.Record({
     'key' : IDL.Text,
     'token' : IDL.Text,
@@ -227,6 +238,7 @@ export const idlFactory = ({ IDL }) => {
     'kind' : IDL.Text,
     'user' : IDL.Text,
     'platform' : IDL.Text,
+    'private_preview' : IDL.Opt(Delivery),
     'scope' : IDL.Text,
     'notification_id' : IDL.Text,
     'related_id' : IDL.Opt(IDL.Text),
@@ -416,6 +428,11 @@ export const idlFactory = ({ IDL }) => {
         [Results],
         [],
       ),
+    'list_native_chat_preview_targets' : IDL.Func(
+        [IDL.Vec(IDL.Text)],
+        [IDL.Vec(Target)],
+        [],
+      ),
     'list_preferences_by_club' : IDL.Func(
         [IDL.Text, IDL.Nat32, IDL.Nat32],
         [PreferencesPageResult],
@@ -573,6 +590,20 @@ export const idlFactory = ({ IDL }) => {
           IDL.Text,
           IDL.Vec(IDL.Text),
           IDL.Vec(IDL.Text),
+        ],
+        [ChatNotifyBatchResult],
+        [],
+      ),
+    'record_chat_notify_batch_with_previews' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Vec(IDL.Text),
+          IDL.Vec(IDL.Text),
+          IDL.Text,
+          IDL.Vec(Sealed),
         ],
         [ChatNotifyBatchResult],
         [],

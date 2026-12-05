@@ -49,6 +49,7 @@ import DirectConversationDeletion "directConversationDeletion";
 import DmAccountAudience "DmAccountAudience";
 import DmAccountSchedule "DmAccountSchedule";
 import ThreadVetKeys "../../shared/ThreadVetKeys";
+import NativeChatPreview "../../shared/NativeChatPreview";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -1813,10 +1814,48 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func fanOutChatNotify(msg : Types.Message) : async () {
-    await fanOutChatNotifyWithMentions(msg, []);
+    await fanOutChatNotifyWithMentions(msg, [], []);
   };
 
-  func fanOutChatNotifyWithMentions(msg : Types.Message, encryptedMentions : [Principal]) : async () {
+  func chatAudience(conversation : Types.Conversation) : [Principal] {
+    switch (getGroupMetadataFor(conversation.id)) {
+      case (?meta) { if (meta.members.size() > 0) meta.members else conversation.participants };
+      case null conversation.participants;
+    }
+  };
+
+  public shared ({ caller }) func plan_native_chat_preview(conversation_id : Text) : async [NativeChatPreview.Target] {
+    if (caller == Principal.anonymous() or not valid(conversation_id) or not removalReceiver.enter(caller)) return [];
+    try {
+      let queueId = notificationQueueCanister ?? return [];
+      let conversation = conversations.find(func row = row.id == conversation_id) ?? return [];
+      let direct = inferConversationKind(conversation) == "direct";
+      if (direct) ignore await* authorizeVetKeysDm(caller, conversation_id) else {
+        await admitAccount(caller);
+        await* requireChatAccess(caller, conversation_id);
+      };
+      if (removalReceiver.denied(caller) or convFenced(conversation_id) or not canAccessConversation(caller, conversation_id) or
+        not conversations.any(func row = row == conversation)) return [];
+      let members = chatAudience(conversation);
+      let users = List.empty<Text>();
+      for (member in members.values()) {
+        if (users.size() == 500) break;
+        if (member != caller and not isBlockedPair(caller, member) and
+          not mutePreferences.any(func m = m.user == member and m.conversation_id == conversation_id and m.muted)) {
+          users.add(member.toText());
+        };
+      };
+      if (users.size() == 0) return [];
+      let queue : actor { list_native_chat_preview_targets : shared ([Text]) -> async [NativeChatPreview.Target] } = actor(queueId.toText());
+      let targets = await (with timeout = 3) queue.list_native_chat_preview_targets(users.toArray());
+      if (removalReceiver.denied(caller) or notificationQueueCanister != ?queueId or convFenced(conversation_id) or
+        not canAccessConversation(caller, conversation_id) or not conversations.any(func row = row == conversation) or
+        chatAudience(conversation) != members) return [];
+      targets.filter(func target = users.any(func user = user == target.recipient))
+    } catch (_) { [] } finally { removalReceiver.leave(caller) }
+  };
+
+  func fanOutChatNotifyWithMentions(msg : Types.Message, encryptedMentions : [Principal], previews : [NativeChatPreview.Sealed]) : async () {
     if (not removalReceiver.enter(msg.sender)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     switch (notificationQueueCanister) {
@@ -1827,10 +1866,7 @@ persistent actor class Main(governorInit : Principal) = this {
         switch (conv) {
           case null {};
           case (?conversation) {
-            let members = switch (getGroupMetadataFor(conversation.id)) {
-              case (?meta) { if (meta.members.size() > 0) { meta.members } else { conversation.participants } };
-              case null { conversation.participants };
-            };
+            let members = chatAudience(conversation);
             var recipients : [Text] = [];
             var muted : [Text] = [];
             for (p in members.values()) {
@@ -1845,6 +1881,7 @@ persistent actor class Main(governorInit : Principal) = this {
             };
             let queue : actor {
               record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text };
+              record_chat_notify_batch_with_previews : shared (Text, Text, Text, Text, [Text], [Text], Text, [NativeChatPreview.Sealed]) -> async { #Ok : Nat16; #Err : Text };
             } = actor (Principal.toText(nq));
             try {
               // Chat name travels ahead of U+001F; the queue adds the sender's name.
@@ -1856,7 +1893,12 @@ persistent actor class Main(governorInit : Principal) = this {
                 case null "";
               };
               let (cleanBody, mentioned) = if (sealedThreadBody(msg.conversation_id, msg.body)) ("New message", encryptedMentions.map(Principal.toText)) else chatMentions(msg.body);
-              ignore await queue.record_chat_notify_batch(msg.id, conversation.id, Principal.toText(msg.sender), chatName # "\u{1F}" # chatNotifyPreview(cleanBody, msg.attachment) # "\u{1F}" # replyAuthor # "\u{1F}" # Text.join(mentioned.vals(), ","), recipients, muted);
+              let body = chatName # "\u{1F}" # chatNotifyPreview(cleanBody, msg.attachment) # "\u{1F}" # replyAuthor # "\u{1F}" # Text.join(mentioned.vals(), ",");
+              if (previews.size() == 0) {
+                ignore await queue.record_chat_notify_batch(msg.id, conversation.id, msg.sender.toText(), body, recipients, muted);
+              } else {
+                ignore await queue.record_chat_notify_batch_with_previews(msg.id, conversation.id, msg.sender.toText(), body, recipients, muted, msg.idempotency_key, previews);
+              };
             } catch (_) {};
           };
         };
@@ -1923,7 +1965,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     switch (conversations.find(func(c) = c.id == conversation_id)) { case (?c) { if (isFenced(c.club_id)) return #Err("Club is temporarily locked for a transfer"); }; case null {} };
-    await* sendAs(caller, conversation_id, body, idempotency_key, attachment, reply_to_id, [])
+    await* sendAs(caller, conversation_id, body, idempotency_key, attachment, reply_to_id, [], [])
   
     } finally { removalReceiver.leave(caller) };
   
@@ -1931,11 +1973,19 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func send_thread_message(conversation : Text, body : Text, key : Text, attachment : ?Types.Attachment, reply : ?Text, mentions : [Principal]) : async { #Ok : Types.Message; #Err : Text } {
+    await* sendThreadMessage(caller, conversation, body, key, attachment, reply, mentions, [])
+  };
+
+  public shared ({ caller }) func send_thread_message_with_previews(conversation : Text, body : Text, key : Text, attachment : ?Types.Attachment, reply : ?Text, mentions : [Principal], native_previews : [NativeChatPreview.Sealed]) : async { #Ok : Types.Message; #Err : Text } {
+    await* sendThreadMessage(caller, conversation, body, key, attachment, reply, mentions, native_previews)
+  };
+
+  func sendThreadMessage(caller : Principal, conversation : Text, body : Text, key : Text, attachment : ?Types.Attachment, reply : ?Text, mentions : [Principal], previews : [NativeChatPreview.Sealed]) : async* { #Ok : Types.Message; #Err : Text } {
     if (not threadEncryptionEnabled or not encryptedSharedThread(conversation) or ThreadVetKeys.epoch(body) == null or mentions.size() > 20)
       return #Err("Encrypted chat ciphertext required");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
-      await* sendAs(caller, conversation, body, key, attachment, reply, mentions)
+      await* sendAs(caller, conversation, body, key, attachment, reply, mentions, previews)
     } finally { privateNameWriterGate.leave(lease) }
   };
 
@@ -1951,12 +2001,12 @@ persistent actor class Main(governorInit : Principal) = this {
     let trusted = switch (notificationQueueCanister) { case (?nq) { nq.equal(caller) }; case null { false } };
     if (not trusted) return #Err("Only notification_queue may deliver scheduled messages");
     if (sender.equal(Principal.anonymous())) return #Err("Invalid sender");
-    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id, [])
+    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id, [], [])
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
-  func sendAs(caller : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text, mentions : [Principal]) : async* { #Ok : Types.Message; #Err : Text } {
+  func sendAs(caller : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text, mentions : [Principal], previews : [NativeChatPreview.Sealed]) : async* { #Ok : Types.Message; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     await admitAccount(caller);
@@ -2036,7 +2086,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Conversation not found") };
       case (?i) {
         let posted = postMessage(i, caller, body, idempotency_key, attachment, reply_to_id);
-        ignore fanOutChatNotifyWithMentions(posted, mentions);
+        ignore fanOutChatNotifyWithMentions(posted, mentions, if (previews.size() <= NativeChatPreview.maxTargets) previews else []);
         ignore fanOutWsPokeForMessage(posted);
         #Ok(posted)
       };
@@ -4045,7 +4095,7 @@ persistent actor class Main(governorInit : Principal) = this {
             await* requireMessageChatAccess(caller, message_id);
             if (not canReadTeamMessages(caller, orig.conversation_id)) return #Err("Source conversation access forbidden");
             if (sealedThreadBody(orig.conversation_id, orig.body) or encryptedSharedThread(to_conversation_id)) return #Err("Forward with the encrypted client");
-            let posted = switch (await* sendAs(caller, to_conversation_id, orig.body, key, orig.attachment, null, [])) {
+            let posted = switch (await* sendAs(caller, to_conversation_id, orig.body, key, orig.attachment, null, [], [])) {
               case (#Err(e)) return #Err(e); case (#Ok(m)) m;
             };
             forwardRecords := forwardRecords.concat([{ message_id = posted.id; to_conversation_id; from_conversation_id = orig.conversation_id; from_message_id = orig.id; original_sender = orig.sender }]);
@@ -4122,7 +4172,7 @@ persistent actor class Main(governorInit : Principal) = this {
         switch (findConversationIndex(rec.conversation_id)) {
           case null { #Err("Conversation not found") };
           case (?ci) {
-            let posted = switch (await* sendAs(rec.sender, rec.conversation_id, rec.body, "sched-" # rec.id, null, null, [])) {
+            let posted = switch (await* sendAs(rec.sender, rec.conversation_id, rec.body, "sched-" # rec.id, null, null, [], [])) {
               case (#Err(e)) return #Err(e); case (#Ok(m)) m;
             };
             let updated = { rec with replayed_at_ms = ?nowMs(); replayed_message_id = ?posted.id };
@@ -7458,6 +7508,14 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func send_dm_vetkeys(id : Text, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    await* sendDmVetKeys(caller, id, envelope, [])
+  };
+
+  public shared ({ caller }) func send_dm_vetkeys_with_previews(id : Text, envelope : VetKeysDmEnvelope.Envelope, native_previews : [NativeChatPreview.Sealed]) : async { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+    await* sendDmVetKeys(caller, id, envelope, native_previews)
+  };
+
+  func sendDmVetKeys(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, previews : [NativeChatPreview.Sealed]) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
     switch (dm_account_jobs.get(id)) {
       case (?thread) {
         switch (thread.get(DmAccountSchedule.key(caller, envelope.message_id))) {
@@ -7467,10 +7525,10 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       case null {};
     };
-    await* storeDmEnvelope(caller, id, envelope, func() = true)
+    await* storeDmEnvelope(caller, id, envelope, func() = true, previews)
   };
 
-  func storeDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, mayCommit : () -> Bool) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
+  func storeDmEnvelope(caller : Principal, id : Text, envelope : VetKeysDmEnvelope.Envelope, mayCommit : () -> Bool, previews : [NativeChatPreview.Sealed]) : async* { #Ok : VetKeysDmEnvelope.Receipt; #Err : Text } {
     if (not VetKeysDmEnvelope.valid(envelope)) return #Err("Invalid ciphertext envelope");
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(k)) k; case (#Err(e)) return #Err(e) };
     try {
@@ -7524,7 +7582,7 @@ persistent actor class Main(governorInit : Principal) = this {
           case null {};
         };
         let receipt = VetKeysDmStore.append(thread, envelope, caller, at);
-        ignore privateChatNotify(id, envelope.message_id, caller);
+        ignore privateChatNotify(id, envelope.message_id, caller, if (previews.size() <= NativeChatPreview.maxTargets) previews else []);
         ignore privateChatWsPoke(id, receipt.sequence, conversation.participants);
         #Ok(receipt)
       } catch (_) { #Err("DM access denied") } finally { removalReceiver.leave(caller) }
@@ -7575,7 +7633,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let stillPending = func() : Bool {
         switch (dm_account_jobs.get(reference.conversation)) { case (?current) current.get(reference.job_key) == ?job; case null false }
       };
-      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending);
+      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending, []);
       if (stillPending()) {
         thread.add(reference.job_key, { job with status = switch (result) { case (#Ok(_)) #Sent; case (#Err(_)) #Reencrypt } });
       };
@@ -7820,17 +7878,26 @@ persistent actor class Main(governorInit : Principal) = this {
     let payload = to_candid (#chat_poke({ conversation_id = id; sequence }) : Types.WsAppMessage);
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
-  func privateChatNotify(id : Text, message_id : Text, sender : Principal) : async () {
+  func privateChatNotify(id : Text, message_id : Text, sender : Principal, previews : [NativeChatPreview.Sealed]) : async () {
     if (not removalReceiver.enter(sender)) return;
     try {
       let nq = notificationQueueCanister ?? return;
       let ?conversation = dmPair(sender, id) else return;
       let recipients = conversation.participants.filter(func p = p != sender);
       let muted = recipients.filter(func p = mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
-      let queue : actor { record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text } } = actor(nq.toText());
+      let queue : actor {
+        record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text };
+        record_chat_notify_batch_with_previews : shared (Text, Text, Text, Text, [Text], [Text], Text, [NativeChatPreview.Sealed]) -> async { #Ok : Nat16; #Err : Text };
+      } = actor(nq.toText());
       try {
-        ignore await queue.record_chat_notify_batch("encrypted-" # id # "-" # message_id, id, sender.toText(), "\u{1F}New encrypted message",
-          recipients.map<Principal, Text>(func p = p.toText()), muted.map<Principal, Text>(func p = p.toText()));
+        let notification = "encrypted-" # id # "-" # message_id;
+        let users = recipients.map<Principal, Text>(func p = p.toText());
+        let mutedUsers = muted.map<Principal, Text>(func p = p.toText());
+        if (previews.size() == 0) {
+          ignore await queue.record_chat_notify_batch(notification, id, sender.toText(), "\u{1F}New encrypted message", users, mutedUsers);
+        } else {
+          ignore await queue.record_chat_notify_batch_with_previews(notification, id, sender.toText(), "\u{1F}New encrypted message", users, mutedUsers, message_id, previews);
+        };
       } catch (_) {};
     } finally { removalReceiver.leave(sender) }
   };
