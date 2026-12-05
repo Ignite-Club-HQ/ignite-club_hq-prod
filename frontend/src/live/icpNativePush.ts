@@ -4,6 +4,14 @@ import type { IcpTargetConfig } from './targetRegistry';
 import { createIcpPushLifecycle } from './icpPushLifecycle';
 import { groupPushQueues, isDevIcpPushTarget, usesDevIcpPush } from './icpPushMode';
 import { onPrivateProfileSessionRetired } from './privateProfileSession';
+import type { ForegroundAlert } from './icpForegroundAlertPreview';
+
+type AndroidPushPresenter = {
+  present(options: Omit<ForegroundAlert, 'kind'> & { kind?: string; backend: string; recipient: string; account: string }): Promise<void>;
+  listPendingSubstitutions(options: { account: string }): Promise<{ ids: string[] }>;
+  updateSubstitutionPreview(options: { account: string; id: string; description: string }): Promise<void>;
+  clearSubstitutionPreviews(options: { account: string }): Promise<void>;
+};
 
 const lifecycle = createIcpPushLifecycle();
 let currentTicket: number | undefined;
@@ -84,20 +92,70 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     if (!lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
     detach?.();
     const handles: PluginListenerHandle[] = [];
+    const android = platform === 'android' ? registerPlugin<AndroidPushPresenter>('IcpForegroundPush') : undefined;
+    const resolvingSubs = new Map<string, number>();
     let disposed = false;
     let previewSequence = 0;
+    let visibilityGeneration = 0;
     let removePreview: (() => void) | undefined;
     const clearPreview = () => {
       previewSequence++;
       removePreview?.();
       removePreview = undefined;
     };
-    const visibilityChanged = () => { if (document.visibilityState !== 'visible') clearPreview(); };
-    const stopRetirement = onPrivateProfileSessionRetired(clearPreview);
+    const visibleSession = () => !disposed && lifecycle.isCurrent(ticket) && usesDevIcpPush({ native: true }) &&
+      document.visibilityState === 'visible';
+    const loadPreview = async (alert: ForegroundAlert, showToast: boolean, presented?: Promise<void>) => {
+      if (!visibleSession()) return;
+      const systemSub = !!android && alert.kind === 'pitch_board_substitution';
+      const generation = visibilityGeneration;
+      if (systemSub && resolvingSubs.get(alert.id) === generation) return;
+      if (systemSub) resolvingSubs.set(alert.id, generation);
+      if (showToast) clearPreview();
+      const sequence = previewSequence;
+      const expiresAt = Date.now() + 15_000;
+      const current = () => visibleSession() && visibilityGeneration === generation && Date.now() < expiresAt &&
+        (systemSub || previewSequence === sequence);
+      try {
+        const { resolveIcpForegroundAlert } = await import('./icpForegroundAlertPreview');
+        const preview = await resolveIcpForegroundAlert([ctx, ...groupCtxs], account, alert, current);
+        if (!preview || !current()) return;
+        if (systemSub) {
+          await presented;
+          if (current()) void android.updateSubstitutionPreview({ account, id: alert.id, description: preview.description }).catch(() => undefined);
+        }
+        if (showToast && previewSequence === sequence) {
+          const toasts = await import('@/hooks/use-toast');
+          if (!current() || previewSequence !== sequence) return;
+          const displayed = toasts.toast(preview);
+          removePreview = () => toasts.removeToast(displayed.id);
+        }
+      } catch { /* An unavailable preview leaves the original notification. */ }
+      finally { if (systemSub && resolvingSubs.get(alert.id) === generation) resolvingSubs.delete(alert.id); }
+    };
+    const refreshDeliveredSubstitutions = () => {
+      if (!android || !visibleSession()) return;
+      const generation = visibilityGeneration;
+      void android.listPendingSubstitutions({ account }).then(({ ids }) => {
+        if (!visibleSession() || visibilityGeneration !== generation) return;
+        for (const id of ids) void loadPreview({ id, kind: 'pitch_board_substitution', url: '/notifications' }, false);
+      }).catch(() => undefined);
+    };
+    const visibilityChanged = () => {
+      visibilityGeneration++;
+      if (document.visibilityState === 'visible') refreshDeliveredSubstitutions();
+      else clearPreview();
+    };
+    const retirePreviews = () => {
+      visibilityGeneration++;
+      clearPreview();
+      void android?.clearSubstitutionPreviews({ account }).catch(() => undefined);
+    };
+    const stopRetirement = onPrivateProfileSessionRetired(retirePreviews);
     document.addEventListener('visibilitychange', visibilityChanged);
     detach = () => {
       disposed = true;
-      clearPreview();
+      retirePreviews();
       stopRetirement();
       document.removeEventListener('visibilitychange', visibilityChanged);
       handles.forEach(handle => { void handle.remove().catch(() => undefined); });
@@ -129,26 +187,12 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
       const url = typeof data.url === 'string' ? data.url : '/notifications';
       // PushNotifications already presents its own receive event. Only bridge
       // Firebase-owned Android receipts, after the same account/session checks.
-      if (platform === 'android' && source === 'firebase') {
-        void registerPlugin<{ present(options: { backend: string; recipient: string; account: string; id: string; url: string; kind?: string }): Promise<void> }>(
-            'IcpForegroundPush',
-          ).present({ backend: 'icp-dev', recipient: account, account, id, url, ...(kind && { kind }) }).catch(() => {
+      const presented = android && source === 'firebase'
+        ? android.present({ backend: 'icp-dev', recipient: account, account, id, url, ...(kind && { kind }) }).catch(() => {
           console.warn('[ICP push] System notification presentation unavailable');
-        });
-      }
-      if (['pitch_board_substitution', 'message_chat', 'message_reply', 'message_mention'].includes(kind)
-        && document.visibilityState === 'visible') {
-        clearPreview();
-        const sequence = previewSequence;
-        const expiresAt = Date.now() + 15_000;
-        const current = () => !disposed && previewSequence === sequence && Date.now() < expiresAt &&
-          lifecycle.isCurrent(ticket) && usesDevIcpPush({ native: true }) && document.visibilityState === 'visible';
-        void Promise.all([import('./icpForegroundAlertPreview'), import('@/hooks/use-toast')]).then(async ([previews, toasts]) => {
-          const preview = await previews.resolveIcpForegroundAlert([ctx, ...groupCtxs], account, { id, kind, url }, current);
-          if (!preview || !current()) return;
-          const displayed = toasts.toast(preview);
-          removePreview = () => toasts.removeToast(displayed.id);
-        }).catch(() => undefined);
+        }) : undefined;
+      if (['pitch_board_substitution', 'message_chat', 'message_reply', 'message_mention'].includes(kind)) {
+        void loadPreview({ id, kind, url }, true, presented);
       }
       window.dispatchEvent(new CustomEvent('ignite:icp-push-received', { detail: notification }));
     };
@@ -157,6 +201,7 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const firebaseReceivedHandle = await FirebaseMessaging.addListener('notificationReceived', event => receive(event.notification, 'firebase'));
     if (disposed) await firebaseReceivedHandle.remove(); else handles.push(firebaseReceivedHandle);
     if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
+    refreshDeliveredSubstitutions();
     // Wait for APNs readiness on iOS; its registration value is never used as FCM.
     let registrationHandle: PluginListenerHandle | undefined;
     let errorHandle: PluginListenerHandle | undefined;

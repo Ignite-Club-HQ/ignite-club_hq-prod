@@ -68,7 +68,8 @@ async function substitutionPreview(contexts: readonly FeatureBackendContext[], a
   const read = (target: FeatureBackendContext) => getLiveNotification(target, alert.id).catch(() => undefined);
   const row = await read(ctx) ?? (await Promise.all(otherQueues.map(read))).find(Boolean);
   active();
-  if (row?.id !== alert.id || row.user !== account || row.kind !== alert.kind || !row.related_id[0]) return;
+  if (row?.id !== alert.id || row.user !== account || row.kind !== alert.kind ||
+    row.id !== `${row.idempotency_key}-${account}` || !row.related_id[0]) return;
   if (Date.now() - Number(row.created_at_ms) > 5 * 60_000) return;
   const [board, event] = row.related_id[0].split('\u001f');
   const groupId = board.startsWith('event-group-') ? board.slice('event-group-'.length) : undefined;
