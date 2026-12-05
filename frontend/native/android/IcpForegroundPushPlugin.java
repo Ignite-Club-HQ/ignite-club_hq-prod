@@ -20,6 +20,7 @@ public class IcpForegroundPushPlugin extends Plugin {
         String recipient = call.getString("recipient");
         String account = call.getString("account");
         String id = call.getString("id");
+        String kind = call.getString("kind", "");
         if (!"icp-dev".equals(backend) || account == null || !account.equals(recipient) ||
             id == null || id.isEmpty() || id.length() > 256) {
             call.reject("Invalid ICP notification");
@@ -35,8 +36,31 @@ public class IcpForegroundPushPlugin extends Plugin {
             Bundle payload = new Bundle();
             payload.putString("google.message_id", id);
             payload.putString("gcm.n.e", "1");
-            payload.putString("gcm.n.title", "Ignite Club HQ");
-            payload.putString("gcm.n.body", "You have a new update.");
+            // System notifications use safe labels only. The signed-in WebView
+            // resolves private message previews and player names on the device.
+            switch (kind) {
+                case "pitch_board_substitution":
+                    payload.putString("gcm.n.title", "Sub due");
+                    payload.putString("gcm.n.body", "A planned substitution is due.");
+                    break;
+                case "pitch_board_half_time":
+                    payload.putString("gcm.n.title", "Half-time");
+                    payload.putString("gcm.n.body", "The match has reached half-time.");
+                    break;
+                case "pitch_board_full_time":
+                    payload.putString("gcm.n.title", "Full-time");
+                    payload.putString("gcm.n.body", "The match has finished.");
+                    break;
+                case "message_chat":
+                case "message_reply":
+                case "message_mention":
+                    payload.putString("gcm.n.title", "New message");
+                    payload.putString("gcm.n.body", "Open Ignite to read it.");
+                    break;
+                default:
+                    payload.putString("gcm.n.title", "Ignite Club HQ");
+                    payload.putString("gcm.n.body", "You have a new update.");
+            }
             payload.putString("gcm.n.android_channel_id", "default");
             payload.putString("gcm.n.tag", id);
             payload.putString("ignite_backend", backend);

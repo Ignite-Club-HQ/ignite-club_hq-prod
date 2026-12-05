@@ -416,8 +416,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
   // Reconcile timer after app resumes from background (uncapped drift)
   useEffect(() => {
+    let reading = false;
     const reconcileAfterResume = async () => {
-      if (pendingTimer.current) return;
+      if (reading || pendingTimer.current) return;
       const actionRevision = timerActionRevision.current;
       const saved = loadActiveTimerState();
       if (!saved) return;
@@ -434,6 +435,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
       // Server-first: ask the authoritative timer row for current elapsed.
       // Immune to phone-lock, app-kill, or stale localStorage projections.
+      reading = true;
       try {
         const res = await readServerTimer(saved.teamId ?? null, scopeEvent);
         if (!stillCurrent()) return;
@@ -486,7 +488,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
       } catch (e) {
         console.warn('[GameTimerWidget] server hydrate failed, falling back to local drift', e);
-      }
+      } finally { reading = false; }
       if (!stillCurrent()) return;
 
       // Legacy fallback (offline / pre-v2 row): project uncapped drift locally.
@@ -499,7 +501,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
       let elapsed = (saved.elapsedSeconds || 0) + uncappedDrift;
       if (half === 1 && elapsed >= halfDuration) {
         half = 2;
-        elapsed = elapsed - halfDuration;
+        elapsed = resolveAuthBackend() === "icp" ? 0 : elapsed - halfDuration;
         saved.currentHalf = 2;
         saved.isRunning = false;
       }
@@ -564,8 +566,17 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
     // Run immediately on mount to catch resumes where the event already fired
     reconcileAfterResume();
+    // A home-screen widget can be the only visible clock. Refresh the linked
+    // ICP state at the boundary even if the user never reopens the Pitch Board.
+    const boundaryRead = resolveAuthBackend() === "icp" ? setInterval(() => {
+      if (document.visibilityState === "hidden" || !navigator.onLine) return;
+      const saved = loadActiveTimerState();
+      if (!saved?.isRunning || !saved.eventId || saved.teamId?.startsWith("event-group-")) return;
+      if (getCurrentGameSeconds(saved) >= saved.minutesPerHalf * 60) void reconcileAfterResume();
+    }, 5000) : undefined;
 
     return () => {
+      clearInterval(boundaryRead);
       cancelled = true;
       timerActionRevision.current += 1;
       document.removeEventListener('visibilitychange', handleVisibility);

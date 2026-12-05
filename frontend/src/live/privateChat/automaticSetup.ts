@@ -189,6 +189,14 @@ function watchIdleDmAccess(): void {
   }).catch(() => undefined);
 }
 
+export async function readEncryptedDmAlertMessage(userId: string, conversationId: string, messageId: string) {
+  const request = generation;
+  const { transport } = await connection(userId, conversationId);
+  const message = await transport.find(messageId);
+  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  return message;
+}
+
 export async function openEncryptedDm(userId: string, conversationId: string) {
   const request = generation;
   const { mailbox, transport } = await connection(userId, conversationId);
