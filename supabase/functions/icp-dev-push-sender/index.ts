@@ -32,7 +32,8 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 
 const factory = ({ IDL }: { IDL: typeof CandidIDL }) => {
   const row = IDL.Record({ receipt: IDL.Text, user: IDL.Text, token: IDL.Text, platform: IDL.Text,
-    notification_id: IDL.Text, kind: IDL.Text, related_id: IDL.Opt(IDL.Text), scope: IDL.Text, key: IDL.Text, body: IDL.Text });
+    notification_id: IDL.Text, kind: IDL.Text, related_id: IDL.Opt(IDL.Text), scope: IDL.Text, key: IDL.Text, body: IDL.Text,
+    private_preview: IDL.Opt(IDL.Record({ binding: IDL.Text, payload: IDL.Text })) });
   return IDL.Service({
     native_push_configuration: IDL.Func([], [IDL.Record({ worker: IDL.Opt(IDL.Principal), queue: IDL.Principal, enabled: IDL.Bool })], ['query']),
     reserve_native_push: IDL.Func([], [IDL.Variant({ Ok: IDL.Opt(row), Err: IDL.Text })], []),

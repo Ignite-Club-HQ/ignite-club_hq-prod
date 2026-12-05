@@ -3,7 +3,8 @@ import type { IcpNativeDeliveryAuthority, Reservation } from './delivery.ts';
 type Result<T> = { Ok: T } | { Err: string };
 export interface NativeQueueActor {
   reserve_native_push(): Promise<Result<Array<{ receipt: string; user: string; token: string; platform: string;
-    notification_id: string; kind: string; related_id: string[]; scope: string; key: string; body?: string[] }>>>;
+    notification_id: string; kind: string; related_id: string[]; scope: string; key: string; body?: string[];
+    private_preview?: [] | [{ binding: string; payload: string }] }>>>;
   settle_native_push(receipt: string, outcome: string): Promise<Result<null>>;
 }
 
@@ -30,6 +31,10 @@ export function pushText(kind: string, body: string | undefined) {
   return { title, body: clean || 'You have a new update.' };
 }
 
+export function canSendPrivatePreview(kind: string) {
+  return kind === 'message_chat' || kind === 'message_reply' || kind === 'message_mention';
+}
+
 /** No notification bodies, directory reads, Supabase writes or legacy recovery.
  * Canonical ICP reservation is the only source of recipient and device data.
  */
@@ -51,10 +56,12 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
         url = `/messages?${new URLSearchParams({ conversation: related || row.scope, message: row.key })}`;
       } else if ((row.kind.startsWith('event') || row.kind.startsWith('duty')) && related) url = `/events/${encodeURIComponent(related)}`;
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
+      const preview = canSendPrivatePreview(row.kind) ? row.private_preview?.[0] : undefined;
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {
           ignite_backend: 'icp-dev', recipient: row.user, notification_id: row.notification_id, kind: row.kind, url,
+          ...(preview && { preview_cipher: preview.payload, preview_binding: preview.binding, preview_scope: row.scope }),
         } },
       };
     },

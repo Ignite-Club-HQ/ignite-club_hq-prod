@@ -2,7 +2,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import type { Identity } from '@icp-sdk/core/agent';
 import type { IcpTargetConfig } from './targetRegistry';
 import { createIcpPushLifecycle } from './icpPushLifecycle';
-import { groupPushQueues, isDevIcpPushTarget, usesDevIcpPush } from './icpPushMode';
+import { groupPushQueues, isDevIcpPushTarget, LIVE_PUSH_IDENTITY, usesDevIcpPush } from './icpPushMode';
 import { onPrivateProfileSessionRetired } from './privateProfileSession';
 
 const lifecycle = createIcpPushLifecycle();
@@ -11,6 +11,10 @@ let activeAccount: string | undefined;
 let detach: (() => void) | undefined;
 let initialization: { account: string; requestPermission: boolean; attempt: number; promise: Promise<{ success: boolean; error?: string }> } | undefined;
 let epoch = 0;
+type NativePreviewKey = {
+  registerPreviewKey(options: { account: string; environment: 'prod' | 'dev' }): Promise<{ p256dh: string; auth: string }>;
+  retirePreviewKey(options: { account: string }): Promise<void>;
+};
 
 async function ownerContext(userId: string): Promise<{ identity: Identity; target: IcpTargetConfig }> {
   const [{ getCurrentInternetIdentity }, { getActiveIcpTarget }] = await Promise.all([
@@ -55,13 +59,18 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     const account = ctx.identity.getPrincipal().toText();
     const { registerLiveDeviceToken, unregisterLiveDeviceToken } = await import('./features/notifications');
     if (attempt !== epoch || !usesDevIcpPush({ native: true })) return { success: false, error: 'Account changed' };
+    const previews = registerPlugin<NativePreviewKey>('IcpForegroundPush');
     const groupCtxs = groupPushQueues(ctx.target).map(queue => ({ ...ctx,
       target: { ...ctx.target, canisterIds: { ...ctx.target.canisterIds, notification_queue: queue } } }));
     const ticket = lifecycle.bind({ account, target: JSON.stringify([ctx.target.host, ctx.target.canisterIds]),
       register: async (token, p) => {
-        await registerLiveDeviceToken(ctx, { token, platform: p });
+        const environment = ctx.target.canisterIds.identity_access === LIVE_PUSH_IDENTITY ? 'prod' : 'dev';
+        const key = await previews.registerPreviewKey?.({ account, environment }).catch(() => undefined);
+        if (attempt !== epoch || !usesDevIcpPush({ native: true })) return;
+        const device = { token, platform: p, ...key };
+        await registerLiveDeviceToken(ctx, device);
         // Other member groups: best-effort, so a group outage never blocks main-group alerts.
-        await Promise.all(groupCtxs.map(g => registerLiveDeviceToken(g, { token, platform: p })
+        await Promise.all(groupCtxs.map(g => registerLiveDeviceToken(g, device)
           .catch(() => console.warn('[ICP push] Group alert link not confirmed'))));
       },
       unregister: async token => {
@@ -183,12 +192,21 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
   }
 }
 
-export async function revokeDevIcpNativePush(): Promise<void> {
+export async function revokeDevIcpNativePush(userId?: string): Promise<void> {
+  const requested = userId?.replace(/^principal:/, '');
+  if (requested && activeAccount && activeAccount !== requested) return;
+  const account = activeAccount ?? requested;
   epoch += 1;
   currentTicket = undefined;
   activeAccount = undefined;
   detach?.();
   detach = undefined;
+  if (account) {
+    const { Capacitor, registerPlugin } = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      await registerPlugin<NativePreviewKey>('IcpForegroundPush').retirePreviewKey?.({ account }).catch(() => undefined);
+    }
+  }
   // Revoke using captured identity BEFORE the auth session is cleared.
   await lifecycle.revoke();
 }
@@ -205,5 +223,5 @@ export function releaseDevIcpNativePush(userId: string) {
   const account = userId.replace(/^principal:/, '');
   // Stale effect cleanup must not revoke the newly bound account.
   if (initialization?.account !== account && activeAccount !== account) return Promise.resolve();
-  return revokeDevIcpNativePush();
+  return revokeDevIcpNativePush(account);
 }

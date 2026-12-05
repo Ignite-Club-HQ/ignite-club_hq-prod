@@ -1798,7 +1798,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
           import('@/live/icpNativePush'), import('@/live/icpPushTap'),
         ]);
         clearDevIcpPushTaps();
-        try { await revokeDevIcpNativePush(); }
+        try { await revokeDevIcpNativePush(principal ?? undefined); }
         catch { console.warn('[ICP push] Device removal could not be confirmed'); }
       }
       // Clear the Internet Identity session FIRST and only then drop the

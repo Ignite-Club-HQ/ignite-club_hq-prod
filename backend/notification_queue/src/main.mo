@@ -35,6 +35,7 @@ import NativePush "nativePush";
 import NativeRolloutPolicy "nativeRolloutPolicy";
 import NativeWakePolicy "nativeWakePolicy";
 import ChatName "chatName";
+import NativeChatPreview "../../shared/NativeChatPreview";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -1745,6 +1746,30 @@ persistent actor class Main(governorInit : Principal) = this {
     chat_notified_messages.any(func(id) = id == message_id)
   };
 
+  // A short-lived copy for delivery only. The durable inbox never carries the
+  // attachment. A restart or exhausted preview budget leaves the generic push.
+  transient let nativeChatPreviews = Map.empty<Text, { binding : Text; expires : Nat64; rows : [NativeChatPreview.Sealed] }>();
+
+  public shared ({ caller }) func list_native_chat_preview_targets(users : [Text]) : async [NativeChatPreview.Target] {
+    if (caller == Principal.anonymous() or messagingDomainCanister != ?caller or users.size() > 500) return [];
+    let recipients = Map.empty<Text, Bool>();
+    for (user in users.values()) {
+      if (not recipientFenced(user) and recipientAllowed(user, "message_chat") and
+        (findPreference(user) ?? defaultPreferences(user)).show_message_preview) recipients.add(user, true);
+    };
+    let targets = List.empty<NativeChatPreview.Target>();
+    for (device in device_tokens.values()) {
+      if (targets.size() >= NativeChatPreview.maxTargets) break;
+      if (recipients.get(device.user) != null) {
+        switch (NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)) {
+          case (?target) { targets.add(target) };
+          case null {};
+        };
+      };
+    };
+    targets.toArray()
+  };
+
   public shared ({ caller }) func record_chat_notify_batch(
     message_id : Text,
     conversation_id : Text,
@@ -1752,6 +1777,7 @@ persistent actor class Main(governorInit : Principal) = this {
     preview : Text,
     recipients : [Text],
     mute_list : [Text],
+    sealed_preview : ?{ binding : Text; rows : [NativeChatPreview.Sealed] },
   ) : async Types.ChatNotifyBatchResult {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1777,6 +1803,7 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (not fromMessagingDomain) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     let effective_mute_list = if (fromMessagingDomain) { mute_list } else { [] };
+    let previewConfig = if (fromMessagingDomain) sealed_preview else null;
     if (chatMessageProcessed(message_id)) { return #Ok(0) };
     let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
     if (accountAdmissionEnabled and recipients.size() > 200) return #Err("Recipient admission batch exceeds 200");
@@ -1814,6 +1841,16 @@ persistent actor class Main(governorInit : Principal) = this {
               created_at_ms = stamp;
             };
             items := items.concat([notification]);
+            switch (previewConfig) {
+              case (?config) {
+                if (nativeChatPreviews.size() < 2048 and valid(config.binding) and config.rows.size() <= NativeChatPreview.maxTargets and
+                  (findPreference(recipient) ?? defaultPreferences(recipient)).show_message_preview) {
+                  let rows = config.rows.filter(func row = row.recipient == recipient and NativeChatPreview.valid(row));
+                  if (rows.size() > 0) nativeChatPreviews.add(id, { binding = config.binding; expires = stamp + 300_000; rows });
+                };
+              };
+              case null {};
+            };
             created += 1;
             if (nativeNotificationKindAllowed(notification)) wakeNativeSender<system>();
           };
@@ -2023,12 +2060,16 @@ persistent actor class Main(governorInit : Principal) = this {
   type NativeReservation = {
     receipt : Text; user : Text; token : Text; platform : Text;
     notification_id : Text; kind : Text; related_id : ?Text; scope : Text; key : Text; body : Text;
+    private_preview : ?NativeChatPreview.Delivery;
   };
 
   public shared ({ caller }) func reserve_native_push() : async { #Ok : ?NativeReservation; #Err : Text } {
     if (nativePushWorker != ?caller or caller == Principal.anonymous()) return #Err("Native sender required");
     if (nativeSenderUrl() == null) return #Err("Native push queue only");
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if (preview.expires <= now) ignore nativeChatPreviews.remove(id);
+    };
     nativePushAttempts := nativePushAttempts.filter(func a = NativePush.retain(a, func(id : Text) : Bool {
       switch (get(id)) {
         case (?n) (n.status == #Delivered or n.status == #Failed) and not NativeRolloutPolicy.fresh(n.created_at_ms, now);
@@ -2081,10 +2122,18 @@ persistent actor class Main(governorInit : Principal) = this {
         continue;
       };
       let device = eligible[0];
+      let private_preview : ?NativeChatPreview.Delivery = do ? {
+        if (not (findPreference(device.user) ?? defaultPreferences(device.user)).show_message_preview) null!;
+        let target = NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)!;
+        let preview = nativeChatPreviews.get(captured.id)!;
+        if (preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
+        let row = preview.rows.find(func row = row.recipient == device.user and row.public_key == target.public_key)!;
+        { binding = preview.binding; payload = row.payload }
+      };
       nativePushSequence += 1;
       let receipt = nativePushSequence.toText();
       nativePushAttempts := nativePushAttempts.concat([{ receipt; notification_id = captured.id; user = device.user; token = device.token; platform = device.platform; device_stamp = device.updated_at_ms; worker = caller; status = "sending" }]);
-      return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id = captured.related_id; scope = captured.club; key = captured.idempotency_key; body = captured.body });
+      return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id = captured.related_id; scope = captured.club; key = captured.idempotency_key; body = captured.body; private_preview });
     };
     #Ok(null)
   };

@@ -1,15 +1,16 @@
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { ActorCalls } from "../features/candid";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
+import { prepareNativeChatPreviews, type SealedNativePreview } from '../nativeChatPreview';
 import { dmAudienceRecord, type DmAccountCrypto } from './dmAccountCrypto';
 import { decodeDmContent, decodeDmReaction, DmAccessError, DmTrustedDeviceRequired, encodeAccountDmContent, encodeDmContent, encodeDmReaction, reactionCipherId, replyCipherId } from "./encryptedDmContent";
 export { DmAccessError } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = ActorCalls<_SERVICE,
   "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
-  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule'>>;
+  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule' | 'plan_native_chat_preview'>>;
 type Cursor = Parameters<VetKeysMessagingService["read_dm_vetkeys"]>[1];
-type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1];
+type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1] & { nativePreviews?: SealedNativePreview[] };
 type Reply<T> = { Ok: T } | { Err: string };
 type DmReceipt = Extract<Awaited<ReturnType<VetKeysMessagingService["send_dm_vetkeys"]>>, { Ok: unknown }>["Ok"];
 type SealedReaction = Extract<Awaited<ReturnType<VetKeysMessagingService["set_dm_vetkeys_reaction"]>>, { Ok: unknown }>["Ok"];
@@ -76,16 +77,20 @@ export class VetKeysDmTransport {
   }
 
   async prepare(messageId: string, text: string, replyTo?: string): Promise<Envelope> {
+    const nativePreviews = this.service.plan_native_chat_preview
+      ? prepareNativeChatPreviews(() => this.service.plan_native_chat_preview!(this.conversation), this.conversation, messageId, text, this.service)
+      : Promise.resolve([]);
     if (this.accountCrypto) {
       const account = await this.accountCrypto.encrypt({ purpose: 'message', id: messageId, revision: 1n }, encodeAccountDmContent(text, replyTo));
-      return { version: 4n, message_id: messageId, ciphertext: account };
+      return { version: 4n, message_id: messageId, ciphertext: account, nativePreviews: await nativePreviews };
     }
     const ciphertext = await this.keys.encrypt(this.conversation, replyTo === undefined ? messageId : replyCipherId(messageId), encodeDmContent(text, replyTo));
-    return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext };
+    return { version: replyTo === undefined ? 1n : 2n, message_id: messageId, ciphertext, nativePreviews: await nativePreviews };
   }
 
   async send(envelope: Envelope): Promise<EncryptedDmMessage> {
-    const receipt = unwrap(await this.service.send_dm_vetkeys(this.conversation, envelope));
+    const { nativePreviews, ...message } = envelope;
+    const receipt = unwrap(await this.service.send_dm_vetkeys(this.conversation, message, nativePreviews?.length ? [nativePreviews] : []));
     if (receipt.sender.toText() !== this.keys.account || receipt.envelope.message_id !== envelope.message_id ||
         receipt.envelope.version !== envelope.version || receipt.envelope.ciphertext.length !== envelope.ciphertext.length ||
         !receipt.envelope.ciphertext.every((value, index) => value === envelope.ciphertext[index])) {

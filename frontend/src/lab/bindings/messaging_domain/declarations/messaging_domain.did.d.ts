@@ -628,6 +628,7 @@ export interface Main {
     { 'Ok' : Array<[string, bigint]> } |
       { 'Err' : string }
   >,
+  'plan_native_chat_preview' : ActorMethod<[string], Array<Target>>,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -1044,7 +1045,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'send_dm_vetkeys' : ActorMethod<
-    [string, Envelope],
+    [string, Envelope, [] | [Array<Sealed>]],
     { 'Ok' : Receipt } |
       { 'Err' : string }
   >,
@@ -1066,6 +1067,7 @@ export interface Main {
       [] | [Attachment],
       [] | [string],
       Array<Principal>,
+      [] | [Array<Sealed>],
     ],
     { 'Ok' : Message } |
       { 'Err' : string }
@@ -1430,6 +1432,11 @@ export interface ScheduledMessage {
   'scheduled_at_ms' : bigint,
   'replayed_at_ms' : [] | [bigint],
 }
+export interface Sealed {
+  'public_key' : string,
+  'recipient' : string,
+  'payload' : string,
+}
 export interface Settings {
   'enabled' : boolean,
   'window_end_hours' : number,
@@ -1468,6 +1475,11 @@ export type Status = { 'Sent' : null } |
   { 'Cancelled' : null } |
   { 'Reencrypt' : null } |
   { 'Pending' : null };
+export interface Target {
+  'public_key' : string,
+  'recipient' : string,
+  'auth_secret' : string,
+}
 export interface TypingPing {
   'conversation_id' : string,
   'name' : string,

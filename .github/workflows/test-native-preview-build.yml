@@ -1,0 +1,63 @@
+name: '[TEST] Build private native push preview receivers'
+
+on:
+  pull_request:
+    paths:
+      - 'frontend/native/**'
+      - 'scripts/configure-icp-foreground-push.py'
+      - 'scripts/configure-ios-preview-extension.rb'
+      - '.github/workflows/test-native-preview-build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Compile unsigned Android receiver on a fresh Capacitor scaffold
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p dist-live
+          printf '<!doctype html><title>Native preview compile fixture</title>\n' > dist-live/index.html
+          npx cap add android
+          npx cap sync android
+          python3 ../scripts/configure-android-status-bar.py
+          python3 ../scripts/configure-native-documents.py android
+          python3 ../scripts/configure-icp-foreground-push.py
+          cd android
+          ./gradlew :app:compileDebugJavaWithJavac --no-daemon
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Compile unsigned iOS app and notification service extension
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          gem list -i xcodeproj || gem install xcodeproj --no-document
+          mkdir -p dist-live
+          printf '<!doctype html><title>Native preview compile fixture</title>\n' > dist-live/index.html
+          npx cap add ios
+          npx cap sync ios
+          python3 ../scripts/configure-native-documents.py ios
+          ruby ../scripts/configure-ios-preview-extension.rb --simulator
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
