@@ -3,6 +3,7 @@ import type { Identity } from '@icp-sdk/core/agent';
 import type { IcpTargetConfig } from './targetRegistry';
 import { createIcpPushLifecycle } from './icpPushLifecycle';
 import { groupPushQueues, isDevIcpPushTarget, usesDevIcpPush } from './icpPushMode';
+import { onPrivateProfileSessionRetired } from './privateProfileSession';
 
 const lifecycle = createIcpPushLifecycle();
 let currentTicket: number | undefined;
@@ -84,7 +85,23 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
     detach?.();
     const handles: PluginListenerHandle[] = [];
     let disposed = false;
-    detach = () => { disposed = true; handles.forEach(handle => { void handle.remove().catch(() => undefined); }); };
+    let previewSequence = 0;
+    let removePreview: (() => void) | undefined;
+    const clearPreview = () => {
+      previewSequence++;
+      removePreview?.();
+      removePreview = undefined;
+    };
+    const visibilityChanged = () => { if (document.visibilityState !== 'visible') clearPreview(); };
+    const stopRetirement = onPrivateProfileSessionRetired(clearPreview);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    detach = () => {
+      disposed = true;
+      clearPreview();
+      stopRetirement();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      handles.forEach(handle => { void handle.remove().catch(() => undefined); });
+    };
     // No plugin-wide removeAllListeners or second action listener.
     const tokenHandle = await FirebaseMessaging.addListener('tokenReceived', event => {
       if (disposed || !lifecycle.isCurrent(ticket) || !usesDevIcpPush({ native: true })) return;
@@ -108,15 +125,30 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
         const oldest = seen.values().next().value;
         if (oldest !== undefined) seen.delete(oldest);
       }
+      const kind = typeof data.kind === 'string' ? data.kind : '';
+      const url = typeof data.url === 'string' ? data.url : '/notifications';
       // PushNotifications already presents its own receive event. Only bridge
       // Firebase-owned Android receipts, after the same account/session checks.
       if (platform === 'android' && source === 'firebase') {
-        void registerPlugin<{ present(options: { backend: string; recipient: string; account: string; id: string; url: string }): Promise<void> }>(
+        void registerPlugin<{ present(options: { backend: string; recipient: string; account: string; id: string; url: string; kind?: string }): Promise<void> }>(
             'IcpForegroundPush',
-          ).present({ backend: 'icp-dev', recipient: account, account, id,
-            url: typeof data.url === 'string' ? data.url : '/notifications' }).catch(() => {
+          ).present({ backend: 'icp-dev', recipient: account, account, id, url, ...(kind && { kind }) }).catch(() => {
           console.warn('[ICP push] System notification presentation unavailable');
         });
+      }
+      if (['pitch_board_substitution', 'message_chat', 'message_reply', 'message_mention'].includes(kind)
+        && document.visibilityState === 'visible') {
+        clearPreview();
+        const sequence = previewSequence;
+        const expiresAt = Date.now() + 15_000;
+        const current = () => !disposed && previewSequence === sequence && Date.now() < expiresAt &&
+          lifecycle.isCurrent(ticket) && usesDevIcpPush({ native: true }) && document.visibilityState === 'visible';
+        void Promise.all([import('./icpForegroundAlertPreview'), import('@/hooks/use-toast')]).then(async ([previews, toasts]) => {
+          const preview = await previews.resolveIcpForegroundAlert([ctx, ...groupCtxs], account, { id, kind, url }, current);
+          if (!preview || !current()) return;
+          const displayed = toasts.toast(preview);
+          removePreview = () => toasts.removeToast(displayed.id);
+        }).catch(() => undefined);
       }
       window.dispatchEvent(new CustomEvent('ignite:icp-push-received', { detail: notification }));
     };

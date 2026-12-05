@@ -168,6 +168,7 @@ export interface PitchBoardState {
   selectedFormation: number;
   ballPosition: { x: number; y: number };
   autoSubPlan: SubstitutionEvent[];
+  subAlertRunId?: string;
   autoSubActive: boolean;
   autoSubPaused: boolean;
   mockMode: boolean;

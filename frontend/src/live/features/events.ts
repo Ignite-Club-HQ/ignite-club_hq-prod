@@ -2132,17 +2132,24 @@ export async function syncLiveActiveGame(
   );
 }
 
-export async function readLiveSharedBoard(ctx: FeatureBackendContext, clubId: string, teamId: string) {
+export async function readLiveSharedBoardSnapshot(ctx: FeatureBackendContext, clubId: string, teamId: string) {
   const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
   const [row] = await unwrapCandid(actor.read_shared_board(clubId, teamId), 'Read shared pitch board');
   if (!row) return null;
-  let pitch = JSON.parse(row.pitch_state_json) as Record<string, unknown>;
+  return { revision: row.updated_at_ms, pitch: JSON.parse(row.pitch_state_json) as Record<string, unknown> };
+}
+
+export async function readLiveSharedBoard(ctx: FeatureBackendContext, clubId: string, teamId: string) {
+  const snapshot = await readLiveSharedBoardSnapshot(ctx, clubId, teamId);
+  if (!snapshot) return null;
+  const { revision } = snapshot;
+  let { pitch } = snapshot;
   const refs = sharedPitchNameRefs(pitch);
   if (refs.length) {
     const names = await resolveNameRefs(ctx, refs, 'Read shared pitch board');
     pitch = resolveSharedPitchNames(pitch, names) as Record<string, unknown>;
   }
-  return { revision: row.updated_at_ms, pitch };
+  return { revision, pitch };
 }
 
 export async function writeLiveSharedBoard(ctx: FeatureBackendContext, clubId: string, teamId: string, expected: bigint | null, pitch: Record<string, unknown>, session: string) {

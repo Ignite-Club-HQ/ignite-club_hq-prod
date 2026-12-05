@@ -1196,6 +1196,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     selectedFormation,
     ballPosition,
     autoSubPlan,
+    subAlertRunId: icp && autoSubActive ? subAlertRunId.current : undefined,
     autoSubActive,
     autoSubPaused,
     mockMode,
