@@ -68,14 +68,13 @@ export interface WebsocketMessage {
     timestamp: bigint;
     is_service_message: boolean;
 }
+export interface Receipt__4 {
+    conversation_id: string;
+    read: boolean;
+    user: Principal;
+    message_id: string;
+}
 export type ClientPrincipal = Principal;
-export type ChatPhotoReminderResult = {
-    __kind__: "Ok";
-    Ok: ChatPhotoReminderRunResult;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
 export interface UnreadSummary {
     conversation_id: string;
     kind: string;
@@ -92,6 +91,13 @@ export interface PollResults {
     total_votes: number;
     counts: Uint32Array;
 }
+export type ChatPhotoReminderResult = {
+    __kind__: "Ok";
+    Ok: ChatPhotoReminderRunResult;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export interface CanisterWsMessageArguments {
     msg: WebsocketMessage;
 }
@@ -837,6 +843,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    plan_native_chat_preview(conversation_id: string): Promise<Array<Target>>;
     prepare_account_removal(request: Request__1): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1376,6 +1383,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    send_dm_vetkeys_with_previews(id: string, envelope: Envelope, native_previews: Array<Sealed>, reply_id: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     send_dm_vetkeys_with_reply(id: string, envelope: Envelope, reply_id: string): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
@@ -1398,6 +1412,13 @@ export interface MainInterface {
         Err: string;
     }>;
     send_thread_message(conversation: string, body: string, key: string, attachment: Attachment | null, reply: string | null, mentions: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: Message;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    send_thread_message_with_previews(conversation: string, body: string, key: string, attachment: Attachment | null, reply: string | null, mentions: Array<Principal>, native_previews: Array<Sealed>): Promise<{
         __kind__: "Ok";
         Ok: Message;
     } | {
@@ -1895,6 +1916,11 @@ export interface UserMessagingSettings {
     user: Principal;
     hide_message_preview: boolean;
 }
+export interface Target {
+    public_key: string;
+    recipient: string;
+    auth_secret: string;
+}
 export interface Unread {
     conversation_id: string;
     count: bigint;
@@ -1937,16 +1963,21 @@ export interface Message {
     sequence: bigint;
     idempotency_key: string;
 }
-export interface PersonalWrap {
-    ciphertext: Uint8Array;
-    generation: bigint;
-    epoch: bigint;
-    account: string;
+export interface Sealed {
+    public_key: string;
+    recipient: string;
+    payload: string;
 }
 export interface MessagePage {
     messages: Array<Message>;
     latest_sequence: bigint;
     next_sequence?: bigint;
+}
+export interface PersonalWrap {
+    ciphertext: Uint8Array;
+    generation: bigint;
+    epoch: bigint;
+    account: string;
 }
 export interface Reference {
     url: string;
@@ -1959,12 +1990,6 @@ export interface RecapConfig {
     model: string;
     api_key: string;
     endpoint_url: string;
-}
-export interface Receipt__4 {
-    conversation_id: string;
-    read: boolean;
-    user: Principal;
-    message_id: string;
 }
 export interface Reaction {
     user: Principal;
@@ -2879,6 +2904,10 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.plan_encrypted_announcement(arg0, arg1, arg2);
         return from_candid_variant_n110(result);
     }
+    async plan_native_chat_preview(arg0: string): Promise<Array<Target>> {
+        const result = await this.actor.plan_native_chat_preview(arg0);
+        return result;
+    }
     async prepare_account_removal(arg0: Request__1): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -3681,6 +3710,16 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.send_dm_vetkeys(arg0, arg1);
         return from_candid_variant_n156(result);
     }
+    async send_dm_vetkeys_with_previews(arg0: string, arg1: Envelope, arg2: Array<Sealed>, arg3: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_dm_vetkeys_with_previews(arg0, arg1, arg2, to_candid_opt_n12(arg3));
+        return from_candid_variant_n156(result);
+    }
     async send_dm_vetkeys_with_reply(arg0: string, arg1: Envelope, arg2: string): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
@@ -3719,6 +3758,16 @@ export class Messaging_domain implements messaging_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.send_thread_message(arg0, arg1, arg2, to_candid_opt_n24(arg3), to_candid_opt_n12(arg4), arg5);
+        return from_candid_variant_n18(result);
+    }
+    async send_thread_message_with_previews(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null, arg5: Array<Principal>, arg6: Array<Sealed>): Promise<{
+        __kind__: "Ok";
+        Ok: Message;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_thread_message_with_previews(arg0, arg1, arg2, to_candid_opt_n24(arg3), to_candid_opt_n12(arg4), arg5, arg6);
         return from_candid_variant_n18(result);
     }
     async send_welcome_message(arg0: string): Promise<{

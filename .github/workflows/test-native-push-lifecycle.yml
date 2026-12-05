@@ -49,6 +49,7 @@ jobs:
           "$MOC" $(mops sources) -r test/updateReminderAccess.test.mo
           "$MOC" $(mops sources) -r test/rewardNoticeKind.test.mo
           "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-queue.wasm" src/main.mo
+          "$MOC" $(mops sources) -o "$RUNNER_TEMP/native-preview-relay.wasm" ../shared/test/nativeChatPreviewRelay.mo
           # PocketIC cannot allocate the OpenCloud range. Only this fixture
           # replaces the G1 principal with a known PocketIC-routable address.
           fixture=src/main.native-push-fixture.mo
@@ -69,6 +70,7 @@ jobs:
           NATIVE_PUSH_PROD_POLICY_WASM: ${{ runner.temp }}/native-push-prod-policy.wasm
           NATIVE_PUSH_CLUB_WASM: ${{ runner.temp }}/native-push-club_domain.wasm
           NATIVE_PUSH_COMPETITION_WASM: ${{ runner.temp }}/native-push-competition_domain.wasm
+          NATIVE_PREVIEW_RELAY_WASM: ${{ runner.temp }}/native-preview-relay.wasm
           NATIVE_PUSH_REPLICA_REPORT: ${{ runner.temp }}/native-push-replica.json
         run: |
           export POCKET_IC_BIN="$PWD/node_modules/@dfinity/pic/pocket-ic"

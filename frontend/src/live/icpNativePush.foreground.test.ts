@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   push: new Map<string, (event: any) => void>(),
   firebase: new Map<string, (event: any) => void>(),
   present: vi.fn().mockResolvedValue(undefined),
+  registerPreviewKey: vi.fn(),
+  retirePreviewKey: vi.fn().mockResolvedValue(undefined),
   registerToken: vi.fn().mockResolvedValue(undefined),
   preview: vi.fn(),
   toast: vi.fn().mockReturnValue({ id: 'toast-1' }),
@@ -21,7 +23,7 @@ vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () 
 vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https://icp-api.io', canisterIds: {} }) }));
 vi.mock('@capacitor/app', () => ({ App: { getInfo: async () => ({ version: '1.2.3', build: '42' }) } }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => state.platform },
-  registerPlugin: () => ({ present: state.present }) }));
+  registerPlugin: () => ({ present: state.present, registerPreviewKey: state.registerPreviewKey, retirePreviewKey: state.retirePreviewKey }) }));
 vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: async () => undefined }));
 vi.mock('./icpForegroundAlertPreview', () => ({ resolveIcpForegroundAlert: state.preview }));
 vi.mock('@/hooks/use-toast', () => ({ toast: state.toast, removeToast: state.removeToast }));
@@ -51,6 +53,8 @@ beforeEach(() => {
   state.mode = true; state.prod = false; state.platform = 'android'; state.queues = [];
   state.createChannel.mockClear();
   state.present.mockClear();
+  state.registerPreviewKey.mockReset().mockRejectedValue(new Error('Old native build'));
+  state.retirePreviewKey.mockClear();
   state.registerToken.mockClear();
   state.preview.mockReset();
   state.toast.mockClear();
@@ -83,6 +87,16 @@ it('registers a signed-in PROD Android account on the shared default channel', a
 it.each(['icp-test-alert', 'account-b'])('refuses an account mismatch %s before token registration', async account => {
   expect((await initializeDevIcpNativePush(account, false)).success).toBe(false);
   expect(state.registerToken).not.toHaveBeenCalled();
+});
+
+it('registers only the installation public material and retires the local key at sign-out', async () => {
+  const publicMaterial = { p256dh: 'device-public-key', auth: 'native-preview-v1:device-auth' };
+  state.registerPreviewKey.mockResolvedValue(publicMaterial);
+  expect(await initializeDevIcpNativePush('account-a', false)).toEqual({ success: true });
+  expect(state.registerPreviewKey).toHaveBeenCalledWith({ account: 'account-a', environment: 'dev' });
+  expect(state.registerToken.mock.calls[0]?.[1]).toEqual({ token: 'phone-token', platform: 'android', ...publicMaterial });
+  await revokeDevIcpNativePush('account-a');
+  expect(state.retirePreviewKey).toHaveBeenCalledWith({ account: 'account-a' });
 });
 
 it.each(['android', 'ios'])('receives Firebase foreground notifications on %s once across both plugins', async platform => {

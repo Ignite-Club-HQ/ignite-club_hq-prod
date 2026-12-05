@@ -1,5 +1,8 @@
 """Install only the ICP Android presentation adapter after Capacitor sync."""
 from pathlib import Path
+import xml.etree.ElementTree as ET
+
+ANDROID = 'http://schemas.android.com/apk/res/android'
 
 
 def configure(frontend: Path):
@@ -30,9 +33,25 @@ def configure(frontend: Path):
             raise RuntimeError('Run Android status-bar configuration first')
         activity.write_text(source.replace(anchor, anchor + '\n        ' + registration, 1))
     package = '.'.join(activity.parent.relative_to(java).parts)
-    plugin = (frontend / 'native/android/IcpForegroundPushPlugin.java').read_text()
-    activity.with_name('IcpForegroundPushPlugin.java').write_text(
-        plugin.replace('package com.igniteclubhq.app;', f'package {package};', 1))
+    for filename in ('IcpForegroundPushPlugin.java', 'IcpNativePreviewKeys.java', 'IcpNativePreviewService.java'):
+        source = (frontend / 'native/android' / filename).read_text()
+        activity.with_name(filename).write_text(source.replace('package com.igniteclubhq.app;', f'package {package};', 1))
+
+    manifest = frontend / 'android/app/src/main/AndroidManifest.xml'
+    ET.register_namespace('android', ANDROID)
+    tree = ET.parse(manifest)
+    app = tree.getroot().find('application')
+    if app is None:
+        raise RuntimeError('Expected an Android application element')
+    def android(name):
+        return f'{{{ANDROID}}}{name}'
+    name = f'{package}.IcpNativePreviewService'
+    if not any(service.get(android('name')) == name for service in app.findall('service')):
+        service = ET.SubElement(app, 'service', {android('name'): name, android('exported'): 'false'})
+        intent = ET.SubElement(service, 'intent-filter', {android('priority'): '100'})
+        ET.SubElement(intent, 'action', {android('name'): 'com.google.firebase.MESSAGING_EVENT'})
+        ET.indent(tree, space='    ')
+        tree.write(manifest, encoding='unicode')
     if gradle_source != gradle.read_text():
         gradle.write_text(gradle_source)
 

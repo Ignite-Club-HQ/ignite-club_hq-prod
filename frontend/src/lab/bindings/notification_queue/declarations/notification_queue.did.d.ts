@@ -26,6 +26,7 @@ export interface Configuration {
   'receiver' : Principal,
   'rehearsal' : boolean,
 }
+export interface Delivery { 'binding' : string, 'payload' : string }
 export interface DeviceToken {
   'token' : string,
   'auth' : [] | [string],
@@ -182,6 +183,10 @@ export interface Main {
   >,
   'list_device_tokens' : ActorMethod<[Array<string>], DeviceTokensResult>,
   'list_inbox' : ActorMethod<[string, [] | [string], number], Results>,
+  'list_native_chat_preview_targets' : ActorMethod<
+    [Array<string>],
+    Array<Target>
+  >,
   'list_preferences_by_club' : ActorMethod<
     [string, number, number],
     PreferencesPageResult
@@ -281,6 +286,19 @@ export interface Main {
   >,
   'record_chat_notify_batch' : ActorMethod<
     [string, string, string, string, Array<string>, Array<string>],
+    ChatNotifyBatchResult
+  >,
+  'record_chat_notify_batch_with_previews' : ActorMethod<
+    [
+      string,
+      string,
+      string,
+      string,
+      Array<string>,
+      Array<string>,
+      string,
+      Array<Sealed>,
+    ],
     ChatNotifyBatchResult
   >,
   'record_digest_item' : ActorMethod<
@@ -448,6 +466,7 @@ export interface NativeReservation {
   'kind' : string,
   'user' : string,
   'platform' : string,
+  'private_preview' : [] | [Delivery],
   'scope' : string,
   'notification_id' : string,
   'related_id' : [] | [string],
@@ -602,11 +621,21 @@ export type ScheduledStatus = { 'Failed' : null } |
   { 'Sent' : null } |
   { 'Cancelled' : null } |
   { 'Pending' : null };
+export interface Sealed {
+  'public_key' : string,
+  'recipient' : string,
+  'payload' : string,
+}
 export interface State { 'started_at_ms' : bigint, 'enabled' : boolean }
 export type Status = { 'Failed' : null } |
   { 'Delivered' : null } |
   { 'Processing' : null } |
   { 'Pending' : null };
+export interface Target {
+  'public_key' : string,
+  'recipient' : string,
+  'auth_secret' : string,
+}
 export interface _SERVICE extends Main {}
 export declare const idlFactory: IDL.InterfaceFactory;
 export declare const init: (args: { IDL: typeof IDL }) => IDL.Type[];

@@ -622,7 +622,7 @@ export function setupNativePushListeners(
 export async function unregisterNativePush(userId: string): Promise<void> {
   if (usesDevIcpPush({ native: true })) {
     const { revokeDevIcpNativePush } = await import('@/live/icpNativePush');
-    await revokeDevIcpNativePush();
+    await revokeDevIcpNativePush(userId);
     return;
   }
   if (!isNativePlatform()) return;
