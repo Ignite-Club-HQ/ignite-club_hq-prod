@@ -32,7 +32,9 @@ jobs:
           export ICP_HOME="$RUNNER_TEMP/native-push-test-tools"
           node scripts/ensure-frontend-deps.mjs
           bun add -g ic-mops@3.5.1
-          node scripts/prefetch-test-icp-tools.mjs
+          # The pinned download helper expects the main-branch label.
+          # Scope that label to the downloader in this read-only replica job.
+          GITHUB_REF=refs/heads/main node scripts/prefetch-test-icp-tools.mjs
           (cd frontend && node node_modules/@dfinity/pic/postinstall.mjs)
           node --test frontend/scripts/removal-host-preflight.test.mjs frontend/scripts/removal-local-supervisor.test.mjs
       - name: Compile exact queue source and receipt policy (no deployment)
@@ -44,6 +46,8 @@ jobs:
           "$MOC" $(mops sources) -r test/nativeWakePolicy.test.mo
           "$MOC" $(mops sources) -r test/nativeRolloutPolicy.test.mo
           "$MOC" $(mops sources) -r test/appAdminAccess.test.mo
+          "$MOC" $(mops sources) -r test/updateReminderAccess.test.mo
+          "$MOC" $(mops sources) -r test/rewardNoticeKind.test.mo
           "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-queue.wasm" src/main.mo
           # PocketIC cannot allocate the OpenCloud range. Only this fixture
           # replaces the G1 principal with a known PocketIC-routable address.
