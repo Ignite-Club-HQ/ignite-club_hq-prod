@@ -98,7 +98,7 @@ async function substitutionPreview(contexts: readonly FeatureBackendContext[], a
   const descriptions = pairs.flatMap(({ playerOut, playerIn }) => {
     const off = playerOut?.name?.trim();
     const on = playerIn?.name?.trim();
-    return off && on && off !== 'Player' && on !== 'Player' && !isPitchNameRef(off) && !isPitchNameRef(on)
+    return off && on && off !== 'Player' && on !== 'Player' && ![off, on].some(isPitchNameRef)
       ? [`Player off: ${off.slice(0, 80)} · Player on: ${on.slice(0, 80)}`] : [];
   });
   return descriptions.join(' / ');
