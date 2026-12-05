@@ -491,6 +491,20 @@ export async function setLiveEventDuty(
   return saved;
 }
 
+export async function assignLiveEventDuty(ctx: FeatureBackendContext, input: {
+  eventId: string; slotId: string | null; previous: string | null; duty: string; assignee: string | null;
+}) {
+  const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
+  const assignee = input.assignee?.replace(/^principal:/, "") ?? null;
+  const receipt = await unwrapCandid(actor.update_event_duty_assignment(input.eventId, candidOpt(input.slotId),
+    candidOpt(input.previous), input.duty, candidOpt(assignee)), "Save duty assignment");
+  if (assignee && assignee !== input.previous) {
+    void unwrapCandid(actor.notify_duty_assigned(input.eventId, assignee), "Queue duty assigned")
+      .catch(() => console.warn("[duty-assigned alert] not queued"));
+  }
+  return receipt;
+}
+
 /**
  * Duty completion surface. The canister keys duties by (event, account), so
  * these only cover assigned duties — open duties with no assignee have no

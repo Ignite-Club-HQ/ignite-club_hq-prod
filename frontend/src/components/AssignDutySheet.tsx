@@ -25,6 +25,7 @@ interface AssignDutySheetProps {
   members: Member[];
   onAssign: (userId: string | null) => void;
   isPending: boolean;
+  saveError?: string;
 }
 
 export function AssignDutySheet({
@@ -35,6 +36,7 @@ export function AssignDutySheet({
   members,
   onAssign,
   isPending,
+  saveError,
 }: AssignDutySheetProps) {
   const [selectedUserId, setSelectedUserId] = useState<string | null>(currentAssignee);
 
@@ -153,6 +155,7 @@ export function AssignDutySheet({
           </div>
         </div>
 
+        {saveError && <p role="alert" className="px-4 text-sm text-destructive">{saveError}</p>}
         <ResponsiveDialogFooter className="gap-2 sm:gap-0">
           <Button
             variant="outline"
@@ -167,7 +170,7 @@ export function AssignDutySheet({
             className="flex-1 sm:flex-none"
           >
             {isPending && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-            Save Assignment
+            {isPending ? "Saving assignment…" : "Save Assignment"}
           </Button>
         </ResponsiveDialogFooter>
       </ResponsiveDialogContent>
