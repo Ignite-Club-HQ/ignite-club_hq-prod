@@ -6,7 +6,7 @@ import UserNotifications
 public final class IcpNativePreviewPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "IcpNativePreviewPlugin"
     public let jsName = "IcpForegroundPush"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "registerPreviewKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "retirePreviewKey", returnType: CAPPluginReturnPromise),
     ]
