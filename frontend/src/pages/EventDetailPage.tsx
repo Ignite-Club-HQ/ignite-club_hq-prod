@@ -20,6 +20,7 @@ import { Share } from "@capacitor/share";
 import { Capacitor } from "@capacitor/core";
 import { getShareUrl } from "@/lib/shareUtils";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useReturnToSchedule } from "@/features/events/scheduleEventNavigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { getEventTypeLabel } from "@/lib/eventTypeLabel";
@@ -145,6 +146,7 @@ export default function EventDetailPage() {
   // reads below, so these fall back to empty results in ICP mode.
   const isIcpAuthBackend = resolveAuthBackend() === "icp";
   const navigate = useNavigate();
+  const returnToSchedule = useReturnToSchedule();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedPersona = searchParams.get("persona");
   const localIcpPersona = requestedPersona && personas.includes(requestedPersona) ? requestedPersona : "member";
@@ -1982,7 +1984,7 @@ export default function EventDetailPage() {
         canManageEvent={canManageEvent}
         canSendReminders={canSendReminders}
         isLoadingHasTeamPro={isLoadingHasTeamPro}
-        onBack={() => navigate("/events")}
+        onBack={returnToSchedule}
         onShare={handleShareEvent}
         onEdit={() => navigate(`/events/${id}/edit`)}
         onSendReminders={() => setReminderDialogOpen(true)}
