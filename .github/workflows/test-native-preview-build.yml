@@ -1,4 +1,4 @@
-name: '[TEST] Build private native push preview receivers'
+name: "[TEST] Build private native push preview receivers"
 
 on:
   pull_request:

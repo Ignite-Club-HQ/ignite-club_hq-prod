@@ -38,10 +38,12 @@ jobs:
           "$MOC" $(mops sources) -r test/nativeRolloutPolicy.test.mo
           "$MOC" $(mops sources) -r test/appAdminAccess.test.mo
           "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-queue.wasm" src/main.mo
+          "$MOC" $(mops sources) -o "$RUNNER_TEMP/native-preview-relay.wasm" ../shared/test/nativeChatPreviewRelay.mo
       - name: Check disposable queue lifecycle without Firebase or live identities
         working-directory: frontend
         env:
           NOTIFICATION_QUEUE_WASM: ${{ runner.temp }}/native-push-queue.wasm
+          NATIVE_PREVIEW_RELAY_WASM: ${{ runner.temp }}/native-preview-relay.wasm
           NATIVE_PUSH_REPLICA_REPORT: ${{ runner.temp }}/native-push-replica.json
         run: |
           export POCKET_IC_BIN="$PWD/node_modules/@dfinity/pic/pocket-ic"

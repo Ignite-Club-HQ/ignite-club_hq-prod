@@ -801,7 +801,6 @@ export async function recordLiveChatNotifyBatch(
       input.preview,
       input.recipients,
       input.muteList,
-      [],
     ),
     "Record chat notify batch",
   );

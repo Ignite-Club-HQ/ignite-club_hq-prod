@@ -1187,11 +1187,16 @@ type Main =
        Err: text;
        Ok: vec Message;
      });
-   send_dm_vetkeys: (id: text, envelope: Envelope, native_previews:
-    opt vec Sealed) -> (variant {
-                          Err: text;
-                          Ok: Receipt;
-                        });
+   send_dm_vetkeys: (id: text, envelope: Envelope) ->
+    (variant {
+       Err: text;
+       Ok: Receipt;
+     });
+   send_dm_vetkeys_with_previews: (id: text, envelope: Envelope,
+    native_previews: vec Sealed) -> (variant {
+                                       Err: text;
+                                       Ok: Receipt;
+                                     });
    send_message: (conversation_id: text, body: text, idempotency_key:
     text, attachment: opt Attachment, reply_to_id: opt text) ->
     (variant {
@@ -1204,11 +1209,18 @@ type Main =
                 Ok: Message;
               });
    send_thread_message: (conversation: text, body: text, key: text,
-    attachment: opt Attachment, reply: opt text, mentions: vec principal,
-    native_previews: opt vec Sealed) -> (variant {
-                                           Err: text;
-                                           Ok: Message;
-                                         });
+    attachment: opt Attachment, reply: opt text, mentions: vec principal) ->
+    (variant {
+       Err: text;
+       Ok: Message;
+     });
+   send_thread_message_with_previews: (conversation: text, body: text, key:
+    text, attachment: opt Attachment, reply: opt text, mentions:
+    vec principal, native_previews: vec Sealed) ->
+    (variant {
+       Err: text;
+       Ok: Message;
+     });
    send_welcome_message: (body: text) -> (variant {
                                             Err: text;
                                             Ok: Message;

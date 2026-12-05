@@ -500,8 +500,10 @@ async function sendLiveMessageOnce(
     });
     const sealed = await previews;
     active();
-    sent = await unwrapCandid(actor.send_thread_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions,
-      sealed.length ? [sealed] : []), "Send encrypted message");
+    const result = sealed.length
+      ? actor.send_thread_message_with_previews(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions, sealed)
+      : actor.send_thread_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply, mentions);
+    sent = await unwrapCandid(result, "Send encrypted message");
   } else {
     sent = await unwrapCandid(actor.send_message(conversationId, safeBody, idempotencyKey, sealedAttachment, reply), "Send message");
   }

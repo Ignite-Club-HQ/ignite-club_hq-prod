@@ -8,7 +8,7 @@ export { DmAccessError } from "./encryptedDmContent";
 
 export type VetKeysMessagingService = ActorCalls<_SERVICE,
   "send_dm_vetkeys" | "read_dm_vetkeys" | "read_dm_vetkeys_message" | "set_dm_vetkeys_reaction" | "read_dm_vetkeys_reactions"> &
-  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule' | 'plan_native_chat_preview'>>;
+  Partial<ActorCalls<_SERVICE, 'schedule_account_dm' | 'read_my_account_dm_schedule' | 'list_my_account_dm_schedules' | 'cancel_account_dm_schedule' | 'plan_native_chat_preview' | 'send_dm_vetkeys_with_previews'>>;
 type Cursor = Parameters<VetKeysMessagingService["read_dm_vetkeys"]>[1];
 type Envelope = Parameters<VetKeysMessagingService["send_dm_vetkeys"]>[1] & { nativePreviews?: SealedNativePreview[] };
 type Reply<T> = { Ok: T } | { Err: string };
@@ -90,7 +90,9 @@ export class VetKeysDmTransport {
 
   async send(envelope: Envelope): Promise<EncryptedDmMessage> {
     const { nativePreviews, ...message } = envelope;
-    const receipt = unwrap(await this.service.send_dm_vetkeys(this.conversation, message, nativePreviews?.length ? [nativePreviews] : []));
+    const receipt = unwrap(await (nativePreviews?.length && this.service.send_dm_vetkeys_with_previews
+      ? this.service.send_dm_vetkeys_with_previews(this.conversation, message, nativePreviews)
+      : this.service.send_dm_vetkeys(this.conversation, message)));
     if (receipt.sender.toText() !== this.keys.account || receipt.envelope.message_id !== envelope.message_id ||
         receipt.envelope.version !== envelope.version || receipt.envelope.ciphertext.length !== envelope.ciphertext.length ||
         !receipt.envelope.ciphertext.every((value, index) => value === envelope.ciphertext[index])) {

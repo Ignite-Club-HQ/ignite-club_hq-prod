@@ -1376,7 +1376,14 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    send_dm_vetkeys(id: string, envelope: Envelope, native_previews: Array<Sealed> | null): Promise<{
+    send_dm_vetkeys(id: string, envelope: Envelope): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    send_dm_vetkeys_with_previews(id: string, envelope: Envelope, native_previews: Array<Sealed>): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
     } | {
@@ -1397,7 +1404,14 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    send_thread_message(conversation: string, body: string, key: string, attachment: Attachment | null, reply: string | null, mentions: Array<Principal>, native_previews: Array<Sealed> | null): Promise<{
+    send_thread_message(conversation: string, body: string, key: string, attachment: Attachment | null, reply: string | null, mentions: Array<Principal>): Promise<{
+        __kind__: "Ok";
+        Ok: Message;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    send_thread_message_with_previews(conversation: string, body: string, key: string, attachment: Attachment | null, reply: string | null, mentions: Array<Principal>, native_previews: Array<Sealed>): Promise<{
         __kind__: "Ok";
         Ok: Message;
     } | {
@@ -1973,7 +1987,7 @@ export enum Status {
 }
 export interface messaging_domainInterface extends MainInterface {
 }
-import type { Attachment as _Attachment, AttachmentMetadata as _AttachmentMetadata, Batch as _Batch, BroadcastResult as _BroadcastResult, CanisterOutputCertifiedMessages as _CanisterOutputCertifiedMessages, CanisterWsCloseResult as _CanisterWsCloseResult, CanisterWsGetMessagesResult as _CanisterWsGetMessagesResult, CanisterWsMessageResult as _CanisterWsMessageResult, CanisterWsOpenResult as _CanisterWsOpenResult, ChatPhotoReminderResult as _ChatPhotoReminderResult, ChatPhotoReminderRunResult as _ChatPhotoReminderRunResult, ClubDmSettings as _ClubDmSettings, ClubMembership as _ClubMembership, ClubUnreadSummary as _ClubUnreadSummary, CompetitionAdmin as _CompetitionAdmin, Configuration as _Configuration, ContentReport as _ContentReport, Conversation as _Conversation, Cursor as _Cursor, DmAudiencePlanResult as _DmAudiencePlanResult, DmAudienceWrapResult as _DmAudienceWrapResult, DmLink as _DmLink, ForwardRecord as _ForwardRecord, GroupMetadata as _GroupMetadata, GroupRole as _GroupRole, GroupSummary as _GroupSummary, JoinRequest as _JoinRequest, LinkPreview as _LinkPreview, Message as _Message, MessagePage as _MessagePage, MessageWithReactions as _MessageWithReactions, MutePreference as _MutePreference, OnlineUser as _OnlineUser, Page as _Page, Page__1 as _Page__1, PersonalWrap as _PersonalWrap, PinnedMessage as _PinnedMessage, Plan as _Plan, Poll as _Poll, PollResults as _PollResults, PollVote as _PollVote, Reaction as _Reaction, ReactionSummary as _ReactionSummary, RecapConfig as _RecapConfig, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3, Receipt__4 as _Receipt__4, RecentConversation as _RecentConversation, Recipient as _Recipient, Reference as _Reference, RoleGrant as _RoleGrant, Row as _Row, ScheduledMessage as _ScheduledMessage, Sealed as _Sealed, Settings as _Settings, State as _State, Status as _Status, TypingPing as _TypingPing, TypingUser as _TypingUser, Unread as _Unread, UserMessagingSettings as _UserMessagingSettings, WsAppMessage as _WsAppMessage } from "./declarations/messaging_domain.did";
+import type { Attachment as _Attachment, AttachmentMetadata as _AttachmentMetadata, Batch as _Batch, BroadcastResult as _BroadcastResult, CanisterOutputCertifiedMessages as _CanisterOutputCertifiedMessages, CanisterWsCloseResult as _CanisterWsCloseResult, CanisterWsGetMessagesResult as _CanisterWsGetMessagesResult, CanisterWsMessageResult as _CanisterWsMessageResult, CanisterWsOpenResult as _CanisterWsOpenResult, ChatPhotoReminderResult as _ChatPhotoReminderResult, ChatPhotoReminderRunResult as _ChatPhotoReminderRunResult, ClubDmSettings as _ClubDmSettings, ClubMembership as _ClubMembership, ClubUnreadSummary as _ClubUnreadSummary, CompetitionAdmin as _CompetitionAdmin, Configuration as _Configuration, ContentReport as _ContentReport, Conversation as _Conversation, Cursor as _Cursor, DmAudiencePlanResult as _DmAudiencePlanResult, DmAudienceWrapResult as _DmAudienceWrapResult, DmLink as _DmLink, ForwardRecord as _ForwardRecord, GroupMetadata as _GroupMetadata, GroupRole as _GroupRole, GroupSummary as _GroupSummary, JoinRequest as _JoinRequest, LinkPreview as _LinkPreview, Message as _Message, MessagePage as _MessagePage, MessageWithReactions as _MessageWithReactions, MutePreference as _MutePreference, OnlineUser as _OnlineUser, Page as _Page, Page__1 as _Page__1, PersonalWrap as _PersonalWrap, PinnedMessage as _PinnedMessage, Plan as _Plan, Poll as _Poll, PollResults as _PollResults, PollVote as _PollVote, Reaction as _Reaction, ReactionSummary as _ReactionSummary, RecapConfig as _RecapConfig, Receipt as _Receipt, Receipt__1 as _Receipt__1, Receipt__2 as _Receipt__2, Receipt__3 as _Receipt__3, Receipt__4 as _Receipt__4, RecentConversation as _RecentConversation, Recipient as _Recipient, Reference as _Reference, RoleGrant as _RoleGrant, Row as _Row, ScheduledMessage as _ScheduledMessage, Settings as _Settings, State as _State, Status as _Status, TypingPing as _TypingPing, TypingUser as _TypingUser, Unread as _Unread, UserMessagingSettings as _UserMessagingSettings, WsAppMessage as _WsAppMessage } from "./declarations/messaging_domain.did";
 export class Messaging_domain implements messaging_domainInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async activate_private_name_preparation(arg0: Request): Promise<{
@@ -3669,15 +3683,25 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.search_messages(arg0, arg1, arg2);
         return from_candid_variant_n122(result);
     }
-    async send_dm_vetkeys(arg0: string, arg1: Envelope, arg2: Array<Sealed> | null): Promise<{
+    async send_dm_vetkeys(arg0: string, arg1: Envelope): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.send_dm_vetkeys(arg0, arg1, to_candid_opt_n156(arg2));
-        return from_candid_variant_n157(result);
+        const result = await this.actor.send_dm_vetkeys(arg0, arg1);
+        return from_candid_variant_n156(result);
+    }
+    async send_dm_vetkeys_with_previews(arg0: string, arg1: Envelope, arg2: Array<Sealed>): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_dm_vetkeys_with_previews(arg0, arg1, arg2);
+        return from_candid_variant_n156(result);
     }
     async send_message(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null): Promise<{
         __kind__: "Ok";
@@ -3699,14 +3723,24 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.send_system_message(arg0, arg1, arg2);
         return from_candid_variant_n18(result);
     }
-    async send_thread_message(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null, arg5: Array<Principal>, arg6: Array<Sealed> | null): Promise<{
+    async send_thread_message(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null, arg5: Array<Principal>): Promise<{
         __kind__: "Ok";
         Ok: Message;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.send_thread_message(arg0, arg1, arg2, to_candid_opt_n24(arg3), to_candid_opt_n12(arg4), arg5, to_candid_opt_n156(arg6));
+        const result = await this.actor.send_thread_message(arg0, arg1, arg2, to_candid_opt_n24(arg3), to_candid_opt_n12(arg4), arg5);
+        return from_candid_variant_n18(result);
+    }
+    async send_thread_message_with_previews(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null, arg5: Array<Principal>, arg6: Array<Sealed>): Promise<{
+        __kind__: "Ok";
+        Ok: Message;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_thread_message_with_previews(arg0, arg1, arg2, to_candid_opt_n24(arg3), to_candid_opt_n12(arg4), arg5, arg6);
         return from_candid_variant_n18(result);
     }
     async send_welcome_message(arg0: string): Promise<{
@@ -3810,7 +3844,7 @@ export class Messaging_domain implements messaging_domainInterface {
         Conflict: null;
     }> {
         const result = await this.actor.set_dm_vetkeys_reaction(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n158(result);
+        return from_candid_variant_n157(result);
     }
     async set_group_join_policy(arg0: string, arg1: string, arg2: string | null): Promise<{
         __kind__: "Ok";
@@ -3859,7 +3893,7 @@ export class Messaging_domain implements messaging_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_recap_config(to_candid_opt_n159(arg0));
+        const result = await this.actor.set_recap_config(to_candid_opt_n158(arg0));
         return from_candid_variant_n1(result);
     }
     async set_transfer_fence(arg0: string, arg1: boolean): Promise<{
@@ -3999,7 +4033,7 @@ export class Messaging_domain implements messaging_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.update_group(arg0, to_candid_opt_n12(arg1), to_candid_opt_n12(arg2), to_candid_opt_n12(arg3), to_candid_opt_n160(arg4));
+        const result = await this.actor.update_group(arg0, to_candid_opt_n12(arg1), to_candid_opt_n12(arg2), to_candid_opt_n12(arg3), to_candid_opt_n159(arg4));
         return from_candid_variant_n2(result);
     }
     async update_message(arg0: string, arg1: string): Promise<{
@@ -4052,19 +4086,19 @@ export class Messaging_domain implements messaging_domainInterface {
     }
     async ws_close(arg0: CanisterWsCloseArguments): Promise<CanisterWsCloseResult> {
         const result = await this.actor.ws_close(arg0);
-        return from_candid_CanisterWsCloseResult_n161(result);
+        return from_candid_CanisterWsCloseResult_n160(result);
     }
     async ws_get_messages(arg0: CanisterWsGetMessagesArguments): Promise<CanisterWsGetMessagesResult> {
         const result = await this.actor.ws_get_messages(arg0);
-        return from_candid_CanisterWsGetMessagesResult_n162(result);
+        return from_candid_CanisterWsGetMessagesResult_n161(result);
     }
     async ws_message(arg0: CanisterWsMessageArguments, arg1: WsAppMessage | null): Promise<CanisterWsMessageResult> {
-        const result = await this.actor.ws_message(arg0, to_candid_opt_n164(arg1));
-        return from_candid_CanisterWsMessageResult_n167(result);
+        const result = await this.actor.ws_message(arg0, to_candid_opt_n163(arg1));
+        return from_candid_CanisterWsMessageResult_n166(result);
     }
     async ws_open(arg0: CanisterWsOpenArguments): Promise<CanisterWsOpenResult> {
         const result = await this.actor.ws_open(arg0);
-        return from_candid_CanisterWsOpenResult_n168(result);
+        return from_candid_CanisterWsOpenResult_n167(result);
     }
 }
 function from_candid_AttachmentMetadata_n45(value: _AttachmentMetadata): AttachmentMetadata {
@@ -4073,16 +4107,16 @@ function from_candid_AttachmentMetadata_n45(value: _AttachmentMetadata): Attachm
 function from_candid_Attachment_n22(value: _Attachment): Attachment {
     return from_candid_record_n23(value);
 }
-function from_candid_CanisterWsCloseResult_n161(value: _CanisterWsCloseResult): CanisterWsCloseResult {
+function from_candid_CanisterWsCloseResult_n160(value: _CanisterWsCloseResult): CanisterWsCloseResult {
     return from_candid_variant_n1(value);
 }
-function from_candid_CanisterWsGetMessagesResult_n162(value: _CanisterWsGetMessagesResult): CanisterWsGetMessagesResult {
-    return from_candid_variant_n163(value);
+function from_candid_CanisterWsGetMessagesResult_n161(value: _CanisterWsGetMessagesResult): CanisterWsGetMessagesResult {
+    return from_candid_variant_n162(value);
 }
-function from_candid_CanisterWsMessageResult_n167(value: _CanisterWsMessageResult): CanisterWsMessageResult {
+function from_candid_CanisterWsMessageResult_n166(value: _CanisterWsMessageResult): CanisterWsMessageResult {
     return from_candid_variant_n1(value);
 }
-function from_candid_CanisterWsOpenResult_n168(value: _CanisterWsOpenResult): CanisterWsOpenResult {
+function from_candid_CanisterWsOpenResult_n167(value: _CanisterWsOpenResult): CanisterWsOpenResult {
     return from_candid_variant_n1(value);
 }
 function from_candid_ChatPhotoReminderResult_n154(value: _ChatPhotoReminderResult): ChatPhotoReminderResult {
@@ -5428,7 +5462,7 @@ function from_candid_variant_n155(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n157(value: {
+function from_candid_variant_n156(value: {
     Ok: _Receipt;
 } | {
     Err: string;
@@ -5447,7 +5481,7 @@ function from_candid_variant_n157(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n158(value: {
+function from_candid_variant_n157(value: {
     Ok: _Row;
 } | {
     Err: string;
@@ -5493,7 +5527,7 @@ function from_candid_variant_n16(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n163(value: {
+function from_candid_variant_n162(value: {
     Ok: _CanisterOutputCertifiedMessages;
 } | {
     Err: string;
@@ -6241,8 +6275,8 @@ function to_candid_Attachment_n25(value: Attachment): _Attachment {
 function to_candid_Cursor_n133(value: Cursor): _Cursor {
     return to_candid_variant_n134(value);
 }
-function to_candid_WsAppMessage_n165(value: WsAppMessage): _WsAppMessage {
-    return to_candid_variant_n166(value);
+function to_candid_WsAppMessage_n164(value: WsAppMessage): _WsAppMessage {
+    return to_candid_variant_n165(value);
 }
 function to_candid_opt_n12(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
@@ -6250,17 +6284,14 @@ function to_candid_opt_n12(value: string | null): [] | [string] {
 function to_candid_opt_n125(value: bigint | null): [] | [bigint] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n156(value: Array<Sealed> | null): [] | [Array<_Sealed>] {
+function to_candid_opt_n158(value: RecapConfig | null): [] | [_RecapConfig] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n159(value: RecapConfig | null): [] | [_RecapConfig] {
+function to_candid_opt_n159(value: boolean | null): [] | [boolean] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n160(value: boolean | null): [] | [boolean] {
-    return value === null ? candid_none() : candid_some(value);
-}
-function to_candid_opt_n164(value: WsAppMessage | null): [] | [_WsAppMessage] {
-    return value === null ? candid_none() : candid_some(to_candid_WsAppMessage_n165(value));
+function to_candid_opt_n163(value: WsAppMessage | null): [] | [_WsAppMessage] {
+    return value === null ? candid_none() : candid_some(to_candid_WsAppMessage_n164(value));
 }
 function to_candid_opt_n24(value: Attachment | null): [] | [_Attachment] {
     return value === null ? candid_none() : candid_some(to_candid_Attachment_n25(value));
@@ -6307,7 +6338,7 @@ function to_candid_variant_n134(value: {
         before: value.before
     } : value;
 }
-function to_candid_variant_n166(value: {
+function to_candid_variant_n165(value: {
     __kind__: "chat_poke";
     chat_poke: {
         conversation_id: string;

@@ -281,6 +281,10 @@ export interface Main {
       { 'Err' : string }
   >,
   'record_chat_notify_batch' : ActorMethod<
+    [string, string, string, string, Array<string>, Array<string>],
+    ChatNotifyBatchResult
+  >,
+  'record_chat_notify_batch_with_previews' : ActorMethod<
     [
       string,
       string,
@@ -288,7 +292,8 @@ export interface Main {
       string,
       Array<string>,
       Array<string>,
-      [] | [{ 'rows' : Array<Sealed>, 'binding' : string }],
+      string,
+      Array<Sealed>,
     ],
     ChatNotifyBatchResult
   >,

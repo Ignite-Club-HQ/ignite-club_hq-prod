@@ -1045,7 +1045,12 @@ export interface Main {
       { 'Err' : string }
   >,
   'send_dm_vetkeys' : ActorMethod<
-    [string, Envelope, [] | [Array<Sealed>]],
+    [string, Envelope],
+    { 'Ok' : Receipt } |
+      { 'Err' : string }
+  >,
+  'send_dm_vetkeys_with_previews' : ActorMethod<
+    [string, Envelope, Array<Sealed>],
     { 'Ok' : Receipt } |
       { 'Err' : string }
   >,
@@ -1067,7 +1072,19 @@ export interface Main {
       [] | [Attachment],
       [] | [string],
       Array<Principal>,
-      [] | [Array<Sealed>],
+    ],
+    { 'Ok' : Message } |
+      { 'Err' : string }
+  >,
+  'send_thread_message_with_previews' : ActorMethod<
+    [
+      string,
+      string,
+      string,
+      [] | [Attachment],
+      [] | [string],
+      Array<Principal>,
+      Array<Sealed>,
     ],
     { 'Ok' : Message } |
       { 'Err' : string }

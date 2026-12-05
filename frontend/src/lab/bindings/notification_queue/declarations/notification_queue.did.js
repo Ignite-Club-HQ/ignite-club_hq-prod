@@ -219,14 +219,14 @@ export const idlFactory = ({ IDL }) => {
     'request' : Request,
     'receiver' : IDL.Principal,
   });
+  const ChatNotifyBatchResult = IDL.Variant({
+    'Ok' : IDL.Nat16,
+    'Err' : IDL.Text,
+  });
   const Sealed = IDL.Record({
     'public_key' : IDL.Text,
     'recipient' : IDL.Text,
     'payload' : IDL.Text,
-  });
-  const ChatNotifyBatchResult = IDL.Variant({
-    'Ok' : IDL.Nat16,
-    'Err' : IDL.Text,
   });
   const DigestResult = IDL.Variant({ 'Ok' : DigestItem, 'Err' : IDL.Text });
   const Delivery = IDL.Record({ 'binding' : IDL.Text, 'payload' : IDL.Text });
@@ -590,9 +590,20 @@ export const idlFactory = ({ IDL }) => {
           IDL.Text,
           IDL.Vec(IDL.Text),
           IDL.Vec(IDL.Text),
-          IDL.Opt(
-            IDL.Record({ 'rows' : IDL.Vec(Sealed), 'binding' : IDL.Text })
-          ),
+        ],
+        [ChatNotifyBatchResult],
+        [],
+      ),
+    'record_chat_notify_batch_with_previews' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Vec(IDL.Text),
+          IDL.Vec(IDL.Text),
+          IDL.Text,
+          IDL.Vec(Sealed),
         ],
         [ChatNotifyBatchResult],
         [],

@@ -70,6 +70,7 @@ extension_target.build_configurations.each do |config|
     'PRODUCT_BUNDLE_IDENTIFIER' => extension_id, 'INFOPLIST_FILE' => "#{target_name}/Info.plist",
     'GENERATE_INFOPLIST_FILE' => 'NO', 'CODE_SIGN_ENTITLEMENTS' => "#{target_name}/Service.entitlements",
     'APPLICATION_EXTENSION_API_ONLY' => 'YES', 'SKIP_INSTALL' => 'YES', 'SWIFT_VERSION' => '5.0',
+    'PRODUCT_NAME' => target_name,
     'CURRENT_PROJECT_VERSION' => '1', 'MARKETING_VERSION' => '1.0', 'VERSIONING_SYSTEM' => 'apple-generic'
   })
   config.build_settings['DEVELOPMENT_TEAM'] = profile['TeamIdentifier'].first if profile

@@ -1777,8 +1777,22 @@ persistent actor class Main(governorInit : Principal) = this {
     preview : Text,
     recipients : [Text],
     mute_list : [Text],
-    sealed_preview : ?{ binding : Text; rows : [NativeChatPreview.Sealed] },
   ) : async Types.ChatNotifyBatchResult {
+    await* recordChatNotifyBatch(caller, message_id, conversation_id, sender, preview, recipients, mute_list, null)
+  };
+
+  public shared ({ caller }) func record_chat_notify_batch_with_previews(
+    message_id : Text, conversation_id : Text, sender : Text, preview : Text, recipients : [Text], mute_list : [Text],
+    binding : Text, sealed : [NativeChatPreview.Sealed],
+  ) : async Types.ChatNotifyBatchResult {
+    if (messagingDomainCanister != ?caller or caller == Principal.anonymous()) return #Err("Messaging authority required");
+    await* recordChatNotifyBatch(caller, message_id, conversation_id, sender, preview, recipients, mute_list, ?{ binding; rows = sealed })
+  };
+
+  func recordChatNotifyBatch(
+    caller : Principal, message_id : Text, conversation_id : Text, sender : Text, preview : Text, recipients : [Text], mute_list : [Text],
+    sealed_preview : ?{ binding : Text; rows : [NativeChatPreview.Sealed] },
+  ) : async* Types.ChatNotifyBatchResult {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
@@ -1817,6 +1831,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let title = if (senderName == "") chatName else if (chatName == "") senderName else senderName # " · " # chatName;
     let storedBody = if (title == "") text else title # "\u{1F}" # text;
     let allowedRecipients = do { let removalReply = await eligibleUsers(recipients); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
+    if (fromMessagingDomain and messagingDomainCanister != ?caller) return #Err("Messaging authority changed");
     if (chatMessageProcessed(message_id)) return #Ok(0);
     var created : Nat16 = 0;
     for (recipient in recipients.values()) {
