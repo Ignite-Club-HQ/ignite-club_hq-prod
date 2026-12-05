@@ -378,6 +378,16 @@ persistent actor class Main(governorInit : Principal) = this {
     not reserved or clubDomainCanister == ?caller
   };
 
+  // The event canister owns the boundary and routes it through its club.
+  // Reserve its idempotency namespace so arbitrary browser rows cannot
+  // impersonate a milestone or consume a real notice's key.
+  func pitchBoundaryWriteAllowed(kind : Text, id : Text, key : Text, caller : Principal) : Bool {
+    let reserved = kind == "pitch_board_half_time" or kind == "pitch_board_full_time" or
+      Text.startsWith(id, #text "pitch_board_half_time-") or Text.startsWith(id, #text "pitch_board_full_time-") or
+      Text.startsWith(key, #text "pitch_board_half_time-") or Text.startsWith(key, #text "pitch_board_full_time-");
+    not reserved or clubDomainCanister == ?caller
+  };
+
   func valid(value : Text) : Bool { value != "" };
 
   func findIndex(id : Text) : ?Nat {
@@ -622,6 +632,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (trustedClubNoticeKind(kind) or Text.startsWith(key, #text "trusted-membership:") or Text.startsWith(id, #text "trusted-membership:")) return #Err("Use the trusted club notice relay");
     if (openCloudProdNativeQueue and prodNativeKind(kind) and not trustedService and not UpdateReminderAccess.protectedKind(kind)) return #Err("Trusted notification authority required");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
+    if (not pitchBoundaryWriteAllowed(kind, id, key, caller)) return #Err("Trusted Pitch Board boundary required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply" or kind == "comment_reaction") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
@@ -639,6 +650,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Notification scope changed");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Event invitation authority changed");
+    if (not pitchBoundaryWriteAllowed(kind, id, key, caller)) return #Err("Trusted Pitch Board boundary required");
     let allowed = if (openCloudProdNativeQueue and prodNativeKind(kind)) {
       try { (await usersWithPreferences([user], kind)).size() != 0 } catch (_) { return #Err("Notification preferences unavailable") }
     } else true;
@@ -694,6 +706,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if ((trustedClubNoticeKind(kind) or Text.startsWith(key_prefix, #text "trusted-membership:")) and clubDomainCanister != ?caller) return #Err("Trusted club notice relay required");
     if (openCloudProdNativeQueue and prodNativeKind(kind) and not trustedService and not Text.startsWith(kind, #text "pitch_board_") and not UpdateReminderAccess.protectedKind(kind)) return #Err("Trusted notification authority required");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");
+    if (not pitchBoundaryWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted Pitch Board boundary required");
     if (kind == "competition_broadcast") return #Err("Use trusted competition broadcast relay");
     if ((kind == "photo_uploaded" or kind == "photo_comment" or kind == "photo_reaction" or kind == "comment_reply" or kind == "comment_reaction") and clubDomainCanister != ?caller) return #Err("Trusted gallery relay required");
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
@@ -748,6 +761,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not trustedService) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     if (isFenced(club)) return #Err("Notification scope changed");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Event invitation authority changed");
+    if (not pitchBoundaryWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted Pitch Board boundary required");
     if (openCloudProdNativeQueue and Text.startsWith(kind, #text "pitch_board_") and not trustedService) {
       if (kind != "pitch_board_substitution" and kind != "pitch_board_formation" and kind != "pitch_board_team_size") return #Err("Trusted Pitch Board event required");
       let destination = related_id ?? return #Err("Board is required");
