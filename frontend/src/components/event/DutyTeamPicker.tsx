@@ -5,6 +5,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
+import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
+import { writeOnce } from "@/live/clubScope";
 
 const NO_TEAM = "__no_team__";
 
@@ -135,8 +137,10 @@ export function EventDutyTeamAssignment({
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
+  const [pending, setPending] = useState<{ eventId: string; teamId: string | null } | null>(null);
+  const key = ["event-duty-team", eventId] as const;
   const { data: teamId = null } = useQuery({
-    queryKey: ["event-duty-team", eventId],
+    queryKey: key,
     queryFn: async () => withFeatureBackend("events", {
       supabase: async () => {
         const { data, error } = await supabase
@@ -151,31 +155,40 @@ export function EventDutyTeamAssignment({
         const { getLiveEventDutyTeam } = await import("@/live/features/events");
         return getLiveEventDutyTeam(ctx, eventId);
       },
-    }, { eventId: eventId }),
+    }, { clubId, eventId }),
   });
 
   const update = async (nextTeamId: string | null) => {
+    if (saving) return;
     setSaving(true);
+    const icp = isFeatureRoutedToIcp("events");
+    if (icp) setPending({ eventId, teamId: nextTeamId });
     try {
-      await withFeatureBackend("events", {
+      const savedOnIcp = await withFeatureBackend("events", {
         supabase: async () => {
           const { error } = await supabase
             .from("events")
             .update({ duty_team_id: nextTeamId })
             .eq("id", eventId);
           if (error) throw error;
+          return false;
         },
         icp: async (ctx) => {
           const { setLiveEventDutyTeam } = await import("@/live/features/events");
           await setLiveEventDutyTeam(ctx, eventId, nextTeamId);
+          return true;
         },
-      }, { eventId: eventId });
-      await queryClient.invalidateQueries({ queryKey: ["event-duty-team", eventId] });
+      }, icp ? writeOnce({ clubId, eventId }) : { eventId });
+      if (savedOnIcp) {
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        queryClient.setQueryData(key, nextTeamId);
+      } else await queryClient.invalidateQueries({ queryKey: key });
       toast({ title: "Duty team updated" });
     } catch (error) {
       toast({ title: "Could not update duty team", description: error instanceof Error ? error.message : "Update failed", variant: "destructive" });
     } finally {
       setSaving(false);
+      setPending(null);
     }
   };
 
@@ -183,10 +196,11 @@ export function EventDutyTeamAssignment({
   return (
     <section className="space-y-2">
       {canEdit ? (
-        <DutyTeamPicker clubId={clubId} teamId={eventTeamId} targetTeamIds={targetTeamIds} value={teamId} onChange={update} disabled={saving} />
+        <DutyTeamPicker clubId={clubId} teamId={eventTeamId} targetTeamIds={targetTeamIds} value={pending?.eventId === eventId ? pending.teamId : teamId} onChange={update} disabled={saving} />
       ) : (
         <DutyTeamPicker clubId={clubId} value={teamId} onChange={() => undefined} readOnly />
       )}
+      {pending?.eventId === eventId && <p role="status" className="text-xs text-muted-foreground">Saving duty team…</p>}
     </section>
   );
 }
