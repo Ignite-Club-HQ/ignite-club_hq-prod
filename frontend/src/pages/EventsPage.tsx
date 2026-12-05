@@ -1,7 +1,6 @@
 import { getIcpScheduleView, setIcpScheduleView } from '@/lib/scheduleViewPreference';
 import { readDiscoveredMiniLeagues } from "@/live/accountDiscovery";
 import { readMiniLeagueInScope } from "@/live/miniLeagueRouting";
-import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { mergeMemberships } from "@/live/membershipMerge";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
@@ -63,84 +62,17 @@ import { ClubDaySummary } from "@/components/events/ClubDaySummary";
 import { SponsorOrAdCarousel } from "@/components/SponsorOrAdCarousel";
 import { fetchViewableCompetitionMatchIds, makeCompetitionFixtureVisibility } from "@/features/events/competitionFixtureVisibility";
 import { readScheduleEvents } from "@/features/events/scheduleReadRepository";
-import { filterVisibleScheduleEvents } from "@/features/events/scheduleVisibilityPolicy";
+import { filterVisibleScheduleEvents, parseScheduleEntityFilter } from "@/features/events/scheduleVisibilityPolicy";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { listLiveMiniLeaguesByClub, getLiveMiniLeague } from "@/live/features/miniLeagues";
 import { getLiveAccountRosterScope } from "@/live/features/events";
-import { getLiveMyRoleGrants } from "@/live/features/membership";
-import { getLiveClubProfile, getLiveTeam, listLiveTeams } from "@/live/features/club";
+import { readIcpScheduleMemberships } from "@/live/scheduleMemberships";
+import { getLiveClubProfile, getLiveTeam } from "@/live/features/club";
 import { loadScheduleFixtures, type FixtureSnapshot } from "@/live/scheduleFixtures";
 import { withReadDeadline } from "@/live/readDeadline";
 import { loadMemberSchedule, type MemberScheduleSnapshot } from "@/live/scheduleMembers";
 import { scheduleRefreshIssue } from "@/features/events/scheduleRefreshIssue";
 import { retryScheduleRefresh } from "@/features/events/retryScheduleRefresh";
-
-/** Derive the memberships shape the schedule filters need from the caller's
- * club_domain role grants + events_domain roster scope (live ICP path).
- * The Supabase path queries user_roles with a UUID — an II principal is not
- * a UUID, so in ICP mode that query errors and the schedule spinner never
- * clears. */
-async function getLiveEventMemberships(
-  ctx: import("@/live/featureRouter").FeatureBackendContext,
-  accountId: string,
-) {
-  // Independent lookups run together instead of one after another.
-  const scopePromise = withReadDeadline(readContentInScope(ctx, 'events', { memberGroups: true, merge: (parts: Array<{ teamIds: string[]; clubIds: string[]; childIds: string[] }>) => ({
-    teamIds: [...new Set(parts.flatMap(p => p.teamIds))], clubIds: [...new Set(parts.flatMap(p => p.clubIds))], childIds: [...new Set(parts.flatMap(p => p.childIds))],
-  }) }, scoped => getLiveAccountRosterScope(scoped, accountId)), 'Schedule roster').catch(() => ({
-    teamIds: [] as string[],
-    clubIds: [] as string[],
-    childIds: [] as string[],
-  }));
-  // Independent league discovery is owned by a separate query below; club events never wait for it.
-  const grants = await withReadDeadline(getLiveMyRoleGrants(ctx), 'Schedule memberships');
-  const roles = grants.map((g) => ({
-    club_id: (g.club[0] ?? null) as string | null,
-    team_id: (g.team[0] ?? null) as string | null,
-    role: g.role as string,
-  }));
-  const teamIds = Array.from(new Set(roles.filter((r) => r.team_id).map((r) => r.team_id as string)));
-  const clubIds = new Set(roles.filter((r) => r.club_id).map((r) => r.club_id as string));
-  const clubAdminClubIds = new Set(
-    roles.filter((r) => r.club_id && (r.role === "club_admin" || r.role === "app_admin")).map((r) => r.club_id as string),
-  );
-  const leagueAdminClubIds = new Set(
-    roles.filter((r) => r.club_id && (r.role === "league_admin" || r.role === "app_admin")).map((r) => r.club_id as string),
-  );
-  const isAppAdmin = roles.some((r) => r.role === "app_admin");
-
-  // Roster/attendance-derived scope (parent of a child on a team) — best
-  // effort, matching the Supabase child_guardians/children leg.
-  const scope = await scopePromise;
-  scope.teamIds.forEach((t) => { if (!teamIds.includes(t)) teamIds.push(t); });
-  scope.clubIds.forEach((c) => clubIds.add(c));
-
-  // Team grants/roster rows whose club isn't known yet — resolve via the team.
-  await Promise.all(
-    teamIds.map(async (teamId) => {
-      // A role's own club/team pair already establishes this relationship.
-      // Do not repeat owner discovery and a team fetch for those grants.
-      if (roles.some(role => role.team_id === teamId && role.club_id)) return;
-      try {
-        const teamOpt = await withReadDeadline(readMembershipInScope(ctx, { teamId }, (scoped) => getLiveTeam(scoped, teamId)), 'Schedule team');
-        const clubId = (teamOpt as any)?.[0]?.club_id as string | undefined;
-        if (clubId) clubIds.add(clubId);
-      } catch { /* best effort */ }
-    }),
-  );
-
-  const miniLeagueIds: string[] = [];
-
-  return {
-    roles,
-    teamIds,
-    clubIds: Array.from(clubIds),
-    clubAdminClubIds: Array.from(clubAdminClubIds),
-    leagueAdminClubIds: Array.from(leagueAdminClubIds),
-    miniLeagueIds,
-    isAppAdmin,
-  };
-}
 
 type EventType = "game" | "training" | "social";
 
@@ -316,109 +248,6 @@ export default function EventsPage() {
     console.warn(`[ScheduleDiag] ${step}`, { t: new Date().toISOString(), userId: user?.id, ...extra });
   };
 
-  // Fetch user's clubs (clubs they are members of)
-  const { data: userClubs } = useQuery({
-    queryKey: ["user-clubs-for-filter", useIcpLab ? "icp" : "supabase", user?.id, localIcpPersona],
-    queryFn: async () => {
-      if (useIcpLab) {
-        return fixtureData.getLocalLabClubList();
-      }
-
-      // Live ICP mode: the Supabase user_roles query below keys on a UUID and
-      // rejects an II principal, so resolve clubs from the canisters instead.
-      if (isIcpAuthBackend) {
-        return withFeatureBackend("membership", {
-          supabase: async () => { throw new Error("unreachable"); },
-          icp: async (ctx) => {
-            const memberships = await getLiveEventMemberships(ctx, user!.id);
-            const clubs = await Promise.all(
-              memberships.clubIds.map(async (clubId) => {
-                try {
-                  const profileOpt = await withReadDeadline(readMembershipInScope(ctx, { clubId }, (scoped) => getLiveClubProfile(scoped, clubId)), 'Schedule club label');
-                  const profile = (profileOpt as any)?.[0] as { name?: string; sport?: string[] } | undefined;
-                  return { id: clubId, name: profile?.name ?? "Club", sport: (profile?.sport?.[0] ?? null) as string | null };
-                } catch {
-                  return { id: clubId, name: "Club", sport: null as string | null };
-                }
-              }),
-            );
-            return clubs.sort((a, b) => a.name.localeCompare(b.name));
-          },
-        }, { shared: 'person' });
-      }
-
-      const start = performance.now();
-      diagLog("userClubs:start");
-      const { data: roles, error } = await supabase
-        .from("user_roles")
-        .select("club_id, team_id")
-        .eq("user_id", user!.id);
-      diagLog("userClubs:roles-resolved", { ms: Math.round(performance.now() - start), rolesCount: roles?.length ?? null, error: error?.message });
-
-      if (!roles) return [];
-      
-      // Get unique club IDs (direct club roles + clubs from team roles)
-      const clubIds = new Set<string>();
-      const teamIds = new Set<string>();
-      
-      roles.forEach(r => {
-        if (r.club_id) clubIds.add(r.club_id);
-        if (r.team_id) teamIds.add(r.team_id);
-      });
-
-      // Roster/attendance-derived team scope: routed through withFeatureBackend
-      // so ICP-auth users get a real (best-effort) lookup instead of always
-      // falling back to the unfiltered club list. Supabase path is unchanged.
-      const childDerivedTeamIds = await withFeatureBackend("events", {
-        supabase: async () => {
-          const [{ data: guardianRows }, { data: ownChildren }] = await Promise.all([
-            supabase.from("child_guardians").select("child_id").eq("guardian_id", user!.id),
-            supabase.from("children").select("id").eq("parent_id", user!.id),
-          ]);
-          const childIds = Array.from(new Set([
-            ...(guardianRows || []).map((g: any) => g.child_id).filter(Boolean),
-            ...(ownChildren || []).map((c: any) => c.id).filter(Boolean),
-          ]));
-          if (childIds.length === 0) return [] as string[];
-          const { data: childTeams } = await supabase
-            .from("child_team_assignments")
-            .select("team_id")
-            .in("child_id", childIds);
-          return ((childTeams || []).map((ct: any) => ct.team_id).filter(Boolean)) as string[];
-        },
-        icp: async (ctx) => {
-          // II user.id is a principal string (never a UUID) — used as the
-          // roster account_id, matching EventDetailPage's getLiveEventRoster
-          // convention.
-          const scope = await getLiveAccountRosterScope(ctx, user!.id);
-          return scope.teamIds;
-        },
-      }, { memberGroups: true, merge: (parts: string[][]) => [...new Set(parts.flat())] });
-      childDerivedTeamIds.forEach((tid) => teamIds.add(tid));
-      
-      // Get clubs from teams
-      if (teamIds.size > 0) {
-        const { data: teams } = await supabase
-          .from("teams")
-          .select("club_id")
-          .in("id", Array.from(teamIds));
-        teams?.forEach(t => clubIds.add(t.club_id));
-      }
-      
-      if (clubIds.size === 0) return [];
-      
-      const { data: clubs } = await supabase
-        .from("clubs")
-        .select("id, name, sport")
-        .in("id", Array.from(clubIds))
-        .order("name");
-      
-      return clubs || [];
-    },
-    enabled: !!user,
-    staleTime: 5 * 60 * 1000,
-    placeholderData: (prev) => prev,
-  });
   // Get user's accessible team, club, and mini league IDs for event filtering
   const { data: baseMemberships, isLoading: membershipsLoading, error: membershipsError, refetch: refetchMemberships } = useQuery({
     queryKey: ["user-memberships-for-events", useIcpLab ? "icp" : "supabase", user?.id, localIcpPersona],
@@ -436,7 +265,7 @@ export default function EventsPage() {
           supabase: async () => { throw new Error("unreachable"); },
           icp: async (ctx) => {
             diagLog("memberships:icp-start");
-            const memberships = await getLiveEventMemberships(ctx, user!.id);
+            const memberships = await readIcpScheduleMemberships(ctx);
             diagLog("memberships:icp-end", {
               teamIds: memberships.teamIds.length,
               clubIds: memberships.clubIds.length,
@@ -649,6 +478,110 @@ export default function EventsPage() {
       : baseMemberships.miniLeagueIds,
   }), [baseMemberships, isIcpAuthBackend, useIcpLab, leagueDiscovery.data]);
 
+  // Fetch user's clubs (clubs they are members of)
+  const { data: userClubs } = useQuery({
+    queryKey: isIcpAuthBackend && !useIcpLab
+      ? ["user-clubs-for-filter", "icp", user?.id, userMemberships?.clubIds]
+      : ["user-clubs-for-filter", useIcpLab ? "icp" : "supabase", user?.id, localIcpPersona],
+    queryFn: async () => {
+      if (useIcpLab) {
+        return fixtureData.getLocalLabClubList();
+      }
+
+      // Live ICP mode: the Supabase user_roles query below keys on a UUID and
+      // rejects an II principal, so resolve clubs from the canisters instead.
+      if (isIcpAuthBackend) {
+        return withFeatureBackend("membership", {
+          supabase: async () => { throw new Error("unreachable"); },
+          icp: async (ctx) => {
+            const clubs = await Promise.all(
+              (userMemberships?.clubIds ?? []).map(async (clubId) => {
+                try {
+                  const profileOpt = await withReadDeadline(readMembershipInScope(ctx, { clubId }, (scoped) => getLiveClubProfile(scoped, clubId)), 'Schedule club label');
+                  const profile = (profileOpt as any)?.[0] as { name?: string; sport?: string[] } | undefined;
+                  return { id: clubId, name: profile?.name ?? "Club", sport: (profile?.sport?.[0] ?? null) as string | null };
+                } catch {
+                  return { id: clubId, name: "Club", sport: null as string | null };
+                }
+              }),
+            );
+            return clubs.sort((a, b) => a.name.localeCompare(b.name));
+          },
+        }, { shared: 'person' });
+      }
+
+      const start = performance.now();
+      diagLog("userClubs:start");
+      const { data: roles, error } = await supabase
+        .from("user_roles")
+        .select("club_id, team_id")
+        .eq("user_id", user!.id);
+      diagLog("userClubs:roles-resolved", { ms: Math.round(performance.now() - start), rolesCount: roles?.length ?? null, error: error?.message });
+
+      if (!roles) return [];
+
+      // Get unique club IDs (direct club roles + clubs from team roles)
+      const clubIds = new Set<string>();
+      const teamIds = new Set<string>();
+
+      roles.forEach(r => {
+        if (r.club_id) clubIds.add(r.club_id);
+        if (r.team_id) teamIds.add(r.team_id);
+      });
+
+      // Roster/attendance-derived team scope: routed through withFeatureBackend
+      // so ICP-auth users get a real (best-effort) lookup instead of always
+      // falling back to the unfiltered club list. Supabase path is unchanged.
+      const childDerivedTeamIds = await withFeatureBackend("events", {
+        supabase: async () => {
+          const [{ data: guardianRows }, { data: ownChildren }] = await Promise.all([
+            supabase.from("child_guardians").select("child_id").eq("guardian_id", user!.id),
+            supabase.from("children").select("id").eq("parent_id", user!.id),
+          ]);
+          const childIds = Array.from(new Set([
+            ...(guardianRows || []).map((g: any) => g.child_id).filter(Boolean),
+            ...(ownChildren || []).map((c: any) => c.id).filter(Boolean),
+          ]));
+          if (childIds.length === 0) return [] as string[];
+          const { data: childTeams } = await supabase
+            .from("child_team_assignments")
+            .select("team_id")
+            .in("child_id", childIds);
+          return ((childTeams || []).map((ct: any) => ct.team_id).filter(Boolean)) as string[];
+        },
+        icp: async (ctx) => {
+          // II user.id is a principal string (never a UUID) — used as the
+          // roster account_id, matching EventDetailPage's getLiveEventRoster
+          // convention.
+          const scope = await getLiveAccountRosterScope(ctx, user!.id);
+          return scope.teamIds;
+        },
+      }, { memberGroups: true, merge: (parts: string[][]) => [...new Set(parts.flat())] });
+      childDerivedTeamIds.forEach((tid) => teamIds.add(tid));
+
+      // Get clubs from teams
+      if (teamIds.size > 0) {
+        const { data: teams } = await supabase
+          .from("teams")
+          .select("club_id")
+          .in("id", Array.from(teamIds));
+        teams?.forEach(t => clubIds.add(t.club_id));
+      }
+
+      if (clubIds.size === 0) return [];
+
+      const { data: clubs } = await supabase
+        .from("clubs")
+        .select("id, name, sport")
+        .in("id", Array.from(clubIds))
+        .order("name");
+
+      return clubs || [];
+    },
+    enabled: !!user && (!isIcpAuthBackend || useIcpLab || !!userMemberships),
+    staleTime: 5 * 60 * 1000,
+    placeholderData: (prev) => prev,
+  });
   // Teams the user can filter the schedule by — names for memberships.teamIds,
   // optionally narrowed to the current club filter. Reuses membership team IDs
   // so we don't re-run the roles + children waterfall.
@@ -664,32 +597,16 @@ export default function EventsPage() {
   const { data: userTeams } = useQuery({
     queryKey: ["user-teams-for-filter", useIcpLab ? "icp" : "supabase", user?.id, localIcpPersona, clubFilter, userMemberships?.teamIds],
     queryFn: async () => {
-      // Live ICP mode: list canister teams for the member's clubs, scoped to
-      // teams they belong to (club admins/app admins see every team).
       if (isIcpAuthBackend && !useIcpLab) {
         return withFeatureBackend("membership", {
           supabase: async () => { throw new Error("unreachable"); },
           icp: async (ctx) => {
-            const m = userMemberships;
-            if (!m) return [] as { id: string; name: string; club_id: string }[];
-            const scopeClubIds = clubFilter ? [clubFilter] : m.clubIds;
-            const out: { id: string; name: string; club_id: string }[] = [];
-            const teamsByClub = await Promise.all(
-              scopeClubIds.map((clubId) => readMembershipInScope(ctx, { clubId }, (scoped) => listLiveTeams(scoped, clubId)).catch(() => [] as any[])),
-            );
-            for (const [clubIndex, clubId] of scopeClubIds.entries()) {
-              const teams = teamsByClub[clubIndex];
-              for (const team of teams as any[]) {
-                if (team.deleted_at_ms?.length || team.archived) continue;
-                const canSee =
-                  m.isAppAdmin ||
-                  m.teamIds.includes(team.id) ||
-                  m.clubAdminClubIds.includes(clubId);
-                if (!canSee) continue;
-                out.push({ id: team.id, name: team.name, club_id: clubId });
-              }
-            }
-            return out.sort((a, b) => a.name.localeCompare(b.name));
+            const teams = await Promise.all((userMemberships?.teamIds ?? []).map(teamId =>
+              readMembershipInScope(ctx, { teamId }, scoped => getLiveTeam(scoped, teamId))));
+            return teams.flat().filter(team => !team.deleted_at_ms.length && !team.archived &&
+              (!clubFilter || team.club_id === clubFilter))
+              .map(team => ({ id: team.id, name: team.name, club_id: team.club_id }))
+              .sort((a, b) => a.name.localeCompare(b.name));
           },
         }, { shared: 'person' });
       }
@@ -776,7 +693,7 @@ export default function EventsPage() {
     placeholderData: (prev) => prev,
   });
 
-  const memberScheduleKey = ['events', 'icp-member-schedule', user?.id, localIcpPersona, teamFilter, clubFilter, pastDaysBack, userMemberships?.teamIds, userMemberships?.clubIds, viewerRoleScope];
+  const memberScheduleKey = ['events', 'icp-member-schedule', user?.id, localIcpPersona, teamFilter, clubFilter, pastDaysBack, userMemberships?.teamIds, userMemberships?.clubIds, userMemberships?.miniLeagueIds, viewerRoleScope];
   const memberScheduleQuery = useQuery({
     queryKey: memberScheduleKey,
     enabled: isIcpAuthBackend && !!userMemberships,
@@ -788,7 +705,7 @@ export default function EventsPage() {
         return loadMemberSchedule(ctx, {
           clubIds: clubFilter ? [clubFilter] : userMemberships?.clubIds ?? [], teamIds: userMemberships?.teamIds ?? [],
           adminClubIds: userMemberships?.clubAdminClubIds ?? [], filter: 'all',
-          selectedTeamId: teamFilter && !teamFilter.startsWith('ml:') ? teamFilter : null,
+          ...parseScheduleEntityFilter(teamFilter), miniLeagueIds: userMemberships?.miniLeagueIds ?? [],
           fromMs: from.getTime(), toMs: to.getTime(),
         }, next => { if (!signal.aborted) queryClient.setQueryData(memberScheduleKey, next); }, signal).then(next => {
           if (signal.aborted) throw new Error('Schedule request cancelled');
@@ -965,7 +882,7 @@ export default function EventsPage() {
   const events = useMemo(
     () => {
       const memberEvents = eventsData ?? offlineCachedEvents;
-      const fixtures = isIcpAuthBackend ? fixtureQuery.data?.events : undefined;
+      const fixtures = isIcpAuthBackend && !teamFilter?.startsWith('ml:') ? fixtureQuery.data?.events : undefined;
       if (!memberEvents && !fixtures) return undefined;
       // Events publish before their labels; fill team names from data we
       // already hold (team filter list, last cached schedule) so names don't pop in late.
@@ -987,7 +904,7 @@ export default function EventsPage() {
         .filter(event => filter === 'all' || event.type === filter)
         .sort((a, b) => a.event_date.localeCompare(b.event_date) || a.id.localeCompare(b.id));
     },
-    [eventsData, offlineCachedEvents, fixtureQuery.data?.events, isIcpAuthBackend, filter, userTeams],
+    [eventsData, offlineCachedEvents, fixtureQuery.data?.events, isIcpAuthBackend, filter, userTeams, teamFilter],
   );
   const showingOfflineCache = !isOnline && !eventsData && !!offlineCachedEvents;
   const offlineNoCache = !isOnline && !events;

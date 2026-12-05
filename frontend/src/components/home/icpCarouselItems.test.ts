@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.grants }));
 vi.mock("@/live/features/club", () => ({ getLiveTeam: mocks.team, getLiveClubProfile: mocks.club, getLiveTeamSubscription: mocks.subscription, listLiveTeams: mocks.clubTeams }));
 vi.mock("@/live/features/miniLeagues", () => ({ listMyLiveMiniLeagues: mocks.mine, listLiveMiniLeaguesByClub: mocks.leagues, getLiveMiniLeague: mocks.league }));
+vi.mock("@/live/membershipRouting", () => ({
+  readMembershipInScope: (ctx: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx),
+}));
 import { fetchIcpCarouselItems } from "./icpCarouselItems";
 
 describe("ICP carousel parallel reads", () => {
@@ -17,15 +20,15 @@ describe("ICP carousel parallel reads", () => {
     mocks.mine.mockResolvedValue([]);
     mocks.clubTeams.mockResolvedValue([]);
   });
-  it("shows a club admin every team in their club, even without team role grants", async () => {
+  it("leaves My Teams empty for a club admin without a personal team grant", async () => {
     mocks.grants.mockResolvedValue([{ team: [], club: ["club-a"], role: "club_admin" }]);
     mocks.clubTeams.mockResolvedValue([
       { id: "team-x", club_id: "club-a", name: "X", deleted_at_ms: [], logo_url: [] },
       { id: "team-y", club_id: "club-a", name: "Y", deleted_at_ms: [], logo_url: [] },
     ]);
     const items = await fetchIcpCarouselItems({} as never, null, { includeTrial: false, inventory: "teams" });
-    expect(items.map(item => item.id)).toEqual(["team-x", "team-y"]);
-    expect(items.every(item => item.canManage)).toBe(true);
+    expect(items).toEqual([]);
+    expect(mocks.clubTeams).not.toHaveBeenCalled();
     expect(mocks.team).not.toHaveBeenCalled();
   });
   it("does not show other clubs' teams to an ordinary team member", async () => {
@@ -33,9 +36,8 @@ describe("ICP carousel parallel reads", () => {
     expect(items.map(item => item.id)).toEqual(["team-a"]);
     expect(mocks.clubTeams).not.toHaveBeenCalled();
   });
-  it("does not certify an empty carousel when the admin club team list fails", async () => {
-    mocks.grants.mockResolvedValue([{ team: [], club: ["club-a"], role: "club_admin" }]);
-    mocks.clubTeams.mockRejectedValue(new Error("teams unavailable"));
+  it("does not certify an empty carousel when a granted team fails to load", async () => {
+    mocks.team.mockRejectedValue(new Error("teams unavailable"));
     await expect(fetchIcpCarouselItems({} as never, null, { includeTrial: false, inventory: "teams" })).rejects.toThrow("teams unavailable");
   });
   it("starts league discovery while the team read is still pending", async () => {

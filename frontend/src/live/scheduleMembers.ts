@@ -7,6 +7,7 @@ import { listLiveEvents, listLiveEventDutyTeams } from './features/events';
 import { assertReadNotAborted, withReadDeadline } from './readDeadline';
 import { scheduleTimestampDate } from '@/lib/scheduleDates';
 import { getCachedTeam } from '@/lib/clubTeamCache';
+import { filterVisibleScheduleEvents, retainRecentlyCancelledEvents } from '@/features/events/scheduleVisibilityPolicy';
 
 export type MemberScheduleEvent = {
   id: string; title: string; type: 'game' | 'training' | 'social'; event_date: string;
@@ -18,7 +19,8 @@ export type MemberScheduleEvent = {
 };
 export type MemberScheduleSnapshot = { events: MemberScheduleEvent[]; incomplete: boolean; pending: number; failed: string[] };
 export type MemberScheduleScope = { clubIds: string[]; teamIds: string[]; adminClubIds: string[];
-  selectedTeamId: string | null; filter: string; fromMs: number; toMs: number };
+  selectedTeamId: string | null; selectedMiniLeagueId?: string | null; miniLeagueIds?: string[];
+  filter: string; fromMs: number; toMs: number };
 
 /** Authorized event rows publish before labels/duties, per owning club. A
  * refused source is never a successfully empty source or an offline snapshot. */
@@ -100,12 +102,11 @@ export async function loadMemberSchedule(ctx: FeatureBackendContext, scope: Memb
     try {
       const raw = await once(`club:${clubId}`, () => eventRead(clubId, 'Schedule events', scoped => listLiveEvents(scoped, clubId, scope.selectedTeamId)));
       successful++;
-      const visible = raw.flatMap<MemberScheduleEvent>(event => {
+      const candidates = raw.flatMap<MemberScheduleEvent>(event => {
         const start = scheduleTimestampDate(event.starts_at_ms);
         const teamId = event.team_id[0] ?? null;
         if (event.deleted || !start || start.getTime() < scope.fromMs || start.getTime() > scope.toMs ||
-          (scope.filter !== 'all' && event.event_type !== scope.filter) ||
-          (teamId && !scope.teamIds.includes(teamId) && !scope.adminClubIds.includes(clubId))) return [];
+          (scope.filter !== 'all' && event.event_type !== scope.filter)) return [];
         const end = scheduleTimestampDate(event.ends_at_ms) ?? start;
         return [{ id: event.id, title: event.title, type: event.event_type as MemberScheduleEvent['type'], event_date: format(start, 'yyyy-MM-dd'),
           address: event.address[0] ?? null, suburb: null, location_name: event.location[0] ?? null,
@@ -116,6 +117,12 @@ export async function loadMemberSchedule(ctx: FeatureBackendContext, scope: Memb
           updated_at: (scheduleTimestampDate(event.updated_at_ms) ?? start).toISOString(),
         } satisfies MemberScheduleEvent];
       });
+      const visible = filterVisibleScheduleEvents(retainRecentlyCancelledEvents(candidates, new Date()), {
+        teamIds: scope.teamIds,
+        clubIds: scope.clubIds,
+        clubAdminClubIds: scope.adminClubIds,
+        miniLeagueIds: scope.miniLeagueIds ?? [],
+      }, scope.selectedTeamId, scope.selectedMiniLeagueId ?? null, { selectedClubId: clubId });
       // Metadata is display-only and only applied after the authorized event
       // has supplied its exact team/club. A cold team card waits for its own
       // name, not every team's name or the slower profiles/duties.

@@ -7,8 +7,9 @@ import {IDL} from '@icp-sdk/core/candid';
 import {idlFactory as clubIdl} from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
 import {idlFactory as chatIdl} from '../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import {idlFactory as eventsIdl} from '../src/lab/bindings/events_domain/declarations/events_domain.did.js';
+import {idlFactory as mediaIdl} from '../src/lab/bindings/media_metadata/declarations/media_metadata.did.js';
 
-for(const key of ['POCKET_IC_BIN','CLUB_DOMAIN_WASM','MESSAGING_DOMAIN_WASM','EVENTS_DOMAIN_WASM']) {
+for(const key of ['POCKET_IC_BIN','CLUB_DOMAIN_WASM','MESSAGING_DOMAIN_WASM','EVENTS_DOMAIN_WASM','MEDIA_METADATA_WASM']) {
   assert.ok(process.env[key],key+' must be a locally-built disposable artifact');
 }
 const principal=n=>Principal.fromUint8Array(Uint8Array.of(n,7,11));
@@ -32,6 +33,7 @@ try{
   const club=await install(clubIdl,process.env.CLUB_DOMAIN_WASM);
   const chat=await install(chatIdl,process.env.MESSAGING_DOMAIN_WASM);
   const events=await install(eventsIdl,process.env.EVENTS_DOMAIN_WASM);
+  const media=await install(mediaIdl,process.env.MEDIA_METADATA_WASM);
   const as=(canister,who)=>{canister.actor.setPrincipal(who);return canister.actor;};
   // Restricted event-role proof, exposed through a narrow Candid actor in
   // disposable PocketIC only. No browser or unrelated principal can request
@@ -124,6 +126,56 @@ try{
     clubId,[teamId],title,'Disposable event','training',[],[],[],[],start,start+3_600_000n,[],false,[],[]));
   const oldEvent=await createEvent(deletedId,'U10 fixture');
   const liveEvent=await createEvent(liveId,'U12 fixture');
+  const socialEvent=ok(await as(events,owner).create_event(
+    clubId,[],'Club social','Open to all club members','social',[],[],[],[],start,start+3_600_000n,[],false,[],[]));
+  const member=principal(6), coach=principal(7), teamAdmin=principal(8), adminOnTeam=principal(9);
+  const parent=principal(10), guardian=principal(11), clubOnlyParent=principal(12);
+  for (const [account,role,scope] of [
+    [member,'member',[]], [coach,'coach',[liveId]], [teamAdmin,'team_admin',[liveId]],
+    [adminOnTeam,'club_admin',[]], [adminOnTeam,'player',[deletedId]], [clubOnlyParent,'parent',[]],
+  ]) ok(await as(club,owner).add_role_grant(account,clubId,role,scope));
+  const child=ok(await as(club,owner).create_child_for_parent_on_team(clubId,liveId,parent));
+  ok(await as(club,owner).link_guardian(child.id,guardian));
+  assert.deepEqual(await as(club,guardian).read_account_my_role_grants(),[],
+    'a guardian assignment does not create a team or staff role');
+  assert.ok((await as(club,guardian).read_account_list_my_children()).some(row=>row.id===child.id),
+    'the caller-scoped child reader returns the canonical guardian assignment');
+
+  for (const [account,fixtures] of [
+    [admin,[socialEvent,oldEvent,liveEvent]], [adminOnTeam,[socialEvent,oldEvent,liveEvent]],
+    [member,[socialEvent]], [clubOnlyParent,[socialEvent]], [coach,[socialEvent,liveEvent]],
+    [teamAdmin,[socialEvent,liveEvent]], [parent,[socialEvent,liveEvent]],
+    [guardian,[socialEvent,liveEvent]], [outsider,[]],
+  ]) {
+    const expected=fixtures.map(row=>row.id).sort();
+    const single=await as(events,account).read_account_list_events([clubId],[]);
+    const batched=ok(await as(events,account).read_account_list_events_multi([clubId],[]));
+    assert.deepEqual(single.map(row=>row.id).sort(),expected,'single protected read for '+account.toText());
+    assert.deepEqual(batched.map(row=>row.id).sort(),expected,'batched protected read for '+account.toText());
+  }
+  ok(await as(club,owner).unlink_guardian(child.id,guardian));
+  denied(await proofAs(events.canisterId,guardian));
+  assert.deepEqual(await as(events,guardian).read_account_list_events([clubId],[]),[]);
+
+  // Only metadata is read in this fixture. No vault operation, download or
+  // key retrieval is part of the audience assertion.
+  ok(await as(media,owner).set_gallery_authorities(club.canisterId,media.canisterId));
+  const galleryAsset=async scope=>{
+    const path=`clubs/${clubId}/${scope[0] ?? 'club'}-photo`;
+    const asset=ok(await as(media,owner).register_asset(clubId,'photo','image/jpeg','fixture-hash',path,'club',99_999_999_999_999n));
+    ok(await as(media,owner).set_blob_ref(asset.id,[{canister:media.canisterId.toText(),path,content_hash:'fixture-hash'}]));
+    if(scope.length) ok(await as(media,owner).set_asset_scope(asset.id,scope,[],[],[],[],[]));
+    return asset.id;
+  };
+  const clubPhoto=await galleryAsset([]), oldPhoto=await galleryAsset([deletedId]), livePhoto=await galleryAsset([liveId]);
+  for (const [viewer,assetIds] of [
+    [admin,[clubPhoto,oldPhoto,livePhoto]], [adminOnTeam,[clubPhoto,oldPhoto,livePhoto]],
+    [member,[clubPhoto]], [coach,[clubPhoto,livePhoto]], [teamAdmin,[clubPhoto,livePhoto]],
+    [parent,[clubPhoto]], [twoTeams,[clubPhoto,oldPhoto,livePhoto]], [outsider,[]],
+  ]) {
+    const page=ok(await as(media,viewer).read_account_list_assets_page(clubId,[],60n));
+    assert.deepEqual(page.assets.map(row=>row.id).sort(),assetIds.sort(),'gallery visibility for '+viewer.toText());
+  }
   const beforeEvents=await as(events,twoTeams).read_account_list_events([clubId],[]);
   assert.equal(beforeEvents.some(e=>e.id===oldEvent.id),true,'U10 accessible prior to deletion');
   assert.equal(beforeEvents.some(e=>e.id===liveEvent.id),true,'U12 accessible prior to deletion');
@@ -206,5 +258,5 @@ try{
   const restoredInbox=ok(await as(chat,u10Only).read_account_recent_conversations(u10Only,10));
   assert.ok(restoredInbox.some(c=>c.conversation_id===deletedId),
     'new explicit grant restores the single intended inbox conversation');
-  console.log('PASS: live trusted batch caller restrictions, positive club/team access, deleted-team revocation, inbox hiding and explicit rejoin; disposable PocketIC only');
+  console.log('PASS: current club roles, team memberships, guardian-only access and revocation, trusted chat scope, deleted-team revocation and explicit rejoin; disposable PocketIC only');
 } finally {await pic?.tearDown();await server.stop();}

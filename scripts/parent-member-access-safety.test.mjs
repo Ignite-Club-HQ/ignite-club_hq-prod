@@ -20,12 +20,17 @@ test("ordinary parent event list consults live club authority and retains team s
     assert.ok(fresh.includes(phrase), `missing event guard: ${phrase}`);
   }
   const authority = body(club, "read_event_member_roles_if_current");
-  for (const phrase of ["eventsDomainCanister", "caller != eventsService", "await admitAccount(user)", "not isMember(user, club_id)", "ownsMembershipPrincipal(user, grant.user)", "roleEffective(grant.club, grant.team)", "nameCleanup.locked()", "removalReceiver.denied(user)"]) {
+  for (const phrase of ["eventsDomainCanister", "caller != eventsService", "await admitAccount(user)", "not isMember(user, club_id)", "let aliases = membershipAliases(user)", "aliases.any(func p = p == grant.user)", "grant.club == ?club_id", "roleEffective(grant.club, grant.team)", "nameCleanup.locked()", "removalReceiver.denied(user)"]) {
     assert.ok(authority.includes(phrase), 'missing trusted event role proof: ' + phrase);
   }
   assert.equal((authority.match(/await admitAccount\(user\)/g)||[]).length,1,
     'one identity-service admission per live event-role proof');
-  for (const phrase of ['role == "parent"', 'role == "player"', "teamInEventScope(current, team)", "current.revision == event.revision"]) {
+  assert.match(authority, /aliases\.any\(func p = isChildGuardian\(p, child\)\)/);
+  assert.match(authority, /if \(teamInClub\(team, club_id\)\) familyTeams\.add/);
+  assert.match(authority, /\("guardian", \?team\)/);
+  assert.doesNotMatch(authority, /\bacl\s*:=/);
+  for (const phrase of ['role == "parent"', 'role == "player"', "teamInEventScope(current, team)",
+    "OqlEvents.roleCanViewTeamEvent(role, team, eventTeam)", "current.revision == event.revision"]) {
     assert.ok(audience.includes(phrase), `missing audience restriction: ${phrase}`);
   }
   for (const method of ["read_account_list_events", "read_account_list_events_multi"]) {
