@@ -1812,6 +1812,11 @@ export interface Main {
     { 'Ok' : Event } |
       { 'Err' : string }
   >,
+  'update_event_duty_assignment' : ActorMethod<
+    [string, [] | [string], [] | [string], string, [] | [string]],
+    { 'Ok' : { 'slot_id' : [] | [string], 'assigned_to' : [] | [string] } } |
+      { 'Err' : string }
+  >,
   'update_series' : ActorMethod<
     [
       string,

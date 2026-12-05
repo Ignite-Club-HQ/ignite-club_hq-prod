@@ -1,6 +1,7 @@
 import { countCardAttendance } from "@/lib/cardAttendanceCounts";
 import { useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
+import { useOpenEvent } from "@/features/events/scheduleEventNavigation";
 import { useDeleteEvent } from "@/hooks/useDeleteEvent";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -139,6 +140,7 @@ function buildFamilyRsvpSummary(
 export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: EventCardProps) {
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const openEvent = useOpenEvent();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
@@ -840,8 +842,8 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
       longPressTriggered.current = false;
       return; // Suppress navigation after long-press
     }
-    navigate(`/events/${event.id}`);
-  }, [navigate, event.id]);
+    openEvent(event.id);
+  }, [openEvent, event.id]);
 
   return (
     <Card

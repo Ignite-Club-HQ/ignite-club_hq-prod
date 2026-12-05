@@ -1517,6 +1517,74 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   };
 
+  // The open slot and its account-keyed duty must move together. A caller
+  // cannot replace an assignment that changed after they opened the picker.
+  public shared ({ caller }) func update_event_duty_assignment(event_id : Text, slot_id : ?Text, previous : ?Text, duty : Text, assignee : ?Text) : async { #Ok : { slot_id : ?Text; assigned_to : ?Text }; #Err : Text } {
+    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await admitAccount(caller);
+      auth(caller);
+      let event = events.find(func(row) = row.id == event_id and not row.deleted) ?? return #Err("Event not found");
+      if (eventFenced(event_id)) return #Err("Club is temporarily locked for a transfer");
+      let membership = switch (await currentEventMembership(event.club_id)) { case (#Ok(rows)) rows; case (#Err(e)) return #Err(e) };
+      if (removalReceiver.denied(caller) or eventFenced(event_id) or not events.any(func(row) = row == event)) return #Err("Event authorization changed");
+      let callerRoles = membership.roles.filter(func(role) = role.user == caller and role.club_id == event.club_id);
+      if (not isGovernor(caller) and not (callerRoles.size() > 0 and (event.creator == caller or callerRoles.any(func(role) =
+        (role.role == "club_admin" and role.team_id == null) or
+        ((role.role == "team_admin" or role.role == "coach") and event.team_id != null and role.team_id == event.team_id)
+      )))) return #Err("Event management forbidden");
+
+      switch (previous) {
+        case (?account) {
+          let current = duties.find(func(row) = row.event_id == event_id and row.account_id == account) ?? return #Err("Duty assignment changed. Reopen it and try again.");
+          if (current.duty != duty or current.completed) return #Err("Duty assignment changed. Reopen it and try again.");
+        };
+        case null { if (slot_id == null) return #Err("Open duty not found") };
+      };
+      let slot = switch (slot_id) {
+        case (?key) {
+          let row = openDuties.find(func(item) = item.id == key and item.event_id == event_id) ?? return #Err("Open duty not found");
+          if (row.duty != duty or row.claimed_by != previous) return #Err("Duty assignment changed. Reopen it and try again.");
+          ?row
+        };
+        case null {
+          let matches = openDuties.filter(func(row) = row.event_id == event_id and row.duty == duty and row.claimed_by == previous);
+          if (matches.size() > 1) return #Err("This duty has multiple matching slots");
+          matches.find(func(_) = true)
+        };
+      };
+      if (assignee == previous) return #Ok({ slot_id = switch (slot) { case (?row) ?row.id; case null null }; assigned_to = previous });
+      switch (assignee) {
+        case (?account) {
+          if (not membership.roles.any(func(role) = role.club_id == event.club_id and role.user.toText() == account and
+            not removalReceiver.denied(role.user) and (EventAudience.teamInScope(event, role.team_id) or
+            (role.role == "club_admin" and role.team_id == null)))) return #Err("Choose a current member in the event audience");
+          if (duties.any(func(row) = row.event_id == event_id and row.account_id == account)) return #Err("This person already has a duty at this event");
+        };
+        case null {};
+      };
+      let nextSlot = switch (slot) {
+        case (?row) ?{ row with claimed_by = assignee };
+        case null {
+          if (assignee != null) null else {
+            if (openDuties.filter(func(row) = row.event_id == event_id).size() >= 200) return #Err("Too many open duties for this event");
+            let stamp = nowMs();
+            let key = "oduty-reopen-" # event_id # "-" # (previous ?? "") # "-" # Nat64.toText(stamp);
+            if (openDuties.any(func(row) = row.id == key)) return #Err("Duty already reopened");
+            ?{ id = key; event_id; duty; claimed_by = null; created_at_ms = stamp }
+          }
+        };
+      };
+      duties := duties.filter(func(row) = row.event_id != event_id or ?row.account_id != previous);
+      switch (assignee) { case (?account_id) duties := duties.concat([{ event_id; account_id; duty; completed = false }]); case null {} };
+      switch (nextSlot) {
+        case (?row) { openDuties := openDuties.filter(func(item) = item.id != row.id).concat([row]) };
+        case null {};
+      };
+      #Ok({ slot_id = switch (nextSlot) { case (?row) ?row.id; case null null }; assigned_to = assignee })
+    } finally { removalReceiver.leave(caller) };
+  };
+
   // NOTE: like set_rsvp/set_attendance, completion trusts the
   // browser-supplied account id until account ids are bound to principals
   // via identity_access — members mark their own duties complete.
@@ -4788,17 +4856,24 @@ persistent actor class Main(governorInit : Principal) = this {
       case (#Err(error)) return #Err(error);
       case (#Ok(value)) value;
     };
+    if (event.deleted) return #Err("Event not found");
+    let authority = clubDomainCanister;
     switch (team_id) {
       case null {};
       case (?team) {
-        let clubCanister = switch (clubDomainCanister) {
+        let allowed = switch (event.team_id) {
+          case (?id) team == id;
+          case null { switch (event.target_team_ids) { case (?targets) targets.any(func(id) = id == team); case null true } };
+        };
+        if (not allowed) return #Err("Choose a team in the event audience");
+        let clubCanister = switch (authority) {
           case null return #Err("club_domain canister not configured");
           case (?value) value;
         };
         let club : actor {
           get_team : shared query (Text) -> async { #Ok : ?{ id : Text; club_id : Text; is_active : Bool; deleted_at_ms : ?Nat64; archived : Bool; is_shell : Bool }; #Err : Text };
         } = actor (Principal.toText(clubCanister));
-        let teamResult = try { do { let removalReply = await club.get_team(team); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply } } catch (_) { return #Err("Could not validate duty team") };
+        let teamResult = try { await (with timeout = 10) club.get_team(team) } catch (_) { return #Err("Could not validate duty team") };
         switch (teamResult) {
           case (#Err(_)) return #Err("Could not validate duty team");
           case (#Ok(null)) return #Err("Duty team not found");
@@ -4812,8 +4887,12 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     switch (requireManage(caller, event_id)) {
       case (#Err(error)) return #Err(error);
-      case (#Ok(_)) {};
+      case (#Ok(current)) {
+        if (current != event or authority != clubDomainCanister or removalReceiver.denied(caller) or eventFenced(event_id)) return #Err("Event authorization changed");
+      };
     };
+    let previousTeam = switch (eventDutyTeams.find(func(row) = row.event_id == event_id)) { case (?row) ?row.team_id; case null null };
+    if (previousTeam == team_id) return #Ok;
     eventDutyTeams := eventDutyTeams.filter(func(item) = item.event_id != event_id);
     dutyTeamReminderSent := dutyTeamReminderSent.filter(func(id) = id != event_id);
     switch (team_id) {

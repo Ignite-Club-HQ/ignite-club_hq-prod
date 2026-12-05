@@ -36,7 +36,7 @@ type EventDutiesSectionProps = {
   completeDutyMutation: MutationHandle<string>;
   uncompleteDutyMutation: MutationHandle<string>;
   deleteDutyMutation: MutationHandle<string>;
-  assignDutyMutation: MutationHandle<string | null>;
+  assignDutyMutation: MutationHandle<string | null> & { error: Error | null; reset: () => void };
 };
 
 export function EventDutiesSection({
@@ -139,7 +139,7 @@ export function EventDutiesSection({
                           </p>
                         )}
                         <p className="text-sm text-muted-foreground">
-                          {duty.profiles?.display_name ?? "Unassigned"}
+                          {duty.pending ? "Saving duty…" : duty.profiles?.display_name ?? (duty.assigned_to ? "Assigned member" : "Unassigned")}
                         </p>
                         {duty.status === "completed" && (duty.assigned_to === userId || isAdmin) && (
                           <button
@@ -154,12 +154,14 @@ export function EventDutiesSection({
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      {isAdmin && duty.status === "open" && (
+                      {isAdmin && duty.status === "open" && !duty.pending && (
                         <>
                           <Button
                             size="icon"
                             variant="ghost"
+                            disabled={assignDutyMutation.isPending}
                             onClick={() => {
+                              assignDutyMutation.reset();
                               setSelectedDutyId(duty.id);
                               setSelectedUserId(duty.assigned_to || "");
                               setAssignDialogOpen(true);
@@ -172,7 +174,7 @@ export function EventDutiesSection({
                           </Button>
                         </>
                       )}
-                      {duty.status === "open" && !duty.assigned_to && !isAdmin && (
+                      {duty.status === "open" && !duty.assigned_to && !isAdmin && !duty.pending && (
                         <Button
                           size="sm"
                           variant="outline"
@@ -236,6 +238,7 @@ export function EventDutiesSection({
         })) || []}
         onAssign={(assignedUserId) => assignDutyMutation.mutate(assignedUserId)}
         isPending={assignDutyMutation.isPending}
+        saveError={assignDutyMutation.error?.message}
       />
     </>
   );
