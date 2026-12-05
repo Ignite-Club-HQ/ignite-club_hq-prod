@@ -1504,6 +1504,13 @@ export interface MainInterface {
         Err: string;
     }>;
     my_role_grants(): Promise<Array<RoleGrant>>;
+    notify_season_members(season_id: string, resend: boolean): Promise<{
+        __kind__: "Ok";
+        Ok: bigint;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     open_private_name_writer_window(request: Request): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -2012,6 +2019,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_broadcast_official_push_access(subject: Principal, club: string, competition: string, key: string): Promise<boolean>;
     read_can_guardian_rsvp_child(user: Principal, child_id: string, club_id: string, team_id: string | null, target_team_ids: Array<string>): Promise<boolean>;
     read_can_list_guardian_children(user: Principal): Promise<Array<{
         id: string;
@@ -5667,6 +5675,16 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.my_role_grants();
         return from_candid_vec_n104(result);
     }
+    async notify_season_members(arg0: string, arg1: boolean): Promise<{
+        __kind__: "Ok";
+        Ok: bigint;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.notify_season_members(arg0, arg1);
+        return from_candid_variant_n36(result);
+    }
     async open_private_name_writer_window(arg0: Request): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -6422,6 +6440,10 @@ export class Club_domain implements club_domainInterface {
     }> {
         const result = await this.actor.read_account_whoami();
         return from_candid_variant_n1(result);
+    }
+    async read_broadcast_official_push_access(arg0: Principal, arg1: string, arg2: string, arg3: string): Promise<boolean> {
+        const result = await this.actor.read_broadcast_official_push_access(arg0, arg1, arg2, arg3);
+        return result;
     }
     async read_can_guardian_rsvp_child(arg0: Principal, arg1: string, arg2: string, arg3: string | null, arg4: Array<string>): Promise<boolean> {
         const result = await this.actor.read_can_guardian_rsvp_child(arg0, arg1, arg2, to_candid_opt_n18(arg3), arg4);

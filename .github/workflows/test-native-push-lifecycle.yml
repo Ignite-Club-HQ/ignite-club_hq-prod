@@ -1,11 +1,18 @@
 name: "[TEST] Verify disposable native push lifecycle"
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'backend/notification_queue/**'
+      - 'backend/club_domain/**'
+      - 'backend/competition_domain/**'
+      - 'frontend/scripts/test-native-push-lifecycle-replica.mjs'
+      - '.github/workflows/test-native-push-lifecycle.yml'
 permissions:
   contents: read
 jobs:
   native-lifecycle:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -25,7 +32,9 @@ jobs:
           export ICP_HOME="$RUNNER_TEMP/native-push-test-tools"
           node scripts/ensure-frontend-deps.mjs
           bun add -g ic-mops@3.5.1
-          node scripts/prefetch-test-icp-tools.mjs
+          # The pinned download helper expects the main-branch label.
+          # Scope that label to the downloader in this read-only replica job.
+          GITHUB_REF=refs/heads/main node scripts/prefetch-test-icp-tools.mjs
           (cd frontend && node node_modules/@dfinity/pic/postinstall.mjs)
           node --test frontend/scripts/removal-host-preflight.test.mjs frontend/scripts/removal-local-supervisor.test.mjs
       - name: Compile exact queue source and receipt policy (no deployment)
@@ -37,11 +46,29 @@ jobs:
           "$MOC" $(mops sources) -r test/nativeWakePolicy.test.mo
           "$MOC" $(mops sources) -r test/nativeRolloutPolicy.test.mo
           "$MOC" $(mops sources) -r test/appAdminAccess.test.mo
+          "$MOC" $(mops sources) -r test/updateReminderAccess.test.mo
+          "$MOC" $(mops sources) -r test/rewardNoticeKind.test.mo
           "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-queue.wasm" src/main.mo
+          # PocketIC cannot allocate the OpenCloud range. Only this fixture
+          # replaces the G1 principal with a known PocketIC-routable address.
+          fixture=src/main.native-push-fixture.mo
+          trap 'rm -f "$fixture"' EXIT
+          sed 's/eslcn-laaaa-aaac5-aaehq-cai/w263o-3aaaa-aaaai-ayesq-cai/g' src/main.mo > "$fixture"
+          "$MOC" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-prod-policy.wasm" "$fixture"
+      - name: Compile club and competition authorities for local broadcast tests
+        run: |
+          for domain in club_domain competition_domain; do
+            (cd "backend/$domain"
+              mops install
+              "$HOME/.cache/mops/moc/1.16.1/moc" $(mops sources) --default-persistent-actors --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/native-push-$domain.wasm" src/main.mo)
+          done
       - name: Check disposable queue lifecycle without Firebase or live identities
         working-directory: frontend
         env:
           NOTIFICATION_QUEUE_WASM: ${{ runner.temp }}/native-push-queue.wasm
+          NATIVE_PUSH_PROD_POLICY_WASM: ${{ runner.temp }}/native-push-prod-policy.wasm
+          NATIVE_PUSH_CLUB_WASM: ${{ runner.temp }}/native-push-club_domain.wasm
+          NATIVE_PUSH_COMPETITION_WASM: ${{ runner.temp }}/native-push-competition_domain.wasm
           NATIVE_PUSH_REPLICA_REPORT: ${{ runner.temp }}/native-push-replica.json
         run: |
           export POCKET_IC_BIN="$PWD/node_modules/@dfinity/pic/pocket-ic"

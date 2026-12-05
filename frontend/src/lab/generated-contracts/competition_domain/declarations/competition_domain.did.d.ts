@@ -758,6 +758,10 @@ export interface Main {
     { 'Ok' : Receipt } |
       { 'Err' : string }
   >,
+  'read_broadcast_official_access' : ActorMethod<
+    [Principal, string, string],
+    boolean
+  >,
   'read_competition_club' : ActorMethod<
     [string],
     { 'Ok' : [] | [string] } |

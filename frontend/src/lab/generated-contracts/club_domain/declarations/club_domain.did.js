@@ -1892,6 +1892,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'my_role_grants' : IDL.Func([], [IDL.Vec(RoleGrant)], ['query']),
+    'notify_season_members' : IDL.Func(
+        [IDL.Text, IDL.Bool],
+        [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
+        [],
+      ),
     'open_private_name_writer_window' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -2374,6 +2379,11 @@ export const idlFactory = ({ IDL }) => {
     'read_account_whoami' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : Account, 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_broadcast_official_push_access' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Text, IDL.Text],
+        [IDL.Bool],
         [],
       ),
     'read_can_guardian_rsvp_child' : IDL.Func(

@@ -93,6 +93,7 @@ export async function getIcpNotificationRoute(
   }
   if (kind === "fee_reminder" || kind === "payment_reminder") return club ? `/pay-fees/${encodeURIComponent(club)}` : FALLBACK;
   if (kind === "role_assigned" || kind === "role_removed" || kind.startsWith("membership")) return "/roles";
+  if (kind === "team_rejected" || kind === "guardian_added") return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
   if (kind.startsWith("join_request")) {
     return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
   }
@@ -114,7 +115,12 @@ export async function getIcpNotificationRoute(
       return "/leaderboard";
   }
   if (!relatedId) return FALLBACK;
+  if (kind === "team_approved") return `/teams/${encodeURIComponent(relatedId)}`;
+  if (kind === "competition_broadcast") return `/competitions/${encodeURIComponent(relatedId)}`;
+  if (kind === "season_published" || kind === "season_archived") return club ? `/clubs/${encodeURIComponent(club)}/seasons/${encodeURIComponent(relatedId)}` : FALLBACK;
   if (kind.startsWith("pitch_board")) {
+    const [board, match] = relatedId.split("\u001f");
+    if (match) return `/events/${encodeURIComponent(match)}`;
     if (relatedId.startsWith("evt-")) return `/events/${encodeURIComponent(relatedId)}`;
     if (relatedId.startsWith("event-group-")) {
       const groupId = relatedId.slice("event-group-".length);
@@ -129,7 +135,7 @@ export async function getIcpNotificationRoute(
       } catch { return FALLBACK; }
       return FALLBACK;
     }
-    return `/teams/${encodeURIComponent(relatedId)}?pitchBoard=1`;
+    return `/teams/${encodeURIComponent(board)}?pitchBoard=1`;
   }
 
   switch (kind) {

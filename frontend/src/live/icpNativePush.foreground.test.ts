@@ -2,22 +2,27 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => ({
   mode: true,
+  prod: false,
+  queues: [] as string[],
+  createChannel: vi.fn().mockResolvedValue(undefined),
   platform: 'android',
   push: new Map<string, (event: any) => void>(),
   firebase: new Map<string, (event: any) => void>(),
   present: vi.fn().mockResolvedValue(undefined),
   registerToken: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('./icpPushMode', () => ({ usesDevIcpPush: () => state.mode, isDevIcpPushTarget: () => true, groupPushQueues: () => [] }));
+vi.mock('./icpPushMode', () => ({ usesDevIcpPush: () => state.mode, isDevIcpPushTarget: () => true, isOpenCloudProdPushTarget: () => state.prod, groupPushQueues: () => state.queues }));
 vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () => ({
   getPrincipal: () => ({ isAnonymous: () => false, toText: () => 'account-a' }),
 }) }));
 vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https://icp-api.io', canisterIds: {} }) }));
+vi.mock('@capacitor/app', () => ({ App: { getInfo: async () => ({ version: '1.2.3', build: '42' }) } }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => state.platform },
   registerPlugin: () => ({ present: state.present }) }));
 vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: async () => undefined }));
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {
   checkPermissions: async () => ({ receive: 'granted' }),
+  createChannel: state.createChannel,
   addListener: async (name: string, callback: (event: any) => void) => {
     state.push.set(name, callback);
     return { remove: async () => { state.push.delete(name); } };
@@ -38,7 +43,8 @@ const notification = (id = 'alert-1', recipient = 'account-a', backend = 'icp-de
 });
 
 beforeEach(() => {
-  state.mode = true; state.platform = 'android';
+  state.mode = true; state.prod = false; state.platform = 'android'; state.queues = [];
+  state.createChannel.mockClear();
   state.present.mockClear();
   state.registerToken.mockClear();
   vi.stubEnv('IGNITE_LIVE_DEV_ICP_PUSH_ENABLED', undefined);
@@ -50,6 +56,20 @@ it.each(['account-a', 'principal:account-a'])('links the signed-in account %s wi
   expect(state.registerToken).toHaveBeenCalledTimes(1);
   expect(state.registerToken.mock.calls[0]?.[1]).toEqual({ token: 'phone-token', platform: 'android' });
   expect(state.registerToken.mock.calls[0]?.[0].identity.getPrincipal().toText()).toBe('account-a');
+});
+
+it('registers a signed-in PROD Android account on the shared default channel', async () => {
+  state.prod = true;
+  state.queues = ['fixture-messaging-group'];
+  expect(await initializeDevIcpNativePush('account-a', false)).toEqual({ success: true });
+  expect(state.createChannel).toHaveBeenCalledExactlyOnceWith({
+    id: 'default', name: 'Default', importance: 5, visibility: 1, sound: 'default', vibration: true,
+  });
+  expect(state.registerToken).toHaveBeenCalledTimes(2);
+  expect(state.registerToken.mock.calls.map(([, device]) => device)).toEqual([
+    { token: 'phone-token', platform: 'android', appVersion: '1.2.3', buildNumber: '42' },
+    { token: 'phone-token', platform: 'android', appVersion: '1.2.3', buildNumber: '42' },
+  ]);
 });
 
 it.each(['icp-test-alert', 'account-b'])('refuses an account mismatch %s before token registration', async account => {

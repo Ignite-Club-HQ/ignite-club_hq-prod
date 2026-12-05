@@ -200,7 +200,10 @@ describe("usePitchBoardFormationNotifications", () => {
     consoleError.mockRestore();
   });
 
-  it.runIf(icpMode)("sends ICP formation alerts to the resolved club without putting child names in notifications", async () => {
+  it.runIf(icpMode).each([
+    ["formation", "2-3-1", "pitch_board_formation", "Formation changed to 2-3-1"],
+    ["team_size", "7", "pitch_board_team_size", "Team size changed to 7 players"],
+  ] as const)("queues a native-eligible ICP %s alert without child names", async (change, detail, kind, body) => {
     const { result } = renderHook(() => usePitchBoardFormationNotifications({
       userId: "current-user",
       teamId: "team-1",
@@ -208,10 +211,10 @@ describe("usePitchBoardFormationNotifications", () => {
       linkedEventId: "event-1",
       isGameFinished: () => false,
     }));
-    await act(async () => result.current("formation", "2-3-1", { benchMoves: [{ player: player("child", "Private Child"), direction: "to-bench" }], positionSwaps: [] }));
+    await act(async () => result.current(change, detail, { benchMoves: [{ player: player("child", "Private Child"), direction: "to-bench" }], positionSwaps: [] }));
     expect(mocks.from).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
     expect(mocks.recipients).toHaveBeenCalledWith({}, "team-1", "event-1", "current-user", true, false);
-    expect(mocks.fan).toHaveBeenCalledWith({}, expect.objectContaining({ clubId: "club-1", kind: "pitch_board", relatedId: "team-1", body: "Formation changed to 2-3-1" }));
+    expect(mocks.fan).toHaveBeenCalledWith({}, expect.objectContaining({ clubId: "club-1", kind, relatedId: "team-1\u001fevent-1", body }));
   });
 });

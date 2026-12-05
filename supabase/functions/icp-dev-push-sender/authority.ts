@@ -19,6 +19,11 @@ const TITLES: Record<string, string> = {
   attendance_points: 'Attendance points', reward_claimed: 'Reward claimed', reward_unlocked: 'Reward unlocked',
   streak_bonus: 'Streak bonus', streak_progress: 'Streak update', leaderboard_update: 'Leaderboard update',
   join_request_declined: 'Join request declined', pitch_board_substitution: 'Sub due',
+  pitch_board_formation: 'Formation changed', pitch_board_team_size: 'Team size changed',
+  pitch_board_half_time: 'Half-time', pitch_board_full_time: 'Full-time', pitch_board_game_linked: 'Match linked',
+  team_approved: 'Team request approved', team_rejected: 'Team request declined',
+  guardian_added: 'Guardian access', season_published: 'Season published', season_archived: 'Season ended',
+  player_of_match: 'Player of the match', update_reminder: 'App update available',
 };
 
 /** Same wording as the in-app notification: per-kind title plus the stored ICP body. */
@@ -59,9 +64,16 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       } else if ((row.kind.startsWith('event') || row.kind.startsWith('duty')) && related) url = `/events/${encodeURIComponent(related)}`;
       else if (row.kind.startsWith('rsvp_') && related) url = `/events/${encodeURIComponent(related)}`;
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
-      else if (row.kind.startsWith('pitch_board') && related?.startsWith('evt-')) url = `/events/${encodeURIComponent(related)}`;
-      else if (row.kind.startsWith('pitch_board') && related && !related.startsWith('event-group-')) url = `/teams/${encodeURIComponent(related)}?pitchBoard=1`;
-      else if (row.kind.startsWith('pitch_board') && related?.startsWith('event-group-')) url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
+      else if (row.kind.startsWith('pitch_board') && related) {
+        const [board, match] = related.split('\u001f');
+        if (match || board.startsWith('evt-')) url = `/events/${encodeURIComponent(match || board)}`;
+        else if (board.startsWith('event-group-')) url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
+        else url = `/teams/${encodeURIComponent(board)}?pitchBoard=1`;
+      }
+      else if (row.kind === 'competition_broadcast' && related) url = `/competitions/${encodeURIComponent(related)}`;
+      else if ((row.kind === 'season_published' || row.kind === 'season_archived') && row.scope && related) url = `/clubs/${encodeURIComponent(row.scope)}/seasons/${encodeURIComponent(related)}`;
+      else if (row.kind === 'team_approved' && related) url = `/teams/${encodeURIComponent(related)}`;
+      else if ((row.kind === 'team_rejected' || row.kind === 'guardian_added') && row.scope) url = `/clubs/${encodeURIComponent(row.scope)}`;
       else if ((row.kind === 'fee_reminder' || row.kind === 'payment_reminder') && row.scope) url = `/pay-fees/${encodeURIComponent(row.scope)}`;
       else if (row.kind.startsWith('role_') || row.kind.startsWith('membership')) url = '/roles';
       else if (row.kind.startsWith('join_request') && row.scope) url = `/clubs/${encodeURIComponent(row.scope)}`;
@@ -71,7 +83,8 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       else if (['photo_uploaded', 'photo_reaction', 'photo_comment', 'comment_reply', 'comment_reaction'].includes(row.kind) && related) {
         url = `/media?photo=${encodeURIComponent(related)}${['photo_comment', 'comment_reply', 'comment_reaction'].includes(row.kind) ? '&comments=1' : ''}`;
       } else if (row.kind === 'leaderboard_update' || row.kind.startsWith('streak_')) url = '/leaderboard';
-      else if (row.kind.startsWith('reward_') || ['points_awarded', 'early_rsvp_points', 'duty_points', 'attendance_points'].includes(row.kind)) url = '/profile?section=points-history';
+      else if (row.kind.startsWith('reward_') || ['points_awarded', 'early_rsvp_points', 'duty_points', 'attendance_points', 'player_of_match'].includes(row.kind)) url = '/profile?section=points-history';
+      else if (row.kind === 'update_reminder') url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {

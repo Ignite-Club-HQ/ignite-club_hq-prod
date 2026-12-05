@@ -6,6 +6,25 @@ module {
     Text.startsWith(kind, #text "update_reminder")
   };
 
+  public type PushTarget = { platform : Text; version : Text };
+
+  public func pushTarget(related : ?Text) : ?PushTarget {
+    let encoded = switch (related) { case (?value) value; case null return null };
+    let fields = Text.split(encoded, #char '\u{1f}');
+    if (fields.next() != ?"update-reminder") return null;
+    let platform = switch (fields.next()) { case (?value) value; case null return null };
+    let version = switch (fields.next()) { case (?value) value; case null return null };
+    if (fields.next() != null or version.size() > 64 or
+      (platform != "all" and platform != "ios" and platform != "android" and platform != "web")) return null;
+    ?{ platform; version }
+  };
+
+  public func matchesDevice(target : PushTarget, platform : Text, version : ?Text) : Bool {
+    (platform == "ios" or platform == "android") and
+      (target.platform == "all" or target.platform == platform) and
+      (target.version == "" or version == ?target.version)
+  };
+
   // Validate the entire audience before the caller writes any queue records.
   public func authorize(
     caller : Principal,

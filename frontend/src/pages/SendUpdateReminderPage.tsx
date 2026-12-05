@@ -139,6 +139,9 @@ function IcpSendUpdateReminderPage() {
     mutationFn: async (testOnly: boolean = false) => {
       if (!isAppAdmin) throw new Error("App admin role required");
       if (!body.trim()) throw new Error("Enter a message");
+      const targetVersion = testOnly ? "" : version.trim();
+      if (targetVersion.length > 64 || targetVersion.includes("\u001f")) throw new Error("Enter a valid app version or build number");
+      const pushTarget = `update-reminder\u001f${testOnly ? "all" : platform}\u001f${targetVersion}`;
       setLastResult(null);
       return withFeatureBackend("notifications", {
         supabase: async () => {
@@ -178,6 +181,7 @@ function IcpSendUpdateReminderPage() {
                 kind: "update_reminder",
                 body: body.trim(),
                 idempotencyKeyPrefix: `${prefix}-${clubId}-${i}`,
+                relatedId: pushTarget,
               });
               queued += Number(created);
             }

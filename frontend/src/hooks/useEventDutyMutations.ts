@@ -551,12 +551,8 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
             },
           }, writeOnce({ eventId: id ?? "" }))
         : false;
-      if (assignedOnIcp) {
-        // Notify the assignee through the notifications feature routing;
-        // points stay Supabase-only (no canister shape).
-        await notifyDutyAssigned(userId);
-        return;
-      }
+      // setLiveEventDuty already asks the events canister to notify the assignee.
+      if (assignedOnIcp) return;
 
       // Get the duty to check if it was previously unassigned
       const { data: dutyBefore } = await supabase

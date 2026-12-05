@@ -20,6 +20,9 @@ describe('ICP-only tap envelope', () => {
   it('retains the recipient for authenticated account matching', () => {
     expect(parseDevIcpPushTap(data)).toEqual({ recipient: 'account-a', id: 'n-1', path: data.url });
   });
+  it.each(['/leaderboard', '/profile?section=points-history', '/competitions/comp-1'])('accepts a push tap to %s', url => {
+    expect(parseDevIcpPushTap({ ...data, url })?.path).toBe(url);
+  });
   it('ignores existing email payloads and PROD ICP payloads', () => {
     expect(parseDevIcpPushTap({ ...data, ignite_backend: undefined })).toBeUndefined();
     expect(parseDevIcpPushTap({ ...data, ignite_backend: 'icp-prod' })).toBeUndefined();

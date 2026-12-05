@@ -995,6 +995,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_broadcast_official_access(subject: Principal, club: string, competition: string): Promise<boolean>;
     read_competition_club(id: string): Promise<{
         __kind__: "Ok";
         Ok: string | null;
@@ -2732,6 +2733,10 @@ export class Competition_domain implements competition_domainInterface {
     }> {
         const result = await this.actor.read_account_removal_drain(arg0);
         return from_candid_variant_n103(result);
+    }
+    async read_broadcast_official_access(arg0: Principal, arg1: string, arg2: string): Promise<boolean> {
+        const result = await this.actor.read_broadcast_official_access(arg0, arg1, arg2);
+        return result;
     }
     async read_competition_club(arg0: string): Promise<{
         __kind__: "Ok";

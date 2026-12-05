@@ -8,6 +8,16 @@ assert Access.protectedKind("update_reminder");
 assert Access.protectedKind("update_reminder_test");
 assert not Access.protectedKind("schedule_refresh");
 
+assert Access.pushTarget(null) == null;
+assert Access.pushTarget(?"update-reminder\u{1f}unsupported\u{1f}") == null;
+let ios = { platform = "ios"; version = "1.2.3" };
+assert Access.pushTarget(?"update-reminder\u{1f}ios\u{1f}1.2.3") == ?ios;
+assert Access.matchesDevice(ios, "ios", ?"1.2.3");
+assert not Access.matchesDevice(ios, "android", ?"1.2.3");
+assert not Access.matchesDevice(ios, "ios", ?"1.2.2");
+assert not Access.matchesDevice(ios, "ios", null);
+assert not Access.matchesDevice({ platform = "all"; version = "" }, "web", null);
+
 let run = async {
   var memberChecks = 0;
   func adminCheck(p : Principal) : async Bool { p == admin };

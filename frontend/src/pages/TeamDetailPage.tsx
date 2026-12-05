@@ -2385,27 +2385,8 @@ export default function TeamDetailPage() {
                   related_id: id,
                 });
               },
-              // Provisional: removeMember.userId is a principal string for
-              // Internet Identity accounts; removes every role grant the
-              // member holds in this team's club (no per-team scoping and no
-              // notification equivalent on the canister).
               icp: async (ctx) => {
                 await removeLiveMember(ctx, team!.club_id, Principal.fromText(removeMember.userId));
-                // Best-effort in-app notification via notification_queue — a
-                // notification failure must not roll back the member removal.
-                try {
-                  const { fanOutLiveNotifications } = await import("@/live/features/notifications");
-                  await fanOutLiveNotifications(ctx, {
-                    userIds: [removeMember.userId],
-                    clubId: team!.club_id,
-                    kind: "membership",
-                    body: `You have been removed from ${team?.name || "the team"}`,
-                    idempotencyKeyPrefix: `membership-removal-${removeMember.userId}-${id}-${Date.now()}`,
-                    relatedId: id,
-                  });
-                } catch (e) {
-                  console.error("Failed to send ICP notification:", e);
-                }
               },
             }, writeOnce({ clubId: team?.club_id as string }));
             refreshRemovedTeamMember(queryClient, id);

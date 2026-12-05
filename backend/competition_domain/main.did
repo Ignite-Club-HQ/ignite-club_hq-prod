@@ -763,6 +763,8 @@ type Main =
        Err: text;
        Ok: Receipt;
      });
+   read_broadcast_official_access: (subject: principal, club: text,
+    competition: text) -> (bool);
    read_competition_club: (id: text) -> (variant {
                                            Err: text;
                                            Ok: opt text;
