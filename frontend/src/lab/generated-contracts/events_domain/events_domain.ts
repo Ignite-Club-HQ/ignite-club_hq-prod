@@ -1952,6 +1952,16 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    update_event_duty_assignment(event_id: string, slot_id: string | null, previous: string | null, duty: string, assignee: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: {
+            slot_id?: string;
+            assigned_to?: string;
+        };
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     update_series(id: string, title: string, description: string, event_type: string, location: string | null, from_ms: bigint, rsvp_audience: string | null, adults_only: boolean, restricted_to_roles: Array<string> | null, target_team_ids: Array<string> | null): Promise<{
         __kind__: "Ok";
         Ok: EventSeries;
@@ -4983,6 +4993,19 @@ export class Events_domain implements events_domainInterface {
         const result = await this.actor.update_event(arg0, arg1, arg2, arg3, to_candid_opt_n3(arg4), to_candid_opt_n3(arg5), to_candid_opt_n3(arg6), to_candid_opt_n3(arg7), arg8, arg9, to_candid_opt_n3(arg10), arg11, to_candid_opt_n31(arg12), to_candid_opt_n31(arg13));
         return from_candid_variant_n11(result);
     }
+    async update_event_duty_assignment(arg0: string, arg1: string | null, arg2: string | null, arg3: string, arg4: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: {
+            slot_id?: string;
+            assigned_to?: string;
+        };
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.update_event_duty_assignment(arg0, to_candid_opt_n3(arg1), to_candid_opt_n3(arg2), arg3, to_candid_opt_n3(arg4));
+        return from_candid_variant_n257(result);
+    }
     async update_series(arg0: string, arg1: string, arg2: string, arg3: string, arg4: string | null, arg5: bigint, arg6: string | null, arg7: boolean, arg8: Array<string> | null, arg9: Array<string> | null): Promise<{
         __kind__: "Ok";
         Ok: EventSeries;
@@ -5971,6 +5994,18 @@ function from_candid_record_n232(value: {
         home_label: value.home_label,
         home_score: value.home_score,
         player_stats_json: value.player_stats_json
+    };
+}
+function from_candid_record_n258(value: {
+    slot_id: [] | [string];
+    assigned_to: [] | [string];
+}): {
+    slot_id?: string;
+    assigned_to?: string;
+} {
+    return {
+        slot_id: record_opt_to_undefined(from_candid_opt_n7(value.slot_id)),
+        assigned_to: record_opt_to_undefined(from_candid_opt_n7(value.assigned_to))
     };
 }
 function from_candid_record_n27(value: {
@@ -7980,6 +8015,31 @@ function from_candid_variant_n256(value: {
     return "Ok" in value ? {
         __kind__: "Ok",
         Ok: from_candid_ActiveGame_n110(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n257(value: {
+    Ok: {
+        slot_id: [] | [string];
+        assigned_to: [] | [string];
+    };
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: {
+        slot_id?: string;
+        assigned_to?: string;
+    };
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_record_n258(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err

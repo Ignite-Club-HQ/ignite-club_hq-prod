@@ -1603,6 +1603,15 @@ type Main =
        Err: text;
        Ok: Event;
      });
+   update_event_duty_assignment: (event_id: text, slot_id: opt text,
+    previous: opt text, duty: text, assignee: opt text) ->
+    (variant {
+       Err: text;
+       Ok: record {
+             assigned_to: opt text;
+             slot_id: opt text;
+           };
+     });
    update_series: (id: text, title: text, description: text, event_type:
     text, location: opt text, from_ms: nat64, rsvp_audience: opt text,
     adults_only: bool, restricted_to_roles: opt vec text, target_team_ids:

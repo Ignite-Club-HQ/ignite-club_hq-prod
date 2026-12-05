@@ -2239,6 +2239,25 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Event, 'Err' : IDL.Text })],
         [],
       ),
+    'update_event_duty_assignment' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Opt(IDL.Text),
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+        ],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Record({
+              'slot_id' : IDL.Opt(IDL.Text),
+              'assigned_to' : IDL.Opt(IDL.Text),
+            }),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'update_series' : IDL.Func(
         [
           IDL.Text,

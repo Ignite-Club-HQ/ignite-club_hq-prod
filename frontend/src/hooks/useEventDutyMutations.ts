@@ -8,6 +8,7 @@ import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import {
+  assignLiveEventDuty,
   completeLiveEventDuty,
   notifyLiveDutyCompletion,
   createLiveOpenDuty,
@@ -73,14 +74,13 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
       // entry) — route new duties there instead of blocking.
       if (isFeatureRoutedToIcp("events")) {
         const createdOnIcp = await withFeatureBackend("events", {
-          supabase: () => false,
+          supabase: () => null,
           icp: async (ctx) => {
             if (!id) throw new Error("Missing event ID");
-            await createLiveOpenDuty(ctx, id, args.dutyName);
-            return true;
+            return createLiveOpenDuty(ctx, id, args.dutyName);
           },
         }, writeOnce({ eventId: id ?? "" }));
-        if (createdOnIcp) return;
+        if (createdOnIcp) return createdOnIcp;
       }
 
       // Combine event date with optional HH:MM times into ISO timestamps
@@ -107,19 +107,25 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
       if (useIcpLab || !isFeatureRoutedToIcp("events")) return undefined;
       const key = eventKeys.duties(id);
       await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData(key);
+      const pendingId = `pending-${crypto.randomUUID()}`;
       queryClient.setQueryData(key, (current: unknown) => [
         ...(Array.isArray(current) ? current : []),
-        { id: `pending-${Date.now()}`, event_id: id, name: args.dutyName, assigned_to: null, status: "open", start_time: null, end_time: null, profiles: null, pending: true },
+        { id: pendingId, event_id: id, name: args.dutyName, assigned_to: null, status: "open", start_time: null, end_time: null, profiles: null, pending: true },
       ]);
       setNewDutyName("");
       setSelectedPresetDuty("");
       setAddDutyOpen(false);
-      return { previous, optimistic: true };
+      return { pendingId };
     },
-    onSuccess: (_data, _args, context) => {
-      if (context?.optimistic) {
-        queryClient.invalidateQueries({ queryKey: eventKeys.duties(id) });
+    onSuccess: async (data, _args, context) => {
+      if (context?.pendingId && data) {
+        const key = eventKeys.duties(id);
+        await queryClient.cancelQueries({ queryKey: key });
+        queryClient.setQueryData(key, (current: unknown) => [
+          ...(Array.isArray(current) ? current : []).filter(row => row.id !== context.pendingId && row.id !== `open:${data.id}`),
+          { id: `open:${data.id}`, event_id: data.event_id, name: data.duty, assigned_to: null, status: "open", profiles: null },
+        ]);
+        void queryClient.invalidateQueries({ queryKey: key, refetchType: "none" });
         toast({ title: "Duty added" });
         return;
       }
@@ -138,8 +144,9 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
       toast({ title: "Duty added" });
     },
     onError: (error, _args, context) => {
-      if (context?.optimistic) {
-        queryClient.setQueryData(eventKeys.duties(id), context.previous);
+      if (context?.pendingId) {
+        queryClient.setQueryData(eventKeys.duties(id), (current: unknown) =>
+          (Array.isArray(current) ? current : []).filter(row => row.id !== context.pendingId));
         queryClient.invalidateQueries({ queryKey: eventKeys.duties(id) });
       }
       toast({ 
@@ -503,7 +510,7 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
 
   const assignDutyMutation = useMutation({
     mutationFn: async (userId: string | null) => {
-      if (!selectedDutyId) return;
+      if (!selectedDutyId) throw new Error("The duty changed. Reopen the assignment and try again.");
 
       if (useIcpLab) {
         if (!id) throw new Error("Missing event ID");
@@ -521,42 +528,23 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
         return;
       }
       
-      // Hybrid routing: admin re-assignment of a duty is the same
-      // set-duty write as claiming (provisional — verify against the live
-      // canister post-deploy). Unassigning (userId === null) has no canister
-      // shape, so it always stays on Supabase.
-      if (!userId && isFeatureRoutedToIcp("events")) {
-        // Unassign on-chain: remove the current assignee's duty row.
-        const duty = duties?.find((candidate) => candidate.id === selectedDutyId);
-        const prev = duty?.assigned_to ? String(duty.assigned_to) : null;
-        if (!id) throw new Error("Missing event ID");
-        if (prev) {
-          await withFeatureBackend("events", {
-            supabase: async () => undefined,
-            icp: async (ctx) => { await removeLiveEventDuty(ctx, id, prev); },
-          }, writeOnce({ eventId: id ?? "" }));
-        }
-        return;
-      }
-      const assignedOnIcp = userId
-        ? await withFeatureBackend("events", {
-            supabase: () => false,
-            icp: async (ctx) => {
-              if (!id) throw new Error("Missing event ID");
-              const duty = duties?.find((candidate) => candidate.id === selectedDutyId);
-              if (!duty?.name) throw new Error("Duty not found");
-              await setLiveEventDuty(ctx, id, userId, duty.name);
-              if (String(duty.id).startsWith("open:")) await claimLiveOpenDuty(ctx, String(duty.id).slice(5), userId).catch(() => undefined);
-              return true;
-            },
-          }, writeOnce({ eventId: id ?? "" }))
-        : false;
-      if (assignedOnIcp) {
-        // Notify the assignee through the notifications feature routing;
-        // points stay Supabase-only (no canister shape).
-        await notifyDutyAssigned(userId);
-        return;
-      }
+      const assignedOnIcp = userId || isFeatureRoutedToIcp("events") ? await withFeatureBackend("events", {
+        supabase: () => null,
+        icp: async (ctx) => {
+          if (!id) throw new Error("Missing event ID");
+          const duty = duties?.find(candidate => candidate.id === selectedDutyId);
+          if (!duty?.name || duty.pending) throw new Error("The duty changed. Reopen the assignment and try again.");
+          const receipt = await assignLiveEventDuty(ctx, {
+            eventId: id,
+            slotId: selectedDutyId.startsWith("open:") ? selectedDutyId.slice(5) : null,
+            previous: duty.assigned_to ?? null,
+            duty: duty.name,
+            assignee: userId,
+          });
+          return { receipt, dutyId: selectedDutyId, name: duty.name };
+        },
+      }, writeOnce({ eventId: id ?? "", clubId: event?.club_id })) : null;
+      if (assignedOnIcp) return assignedOnIcp;
 
       // Get the duty to check if it was previously unassigned
       const { data: dutyBefore } = await supabase
@@ -577,7 +565,7 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
         await notifyDutyAssigned(userId);
       }
     },
-    onSuccess: () => {
+    onSuccess: async (result) => {
       if (useIcpLab) {
         setAssignDialogOpen(false);
         setSelectedDutyId(null);
@@ -586,12 +574,23 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
         return;
       }
 
-      queryClient.invalidateQueries({ queryKey: eventKeys.duties(id) });
+      if (result) {
+        await queryClient.cancelQueries({ queryKey: eventKeys.duties(id) });
+        const assigned = result.receipt.assigned_to[0] ?? null;
+        const slot = result.receipt.slot_id[0];
+        const nextId = assigned ? `${id}:${assigned}:${result.name}` : slot ? `open:${slot}` : result.dutyId;
+        queryClient.setQueryData(eventKeys.duties(id), (current: unknown) =>
+          (Array.isArray(current) ? current : []).map(row => row.id === result.dutyId
+            ? { ...row, id: nextId, assigned_to: assigned,
+                profiles: row.assigned_to === assigned ? row.profiles : null } : row));
+      }
+      void queryClient.invalidateQueries({ queryKey: eventKeys.duties(id), ...(result ? { refetchType: "none" } : {}) });
       setAssignDialogOpen(false);
       setSelectedDutyId(null);
       setSelectedUserId("");
-      toast({ title: "Duty assigned" });
+      toast({ title: result ? "Duty assignment saved" : "Duty assigned" });
     },
+    onError: () => { void queryClient.invalidateQueries({ queryKey: eventKeys.duties(id) }); },
   });
 
   return {
