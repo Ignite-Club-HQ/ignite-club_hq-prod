@@ -1144,7 +1144,7 @@ export default function GlobalSubMonitor() {
 
           if (futureSubsExist) {
                 // Simulate currentDueSubs on the players array using shared helper
-                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players);
+                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
                 const existingFutureSubs = updatedPlan.filter(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
 
                 const recalculated = recalculateRemainingPlan(
@@ -1355,7 +1355,7 @@ export default function GlobalSubMonitor() {
     }
 
     // Use shared helper to execute subs
-    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, pitchState.players);
+    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
 
     // Mark processed subs as executed, and skipped subs as skipped
     let finalPlan = markSubsExecuted(pitchState.autoSubPlan, executedSubKeys);
@@ -1374,7 +1374,7 @@ export default function GlobalSubMonitor() {
         : 0;
       const isSignificantlyEarly = earlyBySeconds > 15;
       const isSignificantlyLate = delaySeconds > 30;
-      const remainingInvalid = executeSubstitutionWindows(finalPlan, updatedPlayers).skippedSubKeys.length > 0;
+      const remainingInvalid = executeSubstitutionWindows(finalPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
 
       if (isSignificantlyLate || isSignificantlyEarly || remainingInvalid) {
         console.log(`[GlobalSubMonitor] Sub was ${isSignificantlyLate ? Math.round(delaySeconds / 60) + 'm late' : Math.round(earlyBySeconds) + 's early'}, recalculating remaining plan`);
@@ -1405,7 +1405,7 @@ export default function GlobalSubMonitor() {
       }
     }
 
-    const remainingReplay = executeSubstitutionWindows(finalPlan, updatedPlayers);
+    const remainingReplay = executeSubstitutionWindows(finalPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
     finalPlan = markSubsExecuted(finalPlan, remainingReplay.skippedSubKeys, true);
     if (skippedSubKeys.length > 0) {
       toast({ title: "Substitution window expired", description: "The lineup changed. Review the remaining substitutions." });

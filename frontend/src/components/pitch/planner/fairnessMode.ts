@@ -1,3 +1,4 @@
+import { prefersPitchPosition } from "./analysis";
 // Auto-sub "BALANCED / FREQUENT" fairness-driven planner, extracted from
 // `createSubPlanInternal` in scheduler.ts. Handles rotationSpeed >= 2:
 // equal-playing-time optimisation across the remaining game, priority-bias
@@ -86,8 +87,10 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
     }
     return duty;
   };
+  const strictPositions = settings.advancedOverrides?.restrictToPreferredPositions === true;
   const canUseInOutfield = (player: Player, position?: PitchPosition) => {
     if (!position || position === "GK" || player.isInjured) return false;
+    if (strictPositions) return prefersPitchPosition(player, position);
     // A nominated half-game GK still needs fair total minutes, so allow them
     // to cover an outfield slot outside their goalkeeping half.
     if (player.id === gkOnPitch?.id || player.id === halftimeGkIn?.id) return true;
@@ -168,7 +171,8 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
     const offset = positionRotationOrder(p.currentPitchPosition as PitchPosition);
     // Sub-second offsets keep starters ordered by position without affecting
     // shift-length math (which works in whole seconds).
-    lastOnAt.set(p.id, startAbsoluteSeconds - 1000 + offset);
+    lastOnAt.set(p.id, settings.advancedOverrides?.minShiftSeconds === undefined
+      ? startAbsoluteSeconds - 1000 + offset : startAbsoluteSeconds);
   });
   // lastOffAt = absolute seconds when the player most recently came off the pitch.
   // Bench players at start are all "waiting" since startAbsoluteSeconds.
@@ -575,17 +579,27 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
 
     let reservedSubEvents = 0;
     if (eventTime === halfDurationSeconds && rotateGkAtHalftime && gkOnPitch && halftimeGkIn) {
-      plan.push({
-        time: 0,
-        half: 2,
-        playerOut: gkOnPitch,
-        playerIn: halftimeGkIn,
-        executed: false,
-      });
+      const handover: SubstitutionEvent = {
+        time: 0, half: 2, playerOut: gkOnPitch, playerIn: halftimeGkIn, executed: false,
+      };
+      const vacatedSlot = fieldSlots.find(slot => slot.playerId === halftimeGkIn.id);
+      if (vacatedSlot && strictPositions) {
+        const onPitchIds = new Set(fieldSlots.map(slot => slot.playerId));
+        const reserve = outfieldPlayers
+          .filter(player => player.id !== gkOnPitch.id && !onPitchIds.has(player.id) &&
+            canUseInOutfield(player, vacatedSlot.position))
+          .sort((a, b) => (a.minutesPlayed ?? 0) + (currentFieldSeconds.get(a.id) ?? 0) -
+            (b.minutesPlayed ?? 0) - (currentFieldSeconds.get(b.id) ?? 0))[0];
+        if (!reserve) return [];
+        handover.playerIn = reserve;
+        handover.positionSwap = { player: halftimeGkIn, fromPosition: vacatedSlot.position, toPosition: "GK" };
+        vacatedSlot.playerId = reserve.id;
+        lastOnAt.set(reserve.id, eventTime);
+      } else if (vacatedSlot) {
+        vacatedSlot.playerId = null;
+      }
+      plan.push(handover);
       reservedSubEvents = 1;
-      fieldSlots.forEach(slot => {
-        if (slot.playerId === halftimeGkIn.id) slot.playerId = null;
-      });
       // Queue updates for the GK swap: starting GK becomes available for the
       // outfield bench queue (H2 onward), halftime GK is now on pitch as GK.
       lastOffAt.set(gkOnPitch.id, eventTime);
@@ -649,6 +663,10 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
       }
 
       // Short-shift penalty: catches bounce-backs across more than one window.
+      const minimumShift = settings.advancedOverrides?.minShiftSeconds;
+      if (minimumShift !== undefined && !isDirectHalftimeGkSwapSub(entry.sub) &&
+        entry.absoluteSeconds - (cameOnAt.get(entry.sub.playerOut.id) ?? startAbsoluteSeconds) < minimumShift) valid = false;
+
       if (benchSize > 1 && !isDirectHalftimeGkSwapSub(entry.sub)) {
         const onSince = cameOnAt.get(entry.sub.playerOut.id);
         if (onSince !== undefined && entry.absoluteSeconds - onSince < MIN_SHIFT_SECONDS_PENALTY) {
@@ -665,6 +683,12 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
 
       const outPosition = onPitch.get(entry.sub.playerOut.id);
       if (!outPosition || onPitch.has(entry.sub.playerIn.id)) valid = false;
+      if (strictPositions && outPosition) {
+        const swap = entry.sub.positionSwap;
+        if (!prefersPitchPosition(entry.sub.playerIn, swap?.fromPosition ?? outPosition) ||
+          (swap && (outPosition !== swap.toPosition || onPitch.get(swap.player.id) !== swap.fromPosition ||
+            !prefersPitchPosition(swap.player, swap.toPosition)))) valid = false;
+      }
 
       onPitch.delete(entry.sub.playerOut.id);
       cameOnAt.delete(entry.sub.playerOut.id);

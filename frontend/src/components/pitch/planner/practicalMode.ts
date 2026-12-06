@@ -1,3 +1,5 @@
+import { planHonoursSettings } from "./validation";
+import { prefersPitchPosition } from "./analysis";
 // Practical-mode (rotationSpeed === 1) auto-sub planner: FIFO queue rotation
 // with a target ~7-min cadence and max 2 swaps per window, designed to
 // mirror how a real junior coach manages a game — predictable order, few
@@ -304,6 +306,14 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
     const pendingWindows = [...baseWindowTimes];
     const currentPositions = new Map(outfieldOnPitch.map(player =>
       [player.id, (player.currentPitchPosition || "MID") as PitchPosition]));
+    const strictPositions = settings.advancedOverrides?.restrictToPreferredPositions === true;
+    const minimumShift = settings.advancedOverrides?.minShiftSeconds;
+    const roster = new Map(playerData.map(player => [player.id, player]));
+    const allowedAt = (id: string, position: PitchPosition | undefined) => {
+      if (!strictPositions) return true;
+      const player = roster.get(id);
+      return !!player && !!position && prefersPitchPosition(player, position);
+    };
     let halftimeHandoverProcessed = false;
     const applyHalftimeHandover = () => {
       if (!willGkSwapAtHt || halftimeHandoverProcessed || !gkOnPitch || !halftimeGkIn) return;
@@ -315,10 +325,10 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         half: 2, time: 0, playerOut: gkOnPitch, playerIn: halftimeGkIn, executed: false,
       };
       if (fieldIndex >= 0) {
-        const reserveIndex = benchOrder.findIndex(id =>
-          playerData.some(player => player.id === id && !player.isInjured));
-        const playerIn = playerData.find(player => player.id === benchOrder[reserveIndex]);
         const fromPosition = currentPositions.get(halftimeGkIn.id);
+        const reserveIndex = benchOrder.findIndex(id =>
+          !roster.get(id)?.isInjured && allowedAt(id, fromPosition));
+        const playerIn = roster.get(benchOrder[reserveIndex]);
         if (!playerIn || !fromPosition) return;
         substitution.playerIn = playerIn;
         substitution.positionSwap = { player: halftimeGkIn, fromPosition, toPosition: "GK" };
@@ -326,6 +336,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         benchOrder.splice(reserveIndex, 1);
         currentPositions.delete(halftimeGkIn.id);
         currentPositions.set(playerIn.id, fromPosition);
+        lastSubbedOnAbs.set(playerIn.id, halfTimeAbs);
       } else if (benchIndex >= 0) {
         benchOrder.splice(benchIndex, 1);
       } else {
@@ -384,7 +395,11 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
           id => isGkProtected(id) && needsProtectedOutfieldRun(id) && !isActiveGk(id) && (projected.get(id) || 0) < gkCeilingSec - 30
         );
 
+        const canReplace = (out: string) =>
+          (minimumShift === undefined || t - (lastSubbedOnAbs.get(out) ?? startAbs) >= minimumShift) &&
+          (!strictPositions || benchOrder.some(id => !windowOuts.has(id) && allowedAt(id, currentPositions.get(out))));
         const overCap = onPitchOrder
+          .filter(canReplace)
           .filter(id => !isActiveGk(id))
           .filter(id => !windowIns.has(id))
           // Protect recently-subbed-on players (<4 min on field).
@@ -421,8 +436,8 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         const h2GkNeedsBenchForHalftime = halftimeGkIn?.id &&
           (halftimeGkBenchByAbs === null || t >= halftimeGkBenchByAbs) &&
           !windowIns.has(halftimeGkIn.id) &&
-          onPitchOrder.includes(halftimeGkIn.id);
-        if (forcedOutId && onPitchOrder.includes(forcedOutId) && !windowIns.has(forcedOutId)) {
+          onPitchOrder.includes(halftimeGkIn.id) && canReplace(halftimeGkIn.id);
+        if (forcedOutId && onPitchOrder.includes(forcedOutId) && !windowIns.has(forcedOutId) && canReplace(forcedOutId)) {
           outId = forcedOutId;
           const idx = onPitchOrder.indexOf(outId);
           if (idx >= 0) onPitchOrder.splice(idx, 1);
@@ -440,7 +455,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
             const out: string[] = [];
             for (let j = 0; j < onPitchOrder.length; j++) {
               const candidate = onPitchOrder[j];
-              if (isActiveGk(candidate)) continue;
+              if (isActiveGk(candidate) || !canReplace(candidate)) continue;
               if (windowIns.has(candidate)) continue;
               if (candidate === halftimeGkIn?.id && halftimeGkBenchByAbs !== null && t < halftimeGkBenchByAbs) continue;
               // Don't sub off a GK-protected player while they're still below
@@ -502,15 +517,17 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         // -------- Pick playerIn --------
         // Priority: lowest adjusted minutes first. This preserves simple
         // windows but makes Standard genuinely fair instead of queue-only.
+        const position = currentPositions.get(outId) || "MID";
+        const eligibleIncoming = (id: string) => !windowOuts.has(id) && allowedAt(id, position);
         const under = benchOrder
           .map((id, index) => ({ id, proj: projected.get(id) || 0, score: needScore(id, t, index) }))
-          .filter(b => !windowOuts.has(b.id))
+          .filter(b => eligibleIncoming(b.id))
           .filter(b => b.proj < effectiveMinSec(b.id))
           .sort((a, b) => (b.score - a.score) || priorityBringOnCompare(a.id, b.id));
 
         let inId: string | undefined;
         const forcedInId = forcedInByWindow.get(t);
-        if (forcedInId && benchOrder.includes(forcedInId) && !windowOuts.has(forcedInId)) {
+        if (forcedInId && benchOrder.includes(forcedInId) && eligibleIncoming(forcedInId)) {
           inId = forcedInId;
           const idx = benchOrder.indexOf(inId);
           if (idx >= 0) benchOrder.splice(idx, 1);
@@ -523,7 +540,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
           // (or a forced GK window); otherwise bench order stays predictable.
           const fifoCandidates = benchOrder
             .map((id, index) => ({ id, index, score: needScore(id, t, index), projected: projected.get(id) || 0 }))
-            .filter(item => !windowOuts.has(item.id))
+            .filter(item => eligibleIncoming(item.id))
             .filter(item => item.projected <= playerMaxThresholdSec(item.id));
           const fifoFirst = fifoCandidates[0];
           const urgent = fifoCandidates
@@ -535,7 +552,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
           if (fifoIdx >= 0) {
             inId = benchOrder.splice(fifoIdx, 1)[0];
           } else {
-            const fallbackIdx = benchOrder.findIndex(id => !windowOuts.has(id));
+            const fallbackIdx = benchOrder.findIndex(eligibleIncoming);
             inId = fallbackIdx >= 0 ? benchOrder.splice(fallbackIdx, 1)[0] : undefined;
           }
         }
@@ -621,7 +638,8 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
       outfieldPlayers.forEach(p => totals.set(p.id, p.minutesPlayed || 0));
       const sorted = [...candidatePlan].sort((a, b) => subAbs(a) - subAbs(b));
       let last = startAbs;
-      let valid = true;
+      let valid = (!strictPositions && minimumShift === undefined) ||
+        planHonoursSettings(playerData, candidatePlan, halfDurationSeconds, settings, startHalf, clampedStartElapsed);
       for (const ev of sorted) {
         const t = subAbs(ev);
         if (t < last) valid = false;

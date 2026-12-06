@@ -10,6 +10,8 @@ import {
   inferredPitchPosition,
   normalizeRotationSpeed,
   calculateTimeForecasts,
+  prefersPitchPosition,
+  projectPlayingTime,
 } from "./analysis";
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
@@ -202,6 +204,13 @@ export function createSubPlan(
       disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf,
       preferredSecondHalfGkId, maxSpreadMinutes, overrides,
     );
+    if (overrides.restrictToPreferredPositions && rotateGkAtHalftime && startHalf === 1 && preferredSecondHalfGkId) {
+      const firstKeeper = playerData.find(player => player.position && inferredPitchPosition(player) === "GK");
+      const nominee = playerData.find(player => player.id === preferredSecondHalfGkId && !player.isInjured);
+      if (firstKeeper && nominee && nominee.id !== firstKeeper.id &&
+        !candidate.some(move => move.half === 2 && move.time === 0 && move.playerOut.id === firstKeeper.id &&
+          (move.positionSwap?.player.id ?? move.playerIn.id) === nominee.id)) return [];
+    }
     return planHonoursSettings(
       playerData, candidate, halfDurationSeconds,
       { ...settings, rotationSpeed: speed, advancedOverrides: overrides }, startHalf, startElapsedSeconds,
@@ -210,6 +219,25 @@ export function createSubPlan(
 
   const plan = run(rotationSpeedInput, advancedOverrides);
   const speed = normalizeRotationSpeed(rotationSpeedInput);
+  if (speed === 1 && disableBatchSubs && advancedOverrides.restrictToPreferredPositions &&
+    !advancedOverrides.playerPriorityOrder?.length) {
+    // If both modes need the same stoppages, retain Standard's cadence and
+    // choose the legal schedule that gives the least-played players more time.
+    const alternate = run(2, advancedOverrides);
+    if (alternate.length && (!plan.length || alternate.length <= plan.length) && playable(alternate)) {
+      const pool = rebalanceablePlayers(playerData, rotateGkAtHalftime);
+      const score = (candidate: SubstitutionEvent[]) => {
+        const { totals } = projectPlayingTime(playerData, candidate, halfDurationSeconds, startHalf, startElapsedSeconds);
+        const seconds = pool.map(player => totals.get(player.id) ?? 0);
+        const minimum = Math.min(...seconds);
+        return { minimum, spread: Math.max(...seconds) - minimum };
+      };
+      const proposed = score(alternate);
+      const current = score(plan);
+      if (!plan.length || proposed.minimum > current.minimum ||
+        (proposed.minimum === current.minimum && proposed.spread < current.spread)) return alternate;
+    }
+  }
   // Only Standard (speed 1) carries the "always fewer subs" promise.
   if (speed !== 1 || disableBatchSubs || standardCalmnessReentryGuard || plan.length === 0) return plan;
 
@@ -402,11 +430,16 @@ function createSubPlanInternal(
     ? (gkOnBench || preferredOnPitchGk || predictedFallbackGk || null)
     : null;
 
+  if (advancedOverrides.restrictToPreferredPositions && halftimeGkIn && !prefersPitchPosition(halftimeGkIn, "GK")) {
+    return [];
+  }
+
   // Determine whether the starting GK will be rotated out at halftime — if so,
   // they need to be eligible for H2 outfield rotation, otherwise they sit the
   // entire 2nd half (e.g. starting GK gets 50% while everyone else gets 67–83%).
   const startingGkWillRotate = !!(gkOnPitch && halftimeGkIn);
-  const startingGkCanPlayOutfield = !!gkOnPitch;
+  const startingGkCanPlayOutfield = !!gkOnPitch && (!advancedOverrides.restrictToPreferredPositions ||
+    !gkOnPitch.assignedPositions?.length || gkOnPitch.assignedPositions.some(position => position !== "GK"));
   const includeStartingGkInRotation = startingGkWillRotate && startingGkCanPlayOutfield;
 
   const outfieldPlayers = playerData.filter(p => {
