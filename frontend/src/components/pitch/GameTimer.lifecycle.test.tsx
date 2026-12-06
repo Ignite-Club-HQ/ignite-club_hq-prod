@@ -85,6 +85,123 @@ describe("GameTimer lock, background and hydration lifecycle", () => {
     await settle();
     expect(ref.current?.isRunning()).toBe(true);
   });
+
+  it.runIf(icpMode)("persists a confirmed reset of the exact linked match before an older startup read finishes", async () => {
+    const eventId = "fixture-exact";
+    const timerKey = "pitch-board-timer-state-team-team-a";
+    localStorage.setItem(timerKey, JSON.stringify({
+      teamId: "team-a", eventId, minutesPerHalf: 40, currentHalf: 2,
+      elapsedSeconds: 480, isRunning: false, lastUpdateTime: NOW,
+    }));
+    let finishRead!: (value: TimerReadResponse) => void;
+    server.read.mockReturnValue(new Promise(resolve => { finishRead = resolve; }));
+    const reset = snapshot(0, {
+      half_started_at: null, half_paused_at: null, last_event_at: new Date(NOW + 1).toISOString(),
+    });
+    server.send.mockResolvedValue({ ...response(reset), ok: true });
+    const ref = createRef<GameTimerRef>();
+    const view = render(<GameTimer ref={ref} teamId="team-a" eventId={eventId} minutesPerHalf={40} compact />);
+    await settle();
+    expect(ref.current?.getElapsedSeconds()).toBe(480);
+
+    await act(async () => { await ref.current?.resetTimer(); });
+    finishRead(response(snapshot(480, { current_half: 2 })));
+    await settle();
+
+    expect(server.send).toHaveBeenCalledExactlyOnceWith({
+      teamId: "team-a", eventId, event: "reset", minutesPerHalf: 40,
+    });
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+    expect(ref.current?.getCurrentHalf()).toBe(1);
+    expect(ref.current?.isRunning()).toBe(false);
+    expect(JSON.parse(localStorage.getItem(timerKey) ?? "{}")).toMatchObject({
+      eventId, elapsedSeconds: 0, currentHalf: 1, isRunning: false, isGameFinished: false,
+    });
+
+    view.unmount();
+    server.read.mockResolvedValue(response(reset));
+    render(<GameTimer ref={ref} teamId="team-a" eventId={eventId} minutesPerHalf={40} compact />);
+    await settle();
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+  });
+
+  it.runIf(icpMode)("resets an unlinked team clock without writing to a match", async () => {
+    server.read.mockResolvedValue({ found: false, server_now: new Date(NOW).toISOString() });
+    const timerKey = "pitch-board-timer-state-team-team-a";
+    localStorage.setItem(timerKey, JSON.stringify({
+      teamId: "team-a", eventId: null, minutesPerHalf: 40, currentHalf: 2,
+      elapsedSeconds: 480, isRunning: true, lastUpdateTime: NOW,
+    }));
+    const ref = createRef<GameTimerRef>();
+    const view = render(<GameTimer ref={ref} teamId="team-a" eventId={null} minutesPerHalf={40} compact />);
+    await settle();
+    expect(ref.current?.getElapsedSeconds()).toBe(480);
+    expect(ref.current?.isRunning()).toBe(true);
+
+    await act(async () => { await ref.current?.resetTimer(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(server.send).not.toHaveBeenCalled();
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+    expect(ref.current?.getCurrentHalf()).toBe(1);
+    expect(ref.current?.isRunning()).toBe(false);
+    expect(JSON.parse(localStorage.getItem(timerKey) ?? "{}")).toMatchObject({
+      eventId: null, elapsedSeconds: 0, currentHalf: 1, isRunning: false,
+    });
+
+    view.unmount();
+    render(<GameTimer ref={ref} teamId="team-a" eventId={null} minutesPerHalf={40} compact />);
+    await settle();
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+  });
+
+  it.runIf(icpMode)("ignores a reset acknowledgement after relinking the board", async () => {
+    server.read.mockResolvedValue(response(snapshot(480)));
+    let confirm!: (value: TimerReadResponse) => void;
+    server.send.mockReturnValue(new Promise(resolve => { confirm = resolve; }));
+    const ref = createRef<GameTimerRef>();
+    const timer = (eventId: string) => <GameTimer ref={ref} teamId="team-a" eventId={eventId} minutesPerHalf={40} compact />;
+    const view = render(timer("first-match"));
+    await settle();
+    let reset!: Promise<boolean>;
+    act(() => { reset = ref.current!.resetTimer(); });
+
+    server.read.mockResolvedValue(response(snapshot(120)));
+    view.rerender(timer("second-match"));
+    await settle();
+    await act(async () => {
+      confirm(response(snapshot(0, {
+        half_started_at: null, half_paused_at: null, last_event_at: new Date(NOW + 1).toISOString(),
+      })));
+      expect(await reset).toBe(false);
+    });
+
+    expect(server.send).toHaveBeenCalledExactlyOnceWith({
+      teamId: "team-a", eventId: "first-match", event: "reset", minutesPerHalf: 40,
+    });
+    expect(ref.current?.getElapsedSeconds()).toBe(120);
+  });
+
+  it.runIf(!icpMode).each(["email-fixture", null])("resets the email-mode team clock with link %s", async eventId => {
+    const teamId = "b7982274-3c19-4d29-83ab-247995ec9067";
+    const live = response(snapshot(480, { current_half: 2 }));
+    server.read.mockResolvedValue(live);
+    server.send.mockResolvedValue({ ok: true, ...response(snapshot(0, {
+      half_started_at: null, half_paused_at: null, last_event_at: new Date(NOW + 1).toISOString(),
+    })) });
+    const ref = createRef<GameTimerRef>();
+    render(<GameTimer ref={ref} teamId={teamId} eventId={eventId} minutesPerHalf={40} compact />);
+    await settle();
+    expect(ref.current?.getElapsedSeconds()).toBe(480);
+
+    await act(async () => { expect(await ref.current?.resetTimer(30)).toBe(true); });
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+
+    expect(server.send).toHaveBeenCalledExactlyOnceWith({ teamId, eventId, event: "reset", minutesPerHalf: 30 });
+    expect(ref.current?.getElapsedSeconds()).toBe(0);
+    expect(ref.current?.getCurrentHalf()).toBe(1);
+    expect(ref.current?.isRunning()).toBe(false);
+  });
   it.runIf(icpMode)('reads a newer peer clock while open without sending a timer command', async () => {
     server.read.mockResolvedValue(response(snapshot(60)));
     const ref = createRef<GameTimerRef>();

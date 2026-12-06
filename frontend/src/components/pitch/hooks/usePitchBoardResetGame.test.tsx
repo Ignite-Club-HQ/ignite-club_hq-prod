@@ -27,7 +27,7 @@ function setup(players: Player[] = [
   player("bench", "Blake"),
   player("fill-in", "Casey", { isFillIn: true, position: { x: 55, y: 30 } }),
 ]) {
-  const resetTimer = vi.fn();
+  const resetTimer = vi.fn<GameTimerRef["resetTimer"]>().mockResolvedValue(true);
   const autoPlacePlayersOnPitch = vi.fn((roster: Player[]) => (
     roster.map((candidate, index) => ({
       ...candidate,
@@ -49,7 +49,6 @@ function setup(players: Player[] = [
     setSelectedOnPitch: vi.fn(),
     setSelectedOnBench: vi.fn(),
     setGameInProgress: vi.fn(),
-    setTimerResetKey: vi.fn(),
   };
   const savedTeamDefaultsRef = { current: {
     minutesPerHalf: 25,
@@ -65,7 +64,6 @@ function setup(players: Player[] = [
   const notifyReset = vi.fn();
   const args = {
     teamId: "team-1",
-    players,
     gameTimerRef: {
       current: { resetTimer } as unknown as GameTimerRef,
     },
@@ -81,6 +79,7 @@ function setup(players: Player[] = [
   );
   return {
     ...hook,
+    players,
     args,
     resetTimer,
     autoPlacePlayersOnPitch,
@@ -102,10 +101,10 @@ describe("resolveDefaultFormationIndex", () => {
 describe("usePitchBoardResetGame", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("performs a full reset from saved team defaults and removes game-only fill-ins", () => {
+  it("performs a full reset from saved team defaults and removes game-only fill-ins", async () => {
     const {
       result,
-      args,
+      players,
       resetTimer,
       autoPlacePlayersOnPitch,
       setters,
@@ -113,9 +112,9 @@ describe("usePitchBoardResetGame", () => {
       notifyReset,
     } = setup();
 
-    act(() => result.current());
+    await act(async () => { await result.current(); });
 
-    expect(resetTimer).toHaveBeenCalledOnce();
+    expect(resetTimer).toHaveBeenCalledExactlyOnceWith(25);
     expect(setters.setMinutesPerHalf).toHaveBeenCalledWith(25);
     expect(setters.setRotationSpeed).toHaveBeenCalledWith(2);
     expect(setters.setDisablePositionSwaps).toHaveBeenCalledWith(true);
@@ -124,43 +123,57 @@ describe("usePitchBoardResetGame", () => {
     expect(setters.setMaxSpreadMinutes).toHaveBeenCalledWith(4);
     expect(setters.setTeamSize).toHaveBeenCalledWith("7");
     expect(setters.setSelectedFormation).toHaveBeenCalledWith(1);
-    expect(autoPlacePlayersOnPitch).toHaveBeenCalledWith([
-      { ...args.players[0], minutesPlayed: 0 },
-      { ...args.players[1], minutesPlayed: 0 },
-    ], "7", 1);
-    expect(setters.setPlayers).toHaveBeenCalledWith([
-      { ...args.players[0], minutesPlayed: 0, position: { x: 50, y: 90 } },
-      { ...args.players[1], minutesPlayed: 0, position: null },
+    const updatePlayers = setters.setPlayers.mock.calls[0][0];
+    expect(updatePlayers(players)).toEqual([
+      { ...players[0], minutesPlayed: 0, position: { x: 50, y: 90 } },
+      { ...players[1], minutesPlayed: 0, position: null },
     ]);
+    expect(autoPlacePlayersOnPitch).toHaveBeenCalledWith([
+      { ...players[0], minutesPlayed: 0 },
+      { ...players[1], minutesPlayed: 0 },
+    ], "7", 1);
     expect(setters.resetAutoSubs).toHaveBeenCalledOnce();
     expect(mocks.clearPitchState).toHaveBeenCalledWith("team-1");
     expect(hasLoadedRef.current).toBe(false);
     expect(notifyReset).toHaveBeenCalledOnce();
   });
 
-  it("always clears transient selection state and remounts the timer", () => {
+  it("clears transient selection state after resetting the clock", async () => {
     const { result, setters } = setup();
-    act(() => result.current());
+    await act(async () => { await result.current(); });
 
     expect(setters.setSubMode).toHaveBeenCalledWith(false);
     expect(setters.setSelectedOnPitch).toHaveBeenCalledWith(null);
     expect(setters.setSelectedOnBench).toHaveBeenCalledWith(null);
     expect(setters.setGameInProgress).toHaveBeenCalledWith(false);
-    const increment = setters.setTimerResetKey.mock.calls[0][0];
-    expect(increment(8)).toBe(9);
   });
 
-  it("stops the timer before changing state or clearing persistence", () => {
-    const { result, resetTimer, setters } = setup();
-    act(() => result.current());
+  it("waits for the clock before clearing the board and reporting success", async () => {
+    const { result, resetTimer, setters, notifyReset } = setup();
+    let confirm!: (success: boolean) => void;
+    resetTimer.mockReturnValue(new Promise(resolve => { confirm = resolve; }));
+    const reset = result.current();
+    expect(setters.setPlayers).not.toHaveBeenCalled();
+    expect(mocks.clearPitchState).not.toHaveBeenCalled();
+    expect(notifyReset).not.toHaveBeenCalled();
 
-    expect(resetTimer.mock.invocationCallOrder[0])
-      .toBeLessThan(setters.setMinutesPerHalf.mock.invocationCallOrder[0]);
-    expect(resetTimer.mock.invocationCallOrder[0])
-      .toBeLessThan(mocks.clearPitchState.mock.invocationCallOrder[0]);
+    await act(async () => { confirm(true); expect(await reset).toBe(true); });
+    expect(setters.setPlayers).toHaveBeenCalledOnce();
+    expect(mocks.clearPitchState).toHaveBeenCalledOnce();
+    expect(notifyReset).toHaveBeenCalledOnce();
   });
 
-  it("preserves lineup and settings but clears previous substitutions when resetting a finished clock", () => {
+  it("keeps the board intact when the clock reset is refused", async () => {
+    const { result, resetTimer, setters, notifyReset } = setup();
+    resetTimer.mockResolvedValue(false);
+    await act(async () => { expect(await result.current()).toBe(false); });
+    expect(setters.setPlayers).not.toHaveBeenCalled();
+    expect(setters.resetAutoSubs).not.toHaveBeenCalled();
+    expect(mocks.clearPitchState).not.toHaveBeenCalled();
+    expect(notifyReset).not.toHaveBeenCalled();
+  });
+
+  it("preserves lineup and settings but clears previous substitutions when resetting a finished clock", async () => {
     const currentPlayers = [
       player("starter", "Alex", { position: { x: 45, y: 70 }, minutesPlayed: 700 }),
       player("fill-in", "Casey", { isFillIn: true, position: { x: 55, y: 30 }, minutesPlayed: 320 }),
@@ -172,7 +185,7 @@ describe("usePitchBoardResetGame", () => {
       hasLoadedRef,
     } = setup(currentPlayers);
 
-    act(() => result.current(true, { preserveLineup: true }));
+    await act(async () => { await result.current(true, { preserveLineup: true }); });
 
     const updatePlayers = setters.setPlayers.mock.calls[0][0];
     expect(updatePlayers(currentPlayers)).toEqual(currentPlayers.map((candidate) => ({
@@ -188,9 +201,9 @@ describe("usePitchBoardResetGame", () => {
     expect(hasLoadedRef.current).toBe(true);
   });
 
-  it("suppresses only the confirmation toast for silent resets", () => {
+  it("suppresses only the confirmation toast for silent resets", async () => {
     const { result, resetTimer, setters, notifyReset } = setup();
-    act(() => result.current(true));
+    await act(async () => { await result.current(true); });
 
     expect(resetTimer).toHaveBeenCalledOnce();
     expect(setters.setPlayers).toHaveBeenCalled();
@@ -198,14 +211,14 @@ describe("usePitchBoardResetGame", () => {
     expect(notifyReset).not.toHaveBeenCalled();
   });
 
-  it("uses the latest roster supplied after a re-render", () => {
+  it("uses the latest roster when applying a confirmed reset", async () => {
     const original = [player("one", "Alex")];
     const latest = [player("one", "Alex"), player("two", "Blake")];
-    const { result, rerender, args, autoPlacePlayersOnPitch } = setup(original);
-    rerender({ value: { ...args, players: latest } });
+    const { result, setters, autoPlacePlayersOnPitch } = setup(original);
+    await act(async () => { await result.current(); });
 
-    act(() => result.current());
-
+    const updatePlayers = setters.setPlayers.mock.calls[0][0];
+    updatePlayers(latest);
     expect(autoPlacePlayersOnPitch).toHaveBeenCalledWith(
       latest.map((candidate) => ({ ...candidate, minutesPlayed: 0 })),
       "7",
