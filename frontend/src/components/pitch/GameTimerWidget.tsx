@@ -34,7 +34,7 @@ import { Play, Pause, Timer, Loader2, LayoutGrid, X, ArrowRightLeft, Clock, User
 import { Goal, getSpecificPositionLabel } from "./types";
 import { PitchPosition, POSITION_COLORS } from "./PositionBadge";
 import { toast } from "@/hooks/use-toast";
-import { executeSubstitutionWindows, getSubKey } from "./autoSubHelpers";
+import { executeSubstitutionWindows, getSubKey, markSubsExecuted } from "./autoSubHelpers";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import {
   recalculateRemainingPlanTeamAware as recalculateRemainingPlan,
@@ -780,6 +780,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
       const { updatedPlayers, successCount } = executeSubstitutionWindows(
         [{ ...matchingSub, playerOut, playerIn }],
         pitchState.players,
+        pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions,
       );
 
       if (successCount === 0) {
@@ -787,7 +788,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
         const pendingWindow = pitchState.autoSubPlan.filter(event => !event.executed && !event.skipped &&
           event.half === sub.half && event.time === sub.time);
         const hasEarlierMove = pendingWindow.findIndex(event => getSubKey(event) === getSubKey(sub)) > 0;
-        if (hasEarlierMove && executeSubstitutionWindows(pendingWindow, pitchState.players).skippedSubKeys.length === 0) {
+        if (hasEarlierMove && executeSubstitutionWindows(pendingWindow, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length === 0) {
           toast({ title: "Confirm the earlier substitution first" });
           setShowConfirmDialog(false);
           return;
@@ -826,8 +827,12 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           }
         }
 
-        // Validate remaining plan entries against current player positions
-        updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+        if (pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions) {
+          const replay = executeSubstitutionWindows(updatedPlan, pitchState.players, true);
+          updatedPlan = markSubsExecuted(updatedPlan, replay.skippedSubKeys, true);
+        } else {
+          updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+        }
         writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
         window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
         toast({ title: "Sub rescheduled", description: `The lineup changed. Review the remaining substitutions.`, variant: "default" });
@@ -847,7 +852,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
       const isSignificantlyEarly = earlyBySeconds > 15;
       const isSignificantlyLate = delaySeconds > 30;
-      const remainingInvalid = executeSubstitutionWindows(updatedPlan, updatedPlayers).skippedSubKeys.length > 0;
+      const remainingInvalid = executeSubstitutionWindows(updatedPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
 
       if ((isSignificantlyEarly || isSignificantlyLate || remainingInvalid) && updatedPlan.some(s => !s.executed)) {
         const halfDur = minutesPerHalf * 60;

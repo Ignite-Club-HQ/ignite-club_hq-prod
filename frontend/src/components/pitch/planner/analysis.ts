@@ -73,6 +73,13 @@ export function inferredPitchPosition(
   return inferredOutfieldPosition(player);
 }
 
+export function prefersPitchPosition(
+  player: Pick<PlannerPlayer, "assignedPositions">,
+  position: PitchPosition,
+): boolean {
+  return !player.assignedPositions?.length || player.assignedPositions.includes(position);
+}
+
 export const normalizeRotationSpeed = (speed: number | null | undefined): number => {
   const normalized = typeof speed === "number" ? speed : 1;
   if (normalized >= 2) return 2;

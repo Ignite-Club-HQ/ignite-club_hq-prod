@@ -17,6 +17,8 @@ export interface AutoSubAdvancedOverrides {
   maxSpreadOverrideSec?: number;
   /** Optional coach drag order: lower index = should be favoured for more time. */
   playerPriorityOrder?: string[];
+  /** Make listed player positions mandatory for automatic substitutions. */
+  restrictToPreferredPositions?: boolean;
 }
 
 export const ADV_DEFAULTS = {

@@ -1,3 +1,4 @@
+import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ChevronDown, RotateCcw, Sliders } from "lucide-react";
@@ -86,7 +87,8 @@ export function AdvancedSettingsPanel({
   const overrideCount = (Object.keys(overrides) as (keyof AutoSubAdvancedOverrides)[])
     .filter(k => overrides[k] !== undefined).length;
 
-  const set = (key: Exclude<keyof AutoSubAdvancedOverrides, "playerPriorityOrder">, next: number | undefined) => {
+  const positionRestrictionId = useId();
+  const set = (key: Exclude<keyof AutoSubAdvancedOverrides, "playerPriorityOrder" | "restrictToPreferredPositions">, next: number | undefined) => {
     if (readOnly) return;
     const merged: AutoSubAdvancedOverrides = { ...overrides };
     if (next === undefined) delete merged[key];
@@ -126,6 +128,25 @@ export function AdvancedSettingsPanel({
               These thresholds are controlled by the parent screen and can't be changed here.
             </p>
           )}
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="space-y-1">
+              <label htmlFor={positionRestrictionId} className="text-xs font-medium">
+                Only use preferred positions
+              </label>
+              <p className="text-[11px] text-muted-foreground">
+                Auto Subs enforces listed positions. Players with no preferences can cover any position.
+              </p>
+            </div>
+            <Switch id={positionRestrictionId} checked={overrides.restrictToPreferredPositions === true}
+              disabled={readOnly} onCheckedChange={enabled => {
+                const next = { ...overrides };
+                if (enabled) next.restrictToPreferredPositions = true;
+                else delete next.restrictToPreferredPositions;
+                onChange(next);
+              }}
+            />
+          </div>
 
           <div className="space-y-3">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">

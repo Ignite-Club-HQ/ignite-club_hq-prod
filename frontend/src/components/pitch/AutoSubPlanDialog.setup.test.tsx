@@ -124,6 +124,28 @@ describe("Auto-subs from Setup", () => {
     expect(screen.getByRole("button", { name: "Start Plan" })).toBeDisabled();
   });
 
+  it("shows out-of-position assignments and honours the restriction switch", async () => {
+    localStorage.clear();
+    const roster: Player[] = Array.from({ length: 3 }, (_, index) => ({
+      id: `mid-${index}`, name: `Midfielder ${index}`, position: { x: 30, y: 50 },
+      currentPitchPosition: "MID", assignedPositions: ["MID"],
+    }));
+    roster.push({ id: "defender", name: "Defender", position: null, assignedPositions: ["DEF"] });
+    render(<AutoSubPlanDialog open onOpenChange={noop} players={roster} teamSize={3}
+      minutesPerHalf={10} rotateGkAtHalftime={false} onStartPlan={() => true}
+    />);
+    expect(await screen.findByText("Outside preferred positions")).toBeVisible();
+    expect(screen.getByText(/Defender · Midfield/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /show expert controls/i }));
+    const restrictionSwitch = screen.getByRole("switch", { name: "Only use preferred positions" });
+    fireEvent.click(restrictionSwitch);
+    expect(await screen.findByText(/no substitutions fit the preferred positions/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start Plan" })).toBeDisabled();
+    fireEvent.click(restrictionSwitch);
+    expect(await screen.findByText("Outside preferred positions")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start Plan" })).toBeEnabled();
+  });
+
   it("requires available starters when the roster changes while Setup is open", () => {
     const onConfirm = vi.fn();
     const screenFor = (players: Player[]) => <PreGameLineupScreen players={players} teamSize="7"

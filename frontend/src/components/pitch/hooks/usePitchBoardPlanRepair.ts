@@ -57,7 +57,10 @@ export function usePitchBoardPlanRepair({
   useEffect(() => {
     if (!autoSubActive) return;
     if (autoSubPlan.length === 0) return;
-    const sig = playersOnPitch.map((p) => p.id).sort().join("|");
+    const strictPositions = autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions;
+    const sig = strictPositions
+      ? players.map(p => `${p.id}:${p.position ? p.currentPitchPosition ?? "on" : "bench"}:${p.assignedPositions?.join(",") ?? ""}:${p.isInjured ? "injured" : ""}`).sort().join("|")
+      : playersOnPitch.map(p => p.id).sort().join("|");
     const prev = onPitchSignatureRef.current;
     if (!prev) {
       onPitchSignatureRef.current = sig;
@@ -71,7 +74,14 @@ export function usePitchBoardPlanRepair({
     lastRegenAtRef.current = now;
 
     const t = setTimeout(() => {
-      const intent = repairForComposition(autoSubPlan, playersRef.current);
+      const intent = repairForComposition(autoSubPlan, playersRef.current, {
+        teamSize: parseInt(teamSize),
+        minutesPerHalfSecs: (gameTimerRef.current?.getMinutesPerHalf() || 10) * 60,
+        currentElapsed: gameTimerRef.current?.getElapsedSeconds() || 0,
+        currentHalf: gameTimerRef.current?.getCurrentHalf() || 1,
+        rotateGkAtHalftime,
+        autoSubPlanSettings,
+      });
       if (intent.kind === "noop") return;
       if (intent.kind === "regenerate") {
         regeneratePlanRef.current?.();
@@ -83,12 +93,17 @@ export function usePitchBoardPlanRepair({
     }, 50);
     return () => clearTimeout(t);
   }, [
+    players,
     playersOnPitch,
     autoSubActive,
     autoSubPlan,
     regeneratePlanRef,
     playersRef,
     setAutoSubPlan,
+    autoSubPlanSettings,
+    teamSize,
+    gameTimerRef,
+    rotateGkAtHalftime,
   ]);
 
   // ── Cancel plan if a referenced player has been removed ────────

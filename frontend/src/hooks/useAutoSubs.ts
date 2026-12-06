@@ -307,7 +307,8 @@ export function useAutoSubs({
     });
     const hasPendingMoves = nextPlan.some(sub => !sub.executed && !sub.skipped);
     const lineupConflicts = !planError && hasPendingMoves &&
-      executeSubstitutionWindows(nextPlan, lineup).skippedSubKeys.length > 0;
+      executeSubstitutionWindows(nextPlan, lineup,
+        (settings ?? storedPlanSettings)?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
     if (planError || !hasPendingMoves || lineupConflicts) {
       toast({
         title: "Substitution plan couldn't start",
@@ -339,7 +340,7 @@ export function useAutoSubs({
     }
     toast({ title: "Auto-sub plan started", description: `${plan.length} substitutions scheduled` });
     return true;
-  }, [toast, gameTimerRef, playersRef]);
+  }, [toast, gameTimerRef, playersRef, storedPlanSettings]);
 
   const resetAutoSubs = useCallback(() => {
     planRef.current = [];
@@ -553,7 +554,7 @@ export function useAutoSubs({
     }
 
     const { updatedPlayers, executedSubKeys, skippedSubKeys, successCount } =
-      executeSubstitutionWindows(allPendingSubs, players);
+      executeSubstitutionWindows(allPendingSubs, players, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
 
     if (successCount > 0) {
       const subDescription = successCount > 1
@@ -611,7 +612,7 @@ export function useAutoSubs({
       const isSignificantlyLate =
         delaySeconds > 0 && nextTotalSeconds !== null && currentTotalSeconds >= nextTotalSeconds;
 
-      const remainingReplay = executeSubstitutionWindows(remainingSubs, updatedPlayers);
+      const remainingReplay = executeSubstitutionWindows(remainingSubs, updatedPlayers, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
       if (isSignificantlyLate || isSignificantlyEarly || remainingReplay.skippedSubKeys.length > 0) {
         const recalculated = recalculateRemainingPlan(
           updatedPlayers,
@@ -626,7 +627,7 @@ export function useAutoSubs({
         const repairedPlan = [...finalPlan.filter(sub => sub.executed), ...recalculated];
         if (recalculated.length > 0 &&
           !assertValidPlan(repairedPlan, { players: updatedPlayers, previousPlan: finalPlan }) &&
-          executeSubstitutionWindows(recalculated, updatedPlayers).skippedSubKeys.length === 0) {
+          executeSubstitutionWindows(recalculated, updatedPlayers, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length === 0) {
           finalPlan = repairedPlan;
         } else {
           finalPlan = markSubsExecuted(finalPlan, remainingReplay.skippedSubKeys, true);

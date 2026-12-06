@@ -1,3 +1,4 @@
+import { inferredPitchPosition, prefersPitchPosition } from "./planner/analysis";
 /**
  * Shared auto-sub helper utilities.
  * Centralizes duplicated logic from PitchBoard.tsx and GlobalSubMonitor.tsx
@@ -148,6 +149,7 @@ export const executeSubsOnPlayers = (
   allSubs: SubstitutionEvent[],
   currentPlayers: Player[],
   exact = false,
+  restrictToPreferredPositions = false,
 ): {
   updatedPlayers: Player[];
   executedSubKeys: string[];
@@ -207,8 +209,20 @@ export const executeSubsOnPlayers = (
       }
     }
 
+    if (restrictToPreferredPositions) {
+      const outgoingRole = inferredPitchPosition(currentPlayerOut);
+      if (!prefersPitchPosition(currentPlayerIn, positionSwap?.fromPosition ?? outgoingRole) ||
+        (positionSwap && (!swapPlayer || outgoingRole !== positionSwap.toPosition ||
+          inferredPitchPosition(swapPlayer) !== positionSwap.fromPosition ||
+          !prefersPitchPosition(swapPlayer, positionSwap.toPosition)))) {
+        skippedSubKeys.push(getSubKey(sub));
+        continue;
+      }
+    }
+
     const pitchPosition = { ...currentPlayerOut.position };
-    const pitchPositionType = currentPlayerOut.currentPitchPosition;
+    const pitchPositionType = currentPlayerOut.currentPitchPosition ??
+      (restrictToPreferredPositions ? inferredPitchPosition(currentPlayerOut) : undefined);
 
     // Apply position swap if using original playerIn
     if (positionSwap && actualPlayerInId === playerIn.id) {
@@ -246,6 +260,7 @@ export const executeSubsOnPlayers = (
 export const executeSubstitutionWindows = (
   plan: SubstitutionEvent[],
   players: Player[],
+  restrictToPreferredPositions = false,
 ): ReturnType<typeof executeSubsOnPlayers> => {
   const windows = new Map<string, SubstitutionEvent[]>();
   const pending = plan.filter(sub => !sub.executed && !sub.skipped)
@@ -262,7 +277,7 @@ export const executeSubstitutionWindows = (
   const executedSubKeys: string[] = [];
   const skippedSubKeys: string[] = [];
   for (const window of windows.values()) {
-    const result = executeSubsOnPlayers(window, updatedPlayers, true);
+    const result = executeSubsOnPlayers(window, updatedPlayers, true, restrictToPreferredPositions);
     if (result.skippedSubKeys.length > 0 || new Set(result.executedSubKeys).size !== window.length) {
       skippedSubKeys.push(...window.map(getSubKey));
       continue;

@@ -1,3 +1,4 @@
+import { POSITION_LABELS } from "./PositionBadge";
 import { useState, useMemo, useEffect, useRef } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
@@ -12,6 +13,8 @@ import { AdvancedSettingsPanel } from "./AdvancedSettingsPanel";
 import { ADV_DEFAULTS, type AutoSubAdvancedOverrides, type AutoSubPlanSettings } from "./planner/advancedOverrides";
 import {
   calculateTimeForecasts,
+  inferredPitchPosition,
+  prefersPitchPosition,
   normalizeRotationSpeed,
   calculateFairnessReport,
   type FairnessReport,
@@ -19,7 +22,7 @@ import {
 import { type PlanFix, buildPlanFixes, pickRecommendedFix } from "./planner/planFixes";
 import { PlanFixSuggestions } from "./PlanFixSuggestions";
 import { FairnessSimulatorPanel } from "./FairnessSimulatorPanel";
-import { isPlanPlayableFromPlayers } from "./planner/validation";
+import { findPlanPositionExceptions, isPlanPlayableFromPlayers } from "./planner/validation";
 import { executeSubstitutionWindows } from "./autoSubHelpers";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -169,6 +172,7 @@ function DialogInner({
     } catch { return {}; }
   });
   const effectiveOverrides: AutoSubAdvancedOverrides = advancedOverrides ?? localOverrides;
+  const strictPositions = effectiveOverrides.restrictToPreferredPositions === true;
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // Only ONE priority can be active at a time (mutually exclusive).
   // Picking another priority replaces the current one rather than stacking.
@@ -222,11 +226,11 @@ function DialogInner({
     if (advancedOverrides) return;
     // Tapping the active toggle clears it back to recommended defaults.
     if (activeFixId === fix.id || fix.id === "reset-defaults") {
-      persistLocal({});
+      persistLocal(strictPositions ? { restrictToPreferredPositions: true } : {});
       setActiveFixId(null);
       return;
     }
-    persistLocal(fix.apply({}));
+    persistLocal(fix.apply(strictPositions ? { restrictToPreferredPositions: true } : {}));
     setActiveFixId(fix.id);
   };
 
@@ -284,14 +288,15 @@ function DialogInner({
         const desired = working.find(p => p.id === desiredId);
         if (!desired || desired.position !== null) continue;
         const replacement = working
-          .filter(p => p.position !== null && isSwappableOutfielder(p) && !desiredStarters.has(p.id))
+          .filter(p => p.position !== null && isSwappableOutfielder(p) && !desiredStarters.has(p.id) &&
+            p.teamSide === desired.teamSide && (!strictPositions || prefersPitchPosition(desired, inferredPitchPosition(p))))
           .sort((a, b) => (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER) - (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER))[0];
         if (replacement) working = swapLineupPositions(working, desiredId, replacement.id);
       }
     }
 
     const generated = make(working);
-    const playable = executeSubstitutionWindows(generated, working).skippedSubKeys.length === 0;
+    const playable = executeSubstitutionWindows(generated, working, strictPositions).skippedSubKeys.length === 0;
     return { plan: playable ? generated : [], roster: working };
   };
 
@@ -317,16 +322,16 @@ function DialogInner({
     setIsGenerating(true);
     const t = setTimeout(() => {
       try {
-        // Always probe Frequent so we know whether it's a viable choice for
-        // the current squad/match length, regardless of which mode is
-        // currently selected. If it would strand an outfield player at 0
-        // minutes we lock the toggle to Standard.
-        const frequentProbe = miniLeagueTeams
-          ? createMiniLeagueSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps!, disableBatchSubs!, rotateGkAtHalftime!, currentElapsedSeconds!, currentHalf!, miniLeagueTeams, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides)
-          : createSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides);
-        const probeFc = calculateTimeForecasts(players, frequentProbe, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
-        const probeStranded = probeFc.filter(f => f.gkRole !== 'full' && f.predictedMinutes === 0);
-        const frequentNotViable = probeStranded.length > 0;
+        // Preserve the Frequent safeguard for flexible lineups. A deliberate
+        // position restriction may make a reserve ineligible in either mode.
+        let frequentNotViable = false;
+        if (!strictPositions) {
+          const frequentProbe = miniLeagueTeams
+            ? createMiniLeagueSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, miniLeagueTeams, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides)
+            : createSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides);
+          const probeForecast = calculateTimeForecasts(players, frequentProbe, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
+          frequentNotViable = probeForecast.some(f => f.gkRole !== "full" && f.predictedSeconds === 0);
+        }
         setFrequentBlocked(frequentNotViable);
 
         if (frequentNotViable && effectiveRotationSpeed === 2) {
@@ -363,7 +368,7 @@ function DialogInner({
     // swapping the GK (or any starter) before opening the planner refreshes
     // the "GK 1H / GK 2H" badges and minute forecasts. We key on a compact
     // signature to avoid loops from referential identity changes.
-    players.map(p => `${p.id}:${p.currentPitchPosition ?? ''}:${p.position ? '1' : '0'}`).join('|'),
+    players.map(p => `${p.id}:${p.currentPitchPosition ?? ''}:${p.position ? '1' : '0'}:${p.assignedPositions?.join(',') ?? ''}`).join('|'),
     // Regenerate when advanced overrides change.
     JSON.stringify(effectiveOverrides),
     // Re-run bias when the coach reorders the priority list.
@@ -381,6 +386,23 @@ function DialogInner({
     if (!plan) return [];
     return calculateTimeForecasts(effectivePlayers, plan, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
   }, [plan, effectivePlayers, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds]);
+
+  const positionExceptions = useMemo(() => {
+    if (!plan) return [];
+    const source = new Map(players.map(player => [player.id, player]));
+    const assignments = findPlanPositionExceptions(effectivePlayers, plan);
+    for (const player of effectivePlayers) {
+      if (!player.position) continue;
+      const original = source.get(player.id);
+      const role = inferredPitchPosition(player);
+      if ((!original?.position || inferredPitchPosition(original) !== role) &&
+        !prefersPitchPosition(player, role) &&
+        !assignments.some(item => item.player.id === player.id && item.position === role)) {
+        assignments.push({ player, position: role });
+      }
+    }
+    return assignments;
+  }, [plan, effectivePlayers, players]);
 
   // Reset stale fairness report whenever the plan changes (regen, edits, etc.)
   useEffect(() => { setFairnessReport(null); }, [plan]);
@@ -420,7 +442,7 @@ function DialogInner({
   };
   
   const handleStart = () => {
-    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan, effectivePlayers, planSettings(effectiveRotationSpeed))) {
+    if (plan && plan.length > 0 && !isGenerating && (!strictPositions || positionExceptions.length === 0) && onStartPlan(plan, effectivePlayers, planSettings(effectiveRotationSpeed))) {
       // If priority bias swapped any starter↔bench positions, push the new
       // lineup back to the parent so the pitch matches the plan that's
       // about to run.
@@ -531,7 +553,26 @@ function DialogInner({
           <p role="status" className="text-sm text-muted-foreground">
             {!rotateGkAtHalftime && benchPlayers.every(p => p.assignedPositions?.length === 1 && p.assignedPositions[0] === "GK")
               ? "Only goalkeepers are on the bench. Enable goalkeeper rotation in Lineup or add an outfield substitute."
-              : "No substitutions fit this lineup and match settings. Review the lineup or adjust the rotation settings."}
+              : strictPositions
+                ? "No substitutions fit the preferred positions. Review the lineup or turn off the position restriction."
+                : "No substitutions fit this lineup and match settings. Review the lineup or adjust the rotation settings."}
+          </p>
+        )}
+        {positionExceptions.length > 0 && (
+          <div role="status" className="rounded-lg border border-border bg-muted/30 p-3 text-xs">
+            <p className="font-medium">
+              {strictPositions ? "These assignments must be changed before starting" : "Outside preferred positions"}
+            </p>
+            <ul className="mt-1 list-disc pl-4 text-muted-foreground">
+              {positionExceptions.map(({ player, position }) => (
+                <li key={`${player.id}:${position}`}>{player.name} · {POSITION_LABELS[position]}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {strictPositions && plan.length > 0 && forecasts.some(f => f.predictedSeconds === 0) && (
+          <p role="status" className="text-xs text-muted-foreground">
+            No eligible rotation was found for {forecasts.filter(f => f.predictedSeconds === 0).map(f => f.player.name).join(", ")}.
           </p>
         )}
         {/* Edit tab removed — manual editing only via parent-driven editMode */}
@@ -791,7 +832,7 @@ function DialogInner({
         <Button variant="outline" onClick={onClose}>
           {isSetupFlow ? "Skip — do subs manually" : "Cancel"}
         </Button>
-        <Button onClick={handleStart} className="gap-2" disabled={isGenerating || plan.length === 0}>
+        <Button onClick={handleStart} className="gap-2" disabled={isGenerating || plan.length === 0 || (strictPositions && positionExceptions.length > 0)}>
           <Play className="h-4 w-4" />
           Start Plan
         </Button>
