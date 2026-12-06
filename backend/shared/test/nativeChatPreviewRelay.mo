@@ -1,5 +1,5 @@
 import Principal "mo:core/Principal";
-import Text "mo:core/Text";
+import Array "mo:core/Array";
 import Nat16 "mo:core/Nat16";
 import Preview "../NativeChatPreview";
 
