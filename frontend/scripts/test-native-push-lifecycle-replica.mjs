@@ -253,6 +253,35 @@ try {
   empty(await l.reserve_native_push());
   report.checks.push('scheduled substitutions select capable devices; generic durable text; duplicate due-window suppressed; access revoked before reservation strips the preview');
 
+  // The clock dropped the last window while the ten-second sweep was
+  // still asleep. Replacing the schedule must queue it now, exactly once.
+  const replaceKey = pitchKey.replace('-300', '-750');
+  const currentMs = BigInt(await pic.getTime());
+  assert.deepEqual(ok(await relay({ Schedule: [{ key: replaceKey, due_ms: currentMs, sealed: [] }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Queue: { key: replaceKey, due_ms: currentMs, sealed: [] } })), { Queued: 0n });
+  l.setPrincipal(member);
+  const [replacedInboxRow] = await l.get_notification(`${replaceKey}-${member.toText()}`);
+  assert.equal(replacedInboxRow?.kind, 'pitch_board_substitution');
+  assert.equal(replacedInboxRow.body, 'A planned substitution is due');
+  l.setPrincipal(worker);
+  const replacementPush = ok(await l.reserve_native_push())[0];
+  assert.equal(replacementPush.notification_id, replacedInboxRow.id);
+  ok(await l.settle_native_push(replacementPush.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+
+  const futureKey = replaceKey.replace('-750', '-760');
+  const staleKey = replaceKey.replace('-750', '-770');
+  assert.deepEqual(ok(await relay({ Schedule: [
+    { key: futureKey, due_ms: currentMs + 30_000n, sealed: [] },
+    { key: staleKey, due_ms: currentMs - 61_000n, sealed: [] },
+  ] })), { Scheduled: 2n });
+  assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
+  l.setPrincipal(member);
+  assert.deepEqual(await l.get_notification(`${futureKey}-${member.toText()}`), []);
+  assert.deepEqual(await l.get_notification(`${staleKey}-${member.toText()}`), []);
+  report.checks.push('schedule replacement preserves a fresh due inbox row and push reservation once; cancellation drops future and stale windows');
+
   // A scheduled substitution wakes the HTTP sender. Settle only mocked
   // outcalls before upgrading so the canister has no pending callbacks.
   for (let i = 0; i < 6; i += 1) {

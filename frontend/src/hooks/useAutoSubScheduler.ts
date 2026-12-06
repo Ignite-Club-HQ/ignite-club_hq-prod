@@ -43,6 +43,7 @@ export interface UseAutoSubSchedulerArgs {
   teamSize: number;
   settings?: AutoSubPlanSettings;
   rotateKeeper: boolean;
+  onDueWindow?: (moves: SubstitutionEvent[]) => void;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
@@ -60,6 +61,7 @@ export function useAutoSubScheduler({
   teamSize,
   settings,
   rotateKeeper,
+  onDueWindow,
   toast,
 }: UseAutoSubSchedulerArgs) {
   // ── Dialog UI state owned by the scheduler ────────────────────
@@ -127,6 +129,10 @@ export function useAutoSubScheduler({
 
       if (!running || !dueSubs.length) return false;
       const latestDueSub = dueSubs[0];
+      // A coach may already have this dialog open from a manual preview.
+      // Only an actual due check invokes the secure alert producer, which
+      // deduplicates repeated clock ticks using the match window key.
+      onDueWindow?.(dueSubs);
       if (pendingAutoSub && getSubKey(pendingAutoSub) === getSubKey(latestDueSub) &&
         pendingAutoSub.playerIn.id === latestDueSub.playerIn.id) return false;
       if (pendingAutoSub) clearPrompt();
@@ -154,9 +160,7 @@ export function useAutoSubScheduler({
       setPendingBatchSubs(additionalSubs);
       setSubConfirmDialogOpen(true);
 
-      // Poke server so push fan-out to other staff happens immediately.
-      const dedupeKey = `${primarySub.half}-${primarySub.time}-${primarySub.playerOut.id}`;
-      void triggerPitchCheck("pitch-board-pending-sub", dedupeKey);
+      if (!onDueWindow) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(primarySub));
       return true;
     },
     [
@@ -164,6 +168,7 @@ export function useAutoSubScheduler({
       autoSubPlan,
       autoSubPaused,
       pendingAutoSub,
+      onDueWindow,
       lockedPlayerIds,
       toast,
       gameTimerRef,
@@ -278,6 +283,7 @@ export function useAutoSubScheduler({
       setTimeout(() => {
         if (!stillAtHalftimeBoundary()) return;
         const [primarySub, ...additionalSubs] = halftimeSubs;
+        onDueWindow?.(halftimeSubs);
         const notificationBody =
           halftimeSubs.length > 1
             ? `Halftime: ${halftimeSubs.length} substitutions`
@@ -291,7 +297,7 @@ export function useAutoSubScheduler({
       return true;
     },
     [autoSubActive, autoSubPaused, autoSubPlan, setAutoSubPlan, halftimePromptAckKey,
-      gameTimerRef, playersRef, teamSize, settings, rotateKeeper, clearPrompt]
+      gameTimerRef, playersRef, teamSize, settings, rotateKeeper, clearPrompt, onDueWindow]
   );
 
   return {
