@@ -7,7 +7,6 @@
  * encapsulates:
  *
  *   - `gameInProgress` state (seeded from saved timer state)
- *   - `timerResetKey` (force-remount key for GameTimer instances)
  *   - `lastTimeUpdateRef` / `hasInitializedTimeRef` (pre-init from saved
  *     timer state to prevent double-counting on resume)
  *   - `handleTimerUpdate` (delta-based minute accumulation per on-pitch
@@ -51,8 +50,6 @@ interface UsePitchBoardTimerOptions {
 export interface UsePitchBoardTimerResult {
   gameInProgress: boolean;
   setGameInProgress: Dispatch<SetStateAction<boolean>>;
-  timerResetKey: number;
-  setTimerResetKey: Dispatch<SetStateAction<number>>;
   /** Last (seconds, half) we credited minutes for. Mutated by handleTimerUpdate. */
   lastTimeUpdateRef: RefObject<{ seconds: number; half: 1 | 2 } | null>;
   /** Set true once handleTimerUpdate has initialized (or the savedState seed ran). */
@@ -102,9 +99,6 @@ export function usePitchBoardTimer({
       return false;
     }
   });
-
-  // Key to force-remount GameTimer instances on reset.
-  const [timerResetKey, setTimerResetKey] = useState(0);
 
   const handleTimerUpdate = useCallback((elapsedSeconds: number, currentHalf: 1 | 2) => {
     // Mark game as in progress once timer starts
@@ -182,8 +176,6 @@ export function usePitchBoardTimer({
   return {
     gameInProgress,
     setGameInProgress,
-    timerResetKey,
-    setTimerResetKey,
     lastTimeUpdateRef,
     hasInitializedTimeRef,
     handleTimerUpdate,

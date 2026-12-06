@@ -342,7 +342,6 @@ export default function PitchBoardLandscapeLayout() {
     teamName,
     teamSize,
     timerFormationDropdownOpen,
-    timerResetKey,
     timerTacticalDropdownOpen,
     togglePlayerInjury,
     toggleSubMode,
@@ -633,7 +632,6 @@ export default function PitchBoardLandscapeLayout() {
                   />
                 )}
                 <GameTimer 
-                  key={timerResetKey}
                   ref={gameTimerRef} 
                   compact
                   compactLarge={!(gameInProgress && !hideScores)}
