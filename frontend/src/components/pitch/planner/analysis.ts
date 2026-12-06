@@ -15,6 +15,7 @@ export interface PlannerSubstitutionEvent<P extends PlannerPlayer = PlannerPlaye
   half: 1 | 2;
   playerOut: P;
   playerIn: P;
+  positionSwap?: { player: P; fromPosition: PitchPosition; toPosition: PitchPosition };
   executed?: boolean;
   skipped?: boolean;
 }

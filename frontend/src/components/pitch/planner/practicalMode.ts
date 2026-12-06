@@ -300,7 +300,38 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
     };
 
     const pendingWindows = [...baseWindowTimes];
-    let gkSwapApplied = false;
+    const currentPositions = new Map(outfieldOnPitch.map(player =>
+      [player.id, (player.currentPitchPosition || "MID") as PitchPosition]));
+    let halftimeHandoverProcessed = false;
+    const applyHalftimeHandover = () => {
+      if (!willGkSwapAtHt || halftimeHandoverProcessed || !gkOnPitch || !halftimeGkIn) return;
+      halftimeHandoverProcessed = true;
+      accrueUntil(halfTimeAbs);
+      const fieldIndex = onPitchOrder.indexOf(halftimeGkIn.id);
+      const benchIndex = benchOrder.indexOf(halftimeGkIn.id);
+      const substitution: SubstitutionEvent = {
+        half: 2, time: 0, playerOut: gkOnPitch, playerIn: halftimeGkIn, executed: false,
+      };
+      if (fieldIndex >= 0) {
+        const reserveIndex = benchOrder.findIndex(id =>
+          playerData.some(player => player.id === id && !player.isInjured));
+        const playerIn = playerData.find(player => player.id === benchOrder[reserveIndex]);
+        const fromPosition = currentPositions.get(halftimeGkIn.id);
+        if (!playerIn || !fromPosition) return;
+        substitution.playerIn = playerIn;
+        substitution.positionSwap = { player: halftimeGkIn, fromPosition, toPosition: "GK" };
+        onPitchOrder[fieldIndex] = playerIn.id;
+        benchOrder.splice(reserveIndex, 1);
+        currentPositions.delete(halftimeGkIn.id);
+        currentPositions.set(playerIn.id, fromPosition);
+      } else if (benchIndex >= 0) {
+        benchOrder.splice(benchIndex, 1);
+      } else {
+        return;
+      }
+      benchOrder.unshift(gkOnPitch.id);
+      plan.push(substitution);
+    };
 
     while (pendingWindows.length > 0) {
       let t = pendingWindows.shift()!;
@@ -316,18 +347,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         if (earliest < t) t = Math.floor(earliest);
       }
 
-      // Apply HT GK swap to queues at first window after halftime.
-      if (willGkSwapAtHt && !gkSwapApplied && t > halfTimeAbs) {
-        accrueUntil(halfTimeAbs);
-        const startingGkId = gkOnPitch!.id;
-        const h2GkId = halftimeGkIn!.id;
-        const ip = onPitchOrder.indexOf(h2GkId);
-        if (ip >= 0) onPitchOrder.splice(ip, 1);
-        const ib = benchOrder.indexOf(h2GkId);
-        if (ib >= 0) benchOrder.splice(ib, 1);
-        if (!benchOrder.includes(startingGkId)) benchOrder.unshift(startingGkId);
-        gkSwapApplied = true;
-      }
+      if (t >= halfTimeAbs) applyHalftimeHandover();
 
       accrueUntil(t);
 
@@ -525,7 +545,9 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
 
         const playerOut = playerData.find(p => p.id === outId)!;
         const playerIn = playerData.find(p => p.id === inId)!;
-        const pos = (playerOut.currentPitchPosition || "MID") as PitchPosition;
+        const pos = currentPositions.get(outId) || "MID";
+        currentPositions.delete(outId);
+        currentPositions.set(inId, pos);
 
         plan.push({
           time,
@@ -567,18 +589,8 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
       }
     }
 
-    // Final accrual to end of game.
+    applyHalftimeHandover();
     accrueUntil(endAbs);
-
-    if (willGkSwapAtHt && startHalf === 1) {
-      plan.push({
-        time: 0,
-        half: 2,
-        playerOut: gkOnPitch!,
-        playerIn: halftimeGkIn!,
-        executed: false,
-      });
-    }
 
     // ===========================================================================
     // STANDARD-MODE REMOVAL PASS — drop late "churn" subs that demote the
@@ -614,7 +626,15 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         const elapsed = Math.max(0, t - last);
         onP.forEach(id => totals.set(id, (totals.get(id) || 0) + elapsed));
         last = t;
-        if (isHtGkSwap(ev)) { onP.delete(ev.playerIn.id); continue; }
+        if (isHtGkSwap(ev)) {
+          if (ev.positionSwap) {
+            if (!onP.delete(ev.positionSwap.player.id) || onP.has(ev.playerIn.id)) valid = false;
+            onP.add(ev.playerIn.id);
+          } else if (onP.has(ev.playerIn.id)) {
+            valid = false;
+          }
+          continue;
+        }
         if (!onP.has(ev.playerOut.id) || onP.has(ev.playerIn.id)) valid = false;
         onP.delete(ev.playerOut.id);
         onP.add(ev.playerIn.id);

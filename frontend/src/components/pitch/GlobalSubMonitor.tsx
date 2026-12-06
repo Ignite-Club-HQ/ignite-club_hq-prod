@@ -6,6 +6,7 @@ import { lazyWithRetry } from "@/lib/lazyWithRetry";
 const GameFinishedDialog = lazyWithRetry(() => import("./GameFinishedDialog"));
 import { END_GAME_REQUEST_EVENT, type EndGameRequestDetail } from "./endGameRequest";
 import { useGameStats } from "@/hooks/useGameStats";
+import { toast } from "@/hooks/use-toast";
 import { showBrowserNotification, requestNotificationPermission } from "@/lib/notifications";
 import { supabase } from "@/integrations/supabase/client";
 import { useOptionalAuth } from "@/hooks/useAuth";
@@ -27,7 +28,8 @@ import {
 } from "./types";
 import {
   getSubKey,
-  executeSubsOnPlayers,
+  executeSubstitutionWindows,
+  getPendingConfirmationMoves,
   markSubsExecuted,
   calculateSubDelay,
   getDueSubGroups,
@@ -1145,7 +1147,7 @@ export default function GlobalSubMonitor() {
 
           if (futureSubsExist) {
                 // Simulate currentDueSubs on the players array using shared helper
-                const { updatedPlayers: simulatedPlayers } = executeSubsOnPlayers(currentDueSubs, pitchState.players);
+                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players);
                 const existingFutureSubs = updatedPlan.filter(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
 
                 const recalculated = recalculateRemainingPlan(
@@ -1345,13 +1347,8 @@ export default function GlobalSubMonitor() {
     const pitchState = loadPitchState(timerState?.teamId);
     if (!pitchState) return;
 
-    // Guard: check if this sub was already skipped
-    const matchingSub = pitchState.autoSubPlan?.find(s =>
-      s.playerOut.id === pendingAutoSub.playerOut.id && 
-      s.time === pendingAutoSub.time && 
-      s.half === pendingAutoSub.half
-    );
-    if (matchingSub?.executed || matchingSub?.skipped) {
+    const allPendingSubs = getPendingConfirmationMoves(pitchState.autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
+    if (allPendingSubs.length === 0) {
       setSubConfirmDialogOpen(false);
       setPendingAutoSub(null);
       setPendingBatchSubs([]);
@@ -1360,8 +1357,7 @@ export default function GlobalSubMonitor() {
     }
 
     // Use shared helper to execute subs
-    const allPendingSubs = [pendingAutoSub, ...pendingBatchSubs];
-    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubsOnPlayers(allPendingSubs, pitchState.players);
+    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, pitchState.players);
 
     // Mark processed subs as executed, and skipped subs as skipped
     let finalPlan = markSubsExecuted(pitchState.autoSubPlan, executedSubKeys);
@@ -1380,11 +1376,9 @@ export default function GlobalSubMonitor() {
         : 0;
       const isSignificantlyEarly = earlyBySeconds > 15;
       const isSignificantlyLate = delaySeconds > 30;
-      // Always recalculate after halftime subs — player positions change at the break
-      // and the remaining plan references pre-halftime positions, causing cascade skips.
-      const isHalftimeSub = pendingAutoSub.half === 2 && pendingAutoSub.time === 0;
+      const remainingInvalid = executeSubstitutionWindows(finalPlan, updatedPlayers).skippedSubKeys.length > 0;
 
-      if (isSignificantlyLate || isSignificantlyEarly || isHalftimeSub) {
+      if (isSignificantlyLate || isSignificantlyEarly || remainingInvalid) {
         console.log(`[GlobalSubMonitor] Sub was ${isSignificantlyLate ? Math.round(delaySeconds / 60) + 'm late' : Math.round(earlyBySeconds) + 's early'}, recalculating remaining plan`);
         const executedPlan = finalPlan.filter(sub => sub.executed);
         const remainingSubs = finalPlan.filter(sub => !sub.executed);
@@ -1412,8 +1406,11 @@ export default function GlobalSubMonitor() {
       }
     }
 
-    // Always validate remaining plan against updated player positions
-    finalPlan = validateAndFixRemainingPlan(finalPlan, updatedPlayers);
+    const remainingReplay = executeSubstitutionWindows(finalPlan, updatedPlayers);
+    finalPlan = markSubsExecuted(finalPlan, remainingReplay.skippedSubKeys, true);
+    if (skippedSubKeys.length > 0) {
+      toast({ title: "Substitution window expired", description: "The lineup changed. Review the remaining substitutions." });
+    }
     
     savePitchState({
       ...pitchState,

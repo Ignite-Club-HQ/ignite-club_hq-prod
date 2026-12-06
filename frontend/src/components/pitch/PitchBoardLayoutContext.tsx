@@ -120,7 +120,7 @@ export interface PitchBoardLayoutContextValue {
   handleShowLineupPickerSettingChange: (...args: any[]) => any;
   handleSkipAutoSub: () => void;
   handleSkipNextSub: () => void;
-  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean) => boolean;
+  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean, lineup?: Player[]) => boolean;
 
   handleSubPreviewSelect: (...args: any[]) => any;
   handleSwapAndSubstitute: (...args: any[]) => any;
