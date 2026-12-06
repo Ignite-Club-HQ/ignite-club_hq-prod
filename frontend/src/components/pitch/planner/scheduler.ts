@@ -198,11 +198,12 @@ export function createSubPlan(
   };
   const playable = (candidate: SubstitutionEvent[]) =>
     planHonoursSettings(playerData, candidate, halfDurationSeconds, settings, startHalf, startElapsedSeconds);
-  const run = (speed: number, overrides: AutoSubAdvancedOverrides) => {
+  const speed = normalizeRotationSpeed(rotationSpeedInput);
+  const run = (mode: number, overrides: AutoSubAdvancedOverrides) => {
     const candidate = createSubPlanInternal(
-      playerData, teamSize, halfDurationSeconds, speed, disablePositionSwaps,
+      playerData, teamSize, halfDurationSeconds, mode, disablePositionSwaps,
       disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf,
-      preferredSecondHalfGkId, maxSpreadMinutes, overrides,
+      preferredSecondHalfGkId, maxSpreadMinutes, overrides, speed >= 2,
     );
     if (overrides.restrictToPreferredPositions && rotateGkAtHalftime && startHalf === 1 && preferredSecondHalfGkId) {
       const firstKeeper = playerData.find(player => player.position && inferredPitchPosition(player) === "GK");
@@ -213,12 +214,11 @@ export function createSubPlan(
     }
     return planHonoursSettings(
       playerData, candidate, halfDurationSeconds,
-      { ...settings, rotationSpeed: speed, advancedOverrides: overrides }, startHalf, startElapsedSeconds,
+      { ...settings, rotationSpeed: mode, advancedOverrides: overrides }, startHalf, startElapsedSeconds,
     ) ? candidate : [];
   };
 
   const plan = run(rotationSpeedInput, advancedOverrides);
-  const speed = normalizeRotationSpeed(rotationSpeedInput);
   if (speed === 1 && disableBatchSubs && advancedOverrides.restrictToPreferredPositions &&
     !advancedOverrides.playerPriorityOrder?.length) {
     // If both modes need the same stoppages, retain Standard's cadence and
@@ -341,7 +341,8 @@ function createSubPlanInternal(
   startHalf: 1 | 2 = 1,
   preferredSecondHalfGkId?: string,
   maxSpreadMinutes: number = 5,
-  advancedOverrides: AutoSubAdvancedOverrides = {}
+  advancedOverrides: AutoSubAdvancedOverrides = {},
+  allowLateFairnessWindow = false,
 ): SubstitutionEvent[] {
   const rotationSpeed = normalizeRotationSpeed(rotationSpeedInput);
   // Resolve overrides → effective tunables (clamped to safe ranges)
@@ -658,7 +659,7 @@ function createSubPlanInternal(
   // BALANCED / FREQUENT MODES — fairness-driven planner below.
   // ===========================================================================
   return buildFairnessModePlan({
-    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
+    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings, allowLateFairnessWindow,
     disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime, startHalf,
     clampedStartElapsed, startElapsedSeconds, maxSpreadMinutes, eff,
     priorityOrder, priorityTargetBiasSeconds,

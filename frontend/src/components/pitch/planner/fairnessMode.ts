@@ -8,6 +8,7 @@ import { PitchPosition } from "../PositionBadge";
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
 import { buildEqualTimeOverride } from "./equalTimeOverride";
+import { planHonoursSettings } from "./validation";
 import type { AutoSubPlanSettings } from "./advancedOverrides";
 import type { Player, SubstitutionEvent } from "./scheduler";
 
@@ -17,6 +18,7 @@ export interface FairnessModeContext {
   halfDurationSeconds: number;
   rotationSpeed: number;
   settings: AutoSubPlanSettings;
+  allowLateFairnessWindow: boolean;
   disableBatchSubs: boolean;
   disablePositionSwaps: boolean;
   rotateGkAtHalftime: boolean;
@@ -48,7 +50,7 @@ export interface FairnessModeContext {
 
 export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEvent[] {
   const {
-    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
+    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings, allowLateFairnessWindow,
     disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime, startHalf,
     clampedStartElapsed, startElapsedSeconds, maxSpreadMinutes, eff,
     priorityOrder, priorityTargetBiasSeconds,
@@ -712,7 +714,7 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
       onPitch.forEach((_, id) => totals.set(id, (totals.get(id) || 0) + remaining));
     }
 
-    return { totals, snapshots, valid, bounceBackCount, shortShiftCount };
+    return { totals, snapshots, valid, bounceBackCount, shortShiftCount, onPitch, cameOnAt };
   };
 
   const fairnessScore = ({ totals, bounceBackCount, shortShiftCount }: ReturnType<typeof simulateFullPlan>) => {
@@ -802,6 +804,66 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
       }
     }
 
-  return ensureNoStarvedPlayers(plan, playerData, halfDurationSeconds);
+  const playablePlan = ensureNoStarvedPlayers(plan, playerData, halfDurationSeconds);
+  if (!allowLateFairnessWindow || startAbsoluteSeconds === 0 || playablePlan.length === 0 || priorityOrder.length) {
+    return playablePlan;
+  }
 
+  const baseline = simulateFullPlan(playablePlan);
+  const baseScore = fairnessScore(baseline);
+  if (!baseline.valid || baseScore.spread <= maxSpreadMinutes * 60) return playablePlan;
+
+  // A live plan that still misses the target may gain one late stoppage.
+  // Check at most six late times, and optionally advance the last regular
+  // window by one step. The kickoff planner and Standard keep their cadence.
+  const stepSeconds = 30;
+  const lastMove = playablePlan[playablePlan.length - 1];
+  const lastAt = getPlanAbsoluteSeconds(lastMove);
+  const minGap = Math.max(stepSeconds, settings.advancedOverrides?.frequentIntervalFloorSec ?? 0);
+  const options = [playablePlan];
+  const earlierTime = lastMove.time - stepSeconds;
+  const previous = [...playablePlan].reverse().find(sub => getPlanAbsoluteSeconds(sub) < lastAt);
+  if (lastMove.half === 2 && earlierTime >= 45 &&
+    lastAt - stepSeconds >= startAbsoluteSeconds + stepSeconds &&
+    (!previous || lastAt - stepSeconds - getPlanAbsoluteSeconds(previous) >= minGap) &&
+    (!halftimeGuardActive || earlierTime >= halftimeGuardWindow)) {
+    options.push(playablePlan.map(sub => getPlanAbsoluteSeconds(sub) === lastAt
+      ? { ...sub, time: earlierTime }
+      : sub));
+  }
+
+  let best = playablePlan;
+  let bestScore = baseScore;
+  for (const option of options) {
+    const replay = option === playablePlan ? baseline : simulateFullPlan(option);
+    if (!replay.valid) continue;
+    const lastOptionTime = getPlanAbsoluteSeconds(option[option.length - 1]);
+    const earliest = Math.max(lastOptionTime + minGap, halfDurationSeconds + 45,
+      startAbsoluteSeconds + stepSeconds, endAbsoluteSeconds - stepSeconds * 6);
+    for (let at = endAbsoluteSeconds - stepSeconds; at >= earliest; at -= stepSeconds) {
+      if (halftimeGuardActive && at < halfDurationSeconds + halftimeGuardWindow) continue;
+      for (const [outId, position] of replay.onPitch) {
+        const playerOut = playerById.get(outId);
+        if (!playerOut || position === "GK" || playerOut.isInjured ||
+          at - (replay.cameOnAt.get(outId) ?? startAbsoluteSeconds) < eff.minShiftSeconds) continue;
+        for (const playerIn of outfieldPlayers) {
+          if (replay.onPitch.has(playerIn.id) || !canUseInOutfield(playerIn, position) ||
+            !isAvailableForInterval(playerIn, at, endAbsoluteSeconds)) continue;
+          const candidate: SubstitutionEvent[] = [...option, {
+            half: 2, time: at - halfDurationSeconds, playerOut, playerIn, executed: false,
+          }];
+          const trial = simulateFullPlan(candidate);
+          const score = fairnessScore(trial);
+          if (!trial.valid || score.minimum < baseScore.minimum || score.spread > baseScore.spread ||
+            (score.minimum - baseScore.minimum < stepSeconds && baseScore.spread - score.spread < stepSeconds) ||
+            score.bounceBackCount > baseScore.bounceBackCount || score.shortShiftCount > baseScore.shortShiftCount ||
+            compareScore(score, bestScore) >= 0 ||
+            !planHonoursSettings(playerData, candidate, halfDurationSeconds, settings, startHalf, clampedStartElapsed)) continue;
+          best = candidate;
+          bestScore = score;
+        }
+      }
+    }
+  }
+  return best;
 }

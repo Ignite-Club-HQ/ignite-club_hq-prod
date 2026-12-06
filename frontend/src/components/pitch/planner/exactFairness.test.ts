@@ -91,7 +91,7 @@ type Benchmark = {
   half?: 1 | 2;
   minimumShift?: number;
   expected: FairnessScore;
-  spreadTolerance?: number;
+  standardSpreadTolerance?: number;
 };
 
 function exactPlayingTime({ roster, halfSeconds, quantum, half = 1, minimumShift = quantum }: Benchmark) {
@@ -153,6 +153,15 @@ const specialists = () => [
   player("Midfield reserve", null, ["MID"]),
 ];
 
+const liveBenchmark: Benchmark = {
+  name: "second-half start with accrued bench time",
+  roster: unrestricted(2).map((row, index) => ({
+    ...row, minutesPlayed: [360, 360, 180, 180, 0][index],
+  })),
+  halfSeconds: 360, quantum: 30, half: 2, minimumShift: 120,
+  expected: { minimum: 240, spread: 270, windows: 3 }, standardSpreadTolerance: 30,
+};
+
 const cases: Benchmark[] = [
   { name: "one reserve", roster: unrestricted(1), halfSeconds: 360, quantum: 180,
     expected: { minimum: 540, spread: 0, windows: 3 } },
@@ -162,10 +171,7 @@ const cases: Benchmark[] = [
     expected: { minimum: 360, spread: 360, windows: 3 } },
   { name: "three reserves and short halves", roster: unrestricted(3), halfSeconds: 300, quantum: 100, minimumShift: 100,
     expected: { minimum: 300, spread: 0, windows: 5 } },
-  { name: "second-half start with accrued bench time", roster: unrestricted(2).map((row, index) => ({
-    ...row, minutesPlayed: [360, 360, 180, 180, 0][index],
-  })), halfSeconds: 360, quantum: 30, half: 2, minimumShift: 120,
-    expected: { minimum: 240, spread: 270, windows: 3 }, spreadTolerance: 30 },
+  liveBenchmark,
 ];
 
 describe("independent exact fairness comparison on a fixed time grid", () => {
@@ -185,9 +191,22 @@ describe("independent exact fairness comparison on a fixed time grid", () => {
       const minimum = Math.min(...totals);
       const spread = Math.max(...totals) - minimum;
       expect(minimum).toBeGreaterThanOrEqual(exact.minimum);
-      expect(spread).toBeLessThanOrEqual(exact.spread + (benchmark.spreadTolerance ?? 0));
+      const tolerance = rotationSpeed === 1 ? (benchmark.standardSpreadTolerance ?? 0) : 0;
+      expect(spread).toBeLessThanOrEqual(exact.spread + tolerance);
       if (spread > exact.spread) expect(plan.length).toBeLessThan(exact.windows);
       else expect(plan.length).toBeLessThanOrEqual(exact.windows);
     }
+  });
+
+  it.each([
+    { reason: "the target is already met", cap: 5, floor: undefined },
+    { reason: "the coach requires a longer interval", cap: 3, floor: 60 },
+  ])("keeps two Frequent windows when $reason", ({ cap, floor }) => {
+    const { roster, halfSeconds, minimumShift } = liveBenchmark;
+    const overrides = { ...restriction, minShiftSeconds: minimumShift, frequentIntervalFloorSec: floor };
+    const plan = createSubPlan(roster, 3, halfSeconds, 2, true, true, false, 0, 2, undefined, cap, overrides);
+    expect(plan.map(move => move.time)).toEqual([120, 180]);
+    const totals = [...projectPlayingTime(roster, plan, halfSeconds, 2).totals.values()];
+    expect(Math.max(...totals) - Math.min(...totals)).toBe(300);
   });
 });
