@@ -3,7 +3,7 @@
  * Centralizes duplicated logic from PitchBoard.tsx and GlobalSubMonitor.tsx
  * to prevent divergence bugs.
  */
-import { Player, SubstitutionEvent } from "./types";
+import type { Player, SubstitutionEvent } from "./types";
 
 /**
  * Generate a unique, deterministic key for a substitution event.
@@ -122,6 +122,23 @@ export const findBatchSubs = (
   );
 };
 
+/** Resolve the dialog's moves against the latest plan while preserving plan order. */
+export const getPendingConfirmationMoves = (
+  plan: SubstitutionEvent[],
+  requested: SubstitutionEvent[],
+): SubstitutionEvent[] => {
+  const pendingByKey = new Map(requested.map(sub => [getSubKey(sub), sub]));
+  const matching = plan.filter(sub => {
+    const pending = pendingByKey.get(getSubKey(sub));
+    return pending && !sub.executed && !sub.skipped &&
+      sub.playerIn.id === pending.playerIn.id &&
+      sub.positionSwap?.player.id === pending.positionSwap?.player.id &&
+      sub.positionSwap?.fromPosition === pending.positionSwap?.fromPosition &&
+      sub.positionSwap?.toPosition === pending.positionSwap?.toPosition;
+  });
+  return matching.length === requested.length ? matching : [];
+};
+
 /**
  * Execute a list of substitutions on a player array, returning the updated players.
  * Handles position swaps, bench-replacement fallbacks, and invalid-sub skipping.
@@ -129,7 +146,8 @@ export const findBatchSubs = (
  */
 export const executeSubsOnPlayers = (
   allSubs: SubstitutionEvent[],
-  currentPlayers: Player[]
+  currentPlayers: Player[],
+  exact = false,
 ): {
   updatedPlayers: Player[];
   executedSubKeys: string[];
@@ -148,8 +166,28 @@ export const executeSubsOnPlayers = (
     let currentPlayerIn = updatedPlayers.find(p => p.id === playerIn.id);
     let actualPlayerInId = playerIn.id;
 
-    // Validate playerIn is on bench (position === null)
+    // Check against the lineup after the previous move in this window.
+    const swapPlayer = positionSwap
+      ? updatedPlayers.find(p => p.id === positionSwap.player.id)
+      : undefined;
+    if (!currentPlayerOut?.position || (exact && (
+      currentPlayerIn?.isInjured ||
+      (currentPlayerOut.teamSide && currentPlayerOut.teamSide !== currentPlayerIn?.teamSide) ||
+      (positionSwap && (
+        !swapPlayer?.position || swapPlayer.isInjured ||
+        swapPlayer.id === playerOut.id || swapPlayer.id === playerIn.id ||
+        (currentPlayerOut.teamSide && swapPlayer.teamSide !== currentPlayerOut.teamSide)
+      ))
+    ))) {
+      skippedSubKeys.push(getSubKey(sub));
+      continue;
+    }
+
     if (!currentPlayerIn || currentPlayerIn.position !== null) {
+      if (exact) {
+        skippedSubKeys.push(getSubKey(sub));
+        continue;
+      }
       // Try bench replacement
       const benchReplacement = updatedPlayers.find(
         p =>
@@ -169,18 +207,11 @@ export const executeSubsOnPlayers = (
       }
     }
 
-    // Validate playerOut is on pitch
-    if (!currentPlayerOut?.position) {
-      skippedSubKeys.push(getSubKey(sub));
-      continue;
-    }
-
     const pitchPosition = { ...currentPlayerOut.position };
     const pitchPositionType = currentPlayerOut.currentPitchPosition;
 
     // Apply position swap if using original playerIn
     if (positionSwap && actualPlayerInId === playerIn.id) {
-      const swapPlayer = updatedPlayers.find(p => p.id === positionSwap.player.id);
       if (swapPlayer?.position) {
         const swapPosition = { ...swapPlayer.position };
         updatedPlayers = updatedPlayers.map(p => {
@@ -209,6 +240,37 @@ export const executeSubsOnPlayers = (
   }
 
   return { updatedPlayers, executedSubKeys, skippedSubKeys, successCount };
+};
+
+/** Replay pending moves in plan order. Each time window either applies in full or expires. */
+export const executeSubstitutionWindows = (
+  plan: SubstitutionEvent[],
+  players: Player[],
+): ReturnType<typeof executeSubsOnPlayers> => {
+  const windows = new Map<string, SubstitutionEvent[]>();
+  const pending = plan.filter(sub => !sub.executed && !sub.skipped)
+    .sort((a, b) => a.half - b.half || a.time - b.time);
+
+  for (const sub of pending) {
+    const key = `${sub.half}-${sub.time}`;
+    const window = windows.get(key);
+    if (window) window.push(sub);
+    else windows.set(key, [sub]);
+  }
+
+  let updatedPlayers = players;
+  const executedSubKeys: string[] = [];
+  const skippedSubKeys: string[] = [];
+  for (const window of windows.values()) {
+    const result = executeSubsOnPlayers(window, updatedPlayers, true);
+    if (result.skippedSubKeys.length > 0 || new Set(result.executedSubKeys).size !== window.length) {
+      skippedSubKeys.push(...window.map(getSubKey));
+      continue;
+    }
+    updatedPlayers = result.updatedPlayers;
+    executedSubKeys.push(...result.executedSubKeys);
+  }
+  return { updatedPlayers, executedSubKeys, skippedSubKeys, successCount: executedSubKeys.length };
 };
 
 /**

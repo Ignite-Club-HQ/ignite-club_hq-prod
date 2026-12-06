@@ -1620,7 +1620,7 @@ export default function PitchBoardLandscapeLayout() {
           players={players.filter(p => !p.isInjured)}
           teamSize={parseInt(teamSize)}
           minutesPerHalf={minutesPerHalf}
-          onStartPlan={(plan) => handleStartAutoSubPlan(plan, autoSubFromPreGame)}
+          onStartPlan={(plan, lineup) => handleStartAutoSubPlan(plan, autoSubFromPreGame, lineup)}
           existingPlan={!autoSubFromPreGame && autoSubActive ? autoSubPlan : undefined}
           editMode={autoSubPlanEditMode}
           rotationSpeed={rotationSpeed}

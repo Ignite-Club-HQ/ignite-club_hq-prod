@@ -222,7 +222,7 @@ export function createSubPlan(
     const capSeconds = Math.max(0, maxSpreadMinutes) * 60;
     const qualifying: SubstitutionEvent[][] = [];
     const consider = (candidate: SubstitutionEvent[] | null) => {
-      if (!candidate) return;
+      if (!candidate || !isPlanPlayableFromPlayers(playerData, candidate, halfDurationSeconds)) return;
       if (countSubstitutionWindows(candidate, halfDurationSeconds) >= frequentWindows) return;
       if (candidate.length > frequentReference.length) return;
       if (calculatePlanSpread(
@@ -253,7 +253,8 @@ export function createSubPlan(
       capSeconds,
     ));
 
-    let best = plan;
+    let best = isPlanPlayableFromPlayers(playerData, plan, halfDurationSeconds)
+      ? plan : frequentReference;
     for (const floorSec of STANDARD_CALMDOWN_FLOORS_SEC) {
       if (floorSec > halfDurationSeconds) break;
       const calmer = run(1, {
@@ -264,7 +265,7 @@ export function createSubPlan(
           advancedOverrides.standardTargetIntervalSec ?? floorSec + 120,
         ),
       });
-      if (calmer.length === 0) continue;
+      if (calmer.length === 0 || !isPlanPlayableFromPlayers(playerData, calmer, halfDurationSeconds)) continue;
       if (calmer.length < best.length) best = calmer;
       consider(calmer);
       consider(compactOneSubstitutionWindow(
@@ -282,14 +283,12 @@ export function createSubPlan(
 
     if (qualifying.length > 0) {
       return qualifying.sort((left, right) => {
-        const spreadDelta = calculatePlanSpread(
-          playerData, left, halfDurationSeconds, rotateGkAtHalftime,
-        ) - calculatePlanSpread(
-          playerData, right, halfDurationSeconds, rotateGkAtHalftime,
-        );
-        if (spreadDelta !== 0) return spreadDelta;
+        // All qualifying plans meet the cap. Keep Standard's quieter cadence.
         return countSubstitutionWindows(left, halfDurationSeconds) -
-          countSubstitutionWindows(right, halfDurationSeconds);
+          countSubstitutionWindows(right, halfDurationSeconds) ||
+          left.length - right.length ||
+          calculatePlanSpread(playerData, left, halfDurationSeconds, rotateGkAtHalftime) -
+          calculatePlanSpread(playerData, right, halfDurationSeconds, rotateGkAtHalftime);
       })[0];
     }
     return best;
