@@ -32,7 +32,23 @@ describe('private ICP background push transport', () => {
     expect(message().apns.payload.aps['mutable-content']).toBe(1);
   });
 
-  it('preserves the ordinary notification format for non-message alerts', async () => {
+  it('delivers a bound sub preview to the background handlers on Android and iOS', async () => {
+    const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-300';
+    const alert = { notification: { title: 'Sub due', body: 'A planned substitution is due' }, data: {
+      ...preview.data, kind: 'pitch_board_substitution', url: '/teams/team-1?openPitchBoard=1',
+      notification_id: `${key}-recipient`, preview_binding: key, preview_scope: 'club-1',
+    }};
+    const android = transport();
+    await android.send(device, alert);
+    expect(android.message().notification).toBeUndefined();
+    expect(android.message().data).toMatchObject({ preview_binding: key, preview_cipher: preview.data.preview_cipher });
+    const ios = transport();
+    await ios.send({ ...device, platform: 'ios' }, alert);
+    expect(ios.message().notification).toEqual(alert.notification);
+    expect(ios.message().apns.payload.aps['mutable-content']).toBe(1);
+  });
+
+  it('discards ciphertext with a mismatched substitution binding', async () => {
     const { send, message } = transport();
     await send(device, { ...preview, data: { ...preview.data, kind: 'pitch_board_substitution' } });
     expect(message().notification).toEqual(preview.notification);

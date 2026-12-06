@@ -74,7 +74,7 @@ final class IcpNativePreviewKeys {
         }
         byte[] auth = secret(saved, keys);
         try {
-            return new Registration(b64(point((ECPublicKey) keys.getCertificate(EC).getPublicKey())), "native-preview-v1:" + b64(auth));
+            return new Registration(b64(point((ECPublicKey) keys.getCertificate(EC).getPublicKey())), "native-preview-v2:" + b64(auth));
         } finally { Arrays.fill(auth, (byte) 0); }
     }
 

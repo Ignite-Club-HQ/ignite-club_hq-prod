@@ -29,7 +29,7 @@ export const idlFactory = ({ IDL }) => {
     'related_id' : IDL.Opt(IDL.Text),
     'idempotency_key' : IDL.Text,
   });
-  const Result = IDL.Variant({ 'Ok' : Notification, 'Err' : IDL.Text });
+  const Result__1 = IDL.Variant({ 'Ok' : Notification, 'Err' : IDL.Text });
   const ScheduledStatus = IDL.Variant({
     'Failed' : IDL.Null,
     'Sent' : IDL.Null,
@@ -229,6 +229,27 @@ export const idlFactory = ({ IDL }) => {
     'payload' : IDL.Text,
   });
   const DigestResult = IDL.Variant({ 'Ok' : DigestItem, 'Err' : IDL.Text });
+  const Scope = IDL.Record({
+    'club' : IDL.Text,
+    'event' : IDL.Opt(IDL.Text),
+    'board' : IDL.Text,
+  });
+  const Alert = IDL.Record({
+    'key' : IDL.Text,
+    'sealed' : IDL.Vec(Sealed),
+    'due_ms' : IDL.Nat64,
+  });
+  const Request__1 = IDL.Variant({
+    'Targets' : IDL.Null,
+    'Schedule' : IDL.Vec(Alert),
+    'Queue' : Alert,
+  });
+  const Reply = IDL.Variant({
+    'Queued' : IDL.Nat,
+    'Targets' : IDL.Vec(Target),
+    'Scheduled' : IDL.Nat,
+  });
+  const Result = IDL.Variant({ 'Ok' : Reply, 'Err' : IDL.Text });
   const Delivery = IDL.Record({ 'binding' : IDL.Text, 'payload' : IDL.Text });
   const NativeReservation = IDL.Record({
     'key' : IDL.Text,
@@ -274,7 +295,7 @@ export const idlFactory = ({ IDL }) => {
     'failure_threshold_percent' : IDL.Nat32,
   });
   const Main = IDL.Service({
-    'acknowledge' : IDL.Func([IDL.Text, IDL.Text], [Result], []),
+    'acknowledge' : IDL.Func([IDL.Text, IDL.Text], [Result__1], []),
     'authorize_delivery' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Bool, 'Err' : IDL.Text })],
@@ -319,7 +340,7 @@ export const idlFactory = ({ IDL }) => {
     'due_scheduled' : IDL.Func([IDL.Nat64, IDL.Nat16], [ScheduledResults], []),
     'enqueue' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text, IDL.Text, IDL.Text, IDL.Text],
-        [Result],
+        [Result__1],
         [],
       ),
     'enqueue_competition_broadcast' : IDL.Func(
@@ -332,7 +353,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
         ['query'],
       ),
-    'fail' : IDL.Func([IDL.Text, IDL.Text, IDL.Opt(IDL.Nat64)], [Result], []),
+    'fail' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Opt(IDL.Nat64)],
+        [Result__1],
+        [],
+      ),
     'fan_out' : IDL.Func(
         [
           IDL.Vec(IDL.Text),
@@ -449,7 +474,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'mark_failed' : IDL.Func([IDL.Text, IDL.Text], [ScheduledResult], []),
-    'mark_read' : IDL.Func([IDL.Text], [Result], []),
+    'mark_read' : IDL.Func([IDL.Text], [Result__1], []),
     'mark_sent' : IDL.Func([IDL.Text, IDL.Text], [ScheduledResult], []),
     'memory_stats' : IDL.Func(
         [],
@@ -648,6 +673,11 @@ export const idlFactory = ({ IDL }) => {
     'rekey_principal' : IDL.Func(
         [IDL.Principal, IDL.Principal, IDL.Bool],
         [IDL.Variant({ 'ok' : IDL.Nat, 'err' : IDL.Text })],
+        [],
+      ),
+    'relay_pitch_sub_push' : IDL.Func(
+        [IDL.Principal, Scope, IDL.Vec(IDL.Text), Request__1],
+        [Result],
         [],
       ),
     'remove_device_tokens' : IDL.Func(

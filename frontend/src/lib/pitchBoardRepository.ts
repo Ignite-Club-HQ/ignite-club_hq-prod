@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
-import { withFeatureBackend } from '@/live/featureRouter';
+import { withFeatureBackend, type FeatureBackendContext } from '@/live/featureRouter';
 import { writeOnce } from '@/live/clubScope';
 import type { PitchPosition } from '@/components/pitch/PositionBadge';
 
@@ -55,12 +55,18 @@ export async function readPitchNotificationPreference(userId: string, icp: boole
 }
 
 /** Sub-due alert from the open board to the runner and match staff (no child names). */
-export async function notifyIcpSubstitutionDue(teamId: string, eventId: string | null, userId: string, key: string) {
+export async function notifyIcpSubstitutionDue(
+  teamId: string, eventId: string | null, userId: string, key: string, preview?: string,
+) {
   return withFeatureBackend('membership', {
     supabase: async () => { throw new Error('ICP substitution reminder required'); },
     icp: async ctx => {
       const caller = ctx.identity?.getPrincipal().toText();
       if (!caller || caller !== userId.replace(/^principal:/, '')) throw new Error('Pitch-board account changed');
+      if (preview !== undefined) {
+        const count = await withNamedSubAlerts(ctx, teamId, eventId, [{ key, dueMs: Date.now(), preview }], true);
+        if (count !== undefined) return count;
+      }
       if (teamId.startsWith('event-group-')) {
         const { notifyLiveGroupPitch } = await import('@/live/features/events');
         return notifyLiveGroupPitch(ctx, teamId.slice('event-group-'.length), 'substitution', '', key);
@@ -87,13 +93,17 @@ export async function notifyIcpSubstitutionDue(teamId: string, eventId: string |
  */
 export async function scheduleIcpSubAlerts(
   teamId: string, eventId: string | null, userId: string,
-  alerts: { key: string; dueMs: number }[],
+  alerts: SubAlert[],
 ) {
   return withFeatureBackend('membership', {
     supabase: async () => { throw new Error('ICP substitution reminder required'); },
     icp: async ctx => {
       const caller = ctx.identity?.getPrincipal().toText();
       if (!caller || caller !== userId.replace(/^principal:/, '')) throw new Error('Pitch-board account changed');
+      if (alerts.length === 0 || alerts.some(alert => alert.preview !== undefined)) {
+        const count = await withNamedSubAlerts(ctx, teamId, eventId, alerts, false);
+        if (count !== undefined) return count;
+      }
       const { connectLiveNotificationQueue } = await import('@/live/domains');
       const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
       let clubId = '';
@@ -119,6 +129,66 @@ export async function scheduleIcpSubAlerts(
       return Number(result.Ok);
     },
   }, writeOnce(teamId.startsWith('event-group-') ? { eventGroupId: teamId.slice('event-group-'.length) } : { teamId }));
+}
+
+type SubAlert = { key: string; dueMs: number; preview?: string };
+function placedSubKey(board: string, key: string) {
+  return board.startsWith('event-group-') ? `pitch-${board.slice('event-group-'.length)}-${key}` : key;
+}
+
+async function withNamedSubAlerts(
+  ctx: FeatureBackendContext, board: string, event: string | null, alerts: SubAlert[], immediate: boolean,
+): Promise<number | undefined> {
+  const { connectLiveEventsDomain } = await import('@/live/domains');
+  const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
+  if (typeof actor.pitch_sub_push !== 'function') return;
+  const { capturePrivateProfileSession } = await import('@/live/privateProfileSession');
+  const active = capturePrivateProfileSession();
+  let club = 'none';
+  if (alerts.length > 0) {
+    if (board.startsWith('event-group-')) {
+      if (!event) throw new Error('Link a match to send its substitution alerts');
+      const { livePitchEvent } = await import('@/components/pitch/hooks/livePitchNotifications');
+      const match = await livePitchEvent(ctx, board, event);
+      if (!match?.club_id) throw new Error('Linked match is outside this Pitch Board');
+      club = match.club_id;
+    } else {
+      const { getLiveTeam } = await import('@/live/features/club');
+      const [team] = await getLiveTeam(ctx, board);
+      if (!team?.club_id) throw new Error('Pitch Board has no club scope');
+      club = team.club_id;
+    }
+  }
+  const scope = { board, club, event: event ? [event] as [string] : [] as [] };
+  try {
+    active();
+    const unique = [...new Map(alerts.map(alert => [alert.key, alert])).values()];
+    const { prepareNativeChatPreviews } = await import('@/live/nativeChatPreview');
+    // Load the canonical device audience once per schedule update.
+    const needsTargets = unique.some(alert => !!alert.preview && placedSubKey(board, alert.key).length <= 128);
+    const targets = needsTargets ? actor.pitch_sub_push(scope, { Targets: null }).then(result => {
+      if ('Err' in result || !('Targets' in result.Ok)) return [];
+      return result.Ok.Targets;
+    }).catch(() => []) : Promise.resolve([]);
+    const rows = await Promise.all(unique.map(async alert => {
+      const due = Math.max(0, Math.round(alert.dueMs));
+      const key = placedSubKey(board, alert.key);
+      const sealed = alert.preview ? await prepareNativeChatPreviews(
+        () => targets, club, key, alert.preview, undefined, due + 5 * 60_000,
+      ) : [];
+      return { key, due_ms: BigInt(due), sealed };
+    }));
+    active();
+    const result = await actor.pitch_sub_push(scope, immediate ? { Queue: rows[0] } : { Schedule: rows });
+    if ('Err' in result) throw new Error(result.Err);
+    if ('Queued' in result.Ok) return Number(result.Ok.Queued);
+    if ('Scheduled' in result.Ok) return Number(result.Ok.Scheduled);
+    throw new Error('Unexpected Pitch Board alert result');
+  } catch (error) {
+    const message = String(error);
+    if (/has no update method|method not found/i.test(message) && /\bpitch_sub_push\b/.test(message)) return;
+    throw error;
+  }
 }
 
 /** One alert per due window, even when multiple players change together. */

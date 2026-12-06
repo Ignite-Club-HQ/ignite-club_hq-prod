@@ -32,14 +32,19 @@ public final class IcpNativePreviewService extends MessagingService {
         String binding = data.get("preview_binding");
         String kind = data.get("kind");
         String route = data.get("url");
+        boolean pitchSub = "pitch_board_substitution".equals(kind);
         String title = switch (kind == null ? "" : kind) {
+            case "pitch_board_substitution" -> "Sub due";
             case "message_chat" -> "New message";
             case "message_reply" -> "New reply";
             case "message_mention" -> "You were mentioned";
             default -> null;
         };
         if (title == null || id == null || id.length() > 256 || scope == null || scope.length() > 200 ||
-            binding == null || binding.length() > 128 || route == null || !route.startsWith("/messages") || route.length() > 512) return;
+            binding == null || binding.length() > 128 || route == null || route.length() > 512) return;
+        if (pitchSub ? !(route.startsWith("/teams/") || route.startsWith("/events/") ||
+            "/notifications".equals(route)) : !route.startsWith("/messages")) return;
+        if (pitchSub && !id.equals(binding + "-" + account)) return;
 
         Bundle routing = new Bundle();
         routing.putString("ignite_backend", "icp-dev");
@@ -60,7 +65,7 @@ public final class IcpNativePreviewService extends MessagingService {
             launch.setIdentifier(id);
             launch.putExtras(routing);
             PendingIntent tap = PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            String summary = "Open Ignite to read it.";
+            String summary = pitchSub ? "A planned substitution is due" : "Open Ignite to read it.";
             Notification.Builder builder = new Notification.Builder(this, "default")
                 .setSmallIcon(getApplicationInfo().icon).setContentTitle(title).setContentIntent(tap)
                 .setContentText(summary).setAutoCancel(true).setOnlyAlertOnce(true);
