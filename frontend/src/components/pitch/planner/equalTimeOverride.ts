@@ -163,7 +163,8 @@ export function buildEqualTimeOverride<
           ? halftimeGkIn || gkOnPitch || undefined
           : gkOnPitch || undefined) as never,
         chunkSec: 30,
-        minShiftSec: minimumShiftSeconds,
+        minShiftSec: Math.max(minimumShiftSeconds, settings.advancedOverrides?.minShiftSeconds ?? 0),
+        minimumStarterShiftSec: settings.advancedOverrides?.minShiftSeconds,
         noSubBeforeSec: 0,
         noSubAfterSec: 30,
         preferCompactCycle: rotationSpeed < 2 || !gkOnPitch,
@@ -172,6 +173,7 @@ export function buildEqualTimeOverride<
           : settings.advancedOverrides?.standardIntervalFloorSec,
         disableBatchSubs: settings.disableBatchSubs,
         disablePositionSwaps: settings.disablePositionSwaps,
+        restrictToPreferredPositions: settings.advancedOverrides?.restrictToPreferredPositions,
       });
       const candidate = result.plan as unknown as S[];
       if (candidate.length === 0 || !planHonoursSettings(playerData, candidate, halfDurationSeconds, settings)) continue;

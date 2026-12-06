@@ -17,6 +17,7 @@ import type { AutoSubPlanSettings } from "../planner/advancedOverrides";
  *   • toast + regenerate side-effects stay in the React layer
  */
 import type { Player, SubstitutionEvent } from "../types";
+import { executeSubstitutionWindows, markSubsExecuted } from "../autoSubHelpers";
 import {
   recalculateRemainingPlanTeamAware as recalculateRemainingPlan,
   validateAndFixRemainingPlan,
@@ -57,7 +58,9 @@ export function findOrphanedReferences(
  */
 export function repairForComposition(
   plan: SubstitutionEvent[],
-  players: Player[]
+  players: Player[],
+  live?: Pick<InjuryRepairArgs, "teamSize" | "minutesPerHalfSecs" | "currentElapsed" |
+    "currentHalf" | "rotateGkAtHalftime" | "autoSubPlanSettings">,
 ): RepairIntent {
   if (plan.length === 0) return { kind: "noop" };
 
@@ -88,13 +91,32 @@ export function repairForComposition(
     }
   });
 
-  const repaired = validateAndFixRemainingPlan(
-    plan.map((s) => {
-      const k = `${s.half}-${s.time}-${s.playerOut.id}-${s.playerIn.id}`;
-      return matchedKeys.has(k) ? { ...s, executed: true } : s;
-    }),
-    players
-  );
+  const matched = plan.map(sub => {
+    const key = `${sub.half}-${sub.time}-${sub.playerOut.id}-${sub.playerIn.id}`;
+    return matchedKeys.has(key) ? { ...sub, executed: true } : sub;
+  });
+  if (live?.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions) {
+    const replay = executeSubstitutionWindows(matched, players, true);
+    const anchor = matched.find(sub => !sub.executed && !sub.skipped);
+    if (anchor && replay.skippedSubKeys.length > 0) {
+      const recalculated = recalculateRemainingPlan(
+        players, live.teamSize, live.minutesPerHalfSecs, live.currentElapsed, live.currentHalf,
+        anchor, live.rotateGkAtHalftime, live.autoSubPlanSettings,
+      );
+      if (recalculated.length > 0) {
+        return {
+          kind: "replace", executed: matched.filter(sub => sub.executed),
+          remaining: recalculated, reason: "composition-changed",
+        };
+      }
+    }
+    const repaired = markSubsExecuted(matched, replay.skippedSubKeys, true);
+    return {
+      kind: "replace", executed: repaired.filter(sub => sub.executed),
+      remaining: repaired.filter(sub => !sub.executed), reason: "composition-changed",
+    };
+  }
+  const repaired = validateAndFixRemainingPlan(matched, players);
 
   const remainingAfter = repaired.filter((s) => !s.executed);
   const executedAfter = repaired.filter((s) => s.executed);
@@ -177,6 +199,15 @@ export function repairForInjury(args: InjuryRepairArgs): RepairIntent {
       executed: executedSubs,
       remaining: recalculated,
       reason: "injury",
+    };
+  }
+
+  if (autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions) {
+    const replay = executeSubstitutionWindows(plan, updatedPlayers, true);
+    const repaired = markSubsExecuted(plan, replay.skippedSubKeys, true);
+    return {
+      kind: "replace", executed: repaired.filter(sub => sub.executed),
+      remaining: repaired.filter(sub => !sub.executed), reason: "injury",
     };
   }
 

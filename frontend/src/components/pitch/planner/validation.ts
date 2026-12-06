@@ -1,4 +1,5 @@
-import type { PlannerPlayer, PlannerSubstitutionEvent } from "./analysis";
+import { inferredPitchPosition, prefersPitchPosition, type PlannerPlayer, type PlannerSubstitutionEvent } from "./analysis";
+import type { PitchPosition } from "../PositionBadge";
 import type { AutoSubPlanSettings } from "./advancedOverrides";
 
 export function isPlanPlayableFromPlayers<
@@ -43,6 +44,34 @@ export function isPlanPlayableFromPlayers<
   return true;
 }
 
+/** Identify position changes using the live roster and the order of moves. */
+export function findPlanPositionExceptions(
+  players: PlannerPlayer[],
+  plan: PlannerSubstitutionEvent[],
+): { player: PlannerPlayer; position: PitchPosition }[] {
+  const roster = new Map(players.map(player => [player.id, player]));
+  const roles = new Map(players.filter(player => player.position !== null)
+    .map(player => [player.id, inferredPitchPosition(player)]));
+  const exceptions = new Map<string, { player: PlannerPlayer; position: PitchPosition }>();
+  const assign = (id: string, position: PitchPosition) => {
+    const player = roster.get(id);
+    if (player && !prefersPitchPosition(player, position)) {
+      exceptions.set(`${id}:${position}`, { player, position });
+    }
+    roles.set(id, position);
+  };
+
+  for (const sub of plan.filter(move => !move.executed && !move.skipped)
+    .sort((a, b) => a.half - b.half || a.time - b.time)) {
+    const role = roles.get(sub.playerOut.id);
+    if (!role) continue;
+    roles.delete(sub.playerOut.id);
+    if (sub.positionSwap) assign(sub.positionSwap.player.id, sub.positionSwap.toPosition);
+    assign(sub.playerIn.id, sub.positionSwap?.fromPosition ?? role);
+  }
+  return [...exceptions.values()];
+}
+
 /** Verify the coach's hard constraints on replay, including compacted candidates. */
 export function planHonoursSettings<P extends PlannerPlayer>(
   players: P[],
@@ -69,7 +98,9 @@ export function planHonoursSettings<P extends PlannerPlayer>(
     ? settings.advancedOverrides?.frequentIntervalFloorSec
     : settings.advancedOverrides?.standardIntervalFloorSec;
   const minShift = settings.advancedOverrides?.minShiftSeconds;
-  const roles = new Map(players.filter(p => p.position !== null).map(p => [p.id, p.currentPitchPosition]));
+  const roles = new Map(players.filter(p => p.position !== null).map(p => [p.id, inferredPitchPosition(p)]));
+  const strictPositions = settings.advancedOverrides?.restrictToPreferredPositions === true;
+  if (strictPositions && findPlanPositionExceptions(players, plan).length > 0) return false;
   const started = new Map([...roles.keys()].map(id => [id, start]));
   let lastOutfieldWindow: number | undefined;
   let lastWindow: number | undefined;
@@ -87,6 +118,9 @@ export function planHonoursSettings<P extends PlannerPlayer>(
     const keeperHandover = sub.half === 2 && sub.time === 0 &&
       (roles.get(sub.playerOut.id) === "GK" || sub.playerOut.currentPitchPosition === "GK");
     if (sub.positionSwap && settings.disablePositionSwaps && !keeperHandover) return false;
+    if (strictPositions && sub.positionSwap &&
+      (roles.get(sub.positionSwap.player.id) !== sub.positionSwap.fromPosition ||
+        roles.get(sub.playerOut.id) !== sub.positionSwap.toPosition)) return false;
     if (!keeperHandover) {
       const since = started.get(sub.playerOut.id);
       if (minShift !== undefined && since !== undefined && absolute - since < minShift) return false;
@@ -94,7 +128,7 @@ export function planHonoursSettings<P extends PlannerPlayer>(
         lastOutfieldWindow !== undefined && absolute - lastOutfieldWindow < intervalFloor) return false;
       lastOutfieldWindow = absolute;
     }
-    const outgoingRole = roles.get(sub.playerOut.id);
+    const outgoingRole = roles.get(sub.playerOut.id)!;
     roles.delete(sub.playerOut.id);
     roles.set(sub.playerIn.id, sub.positionSwap?.fromPosition ?? outgoingRole);
     if (sub.positionSwap) roles.set(sub.positionSwap.player.id, sub.positionSwap.toPosition);

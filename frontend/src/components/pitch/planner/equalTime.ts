@@ -64,6 +64,7 @@ export interface EqualTimePlanInput {
   chunkSec?: number;
   /** Minimum on-pitch shift length before a player can be pulled (sec). */
   minShiftSec?: number;
+  minimumStarterShiftSec?: number;
   /** No subs in the first N seconds of each half. */
   noSubBeforeSec?: number;
   /** No subs in the trailing N seconds of each half. */
@@ -73,6 +74,7 @@ export interface EqualTimePlanInput {
   compactMinGapSec?: number;
   disableBatchSubs?: boolean;
   disablePositionSwaps?: boolean;
+  restrictToPreferredPositions?: boolean;
 }
 
 export interface EqualTimePlanResult {
@@ -113,12 +115,14 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
     gk2H,
     chunkSec = DEFAULT_CHUNK,
     minShiftSec = 120,
+    minimumStarterShiftSec = 0,
     noSubBeforeSec = 0,
     noSubAfterSec = 30,
     preferCompactCycle = true,
     compactMinGapSec = 0,
     disableBatchSubs = false,
     disablePositionSwaps = false,
+    restrictToPreferredPositions = false,
   } = input;
 
   const totalSec = halfDurationSec * 2;
@@ -141,7 +145,7 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
   // matching the main planner, which puts a rotating starting keeper back into
   // the outfield rotation regardless of their assigned-position list.
   const canPlayFor = (p: EqualTimePlayer, pos: PitchPosition | undefined) =>
-    isGkOnly(p) && rotatingKeeperIds.has(p.id) ? true : canPlay(p, pos);
+    !restrictToPreferredPositions && isGkOnly(p) && rotatingKeeperIds.has(p.id) ? true : canPlay(p, pos);
 
   const eligibleForHalf = (p: EqualTimePlayer, half: 1 | 2) => {
     if (half === 1) return !gk1H || p.id !== gk1H.id;
@@ -505,7 +509,7 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
       for (const outId of onPitchEligible) {
         if (inId === outId) continue;
         const lastOut = lastSubAt.get(outId);
-        if (lastOut !== undefined && absT - lastOut < minShiftSec) continue;
+        if (lastOut === undefined ? absT < minimumStarterShiftSec : absT - lastOut < minShiftSec) continue;
 
         const outP = playerById.get(outId)!;
         const outPos = currentPosition.get(outId);
@@ -618,7 +622,8 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
         const outfieldPosition = currentPosition.get(gk2H.id);
         if (outfieldPosition) {
           const replacement = rotationPool
-            .filter(p => eligibleH2.has(p.id) && !onPitchOutfield.has(p.id) && p.id !== gk1H.id)
+            .filter(p => eligibleH2.has(p.id) && !onPitchOutfield.has(p.id) && p.id !== gk1H.id &&
+              (!restrictToPreferredPositions || canPlayFor(p, outfieldPosition)))
             .sort((a, b) =>
               Number(canPlayFor(b, outfieldPosition)) - Number(canPlayFor(a, outfieldPosition)) ||
               allocFor(b.id, 2) - allocFor(a.id, 2) || cmpId(a.id, b.id)
