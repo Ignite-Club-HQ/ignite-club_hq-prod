@@ -1,3 +1,4 @@
+import { getSubWindowsAtClock, rebuildAfterSkippedWindow } from "@/components/pitch/autoSub/missedWindows";
 /**
  * useAutoSubs — centralizes auto-sub plan state & handlers extracted from PitchBoard.
  *
@@ -181,72 +182,6 @@ export function useAutoSubs({
   const regeneratePlanRef = useRef<(() => void) | null>(null);
 
 
-  // ── Safeguard: prevent recalculation from wiping plan ──
-
-  const shouldRecalculateAfterSkip = useCallback(
-    (
-      skippedSubs: SubstitutionEvent[],
-      currentElapsed: number,
-      half: 1 | 2,
-      halfDurationSeconds: number
-    ) => skippedSubs.some(sub => calculateSubDelay(sub, currentElapsed, half, halfDurationSeconds) > 30),
-    []
-  );
-
-  /**
-   * If recalculation returns fewer subs than expected (e.g. due to threshold edge cases),
-   * fall back to the existing unexecuted plan (minus skipped subs) with validated references.
-   */
-  const safeRecalculate = useCallback(
-    (
-      players: Player[],
-      halfDurationSeconds: number,
-      currentElapsed: number,
-      half: 1 | 2,
-      skippedSub: SubstitutionEvent,
-      existingUnexecuted: SubstitutionEvent[]
-    ): SubstitutionEvent[] => {
-      const recalculated = recalculateRemainingPlan(
-        players,
-        parseInt(teamSize),
-        halfDurationSeconds,
-        currentElapsed,
-        half,
-        skippedSub,
-        rotateGkAtHalftime,
-        autoSubPlanSettings,
-        autoSubPlan,
-      );
-
-      if (autoSubPlanSettings) {
-        if (recalculated.length > 0) return recalculated;
-        return planHonoursSettings(players, existingUnexecuted, halfDurationSeconds,
-          autoSubPlanSettings, half, currentElapsed) ? existingUnexecuted : [];
-      }
-
-      // If recalculation shrinks the remaining plan, preserve the existing schedule.
-      // Skipping a single sub should not collapse all future subs.
-      if (existingUnexecuted.length > 0 && recalculated.length < existingUnexecuted.length) {
-        console.warn("[AutoSub] Recalculation shortened remaining plan — preserving existing plan", {
-          recalculated: recalculated.length,
-          existing: existingUnexecuted.length,
-        });
-        return existingUnexecuted;
-      }
-
-      if (recalculated.length === 0 && existingUnexecuted.length > 0) {
-        const benchPlayers = players.filter(p => p.position === null && !p.isInjured);
-        if (benchPlayers.length > 0) {
-          console.warn("[AutoSub] Recalculation returned empty but bench players remain — preserving existing plan");
-          return existingUnexecuted;
-        }
-      }
-
-      return recalculated;
-    },
-    [teamSize, rotateGkAtHalftime, autoSubPlanSettings, autoSubPlan]
-  );
-
   // ── Scheduler (clock-driven sub detection + dialog state) ──
   // Extracted to `useAutoSubScheduler` so timer logic and dialog UI state
   // live in one place. The handlers below consume the setters returned
@@ -276,8 +211,9 @@ export function useAutoSubs({
     gameTimerRef,
     skipCooldownRef,
     planActivationTimeRef,
-    safeRecalculate,
-    shouldRecalculateAfterSkip,
+    teamSize: parseInt(teamSize),
+    settings: autoSubPlanSettings,
+    rotateKeeper: rotateGkAtHalftime,
     toast,
   });
   // The scheduler's `setNextSubInfo` is internal; the local `setNextSubInfo`
@@ -388,10 +324,33 @@ export function useAutoSubs({
     });
   }, []);
 
+  const handleSkippedWindow = useCallback((requested: SubstitutionEvent[]) => {
+    const skipped = getPendingConfirmationMoves(autoSubPlan, requested);
+    if (!skipped.length) return;
+    const timer = gameTimerRef.current;
+    const half = timer?.getCurrentHalf() ?? 1;
+    const elapsed = timer?.getElapsedSeconds() ?? 0;
+    const clock = {
+      half, elapsed, halfSeconds: (timer?.getMinutesPerHalf() || 45) * 60,
+      atHalftime: half === 2 && elapsed === 0 && !timer?.isRunning(),
+    };
+    const finalPlan = rebuildAfterSkippedWindow({
+      plan: autoSubPlan, skipped, players: playersRef.current, teamSize: parseInt(teamSize),
+      clock, settings: autoSubPlanSettings, rotateKeeper: rotateGkAtHalftime,
+    });
+    setAutoSubPlan(finalPlan);
+    toast({
+      title: "Substitution window skipped",
+      description: finalPlan.some(move => !move.executed)
+        ? "Auto Subs updated for the remaining time."
+        : "No more planned substitutions.",
+    });
+    skipCooldownRef.current = Date.now();
+  }, [autoSubPlan, autoSubPlanSettings, gameTimerRef, playersRef, rotateGkAtHalftime, setAutoSubPlan, teamSize, toast]);
+
   // ── Skip next sub ──────────────────────────────────────
 
   const handleSkipNextSub = useCallback(() => {
-    const players = playersRef.current;
     const remainingSubs = autoSubPlan.filter(s => !s.executed);
     const currentElapsed = gameTimerRef.current?.getElapsedSeconds() || 0;
     const half = gameTimerRef.current?.getCurrentHalf() || 1;
@@ -400,44 +359,9 @@ export function useAutoSubs({
     const nextSub = findRelevantNextSub(remainingSubs, half, currentElapsed, halfDurationSeconds);
     if (!nextSub) return;
 
-    const skippedKeys = [getSubKey(nextSub)];
-    const updatedPlan = markSubsExecuted(autoSubPlan, skippedKeys, true);
-
-    const existingUnexecuted = updatedPlan.filter(s => !s.executed);
-    const shouldRecalculate = shouldRecalculateAfterSkip(
-      [nextSub],
-      currentElapsed,
-      half,
-      halfDurationSeconds
-    ) || (autoSubPlanSettings !== undefined && !planHonoursSettings(
-      players, existingUnexecuted, halfDurationSeconds, autoSubPlanSettings, half, currentElapsed,
-    ));
-    const recalculated = shouldRecalculate
-      ? safeRecalculate(
-          players,
-          halfDurationSeconds,
-          currentElapsed,
-          half,
-          nextSub,
-          existingUnexecuted
-        )
-      : existingUnexecuted;
-
-    const executedSubs = updatedPlan.filter(s => s.executed);
-    const combined = [...executedSubs, ...recalculated];
-    const finalPlan = autoSubPlanSettings ? combined : validateAndFixRemainingPlan(combined, players);
-    const remainingCount = finalPlan.filter(sub => !sub.executed).length;
-    setAutoSubPlan(finalPlan);
-
-    toast({
-      title: shouldRecalculate ? "Substitution skipped & plan recalculated" : "Substitution skipped",
-      description:
-        remainingCount > 0
-          ? `${remainingCount} substitution${remainingCount === 1 ? "" : "s"} remaining`
-          : "No more planned substitutions",
-    });
-    skipCooldownRef.current = Date.now();
-  }, [autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef, autoSubPlanSettings]);
+    handleSkippedWindow(autoSubPlan.filter(sub => !sub.executed &&
+      sub.half === nextSub.half && sub.time === nextSub.time));
+  }, [autoSubPlan, gameTimerRef, handleSkippedWindow]);
 
   // ── Execute now ─────────────────────────────────────────
 
@@ -541,6 +465,30 @@ export function useAutoSubs({
     if (!pendingAutoSub) return;
     const players = playersRef.current;
 
+    const timer = gameTimerRef.current;
+    if (timer) {
+      const clock = {
+        half: timer.getCurrentHalf(),
+        elapsed: timer.getElapsedSeconds(),
+        halfSeconds: timer.getMinutesPerHalf() * 60,
+      };
+      if (timer.isGameFinished?.() || clock.elapsed >= clock.halfSeconds) {
+        setSubConfirmDialogOpen(false);
+        return;
+      }
+      const { actionable, missed } = getSubWindowsAtClock(autoSubPlan, {
+        ...clock, atHalftime: clock.half === 2 && clock.elapsed === 0 && !timer.isRunning(),
+      });
+      const differentWindow = actionable.length && !actionable.some(move => getSubKey(move) === getSubKey(pendingAutoSub));
+      if (missed.length || differentWindow) {
+        if (missed.length) handleSkippedWindow(missed);
+        setSubConfirmDialogOpen(false);
+        setPendingAutoSub(null);
+        setPendingBatchSubs([]);
+        setSubDuePlayerIds(new Set());
+        return;
+      }
+    }
     const allPendingSubs = getPendingConfirmationMoves(autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
     if (allPendingSubs.length === 0) {
       toast({
@@ -678,71 +626,20 @@ export function useAutoSubs({
     runSubAnimationRef,
     setPlayers,
     gameTimerRef,
+    handleSkippedWindow,
   ]);
 
   // ── Skip pending sub ────────────────────────────────────
 
   const handleSkipAutoSub = useCallback(() => {
     if (!pendingAutoSub) return;
-    const players = playersRef.current;
-
-    const allPendingSubs = [pendingAutoSub, ...pendingBatchSubs];
-    const skippedKeys = allPendingSubs.map(s => getSubKey(s));
-    const updatedPlan = markSubsExecuted(autoSubPlan, skippedKeys, true);
-
-    const currentElapsed = gameTimerRef.current?.getElapsedSeconds() || 0;
-    const half = gameTimerRef.current?.getCurrentHalf() || 1;
-    const minsPerHalf = gameTimerRef.current?.getMinutesPerHalf() || 45;
-    const halfDurationSeconds = minsPerHalf * 60;
-    const existingUnexecuted = updatedPlan.filter(s => !s.executed);
-    const shouldRecalculate = shouldRecalculateAfterSkip(
-      allPendingSubs,
-      currentElapsed,
-      half,
-      halfDurationSeconds
-    ) || (pendingAutoSub.half === 2 && pendingAutoSub.time === 0) ||
-      (autoSubPlanSettings !== undefined && !planHonoursSettings(
-        players, existingUnexecuted, halfDurationSeconds, autoSubPlanSettings, half, currentElapsed,
-      ));
-    const recalculated = shouldRecalculate
-      ? safeRecalculate(
-          players,
-          halfDurationSeconds,
-          currentElapsed,
-          half,
-          pendingAutoSub,
-          existingUnexecuted
-        )
-      : existingUnexecuted;
-
-    const executedSubs = updatedPlan.filter(s => s.executed);
-    const combined = [...executedSubs, ...recalculated];
-    const finalPlan = autoSubPlanSettings ? combined : validateAndFixRemainingPlan(combined, players);
-    const remainingCount = finalPlan.filter(sub => !sub.executed).length;
-    setAutoSubPlan(finalPlan);
-
-    toast({
-      title:
-        allPendingSubs.length > 1
-          ? shouldRecalculate
-            ? `${allPendingSubs.length} subs skipped & plan recalculated`
-            : `${allPendingSubs.length} subs skipped`
-          : shouldRecalculate
-            ? "Sub skipped & plan recalculated"
-            : "Sub skipped",
-      description:
-        remainingCount > 0
-          ? `${remainingCount} substitution${remainingCount === 1 ? "" : "s"} remaining`
-          : "No more planned substitutions",
-    });
-
-    skipCooldownRef.current = Date.now();
+    handleSkippedWindow([pendingAutoSub, ...pendingBatchSubs]);
     setSubConfirmDialogOpen(false);
     setPendingAutoSub(null);
     setPendingBatchSubs([]);
     setSubDuePlayerIds(new Set());
     if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
-  }, [pendingAutoSub, pendingBatchSubs, autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef, autoSubPlanSettings]);
+  }, [pendingAutoSub, pendingBatchSubs, handleSkippedWindow]);
 
   // ── Clock-driven scheduler ──────────────────────────────
   // `checkForDueSubs`, `updateNextSubInfo`, and `checkHalftimeSubs` are

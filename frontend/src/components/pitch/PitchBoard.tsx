@@ -266,14 +266,13 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   const setPlayersRef = useRef<React.Dispatch<React.SetStateAction<Player[]>> | null>(null);
   const setElapsedGameTimeRef = useRef<React.Dispatch<React.SetStateAction<number>> | null>(null);
   const updateNextSubInfoRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>(null);
-  const checkForDueSubsRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>(null);
+  const checkForDueSubsRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2, uncreditedSeconds: number) => void) | null>(null);
   const minutesPerHalfRef = useRef<number>(initialMinutesPerHalf);
   const gameTimerRef = useRef<GameTimerRef>(null);
   const {
     gameInProgress,
     setGameInProgress,
     lastTimeUpdateRef,
-    hasInitializedTimeRef,
     handleTimerUpdate,
   } = usePitchBoardTimer({
     teamId,
@@ -1222,6 +1221,9 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     ballPosition,
     autoSubPlan,
     autoSubPlanSettings,
+    lastTimerSeconds: lastTimeUpdateRef.current
+      ? (lastTimeUpdateRef.current.half - 1) * minutesPerHalf * 60 + lastTimeUpdateRef.current.seconds
+      : undefined,
     subAlertRunId: icp && autoSubActive ? subAlertRunId.current : undefined,
     autoSubActive,
     autoSubPaused,
@@ -1524,7 +1526,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   minutesPerHalfRef.current = minutesPerHalf;
   setElapsedGameTimeRef.current = setElapsedGameTime;
   updateNextSubInfoRef_timer.current = updateNextSubInfo;
-  checkForDueSubsRef_timer.current = checkForDueSubs;
+  checkForDueSubsRef_timer.current = readOnly ? null : checkForDueSubs;
 
   // Half change callback - check for halftime subs (including batch)
   const handleHalfChange = useCallback((newHalf: 1 | 2, source: 'live' | 'reconcile' = 'live') => {
@@ -1540,7 +1542,11 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     }
 
     // Delegate auto-sub halftime checks to the hook
-    if (checkHalftimeSubs(newHalf)) return;
+    const previousClock = lastTimeUpdateRef.current;
+    const uncreditedHalftime = newHalf === 2 && previousClock?.half === 1
+      ? Math.max(0, (gameTimerRef.current?.getMinutesPerHalf() ?? minutesPerHalf) * 60 - previousClock.seconds)
+      : 0;
+    if (checkHalftimeSubs(newHalf, uncreditedHalftime)) return;
 
     // Case 2: No auto-sub plan, but a preferred 2nd half GK was selected — prompt GK swap
     if (newHalf === 2 && preferredSecondHalfGkId) {
@@ -1581,7 +1587,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
         setSubConfirmDialogOpen(true);
       }, 500);
     }
-  }, [checkHalftimeSubs, halftimePromptAckKey, preferredSecondHalfGkId, players, savedState, setPendingAutoSub, setPendingBatchSubs, setSubConfirmDialogOpen, teamId]);
+  }, [checkHalftimeSubs, halftimePromptAckKey, lastTimeUpdateRef, minutesPerHalf, preferredSecondHalfGkId, players, savedState, setPendingAutoSub, setPendingBatchSubs, setSubConfirmDialogOpen, teamId]);
 
   // Ball drag/touch handlers now live in usePitchBoardBall (top of component).
 

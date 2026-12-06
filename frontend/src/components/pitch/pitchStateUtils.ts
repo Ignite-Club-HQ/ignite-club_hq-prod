@@ -79,7 +79,7 @@ export const savePitchState = (teamId: string, state: Omit<PitchBoardState, 'tea
       teamId,
       ...state,
       lastUpdateTime: Date.now(),
-      lastTimerSeconds: currentTimerSeconds,
+      lastTimerSeconds: state.lastTimerSeconds ?? currentTimerSeconds,
     };
     console.log("[PitchState] SAVING state:", { teamId, playerCount: state.players.length, lastTimerSeconds: currentTimerSeconds });
     // Write to team-specific key for isolation
