@@ -302,9 +302,10 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
     const pendingWindows = [...baseWindowTimes];
     const currentPositions = new Map(outfieldOnPitch.map(player =>
       [player.id, (player.currentPitchPosition || "MID") as PitchPosition]));
-    let gkSwapApplied = false;
+    let halftimeHandoverProcessed = false;
     const applyHalftimeHandover = () => {
-      if (!willGkSwapAtHt || gkSwapApplied || !gkOnPitch || !halftimeGkIn) return;
+      if (!willGkSwapAtHt || halftimeHandoverProcessed || !gkOnPitch || !halftimeGkIn) return;
+      halftimeHandoverProcessed = true;
       accrueUntil(halfTimeAbs);
       const fieldIndex = onPitchOrder.indexOf(halftimeGkIn.id);
       const benchIndex = benchOrder.indexOf(halftimeGkIn.id);
@@ -312,13 +313,15 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
         half: 2, time: 0, playerOut: gkOnPitch, playerIn: halftimeGkIn, executed: false,
       };
       if (fieldIndex >= 0) {
-        const playerIn = playerData.find(player => player.id === benchOrder[0] && !player.isInjured);
+        const reserveIndex = benchOrder.findIndex(id =>
+          playerData.some(player => player.id === id && !player.isInjured));
+        const playerIn = playerData.find(player => player.id === benchOrder[reserveIndex]);
         const fromPosition = currentPositions.get(halftimeGkIn.id);
         if (!playerIn || !fromPosition) return;
         substitution.playerIn = playerIn;
         substitution.positionSwap = { player: halftimeGkIn, fromPosition, toPosition: "GK" };
         onPitchOrder[fieldIndex] = playerIn.id;
-        benchOrder.shift();
+        benchOrder.splice(reserveIndex, 1);
         currentPositions.delete(halftimeGkIn.id);
         currentPositions.set(playerIn.id, fromPosition);
       } else if (benchIndex >= 0) {
@@ -328,7 +331,6 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
       }
       benchOrder.unshift(gkOnPitch.id);
       plan.push(substitution);
-      gkSwapApplied = true;
     };
 
     while (pendingWindows.length > 0) {
