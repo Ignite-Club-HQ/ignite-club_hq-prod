@@ -1,3 +1,4 @@
+import type { AutoSubPlanSettings } from "../planner/advancedOverrides";
 /**
  * Plan repair — pure functions producing repair intentions.
  *
@@ -123,6 +124,7 @@ export interface InjuryRepairArgs {
   currentElapsed: number;
   currentHalf: 1 | 2;
   rotateGkAtHalftime: boolean;
+  autoSubPlanSettings?: AutoSubPlanSettings;
 }
 
 /**
@@ -140,6 +142,7 @@ export function repairForInjury(args: InjuryRepairArgs): RepairIntent {
     currentElapsed,
     currentHalf,
     rotateGkAtHalftime,
+    autoSubPlanSettings,
   } = args;
 
   if (!plan.some((s) => !s.executed)) return { kind: "noop" };
@@ -164,7 +167,8 @@ export function repairForInjury(args: InjuryRepairArgs): RepairIntent {
     currentElapsed,
     currentHalf,
     anchor,
-    rotateGkAtHalftime
+    rotateGkAtHalftime,
+    autoSubPlanSettings,
   );
 
   if (recalculated.length > 0 || remainingSubs.length === 0) {

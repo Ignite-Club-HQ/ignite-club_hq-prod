@@ -1,3 +1,5 @@
+import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
+import { planHonoursSettings } from "./planner/validation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getCurrentGameSeconds, getSecondsSinceUpdateUncapped } from "./timerUtils";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -94,6 +96,7 @@ interface PitchBoardState {
   players: Player[];
   teamSize: string;
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   autoSubActive: boolean;
   autoSubPaused: boolean;
   goals?: Goal[];
@@ -805,7 +808,8 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
             currentElapsedSeconds,
             currentHalf as 1 | 2,
             { ...sub, executed: true, skipped: true },
-            true
+            true,
+            pitchState.autoSubPlanSettings,
           );
 
           const executedSubs = updatedPlan.filter(s => s.executed);
@@ -855,11 +859,17 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           currentElapsedSeconds,
           currentHalf as 1 | 2,
           { ...sub, executed: true },
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
         const executedSubs = updatedPlan.filter(s => s.executed);
 
-        if (recalculated.length > 0 || remaining.length === 0) {
+        if (pitchState.autoSubPlanSettings) {
+          const next = recalculated.length === 0 && planHonoursSettings(
+            updatedPlayers, remaining, halfDur, pitchState.autoSubPlanSettings, currentHalf, currentElapsedSeconds,
+          ) ? remaining : recalculated;
+          updatedPlan = [...executedSubs, ...next];
+        } else if (recalculated.length > 0 || remaining.length === 0) {
           updatedPlan = [...executedSubs, ...recalculated];
         } else {
           const benchPlayers = updatedPlayers.filter(p => p.position === null && !p.isInjured);
@@ -872,8 +882,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
         }
       }
 
-      // Validate remaining plan entries against updated player positions
-      const validatedPlan = validateAndFixRemainingPlan(updatedPlan, updatedPlayers);
+      const validatedPlan = pitchState.autoSubPlanSettings
+        ? updatedPlan
+        : validateAndFixRemainingPlan(updatedPlan, updatedPlayers);
       writePitchState({ ...pitchState, autoSubPlan: validatedPlan, players: updatedPlayers });
       window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
       toast({ title: "Substitution made", description: `${playerIn.name} on for ${playerOut.name}` });
@@ -912,11 +923,17 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           currentElapsedSeconds,
           currentHalf as 1 | 2,
           { ...sub, executed: true, skipped: true },
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
 
         const executedSubs = updatedPlan.filter(s => s.executed);
-        if (recalculated.length > 0 || remaining.length === 0) {
+        if (pitchState.autoSubPlanSettings) {
+          const next = recalculated.length === 0 && planHonoursSettings(
+            pitchState.players, remaining, halfDur, pitchState.autoSubPlanSettings, currentHalf, currentElapsedSeconds,
+          ) ? remaining : recalculated;
+          updatedPlan = [...executedSubs, ...next];
+        } else if (recalculated.length > 0) {
           updatedPlan = [...executedSubs, ...recalculated];
         } else {
           const benchPlayers = pitchState.players.filter(p => p.position === null && !p.isInjured);
@@ -929,8 +946,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
         }
       }
 
-      // Validate remaining plan entries against current player positions
-      updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+      if (!pitchState.autoSubPlanSettings) {
+        updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+      }
       writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
       window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
       toast({ title: "Substitution skipped", description: "Remaining subs have been rescheduled" });

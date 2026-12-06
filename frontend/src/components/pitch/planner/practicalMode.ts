@@ -6,6 +6,7 @@
 // remaining-time calc, priority-bias helpers) and each rotation-speed
 // strategy live in their own bounded module.
 import type { PitchPosition } from "../PositionBadge";
+import type { AutoSubPlanSettings } from "./advancedOverrides";
 import type { Player, SubstitutionEvent } from "./scheduler";
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
@@ -39,6 +40,7 @@ export interface PracticalModeContext {
   teamSize: number;
   halfDurationSeconds: number;
   rotationSpeed: number;
+  settings: AutoSubPlanSettings;
   disableBatchSubs: boolean;
   rotateGkAtHalftime: boolean;
   startHalf: 1 | 2;
@@ -69,7 +71,7 @@ export interface PracticalModeContext {
 
 export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionEvent[] {
   const {
-    playerData, teamSize, halfDurationSeconds, rotationSpeed,
+    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
     disableBatchSubs, rotateGkAtHalftime, startHalf, clampedStartElapsed,
     startElapsedSeconds, maxSpreadMinutes, eff, priorityOrder,
     priorityTargetBiasSeconds, priorityPullOffCompare, priorityBringOnCompare,
@@ -687,7 +689,7 @@ export function buildPracticalModePlan(ctx: PracticalModeContext): SubstitutionE
       const eqPlan = buildEqualTimeOverride({
         playerData, teamSize, halfDurationSeconds,
         gkOnPitch, halftimeGkIn, rotateGkAtHalftime, maxSpreadMinutes,
-        rotationSpeed, eff,
+        rotationSpeed, eff, settings,
         priorityOrderLength: priorityOrder.length,
         startHalf, startElapsedSeconds: clampedStartElapsed,
         benchCount: outfieldOnBench.length,

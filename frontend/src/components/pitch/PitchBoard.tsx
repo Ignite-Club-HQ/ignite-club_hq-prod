@@ -362,7 +362,9 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   const [autoSubPlanDialogOpen, setAutoSubPlanDialogOpen] = useState(false);
   const [autoSubPlanEditMode, setAutoSubPlanEditMode] = useState(false);
   const [autoSubFromPreGame, setAutoSubFromPreGame] = useState(false);
-  const [preferredSecondHalfGkId, setPreferredSecondHalfGkId] = useState<string | undefined>(undefined);
+  const [preferredSecondHalfGkId, setPreferredSecondHalfGkId] = useState<string | undefined>(
+    savedState?.autoSubPlanSettings?.preferredSecondHalfGkId,
+  );
 
   // Keep `preferredSecondHalfGkId` in sync with the live roster. A nominated
   // 2H GK is allowed to start on pitch as an outfielder, so only clear the
@@ -856,9 +858,15 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   const pushToUndoHistoryRef_autoSubs = useRef<((description: string, snapshot: Player[]) => void) | null>(null);
   const runSubAnimationRef_autoSubs = useRef<((playerOutId: string, playerInId: string, swapPlayerId?: string) => void) | null>(null);
 
+  const fallbackPlanSettings = useMemo(() => ({
+    rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
+    preferredSecondHalfGkId, maxSpreadMinutes,
+  }), [rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
+    preferredSecondHalfGkId, maxSpreadMinutes]);
+
   // ── Auto-sub hook (centralizes plan state & handlers) ──
   const {
-    autoSubPlan, setAutoSubPlan,
+    autoSubPlan, setAutoSubPlan, autoSubPlanSettings,
     autoSubActive, setAutoSubActive,
     autoSubPaused, setAutoSubPaused,
     lockedPlayerIds,
@@ -888,6 +896,8 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     initialPlan: savedAutoSubPlan,
     initialActive: savedState?.autoSubActive || false,
     initialPaused: savedState?.autoSubPaused || false,
+    initialPlanSettings: savedState?.autoSubPlanSettings,
+    fallbackPlanSettings,
     gameTimerRef,
     playersRef,
     setPlayers,
@@ -1193,7 +1203,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       if (state.ballPosition) setBallPosition(state.ballPosition);
       if (Array.isArray(state.autoSubPlan)) restoreAutoSubs(
         repairPitchPlaceholderNames(state.autoSubPlan, id => mockPlayerName(id) ?? playersRef.current.find(p => p.id === id)?.name),
-        state.autoSubActive === true, state.autoSubPaused === true,
+        state.autoSubActive === true, state.autoSubPaused === true, state.autoSubPlanSettings,
       );
       if (Array.isArray(state.goals)) setGoals(state.goals);
       if ('linkedEventId' in state) setLinkedEventId(state.linkedEventId ?? null);
@@ -1210,6 +1220,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     selectedFormation,
     ballPosition,
     autoSubPlan,
+    autoSubPlanSettings,
     subAlertRunId: icp && autoSubActive ? subAlertRunId.current : undefined,
     autoSubActive,
     autoSubPaused,
@@ -1758,6 +1769,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     playersRef,
     autoSubActive,
     autoSubPlan,
+    autoSubPlanSettings,
     setAutoSubPlan,
     regeneratePlanRef,
     handleCancelAutoSubPlan,
@@ -1804,6 +1816,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     players,
     setPlayers,
     autoSubPlan,
+    autoSubPlanSettings,
     setAutoSubPlan,
     autoSubActive,
     handleCancelAutoSubPlan,
@@ -1842,7 +1855,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // ---- Layout context for landscape/portrait split ----
   const layoutCtx: PitchBoardLayoutContextValue = {
     autoSubActive, autoSubFromPreGame, autoSubPanelOpen, autoSubPaused, autoSubPlan,
-    autoSubPlanDialogOpen, autoSubPlanEditMode, ballOffset, ballPosition, benchDragPlayer,
+    autoSubPlanDialogOpen, autoSubPlanEditMode, autoSubPlanSettings, ballOffset, ballPosition, benchDragPlayer,
     benchDragPos, benchInjuryConfirmOpen, benchInjuryTarget, benchLongPressTimer,
     benchPositionFilter, benchToSubOpen, benchToSubPlayer, cancelPlanConfirmOpen,
     canvasRef, clearDrawings, containerRef, disableAutoSubs, disableBatchSubs,

@@ -1,3 +1,4 @@
+import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
 import { PitchPosition } from "./PositionBadge";
 
 export interface Player {
@@ -168,6 +169,7 @@ export interface PitchBoardState {
   selectedFormation: number;
   ballPosition: { x: number; y: number };
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   subAlertRunId?: string;
   autoSubActive: boolean;
   autoSubPaused: boolean;

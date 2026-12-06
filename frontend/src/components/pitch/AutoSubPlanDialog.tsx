@@ -9,7 +9,7 @@ import { SortablePlayerMinutesRow, type PlayerTimeForecast } from "./PlayerMinut
 import { cn } from "@/lib/utils";
 import SubPlanEditor from "./SubPlanEditor";
 import { AdvancedSettingsPanel } from "./AdvancedSettingsPanel";
-import { ADV_DEFAULTS, type AutoSubAdvancedOverrides } from "./planner/advancedOverrides";
+import { ADV_DEFAULTS, type AutoSubAdvancedOverrides, type AutoSubPlanSettings } from "./planner/advancedOverrides";
 import {
   calculateTimeForecasts,
   normalizeRotationSpeed,
@@ -65,8 +65,9 @@ interface AutoSubPlanDialogProps {
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[]) => boolean;
+  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[], settings: AutoSubPlanSettings) => boolean;
   existingPlan?: SubstitutionEvent[];
+  savedPlanSettings?: AutoSubPlanSettings;
   editMode?: boolean;
   rotationSpeed?: number; // 1 = slow, 2 = medium, 3 = fast
   disablePositionSwaps?: boolean; // When true, skip position swaps in auto generation
@@ -98,6 +99,7 @@ function DialogInner({
   onStartPlan,
   onClose,
   existingPlan,
+  savedPlanSettings,
   editMode,
   rotationSpeed = 2,
   disablePositionSwaps = false,
@@ -115,9 +117,10 @@ function DialogInner({
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[]) => boolean;
+  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[], settings: AutoSubPlanSettings) => boolean;
   onClose: () => void;
   existingPlan?: SubstitutionEvent[];
+  savedPlanSettings?: AutoSubPlanSettings;
   editMode?: boolean;
   rotationSpeed?: number;
   disablePositionSwaps?: boolean;
@@ -155,6 +158,7 @@ function DialogInner({
   const ADV_STORAGE_KEY = "autoSubPlan.advancedOverrides.v2";
   const [localOverrides, setLocalOverrides] = useState<AutoSubAdvancedOverrides>(() => {
     if (advancedOverrides) return {};
+    if (savedPlanSettings) return savedPlanSettings.advancedOverrides ?? {};
     try {
       if (typeof window !== "undefined") {
         // One-time cleanup of the v1 key (priority-toggle leftovers).
@@ -232,6 +236,19 @@ function DialogInner({
     ? effectiveOverrides.maxSpreadOverrideSec / 60
     : maxSpreadMinutes;
 
+  const planningOverrides: AutoSubAdvancedOverrides = playerPriority?.length
+    ? { ...effectiveOverrides, playerPriorityOrder: playerPriority }
+    : effectiveOverrides;
+  const planSettings = (speed: number): AutoSubPlanSettings => ({
+    rotationSpeed: speed,
+    disablePositionSwaps,
+    disableBatchSubs,
+    rotateGkAtHalftime,
+    preferredSecondHalfGkId,
+    maxSpreadMinutes: effectiveMaxSpreadMinutes,
+    advancedOverrides: planningOverrides,
+  });
+
   /**
    * Build a plan from the given roster, with optional priority-bias position
    * swaps. When the coach has dragged players in the priority list, we run
@@ -247,9 +264,6 @@ function DialogInner({
    */
   const buildPlanFromRoster = (roster: Player[], speed: 1 | 2): { plan: SubstitutionEvent[]; roster: Player[] } => {
     const halfDurationSeconds = minutesPerHalf * 60;
-    const planningOverrides: AutoSubAdvancedOverrides = playerPriority?.length
-      ? { ...effectiveOverrides, playerPriorityOrder: playerPriority }
-      : effectiveOverrides;
     const make = (rs: Player[]) => miniLeagueTeams
       ? createMiniLeagueSubPlan(rs, teamSize, halfDurationSeconds, speed, disablePositionSwaps!, disableBatchSubs!, rotateGkAtHalftime!, currentElapsedSeconds!, currentHalf!, miniLeagueTeams, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, planningOverrides)
       : createSubPlan(rs, teamSize, halfDurationSeconds, speed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, planningOverrides);
@@ -376,7 +390,7 @@ function DialogInner({
     setIsSimulating(true);
     setTimeout(() => {
       try {
-        const report = calculateFairnessReport(players, plan, minutesPerHalf);
+        const report = calculateFairnessReport(effectivePlayers, plan, minutesPerHalf, currentHalf, currentElapsedSeconds);
         setFairnessReport(report);
       } catch (err) {
         console.error("[AutoSubPlan] Fairness sim error:", err);
@@ -406,7 +420,7 @@ function DialogInner({
   };
   
   const handleStart = () => {
-    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan, effectivePlayers)) {
+    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan, effectivePlayers, planSettings(effectiveRotationSpeed))) {
       // If priority bias swapped any starter↔bench positions, push the new
       // lineup back to the parent so the pitch matches the plan that's
       // about to run.
@@ -531,19 +545,23 @@ function DialogInner({
               </p>
 
               {(() => {
-                const autoFair = calculateFairnessReport(players, plan, minutesPerHalf);
+                const autoFair = calculateFairnessReport(effectivePlayers, plan, minutesPerHalf, currentHalf, currentElapsedSeconds);
                 const halfSec = minutesPerHalf * 60;
                 const guard = effectiveOverrides.halftimeGuardSeconds ?? ADV_DEFAULTS.halftimeGuardSeconds;
                 const hasHalftimeClash = plan.some(ev => {
                   const distFromHt = ev.half === 1 ? halfSec - ev.time : ev.time;
                   return distFromHt < guard;
                 });
-                // Spread reflects exactly what the coach sees in the per-player
-                // minutes list below — max minus min across every player.
-                const allMinutes = forecasts.map(f => f.predictedMinutes);
-                const spreadMin = allMinutes.length
-                  ? Math.max(...allMinutes) - Math.min(...allMinutes)
-                  : 0;
+                const rotation = forecasts.filter(f => !f.player.isInjured && f.gkRole !== "full" &&
+                  (f.gkRole || f.player.assignedPositions?.length !== 1 || f.player.assignedPositions[0] !== "GK"));
+                const spreadFor = (group: typeof rotation) => {
+                  const totals = group.map(f => f.predictedSeconds);
+                  return totals.length ? (Math.max(...totals) - Math.min(...totals)) / 60 : 0;
+                };
+                const spreadMin = miniLeagueTeams
+                  ? Math.max(...[miniLeagueTeams.teamAPlayerIds, miniLeagueTeams.teamBPlayerIds]
+                    .map(ids => spreadFor(rotation.filter(f => ids.includes(f.player.id)))))
+                  : spreadFor(rotation);
                 return (
                   <>
                     <PlanStatusCard
@@ -552,6 +570,11 @@ function DialogInner({
                       shortShifts={autoFair.totalShortShifts}
                       hasHalftimeClash={hasHalftimeClash}
                     />
+                    {plan.length > 0 && spreadMin > effectiveMaxSpreadMinutes && (
+                      <p role="status" className="mb-2 text-xs text-muted-foreground">
+                        This plan has a {spreadMin.toFixed(1)} min spread. Target is {effectiveMaxSpreadMinutes.toFixed(1)} min.
+                      </p>
+                    )}
                     <PlanModeToggles
                       activeMode={effectiveRotationSpeed}
                       onChange={setRotationSpeedOverride}
@@ -785,6 +808,7 @@ export default function AutoSubPlanDialog({
   minutesPerHalf,
   onStartPlan,
   existingPlan,
+  savedPlanSettings,
   editMode,
   rotationSpeed = 2,
   disablePositionSwaps = false,
@@ -869,15 +893,16 @@ export default function AutoSubPlanDialog({
                 onStartPlan={onStartPlan}
                 onClose={handleClose}
                 existingPlan={existingPlan}
+                savedPlanSettings={savedPlanSettings}
                 editMode={editMode}
-                rotationSpeed={rotationSpeed}
-                disablePositionSwaps={disablePositionSwaps}
-                disableBatchSubs={disableBatchSubs}
-                rotateGkAtHalftime={rotateGkAtHalftime}
-                maxSpreadMinutes={maxSpreadMinutes}
+                rotationSpeed={savedPlanSettings?.rotationSpeed ?? rotationSpeed}
+                disablePositionSwaps={savedPlanSettings?.disablePositionSwaps ?? disablePositionSwaps}
+                disableBatchSubs={savedPlanSettings?.disableBatchSubs ?? disableBatchSubs}
+                rotateGkAtHalftime={savedPlanSettings?.rotateGkAtHalftime ?? rotateGkAtHalftime}
+                maxSpreadMinutes={savedPlanSettings?.maxSpreadMinutes ?? maxSpreadMinutes}
                 currentElapsedSeconds={currentElapsedSeconds}
                 currentHalf={currentHalf}
-                preferredSecondHalfGkId={preferredSecondHalfGkId}
+                preferredSecondHalfGkId={savedPlanSettings ? savedPlanSettings.preferredSecondHalfGkId : preferredSecondHalfGkId}
                 isSetupFlow={showStepper}
                 miniLeagueTeams={miniLeagueTeams}
                 advancedOverrides={advancedOverrides}

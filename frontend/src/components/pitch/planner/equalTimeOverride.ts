@@ -1,37 +1,14 @@
 import { buildEqualTimePlan } from "./equalTime";
-import { isPlanPlayableFromPlayers } from "./validation";
-import type {
-  EffectivePlannerThresholds,
-} from "./standardMode";
-import type {
-  PlannerPlayer,
-  PlannerSubstitutionEvent,
-} from "./analysis";
+import { planHonoursSettings } from "./validation";
+import type { AutoSubPlanSettings } from "./advancedOverrides";
+import type { EffectivePlannerThresholds } from "./standardMode";
+import { projectPlayingTime, type PlannerPlayer, type PlannerSubstitutionEvent } from "./analysis";
 
 export function calculatePlanTotals<
   P extends PlannerPlayer,
   S extends PlannerSubstitutionEvent<P>,
->(players: P[], plan: S[], halfDurationSeconds: number): Map<string, number> {
-  const totalSeconds = halfDurationSeconds * 2;
-  const onPitch = new Set(players.filter((player) => player.position !== null).map((player) => player.id));
-  const totals = new Map<string, number>(
-    players.map((player) => [player.id, Math.max(0, player.minutesPlayed ?? 0)] as const),
-  );
-  const absoluteTime = (substitution: S) => substitution.half === 1
-    ? substitution.time
-    : halfDurationSeconds + substitution.time;
-  const ordered = [...plan].sort((a, b) => absoluteTime(a) - absoluteTime(b));
-  let last = 0;
-
-  for (const event of ordered) {
-    const time = Math.max(last, Math.min(totalSeconds, absoluteTime(event)));
-    onPitch.forEach((id) => totals.set(id, (totals.get(id) ?? 0) + (time - last)));
-    last = time;
-    onPitch.delete(event.playerOut.id);
-    onPitch.add(event.playerIn.id);
-  }
-  onPitch.forEach((id) => totals.set(id, (totals.get(id) ?? 0) + (totalSeconds - last)));
-  return totals;
+>(players: P[], plan: S[], halfDurationSeconds: number, currentHalf: 1 | 2 = 1, elapsed = 0): Map<string, number> {
+  return projectPlayingTime(players, plan, halfDurationSeconds, currentHalf, elapsed).totals;
 }
 
 export function rebalanceablePlayers<P extends PlannerPlayer>(
@@ -55,8 +32,10 @@ export function calculatePlanSpread<
   plan: S[],
   halfDurationSeconds: number,
   rotateGkAtHalftime: boolean,
+  currentHalf: 1 | 2 = 1,
+  elapsed = 0,
 ): number {
-  const totals = calculatePlanTotals(players, plan, halfDurationSeconds);
+  const totals = calculatePlanTotals(players, plan, halfDurationSeconds, currentHalf, elapsed);
   const values = rebalanceablePlayers(players, rotateGkAtHalftime)
     .map((player) => totals.get(player.id) ?? 0);
   if (values.length < 2) return 0;
@@ -73,6 +52,7 @@ export interface EqualTimeOverrideOptions<
   gkOnPitch: P | null | undefined;
   halftimeGkIn: P | null | undefined;
   rotateGkAtHalftime: boolean;
+  settings?: AutoSubPlanSettings;
   maxSpreadMinutes: number;
   rotationSpeed: number;
   eff: Pick<
@@ -106,6 +86,7 @@ export function buildEqualTimeOverride<
     startElapsedSeconds,
     benchCount,
     currentPlan,
+    settings = { rotationSpeed, rotateGkAtHalftime, maxSpreadMinutes, disableBatchSubs: false, disablePositionSwaps: false },
   } = options;
 
   if (priorityOrderLength > 0 || startHalf !== 1 || startElapsedSeconds !== 0) return null;
@@ -113,13 +94,7 @@ export function buildEqualTimeOverride<
 
   try {
     const capSeconds = Math.max(0, maxSpreadMinutes) * 60;
-    const currentPlayable = isPlanPlayableFromPlayers(playerData, currentPlan, halfDurationSeconds);
-    const currentSpread = calculatePlanSpread(
-      playerData,
-      currentPlan,
-      halfDurationSeconds,
-      rotateGkAtHalftime,
-    );
+    const currentPlayable = planHonoursSettings(playerData, currentPlan, halfDurationSeconds, settings);
     const cadenceFloor = rotationSpeed >= 2
       ? eff.frequentIntervalFloor
       : eff.standardIntervalFloor;
@@ -145,7 +120,39 @@ export function buildEqualTimeOverride<
         : [Math.max(60, Math.min(halfDurationSeconds, Math.round(cadenceFloor)))],
     )).sort((a, b) => b - a);
 
-    let best: { plan: S[]; spread: number } | null = null;
+    const pool = rebalanceablePlayers(playerData, rotateGkAtHalftime);
+    const quality = (plan: S[]) => {
+      const totals = calculatePlanTotals(playerData, plan, halfDurationSeconds);
+      const values = pool.map(player => totals.get(player.id) ?? 0);
+      const minimum = values.length ? Math.min(...values) : 0;
+      const spread = values.length ? Math.max(...values) - minimum : 0;
+      const windows = new Map<number, { incoming: Set<string>; outgoing: Set<string> }>();
+      for (const sub of plan) {
+        const time = (sub.half - 1) * halfDurationSeconds + sub.time;
+        const window = windows.get(time) ?? { incoming: new Set<string>(), outgoing: new Set<string>() };
+        window.incoming.add(sub.playerIn.id);
+        window.outgoing.add(sub.playerOut.id);
+        windows.set(time, window);
+      }
+      let previousIncoming = new Set<string>();
+      let nextWindowRemovals = 0;
+      for (const [, window] of [...windows.entries()].sort(([a], [b]) => a - b)) {
+        for (const id of window.outgoing) {
+          if (previousIncoming.has(id)) nextWindowRemovals++;
+        }
+        previousIncoming = window.incoming;
+      }
+      return { plan, minimum, spread, windows: windows.size, nextWindowRemovals };
+    };
+    const improvement = (left: ReturnType<typeof quality>, right: ReturnType<typeof quality>) =>
+      Number(left.spread > capSeconds) - Number(right.spread > capSeconds) ||
+      right.minimum - left.minimum ||
+      left.spread - right.spread ||
+      left.windows - right.windows ||
+      left.plan.length - right.plan.length;
+
+    const current = currentPlayable ? quality(currentPlan) : null;
+    let best: ReturnType<typeof quality> | null = null;
     for (const minimumShiftSeconds of cadences) {
       const result = buildEqualTimePlan({
         players: playerData as unknown as Parameters<typeof buildEqualTimePlan>[0]["players"],
@@ -159,26 +166,28 @@ export function buildEqualTimeOverride<
         minShiftSec: minimumShiftSeconds,
         noSubBeforeSec: 0,
         noSubAfterSec: 30,
-        preferCompactCycle: rotationSpeed < 2,
+        preferCompactCycle: rotationSpeed < 2 || !gkOnPitch,
+        compactMinGapSec: rotationSpeed >= 2
+          ? settings.advancedOverrides?.frequentIntervalFloorSec
+          : settings.advancedOverrides?.standardIntervalFloorSec,
+        disableBatchSubs: settings.disableBatchSubs,
+        disablePositionSwaps: settings.disablePositionSwaps,
       });
       const candidate = result.plan as unknown as S[];
-      if (candidate.length === 0 || !isPlanPlayableFromPlayers(playerData, candidate, halfDurationSeconds)) continue;
-      const spread = calculatePlanSpread(
-        playerData,
-        candidate,
-        halfDurationSeconds,
-        rotateGkAtHalftime,
-      );
-      if (!best || spread < best.spread) best = { plan: candidate, spread };
-      if (spread <= capSeconds) break;
+      if (candidate.length === 0 || !planHonoursSettings(playerData, candidate, halfDurationSeconds, settings)) continue;
+      const scored = quality(candidate);
+      // Compact unrestricted rotations should not remove an incoming player at
+      // the very next window if the existing rotation already avoids that.
+      if (!gkOnPitch && rotationSpeed >= 2 && current &&
+        scored.nextWindowRemovals > current.nextWindowRemovals) continue;
+      if (!best || improvement(scored, best) < 0) best = scored;
+      // No allocation can improve on equal minutes. Further windows can only
+      // change the cadence, which the compact-cycle candidate already bounds.
+      if (best.spread === 0 || (gkOnPitch && !halftimeGkIn && best.spread <= capSeconds)) break;
     }
 
     if (!best) return null;
-    if (!currentPlayable) return best.plan;
-    const currentMeetsCap = currentSpread <= capSeconds;
-    const equalTimeMeetsCap = best.spread <= capSeconds;
-    if (equalTimeMeetsCap && !currentMeetsCap) return best.plan;
-    if (best.spread < currentSpread) return best.plan;
+    if (!current || improvement(best, current) < 0) return best.plan;
     return null;
   } catch (error) {
     console.warn("[createSubPlan] equal-time override failed:", error);

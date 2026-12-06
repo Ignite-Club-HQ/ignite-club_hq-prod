@@ -8,6 +8,7 @@ export interface PlannerPlayer {
   currentPitchPosition?: PitchPosition;
   minutesPlayed?: number;
   isInjured?: boolean;
+  teamSide?: "a" | "b";
 }
 
 export interface PlannerSubstitutionEvent<P extends PlannerPlayer = PlannerPlayer> {
@@ -23,6 +24,7 @@ export interface PlannerSubstitutionEvent<P extends PlannerPlayer = PlannerPlaye
 export interface PlayerTimeForecast<P extends PlannerPlayer = PlannerPlayer> {
   player: P;
   predictedMinutes: number;
+  predictedSeconds: number;
   percentageOfGame: number;
   startsOnPitch: boolean;
   gkRole?: "full" | "1h" | "2h";
@@ -77,6 +79,49 @@ export const normalizeRotationSpeed = (speed: number | null | undefined): number
   return 1;
 };
 
+/** Project only the unplayed portion, starting with every player's recorded seconds. */
+export function projectPlayingTime<P extends PlannerPlayer>(
+  players: P[],
+  plan: PlannerSubstitutionEvent<P>[],
+  halfSeconds: number,
+  currentHalf: 1 | 2 = 1,
+  elapsedSeconds = 0,
+) {
+  const half = Math.max(0, halfSeconds);
+  const finish = half * 2;
+  const start = (currentHalf - 1) * half + Math.max(0, Math.min(half, elapsedSeconds));
+  const ids = new Set(players.map(player => player.id));
+  const onPitch = new Set(players.filter(player => player.position !== null).map(player => player.id));
+  const totals = new Map(players.map(player => [player.id, Math.max(0, player.minutesPlayed || 0)]));
+  const stints = new Map<string, { start: number; end: number }[]>();
+  for (const id of onPitch) stints.set(id, [{ start, end: finish }]);
+  const events = plan
+    .filter(sub => !sub.executed && !sub.skipped && sub.time >= 0 && sub.time <= half)
+    .map(sub => ({ sub, time: (sub.half - 1) * half + sub.time }))
+    .filter(event => event.time >= start)
+    .sort((a, b) => a.sub.half - b.sub.half || a.sub.time - b.sub.time);
+  let previous = start;
+  for (const { sub, time } of events) {
+    for (const id of onPitch) totals.set(id, (totals.get(id) ?? 0) + time - previous);
+    previous = time;
+    const out = sub.playerOut.id;
+    const incoming = sub.playerIn.id;
+    const swap = sub.positionSwap?.player.id;
+    if (!onPitch.has(out) || onPitch.has(incoming) || !ids.has(incoming) ||
+      (swap && (swap === out || !onPitch.has(swap)))) continue;
+    const outgoingStints = stints.get(out);
+    const outgoingStint = outgoingStints?.[outgoingStints.length - 1];
+    if (outgoingStint) outgoingStint.end = time;
+    const incomingStints = stints.get(incoming) ?? [];
+    incomingStints.push({ start: time, end: finish });
+    stints.set(incoming, incomingStints);
+    onPitch.delete(out);
+    onPitch.add(incoming);
+  }
+  for (const id of onPitch) totals.set(id, (totals.get(id) ?? 0) + finish - previous);
+  return { totals, stints, start, finish };
+}
+
 export function calculateTimeForecasts<P extends PlannerPlayer>(
   players: P[],
   plan: PlannerSubstitutionEvent<P>[],
@@ -87,33 +132,18 @@ export function calculateTimeForecasts<P extends PlannerPlayer>(
   currentElapsedSeconds: number = 0,
 ): PlayerTimeForecast<P>[] {
   const totalGameMinutes = minutesPerHalf * 2;
-  const halfSec = minutesPerHalf * 60;
-  const startAbs = currentHalf === 1
-    ? Math.min(currentElapsedSeconds, halfSec)
-    : halfSec + Math.min(currentElapsedSeconds, halfSec);
-  const playersOnPitch = players.filter((player) => player.position !== null);
-
-  const timeOnPitch = new Map<string, number>();
-  const startsOnPitchMap = new Map<string, boolean>();
-  players.forEach((player) => {
-    timeOnPitch.set(player.id, 0);
-    startsOnPitchMap.set(player.id, player.position !== null);
-  });
-
-  const currentOnPitch = new Set(playersOnPitch.map((player) => player.id));
-  playersOnPitch.forEach((player) => {
-    timeOnPitch.set(player.id, player.minutesPlayed || 0);
-  });
+  const playersOnPitch = players.filter(player => player.position !== null);
+  const { totals } = projectPlayingTime(players, plan, minutesPerHalf * 60, currentHalf, currentElapsedSeconds);
 
   const startingGk = playersOnPitch.find((player) => inferredPitchPosition(player) === "GK");
   const gkSwapSub = startingGk
-    ? plan.find((sub) => sub.half === 2 && sub.time === 0 && sub.playerOut.id === startingGk.id)
+    ? plan.find(sub => !sub.executed && !sub.skipped && sub.half === 2 && sub.time === 0 && sub.playerOut.id === startingGk.id)
     : null;
   const preferredSecondHalfGk = preferredSecondHalfGkId
     ? players.find((player) => player.id === preferredSecondHalfGkId && player.id !== startingGk?.id)
     : undefined;
   const inferredSecondHalfGk = rotateGkAtHalftime && currentHalf === 1
-    ? preferredSecondHalfGk || gkSwapSub?.playerIn
+    ? preferredSecondHalfGk || gkSwapSub?.positionSwap?.player || gkSwapSub?.playerIn
     : undefined;
 
   const gkRoles = new Map<string, "full" | "1h" | "2h">();
@@ -126,79 +156,40 @@ export function calculateTimeForecasts<P extends PlannerPlayer>(
     }
   }
 
-  const orderedPlan = [...plan]
-    .filter((sub) => !sub.executed && !sub.skipped)
-    .map((sub) => ({ sub, abs: sub.half === 1 ? sub.time : halfSec + sub.time }))
-    .filter((item) => item.abs >= startAbs)
-    .sort((a, b) => a.abs - b.abs);
-  let lastTime = startAbs;
-
-  for (const { sub, abs } of orderedPlan) {
-    const elapsed = Math.max(0, abs - lastTime);
-    currentOnPitch.forEach((playerId) => {
-      timeOnPitch.set(playerId, (timeOnPitch.get(playerId) || 0) + elapsed);
-    });
-    currentOnPitch.delete(sub.playerOut.id);
-    currentOnPitch.add(sub.playerIn.id);
-    lastTime = abs;
-  }
-
-  const remaining = Math.max(0, halfSec * 2 - lastTime);
-  currentOnPitch.forEach((playerId) => {
-    timeOnPitch.set(playerId, (timeOnPitch.get(playerId) || 0) + remaining);
-  });
-
-  return players.map((player) => ({
-    player,
-    predictedMinutes: Math.round((timeOnPitch.get(player.id) || 0) / 60),
-    percentageOfGame: Math.round(
-      ((timeOnPitch.get(player.id) || 0) / 60 / totalGameMinutes) * 100,
-    ),
-    startsOnPitch: startsOnPitchMap.get(player.id) || false,
-    gkRole: gkRoles.get(player.id),
-  })).sort((a, b) => b.predictedMinutes - a.predictedMinutes);
+  return players.map(player => {
+    const predictedSeconds = totals.get(player.id) ?? 0;
+    return {
+      player,
+      predictedSeconds,
+      predictedMinutes: Math.round(predictedSeconds / 60),
+      percentageOfGame: totalGameMinutes > 0 ? Math.round(predictedSeconds / 60 / totalGameMinutes * 100) : 0,
+      startsOnPitch: player.position !== null,
+      gkRole: gkRoles.get(player.id),
+    };
+  }).sort((a, b) => b.predictedSeconds - a.predictedSeconds);
 }
 
 export function calculateFairnessReport<P extends PlannerPlayer>(
   players: P[],
   plan: PlannerSubstitutionEvent<P>[],
   minutesPerHalf: number,
+  currentHalf: 1 | 2 = 1,
+  currentElapsedSeconds = 0,
 ): FairnessReport {
-  const halfSec = minutesPerHalf * 60;
-  const totalSec = halfSec * 2;
-  const stints = new Map<string, { start: number; end: number }[]>();
-
-  for (const player of players) {
-    stints.set(player.id, player.position !== null ? [{ start: 0, end: totalSec }] : []);
-  }
-
-  const events = [...plan].sort((a, b) => {
-    const aAbs = (a.half - 1) * halfSec + a.time;
-    const bAbs = (b.half - 1) * halfSec + b.time;
-    return aAbs - bAbs;
-  });
-
-  for (const event of events) {
-    if (event.skipped) continue;
-    const absoluteTime = (event.half - 1) * halfSec + event.time;
-    const outgoingStints = stints.get(event.playerOut.id);
-    if (outgoingStints?.length) {
-      const last = outgoingStints[outgoingStints.length - 1];
-      if (last.end > absoluteTime) last.end = absoluteTime;
-    }
-    stints.get(event.playerIn.id)?.push({ start: absoluteTime, end: totalSec });
-  }
+  const { totals: projected, stints, start } = projectPlayingTime(
+    players, plan, minutesPerHalf * 60, currentHalf, currentElapsedSeconds,
+  );
 
   const perPlayer = players.map((player): FairnessPlayerStat => {
     const playerStints = stints.get(player.id) || [];
-    let totalSeconds = 0;
+    const totalSeconds = projected.get(player.id) ?? 0;
     let shortShifts = 0;
     let bounceBacks = 0;
 
     playerStints.forEach((stint, index) => {
       const duration = Math.max(0, stint.end - stint.start);
-      totalSeconds += duration;
-      if (duration < FAIRNESS_SHORT_SHIFT_SECONDS) shortShifts++;
+      // An already-in-progress stint has an unknown start on a restored board.
+      if (duration > 0 && (start === 0 || stint.start > start) && duration < FAIRNESS_SHORT_SHIFT_SECONDS) shortShifts++;
       if (index > 0) {
         const gap = stint.start - playerStints[index - 1].end;
         if (gap > 0 && gap < FAIRNESS_BOUNCE_BACK_SECONDS) bounceBacks++;
@@ -240,7 +231,7 @@ export function calculateFairnessReport<P extends PlannerPlayer>(
     avgSeconds,
     totalShortShifts,
     totalBounceBacks,
-    totalSubs: events.length,
+    totalSubs: plan.length,
     grade,
   };
 }
