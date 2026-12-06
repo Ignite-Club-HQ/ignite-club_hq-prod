@@ -781,10 +781,10 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
       if (successCount === 0) {
         // If an earlier move in this window unlocks this one, keep the plan intact.
-        const window = pitchState.autoSubPlan.filter(event => !event.executed && !event.skipped &&
+        const pendingWindow = pitchState.autoSubPlan.filter(event => !event.executed && !event.skipped &&
           event.half === sub.half && event.time === sub.time);
-        const hasEarlierMove = window.findIndex(event => getSubKey(event) === getSubKey(sub)) > 0;
-        if (hasEarlierMove && executeSubstitutionWindows(window, pitchState.players).skippedSubKeys.length === 0) {
+        const hasEarlierMove = pendingWindow.findIndex(event => getSubKey(event) === getSubKey(sub)) > 0;
+        if (hasEarlierMove && executeSubstitutionWindows(pendingWindow, pitchState.players).skippedSubKeys.length === 0) {
           toast({ title: "Confirm the earlier substitution first" });
           setShowConfirmDialog(false);
           return;
