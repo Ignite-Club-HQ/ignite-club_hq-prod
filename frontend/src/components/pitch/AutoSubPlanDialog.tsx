@@ -257,7 +257,9 @@ function DialogInner({
     advancedOverrides: {
       ...effectiveOverrides,
       ...(playerPriority?.length ? { playerPriorityOrder: playerPriority } : {}),
-      practicalSchedule: { extraStoppage: extra },
+      practicalSchedule: editMode
+        ? savedPlanSettings?.advancedOverrides?.practicalSchedule
+        : { extraStoppage: extra },
     },
   });
 

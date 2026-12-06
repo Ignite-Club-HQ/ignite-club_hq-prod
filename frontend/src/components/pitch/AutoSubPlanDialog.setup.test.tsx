@@ -197,3 +197,24 @@ it("lets a Standard coach explicitly choose a beneficial fifth stoppage", async 
     advancedOverrides: { restrictToPreferredPositions: true, practicalSchedule: { extraStoppage: true } },
   }));
 });
+
+
+it("preserves the coach’s extra-stoppage choice when editing an active plan", async () => {
+  const onStartPlan = vi.fn(() => true);
+  const keeper = lineup.find(player => player.currentPitchPosition === "GK")!;
+  const existingPlan = [{ half: 2 as const, time: 0, playerOut: keeper, playerIn: reserve }];
+  render(<AutoSubPlanDialog open editMode onOpenChange={noop}
+    players={[...lineup, reserve]} teamSize={7} minutesPerHalf={10}
+    existingPlan={existingPlan} preferredSecondHalfGkId={reserve.id}
+    savedPlanSettings={{
+      rotationSpeed: 1, disableBatchSubs: false, disablePositionSwaps: false,
+      rotateGkAtHalftime: true, maxSpreadMinutes: 2,
+      advancedOverrides: { practicalSchedule: { extraStoppage: true } },
+    }}
+    onStartPlan={onStartPlan}
+  />);
+  fireEvent.click(await screen.findByRole("button", { name: "Start Plan" }));
+  expect(onStartPlan).toHaveBeenCalledWith(existingPlan, expect.any(Array), expect.objectContaining({
+    advancedOverrides: { practicalSchedule: { extraStoppage: true } },
+  }));
+});
