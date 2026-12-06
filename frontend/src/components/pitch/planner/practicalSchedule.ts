@@ -2,6 +2,7 @@ import type { AutoSubAdvancedOverrides, AutoSubPlanSettings } from "./advancedOv
 import type { PlannerSubstitutionEvent } from "./analysis";
 
 export const AUTOMATIC_SPREAD_TARGET = 0;
+export const PRACTICAL_MINIMUM_SECONDS = 120;
 
 export function resolveSpreadTarget(overrideMinutes: number, minutesPerHalf: number): number {
   return overrideMinutes > 0 ? overrideMinutes : Math.min(5, minutesPerHalf / 5);
@@ -41,8 +42,8 @@ export function getPracticalLimits(halfSeconds: number, settings: AutoSubPlanSet
     perHalf: interval && interval > 0
       ? Math.min(standardLimit, Math.ceil(halfSeconds / interval)) : standardLimit,
     extra: settings.rotationSpeed >= 2 || schedule?.extraStoppage ? 1 : 0,
-    gap: Math.max(120, (settings.rotationSpeed >= 2
+    gap: Math.max(PRACTICAL_MINIMUM_SECONDS, (settings.rotationSpeed >= 2
       ? overrides?.frequentIntervalFloorSec : overrides?.standardIntervalFloorSec) ?? 0),
-    shift: Math.max(120, overrides?.minShiftSeconds ?? 0),
+    shift: Math.max(PRACTICAL_MINIMUM_SECONDS, overrides?.minShiftSeconds ?? 0),
   };
 }
