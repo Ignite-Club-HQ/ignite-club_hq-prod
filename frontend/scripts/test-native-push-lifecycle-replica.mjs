@@ -261,8 +261,8 @@ try {
       queue.setPrincipal(stranger);
       assert.ok('Err' in await schedulePitch([dueWindow]), 'An unrelated user cannot schedule a pitch alert');
       queue.setPrincipal(member);
-      assert.equal(ok(await schedulePitch([dueWindow, futureWindow])), 2);
-      assert.equal(ok(await schedulePitch([futureWindow])), 1);
+      assert.equal(ok(await schedulePitch([dueWindow, futureWindow])), 2n);
+      assert.equal(ok(await schedulePitch([futureWindow])), 1n);
       const dueId = `${dueWindow.key}-${recipient}`;
       const [dueNotice] = await queue.get_notification(dueId);
       assert.equal(dueNotice?.body, 'A planned substitution is due', 'Replacing a schedule must keep its due window');
@@ -278,8 +278,8 @@ try {
       queue.setPrincipal(member);
       const cancelledDue = { key: 'pitch-sub-release-cancel-due', due_ms: BigInt(await policyReplica.getTime()) };
       const staleWindow = { key: 'pitch-sub-release-stale', due_ms: cancelledDue.due_ms - 60_001n };
-      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 3);
-      assert.equal(ok(await queue.schedule_pitch_sub_alerts(pitchTeam, 'none', [], pitchTeam, [], pitchMatch)), 0);
+      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 3n);
+      assert.equal(ok(await queue.schedule_pitch_sub_alerts(pitchTeam, 'none', [], pitchTeam, [], pitchMatch)), 0n);
       await policyReplica.advanceTime(10_001);
       for (let i = 0; i < 12; i += 1) await policyReplica.tick();
       assert.equal((await queue.get_notification(`${cancelledDue.key}-${recipient}`)).length, 1);
