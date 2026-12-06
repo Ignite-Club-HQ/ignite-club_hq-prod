@@ -120,3 +120,30 @@ describe("open Pitch Board missed windows", () => {
     expect(setPlayers).not.toHaveBeenCalled();
   });
 });
+
+
+describe("clock-driven substitution notifications", () => {
+  it("notifies only at the scheduled time even when the coach previewed the window early", () => {
+    let elapsed = 100;
+    const first: SubstitutionEvent = { half: 1, time: 120, playerOut: defender, playerIn: reserve };
+    const second: SubstitutionEvent = { half: 1, time: 120, playerOut: keeper, playerIn: nominated };
+    const onDueWindow = vi.fn();
+    const { result } = renderHook(() => useAutoSubs({
+      initialPlan: [first, second], initialActive: true, teamSize: "3", rotateGkAtHalftime: false,
+      playersRef: { current: [keeper, defender, reserve, nominated] }, setPlayers: vi.fn(), onDueWindow,
+      pushToUndoHistoryRef: { current: null }, runSubAnimationRef: { current: null },
+      gameTimerRef: { current: {
+        getElapsedSeconds: () => elapsed, getCurrentHalf: () => 1,
+        getMinutesPerHalf: () => 10, isRunning: () => true, isGameFinished: () => false,
+      } as unknown as GameTimerRef },
+    }));
+    act(() => result.current.handleExecuteNow());
+    expect(result.current.subConfirmDialogOpen).toBe(true);
+    act(() => result.current.checkForDueSubs(elapsed, 1));
+    expect(onDueWindow).not.toHaveBeenCalled();
+
+    elapsed = 120;
+    act(() => result.current.checkForDueSubs(elapsed, 1));
+    expect(onDueWindow).toHaveBeenCalledExactlyOnceWith([first, second]);
+  });
+});

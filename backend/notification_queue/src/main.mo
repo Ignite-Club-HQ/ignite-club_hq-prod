@@ -1507,6 +1507,9 @@ persistent actor class Main(governorInit : Principal) = this {
     owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
   };
   transient let pitchSubPreviews = Map.empty<Text, PitchDevicePreview>();
+  // Match the live board's missed-window grace. Old scheduled windows must
+  // not produce catch-up pushes if a timer was paused by a canister upgrade.
+  transient let pitchSubGraceMs : Nat64 = 60_000;
 
   public shared ({ caller }) func relay_pitch_sub_push(
     owner : Principal, scope : PitchSubPush.Scope, audience : [Text], request : PitchSubPush.Request,
@@ -1551,6 +1554,13 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not queuedNow) {
       switch (pitchSubAlerts.get(mapKey)) {
         case (?prior) {
+          // The browser drops the elapsed window from the next schedule
+          // before the ten-second timer may have seen it. Queue fresh due
+          // windows before replacing the schedule, within the same match.
+          if (prior.related == related and
+            (prior.club == scope.club or (alerts.size() == 0 and scope.club == "none"))) {
+            if (queueDuePitchSubAlerts(prior, now)) wakeNativeSender<system>();
+          };
           for (alert in prior.alerts.values()) {
             switch (pitchSubPreviews.get(alert.key)) {
               case (?preview) {
@@ -1604,6 +1614,19 @@ persistent actor class Main(governorInit : Principal) = this {
     true
   };
 
+  func queueDuePitchSubAlerts(entry : PitchSubAlertBoard, now : Nat64) : Bool {
+    if (isFenced(entry.club) or recipientFenced(entry.owner)) return false;
+    var created = false;
+    for (alert in entry.alerts.values()) {
+      if (alert.due_ms <= now and now - alert.due_ms <= pitchSubGraceMs) {
+        for (user in entry.users.values()) {
+          if (queuePitchSubAlert(alert.key, user, entry.club, entry.related, now)) created := true;
+        };
+      };
+    };
+    created
+  };
+
   public shared ({ caller }) func schedule_pitch_sub_alerts(
     board : Text, club : Text, inputUsers : [Text], related : Text, alerts : [{ key : Text; due_ms : Nat64 }],
   ) : async { #Ok : Nat; #Err : Text } {
@@ -1650,15 +1673,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (pitchSubAlerts.size() == 0) return;
     var woke = false;
     for ((mapKey, entry) in pitchSubAlerts.entries().toArray().values()) {
-      let due = entry.alerts.filter(func a = a.due_ms <= now);
-      if (due.size() > 0) {
-        if (not isFenced(entry.club)) {
-          for (a in due.values()) {
-            for (user in entry.users.values()) {
-              if (queuePitchSubAlert(a.key, user, entry.club, entry.related, now)) woke := true;
-            };
-          };
-        };
+      if (entry.alerts.any(func alert = alert.due_ms <= now)) {
+        if (queueDuePitchSubAlerts(entry, now)) woke := true;
         let rest = entry.alerts.filter(func a = a.due_ms > now);
         if (rest.size() == 0) ignore pitchSubAlerts.delete(mapKey)
         else pitchSubAlerts.add(mapKey, { entry with alerts = rest });
