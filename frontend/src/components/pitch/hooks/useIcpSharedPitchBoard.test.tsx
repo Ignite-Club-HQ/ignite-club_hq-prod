@@ -1,7 +1,11 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
-vi.mock('@/lib/sharedPitchBoard', () => ({ readSharedPitchBoard: mocks.read, writeSharedPitchBoard: mocks.write, sharedPitchSignature: (v: unknown) => JSON.stringify(v) }));
+vi.mock('@/lib/sharedPitchBoard', async importOriginal => ({
+  ...await importOriginal<typeof import('@/lib/sharedPitchBoard')>(),
+  readSharedPitchBoard: mocks.read,
+  writeSharedPitchBoard: mocks.write,
+}));
 import { useIcpSharedPitchBoard } from './useIcpSharedPitchBoard';
 const key = 'ignite-pitch-board-state-team-t';
 async function tick() { await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); }
@@ -27,6 +31,22 @@ describe('ICP shared pitch-board ownership', () => {
     await tick();
     expect(mocks.write).not.toHaveBeenCalled();
     expect(apply).toHaveBeenLastCalledWith({ players: ['peer'], teamId: 't' });
+    hook.unmount();
+  });
+  it('keeps a plan created while the initial read still shows the opening board', async () => {
+    const apply = vi.fn();
+    const opening = { players: ['roster'], autoSubPlan: [], autoSubActive: false, linkedEventId: 'match-a' };
+    const edited = { ...opening, autoSubPlan: ['new-sub'], autoSubActive: true };
+    localStorage.setItem(key, JSON.stringify({ ...opening, teamId: 't' }));
+    let finish!: (value: unknown) => void;
+    mocks.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(() => useIcpSharedPitchBoard({ teamId: 't', userId: 'fresh-account', enabled: true, readOnly: false, apply }));
+    localStorage.setItem(key, JSON.stringify({ ...edited, teamId: 't' }));
+    await act(async () => { finish({ revision: 9n, pitch: opening }); });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(mocks.write).toHaveBeenCalledExactlyOnceWith('t', 9n, { ...edited, teamId: 't' }, expect.any(String));
+    expect(JSON.parse(localStorage.getItem(key) ?? '{}')).toMatchObject(edited);
     hook.unmount();
   });
   it('uses CAS and reloads after an unknown write without replay', async () => {

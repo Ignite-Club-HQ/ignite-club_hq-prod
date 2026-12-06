@@ -89,4 +89,15 @@ describe('new-game substitution progress', () => {
     act(() => result.current.handleStartAutoSubPlan(oldPlan.map(s => ({ ...s, executed: false }))));
     expect(result.current.autoSubPlan.filter(s => s.executed)).toHaveLength(7);
   });
+
+  it('refuses an empty or out-of-date Setup plan without replacing an existing plan', () => {
+    const { result } = setup();
+    const orphan = { ...oldPlan[0], playerIn: { ...incoming, id: 'removed' } };
+    act(() => {
+      expect(result.current.handleStartAutoSubPlan([], true)).toBe(false);
+      expect(result.current.handleStartAutoSubPlan([orphan], true)).toBe(false);
+    });
+    expect(result.current.autoSubPlan).toEqual(oldPlan);
+    expect(result.current.autoSubPaused).toBe(true);
+  });
 });

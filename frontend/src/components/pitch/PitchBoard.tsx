@@ -270,8 +270,6 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   const {
     gameInProgress,
     setGameInProgress,
-    timerResetKey,
-    setTimerResetKey,
     lastTimeUpdateRef,
     hasInitializedTimeRef,
     handleTimerUpdate,
@@ -402,7 +400,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // a page reload mid-match (or a parent re-render before the first timer
   // tick) cannot let the prop-sync effect below clobber the live
   // minutesPerHalf with a transient `|| 10` fallback from the parent.
-  // gameInProgress + timerResetKey are owned by usePitchBoardTimer above.
+  // gameInProgress is owned by usePitchBoardTimer above.
   const [showScoreInPortrait, setShowScoreInPortrait] = useState(false); // Toggle score visibility in portrait
   const [hideScores, setHideScores] = useState(false); // Hide scores and disable scoring
   const [landscapeEventSelectorOpen, setLandscapeEventSelectorOpen] = useState(false); // Event selector for landscape toolbar
@@ -1447,6 +1445,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     selectedTeamForSettings,
     setPlayers,
     setSelectedFormation,
+    setRotateGkAtHalftime,
     setPreferredSecondHalfGkId,
     setAutoSubPlanEditMode,
     setAutoSubFromPreGame,
@@ -1590,7 +1589,6 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
 
   const handleResetGame = usePitchBoardResetGame({
     teamId,
-    players,
     gameTimerRef,
     savedTeamDefaultsRef,
     hasLoadedRef,
@@ -1609,7 +1607,6 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     setSelectedOnPitch,
     setSelectedOnBench,
     setGameInProgress,
-    setTimerResetKey,
     notifyReset: () => {
       toast({
         title: "Game Reset",
@@ -1621,9 +1618,10 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // Helper: if the game is at full time, reset the clock before showing the
   // lineup picker — but never wipe the coach's positions, so
   // re-opening Set up game shows the current lineup rather than team defaults.
-  const handleSetupGame = useCallback(() => {
+  const handleSetupGame = useCallback(async () => {
     if (gameTimerRef.current?.isGameFinished()) {
-      handleResetGame(true, { preserveLineup: true });
+      const reset = await handleResetGame(true, { preserveLineup: true });
+      if (!reset) return;
     }
     setShowLineupPicker(true);
   }, [handleResetGame]);
@@ -1633,7 +1631,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   useEffect(() => {
     if (shouldAutoReset.current) {
       shouldAutoReset.current = false;
-      handleResetGame();
+      void handleResetGame();
     }
   }, [handleResetGame]);
 
@@ -1890,7 +1888,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     showScoreInPortrait, statsOpen, subAfterSwapDialogOpen, subAnimationPlayers,
     subConfirmDialogOpen, subDuePlayerIds, subMode, subPreviewOpen, swapBeforeSubDialogOpen,
     swapFlashIds, swapMode, swapPlayer1, swapPlayer2, tacticalFormationSuggestion, tacticalMode,
-    tacticalOffsets, teamId, teamName, teamSize, timerFormationDropdownOpen, timerResetKey,
+    tacticalOffsets, teamId, teamName, teamSize, timerFormationDropdownOpen,
     timerTacticalDropdownOpen, togglePlayerInjury, toggleSubMode, toggleSwapMode, toolbarCollapsed,
     touchDragPlayer, touchHandledRef, touchIdRef,
     undoHistory, user, zoom,

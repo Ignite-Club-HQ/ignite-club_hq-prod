@@ -1,0 +1,139 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { useRef, useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { useAutoSubs } from "@/hooks/useAutoSubs";
+import AutoSubPlanDialog from "./AutoSubPlanDialog";
+import PreGameLineupScreen from "./PreGameLineupScreen";
+import { usePitchBoardLineup, type LineupDeps } from "./hooks/usePitchBoardLineup";
+import { usePitchBoardPersistence } from "./hooks/usePitchBoardPersistence";
+import { loadPitchState } from "./pitchStateUtils";
+import { FORMATIONS, getPositionFromCoords, type Player } from "./types";
+
+const lineup: Player[] = FORMATIONS["7"][0].positions.map((position, index) => {
+  const pitchPosition = getPositionFromCoords(position.y, "7");
+  return {
+    id: `starter-${index}`, name: `Starter ${index}`, position, minutesPlayed: 0,
+    currentPitchPosition: pitchPosition,
+    assignedPositions: pitchPosition === "GK" ? ["GK"] : ["DEF", "MID", "FWD"],
+  };
+});
+const reserve: Player = {
+  id: "reserve", name: "Reserve keeper", position: null, minutesPlayed: 0, assignedPositions: ["GK"],
+};
+const stadium = { x: 50, y: 50 };
+const noGoals: [] = [];
+const noop = () => {};
+
+vi.mock("./hooks/useEventLineupSave", () => ({ useEventLineupSave: vi.fn() }));
+
+function Setup({ linkedEventId }: { linkedEventId: string | null }) {
+  const [players, setPlayers] = useState([...lineup, reserve]);
+  const [showLineup, setShowLineup] = useState(true);
+  const [showPlanner, setShowPlanner] = useState(false);
+  const [fromSetup, setFromSetup] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [rotateGkAtHalftime, setRotateGkAtHalftime] = useState(false);
+  const [preferredSecondHalfGkId, setPreferredSecondHalfGkId] = useState<string>();
+  const playersRef = useRef(players);
+  playersRef.current = players;
+  const [saved] = useState(() => loadPitchState("setup-test"));
+  const { autoSubActive, autoSubPlan, handleStartAutoSubPlan } = useAutoSubs({
+    initialPlan: saved?.autoSubPlan, initialActive: saved?.autoSubActive,
+    playersRef, setPlayers, teamSize: "7", rotateGkAtHalftime,
+    gameTimerRef: useRef(null), pushToUndoHistoryRef: useRef(null), runSubAnimationRef: useRef(null),
+  });
+  usePitchBoardPersistence({
+    hasInitialized: true, teamId: "setup-test", userId: undefined, teamSize: "7",
+    selectedFormation: 0, ballPosition: stadium, players, autoSubPlan, autoSubActive,
+    autoSubPaused: false, mockMode: false, linkedEventId, goals: noGoals,
+    isEventGroup: false, forceEventGroupSync: noop, touchDragPlayer: null, draggedPlayer: null,
+  });
+  const deps = useRef<LineupDeps | null>(null);
+  deps.current = {
+    players, setPlayers, teamSize: "7", selectedFormation: 0, miniLeagueTeams: null,
+    autoSubActive, selectedTeamForSettings: "both",
+    setShowLineupPicker: setShowLineup, setAutoSubPlanDialogOpen: setShowPlanner,
+    setAutoSubFromPreGame: setFromSetup, setAutoSubPlanEditMode: setEditMode,
+    setPreferredSecondHalfGkId,
+    setRotateGkAtHalftime,
+    setSelectedFormation: vi.fn(), setPendingFormationChange: vi.fn(), setFormationChangeDialogOpen: vi.fn(),
+    autoPlacePlayersOnPitch: rows => rows, autoPlaceMiniLeaguePlayers: rows => rows,
+    persistFormationToDb: vi.fn(), notifyFormationOrSizeChange: vi.fn(),
+    regeneratePlanRef: useRef(null), toast: vi.fn(),
+  };
+  const { handleLineupConfirm, handleLineupSkip } = usePitchBoardLineup(deps);
+  return <>
+    {showLineup && <PreGameLineupScreen
+      players={players} teamSize="7" selectedFormation={0} rotateGkAtHalftime={rotateGkAtHalftime}
+      onConfirm={handleLineupConfirm} onSkip={handleLineupSkip} onClose={() => setShowLineup(false)}
+    />}
+    <AutoSubPlanDialog open={showPlanner} onOpenChange={setShowPlanner} players={players} teamSize={7}
+      minutesPerHalf={20} editMode={editMode} showStepper={fromSetup}
+      rotateGkAtHalftime={rotateGkAtHalftime} preferredSecondHalfGkId={preferredSecondHalfGkId}
+      onStartPlan={plan => handleStartAutoSubPlan(plan, fromSetup)}
+    />
+    {autoSubActive && <p>{autoSubPlan.length} saved substitutions</p>}
+  </>;
+}
+
+describe("Auto-subs from Setup", () => {
+  it.each(["match-fixture", null])("starts and restores the configured rotation with match link %s", async linkedEventId => {
+    localStorage.clear();
+    const first = render(<Setup linkedEventId={linkedEventId} />);
+    fireEvent.click(screen.getByRole("switch", { name: /rotate gk at half-time/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm lineup/i }));
+    const start = await screen.findByRole("button", { name: "Start Plan" });
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    expect(screen.getByText(/[1-9]\d* saved substitutions/)).toBeVisible();
+    first.unmount();
+    expect(loadPitchState("setup-test")).toMatchObject({
+      autoSubActive: true,
+      linkedEventId,
+      autoSubPlan: expect.arrayContaining([expect.objectContaining({
+        half: 2, time: 0, playerIn: expect.objectContaining({ id: reserve.id }),
+      })]),
+    });
+    render(<Setup linkedEventId={linkedEventId} />);
+    expect(screen.getByText(/[1-9]\d* saved substitutions/)).toBeVisible();
+  });
+
+  it("keeps the plan open when the board refuses to start it", async () => {
+    const onStartPlan = vi.fn().mockReturnValue(false);
+    const onOpenChange = vi.fn();
+    render(<AutoSubPlanDialog open onOpenChange={onOpenChange}
+      players={[...lineup, reserve]} teamSize={7} minutesPerHalf={20} rotateGkAtHalftime
+      preferredSecondHalfGkId={reserve.id} onStartPlan={onStartPlan}
+    />);
+    fireEvent.click(await screen.findByRole("button", { name: "Start Plan" }));
+    expect(onStartPlan).toHaveBeenCalledOnce();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Auto Substitution Plan" })).toBeVisible();
+  });
+
+  it("explains why a keeper-only bench cannot rotate when goalkeeper rotation is off", async () => {
+    render(<AutoSubPlanDialog open onOpenChange={noop}
+      players={[...lineup, reserve]} teamSize={7} minutesPerHalf={20} rotateGkAtHalftime={false}
+      onStartPlan={() => true}
+    />);
+    expect(await screen.findByText(/only goalkeepers are on the bench/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start Plan" })).toBeDisabled();
+  });
+
+  it("requires available starters when the roster changes while Setup is open", () => {
+    const onConfirm = vi.fn();
+    const screenFor = (players: Player[]) => <PreGameLineupScreen players={players} teamSize="7"
+      selectedFormation={0} rotateGkAtHalftime={false} onConfirm={onConfirm} onSkip={noop} onClose={noop}
+    />;
+    const flexibleReserve = { ...reserve, assignedPositions: [] };
+    const { rerender } = render(screenFor([...lineup, flexibleReserve]));
+    expect(screen.getByRole("button", { name: /confirm lineup/i })).toBeEnabled();
+    rerender(screenFor([...lineup.slice(0, -1), flexibleReserve]));
+    const confirm = screen.getByRole("button", { name: /confirm lineup/i });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Auto-fill all positions" }));
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledOnce();
+  });
+});

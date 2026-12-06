@@ -10,7 +10,7 @@ import type { SubstitutionEvent } from "../types";
 export type ReplaceReason = "regenerate" | "repair" | "injury" | "edit-dialog";
 
 export type PlanEvent =
-  | { type: "START"; plan: SubstitutionEvent[] }
+  | { type: "START"; plan: SubstitutionEvent[]; preserveProgress?: boolean }
   | { type: "CANCEL" }
   // Only for an authorized shared-board snapshot, not a local plan edit.
   | { type: "RESTORE"; plan: SubstitutionEvent[]; active: boolean; paused: boolean }

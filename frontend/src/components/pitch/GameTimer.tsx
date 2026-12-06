@@ -7,7 +7,7 @@ import { Play, Pause } from "lucide-react";
 import { showBrowserNotification, requestNotificationPermission } from "@/lib/notifications";
 import { toast } from "@/hooks/use-toast";
 import { useWakeLock } from "@/hooks/useWakeLock";
-import { sendTimerEvent, readServerTimer, deriveElapsedSeconds, shouldAcceptServerSnapshot, isServerAnchoredTimer, shouldPreferLocalOnFirstHydrate, type ServerTimer } from "@/lib/serverTimer";
+import { sendTimerEvent, readServerTimer, deriveElapsedSeconds, shouldAcceptServerSnapshot, isServerAnchoredTimer, isServerTimerEligibleTeamId, shouldPreferLocalOnFirstHydrate, type ServerTimer } from "@/lib/serverTimer";
 import { getPitchStateKey, PITCH_STATE_KEY } from "./types";
 import { resolveAuthBackend } from '@/live/authBackendMode';
 
@@ -102,7 +102,7 @@ export interface GameTimerRef {
   isRunning: () => boolean;
   isGameFinished: () => boolean;
   toggleTimer: () => boolean;
-  resetTimer: () => void;
+  resetTimer: (minutesPerHalf?: number) => Promise<boolean>;
 }
 
 interface GameTimerProps {
@@ -143,7 +143,6 @@ interface TimerState {
   teamName?: string;
   isGameFinished?: boolean; // Track if game has reached full time
   gameFinishedAt?: number; // Timestamp when game finished (for auto-reset)
-  manualReset?: boolean; // Set when coach manually reset; suppresses auto fast-forward
 }
 
 const getTeamTimerStorageKey = (teamId: string) => {
@@ -211,32 +210,6 @@ const loadTimerState = (teamId?: string): TimerState | null => {
     console.error('Failed to load timer state:', e);
   }
   return null;
-};
-
-export const clearTimerState = (teamId?: string) => {
-  try {
-    // Clear team-specific key
-    if (teamId) {
-      const teamKey = getTeamTimerStorageKey(teamId);
-      localStorage.removeItem(teamKey);
-      
-      // Also clear active key if it matches this team
-      const active = localStorage.getItem(ACTIVE_TIMER_KEY);
-      if (active) {
-        try {
-          const activeState = JSON.parse(active) as TimerState;
-          if (activeState.teamId === teamId) {
-            localStorage.removeItem(ACTIVE_TIMER_KEY);
-          }
-        } catch {}
-      }
-    } else {
-      // No teamId - just clear active key
-      localStorage.removeItem(ACTIVE_TIMER_KEY);
-    }
-  } catch (e) {
-    console.error('Failed to clear timer state:', e);
-  }
 };
 
 const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({ 
@@ -364,14 +337,23 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
     pendingHalftimeRef.current = null;
     liveStateRef.current = { isRunning: false, currentHalf: 1, elapsedSeconds: 0, isGameFinished: false };
     setIsRunning(false); setCurrentHalf(1); setElapsedSeconds(0); setIsGameFinished(false); setHasInitialized(false);
+    setTimerPending(false);
+    return () => {
+      timerActionRevision.current += 1;
+      pendingRef.current = false;
+    };
   }, [teamId, eventId]);
 
-  const applyServerSnapshot = useCallback((t: ServerTimer, serverNowIso: string, source: "live" | "reconcile" = "reconcile") => {
-    if (timerScopeRef.current.teamId !== teamId || timerScopeRef.current.eventId !== eventId) return;
-    const decision = shouldAcceptServerSnapshot(serverTimerRef.current, t, liveStateRef.current);
+  const applyServerSnapshot = useCallback((t: ServerTimer, serverNowIso: string, source: "live" | "reconcile" = "reconcile", acknowledgedReset = false) => {
+    if (timerScopeRef.current.teamId !== teamId || timerScopeRef.current.eventId !== eventId) return false;
+    // The acknowledgement of our reset can replace a restored local clock
+    // even when the first server read is still pending.
+    const previous = serverTimerRef.current;
+    const local = acknowledgedReset && !previous ? undefined : liveStateRef.current;
+    const decision = shouldAcceptServerSnapshot(previous, t, local);
     if (!decision.accept) {
       console.info('[TimerAudit] server-snapshot-rejected', { teamId, reason: decision.reason, prev: serverTimerRef.current, incoming: t, local: liveStateRef.current });
-      return;
+      return false;
     }
     serverTimerRef.current = t;
     clockSkewMsRef.current = new Date(serverNowIso).getTime() - Date.now();
@@ -399,6 +381,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
 
     // Note: tick anchor is reset by the running-tick effect when isRunning flips true.
     console.info('[TimerAudit] server-hydrate', { teamId, reason: decision.reason, t, elapsed });
+    return true;
   }, [externalMinutesPerHalf, teamId, eventId, icpServerClock]);
 
   const handleTimerFailure = useCallback(async (error: unknown) => {
@@ -415,20 +398,36 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
   }, [teamId, eventId, applyServerSnapshot, icpLocalOnly]);
 
   const commitTimerAction = useCallback(async (action: Parameters<typeof sendTimerEvent>[0]['event'], mph: number) => {
-    if (readOnly || pendingRef.current) return;
+    if (readOnly || pendingRef.current) return false;
     pendingRef.current = true; setTimerPending(true);
-    timerActionRevision.current += 1;
+    const revision = ++timerActionRevision.current;
+    const isCurrent = () => timerActionRevision.current === revision &&
+      timerScopeRef.current.teamId === teamId && timerScopeRef.current.eventId === eventId;
     try {
       const response = await sendTimerEvent({ teamId: teamId ?? null, eventId, event: action, minutesPerHalf: mph });
-      if (!isServerAnchoredTimer(response.timer_state)) throw new Error('Invalid timer acknowledgement');
-      applyServerSnapshot(response.timer_state, response.server_now, "live");
-      if (timerScopeRef.current.teamId === teamId && timerScopeRef.current.eventId === eventId) {
-        // A slow mount read must not keep acknowledged starts out of storage.
-        setHasInitialized(true);
-        if (action === 'set_minutes') onMinutesPerHalfChange?.(response.timer_state.minutes_per_half);
+      if (!isCurrent()) return false;
+      const { timer_state: timer, server_now: serverNow } = response;
+      if (!isServerAnchoredTimer(timer)) throw new Error('Invalid timer acknowledgement');
+      const reset = action === 'reset';
+      if (reset && (timer.is_running || timer.is_game_finished || timer.current_half !== 1 ||
+        timer.half_started_at || timer.half_ended_at)) {
+        throw new Error('Timer reset not acknowledged');
       }
-    } catch (error) { await handleTimerFailure(error); }
-    finally { pendingRef.current = false; setTimerPending(false); }
+      const applied = applyServerSnapshot(timer, serverNow, "live", reset);
+      if (reset && !applied) throw new Error('Timer reset was superseded');
+      // A slow mount read must not keep acknowledged controls out of storage.
+      setHasInitialized(true);
+      if (action === 'set_minutes') onMinutesPerHalfChange?.(timer.minutes_per_half);
+      return true;
+    } catch (error) {
+      if (isCurrent()) await handleTimerFailure(error);
+      return false;
+    } finally {
+      if (isCurrent()) {
+        pendingRef.current = false;
+        setTimerPending(false);
+      }
+    }
   }, [teamId, eventId, readOnly, applyServerSnapshot, handleTimerFailure, onMinutesPerHalfChange]);
 
   // Poll the canister-owned anchored clock while the board is visible, rather
@@ -646,35 +645,33 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
     return nextIsRunning;
   }, [readOnly, isGameFinished, isRunning, kickoffMs, elapsedSeconds, currentHalf, teamId, eventId, minutesPerHalf, applyServerSnapshot, handleTimerFailure, commitTimerAction, icpServerClock]);
 
-  const resetTimer = useCallback(() => {
-    if (readOnly) return;
-    if (icpServerClock) { void commitTimerAction('reset', minutesPerHalf); return; }
+  const resetTimer = useCallback(async (resetMinutes = minutesPerHalf) => {
+    if (readOnly || pendingRef.current) return false;
+    if (!icpLocalOnly && isServerTimerEligibleTeamId(teamId ?? null)) {
+      return commitTimerAction('reset', resetMinutes);
+    }
+    timerActionRevision.current += 1;
+    serverTimerRef.current = null;
+    pendingHalftimeRef.current = null;
     setIsRunning(false);
     setCurrentHalf(1);
     setElapsedSeconds(0);
     setIsGameFinished(false);
-    clearTimerState(teamId);
-    // Mark a manual reset so the kickoff-derived auto-resume logic doesn't
-    // immediately fast-forward the clock back to "now - kickoff".
-    if (kickoffMs && Date.now() >= kickoffMs) {
-      try {
-        saveTimerState({
-          minutesPerHalf,
-          currentHalf: 1,
-          elapsedSeconds: 0,
-          isRunning: false,
-          lastUpdateTime: Date.now(),
-          teamId,
-          teamName,
-          isGameFinished: false,
-          manualReset: true,
-        }, teamId);
-      } catch {}
-    }
-    // Server reset so spectators / cron / next mount all snap to zero.
-    sendTimerEvent({ teamId: teamId ?? null, eventId, event: 'reset', minutesPerHalf })
-      .catch(handleTimerFailure);
-  }, [teamId, eventId, kickoffMs, minutesPerHalf, teamName, handleTimerFailure, readOnly, commitTimerAction, icpServerClock]);
+    if (externalMinutesPerHalf === undefined) setInternalMinutesPerHalf(resetMinutes);
+    setHasInitialized(true);
+    saveTimerState({
+      minutesPerHalf: resetMinutes,
+      currentHalf: 1,
+      elapsedSeconds: 0,
+      isRunning: false,
+      lastUpdateTime: Date.now(),
+      teamId,
+      eventId,
+      teamName,
+      isGameFinished: false,
+    }, teamId);
+    return true;
+  }, [teamId, eventId, externalMinutesPerHalf, minutesPerHalf, teamName, readOnly, commitTimerAction, icpLocalOnly]);
 
   // Expose state via ref
   useImperativeHandle(ref, () => ({
@@ -823,7 +820,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
   useEffect(() => {
     const reconcileAfterResume = async () => {
       const r = reconcileRefs.current;
-      if (r.isGameFinished || pendingRef.current) return;
+      if (cancelled || r.isGameFinished || pendingRef.current) return;
       const actionRevision = timerActionRevision.current;
 
       // Capture the team-id we're reading for. If it changes mid-flight
@@ -835,7 +832,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
       // impossible because the server derives elapsed from event timestamps.
       try {
         const res = await readServerTimer(readForTeamId, r.eventId);
-        if (pendingRef.current || timerActionRevision.current !== actionRevision) return;
+        if (cancelled || pendingRef.current || timerActionRevision.current !== actionRevision) return;
         if ((reconcileRefs.current.teamId ?? null) !== readForTeamId || reconcileRefs.current.eventId !== r.eventId) {
           console.info('[TimerAudit] reconcile: team-id changed mid-read, dropping', { readForTeamId, current: reconcileRefs.current.teamId });
           return;
@@ -861,7 +858,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
       } catch (e) {
         console.warn('[TimerAudit] reconcile: server read failed, falling back', e);
       }
-      if (pendingRef.current || timerActionRevision.current !== actionRevision ||
+      if (cancelled || pendingRef.current || timerActionRevision.current !== actionRevision ||
         (reconcileRefs.current.teamId ?? null) !== readForTeamId || reconcileRefs.current.eventId !== r.eventId) return;
 
       // Fallback: legacy localStorage drift projection (for games still on
@@ -949,7 +946,7 @@ const GameTimer = forwardRef<GameTimerRef, GameTimerProps>(({
       document.removeEventListener('resume', reconcileAfterResume as any);
       appListener?.remove?.();
     };
-  }, [teamId]);
+  }, [teamId, eventId]);
 
   useEffect(() => {
     const source = pendingHalftimeRef.current;

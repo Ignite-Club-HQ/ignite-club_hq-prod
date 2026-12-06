@@ -67,7 +67,10 @@ export function autoSubReducer(
       return accept({ plan: ev.plan, active: ev.active, paused: ev.paused });
     }
     case "START": {
-      const err = assertValidPlan(ev.plan, { players: ctx.players });
+      const err = assertValidPlan(ev.plan, {
+        players: ctx.players,
+        previousPlan: ev.preserveProgress ? state.plan : undefined,
+      });
       if (err) return reject(err);
       return accept({
         plan: ev.plan,

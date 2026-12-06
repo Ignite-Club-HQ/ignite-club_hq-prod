@@ -120,7 +120,7 @@ export interface PitchBoardLayoutContextValue {
   handleShowLineupPickerSettingChange: (...args: any[]) => any;
   handleSkipAutoSub: () => void;
   handleSkipNextSub: () => void;
-  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean) => void;
+  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean) => boolean;
 
   handleSubPreviewSelect: (...args: any[]) => any;
   handleSwapAndSubstitute: (...args: any[]) => any;
@@ -282,7 +282,6 @@ export interface PitchBoardLayoutContextValue {
   teamName: string;
   teamSize: TeamSize;
   timerFormationDropdownOpen: boolean;
-  timerResetKey: any;
   timerTacticalDropdownOpen: boolean;
   togglePlayerInjury: (...args: any[]) => any;
   toggleSubMode: (...args: any[]) => any;
