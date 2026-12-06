@@ -1,3 +1,4 @@
+import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
 import { createContext, useContext } from "react";
 import type React from "react";
 import type {
@@ -24,6 +25,7 @@ export interface PitchBoardLayoutContextValue {
   autoSubPanelOpen: boolean;
   autoSubPaused: boolean;
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
 
   autoSubPlanDialogOpen: boolean;
   autoSubPlanEditMode: boolean;
@@ -120,7 +122,7 @@ export interface PitchBoardLayoutContextValue {
   handleShowLineupPickerSettingChange: (...args: any[]) => any;
   handleSkipAutoSub: () => void;
   handleSkipNextSub: () => void;
-  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean, lineup?: Player[]) => boolean;
+  handleStartAutoSubPlan: (plan: SubstitutionEvent[], fromKickOff?: boolean, lineup?: Player[], settings?: AutoSubPlanSettings) => boolean;
 
   handleSubPreviewSelect: (...args: any[]) => any;
   handleSwapAndSubstitute: (...args: any[]) => any;

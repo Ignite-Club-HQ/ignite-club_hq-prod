@@ -7,6 +7,7 @@ import { PitchPosition } from "../PositionBadge";
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
 import { buildEqualTimeOverride } from "./equalTimeOverride";
+import type { AutoSubPlanSettings } from "./advancedOverrides";
 import type { Player, SubstitutionEvent } from "./scheduler";
 
 export interface FairnessModeContext {
@@ -14,6 +15,7 @@ export interface FairnessModeContext {
   teamSize: number;
   halfDurationSeconds: number;
   rotationSpeed: number;
+  settings: AutoSubPlanSettings;
   disableBatchSubs: boolean;
   disablePositionSwaps: boolean;
   rotateGkAtHalftime: boolean;
@@ -45,7 +47,7 @@ export interface FairnessModeContext {
 
 export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEvent[] {
   const {
-    playerData, teamSize, halfDurationSeconds, rotationSpeed,
+    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
     disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime, startHalf,
     clampedStartElapsed, startElapsedSeconds, maxSpreadMinutes, eff,
     priorityOrder, priorityTargetBiasSeconds,
@@ -599,7 +601,7 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
     sub.half === 1 ? sub.time : halfDurationSeconds + sub.time;
   const isDirectHalftimeGkSwapSub = (sub: SubstitutionEvent) =>
     !!gkOnPitch && sub.half === 2 && sub.time === 0 && sub.playerOut.id === gkOnPitch.id;
-  const fairPlayerIds = playerData.filter(p => !p.isInjured).map(p => p.id);
+  const fairPlayerIds = outfieldPlayers.filter(p => !p.isInjured).map(p => p.id);
 
   const simulateFullPlan = (candidatePlan: SubstitutionEvent[]) => {
     const totals = new Map<string, number>();
@@ -689,23 +691,24 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
     return { totals, snapshots, valid, bounceBackCount, shortShiftCount };
   };
 
-  const fairnessObjective = (totals: Map<string, number>, bounceBackCount = 0, shortShiftCount = 0) => {
-    const values = fairPlayerIds.map(id => totals.get(id) || 0);
-    if (values.length < 2) return 0;
-    const spread = Math.max(...values) - Math.min(...values);
-    return spread * 1000 + bounceBackCount * 10_000_000 + shortShiftCount * 5_000_000;
+  const fairnessScore = ({ totals, bounceBackCount, shortShiftCount }: ReturnType<typeof simulateFullPlan>) => {
+    const values = fairPlayerIds.map(id => (totals.get(id) || 0) - priorityTargetBiasSeconds(id));
+    const minimum = values.length ? Math.min(...values) : 0;
+    return { minimum, spread: values.length ? Math.max(...values) - minimum : 0, bounceBackCount, shortShiftCount };
   };
+  const compareScore = (a: ReturnType<typeof fairnessScore>, b: ReturnType<typeof fairnessScore>) =>
+    b.minimum - a.minimum || a.spread - b.spread ||
+    a.shortShiftCount - b.shortShiftCount || a.bounceBackCount - b.bounceBackCount;
 
-  // Iterative fairness optimizer. Each pass tries every legal single-sub
-  // identity replacement at every snapshot and keeps the edit that most
-  // reduces (spread × 1000 + GK shortfall). Runs until no improvement.
+  // Search legal edits at existing windows. Preserve cadence and use
+  // continuity to choose between plans with the same playing-time outcome.
   const MAX_OPTIMIZER_ITERATIONS = 120;
   for (let iter = 0; iter < MAX_OPTIMIZER_ITERATIONS; iter++) {
     const currentSim = simulateFullPlan(plan);
     if (!currentSim.valid) break;
-    const currentScore = fairnessObjective(currentSim.totals, currentSim.bounceBackCount, currentSim.shortShiftCount);
-    if (currentScore === 0) break;
-    let bestEdit: { index: number; replacement: SubstitutionEvent; score: number } | null = null;
+    const currentScore = fairnessScore(currentSim);
+    if (currentScore.spread === 0) break;
+    let bestEdit: { index: number; replacement: SubstitutionEvent; score: ReturnType<typeof fairnessScore> } | null = null;
 
     for (const snapshot of currentSim.snapshots) {
       const original = plan[snapshot.index];
@@ -734,19 +737,19 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
 
           plan[snapshot.index] = replacement;
           const trial = simulateFullPlan(plan);
-          const score = trial.valid ? fairnessObjective(trial.totals, trial.bounceBackCount, trial.shortShiftCount) : Number.POSITIVE_INFINITY;
+          const score = fairnessScore(trial);
           plan[snapshot.index] = original;
 
-          // Accept any strict improvement (no slack) so the optimizer can keep
-          // tightening the spread until truly optimal.
-          if (trial.valid && score < (bestEdit?.score ?? currentScore)) {
+          if (trial.valid && trial.bounceBackCount <= currentSim.bounceBackCount &&
+            trial.shortShiftCount <= currentSim.shortShiftCount &&
+            compareScore(score, bestEdit?.score ?? currentScore) < 0) {
             bestEdit = { index: snapshot.index, replacement, score };
           }
         }
       }
     }
 
-    if (!bestEdit || bestEdit.score >= currentScore) break;
+    if (!bestEdit) break;
     plan[bestEdit.index] = bestEdit.replacement;
   }
 
@@ -763,7 +766,7 @@ export function buildFairnessModePlan(ctx: FairnessModeContext): SubstitutionEve
       const eqPlan = buildEqualTimeOverride({
         playerData, teamSize, halfDurationSeconds,
         gkOnPitch, halftimeGkIn, rotateGkAtHalftime, maxSpreadMinutes,
-        rotationSpeed, eff,
+        rotationSpeed, eff, settings,
         priorityOrderLength: priorityOrder.length,
         startHalf, startElapsedSeconds: clampedStartElapsed,
         benchCount: outfieldOnBench.length,

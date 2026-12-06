@@ -6,6 +6,7 @@ import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { buildEventLineupSnapshot } from "../eventLineupRepository";
 import { useEventLineupSave } from "./useEventLineupSave";
+import type { AutoSubPlanSettings } from "../planner/advancedOverrides";
 import type { Player, TeamSize, SubstitutionEvent, Goal } from "../types";
 
 interface UsePitchBoardPersistenceArgs {
@@ -17,6 +18,7 @@ interface UsePitchBoardPersistenceArgs {
   selectedFormation: number;
   ballPosition: { x: number; y: number };
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   subAlertRunId?: string;
   autoSubActive: boolean;
   autoSubPaused: boolean;
@@ -47,6 +49,7 @@ export function usePitchBoardPersistence({
   selectedFormation,
   ballPosition,
   autoSubPlan,
+  autoSubPlanSettings,
   subAlertRunId,
   autoSubActive,
   autoSubPaused,
@@ -71,6 +74,7 @@ export function usePitchBoardPersistence({
         selectedFormation,
         ballPosition,
         autoSubPlan,
+        autoSubPlanSettings,
         ...(subAlertRunId ? { subAlertRunId } : {}),
         autoSubActive,
         autoSubPaused,
@@ -91,7 +95,7 @@ export function usePitchBoardPersistence({
     return () => clearTimeout(timer);
   }, [
     hasInitialized, teamId, players, teamSize, selectedFormation, ballPosition,
-    autoSubPlan, subAlertRunId, autoSubActive, autoSubPaused, mockMode, linkedEventId, goals,
+    autoSubPlan, autoSubPlanSettings, subAlertRunId, autoSubActive, autoSubPaused, mockMode, linkedEventId, goals,
     isEventGroup, forceEventGroupSync, touchDragPlayer, draggedPlayer, readOnly,
   ]);
 
@@ -108,6 +112,7 @@ export function usePitchBoardPersistence({
     const signature = JSON.stringify({
       n: autoSubPlan.length,
       a: autoSubActive,
+      settings: autoSubPlanSettings,
       ids: autoSubPlan.map(s => `${s.half}-${s.time}-${s.playerOut.id}-${s.playerIn.id}-${s.executed ? 1 : 0}`),
     });
     if (signature === lastPlanSyncRef.current) return;
@@ -123,6 +128,7 @@ export function usePitchBoardPersistence({
                 sport: "soccer",
                 autoSubActive,
                 autoSubPlan,
+                autoSubPlanSettings,
                 players,
                 linkedEventId,
               } as any,
@@ -137,7 +143,7 @@ export function usePitchBoardPersistence({
       }, writeOnce({ teamId })).catch((error) => console.warn("[PitchBoard] auto-sub plan sync failed", error));
     }, 800);
     return () => clearTimeout(t);
-  }, [hasInitialized, readOnly, userId, teamId, isEventGroup, autoSubActive, autoSubPlan, players, linkedEventId]);
+  }, [hasInitialized, readOnly, userId, teamId, isEventGroup, autoSubActive, autoSubPlan, autoSubPlanSettings, players, linkedEventId]);
 
   // Durable per-event lineup mirror (`event_lineups`). Unlike the localStorage
   // copy, this follows the coach to any device and survives cache clears.

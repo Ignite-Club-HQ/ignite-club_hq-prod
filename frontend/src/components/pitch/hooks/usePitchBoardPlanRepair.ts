@@ -1,3 +1,4 @@
+import type { AutoSubPlanSettings } from "../planner/advancedOverrides";
 import { useCallback, useEffect, useRef } from "react";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { Player } from "../types";
@@ -15,6 +16,7 @@ interface UsePitchBoardPlanRepairArgs {
   playersRef: MutableRefObject<Player[]>;
   autoSubActive: boolean;
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   setAutoSubPlan: Dispatch<SetStateAction<SubstitutionEvent[]>>;
   regeneratePlanRef: MutableRefObject<(() => void) | null>;
   handleCancelAutoSubPlan: () => void;
@@ -40,6 +42,7 @@ export function usePitchBoardPlanRepair({
   playersRef,
   autoSubActive,
   autoSubPlan,
+  autoSubPlanSettings,
   setAutoSubPlan,
   regeneratePlanRef,
   handleCancelAutoSubPlan,
@@ -117,6 +120,7 @@ export function usePitchBoardPlanRepair({
         currentElapsed: gameTimerRef.current?.getElapsedSeconds() || 0,
         currentHalf: gameTimerRef.current?.getCurrentHalf() || 1,
         rotateGkAtHalftime,
+        autoSubPlanSettings,
       });
 
       if (intent.kind === "noop") return null;
@@ -136,7 +140,7 @@ export function usePitchBoardPlanRepair({
       });
       return finalPlan;
     },
-    [autoSubPlan, gameTimerRef, teamSize, rotateGkAtHalftime, setAutoSubPlan, toast]
+    [autoSubPlan, gameTimerRef, teamSize, rotateGkAtHalftime, autoSubPlanSettings, setAutoSubPlan, toast]
   );
 
   return { recalcPlanForInjury };

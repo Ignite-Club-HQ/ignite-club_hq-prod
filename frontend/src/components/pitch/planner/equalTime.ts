@@ -70,6 +70,9 @@ export interface EqualTimePlanInput {
   noSubAfterSec?: number;
   /** Prefer the minimum-interruption cyclic solution when it is available. */
   preferCompactCycle?: boolean;
+  compactMinGapSec?: number;
+  disableBatchSubs?: boolean;
+  disablePositionSwaps?: boolean;
 }
 
 export interface EqualTimePlanResult {
@@ -113,6 +116,9 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
     noSubBeforeSec = 0,
     noSubAfterSec = 30,
     preferCompactCycle = true,
+    compactMinGapSec = 0,
+    disableBatchSubs = false,
+    disablePositionSwaps = false,
   } = input;
 
   const totalSec = halfDurationSec * 2;
@@ -315,6 +321,7 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
     initialOutfieldOnPitch.length === outfieldSlots &&
     rotationPool.length > outfieldSlots &&
     boundariesRespectBlackouts &&
+    approximatePeriodSec >= compactMinGapSec &&
     shortestRepeatGapSec >= minShiftSec &&
     rotationPool.every((player) =>
       occupiedPositions.every((position) => canPlayFor(player, position)),
@@ -509,6 +516,7 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
           | undefined;
 
         if (!canPlayFor(inP, outPos)) {
+          if (disablePositionSwaps) continue;
           let foundSwap = false;
           for (const qId of onPitchEligible) {
             if (qId === outId || qId === inId) continue;
@@ -595,7 +603,7 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
   // ------------------------------------------------------------
   let prevHalf: 1 | 2 = 1;
   const windowGapSec = Math.max(chunkSec, minShiftSec);
-  const maxSwapsPerWindow = Math.max(1, Math.floor(outfieldSlots / 2));
+  const maxSwapsPerWindow = disableBatchSubs ? 1 : Math.max(1, Math.floor(outfieldSlots / 2));
   let lastWindowAt = Number.NEGATIVE_INFINITY;
 
   for (let absT = 0; absT < totalSec; absT += chunkSec) {
