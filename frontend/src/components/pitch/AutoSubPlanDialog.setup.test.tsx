@@ -37,14 +37,15 @@ function Setup({ linkedEventId }: { linkedEventId: string | null }) {
   const playersRef = useRef(players);
   playersRef.current = players;
   const [saved] = useState(() => loadPitchState("setup-test"));
-  const { autoSubActive, autoSubPlan, handleStartAutoSubPlan } = useAutoSubs({
+  const { autoSubActive, autoSubPlan, autoSubPlanSettings, handleStartAutoSubPlan } = useAutoSubs({
     initialPlan: saved?.autoSubPlan, initialActive: saved?.autoSubActive,
+    initialPlanSettings: saved?.autoSubPlanSettings,
     playersRef, setPlayers, teamSize: "7", rotateGkAtHalftime,
     gameTimerRef: useRef(null), pushToUndoHistoryRef: useRef(null), runSubAnimationRef: useRef(null),
   });
   usePitchBoardPersistence({
     hasInitialized: true, teamId: "setup-test", userId: undefined, teamSize: "7",
-    selectedFormation: 0, ballPosition: stadium, players, autoSubPlan, autoSubActive,
+    selectedFormation: 0, ballPosition: stadium, players, autoSubPlan, autoSubPlanSettings, autoSubActive,
     autoSubPaused: false, mockMode: false, linkedEventId, goals: noGoals,
     isEventGroup: false, forceEventGroupSync: noop, touchDragPlayer: null, draggedPlayer: null,
   });
@@ -70,9 +71,10 @@ function Setup({ linkedEventId }: { linkedEventId: string | null }) {
     <AutoSubPlanDialog open={showPlanner} onOpenChange={setShowPlanner} players={players} teamSize={7}
       minutesPerHalf={20} editMode={editMode} showStepper={fromSetup}
       rotateGkAtHalftime={rotateGkAtHalftime} preferredSecondHalfGkId={preferredSecondHalfGkId}
-      onStartPlan={(plan, effectiveLineup) => handleStartAutoSubPlan(plan, fromSetup, effectiveLineup)}
+      onStartPlan={(plan, effectiveLineup, settings) => handleStartAutoSubPlan(plan, fromSetup, effectiveLineup, settings)}
     />
     {autoSubActive && <p>{autoSubPlan.length} saved substitutions</p>}
+    {autoSubPlanSettings?.rotateGkAtHalftime && <p>Halftime keeper rotation saved</p>}
   </>;
 }
 
@@ -90,12 +92,14 @@ describe("Auto-subs from Setup", () => {
     expect(loadPitchState("setup-test")).toMatchObject({
       autoSubActive: true,
       linkedEventId,
+      autoSubPlanSettings: { rotationSpeed: 2, rotateGkAtHalftime: true },
       autoSubPlan: expect.arrayContaining([expect.objectContaining({
         half: 2, time: 0, playerIn: expect.objectContaining({ id: reserve.id }),
       })]),
     });
     render(<Setup linkedEventId={linkedEventId} />);
     expect(screen.getByText(/[1-9]\d* saved substitutions/)).toBeVisible();
+    expect(screen.getByText("Halftime keeper rotation saved")).toBeVisible();
   });
 
   it("keeps the plan open when the board refuses to start it", async () => {

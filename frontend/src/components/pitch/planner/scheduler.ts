@@ -13,8 +13,8 @@ import {
 } from "./analysis";
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
-import { isPlanPlayableFromPlayers } from "./validation";
-import { type AutoSubAdvancedOverrides } from "./advancedOverrides";
+import { isPlanPlayableFromPlayers, planHonoursSettings } from "./validation";
+import type { AutoSubAdvancedOverrides, AutoSubPlanSettings } from "./advancedOverrides";
 import { buildPracticalModePlan } from "./practicalMode";
 import { buildFairnessModePlan } from "./fairnessMode";
 import {
@@ -190,26 +190,28 @@ export function createSubPlan(
   maxSpreadMinutes: number = 5,
   advancedOverrides: AutoSubAdvancedOverrides = {}
 ): SubstitutionEvent[] {
-  const run = (speed: number, overrides: AutoSubAdvancedOverrides) =>
-    createSubPlanInternal(
-      playerData,
-      teamSize,
-      halfDurationSeconds,
-      speed,
-      disablePositionSwaps,
-      disableBatchSubs,
-      rotateGkAtHalftime,
-      startElapsedSeconds,
-      startHalf,
-      preferredSecondHalfGkId,
-      maxSpreadMinutes,
-      overrides,
+  const settings: AutoSubPlanSettings = {
+    rotationSpeed: rotationSpeedInput, disablePositionSwaps, disableBatchSubs,
+    rotateGkAtHalftime, preferredSecondHalfGkId, maxSpreadMinutes, advancedOverrides,
+  };
+  const playable = (candidate: SubstitutionEvent[]) =>
+    planHonoursSettings(playerData, candidate, halfDurationSeconds, settings, startHalf, startElapsedSeconds);
+  const run = (speed: number, overrides: AutoSubAdvancedOverrides) => {
+    const candidate = createSubPlanInternal(
+      playerData, teamSize, halfDurationSeconds, speed, disablePositionSwaps,
+      disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf,
+      preferredSecondHalfGkId, maxSpreadMinutes, overrides,
     );
+    return planHonoursSettings(
+      playerData, candidate, halfDurationSeconds,
+      { ...settings, rotationSpeed: speed, advancedOverrides: overrides }, startHalf, startElapsedSeconds,
+    ) ? candidate : [];
+  };
 
   const plan = run(rotationSpeedInput, advancedOverrides);
   const speed = normalizeRotationSpeed(rotationSpeedInput);
   // Only Standard (speed 1) carries the "always fewer subs" promise.
-  if (speed !== 1 || standardCalmnessReentryGuard || plan.length === 0) return plan;
+  if (speed !== 1 || disableBatchSubs || standardCalmnessReentryGuard || plan.length === 0) return plan;
 
   standardCalmnessReentryGuard = true;
   try {
@@ -222,14 +224,14 @@ export function createSubPlan(
     const capSeconds = Math.max(0, maxSpreadMinutes) * 60;
     const qualifying: SubstitutionEvent[][] = [];
     const consider = (candidate: SubstitutionEvent[] | null) => {
-      if (!candidate || !isPlanPlayableFromPlayers(playerData, candidate, halfDurationSeconds)) return;
+      if (!candidate?.length || !playable(candidate)) return;
       if (countSubstitutionWindows(candidate, halfDurationSeconds) >= frequentWindows) return;
       if (candidate.length > frequentReference.length) return;
       if (calculatePlanSpread(
         playerData,
         candidate,
         halfDurationSeconds,
-        rotateGkAtHalftime,
+        rotateGkAtHalftime, startHalf, startElapsedSeconds,
       ) > capSeconds) return;
       qualifying.push(candidate);
     };
@@ -253,8 +255,7 @@ export function createSubPlan(
       capSeconds,
     ));
 
-    let best = isPlanPlayableFromPlayers(playerData, plan, halfDurationSeconds)
-      ? plan : frequentReference;
+    let best = plan;
     for (const floorSec of STANDARD_CALMDOWN_FLOORS_SEC) {
       if (floorSec > halfDurationSeconds) break;
       const calmer = run(1, {
@@ -265,7 +266,7 @@ export function createSubPlan(
           advancedOverrides.standardTargetIntervalSec ?? floorSec + 120,
         ),
       });
-      if (calmer.length === 0 || !isPlanPlayableFromPlayers(playerData, calmer, halfDurationSeconds)) continue;
+      if (!calmer.length || !playable(calmer)) continue;
       if (calmer.length < best.length) best = calmer;
       consider(calmer);
       consider(compactOneSubstitutionWindow(
@@ -287,8 +288,8 @@ export function createSubPlan(
         return countSubstitutionWindows(left, halfDurationSeconds) -
           countSubstitutionWindows(right, halfDurationSeconds) ||
           left.length - right.length ||
-          calculatePlanSpread(playerData, left, halfDurationSeconds, rotateGkAtHalftime) -
-          calculatePlanSpread(playerData, right, halfDurationSeconds, rotateGkAtHalftime);
+          calculatePlanSpread(playerData, left, halfDurationSeconds, rotateGkAtHalftime, startHalf, startElapsedSeconds) -
+          calculatePlanSpread(playerData, right, halfDurationSeconds, rotateGkAtHalftime, startHalf, startElapsedSeconds);
       })[0];
     }
     return best;
@@ -354,6 +355,10 @@ function createSubPlanInternal(
     return (priorityRank.get(a) ?? Number.MAX_SAFE_INTEGER) - (priorityRank.get(b) ?? Number.MAX_SAFE_INTEGER);
   };
   const plan: SubstitutionEvent[] = [];
+  const settings: AutoSubPlanSettings = {
+    rotationSpeed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime,
+    preferredSecondHalfGkId, maxSpreadMinutes, advancedOverrides,
+  };
 
   if (!playerData || playerData.length === 0 || teamSize <= 0 || halfDurationSeconds <= 0) {
     return [];
@@ -366,7 +371,7 @@ function createSubPlanInternal(
   );
 
   const playersOnPitch = playerData.filter(p => p.position !== null);
-  const benchPlayers = playerData.filter(p => p.position === null);
+  const benchPlayers = playerData.filter(p => p.position === null && !p.isInjured);
 
   if (benchPlayers.length === 0) return [];
 
@@ -400,11 +405,12 @@ function createSubPlanInternal(
   // Determine whether the starting GK will be rotated out at halftime — if so,
   // they need to be eligible for H2 outfield rotation, otherwise they sit the
   // entire 2nd half (e.g. starting GK gets 50% while everyone else gets 67–83%).
-  const startingGkWillRotate = !!(rotateGkAtHalftime && gkOnPitch && startHalf === 1);
+  const startingGkWillRotate = !!(gkOnPitch && halftimeGkIn);
   const startingGkCanPlayOutfield = !!gkOnPitch;
   const includeStartingGkInRotation = startingGkWillRotate && startingGkCanPlayOutfield;
 
   const outfieldPlayers = playerData.filter(p => {
+    if (p.isInjured && p.position === null) return false;
     if (p.currentPitchPosition === "GK") {
       // Include the starting GK in the rotation pool so they can come on as
       // an outfielder in the 2nd half after the halftime GK swap.
@@ -423,7 +429,7 @@ function createSubPlanInternal(
   });
 
   if (outfieldOnBench.length === 0) {
-    if (rotateGkAtHalftime && gkOnBench && gkOnPitch) {
+    if (halftimeGkIn?.id === gkOnBench?.id && gkOnBench && gkOnPitch) {
       plan.push({
         time: 0,
         half: 2,
@@ -452,7 +458,7 @@ function createSubPlanInternal(
   // as an outfielder at HT. The generic planner tends to drift here because it
   // protects GK continuity and starts H2 with the 1H GK still benched.
   const oneBenchHalftimeGkExactEligible =
-    priorityOrder.length === 0 &&
+    priorityOrder.length === 0 && !disableBatchSubs &&
     rotateGkAtHalftime &&
     !!gkOnPitch &&
     !!halftimeGkIn &&
@@ -593,7 +599,9 @@ function createSubPlanInternal(
       benchId = outgoing.id;
     }
 
-    return exactPlan;
+    if (planHonoursSettings(playerData, exactPlan, halfDurationSeconds, settings, startHalf, startElapsedSeconds)) {
+      return exactPlan;
+    }
   }
 
   // ===========================================================================
@@ -604,7 +612,7 @@ function createSubPlanInternal(
   // ===========================================================================
   if (rotationSpeed === 1) {
     return buildPracticalModePlan({
-      playerData, teamSize, halfDurationSeconds, rotationSpeed,
+      playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
       disableBatchSubs, rotateGkAtHalftime, startHalf, clampedStartElapsed,
       startElapsedSeconds, maxSpreadMinutes, eff, priorityOrder,
       priorityTargetBiasSeconds, priorityPullOffCompare, priorityBringOnCompare,
@@ -617,7 +625,7 @@ function createSubPlanInternal(
   // BALANCED / FREQUENT MODES — fairness-driven planner below.
   // ===========================================================================
   return buildFairnessModePlan({
-    playerData, teamSize, halfDurationSeconds, rotationSpeed,
+    playerData, teamSize, halfDurationSeconds, rotationSpeed, settings,
     disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime, startHalf,
     clampedStartElapsed, startElapsedSeconds, maxSpreadMinutes, eff,
     priorityOrder, priorityTargetBiasSeconds,

@@ -26,3 +26,14 @@ export const ADV_DEFAULTS = {
   minShiftSeconds: 180,
   halftimeGuardSeconds: 180,
 } as const;
+
+/** Settings of the active rotation, including the selections made in Setup. */
+export interface AutoSubPlanSettings {
+  rotationSpeed: number;
+  disableBatchSubs: boolean;
+  disablePositionSwaps: boolean;
+  rotateGkAtHalftime: boolean;
+  preferredSecondHalfGkId?: string;
+  maxSpreadMinutes: number;
+  advancedOverrides?: AutoSubAdvancedOverrides;
+}

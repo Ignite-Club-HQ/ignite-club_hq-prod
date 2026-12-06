@@ -1,3 +1,4 @@
+import type { AutoSubPlanSettings } from "../planner/advancedOverrides";
 import { Dispatch, MutableRefObject, SetStateAction, useCallback, useEffect, useMemo, useState } from "react";
 import type { Player, SubstitutionEvent, TeamSize } from "../types";
 import type { PitchPosition } from "../PositionBadge";
@@ -18,6 +19,7 @@ interface UsePitchBoardFillInArgs {
   players: Player[];
   setPlayers: Dispatch<SetStateAction<Player[]>>;
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   setAutoSubPlan: Dispatch<SetStateAction<SubstitutionEvent[]>>;
   autoSubActive: boolean;
   handleCancelAutoSubPlan: () => void;
@@ -49,6 +51,7 @@ export function usePitchBoardFillIn({
   players,
   setPlayers,
   autoSubPlan,
+  autoSubPlanSettings,
   setAutoSubPlan,
   autoSubActive,
   handleCancelAutoSubPlan,
@@ -117,7 +120,8 @@ export function usePitchBoardFillIn({
           currentElapsed,
           currentHalf,
           anchor,
-          rotateGkAtHalftime
+          rotateGkAtHalftime,
+          autoSubPlanSettings,
         );
 
         const finalPlan = recalculated.length > 0
@@ -130,7 +134,7 @@ export function usePitchBoardFillIn({
         });
       }
     },
-    [readOnly, toast, players, autoSubPlan, teamSize, rotateGkAtHalftime, setPlayers, setAutoSubPlan, gameTimerRef]
+    [readOnly, toast, players, autoSubPlan, teamSize, rotateGkAtHalftime, autoSubPlanSettings, setPlayers, setAutoSubPlan, gameTimerRef]
   );
 
   const handleRemoveFillInPlayer = useCallback(
