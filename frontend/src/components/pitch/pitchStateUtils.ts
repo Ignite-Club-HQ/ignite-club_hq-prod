@@ -1,4 +1,5 @@
 import { createSubPlan } from "./planner/scheduler";
+import { overridesForReplan } from "./planner/practicalSchedule";
 import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
 import {
   PitchBoardState,
@@ -237,13 +238,14 @@ export const recalculateRemainingPlan = (
   skippedSub: SubstitutionEvent,
   rotateGkAtHalftime: boolean = true,
   settings?: AutoSubPlanSettings,
+  history: SubstitutionEvent[] = [],
 ): SubstitutionEvent[] => {
   if (settings) {
     return createSubPlan(
       currentPlayers, teamSize, halfDurationSeconds, settings.rotationSpeed,
       settings.disablePositionSwaps, settings.disableBatchSubs, settings.rotateGkAtHalftime,
       currentElapsedSeconds, currentHalf, settings.preferredSecondHalfGkId,
-      settings.maxSpreadMinutes, settings.advancedOverrides,
+      settings.maxSpreadMinutes, overridesForReplan(settings, history, halfDurationSeconds),
     );
   }
 
@@ -623,15 +625,26 @@ export const recalculateRemainingPlanTeamAware = (
   skippedSub: SubstitutionEvent,
   rotateGkAtHalftime: boolean = true,
   settings?: AutoSubPlanSettings,
+  history: SubstitutionEvent[] = [],
 ): SubstitutionEvent[] => {
   const hasTeamSides = currentPlayers.some(p => p.teamSide === "a" || p.teamSide === "b");
   
   if (!hasTeamSides) {
     return recalculateRemainingPlan(
-      currentPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf, skippedSub, rotateGkAtHalftime, settings
+      currentPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf, skippedSub, rotateGkAtHalftime, settings, history
     );
   }
   
+  if (settings?.advancedOverrides?.practicalSchedule) {
+    settings = {
+      ...settings,
+      advancedOverrides: {
+        ...settings.advancedOverrides,
+        practicalSchedule: { ...settings.advancedOverrides.practicalSchedule, sharedCadence: true },
+      },
+    };
+  }
+
   // Split by team and recalculate independently
   const teamAPlayers = currentPlayers.filter(p => p.teamSide === "a");
   const teamBPlayers = currentPlayers.filter(p => p.teamSide === "b");
@@ -643,7 +656,7 @@ export const recalculateRemainingPlanTeamAware = (
     ? recalculateRemainingPlan(
         teamAPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf,
         skippedTeam === "a" ? skippedSub : { ...skippedSub, executed: true }, // Only apply skip context to correct team
-        rotateGkAtHalftime, settings,
+        rotateGkAtHalftime, settings, history,
       )
     : [];
   
@@ -651,7 +664,7 @@ export const recalculateRemainingPlanTeamAware = (
     ? recalculateRemainingPlan(
         teamBPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf,
         skippedTeam === "b" ? skippedSub : { ...skippedSub, executed: true },
-        rotateGkAtHalftime, settings && { ...settings, preferredSecondHalfGkId: undefined },
+        rotateGkAtHalftime, settings && { ...settings, preferredSecondHalfGkId: undefined }, history,
       )
     : [];
   

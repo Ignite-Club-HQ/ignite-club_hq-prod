@@ -811,6 +811,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
             { ...sub, executed: true, skipped: true },
             true,
             pitchState.autoSubPlanSettings,
+            updatedPlan,
           );
 
           const executedSubs = updatedPlan.filter(s => s.executed);
@@ -866,6 +867,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           { ...sub, executed: true },
           true,
           pitchState.autoSubPlanSettings,
+          updatedPlan,
         );
         const executedSubs = updatedPlan.filter(s => s.executed);
 
@@ -930,6 +932,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           { ...sub, executed: true, skipped: true },
           true,
           pitchState.autoSubPlanSettings,
+          updatedPlan,
         );
 
         const executedSubs = updatedPlan.filter(s => s.executed);

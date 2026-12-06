@@ -63,7 +63,7 @@ describe("pitchboard fill-in lifecycle", () => {
     act(() => result.current.handleAddFillInPlayer({ name: "Late Guest", positions: ["MID"] }));
     expect(mocks.recalculate).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ name: "Late Guest", isFillIn: true })]),
-      7, 1200, 240, 1, plannedSub, true, autoSubPlanSettings,
+      7, 1200, 240, 1, plannedSub, true, autoSubPlanSettings, [plannedSub],
     );
     expect(args.setAutoSubPlan).toHaveBeenCalledWith(repaired);
     expect(args.handleCancelAutoSubPlan).not.toHaveBeenCalled();

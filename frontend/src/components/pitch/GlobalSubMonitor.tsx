@@ -1144,7 +1144,7 @@ export default function GlobalSubMonitor() {
 
           if (futureSubsExist) {
                 // Simulate currentDueSubs on the players array using shared helper
-                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
+                const { updatedPlayers: simulatedPlayers, executedSubKeys: simulatedKeys } = executeSubstitutionWindows(currentDueSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
                 const existingFutureSubs = updatedPlan.filter(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
 
                 const recalculated = recalculateRemainingPlan(
@@ -1156,6 +1156,7 @@ export default function GlobalSubMonitor() {
                   latestMissedSub,
                   true,
                   pitchState.autoSubPlanSettings,
+                  markSubsExecuted(updatedPlan, simulatedKeys),
                 );
 
                 // Safety guard: preserve existing future subs if recalculation shrinks the plan
@@ -1389,6 +1390,7 @@ export default function GlobalSubMonitor() {
           { ...pendingAutoSub, executed: true },
           true,
           pitchState.autoSubPlanSettings,
+          finalPlan,
         );
         // Safety guard: don't let recalculation wipe the plan
         if (recalculated.length > 0 || remainingSubs.length === 0) {
@@ -1467,6 +1469,7 @@ export default function GlobalSubMonitor() {
           pendingAutoSub,
           true,
           pitchState.autoSubPlanSettings,
+          updatedPlan,
         );
 
         if (settings) {

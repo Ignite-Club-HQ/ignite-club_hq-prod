@@ -19,6 +19,12 @@ export interface AutoSubAdvancedOverrides {
   playerPriorityOrder?: string[];
   /** Make listed player positions mandatory for automatic substitutions. */
   restrictToPreferredPositions?: boolean;
+  /** The coach's stoppage budget for a generated plan. */
+  practicalSchedule?: {
+    extraStoppage?: boolean;
+    completedWindows?: number[];
+    sharedCadence?: boolean;
+  };
 }
 
 export const ADV_DEFAULTS = {

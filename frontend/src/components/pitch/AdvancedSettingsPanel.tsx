@@ -88,7 +88,7 @@ export function AdvancedSettingsPanel({
     .filter(k => overrides[k] !== undefined).length;
 
   const positionRestrictionId = useId();
-  const set = (key: Exclude<keyof AutoSubAdvancedOverrides, "playerPriorityOrder" | "restrictToPreferredPositions">, next: number | undefined) => {
+  const set = (key: Exclude<keyof AutoSubAdvancedOverrides, "playerPriorityOrder" | "restrictToPreferredPositions" | "practicalSchedule">, next: number | undefined) => {
     if (readOnly) return;
     const merged: AutoSubAdvancedOverrides = { ...overrides };
     if (next === undefined) delete merged[key];
@@ -154,7 +154,7 @@ export function AdvancedSettingsPanel({
             </p>
             <NumberRow
               label="Fairer minutes vs fewer stoppages"
-              hint="Lower = more substitution moments and fairer minutes. Higher = fewer interruptions but a wider playing-time spread."
+              hint="Increase this to reduce Standard’s stoppage budget further."
               value={v.standardTargetIntervalSec}
               defaultValue={ADV_DEFAULTS.standardTargetIntervalSec}
               min={180} max={900} step={30}
@@ -163,7 +163,7 @@ export function AdvancedSettingsPanel({
             />
             <NumberRow
               label="Max playing-time spread"
-              hint="The biggest acceptable gap between your most-played and least-played outfielder by full-time. Tighter = fairer minutes but more subs."
+              hint="The target gap between the most and least playing time among players who rotate."
               value={v.maxSpreadOverrideSec}
               defaultValue={defaultMaxSpreadSec}
               min={120} max={720} step={30}
@@ -190,7 +190,7 @@ export function AdvancedSettingsPanel({
               hint="Applies only when Frequent mode is selected. Lower = more rotations, busier match flow."
               value={v.frequentIntervalFloorSec}
               defaultValue={ADV_DEFAULTS.frequentIntervalFloorSec}
-              min={60} max={420} step={15}
+              min={120} max={420} step={15}
               disabled={readOnly}
               onChange={(n) => set("frequentIntervalFloorSec", n)}
             />
@@ -205,7 +205,7 @@ export function AdvancedSettingsPanel({
               hint="Lower = players can come off sooner so minutes balance faster. Higher = no cameo shifts but a wider playing-time spread."
               value={v.minShiftSeconds}
               defaultValue={ADV_DEFAULTS.minShiftSeconds}
-              min={60} max={360} step={15}
+              min={120} max={360} step={15}
               disabled={readOnly}
               onChange={(n) => set("minShiftSeconds", n)}
             />
@@ -217,7 +217,7 @@ export function AdvancedSettingsPanel({
             </p>
             <NumberRow
               label="Allow halftime subs vs keep halftime clean"
-              hint="Lower = subs can land near the halftime whistle. Higher = halftime stays untouched but rotations may shift earlier or later."
+              hint="Space in-play substitutions away from halftime. Changes at halftime remain available."
               value={v.halftimeGuardSeconds}
               defaultValue={ADV_DEFAULTS.halftimeGuardSeconds}
               min={0} max={420} step={15}

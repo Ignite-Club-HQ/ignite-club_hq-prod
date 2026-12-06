@@ -1,3 +1,4 @@
+import { AUTOMATIC_SPREAD_TARGET, resolveSpreadTarget } from "./planner/practicalSchedule";
 import { useState, useRef, useEffect, useCallback, useMemo, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
@@ -193,7 +194,7 @@ const PitchBoardLoading = ({ message = "Loading..." }: { message?: string }) => 
   </div>
 );
 
-function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs = false, initialRotationSpeed = 1, initialDisablePositionSwaps = false, initialDisableBatchSubs = false, initialRotateGkAtHalftime = true, initialMinutesPerHalf = 10, initialMaxSpreadMinutes = 5, initialTeamSize, initialFormation, readOnly = false, isSubsManager = false, initialLinkedEventId, initialShowMatchHeader = true, initialShowLineupPicker = true, miniLeagueTeams, onUnlinkEvent }: PitchBoardProps) {
+function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs = false, initialRotationSpeed = 1, initialDisablePositionSwaps = false, initialDisableBatchSubs = false, initialRotateGkAtHalftime = true, initialMinutesPerHalf = 10, initialMaxSpreadMinutes = AUTOMATIC_SPREAD_TARGET, initialTeamSize, initialFormation, readOnly = false, isSubsManager = false, initialLinkedEventId, initialShowMatchHeader = true, initialShowLineupPicker = true, miniLeagueTeams, onUnlinkEvent }: PitchBoardProps) {
   const { toast } = useToast();
   const { user, loading: authLoading } = useAuth();
   const icp = resolveAuthBackend() === 'icp';
@@ -860,9 +861,9 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
 
   const fallbackPlanSettings = useMemo(() => ({
     rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
-    preferredSecondHalfGkId, maxSpreadMinutes,
+    preferredSecondHalfGkId, maxSpreadMinutes: resolveSpreadTarget(maxSpreadMinutes, minutesPerHalf),
   }), [rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
-    preferredSecondHalfGkId, maxSpreadMinutes]);
+    preferredSecondHalfGkId, maxSpreadMinutes, minutesPerHalf]);
 
   // ── Auto-sub hook (centralizes plan state & handlers) ──
   const {

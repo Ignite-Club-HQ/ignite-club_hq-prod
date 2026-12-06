@@ -16,6 +16,7 @@ import {
 import { buildSubWindows } from "./windows";
 import { ensureNoStarvedPlayers } from "./standardMode";
 import { isPlanPlayableFromPlayers, planHonoursSettings } from "./validation";
+import { buildPracticalRotation } from "./practicalRotation";
 import type { AutoSubAdvancedOverrides, AutoSubPlanSettings } from "./advancedOverrides";
 import { buildPracticalModePlan } from "./practicalMode";
 import { buildFairnessModePlan } from "./fairnessMode";
@@ -219,6 +220,7 @@ export function createSubPlan(
   };
 
   const plan = run(rotationSpeedInput, advancedOverrides);
+  if (advancedOverrides.practicalSchedule) return plan;
   if (speed === 1 && disableBatchSubs && advancedOverrides.restrictToPreferredPositions &&
     !advancedOverrides.playerPriorityOrder?.length) {
     // If both modes need the same stoppages, retain Standard's cadence and
@@ -433,6 +435,13 @@ function createSubPlanInternal(
 
   if (advancedOverrides.restrictToPreferredPositions && halftimeGkIn && !prefersPitchPosition(halftimeGkIn, "GK")) {
     return [];
+  }
+
+  if (advancedOverrides.practicalSchedule) {
+    return buildPracticalRotation(
+      playerData, halfDurationSeconds, startHalf,
+      Math.max(0, Math.min(startElapsedSeconds, halfDurationSeconds)), halftimeGkIn, settings,
+    );
   }
 
   // Determine whether the starting GK will be rotated out at halftime — if so,
@@ -685,15 +694,18 @@ export function createMiniLeagueSubPlan(
   maxSpreadMinutes: number = 5,
   advancedOverrides: AutoSubAdvancedOverrides = {}
 ): SubstitutionEvent[] {
+  const overrides = advancedOverrides.practicalSchedule
+    ? { ...advancedOverrides, practicalSchedule: { ...advancedOverrides.practicalSchedule, sharedCadence: true } }
+    : advancedOverrides;
   const teamAPlayers = players.filter(p => p.teamSide === "a");
   const teamBPlayers = players.filter(p => p.teamSide === "b");
 
   const planA = teamAPlayers.length > 0
-    ? createSubPlan(teamAPlayers, teamSize, halfDurationSeconds, rotationSpeed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf, preferredSecondHalfGkId, maxSpreadMinutes, advancedOverrides)
+    ? createSubPlan(teamAPlayers, teamSize, halfDurationSeconds, rotationSpeed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf, preferredSecondHalfGkId, maxSpreadMinutes, overrides)
     : [];
 
   const planB = teamBPlayers.length > 0
-    ? createSubPlan(teamBPlayers, teamSize, halfDurationSeconds, rotationSpeed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf, undefined, maxSpreadMinutes, advancedOverrides)
+    ? createSubPlan(teamBPlayers, teamSize, halfDurationSeconds, rotationSpeed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, startElapsedSeconds, startHalf, undefined, maxSpreadMinutes, overrides)
     : [];
 
   // Merge and sort by half then time

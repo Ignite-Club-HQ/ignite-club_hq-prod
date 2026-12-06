@@ -1,16 +1,17 @@
 import { POSITION_LABELS } from "./PositionBadge";
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Clock, Play, AlertTriangle, Loader2, X, ChevronDown, RotateCcw, Sliders, GripVertical, Info } from "lucide-react";
+import { Clock, Play, AlertTriangle, Loader2, X, ChevronDown, RotateCcw, Sliders, GripVertical } from "lucide-react";
+import { AUTOMATIC_SPREAD_TARGET, ordinaryWindows, overridesForReplan, resolveSpreadTarget } from "./planner/practicalSchedule";
 import { PlanStatusCard, PlanModeToggles } from "./PlanForecastSummary";
 import { SortablePlayerMinutesRow, type PlayerTimeForecast } from "./PlayerMinutesPresentation";
 import { cn } from "@/lib/utils";
 import SubPlanEditor from "./SubPlanEditor";
 import { AdvancedSettingsPanel } from "./AdvancedSettingsPanel";
-import { ADV_DEFAULTS, type AutoSubAdvancedOverrides, type AutoSubPlanSettings } from "./planner/advancedOverrides";
+import type { AutoSubAdvancedOverrides, AutoSubPlanSettings } from "./planner/advancedOverrides";
 import {
   calculateTimeForecasts,
   inferredPitchPosition,
@@ -76,9 +77,7 @@ interface AutoSubPlanDialogProps {
   disablePositionSwaps?: boolean; // When true, skip position swaps in auto generation
   disableBatchSubs?: boolean; // When true, only do one sub at a time
   rotateGkAtHalftime?: boolean; // When true, swap GK at halftime
-  /** Max acceptable playing-time spread (minutes). Planner stays in queue
-   *  (FIFO) order while projected spread is within this cap; once projected
-   *  to exceed it, fairness overrides queue. Defaults to 5 minutes. */
+  /** Playing-time target in minutes. Zero derives the target from match length. */
   maxSpreadMinutes?: number;
   currentElapsedSeconds?: number; // Current game elapsed seconds (for mid-game start)
   currentHalf?: 1 | 2; // Current half (for mid-game start)
@@ -108,7 +107,7 @@ function DialogInner({
   disablePositionSwaps = false,
   disableBatchSubs = false,
   rotateGkAtHalftime = true,
-  maxSpreadMinutes = 5,
+  maxSpreadMinutes = AUTOMATIC_SPREAD_TARGET,
   currentElapsedSeconds = 0,
   currentHalf = 1,
   preferredSecondHalfGkId,
@@ -149,6 +148,13 @@ function DialogInner({
     ? (hasRemainingPlan ? existingPlan : undefined)
     : (isExistingPlanPlayable ? existingPlan : undefined);
   const [plan, setPlan] = useState<SubstitutionEvent[] | null>(effectiveExistingPlan || null);
+  const [extraStoppage, setExtraStoppage] = useState(false);
+  const [stoppageOption, setStoppageOption] = useState<{
+    standard: SubstitutionEvent[];
+    alternative: SubstitutionEvent[];
+    standardSpread: number;
+    alternativeSpread: number;
+  } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const activeTab: 'forecast' | 'edit' = editMode ? 'edit' : 'forecast';
 
@@ -161,7 +167,10 @@ function DialogInner({
   const ADV_STORAGE_KEY = "autoSubPlan.advancedOverrides.v2";
   const [localOverrides, setLocalOverrides] = useState<AutoSubAdvancedOverrides>(() => {
     if (advancedOverrides) return {};
-    if (savedPlanSettings) return savedPlanSettings.advancedOverrides ?? {};
+    if (savedPlanSettings) {
+      const { practicalSchedule: _schedule, ...coachOverrides } = savedPlanSettings.advancedOverrides ?? {};
+      return coachOverrides;
+    }
     try {
       if (typeof window !== "undefined") {
         // One-time cleanup of the v1 key (priority-toggle leftovers).
@@ -183,9 +192,6 @@ function DialogInner({
   const normalizedPropMode: 1 | 2 = rotationSpeed === 1 ? 1 : 2;
   const [rotationSpeedOverride, setRotationSpeedOverride] = useState<1 | 2>(normalizedPropMode);
   const effectiveRotationSpeed: 1 | 2 = rotationSpeedOverride;
-  // Snapshot of plan metrics from BEFORE the coach applied any priority, so
-  // the impact preview can show before→after diffs.
-  const baselineMetricsRef = useRef<{ totalSubs: number; spreadMin: number; shortShifts: number; hasHalftimeClash: boolean } | null>(null);
   const [showAllMinutes, setShowAllMinutes] = useState(true);
   const [showTimelinePreview, setShowTimelinePreview] = useState(true);
   // Fairness simulator: lazily computed on coach demand so the dialog stays
@@ -238,19 +244,20 @@ function DialogInner({
   // Effective max-spread: panel override (in seconds) wins over the prop.
   const effectiveMaxSpreadMinutes = effectiveOverrides.maxSpreadOverrideSec !== undefined
     ? effectiveOverrides.maxSpreadOverrideSec / 60
-    : maxSpreadMinutes;
+    : resolveSpreadTarget(maxSpreadMinutes, minutesPerHalf);
 
-  const planningOverrides: AutoSubAdvancedOverrides = playerPriority?.length
-    ? { ...effectiveOverrides, playerPriorityOrder: playerPriority }
-    : effectiveOverrides;
-  const planSettings = (speed: number): AutoSubPlanSettings => ({
+  const planSettings = (speed: number, extra = false): AutoSubPlanSettings => ({
     rotationSpeed: speed,
     disablePositionSwaps,
     disableBatchSubs,
     rotateGkAtHalftime,
     preferredSecondHalfGkId,
     maxSpreadMinutes: effectiveMaxSpreadMinutes,
-    advancedOverrides: planningOverrides,
+    advancedOverrides: {
+      ...effectiveOverrides,
+      ...(playerPriority?.length ? { playerPriorityOrder: playerPriority } : {}),
+      practicalSchedule: { extraStoppage: extra },
+    },
   });
 
   /**
@@ -266,8 +273,9 @@ function DialogInner({
    * caller can mirror those position swaps to the parent's lineup before
    * the plan starts running.
    */
-  const buildPlanFromRoster = (roster: Player[], speed: 1 | 2): { plan: SubstitutionEvent[]; roster: Player[] } => {
+  const buildPlanFromRoster = (roster: Player[], speed: 1 | 2, extra = false): { plan: SubstitutionEvent[]; roster: Player[] } => {
     const halfDurationSeconds = minutesPerHalf * 60;
+    const planningOverrides = overridesForReplan(planSettings(speed, extra), existingPlan ?? [], halfDurationSeconds);
     const make = (rs: Player[]) => miniLeagueTeams
       ? createMiniLeagueSubPlan(rs, teamSize, halfDurationSeconds, speed, disablePositionSwaps!, disableBatchSubs!, rotateGkAtHalftime!, currentElapsedSeconds!, currentHalf!, miniLeagueTeams, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, planningOverrides)
       : createSubPlan(rs, teamSize, halfDurationSeconds, speed, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, planningOverrides);
@@ -300,8 +308,45 @@ function DialogInner({
     return { plan: playable ? generated : [], roster: working };
   };
 
-  const generatePlan = (allPlayers: Player[]) => {
-    return buildPlanFromRoster(allPlayers, effectiveRotationSpeed);
+  const getForecasts = (roster: Player[], candidate: SubstitutionEvent[]) =>
+    calculateTimeForecasts(roster, candidate, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
+
+  const rotationForecast = (forecasts: PlayerTimeForecast[]) => {
+    const rotating = forecasts.filter(f => !f.player.isInjured && f.gkRole !== "full" &&
+      (f.gkRole || f.player.assignedPositions?.length !== 1 || f.player.assignedPositions[0] !== "GK"));
+    const groups = miniLeagueTeams
+      ? [miniLeagueTeams.teamAPlayerIds, miniLeagueTeams.teamBPlayerIds].map(ids => rotating.filter(f => ids.includes(f.player.id)))
+      : [rotating];
+    const spreads = groups.map(group => {
+      const times = group.map(f => f.predictedSeconds);
+      return times.length ? Math.max(...times) - Math.min(...times) : 0;
+    });
+    return {
+      spread: Math.max(...spreads) / 60,
+      minimum: rotating.length ? Math.min(...rotating.map(f => f.predictedSeconds)) : 0,
+    };
+  };
+
+  const generatePlan = (allPlayers: Player[], speed: 1 | 2) => {
+    const standard = buildPlanFromRoster(allPlayers, speed);
+    setExtraStoppage(false);
+    setStoppageOption(null);
+    if (speed !== 1) return standard;
+    const base = rotationForecast(getForecasts(standard.roster, standard.plan));
+    if (base.spread <= effectiveMaxSpreadMinutes) return standard;
+    const alternative = buildPlanFromRoster(allPlayers, speed, true);
+    const optional = rotationForecast(getForecasts(alternative.roster, alternative.plan));
+    const halfSeconds = minutesPerHalf * 60;
+    if (optional.minimum >= base.minimum && base.spread - optional.spread >= 0.5 &&
+      ordinaryWindows(alternative.plan, halfSeconds).length === ordinaryWindows(standard.plan, halfSeconds).length + 1) {
+      setStoppageOption({
+        standard: standard.plan,
+        alternative: alternative.plan,
+        standardSpread: base.spread,
+        alternativeSpread: optional.spread,
+      });
+    }
+    return standard;
   };
   
   // Auto-generate plan on mount AND whenever planner inputs change.
@@ -316,36 +361,34 @@ function DialogInner({
       ? playersOnP.length > 0 && benchP.length > 0
       : playersOnP.length >= teamSize && benchP.length > 0;
     if (!hasEnough) {
+      setStoppageOption(null);
       setIsGenerating(false);
       return;
     }
     setIsGenerating(true);
     const t = setTimeout(() => {
       try {
-        // Preserve the Frequent safeguard for flexible lineups. A deliberate
-        // position restriction may make a reserve ineligible in either mode.
-        let frequentNotViable = false;
-        if (!strictPositions) {
-          const frequentProbe = miniLeagueTeams
-            ? createMiniLeagueSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, miniLeagueTeams, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides)
-            : createSubPlan(players, teamSize, minutesPerHalf * 60, 2, disablePositionSwaps, disableBatchSubs, rotateGkAtHalftime, currentElapsedSeconds, currentHalf, preferredSecondHalfGkId, effectiveMaxSpreadMinutes, effectiveOverrides);
-          const probeForecast = calculateTimeForecasts(players, frequentProbe, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
-          frequentNotViable = probeForecast.some(f => f.gkRole !== "full" && f.predictedSeconds === 0);
-        }
+        const generated = generatePlan(players, effectiveRotationSpeed);
+        const frequentNotViable = effectiveRotationSpeed === 2 && !strictPositions &&
+          getForecasts(generated.roster, generated.plan).some(f => !f.player.isInjured &&
+            f.gkRole !== "full" && f.predictedSeconds === 0 &&
+            (f.player.assignedPositions?.length !== 1 || f.player.assignedPositions[0] !== "GK"));
         setFrequentBlocked(frequentNotViable);
-
-        if (frequentNotViable && effectiveRotationSpeed === 2) {
-          setRotationSpeedOverride(1);
-          setFrequentFallbackNotice(`Frequent rotation isn't possible with this squad and match length — every player would need a turn but the rotation can't fit them all. Standard rotation is being used instead.`);
-          const { plan: standardPlan, roster: standardRoster } = buildPlanFromRoster(players, 1);
-          setEffectivePlayers(standardRoster);
-          setPlan(standardPlan);
-        } else {
-          if (!frequentNotViable) setFrequentFallbackNotice(null);
-          const { plan: nextPlan, roster: nextRoster } = generatePlan(players);
-          setEffectivePlayers(nextRoster);
-          setPlan(nextPlan);
+        if (frequentNotViable) {
+          const standard = generatePlan(players, 1);
+          if (rotationForecast(getForecasts(standard.roster, standard.plan)).minimum >
+            rotationForecast(getForecasts(generated.roster, generated.plan)).minimum) {
+            setRotationSpeedOverride(1);
+            setFrequentFallbackNotice("Standard rotation gives more players a turn with this lineup.");
+            setEffectivePlayers(standard.roster);
+            setPlan(standard.plan);
+            return;
+          }
+          setFrequentBlocked(false);
         }
+        if (effectiveRotationSpeed === 2) setFrequentFallbackNotice(null);
+        setEffectivePlayers(generated.roster);
+        setPlan(generated.plan);
       } catch (error) {
         console.error("Error auto-generating plan:", error);
         setPlan([]);
@@ -428,7 +471,7 @@ function DialogInner({
     // Use setTimeout to allow UI to update before heavy computation
     setTimeout(() => {
       try {
-        const { plan: generatedPlan, roster: generatedRoster } = generatePlan(players);
+        const { plan: generatedPlan, roster: generatedRoster } = generatePlan(players, effectiveRotationSpeed);
         console.log("[AutoSubPlan] Generated", generatedPlan.length, "subs", miniLeagueTeams ? "(mini-league per-team)" : "");
         setEffectivePlayers(generatedRoster);
         setPlan(generatedPlan);
@@ -442,7 +485,7 @@ function DialogInner({
   };
   
   const handleStart = () => {
-    if (plan && plan.length > 0 && !isGenerating && (!strictPositions || positionExceptions.length === 0) && onStartPlan(plan, effectivePlayers, planSettings(effectiveRotationSpeed))) {
+    if (plan && plan.length > 0 && !isGenerating && (!strictPositions || positionExceptions.length === 0) && onStartPlan(plan, effectivePlayers, planSettings(effectiveRotationSpeed, extraStoppage))) {
       // If priority bias swapped any starter↔bench positions, push the new
       // lineup back to the parent so the pitch matches the plan that's
       // about to run.
@@ -586,35 +629,30 @@ function DialogInner({
               </p>
 
               {(() => {
-                const autoFair = calculateFairnessReport(effectivePlayers, plan, minutesPerHalf, currentHalf, currentElapsedSeconds);
-                const halfSec = minutesPerHalf * 60;
-                const guard = effectiveOverrides.halftimeGuardSeconds ?? ADV_DEFAULTS.halftimeGuardSeconds;
-                const hasHalftimeClash = plan.some(ev => {
-                  const distFromHt = ev.half === 1 ? halfSec - ev.time : ev.time;
-                  return distFromHt < guard;
-                });
-                const rotation = forecasts.filter(f => !f.player.isInjured && f.gkRole !== "full" &&
-                  (f.gkRole || f.player.assignedPositions?.length !== 1 || f.player.assignedPositions[0] !== "GK"));
-                const spreadFor = (group: typeof rotation) => {
-                  const totals = group.map(f => f.predictedSeconds);
-                  return totals.length ? (Math.max(...totals) - Math.min(...totals)) / 60 : 0;
-                };
-                const spreadMin = miniLeagueTeams
-                  ? Math.max(...[miniLeagueTeams.teamAPlayerIds, miniLeagueTeams.teamBPlayerIds]
-                    .map(ids => spreadFor(rotation.filter(f => ids.includes(f.player.id)))))
-                  : spreadFor(rotation);
+                const spreadMin = rotationForecast(forecasts).spread;
+                const stoppages = ordinaryWindows(plan, minutesPerHalf * 60).length;
                 return (
                   <>
                     <PlanStatusCard
-                      totalSubs={autoFair.totalSubs}
+                      totalSubs={plan.filter(move => !move.executed && !move.skipped).length}
                       spreadMin={spreadMin}
-                      shortShifts={autoFair.totalShortShifts}
-                      hasHalftimeClash={hasHalftimeClash}
+                      targetMinutes={effectiveMaxSpreadMinutes}
+                      stoppages={stoppages}
                     />
-                    {plan.length > 0 && spreadMin > effectiveMaxSpreadMinutes && (
-                      <p role="status" className="mb-2 text-xs text-muted-foreground">
-                        This plan has a {spreadMin.toFixed(1)} min spread. Target is {effectiveMaxSpreadMinutes.toFixed(1)} min.
-                      </p>
+                    <p role="status" className="mb-2 text-xs text-muted-foreground">
+                      Playing-time target {effectiveMaxSpreadMinutes.toFixed(1)} min
+                    </p>
+                    {stoppageOption && effectiveRotationSpeed === 1 && (
+                      <div className="rounded-md border border-border p-2.5 text-xs">
+                        <p>One extra in-play stoppage reduces the spread from {stoppageOption.standardSpread.toFixed(1)} to {stoppageOption.alternativeSpread.toFixed(1)} min.</p>
+                        <Button type="button" variant="outline" size="sm" className="mt-2"
+                          onClick={() => {
+                            setPlan(extraStoppage ? stoppageOption.standard : stoppageOption.alternative);
+                            setExtraStoppage(!extraStoppage);
+                          }}>
+                          {extraStoppage ? "Keep Standard schedule" : "Use one extra stoppage"}
+                        </Button>
+                      </div>
                     )}
                     <PlanModeToggles
                       activeMode={effectiveRotationSpeed}
@@ -628,20 +666,6 @@ function DialogInner({
                         <span>{frequentFallbackNotice}</span>
                       </div>
                     )}
-                    {(() => {
-                      if (!rotateGkAtHalftime || !preferredSecondHalfGkId) return null;
-                      if (minutesPerHalf * 60 <= 12 * 60) return null;
-                      const gk2H = players.find(p => p.id === preferredSecondHalfGkId);
-                      if (!gk2H || gk2H.position) return null;
-                      return (
-                        <div className="flex items-start gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-400">
-                          <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-                          <span>
-                            <strong>{gk2H.name}</strong> starts on the bench and is set as 2H GK — extra subs are added so they get outfield minutes in the 1st half. This can widen the minutes spread. Pick a starter as 2H GK for a tighter plan.
-                          </span>
-                        </div>
-                      );
-                    })()}
                   </>
                 );
               })()}
@@ -825,7 +849,7 @@ function DialogInner({
         overrides={effectiveOverrides}
         readOnly={!!advancedOverrides}
         onChange={persistLocal}
-        defaultMaxSpreadMinutes={maxSpreadMinutes}
+        defaultMaxSpreadMinutes={resolveSpreadTarget(maxSpreadMinutes, minutesPerHalf)}
       />
 
       <div className="flex gap-2 justify-end mt-4">
@@ -855,7 +879,7 @@ export default function AutoSubPlanDialog({
   disablePositionSwaps = false,
   disableBatchSubs = false,
   rotateGkAtHalftime = true,
-  maxSpreadMinutes = 5,
+  maxSpreadMinutes = AUTOMATIC_SPREAD_TARGET,
   currentElapsedSeconds = 0,
   currentHalf = 1,
   preferredSecondHalfGkId,

@@ -215,6 +215,7 @@ export function useAutoSubs({
         skippedSub,
         rotateGkAtHalftime,
         autoSubPlanSettings,
+        autoSubPlan,
       );
 
       if (autoSubPlanSettings) {
@@ -243,7 +244,7 @@ export function useAutoSubs({
 
       return recalculated;
     },
-    [teamSize, rotateGkAtHalftime, autoSubPlanSettings]
+    [teamSize, rotateGkAtHalftime, autoSubPlanSettings, autoSubPlan]
   );
 
   // ── Scheduler (clock-driven sub detection + dialog state) ──
@@ -492,6 +493,7 @@ export function useAutoSubs({
       dummySub,
       rotateGkAtHalftime,
       autoSubPlanSettings,
+      autoSubPlan,
     );
 
     const currentRemainingSignature = autoSubPlan
@@ -623,6 +625,7 @@ export function useAutoSubs({
           { ...pendingAutoSub, executed: true },
           rotateGkAtHalftime,
           autoSubPlanSettings,
+          finalPlan,
         );
         const repairedPlan = [...finalPlan.filter(sub => sub.executed), ...recalculated];
         if (recalculated.length > 0 &&
