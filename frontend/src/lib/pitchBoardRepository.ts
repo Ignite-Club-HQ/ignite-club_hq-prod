@@ -74,7 +74,7 @@ export async function notifyIcpSubstitutionDue(teamId: string, eventId: string |
       return fanOutLiveNotifications(ctx, {
         userIds, clubId: recipients.clubId, kind: 'pitch_board_substitution',
         // Child names are PII; the alert carries only the summary.
-        body: 'A planned substitution is due', relatedId: teamId,
+        body: 'A planned substitution is due', relatedId: eventId ? teamId + "\u001f" + eventId : teamId,
         idempotencyKeyPrefix: key,
       });
     },

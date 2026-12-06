@@ -1,4 +1,5 @@
 import Principal "mo:core/Principal";
+import Array "mo:core/Array";
 import Nat16 "mo:core/Nat16";
 import Preview "../NativeChatPreview";
 
@@ -6,6 +7,19 @@ import Preview "../NativeChatPreview";
 persistent actor NativeChatPreviewRelay {
   public shared func read_native_push_access(_who : Principal, scope : Text) : async Bool {
     scope == "preview-fixture"
+  };
+
+  public shared func read_pitch_notice_audience(subject : Principal, club : Text, board : Text, event_id : ?Text, users : [Text]) : async { #Ok : [Text]; #Err : Text } {
+    if (not fixturePitchMember(subject, club) or board != "pitch-fixture-team" or event_id != ?"pitch-fixture-match") return #Err("Pitch Board access required");
+    #Ok(users.filter(func user = user == subject.toText()))
+  };
+
+  public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
+    fixturePitchMember(subject, club)
+  };
+
+  func fixturePitchMember(subject : Principal, club : Text) : Bool {
+    club == "pitch-fixture-club" and subject == Principal.fromBlob("\02\01")
   };
 
   public shared func targets(queue : Principal, user : Text) : async [Preview.Target] {
