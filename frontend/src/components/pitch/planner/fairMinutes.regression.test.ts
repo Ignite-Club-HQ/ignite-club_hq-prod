@@ -71,7 +71,7 @@ describe("coached rotation settings", () => {
   });
 
   it("replans mini-league sides independently at the same clock", () => {
-    const sides = (["a", "b"] as const).map(teamSide => makeRoster(3, 2).map(player => ({
+    const sides: Player[][] = (["a", "b"] as const).map(teamSide => makeRoster(3, 2).map(player => ({
       ...player, id: `${teamSide}-${player.id}`, teamSide,
       minutesPlayed: player.position ? 180 : 0,
     })));
