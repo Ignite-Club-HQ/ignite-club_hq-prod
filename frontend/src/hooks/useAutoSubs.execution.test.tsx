@@ -55,6 +55,7 @@ describe("Pitch Board substitution confirmation", () => {
         getCurrentHalf: () => 1,
         getMinutesPerHalf: () => 20,
         isRunning: () => true,
+        isGameFinished: () => false,
       } as unknown as GameTimerRef },
       onDueWindow,
     }));
