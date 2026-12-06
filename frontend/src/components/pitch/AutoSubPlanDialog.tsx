@@ -20,6 +20,7 @@ import { type PlanFix, buildPlanFixes, pickRecommendedFix } from "./planner/plan
 import { PlanFixSuggestions } from "./PlanFixSuggestions";
 import { FairnessSimulatorPanel } from "./FairnessSimulatorPanel";
 import { isPlanPlayableFromPlayers } from "./planner/validation";
+import { executeSubstitutionWindows } from "./autoSubHelpers";
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, arrayMove, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
@@ -64,7 +65,7 @@ interface AutoSubPlanDialogProps {
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[]) => boolean;
+  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[]) => boolean;
   existingPlan?: SubstitutionEvent[];
   editMode?: boolean;
   rotationSpeed?: number; // 1 = slow, 2 = medium, 3 = fast
@@ -114,7 +115,7 @@ function DialogInner({
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[]) => boolean;
+  onStartPlan: (plan: SubstitutionEvent[], lineup: Player[]) => boolean;
   onClose: () => void;
   existingPlan?: SubstitutionEvent[];
   editMode?: boolean;
@@ -275,7 +276,9 @@ function DialogInner({
       }
     }
 
-    return { plan: make(working), roster: working };
+    const generated = make(working);
+    const playable = executeSubstitutionWindows(generated, working).skippedSubKeys.length === 0;
+    return { plan: playable ? generated : [], roster: working };
   };
 
   const generatePlan = (allPlayers: Player[]) => {
@@ -403,7 +406,7 @@ function DialogInner({
   };
   
   const handleStart = () => {
-    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan)) {
+    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan, effectivePlayers)) {
       // If priority bias swapped any starter↔bench positions, push the new
       // lineup back to the parent so the pitch matches the plan that's
       // about to run.

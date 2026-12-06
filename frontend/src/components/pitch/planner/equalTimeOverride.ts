@@ -1,4 +1,5 @@
 import { buildEqualTimePlan } from "./equalTime";
+import { isPlanPlayableFromPlayers } from "./validation";
 import type {
   EffectivePlannerThresholds,
 } from "./standardMode";
@@ -112,6 +113,7 @@ export function buildEqualTimeOverride<
 
   try {
     const capSeconds = Math.max(0, maxSpreadMinutes) * 60;
+    const currentPlayable = isPlanPlayableFromPlayers(playerData, currentPlan, halfDurationSeconds);
     const currentSpread = calculatePlanSpread(
       playerData,
       currentPlan,
@@ -160,7 +162,7 @@ export function buildEqualTimeOverride<
         preferCompactCycle: rotationSpeed < 2,
       });
       const candidate = result.plan as unknown as S[];
-      if (candidate.length === 0) continue;
+      if (candidate.length === 0 || !isPlanPlayableFromPlayers(playerData, candidate, halfDurationSeconds)) continue;
       const spread = calculatePlanSpread(
         playerData,
         candidate,
@@ -172,6 +174,7 @@ export function buildEqualTimeOverride<
     }
 
     if (!best) return null;
+    if (!currentPlayable) return best.plan;
     const currentMeetsCap = currentSpread <= capSeconds;
     const equalTimeMeetsCap = best.spread <= capSeconds;
     if (equalTimeMeetsCap && !currentMeetsCap) return best.plan;

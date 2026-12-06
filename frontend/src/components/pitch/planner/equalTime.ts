@@ -409,18 +409,6 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
   };
 
 
-  // If there's an HT GK swap, emit it now (pure GK change — no outfield
-  // positions involved). The downstream simulator treats this as such.
-  if (gkRotates) {
-    plan.push({
-      time: 0,
-      half: 2,
-      playerOut: gk1H!,
-      playerIn: gk2H!,
-      executed: false,
-    });
-  }
-
   const cmpId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
   const halfOf = (absT: number): 1 | 2 => (absT < halfDurationSec ? 1 : 2);
@@ -618,46 +606,36 @@ export function buildEqualTimePlan(input: EqualTimePlanInput): EqualTimePlanResu
       accHalf.clear();
       recomputeH2Alloc();
 
-      if (gkRotates) {
-        // The incoming keeper cannot also hold an outfield slot in H2. If the
-        // rotation left them on the pitch, hand their slot over explicitly so
-        // the line-up never silently loses a position.
-        if (onPitchOutfield.has(gk2H!.id)) {
-          const vacatedPos = currentPosition.get(gk2H!.id);
-          onPitchOutfield.delete(gk2H!.id);
-          currentPosition.delete(gk2H!.id);
-          const replacement =
-            rotationPool
-              .filter(
-                (p) =>
-                  eligibleH2.has(p.id) &&
-                  !onPitchOutfield.has(p.id) &&
-                  p.id !== gk2H!.id &&
-                  canPlayFor(p, vacatedPos),
-              )
-              .sort(
-                (a, b) =>
-                  allocFor(b.id, 2) - allocFor(a.id, 2) || cmpId(a.id, b.id),
-              )[0] ?? null;
-          if (replacement && vacatedPos) {
-            // The outgoing keeper leaves the pitch and a bench player takes the
-            // slot the incoming keeper just vacated. We express this as
-            // `gk1 off / replacement on` (rather than `gk2 off / ...`) because
-            // the incoming keeper stays on the pitch — they only move into
-            // goal — and every downstream simulator credits on-pitch time from
-            // these events. Emitting `gk2 off` would silently strip the new
-            // keeper of their entire second half.
-            plan.push({
-              time: 0,
-              half: 2,
-              playerOut: gk1H!,
-              playerIn: replacement,
-              executed: false,
-            });
-            onPitchOutfield.add(replacement.id);
-            currentPosition.set(replacement.id, vacatedPos);
-            lastSubAt.set(replacement.id, absT);
+      if (gkRotates && gk1H && gk2H) {
+        const outfieldPosition = currentPosition.get(gk2H.id);
+        if (outfieldPosition) {
+          const replacement = rotationPool
+            .filter(p => eligibleH2.has(p.id) && !onPitchOutfield.has(p.id) && p.id !== gk1H.id)
+            .sort((a, b) =>
+              Number(canPlayFor(b, outfieldPosition)) - Number(canPlayFor(a, outfieldPosition)) ||
+              allocFor(b.id, 2) - allocFor(a.id, 2) || cmpId(a.id, b.id)
+            )[0];
+          // A keeper handover requires a real reserve to fill the vacated slot
+          // in this rotation. Let the caller try another candidate otherwise.
+          if (!replacement) {
+            return { plan: [], projectedSec: projected, targetSec, spreadSec: Infinity,
+              maxDeviationSec: Infinity, perfectFloorSec: 0 };
           }
+          plan.push({
+            time: 0,
+            half: 2,
+            playerOut: gk1H,
+            playerIn: replacement,
+            positionSwap: { player: gk2H, fromPosition: outfieldPosition, toPosition: "GK" },
+            executed: false,
+          });
+          onPitchOutfield.delete(gk2H.id);
+          currentPosition.delete(gk2H.id);
+          onPitchOutfield.add(replacement.id);
+          currentPosition.set(replacement.id, outfieldPosition);
+          lastSubAt.set(replacement.id, absT);
+        } else {
+          plan.push({ time: 0, half: 2, playerOut: gk1H, playerIn: gk2H, executed: false });
         }
       }
       prevHalf = 2;

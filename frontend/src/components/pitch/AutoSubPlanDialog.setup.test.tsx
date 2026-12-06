@@ -70,7 +70,7 @@ function Setup({ linkedEventId }: { linkedEventId: string | null }) {
     <AutoSubPlanDialog open={showPlanner} onOpenChange={setShowPlanner} players={players} teamSize={7}
       minutesPerHalf={20} editMode={editMode} showStepper={fromSetup}
       rotateGkAtHalftime={rotateGkAtHalftime} preferredSecondHalfGkId={preferredSecondHalfGkId}
-      onStartPlan={plan => handleStartAutoSubPlan(plan, fromSetup)}
+      onStartPlan={(plan, effectiveLineup) => handleStartAutoSubPlan(plan, fromSetup, effectiveLineup)}
     />
     {autoSubActive && <p>{autoSubPlan.length} saved substitutions</p>}
   </>;
