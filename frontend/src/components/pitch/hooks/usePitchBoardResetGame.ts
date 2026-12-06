@@ -16,7 +16,6 @@ export interface PitchBoardSavedDefaults {
 
 interface PitchBoardResetGameArgs {
   teamId: string;
-  players: Player[];
   gameTimerRef: { current: GameTimerRef | null };
   savedTeamDefaultsRef: MutableRefObject<PitchBoardSavedDefaults>;
   hasLoadedRef: MutableRefObject<boolean>;
@@ -39,7 +38,6 @@ interface PitchBoardResetGameArgs {
   setSelectedOnPitch: Dispatch<SetStateAction<string | null>>;
   setSelectedOnBench: Dispatch<SetStateAction<string | null>>;
   setGameInProgress: Dispatch<SetStateAction<boolean>>;
-  setTimerResetKey: Dispatch<SetStateAction<number>>;
   notifyReset: () => void;
 }
 
@@ -56,7 +54,6 @@ export function resolveDefaultFormationIndex(
 
 export function usePitchBoardResetGame({
   teamId,
-  players,
   gameTimerRef,
   savedTeamDefaultsRef,
   hasLoadedRef,
@@ -75,18 +72,18 @@ export function usePitchBoardResetGame({
   setSelectedOnPitch,
   setSelectedOnBench,
   setGameInProgress,
-  setTimerResetKey,
   notifyReset,
 }: PitchBoardResetGameArgs) {
-  return useCallback((silent = false, opts?: { preserveLineup?: boolean }) => {
+  return useCallback(async (silent = false, opts?: { preserveLineup?: boolean }) => {
     const preserveLineup = opts?.preserveLineup === true;
-    gameTimerRef.current?.resetTimer();
+    const savedDefaults = savedTeamDefaultsRef.current;
+    const reset = await gameTimerRef.current?.resetTimer(preserveLineup ? undefined : savedDefaults.minutesPerHalf);
+    if (!reset) return false;
     // Preserving the lineup must never preserve the previous match's
     // executed/skipped substitutions or pending confirmation state.
     resetAutoSubs();
 
     if (!preserveLineup) {
-      const savedDefaults = savedTeamDefaultsRef.current;
       setMinutesPerHalf(savedDefaults.minutesPerHalf);
       setRotationSpeed(savedDefaults.rotationSpeed);
       setDisablePositionSwaps(savedDefaults.disablePositionSwaps);
@@ -101,11 +98,9 @@ export function usePitchBoardResetGame({
       );
       setSelectedFormation(defaultFormationIndex);
 
-      const resetPlayers = players
-        .filter((player) => !player.isFillIn)
-        .map((player) => ({ ...player, minutesPlayed: 0 }));
-      setPlayers(autoPlacePlayersOnPitch(
-        resetPlayers,
+      setPlayers((currentPlayers) => autoPlacePlayersOnPitch(
+        currentPlayers.filter((player) => !player.isFillIn)
+          .map((player) => ({ ...player, minutesPlayed: 0 })),
         savedDefaults.teamSize,
         defaultFormationIndex,
       ));
@@ -121,7 +116,6 @@ export function usePitchBoardResetGame({
     setSelectedOnPitch(null);
     setSelectedOnBench(null);
     setGameInProgress(false);
-    setTimerResetKey((currentKey) => currentKey + 1);
 
     if (!preserveLineup) {
       clearPitchState(teamId);
@@ -129,12 +123,12 @@ export function usePitchBoardResetGame({
     }
 
     if (!silent) notifyReset();
+    return true;
   }, [
     autoPlacePlayersOnPitch,
     gameTimerRef,
     hasLoadedRef,
     notifyReset,
-    players,
     savedTeamDefaultsRef,
     resetAutoSubs,
     setDisableBatchSubs,
@@ -150,7 +144,6 @@ export function usePitchBoardResetGame({
     setSelectedOnPitch,
     setSubMode,
     setTeamSize,
-    setTimerResetKey,
     teamId,
   ]);
 }

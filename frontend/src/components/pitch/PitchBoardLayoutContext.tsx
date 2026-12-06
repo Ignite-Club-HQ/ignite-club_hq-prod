@@ -282,7 +282,6 @@ export interface PitchBoardLayoutContextValue {
   teamName: string;
   teamSize: TeamSize;
   timerFormationDropdownOpen: boolean;
-  timerResetKey: any;
   timerTacticalDropdownOpen: boolean;
   togglePlayerInjury: (...args: any[]) => any;
   toggleSubMode: (...args: any[]) => any;
