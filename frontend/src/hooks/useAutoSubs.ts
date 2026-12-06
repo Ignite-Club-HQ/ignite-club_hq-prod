@@ -13,11 +13,14 @@
 import { useState, useRef, useCallback, useReducer, useEffect } from "react";
 import { useToast } from "@/hooks/use-toast";
 import type { Player, SubstitutionEvent, TeamSize } from "@/components/pitch/types";
+import type { AutoSubPlanSettings } from "@/components/pitch/planner/advancedOverrides";
+import { planHonoursSettings } from "@/components/pitch/planner/validation";
 import type { GameTimerRef } from "@/components/pitch/GameTimer";
 import { playSubAlertBeep } from "@/components/pitch/GameTimer";
 import {
   getSubKey,
-  executeSubsOnPlayers,
+  executeSubstitutionWindows,
+  getPendingConfirmationMoves,
   markSubsExecuted,
   calculateSubDelay,
   findRelevantNextSub,
@@ -39,7 +42,7 @@ import {
   selectIsPlanComplete,
 } from "@/components/pitch/autoSub/selectors";
 import { recordAutoSubTransition } from "@/components/pitch/autoSub/debugLog";
-import { assertValidPlan } from "@/components/pitch/autoSub/assertValidPlan";
+import { assertValidPlan, validatePlanIntegrity } from "@/components/pitch/autoSub/assertValidPlan";
 
 
 export interface UseAutoSubsOptions {
@@ -49,6 +52,8 @@ export interface UseAutoSubsOptions {
   initialActive?: boolean;
   /** Initial paused flag from saved state */
   initialPaused?: boolean;
+  initialPlanSettings?: AutoSubPlanSettings;
+  fallbackPlanSettings?: AutoSubPlanSettings;
   /** Ref to the game timer component */
   gameTimerRef: React.RefObject<GameTimerRef | null>;
   /** Current players getter (ref-based for stable identity) */
@@ -71,6 +76,8 @@ export function useAutoSubs({
   initialPlan = [],
   initialActive = false,
   initialPaused = false,
+  initialPlanSettings,
+  fallbackPlanSettings,
   gameTimerRef,
   playersRef,
   setPlayers,
@@ -119,6 +126,8 @@ export function useAutoSubs({
   const autoSubPlan = reducerState.plan;
   const autoSubActive = reducerState.active;
   const autoSubPaused = reducerState.paused;
+  const [storedPlanSettings, setStoredPlanSettings] = useState(initialPlanSettings);
+  const autoSubPlanSettings = storedPlanSettings ?? fallbackPlanSettings;
 
   const setAutoSubPlan = useCallback(
     (next: SubstitutionEvent[] | ((prev: SubstitutionEvent[]) => SubstitutionEvent[])) => {
@@ -130,8 +139,12 @@ export function useAutoSubs({
   const setAutoSubActive = useCallback((active: boolean) => {
     dispatch({ type: "SET_ACTIVE", active });
   }, []);
-  const restoreAutoSubs = useCallback((plan: SubstitutionEvent[], active: boolean, paused: boolean) => {
+  const restoreAutoSubs = useCallback((
+    plan: SubstitutionEvent[], active: boolean, paused: boolean, settings?: AutoSubPlanSettings,
+  ) => {
+    if (validatePlanIntegrity(plan, {})) return;
     dispatch({ type: "RESTORE", plan, active, paused });
+    setStoredPlanSettings(settings);
   }, []);
   const setAutoSubPaused = useCallback(
     (next: boolean | ((prev: boolean) => boolean)) => {
@@ -200,8 +213,15 @@ export function useAutoSubs({
         currentElapsed,
         half,
         skippedSub,
-        rotateGkAtHalftime
+        rotateGkAtHalftime,
+        autoSubPlanSettings,
       );
+
+      if (autoSubPlanSettings) {
+        if (recalculated.length > 0) return recalculated;
+        return planHonoursSettings(players, existingUnexecuted, halfDurationSeconds,
+          autoSubPlanSettings, half, currentElapsed) ? existingUnexecuted : [];
+      }
 
       // If recalculation shrinks the remaining plan, preserve the existing schedule.
       // Skipping a single sub should not collapse all future subs.
@@ -223,7 +243,7 @@ export function useAutoSubs({
 
       return recalculated;
     },
-    [teamSize, rotateGkAtHalftime]
+    [teamSize, rotateGkAtHalftime, autoSubPlanSettings]
   );
 
   // ── Scheduler (clock-driven sub detection + dialog state) ──
@@ -272,7 +292,12 @@ export function useAutoSubs({
 
 
 
-  const handleStartAutoSubPlan = useCallback((plan: SubstitutionEvent[], fromKickOff = false) => {
+  const handleStartAutoSubPlan = useCallback((
+    plan: SubstitutionEvent[],
+    fromKickOff = false,
+    lineup = playersRef.current,
+    settings?: AutoSubPlanSettings,
+  ) => {
     const nextPlan = fromKickOff
       ? plan.map(sub => ({ ...sub, executed: false, skipped: false }))
       : plan;
@@ -280,11 +305,15 @@ export function useAutoSubs({
       players: playersRef.current,
       previousPlan: fromKickOff ? undefined : planRef.current,
     });
-    if (planError || !nextPlan.some(sub => !sub.executed && !sub.skipped)) {
+    const hasPendingMoves = nextPlan.some(sub => !sub.executed && !sub.skipped);
+    const lineupConflicts = !planError && hasPendingMoves &&
+      executeSubstitutionWindows(nextPlan, lineup,
+        (settings ?? storedPlanSettings)?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
+    if (planError || !hasPendingMoves || lineupConflicts) {
       toast({
         title: "Substitution plan couldn't start",
-        description: planError?.code === "orphan-player"
-          ? "The lineup changed. Review the players and generate the plan again."
+        description: planError?.code === "orphan-player" || lineupConflicts
+          ? "The plan doesn't match the lineup. Review the players and generate it again."
           : "Review the plan and make sure it has upcoming substitutions.",
         variant: "destructive",
       });
@@ -298,6 +327,7 @@ export function useAutoSubs({
     // Enter the active state only when the plan itself passes validation.
     if (fromKickOff) planRef.current = nextPlan;
     dispatch({ type: "START", plan: nextPlan, preserveProgress: !fromKickOff });
+    if (settings || fromKickOff) setStoredPlanSettings(settings);
     pausedRef.current = false;
     skipCooldownRef.current = 0;
     setPendingAutoSub(null);
@@ -310,13 +340,14 @@ export function useAutoSubs({
     }
     toast({ title: "Auto-sub plan started", description: `${plan.length} substitutions scheduled` });
     return true;
-  }, [toast, gameTimerRef, playersRef]);
+  }, [toast, gameTimerRef, playersRef, storedPlanSettings]);
 
   const resetAutoSubs = useCallback(() => {
     planRef.current = [];
     pausedRef.current = false;
     skipCooldownRef.current = 0;
     dispatch({ type: "CANCEL" });
+    setStoredPlanSettings(undefined);
     setPendingAutoSub(null);
     setPendingBatchSubs([]);
     setSubConfirmDialogOpen(false);
@@ -377,7 +408,9 @@ export function useAutoSubs({
       currentElapsed,
       half,
       halfDurationSeconds
-    );
+    ) || (autoSubPlanSettings !== undefined && !planHonoursSettings(
+      players, existingUnexecuted, halfDurationSeconds, autoSubPlanSettings, half, currentElapsed,
+    ));
     const recalculated = shouldRecalculate
       ? safeRecalculate(
           players,
@@ -390,7 +423,8 @@ export function useAutoSubs({
       : existingUnexecuted;
 
     const executedSubs = updatedPlan.filter(s => s.executed);
-    const finalPlan = validateAndFixRemainingPlan([...executedSubs, ...recalculated], players);
+    const combined = [...executedSubs, ...recalculated];
+    const finalPlan = autoSubPlanSettings ? combined : validateAndFixRemainingPlan(combined, players);
     const remainingCount = finalPlan.filter(sub => !sub.executed).length;
     setAutoSubPlan(finalPlan);
 
@@ -402,7 +436,7 @@ export function useAutoSubs({
           : "No more planned substitutions",
     });
     skipCooldownRef.current = Date.now();
-  }, [autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef]);
+  }, [autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef, autoSubPlanSettings]);
 
   // ── Execute now ─────────────────────────────────────────
 
@@ -456,7 +490,8 @@ export function useAutoSubs({
       currentElapsed,
       half,
       dummySub,
-      rotateGkAtHalftime
+      rotateGkAtHalftime,
+      autoSubPlanSettings,
     );
 
     const currentRemainingSignature = autoSubPlan
@@ -470,14 +505,19 @@ export function useAutoSubs({
 
     const executedSubs = autoSubPlan.filter(s => s.executed);
     const remainingSubs = autoSubPlan.filter(s => !s.executed);
-    // Safety guard: don't let regeneration wipe remaining plan
+    if (autoSubPlanSettings && recalculated.length === 0 &&
+      planHonoursSettings(players, remainingSubs, halfDurationSeconds, autoSubPlanSettings, half, currentElapsed)) {
+      toast({ title: "Plan unchanged", description: "No better alternatives available right now" });
+      return;
+    }
+    // Keep the saved plan if a legacy board could not generate an alternative.
     if (recalculated.length > 0 || remainingSubs.length === 0) {
       setAutoSubPlan([...executedSubs, ...recalculated]);
     } else {
       const benchPlayers = players.filter(p => p.position === null && !p.isInjured);
       if (benchPlayers.length > 0) {
-        console.warn("[AutoSub] Regeneration returned empty but bench players remain — preserving existing plan");
-        // Keep existing plan unchanged
+        toast({ title: "Plan unchanged", description: "No replacement plan fits the current lineup and settings" });
+        return;
       } else {
         setAutoSubPlan([...executedSubs, ...recalculated]);
       }
@@ -488,7 +528,7 @@ export function useAutoSubs({
         ? "No better alternatives available right now"
         : `${recalculated.length} substitutions scheduled`,
     });
-  }, [autoSubPlan, playersRef, teamSize, toast, gameTimerRef, rotateGkAtHalftime]);
+  }, [autoSubPlan, playersRef, teamSize, toast, gameTimerRef, rotateGkAtHalftime, autoSubPlanSettings]);
 
   // Keep ref in sync
   regeneratePlanRef.current = handleRegeneratePlan;
@@ -499,17 +539,11 @@ export function useAutoSubs({
     if (!pendingAutoSub) return;
     const players = playersRef.current;
 
-    // Guard: already executed/skipped
-    const matchingSub = autoSubPlan.find(
-      s =>
-        s.playerOut.id === pendingAutoSub.playerOut.id &&
-        s.time === pendingAutoSub.time &&
-        s.half === pendingAutoSub.half
-    );
-    if (matchingSub?.executed || matchingSub?.skipped) {
+    const allPendingSubs = getPendingConfirmationMoves(autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
+    if (allPendingSubs.length === 0) {
       toast({
         title: "Substitution expired",
-        description: "This sub was already skipped — a newer one is due",
+        description: "The plan changed. Review the next substitution.",
         variant: "destructive",
       });
       setSubConfirmDialogOpen(false);
@@ -519,66 +553,27 @@ export function useAutoSubs({
       return;
     }
 
-    const allPendingSubs = [pendingAutoSub, ...pendingBatchSubs];
+    const { updatedPlayers, executedSubKeys, skippedSubKeys, successCount } =
+      executeSubstitutionWindows(allPendingSubs, players, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
 
-    // Guard: validate player positions before executing
-    // If playerOut is already off pitch or playerIn is already on pitch,
-    // the sub is stale — auto-skip it instead of showing an error
-    const staleSubs = allPendingSubs.filter(sub => {
-      const currentOut = players.find(p => p.id === sub.playerOut.id);
-      const currentIn = players.find(p => p.id === sub.playerIn.id);
-      return !currentOut?.position || (currentIn && currentIn.position !== null);
-    });
-
-    if (staleSubs.length === allPendingSubs.length) {
-      // ALL subs are stale — skip them all gracefully
-      const skippedKeys = allPendingSubs.map(s => getSubKey(s));
-      const updatedPlan = markSubsExecuted(autoSubPlan, skippedKeys, true);
-      setAutoSubPlan(validateAndFixRemainingPlan(updatedPlan, players));
-      toast({
-        title: "Substitution expired",
-        description: "Players have already moved — sub auto-skipped",
-      });
-      setSubConfirmDialogOpen(false);
-      setPendingAutoSub(null);
-      setPendingBatchSubs([]);
-      setSubDuePlayerIds(new Set());
-      if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
-      return;
+    if (successCount > 0) {
+      const subDescription = successCount > 1
+        ? `Batch sub: ${successCount} substitutions`
+        : `Auto-sub: ${pendingAutoSub.playerIn.name} for ${pendingAutoSub.playerOut.name}`;
+      pushToUndoHistoryRef.current?.(subDescription, players);
+      if (executedSubKeys.includes(getSubKey(pendingAutoSub))) {
+        runSubAnimationRef.current?.(
+          pendingAutoSub.playerOut.id,
+          pendingAutoSub.playerIn.id,
+          pendingAutoSub.positionSwap?.player.id,
+        );
+      }
     }
 
-    // Filter out any stale subs from the batch, keep valid ones
-    const validSubs = allPendingSubs.filter(sub => {
-      const currentOut = players.find(p => p.id === sub.playerOut.id);
-      const currentIn = players.find(p => p.id === sub.playerIn.id);
-      return currentOut?.position && (!currentIn || currentIn.position === null);
-    });
+    let finalPlan = markSubsExecuted(autoSubPlan, executedSubKeys);
+    finalPlan = markSubsExecuted(finalPlan, skippedSubKeys, true);
 
-    // Push undo
-    const subDescription =
-      validSubs.length > 1
-        ? `Batch sub: ${validSubs.length} substitutions`
-        : `Auto-sub: ${validSubs[0].playerIn.name} for ${validSubs[0].playerOut.name}`;
-    pushToUndoHistoryRef.current?.(subDescription, players);
-
-    // Execute subs using shared helper
-    const { updatedPlayers, executedSubKeys, successCount } = executeSubsOnPlayers(validSubs, players);
-
-    // Animation — only if the primary sub was among valid ones
-    if (validSubs.some(s => s.playerOut.id === pendingAutoSub.playerOut.id)) {
-      const primarySwapPlayer = pendingAutoSub.positionSwap?.player?.id;
-      runSubAnimationRef.current?.(pendingAutoSub.playerOut.id, pendingAutoSub.playerIn.id, primarySwapPlayer);
-    }
-
-    // Mark executed (include any stale subs that were filtered out)
-    const staleSubKeys = staleSubs.map(s => getSubKey(s));
-    let finalPlan = markSubsExecuted(autoSubPlan, [...executedSubKeys, ...staleSubKeys], false);
-    // Mark stale ones as skipped
-    if (staleSubKeys.length > 0) {
-      finalPlan = markSubsExecuted(finalPlan, staleSubKeys, true);
-    }
-
-    // Recalculate if significantly late, early, or halftime sub (positions may have changed)
+    // Retain the original plan when this window leaves a playable schedule.
     const currentElapsed = gameTimerRef.current?.getElapsedSeconds() || 0;
     const half = gameTimerRef.current?.getCurrentHalf() || 1;
     const minsPerHalf = gameTimerRef.current?.getMinutesPerHalf() || 45;
@@ -617,73 +612,41 @@ export function useAutoSubs({
       const isSignificantlyLate =
         delaySeconds > 0 && nextTotalSeconds !== null && currentTotalSeconds >= nextTotalSeconds;
 
-      // Always recalculate after halftime subs — player positions change at the break
-      // and the remaining plan references pre-halftime positions, causing cascade skips.
-      const isHalftimeSub = pendingAutoSub.half === 2 && pendingAutoSub.time === 0;
-
-
-      if (isSignificantlyLate || isSignificantlyEarly || isHalftimeSub) {
-        const executedPlan = finalPlan.filter(sub => sub.executed);
+      const remainingReplay = executeSubstitutionWindows(remainingSubs, updatedPlayers, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
+      if (isSignificantlyLate || isSignificantlyEarly || remainingReplay.skippedSubKeys.length > 0) {
         const recalculated = recalculateRemainingPlan(
           updatedPlayers,
           parseInt(teamSize),
           halfDurationSeconds,
           currentElapsed,
-          half as 1 | 2,
+          half,
           { ...pendingAutoSub, executed: true },
-          rotateGkAtHalftime
+          rotateGkAtHalftime,
+          autoSubPlanSettings,
         );
-        // Use safeRecalculate logic: don't let recalculation wipe the plan
-        if (recalculated.length > 0 || remainingSubs.length === 0) {
-          finalPlan = [...executedPlan, ...recalculated];
+        const repairedPlan = [...finalPlan.filter(sub => sub.executed), ...recalculated];
+        if (recalculated.length > 0 &&
+          !assertValidPlan(repairedPlan, { players: updatedPlayers, previousPlan: finalPlan }) &&
+          executeSubstitutionWindows(recalculated, updatedPlayers, autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length === 0) {
+          finalPlan = repairedPlan;
         } else {
-          // Preserve existing remaining subs if recalculation returns empty
-          const benchPlayers = updatedPlayers.filter(p => p.position === null && !p.isInjured);
-          if (benchPlayers.length > 0) {
-            console.warn("[AutoSub] Halftime/late recalculation returned empty — preserving remaining plan");
-            finalPlan = [...executedPlan, ...remainingSubs];
-          } else {
-            finalPlan = [...executedPlan, ...recalculated];
-          }
+          finalPlan = markSubsExecuted(finalPlan, remainingReplay.skippedSubKeys, true);
         }
       }
     }
 
-    finalPlan = validateAndFixRemainingPlan(finalPlan, updatedPlayers);
-    
-    // Safety net: if validation cascade-skipped all remaining subs but bench players exist,
-    // force a full recalculation to regenerate valid subs for the rest of the match.
-    const remainingAfterValidation = finalPlan.filter(sub => !sub.executed);
-    const benchAfterSub = updatedPlayers.filter(p => p.position === null && !p.isInjured);
-    if (remainingAfterValidation.length === 0 && remainingSubs.length > 0 && benchAfterSub.length > 0) {
-      console.warn("[AutoSub] Validation wiped all remaining subs — forcing recalculation");
-      const executedPlan = finalPlan.filter(sub => sub.executed);
-      const rescued = recalculateRemainingPlan(
-        updatedPlayers,
-        parseInt(teamSize),
-        halfDurationSeconds,
-        currentElapsed,
-        half as 1 | 2,
-        { ...pendingAutoSub, executed: true },
-        rotateGkAtHalftime
-      );
-      if (rescued.length > 0) {
-        finalPlan = validateAndFixRemainingPlan([...executedPlan, ...rescued], updatedPlayers);
-      }
-    }
     setAutoSubPlan(finalPlan);
-    setPlayers(updatedPlayers);
+    if (successCount > 0) setPlayers(updatedPlayers);
 
-    const staleCount = staleSubs.length;
-    const toastDescription =
-      validSubs.length > 1
-        ? `${successCount} substitutions made${staleCount > 0 ? `, ${staleCount} expired` : ''}`
-        : successCount > 0
-          ? `${validSubs[0].playerIn.name} replaces ${validSubs[0].playerOut.name}`
-          : 'Sub expired — players already moved';
+    const staleCount = skippedSubKeys.length;
+    const toastDescription = staleCount > 0
+      ? "The lineup changed. Review the remaining substitutions."
+      : successCount > 1
+        ? `${successCount} substitutions made`
+        : `${pendingAutoSub.playerIn.name} replaces ${pendingAutoSub.playerOut.name}`;
     toast({
       title: successCount > 0
-        ? (validSubs.length > 1 ? "Substitutions made" : "Substitution made")
+        ? (successCount > 1 ? "Substitutions made" : "Substitution made")
         : "Substitution expired",
       description: toastDescription,
     });
@@ -694,7 +657,7 @@ export function useAutoSubs({
     setSubDuePlayerIds(new Set());
     if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
 
-    if (finalPlan.filter(sub => !sub.executed).length === 0) {
+    if (successCount > 0 && finalPlan.every(sub => sub.executed)) {
       // Keep autoSubActive true so GlobalSubMonitor can still track the game
       // (e.g. for game-finished detection). It will be cleared on game reset.
       toast({ title: "All substitutions complete" });
@@ -706,6 +669,7 @@ export function useAutoSubs({
     playersRef,
     teamSize,
     rotateGkAtHalftime,
+    autoSubPlanSettings,
     toast,
     pushToUndoHistoryRef,
     runSubAnimationRef,
@@ -733,7 +697,10 @@ export function useAutoSubs({
       currentElapsed,
       half,
       halfDurationSeconds
-    ) || (pendingAutoSub.half === 2 && pendingAutoSub.time === 0); // Always recalculate halftime skips
+    ) || (pendingAutoSub.half === 2 && pendingAutoSub.time === 0) ||
+      (autoSubPlanSettings !== undefined && !planHonoursSettings(
+        players, existingUnexecuted, halfDurationSeconds, autoSubPlanSettings, half, currentElapsed,
+      ));
     const recalculated = shouldRecalculate
       ? safeRecalculate(
           players,
@@ -746,7 +713,8 @@ export function useAutoSubs({
       : existingUnexecuted;
 
     const executedSubs = updatedPlan.filter(s => s.executed);
-    const finalPlan = validateAndFixRemainingPlan([...executedSubs, ...recalculated], players);
+    const combined = [...executedSubs, ...recalculated];
+    const finalPlan = autoSubPlanSettings ? combined : validateAndFixRemainingPlan(combined, players);
     const remainingCount = finalPlan.filter(sub => !sub.executed).length;
     setAutoSubPlan(finalPlan);
 
@@ -771,7 +739,7 @@ export function useAutoSubs({
     setPendingBatchSubs([]);
     setSubDuePlayerIds(new Set());
     if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
-  }, [pendingAutoSub, pendingBatchSubs, autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef]);
+  }, [pendingAutoSub, pendingBatchSubs, autoSubPlan, playersRef, safeRecalculate, shouldRecalculateAfterSkip, toast, gameTimerRef, autoSubPlanSettings]);
 
   // ── Clock-driven scheduler ──────────────────────────────
   // `checkForDueSubs`, `updateNextSubInfo`, and `checkHalftimeSubs` are
@@ -783,6 +751,7 @@ export function useAutoSubs({
   return {
     // State
     autoSubPlan,
+    autoSubPlanSettings,
     setAutoSubPlan,
     autoSubActive,
     setAutoSubActive,

@@ -37,14 +37,15 @@ function Setup({ linkedEventId }: { linkedEventId: string | null }) {
   const playersRef = useRef(players);
   playersRef.current = players;
   const [saved] = useState(() => loadPitchState("setup-test"));
-  const { autoSubActive, autoSubPlan, handleStartAutoSubPlan } = useAutoSubs({
+  const { autoSubActive, autoSubPlan, autoSubPlanSettings, handleStartAutoSubPlan } = useAutoSubs({
     initialPlan: saved?.autoSubPlan, initialActive: saved?.autoSubActive,
+    initialPlanSettings: saved?.autoSubPlanSettings,
     playersRef, setPlayers, teamSize: "7", rotateGkAtHalftime,
     gameTimerRef: useRef(null), pushToUndoHistoryRef: useRef(null), runSubAnimationRef: useRef(null),
   });
   usePitchBoardPersistence({
     hasInitialized: true, teamId: "setup-test", userId: undefined, teamSize: "7",
-    selectedFormation: 0, ballPosition: stadium, players, autoSubPlan, autoSubActive,
+    selectedFormation: 0, ballPosition: stadium, players, autoSubPlan, autoSubPlanSettings, autoSubActive,
     autoSubPaused: false, mockMode: false, linkedEventId, goals: noGoals,
     isEventGroup: false, forceEventGroupSync: noop, touchDragPlayer: null, draggedPlayer: null,
   });
@@ -70,9 +71,10 @@ function Setup({ linkedEventId }: { linkedEventId: string | null }) {
     <AutoSubPlanDialog open={showPlanner} onOpenChange={setShowPlanner} players={players} teamSize={7}
       minutesPerHalf={20} editMode={editMode} showStepper={fromSetup}
       rotateGkAtHalftime={rotateGkAtHalftime} preferredSecondHalfGkId={preferredSecondHalfGkId}
-      onStartPlan={plan => handleStartAutoSubPlan(plan, fromSetup)}
+      onStartPlan={(plan, effectiveLineup, settings) => handleStartAutoSubPlan(plan, fromSetup, effectiveLineup, settings)}
     />
     {autoSubActive && <p>{autoSubPlan.length} saved substitutions</p>}
+    {autoSubPlanSettings?.rotateGkAtHalftime && <p>Halftime keeper rotation saved</p>}
   </>;
 }
 
@@ -90,12 +92,14 @@ describe("Auto-subs from Setup", () => {
     expect(loadPitchState("setup-test")).toMatchObject({
       autoSubActive: true,
       linkedEventId,
+      autoSubPlanSettings: { rotationSpeed: 2, rotateGkAtHalftime: true },
       autoSubPlan: expect.arrayContaining([expect.objectContaining({
         half: 2, time: 0, playerIn: expect.objectContaining({ id: reserve.id }),
       })]),
     });
     render(<Setup linkedEventId={linkedEventId} />);
     expect(screen.getByText(/[1-9]\d* saved substitutions/)).toBeVisible();
+    expect(screen.getByText("Halftime keeper rotation saved")).toBeVisible();
   });
 
   it("keeps the plan open when the board refuses to start it", async () => {
@@ -118,6 +122,28 @@ describe("Auto-subs from Setup", () => {
     />);
     expect(await screen.findByText(/only goalkeepers are on the bench/i)).toBeVisible();
     expect(screen.getByRole("button", { name: "Start Plan" })).toBeDisabled();
+  });
+
+  it("shows out-of-position assignments and honours the restriction switch", async () => {
+    localStorage.clear();
+    const roster: Player[] = Array.from({ length: 3 }, (_, index) => ({
+      id: `mid-${index}`, name: `Midfielder ${index}`, position: { x: 30, y: 50 },
+      currentPitchPosition: "MID", assignedPositions: ["MID"],
+    }));
+    roster.push({ id: "defender", name: "Defender", position: null, assignedPositions: ["DEF"] });
+    render(<AutoSubPlanDialog open onOpenChange={noop} players={roster} teamSize={3}
+      minutesPerHalf={10} rotateGkAtHalftime={false} onStartPlan={() => true}
+    />);
+    expect(await screen.findByText("Outside preferred positions")).toBeVisible();
+    expect(screen.getByText(/Defender · Midfield/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /show expert controls/i }));
+    const restrictionSwitch = screen.getByRole("switch", { name: "Only use preferred positions" });
+    fireEvent.click(restrictionSwitch);
+    expect(await screen.findByText(/no substitutions fit the preferred positions/i)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start Plan" })).toBeDisabled();
+    fireEvent.click(restrictionSwitch);
+    expect(await screen.findByText("Outside preferred positions")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Start Plan" })).toBeEnabled();
   });
 
   it("requires available starters when the roster changes while Setup is open", () => {

@@ -6,6 +6,7 @@ import { lazyWithRetry } from "@/lib/lazyWithRetry";
 const GameFinishedDialog = lazyWithRetry(() => import("./GameFinishedDialog"));
 import { END_GAME_REQUEST_EVENT, type EndGameRequestDetail } from "./endGameRequest";
 import { useGameStats } from "@/hooks/useGameStats";
+import { toast } from "@/hooks/use-toast";
 import { showBrowserNotification, requestNotificationPermission } from "@/lib/notifications";
 import { supabase } from "@/integrations/supabase/client";
 import { useOptionalAuth } from "@/hooks/useAuth";
@@ -18,6 +19,7 @@ import { setSyncStatus } from "@/hooks/useSyncStatus";
 import { hasAnchoredTimerMarker } from "@/lib/serverTimer";
 import { getCurrentGameSeconds, MAX_EXTRAPOLATION_SECS } from "./timerUtils";
 import { recalculateRemainingPlanTeamAware as recalculateRemainingPlan, validateAndFixRemainingPlan } from "./pitchStateUtils";
+import { planHonoursSettings } from "./planner/validation";
 import type { Player, SubstitutionEvent, TimerState, PitchBoardState, Goal } from "./types";
 import {
   PITCH_STATE_KEY,
@@ -27,7 +29,8 @@ import {
 } from "./types";
 import {
   getSubKey,
-  executeSubsOnPlayers,
+  executeSubstitutionWindows,
+  getPendingConfirmationMoves,
   markSubsExecuted,
   calculateSubDelay,
   getDueSubGroups,
@@ -1145,7 +1148,7 @@ export default function GlobalSubMonitor() {
 
           if (futureSubsExist) {
                 // Simulate currentDueSubs on the players array using shared helper
-                const { updatedPlayers: simulatedPlayers } = executeSubsOnPlayers(currentDueSubs, pitchState.players);
+                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
                 const existingFutureSubs = updatedPlan.filter(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
 
                 const recalculated = recalculateRemainingPlan(
@@ -1155,7 +1158,8 @@ export default function GlobalSubMonitor() {
                   currentElapsed,
                   currentHalf,
                   latestMissedSub,
-                  true
+                  true,
+                  pitchState.autoSubPlanSettings,
                 );
 
                 // Safety guard: preserve existing future subs if recalculation shrinks the plan
@@ -1345,13 +1349,8 @@ export default function GlobalSubMonitor() {
     const pitchState = loadPitchState(timerState?.teamId);
     if (!pitchState) return;
 
-    // Guard: check if this sub was already skipped
-    const matchingSub = pitchState.autoSubPlan?.find(s =>
-      s.playerOut.id === pendingAutoSub.playerOut.id && 
-      s.time === pendingAutoSub.time && 
-      s.half === pendingAutoSub.half
-    );
-    if (matchingSub?.executed || matchingSub?.skipped) {
+    const allPendingSubs = getPendingConfirmationMoves(pitchState.autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
+    if (allPendingSubs.length === 0) {
       setSubConfirmDialogOpen(false);
       setPendingAutoSub(null);
       setPendingBatchSubs([]);
@@ -1360,8 +1359,7 @@ export default function GlobalSubMonitor() {
     }
 
     // Use shared helper to execute subs
-    const allPendingSubs = [pendingAutoSub, ...pendingBatchSubs];
-    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubsOnPlayers(allPendingSubs, pitchState.players);
+    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
 
     // Mark processed subs as executed, and skipped subs as skipped
     let finalPlan = markSubsExecuted(pitchState.autoSubPlan, executedSubKeys);
@@ -1380,11 +1378,9 @@ export default function GlobalSubMonitor() {
         : 0;
       const isSignificantlyEarly = earlyBySeconds > 15;
       const isSignificantlyLate = delaySeconds > 30;
-      // Always recalculate after halftime subs — player positions change at the break
-      // and the remaining plan references pre-halftime positions, causing cascade skips.
-      const isHalftimeSub = pendingAutoSub.half === 2 && pendingAutoSub.time === 0;
+      const remainingInvalid = executeSubstitutionWindows(finalPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
 
-      if (isSignificantlyLate || isSignificantlyEarly || isHalftimeSub) {
+      if (isSignificantlyLate || isSignificantlyEarly || remainingInvalid) {
         console.log(`[GlobalSubMonitor] Sub was ${isSignificantlyLate ? Math.round(delaySeconds / 60) + 'm late' : Math.round(earlyBySeconds) + 's early'}, recalculating remaining plan`);
         const executedPlan = finalPlan.filter(sub => sub.executed);
         const remainingSubs = finalPlan.filter(sub => !sub.executed);
@@ -1395,7 +1391,8 @@ export default function GlobalSubMonitor() {
           currentElapsed,
           timerState.currentHalf as 1 | 2,
           { ...pendingAutoSub, executed: true },
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
         // Safety guard: don't let recalculation wipe the plan
         if (recalculated.length > 0 || remainingSubs.length === 0) {
@@ -1412,8 +1409,11 @@ export default function GlobalSubMonitor() {
       }
     }
 
-    // Always validate remaining plan against updated player positions
-    finalPlan = validateAndFixRemainingPlan(finalPlan, updatedPlayers);
+    const remainingReplay = executeSubstitutionWindows(finalPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
+    finalPlan = markSubsExecuted(finalPlan, remainingReplay.skippedSubKeys, true);
+    if (skippedSubKeys.length > 0) {
+      toast({ title: "Substitution window expired", description: "The lineup changed. Review the remaining substitutions." });
+    }
     
     savePitchState({
       ...pitchState,
@@ -1453,7 +1453,11 @@ export default function GlobalSubMonitor() {
       // Recalculate if significantly late (>30s overdue) OR if skipping a halftime sub
       // (player positions change at the break, so remaining plan would reference stale positions)
       const isHalftimeSkip = pendingAutoSub.half === 2 && pendingAutoSub.time === 0;
-      const shouldRecalculate = isHalftimeSkip || subsToSkip.some(sub =>
+      const settings = pitchState.autoSubPlanSettings;
+      const canKeepRemaining = !settings || planHonoursSettings(
+        pitchState.players, existingUnexecuted, halfDuration, settings, currentHalf, currentElapsed,
+      );
+      const shouldRecalculate = !canKeepRemaining || isHalftimeSkip || subsToSkip.some(sub =>
         calculateSubDelay(sub, currentElapsed, currentHalf, halfDuration) > 30
       );
 
@@ -1465,11 +1469,14 @@ export default function GlobalSubMonitor() {
           currentElapsed,
           currentHalf,
           pendingAutoSub,
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
 
-        // Safety guard: if recalculation shrinks the plan, preserve existing schedule
-        if (recalculated.length >= existingUnexecuted.length || existingUnexecuted.length === 0) {
+        if (settings) {
+          const next = recalculated.length === 0 && canKeepRemaining ? existingUnexecuted : recalculated;
+          finalPlan = [...executedSubs, ...next];
+        } else if (recalculated.length >= existingUnexecuted.length || existingUnexecuted.length === 0) {
           finalPlan = [...executedSubs, ...recalculated];
         } else {
           // Check if bench players still exist — only preserve if they do
@@ -1488,8 +1495,9 @@ export default function GlobalSubMonitor() {
       }
     }
 
-    // Always validate after any plan change
-    finalPlan = validateAndFixRemainingPlan(finalPlan, pitchState.players);
+    if (!timerState || !pitchState.autoSubPlanSettings) {
+      finalPlan = validateAndFixRemainingPlan(finalPlan, pitchState.players);
+    }
 
     savePitchState({
       ...pitchState,

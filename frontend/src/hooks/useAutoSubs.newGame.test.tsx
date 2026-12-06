@@ -11,7 +11,9 @@ const out: Player = { id: 'out', name: 'Alex', position: { x: 50, y: 50 } };
 const incoming: Player = { id: 'in', name: 'Blake', position: null };
 const oldPlan: SubstitutionEvent[] = Array.from({ length: 15 }, (_, i) => ({
   half: i < 8 ? 1 : 2, time: (i + 1) * 60,
-  playerOut: out, playerIn: incoming, executed: i < 7, skipped: i < 2,
+  playerOut: i % 2 === 0 ? out : incoming,
+  playerIn: i % 2 === 0 ? incoming : out,
+  executed: i < 7, skipped: i < 2,
 }));
 
 function setup() {
@@ -21,7 +23,7 @@ function setup() {
       getElapsedSeconds: () => 1200, getCurrentHalf: () => 2,
       getMinutesPerHalf: () => 25, isRunning: () => false,
     } as unknown as GameTimerRef },
-    playersRef: { current: [out, incoming] }, setPlayers: vi.fn(), teamSize: '7',
+    playersRef: { current: [{ ...out, position: null }, { ...incoming, position: out.position }] }, setPlayers: vi.fn(), teamSize: '7',
     rotateGkAtHalftime: false, pushToUndoHistoryRef: { current: null },
     runSubAnimationRef: { current: null },
   }));
@@ -30,7 +32,7 @@ function setup() {
 describe('new-game substitution progress', () => {
   it('starts a new kick-off at 0/15 rather than retaining the previous 7/15', () => {
     const { result } = setup();
-    act(() => result.current.handleStartAutoSubPlan(oldPlan, true));
+    act(() => result.current.handleStartAutoSubPlan(oldPlan, true, [out, incoming]));
     expect(result.current.autoSubPlan).toHaveLength(15);
     expect(result.current.autoSubPlan.filter(s => s.executed)).toHaveLength(0);
     expect(result.current.autoSubPlan.filter(s => s.skipped)).toHaveLength(0);

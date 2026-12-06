@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { calculateTimeForecasts, createSubPlan } from "./AutoSubPlanDialog";
 import type { PitchPosition } from "./PositionBadge";
+import { executeSubstitutionWindows } from "./autoSubHelpers";
 
 const makePlayer = (
   id: string,
@@ -208,7 +209,7 @@ describe("createSubPlan", () => {
     expect(spread, `frequent spread = ${spread.toFixed(1)}'`).toBeLessThanOrEqual(10);
   });
 
-  it("honours an explicit 2H GK even when they start on pitch as an outfielder", () => {
+  it.each(["Maximus", "Tom"])("installs nominated second-half keeper %s and fills all field slots", (nominee) => {
     const players = [
       makePlayer("Archer", "GK"),
       makePlayer("Ezra", "DEF", 30, 80),
@@ -227,11 +228,15 @@ describe("createSubPlan", () => {
     });
 
     const halfSec = 20 * 60;
-    const plan = createSubPlan(players as any, 7, halfSec, 1, false, false, true, 0, 1, "Tom", 5);
-    const halftimeSwap = plan.find(sub => sub.half === 2 && sub.time === 0 && sub.playerOut.id === "Archer");
-
-    expect(halftimeSwap?.playerIn.id).toBe("Tom");
-    expect(halftimeSwap?.playerIn.id).not.toBe("Maximus");
+    const plan = createSubPlan(players as any, 7, halfSec, 1, false, false, true, 0, 1, nominee, 5);
+    const atHalftime = executeSubstitutionWindows(
+      plan.filter(sub => sub.half === 1 || (sub.half === 2 && sub.time === 0)),
+      players,
+    );
+    expect(atHalftime.skippedSubKeys).toEqual([]);
+    expect(atHalftime.updatedPlayers.filter(player => player.position)).toHaveLength(7);
+    expect(atHalftime.updatedPlayers.filter(player =>
+      player.position && player.currentPitchPosition === "GK").map(player => player.id)).toEqual([nominee]);
   });
 
   it("prevents short-game large-bench plans from leaving players barely used", () => {

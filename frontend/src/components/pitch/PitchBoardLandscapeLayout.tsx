@@ -105,6 +105,7 @@ export default function PitchBoardLandscapeLayout() {
     autoSubPanelOpen,
     autoSubPaused,
     autoSubPlan,
+    autoSubPlanSettings,
     autoSubPlanDialogOpen,
     autoSubPlanEditMode,
     ballOffset,
@@ -1620,8 +1621,9 @@ export default function PitchBoardLandscapeLayout() {
           players={players.filter(p => !p.isInjured)}
           teamSize={parseInt(teamSize)}
           minutesPerHalf={minutesPerHalf}
-          onStartPlan={(plan) => handleStartAutoSubPlan(plan, autoSubFromPreGame)}
+          onStartPlan={(plan, lineup, settings) => handleStartAutoSubPlan(plan, autoSubFromPreGame, lineup, settings)}
           existingPlan={!autoSubFromPreGame && autoSubActive ? autoSubPlan : undefined}
+          savedPlanSettings={!autoSubFromPreGame && autoSubActive ? autoSubPlanSettings : undefined}
           editMode={autoSubPlanEditMode}
           rotationSpeed={rotationSpeed}
           disablePositionSwaps={disablePositionSwaps}

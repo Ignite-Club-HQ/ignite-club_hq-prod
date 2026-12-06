@@ -1,3 +1,5 @@
+import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
+import { planHonoursSettings } from "./planner/validation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { getCurrentGameSeconds, getSecondsSinceUpdateUncapped } from "./timerUtils";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -32,6 +34,7 @@ import { Play, Pause, Timer, Loader2, LayoutGrid, X, ArrowRightLeft, Clock, User
 import { Goal, getSpecificPositionLabel } from "./types";
 import { PitchPosition, POSITION_COLORS } from "./PositionBadge";
 import { toast } from "@/hooks/use-toast";
+import { executeSubstitutionWindows, getSubKey, markSubsExecuted } from "./autoSubHelpers";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import {
   recalculateRemainingPlanTeamAware as recalculateRemainingPlan,
@@ -93,6 +96,7 @@ interface PitchBoardState {
   players: Player[];
   teamSize: string;
   autoSubPlan: SubstitutionEvent[];
+  autoSubPlanSettings?: AutoSubPlanSettings;
   autoSubActive: boolean;
   autoSubPaused: boolean;
   goals?: Goal[];
@@ -759,7 +763,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
       const matchingSub = pitchState.autoSubPlan?.find(s =>
         s.playerOut.id === sub.playerOut.id && s.playerIn.id === sub.playerIn.id && s.time === sub.time && s.half === sub.half
       );
-      if (matchingSub?.executed || matchingSub?.skipped) {
+      if (!matchingSub || matchingSub.executed || matchingSub.skipped) {
         toast({ title: "Substitution expired", description: "This sub was already skipped — a newer one is due", variant: "destructive" });
         setShowConfirmDialog(false);
         return;
@@ -773,10 +777,22 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
 
       const playerOut = actualPlayerOut || sub.playerOut;
       const playerIn = actualPlayerIn || sub.playerIn;
-      const currentPlayerOut = pitchState.players.find(p => p.id === playerOut.id);
-      const currentPlayerIn = pitchState.players.find(p => p.id === playerIn.id);
+      const { updatedPlayers, successCount } = executeSubstitutionWindows(
+        [{ ...matchingSub, playerOut, playerIn }],
+        pitchState.players,
+        pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions,
+      );
 
-      if (!currentPlayerOut?.position || !currentPlayerIn || !!currentPlayerIn.position) {
+      if (successCount === 0) {
+        // If an earlier move in this window unlocks this one, keep the plan intact.
+        const pendingWindow = pitchState.autoSubPlan.filter(event => !event.executed && !event.skipped &&
+          event.half === sub.half && event.time === sub.time);
+        const hasEarlierMove = pendingWindow.findIndex(event => getSubKey(event) === getSubKey(sub)) > 0;
+        if (hasEarlierMove && executeSubstitutionWindows(pendingWindow, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length === 0) {
+          toast({ title: "Confirm the earlier substitution first" });
+          setShowConfirmDialog(false);
+          return;
+        }
         // Invalid state - skip this sub and refresh remaining plan against live players
         let updatedPlan = pitchState.autoSubPlan.map(s =>
           s.playerOut.id === sub.playerOut.id && s.playerIn.id === sub.playerIn.id && s.time === sub.time && s.half === sub.half
@@ -793,7 +809,8 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
             currentElapsedSeconds,
             currentHalf as 1 | 2,
             { ...sub, executed: true, skipped: true },
-            true
+            true,
+            pitchState.autoSubPlanSettings,
           );
 
           const executedSubs = updatedPlan.filter(s => s.executed);
@@ -810,22 +827,18 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           }
         }
 
-        // Validate remaining plan entries against current player positions
-        updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+        if (pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions) {
+          const replay = executeSubstitutionWindows(updatedPlan, pitchState.players, true);
+          updatedPlan = markSubsExecuted(updatedPlan, replay.skippedSubKeys, true);
+        } else {
+          updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+        }
         writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
         window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
-        toast({ title: "Sub rescheduled", description: `${playerIn.name} is already ${currentPlayerIn?.position ? 'on' : 'off'} the pitch — remaining subs recalculated`, variant: "default" });
+        toast({ title: "Sub rescheduled", description: `The lineup changed. Review the remaining substitutions.`, variant: "default" });
         setShowConfirmDialog(false);
         return;
       }
-
-      const pitchPosition = { ...currentPlayerOut.position };
-      const pitchPositionType = currentPlayerOut.currentPitchPosition;
-      const updatedPlayers = pitchState.players.map(p => {
-        if (p.id === playerOut.id) return { ...p, position: null, currentPitchPosition: undefined };
-        if (p.id === playerIn.id) return { ...p, position: pitchPosition, currentPitchPosition: pitchPositionType };
-        return p;
-      });
 
       const subTotal = getTotalSeconds(sub.time, sub.half, minutesPerHalf);
       const currentTotal = getTotalSeconds(currentElapsedSeconds, currentHalf, minutesPerHalf);
@@ -837,13 +850,11 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           ? { ...s, executed: true } : s
       );
 
-      // If the sub was confirmed early/late or at halftime, rebuild remaining assignments
-      // from live pitch state so skipped/changed players don't cause stale future subs.
       const isSignificantlyEarly = earlyBySeconds > 15;
       const isSignificantlyLate = delaySeconds > 30;
-      const isHalftimeSub = sub.half === 2 && sub.time === 0;
+      const remainingInvalid = executeSubstitutionWindows(updatedPlan, updatedPlayers, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
 
-      if ((isSignificantlyEarly || isSignificantlyLate || isHalftimeSub) && updatedPlan.some(s => !s.executed)) {
+      if ((isSignificantlyEarly || isSignificantlyLate || remainingInvalid) && updatedPlan.some(s => !s.executed)) {
         const halfDur = minutesPerHalf * 60;
         const remaining = updatedPlan.filter(s => !s.executed);
         const recalculated = recalculateRemainingPlan(
@@ -853,11 +864,17 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           currentElapsedSeconds,
           currentHalf as 1 | 2,
           { ...sub, executed: true },
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
         const executedSubs = updatedPlan.filter(s => s.executed);
 
-        if (recalculated.length > 0 || remaining.length === 0) {
+        if (pitchState.autoSubPlanSettings) {
+          const next = recalculated.length === 0 && planHonoursSettings(
+            updatedPlayers, remaining, halfDur, pitchState.autoSubPlanSettings, currentHalf, currentElapsedSeconds,
+          ) ? remaining : recalculated;
+          updatedPlan = [...executedSubs, ...next];
+        } else if (recalculated.length > 0 || remaining.length === 0) {
           updatedPlan = [...executedSubs, ...recalculated];
         } else {
           const benchPlayers = updatedPlayers.filter(p => p.position === null && !p.isInjured);
@@ -870,8 +887,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
         }
       }
 
-      // Validate remaining plan entries against updated player positions
-      const validatedPlan = validateAndFixRemainingPlan(updatedPlan, updatedPlayers);
+      const validatedPlan = pitchState.autoSubPlanSettings
+        ? updatedPlan
+        : validateAndFixRemainingPlan(updatedPlan, updatedPlayers);
       writePitchState({ ...pitchState, autoSubPlan: validatedPlan, players: updatedPlayers });
       window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
       toast({ title: "Substitution made", description: `${playerIn.name} on for ${playerOut.name}` });
@@ -910,11 +928,17 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           currentElapsedSeconds,
           currentHalf as 1 | 2,
           { ...sub, executed: true, skipped: true },
-          true
+          true,
+          pitchState.autoSubPlanSettings,
         );
 
         const executedSubs = updatedPlan.filter(s => s.executed);
-        if (recalculated.length > 0 || remaining.length === 0) {
+        if (pitchState.autoSubPlanSettings) {
+          const next = recalculated.length === 0 && planHonoursSettings(
+            pitchState.players, remaining, halfDur, pitchState.autoSubPlanSettings, currentHalf, currentElapsedSeconds,
+          ) ? remaining : recalculated;
+          updatedPlan = [...executedSubs, ...next];
+        } else if (recalculated.length > 0) {
           updatedPlan = [...executedSubs, ...recalculated];
         } else {
           const benchPlayers = pitchState.players.filter(p => p.position === null && !p.isInjured);
@@ -927,8 +951,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
         }
       }
 
-      // Validate remaining plan entries against current player positions
-      updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+      if (!pitchState.autoSubPlanSettings) {
+        updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
+      }
       writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
       window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
       toast({ title: "Substitution skipped", description: "Remaining subs have been rescheduled" });

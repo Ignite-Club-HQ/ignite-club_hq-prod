@@ -55,11 +55,15 @@ describe("pitchboard fill-in lifecycle", () => {
   it("repairs only the remaining autosub tail after adding a fill-in", () => {
     const repaired = [{ ...plannedSub, time: 420 }];
     mocks.recalculate.mockReturnValue(repaired);
-    const { result, args } = setup();
+    const autoSubPlanSettings = {
+      rotationSpeed: 1, disableBatchSubs: true, disablePositionSwaps: true,
+      rotateGkAtHalftime: false, maxSpreadMinutes: 4,
+    };
+    const { result, args } = setup({ autoSubPlanSettings });
     act(() => result.current.handleAddFillInPlayer({ name: "Late Guest", positions: ["MID"] }));
     expect(mocks.recalculate).toHaveBeenCalledWith(
       expect.arrayContaining([expect.objectContaining({ name: "Late Guest", isFillIn: true })]),
-      7, 1200, 240, 1, plannedSub, true,
+      7, 1200, 240, 1, plannedSub, true, autoSubPlanSettings,
     );
     expect(args.setAutoSubPlan).toHaveBeenCalledWith(repaired);
     expect(args.handleCancelAutoSubPlan).not.toHaveBeenCalled();

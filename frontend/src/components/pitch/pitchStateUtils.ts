@@ -1,3 +1,5 @@
+import { createSubPlan } from "./planner/scheduler";
+import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
 import {
   PitchBoardState,
   TimerState,
@@ -233,8 +235,19 @@ export const recalculateRemainingPlan = (
   currentElapsedSeconds: number,
   currentHalf: 1 | 2,
   skippedSub: SubstitutionEvent,
-  rotateGkAtHalftime: boolean = true
+  rotateGkAtHalftime: boolean = true,
+  settings?: AutoSubPlanSettings,
 ): SubstitutionEvent[] => {
+  if (settings) {
+    return createSubPlan(
+      currentPlayers, teamSize, halfDurationSeconds, settings.rotationSpeed,
+      settings.disablePositionSwaps, settings.disableBatchSubs, settings.rotateGkAtHalftime,
+      currentElapsedSeconds, currentHalf, settings.preferredSecondHalfGkId,
+      settings.maxSpreadMinutes, settings.advancedOverrides,
+    );
+  }
+
+  // Saved boards from older versions may have no settings snapshot yet.
   const plan: SubstitutionEvent[] = [];
   
   const playersOnPitch = currentPlayers.filter(p => p.position !== null);
@@ -516,19 +529,9 @@ export const validateAndFixRemainingPlan = (
   const getPlayer = (id: string) => currentPlayers.find(p => p.id === id);
   
   return plan.map(sub => {
-    // Already executed subs: simulate their effect on tracking sets if they weren't skipped
-    if (sub.executed) {
-      if (!sub.skipped) {
-        // Successfully executed — simulate the swap so subsequent subs see correct state
-        onPitch.delete(sub.playerOut.id);
-        onBench.add(sub.playerOut.id);
-        onBench.delete(sub.playerIn.id);
-        onPitch.add(sub.playerIn.id);
-      }
-      // Skipped subs: no player movement happened, don't touch the sets
-      return sub;
-    }
-    
+    // The caller supplies the live lineup, which already reflects completed moves.
+    if (sub.executed || sub.skipped) return sub;
+
     let { playerOut, playerIn } = sub;
     let needsFix = false;
     
@@ -618,13 +621,14 @@ export const recalculateRemainingPlanTeamAware = (
   currentElapsedSeconds: number,
   currentHalf: 1 | 2,
   skippedSub: SubstitutionEvent,
-  rotateGkAtHalftime: boolean = true
+  rotateGkAtHalftime: boolean = true,
+  settings?: AutoSubPlanSettings,
 ): SubstitutionEvent[] => {
   const hasTeamSides = currentPlayers.some(p => p.teamSide === "a" || p.teamSide === "b");
   
   if (!hasTeamSides) {
     return recalculateRemainingPlan(
-      currentPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf, skippedSub, rotateGkAtHalftime
+      currentPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf, skippedSub, rotateGkAtHalftime, settings
     );
   }
   
@@ -639,7 +643,7 @@ export const recalculateRemainingPlanTeamAware = (
     ? recalculateRemainingPlan(
         teamAPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf,
         skippedTeam === "a" ? skippedSub : { ...skippedSub, executed: true }, // Only apply skip context to correct team
-        rotateGkAtHalftime
+        rotateGkAtHalftime, settings,
       )
     : [];
   
@@ -647,7 +651,7 @@ export const recalculateRemainingPlanTeamAware = (
     ? recalculateRemainingPlan(
         teamBPlayers, teamSize, halfDurationSeconds, currentElapsedSeconds, currentHalf,
         skippedTeam === "b" ? skippedSub : { ...skippedSub, executed: true },
-        rotateGkAtHalftime
+        rotateGkAtHalftime, settings && { ...settings, preferredSecondHalfGkId: undefined },
       )
     : [];
   
