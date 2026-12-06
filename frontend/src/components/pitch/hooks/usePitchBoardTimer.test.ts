@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { createRef, type Dispatch, type SetStateAction } from "react";
 import { usePitchBoardTimer } from "./usePitchBoardTimer";
-import type { Player } from "../types";
+import { TIMER_STORAGE_KEY, type PitchBoardState, type Player } from "../types";
 
 /**
  * The half-1 → half-2 crossing formula in `handleTimerUpdate`
@@ -21,7 +21,7 @@ import type { Player } from "../types";
 const MINUTES_PER_HALF = 10;
 const HALF = MINUTES_PER_HALF * 60;
 
-function setup(initialPlayers: Player[]) {
+function setup(initialPlayers: Player[], savedState: PitchBoardState | null = null) {
   let players = initialPlayers;
   const setPlayersRef = createRef<Dispatch<SetStateAction<Player[]>> | null>() as {
     current: Dispatch<SetStateAction<Player[]>> | null;
@@ -42,7 +42,7 @@ function setup(initialPlayers: Player[]) {
   const hook = renderHook(() =>
     usePitchBoardTimer({
       teamId: "team-1",
-      savedState: null,
+      savedState,
       minutesPerHalfRef,
       gameTimerRef,
       setPlayersRef,
@@ -98,6 +98,27 @@ describe("usePitchBoardTimer handleTimerUpdate", () => {
     // Backgrounded, resumed 90s later: 30s of H1 left + 60s into H2.
     act(() => hook.result.current.handleTimerUpdate(60, 2));
     expect(get()[0].minutesPlayed).toBe(90);
+  });
+
+  it("catches up once from the saved playing-time checkpoint on cold resume", () => {
+    const savedPlayers = [{ ...onPitch(), minutesPlayed: 240 }, onBench()];
+    localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify({
+      teamId: "team-1", currentHalf: 1, elapsedSeconds: 420,
+      minutesPerHalf: MINUTES_PER_HALF, isRunning: false,
+    }));
+    try {
+      const { hook, get, checkForDueSubsRef } = setup(savedPlayers, {
+        players: savedPlayers, lastTimerSeconds: 240,
+      } as PitchBoardState);
+      act(() => hook.result.current.handleTimerUpdate(0, 1));
+      expect(get()[0].minutesPlayed).toBe(240);
+      act(() => hook.result.current.handleTimerUpdate(420, 1));
+      act(() => hook.result.current.handleTimerUpdate(420, 1));
+      expect(get().map(player => player.minutesPlayed)).toEqual([420, 0]);
+      expect(checkForDueSubsRef.current.mock.calls[0]).toEqual([420, 1, 180]);
+    } finally {
+      localStorage.removeItem(TIMER_STORAGE_KEY);
+    }
   });
 
   it("caps a player's minutes at total elapsed game time (double-tick defence)", () => {
