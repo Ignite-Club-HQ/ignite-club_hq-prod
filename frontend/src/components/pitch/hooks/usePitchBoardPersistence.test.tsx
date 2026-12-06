@@ -71,14 +71,28 @@ describe("usePitchBoardPersistence", () => {
   it("writes the complete game snapshot immediately when the board is idle", () => {
     const input = props();
     renderHook(() => usePitchBoardPersistence(input));
-    act(() => vi.advanceTimersByTime(0));
-
     expect(savePitchState).toHaveBeenCalledOnce();
     expect(savePitchState).toHaveBeenCalledWith("team-1", expect.objectContaining({
       players: input.players,
       teamSize: 7,
       linkedEventId: "event-1",
       goals: [],
+    }));
+  });
+
+  it("keeps a newly started plan if the coach closes the board before the next timer tick", () => {
+    const active = props({
+      autoSubActive: true,
+      autoSubPlan: [{ half: 1, time: 300, playerOut: { id: "p1" }, playerIn: { id: "p2" }, executed: false }],
+    });
+    const { rerender, unmount } = renderHook(({ input }) => usePitchBoardPersistence(input), {
+      initialProps: { input: props() },
+    });
+    rerender({ input: active });
+    unmount();
+
+    expect(savePitchState).toHaveBeenLastCalledWith("team-1", expect.objectContaining({
+      autoSubActive: true, autoSubPlan: active.autoSubPlan,
     }));
   });
 

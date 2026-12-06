@@ -39,6 +39,7 @@ import {
   selectIsPlanComplete,
 } from "@/components/pitch/autoSub/selectors";
 import { recordAutoSubTransition } from "@/components/pitch/autoSub/debugLog";
+import { assertValidPlan } from "@/components/pitch/autoSub/assertValidPlan";
 
 
 export interface UseAutoSubsOptions {
@@ -272,24 +273,31 @@ export function useAutoSubs({
 
 
   const handleStartAutoSubPlan = useCallback((plan: SubstitutionEvent[], fromKickOff = false) => {
+    const nextPlan = fromKickOff
+      ? plan.map(sub => ({ ...sub, executed: false, skipped: false }))
+      : plan;
+    const planError = assertValidPlan(nextPlan, {
+      players: playersRef.current,
+      previousPlan: fromKickOff ? undefined : planRef.current,
+    });
+    if (planError || !nextPlan.some(sub => !sub.executed && !sub.skipped)) {
+      toast({
+        title: "Substitution plan couldn't start",
+        description: planError?.code === "orphan-player"
+          ? "The lineup changed. Review the players and generate the plan again."
+          : "Review the plan and make sure it has upcoming substitutions.",
+        variant: "destructive",
+      });
+      return false;
+    }
     // Plans started from pre-game setup always count from kick-off; the timer
     // may still report the previous game's clock while it resets.
     const currentElapsed = fromKickOff ? 0 : (gameTimerRef.current?.getElapsedSeconds() || 0);
     const currentHalf = fromKickOff ? 1 : (gameTimerRef.current?.getCurrentHalf() || 1);
     planActivationTimeRef.current = { seconds: currentElapsed, half: currentHalf };
-    // START is a lifecycle boundary, not an edit to the previous game's
-    // append-only execution history. Keep that guard on ordinary SET_PLAN.
-    const nextPlan = fromKickOff
-      ? plan.map(sub => ({ ...sub, executed: false, skipped: false }))
-      : plan;
-    if (fromKickOff) {
-      planRef.current = nextPlan;
-      dispatch({ type: "START", plan: nextPlan });
-    } else {
-      setAutoSubPlan(nextPlan);
-      setAutoSubActive(true);
-      setAutoSubPaused(false);
-    }
+    // Enter the active state only when the plan itself passes validation.
+    if (fromKickOff) planRef.current = nextPlan;
+    dispatch({ type: "START", plan: nextPlan, preserveProgress: !fromKickOff });
     pausedRef.current = false;
     skipCooldownRef.current = 0;
     setPendingAutoSub(null);
@@ -301,7 +309,8 @@ export function useAutoSubs({
       subDueTimerRef.current = null;
     }
     toast({ title: "Auto-sub plan started", description: `${plan.length} substitutions scheduled` });
-  }, [toast, gameTimerRef]);
+    return true;
+  }, [toast, gameTimerRef, playersRef]);
 
   const resetAutoSubs = useCallback(() => {
     planRef.current = [];
