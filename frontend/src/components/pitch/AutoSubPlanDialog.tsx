@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Clock, Play, AlertTriangle, Loader2, X, ChevronDown, RotateCcw, Sliders, GripVertical } from "lucide-react";
 import { AUTOMATIC_SPREAD_TARGET, ordinaryWindows, overridesForReplan, resolveSpreadTarget } from "./planner/practicalSchedule";
 import { PlanStatusCard, PlanModeToggles } from "./PlanForecastSummary";
-import { SortablePlayerMinutesRow, type PlayerTimeForecast } from "./PlayerMinutesPresentation";
+import { SortablePlayerMinutesRow } from "./PlayerMinutesPresentation";
 import { cn } from "@/lib/utils";
 import SubPlanEditor from "./SubPlanEditor";
 import { AdvancedSettingsPanel } from "./AdvancedSettingsPanel";
@@ -19,6 +19,7 @@ import {
   normalizeRotationSpeed,
   calculateFairnessReport,
   type FairnessReport,
+  type PlayerTimeForecast as PlannerForecast,
 } from "./planner/analysis";
 import { type PlanFix, buildPlanFixes, pickRecommendedFix } from "./planner/planFixes";
 import { PlanFixSuggestions } from "./PlanFixSuggestions";
@@ -311,7 +312,7 @@ function DialogInner({
   const getForecasts = (roster: Player[], candidate: SubstitutionEvent[]) =>
     calculateTimeForecasts(roster, candidate, minutesPerHalf, preferredSecondHalfGkId, rotateGkAtHalftime, currentHalf, currentElapsedSeconds);
 
-  const rotationForecast = (forecasts: PlayerTimeForecast[]) => {
+  const rotationForecast = (forecasts: PlannerForecast<Player>[]) => {
     const rotating = forecasts.filter(f => !f.player.isInjured && f.gkRole !== "full" &&
       (f.gkRole || f.player.assignedPositions?.length !== 1 || f.player.assignedPositions[0] !== "GK"));
     const groups = miniLeagueTeams
