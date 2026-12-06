@@ -294,6 +294,11 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : IDL.Opt(Plan),
     'Err' : IDL.Text,
   });
+  const Target = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'auth_secret' : IDL.Text,
+  });
   const Request__1 = IDL.Record({
     'account_id' : IDL.Text,
     'inventory_digest' : IDL.Vec(IDL.Nat8),
@@ -405,6 +410,11 @@ export const idlFactory = ({ IDL }) => {
   const ChatPhotoReminderResult = IDL.Variant({
     'Ok' : ChatPhotoReminderRunResult,
     'Err' : IDL.Text,
+  });
+  const Sealed = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'payload' : IDL.Text,
   });
   const RecapConfig = IDL.Record({
     'model' : IDL.Text,
@@ -1008,6 +1018,7 @@ export const idlFactory = ({ IDL }) => {
         ],
         [],
       ),
+    'plan_native_chat_preview' : IDL.Func([IDL.Text], [IDL.Vec(Target)], []),
     'prepare_account_removal' : IDL.Func(
         [Request__1],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -1523,6 +1534,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Receipt, 'Err' : IDL.Text })],
         [],
       ),
+    'send_dm_vetkeys_with_previews' : IDL.Func(
+        [IDL.Text, Envelope, IDL.Vec(Sealed), IDL.Opt(IDL.Text)],
+        [IDL.Variant({ 'Ok' : Receipt, 'Err' : IDL.Text })],
+        [],
+      ),
     'send_dm_vetkeys_with_reply' : IDL.Func(
         [IDL.Text, Envelope, IDL.Text],
         [IDL.Variant({ 'Ok' : Receipt, 'Err' : IDL.Text })],
@@ -1546,6 +1562,19 @@ export const idlFactory = ({ IDL }) => {
           IDL.Opt(Attachment),
           IDL.Opt(IDL.Text),
           IDL.Vec(IDL.Principal),
+        ],
+        [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
+        [],
+      ),
+    'send_thread_message_with_previews' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Opt(Attachment),
+          IDL.Opt(IDL.Text),
+          IDL.Vec(IDL.Principal),
+          IDL.Vec(Sealed),
         ],
         [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
         [],

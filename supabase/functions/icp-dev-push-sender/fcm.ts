@@ -1,4 +1,5 @@
 // Server-only transport. No public endpoint, scheduler, queue claim or email fallback.
+import { canSendPrivatePreview } from './authority.ts';
 const GATEWAY = 'https://connector-gateway.lovable.dev/firebase_messaging/v1/projects/_/messages:send';
 const DEV_PROJECT = 'ecsdwrarzfexssxtrymj';
 const PROD_PROJECT = 'yabcfiuntwqjwvschnji';
@@ -36,7 +37,7 @@ export function createNativeFcmTransport(config: Config, request: typeof fetch =
   }
   const sa = JSON.parse(config.serviceAccountJson) as ServiceAccount;
   if (sa.project_id !== PROD_FIREBASE || !sa.client_email || !sa.private_key) throw new Error('Live Firebase account mismatch');
-  return createEnvelopeTransport(async (body) => request(`https://fcm.googleapis.com/v1/projects/${PROD_FIREBASE}/messages:send`, {
+  return createEnvelopeTransport('prod', async (body) => request(`https://fcm.googleapis.com/v1/projects/${PROD_FIREBASE}/messages:send`, {
     method: 'POST', headers: { Authorization: `Bearer ${await googleToken(sa, request)}`, 'Content-Type': 'application/json' },
     body, signal: AbortSignal.timeout(15000) }));
 }
@@ -47,32 +48,40 @@ export function createDevFcmTransport(config: Config, request: typeof fetch = fe
   if (config.supabaseUrl !== `https://${DEV_PROJECT}.supabase.co` || !config.lovableKey || !config.connectionKey) {
     throw new Error('TEST notification transport is not configured');
   }
-  return createEnvelopeTransport((body) => request(GATEWAY, {
+  return createEnvelopeTransport('dev', (body) => request(GATEWAY, {
     method: 'POST',
     headers: { Authorization: `Bearer ${config.lovableKey}`, 'X-Connection-Api-Key': config.connectionKey!, 'Content-Type': 'application/json' },
     body, signal: AbortSignal.timeout(15000),
   }));
 }
 
-function createEnvelopeTransport(post: (body: string) => Promise<Response>) {
+function createEnvelopeTransport(environment: 'dev' | 'prod', post: (body: string) => Promise<Response>) {
   return async (device: Device, payload: Payload) => {
     if (!device.active || !['android', 'ios'].includes(device.platform) || !device.token || device.token.length > 4096 ||
       payload.data.ignite_backend !== 'icp-dev' || payload.data.recipient !== device.user ||
       !payload.data.notification_id || !payload.data.kind || !payload.data.url ||
       !payload.data.url.startsWith('/') || payload.data.url.startsWith('//') ||
-      Object.keys(payload.data).some(key => !['ignite_backend', 'recipient', 'notification_id', 'kind', 'url'].includes(key)) ||
+      Object.keys(payload.data).some(key => !['ignite_backend', 'recipient', 'notification_id', 'kind', 'url',
+        'preview_cipher', 'preview_binding', 'preview_scope'].includes(key)) ||
       Object.values(payload.data).some(value => typeof value !== 'string' || value.length > 2048) ||
       typeof payload.notification.title !== 'string' || !payload.notification.title || payload.notification.title.length > 80 ||
       typeof payload.notification.body !== 'string' || !payload.notification.body || payload.notification.body.length > 240) {
       throw new Error('TEST notification envelope refused');
     }
-    // Do not forward caller-supplied native options or private text.
+    const { preview_cipher, preview_binding, preview_scope, ...routing } = payload.data;
+    const privatePreview = canSendPrivatePreview(routing.kind) && /^[A-Za-z0-9_-]{136,1600}$/.test(preview_cipher ?? '') &&
+      !!preview_scope && preview_scope.length <= 200 && !!preview_binding && preview_binding.length <= 128;
+    const androidPreview = privatePreview && device.platform === 'android';
+    const iosPreview = privatePreview && device.platform === 'ios';
+    // Android must receive a data message to decrypt it before displaying it.
+    // iOS keeps the generic alert as the service extension's fallback.
     const message = {
       token: device.token,
-      notification: { title: payload.notification.title, body: payload.notification.body },
-      data: payload.data,
-      android: { priority: 'HIGH', notification: { channel_id: 'default', tag: payload.data.notification_id } },
-      apns: { headers: { 'apns-priority': '10', 'apns-push-type': 'alert' }, payload: { aps: { sound: 'default' } } },
+      ...(!androidPreview && { notification: { title: payload.notification.title, body: payload.notification.body } }),
+      data: { ...routing, ...(privatePreview && { preview_cipher, preview_binding, preview_scope, preview_environment: environment }) },
+      android: { priority: 'HIGH', ...(!androidPreview && { notification: { channel_id: 'default', tag: routing.notification_id } }) },
+      apns: { headers: { 'apns-priority': '10', 'apns-push-type': 'alert' },
+        payload: { aps: { sound: 'default', ...(iosPreview && { 'mutable-content': 1 }) } } },
     };
     // Timeout/transport ambiguity propagates to the durable delivery core's hold,
     // never an automatic repeat. This transport performs exactly one request.

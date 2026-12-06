@@ -171,6 +171,49 @@ try {
   l.setPrincipal(worker);
   empty(await l.reserve_native_push());
   report.checks.push('thirty-minute stale-alert cutoff; ordinary-member disabled event preference prevents native reservation');
+
+  const sealed = IDL.Record({ recipient: IDL.Text, payload: IDL.Text, public_key: IDL.Text });
+  const previewRelay = await pic.setupCanister({ wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM), idlFactory: () => IDL.Service({
+    targets: IDL.Func([IDL.Principal, IDL.Text], [IDL.Vec(IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text }))], []),
+    send: IDL.Func([IDL.Principal, IDL.Text, IDL.Text, sealed], [IDL.Variant({ Ok: IDL.Nat16, Err: IDL.Text })], []),
+  }) });
+  l.setPrincipal(governor);
+  ok(await l.set_messaging_domain_canister(previewRelay.canisterId));
+  l.setPrincipal(member);
+  const publicKey = 'A'.repeat(87);
+  const auth = 'B'.repeat(22);
+  ok(await l.register_device_token('android', 'member-current-phone', [publicKey], [`native-preview-v1:${auth}`]));
+  assert.deepEqual(await l.list_native_chat_preview_targets([member.toText()]), []);
+  assert.deepEqual(await previewRelay.actor.targets(live.canisterId, member.toText()), []);
+  ok(await l.upsert_preferences(member.toText(), { ...prefs, show_message_preview: true }));
+  const target = { recipient: member.toText(), public_key: publicKey };
+  assert.deepEqual(await previewRelay.actor.targets(live.canisterId, member.toText()), [{ ...target, auth_secret: auth }]);
+  const attachment = { ...target, payload: 'C'.repeat(160) };
+  assert.ok('Err' in await l.record_chat_notify_batch_with_previews('forged-preview', 'preview-fixture', member.toText(),
+    'New message', [stranger.toText()], [], 'forged-preview', [attachment]));
+  assert.equal(ok(await previewRelay.actor.send(live.canisterId, 'private-preview', member.toText(), attachment)), 1);
+  assert.equal(ok(await previewRelay.actor.send(live.canisterId, 'private-preview', member.toText(), attachment)), 0);
+  const rowId = `chat-private-preview-${member.toText()}`;
+  const [chatRow] = await l.get_notification(rowId);
+  assert.ok(chatRow && !chatRow.body.includes(attachment.payload));
+  l.setPrincipal(worker);
+  const previewDelivery = ok(await l.reserve_native_push())[0];
+  assert.equal(previewDelivery.notification_id, rowId);
+  assert.deepEqual(previewDelivery.private_preview, [{ binding: 'private-preview', payload: attachment.payload }]);
+  ok(await l.settle_native_push(previewDelivery.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+
+  ok(await previewRelay.actor.send(live.canisterId, 'private-disabled', member.toText(), attachment));
+  l.setPrincipal(member);
+  ok(await l.upsert_preferences(member.toText(), prefs));
+  l.setPrincipal(worker);
+  const generic = ok(await l.reserve_native_push())[0];
+  assert.equal(generic.notification_id, `chat-private-disabled-${member.toText()}`);
+  assert.deepEqual(generic.private_preview, [], 'Preference is read again at reservation time');
+  ok(await l.settle_native_push(generic.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('preview directory restricted to messaging authority; encrypted attachment excluded from inbox; selected install receives it once; preference rechecked at reservation');
+
   await pic.upgradeCanister({ canisterId: live.canisterId, wasm, sender: governor,
     arg: IDL.encode([IDL.Principal], [governor]),
     upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });

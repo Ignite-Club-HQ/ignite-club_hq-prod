@@ -403,6 +403,7 @@ workflows:
             ls -la ios ios/App || true
             exit 1
           fi
+          ruby ../scripts/configure-ios-preview-extension.rb --simulator
           # Internet Identity sign-in returns via com.igniteclubhq.app://ii-callback
           PL=ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PL" 2>/dev/null || true

@@ -36,6 +36,7 @@ import NativePush "nativePush";
 import NativeRolloutPolicy "nativeRolloutPolicy";
 import NativeWakePolicy "nativeWakePolicy";
 import ChatName "chatName";
+import NativeChatPreview "../../shared/NativeChatPreview";
 
 persistent actor class Main(governorInit : Principal) = this {
   // Opt-in local rehearsal only; production deploy scripts must never set these.
@@ -522,6 +523,10 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func recipientAllowed(user : Text, kind : Text) : Bool {
     if (recipientFenced(user)) return false;
+    if (kind == "native_chat_preview") {
+      let prefs = findPreference(user) ?? defaultPreferences(user);
+      return prefs.messages_enabled and prefs.show_message_preview;
+    };
     switch (findPreference(user)) {
       case (?prefs) { categoryAllowed(prefs, kind) };
       case null { true };
@@ -1847,6 +1852,31 @@ persistent actor class Main(governorInit : Principal) = this {
     chat_notified_messages.any(func(id) = id == message_id)
   };
 
+  // A short-lived copy for delivery only. The durable inbox never carries the
+  // attachment. A restart or exhausted preview budget leaves the generic push.
+  transient let nativeChatPreviews = Map.empty<Text, { binding : Text; expires : Nat64; rows : [NativeChatPreview.Sealed] }>();
+
+  public shared ({ caller }) func list_native_chat_preview_targets(users : [Text]) : async [NativeChatPreview.Target] {
+    if (caller == Principal.anonymous() or messagingDomainCanister != ?caller or users.size() > 500) return [];
+    let allowed = try { await usersWithPreferences(users, "native_chat_preview") } catch (_) { return [] };
+    if (messagingDomainCanister != ?caller) return [];
+    let recipients = Map.empty<Text, Bool>();
+    for (user in allowed.values()) {
+      if (recipientAllowed(user, "native_chat_preview")) recipients.add(user, true);
+    };
+    let targets = List.empty<NativeChatPreview.Target>();
+    for (device in device_tokens.values()) {
+      if (targets.size() >= NativeChatPreview.maxTargets) break;
+      if (recipients.get(device.user) != null) {
+        switch (NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)) {
+          case (?target) { targets.add(target) };
+          case null {};
+        };
+      };
+    };
+    targets.toArray()
+  };
+
   public shared ({ caller }) func record_chat_notify_batch(
     message_id : Text,
     conversation_id : Text,
@@ -1855,6 +1885,21 @@ persistent actor class Main(governorInit : Principal) = this {
     recipients : [Text],
     mute_list : [Text],
   ) : async Types.ChatNotifyBatchResult {
+    await* recordChatNotifyBatch(caller, message_id, conversation_id, sender, preview, recipients, mute_list, null)
+  };
+
+  public shared ({ caller }) func record_chat_notify_batch_with_previews(
+    message_id : Text, conversation_id : Text, sender : Text, preview : Text, recipients : [Text], mute_list : [Text],
+    binding : Text, sealed : [NativeChatPreview.Sealed],
+  ) : async Types.ChatNotifyBatchResult {
+    if (messagingDomainCanister != ?caller or caller == Principal.anonymous()) return #Err("Messaging authority required");
+    await* recordChatNotifyBatch(caller, message_id, conversation_id, sender, preview, recipients, mute_list, ?{ binding; rows = sealed })
+  };
+
+  func recordChatNotifyBatch(
+    caller : Principal, message_id : Text, conversation_id : Text, sender : Text, preview : Text, recipients : [Text], mute_list : [Text],
+    sealed_preview : ?{ binding : Text; rows : [NativeChatPreview.Sealed] },
+  ) : async* Types.ChatNotifyBatchResult {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
@@ -1880,6 +1925,7 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (not fromMessagingDomain) do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     let effective_mute_list = if (fromMessagingDomain) { mute_list } else { [] };
+    let previewConfig = if (fromMessagingDomain) sealed_preview else null;
     if (chatMessageProcessed(message_id)) { return #Ok(0) };
     let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
     if (accountAdmissionEnabled and recipients.size() > 200 and not fromMessagingDomain) return #Err("Recipient admission batch exceeds 200");
@@ -1935,6 +1981,16 @@ persistent actor class Main(governorInit : Principal) = this {
               created_at_ms = stamp;
             };
             items := items.concat([notification]);
+            switch (previewConfig) {
+              case (?config) {
+                if (nativeChatPreviews.size() < 2048 and valid(config.binding) and config.rows.size() <= NativeChatPreview.maxTargets and
+                  recipientAllowed(recipient, "native_chat_preview")) {
+                  let rows = config.rows.filter(func row = row.recipient == recipient and NativeChatPreview.valid(row));
+                  if (rows.size() > 0) nativeChatPreviews.add(id, { binding = config.binding; expires = stamp + 300_000; rows });
+                };
+              };
+              case null {};
+            };
             created += 1;
             if (nativeNotificationKindAllowed(notification)) wakeNativeSender<system>();
           };
@@ -2183,6 +2239,7 @@ persistent actor class Main(governorInit : Principal) = this {
   type NativeReservation = {
     receipt : Text; user : Text; token : Text; platform : Text;
     notification_id : Text; kind : Text; related_id : ?Text; scope : Text; key : Text; body : Text;
+    private_preview : ?NativeChatPreview.Delivery;
   };
 
   func nativeDeviceMatchesNotice(item : Types.Notification, device : Types.DeviceToken) : Bool {
@@ -2201,6 +2258,9 @@ persistent actor class Main(governorInit : Principal) = this {
     if (nativePushWorker != ?caller or caller == Principal.anonymous()) return #Err("Native sender required");
     if (nativeSenderUrl() == null) return #Err("Native push queue only");
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if (preview.expires <= now) ignore nativeChatPreviews.remove(id);
+    };
     nativePushAttempts := nativePushAttempts.filter(func a = NativePush.retain(a, func(id : Text) : Bool {
       switch (get(id)) {
         case (?n) (n.status == #Delivered or n.status == #Failed) and not NativeRolloutPolicy.fresh(n.created_at_ms, now);
@@ -2228,6 +2288,11 @@ persistent actor class Main(governorInit : Principal) = this {
       let processing = { captured with status = #Processing; attempts = captured.attempts + 1 };
       let devicesBefore = device_tokens.filter(func d = d.user == captured.user);
       replace(index, processing); setLease(captured.id, caller);
+      // This queue may serve a group whose personal preferences live on G1.
+      // A peer lookup failure strips the private preview, preserving the push.
+      let permitsPreview = if (nativeChatPreviews.get(captured.id) != null and recipientAllowed(captured.user, "native_chat_preview")) {
+        try { (await usersWithPreferences([captured.user], "native_chat_preview")).size() != 0 } catch (_) { false }
+      } else false;
       let allowed = try { await this.authorize_native_push(captured.id, captured.idempotency_key, caller) } catch (_) { #Err("Authority unavailable") };
       if (nativePushWorker != ?caller or not ownsLease(captured.id, caller)) return #Err("Sender authority changed");
       switch (allowed) {
@@ -2249,7 +2314,8 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       // Re-check after all awaits, then reserve atomically without another await.
       let currentIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-      if (items[currentIndex] != processing or isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user) or
+      if (nativePushWorker != ?caller or not ownsLease(captured.id, caller) or items[currentIndex] != processing or
+        isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user) or
         device_tokens.filter(func d = d.user == captured.user) != devicesBefore) return #Err("Notification or device changed; source held");
       let eligible = device_tokens.filter(func d = nativeDeviceMatchesNotice(captured, d) and
         not device_tokens.any(func other = other.token == d.token and other.user != d.user) and
@@ -2261,6 +2327,14 @@ persistent actor class Main(governorInit : Principal) = this {
         continue;
       };
       let device = eligible[0];
+      let private_preview : ?NativeChatPreview.Delivery = do ? {
+        if (not permitsPreview or not recipientAllowed(device.user, "native_chat_preview")) null!;
+        let target = NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)!;
+        let preview = nativeChatPreviews.get(captured.id)!;
+        if (preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
+        let row = preview.rows.find(func row = row.recipient == device.user and row.public_key == target.public_key)!;
+        { binding = preview.binding; payload = row.payload }
+      };
       nativePushSequence += 1;
       let receipt = nativePushSequence.toText();
       nativePushAttempts := nativePushAttempts.concat([{ receipt; notification_id = captured.id; user = device.user; token = device.token; platform = device.platform; device_stamp = device.updated_at_ms; worker = caller; status = "sending" }]);
@@ -2270,7 +2344,7 @@ persistent actor class Main(governorInit : Principal) = this {
           case (?prefs) { if (prefs.show_message_preview) captured.body else "You have a new chat activity" };
           case null "You have a new chat activity";
         }
-      } else captured.body });
+      } else captured.body; private_preview });
     };
     #Ok(null)
   };
