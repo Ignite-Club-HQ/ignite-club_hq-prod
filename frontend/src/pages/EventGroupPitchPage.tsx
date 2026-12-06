@@ -824,7 +824,7 @@ function SupabaseEventGroupPitchPage() {
             initialDisableBatchSubs={false}
             initialRotateGkAtHalftime={true}
             initialMinutesPerHalf={leagueSettings?.minutes_per_half || 10}
-            initialMaxSpreadMinutes={(leagueSettings as any)?.max_spread_minutes ?? 5}
+            initialMaxSpreadMinutes={(leagueSettings as any)?.max_spread_minutes ?? undefined}
             initialTeamSize={initialTeamSize}
             readOnly={!userCanEdit}
             isSubsManager={!!isSubsManagerForGroup}

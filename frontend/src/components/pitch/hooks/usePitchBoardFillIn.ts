@@ -122,6 +122,7 @@ export function usePitchBoardFillIn({
           anchor,
           rotateGkAtHalftime,
           autoSubPlanSettings,
+          autoSubPlan,
         );
 
         const finalPlan = recalculated.length > 0
