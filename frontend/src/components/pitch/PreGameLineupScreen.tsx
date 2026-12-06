@@ -15,7 +15,7 @@ interface PreGameLineupScreenProps {
   teamSize: TeamSize;
   selectedFormation: number;
   rotateGkAtHalftime: boolean;
-  onConfirm: (players: Player[], firstHalfGkId?: string, secondHalfGkId?: string) => void;
+  onConfirm: (players: Player[], rotateGkAtHalftime: boolean, secondHalfGkId?: string) => void;
   onSkip: () => void;
   onClose: () => void;
   onTeamSizeChange?: (size: TeamSize) => void;
@@ -81,6 +81,7 @@ export default function PreGameLineupScreen({
 }: PreGameLineupScreenProps) {
   const formation = FORMATIONS[teamSize][selectedFormation];
   const hasGk = !["3", "4", "5", "6"].includes(teamSize);
+  const availablePlayerIds = useMemo(() => new Set(players.filter(p => !p.isInjured).map(p => p.id)), [players]);
 
   const initialSlots = useMemo(() => {
     const base = buildSlots(formation, teamSize);
@@ -481,7 +482,12 @@ export default function PreGameLineupScreen({
   }, [dragState, handleDragMove, handleDragEnd]);
 
   const handleAutoFill = useCallback(() => {
-    const newSlots = [...slots];
+    const newSlots = slots.map(slot => ({
+      ...slot,
+      assignedPlayerId: slot.assignedPlayerId && availablePlayerIds.has(slot.assignedPlayerId)
+        ? slot.assignedPlayerId
+        : null,
+    }));
     const used = new Set(newSlots.filter(s => s.assignedPlayerId).map(s => s.assignedPlayerId!));
     const available = players.filter(p => !used.has(p.id) && !p.isInjured);
     for (const slot of newSlots) {
@@ -496,11 +502,11 @@ export default function PreGameLineupScreen({
       if (anyone) { slot.assignedPlayerId = anyone.id; used.add(anyone.id); }
     }
     setSlots(newSlots);
-    if (hasGk && !firstHalfGkId) {
+    if (hasGk) {
       const gkSlot = newSlots.find(s => s.pitchPosition === "GK" && s.assignedPlayerId);
-      if (gkSlot) setFirstHalfGkId(gkSlot.assignedPlayerId);
+      setFirstHalfGkId(gkSlot?.assignedPlayerId ?? null);
     }
-  }, [slots, players, canPlayPosition, hasGk, firstHalfGkId]);
+  }, [slots, players, canPlayPosition, hasGk, availablePlayerIds]);
 
   const handleClearAll = useCallback(() => {
     setSlots(prev => prev.map(s => ({ ...s, assignedPlayerId: null })));
@@ -509,7 +515,11 @@ export default function PreGameLineupScreen({
     setSelectedSlotIndex(null);
   }, []);
 
+  const filledSlots = slots.filter(s => s.assignedPlayerId && availablePlayerIds.has(s.assignedPlayerId)).length;
+  const totalSlots = slots.length;
+  const canConfirm = totalSlots > 0 && filledSlots === totalSlots;
   const handleConfirm = useCallback(() => {
+    if (!canConfirm) return;
     const updatedPlayers = players.map(player => {
       const slot = slots.find(s => s.assignedPlayerId === player.id);
       if (slot) {
@@ -518,11 +528,8 @@ export default function PreGameLineupScreen({
       return { ...player, position: null as { x: number; y: number } | null, currentPitchPosition: undefined };
     });
     const finalSecondHalfGkId = rotateGk ? (effective2ndHalfGkId || undefined) : undefined;
-    onConfirm(updatedPlayers, firstHalfGkId || undefined, finalSecondHalfGkId);
-  }, [players, slots, firstHalfGkId, effective2ndHalfGkId, rotateGk, onConfirm]);
-
-  const filledSlots = slots.filter(s => s.assignedPlayerId).length;
-  const totalSlots = slots.length;
+    onConfirm(updatedPlayers, rotateGk, finalSecondHalfGkId);
+  }, [canConfirm, players, slots, effective2ndHalfGkId, rotateGk, onConfirm]);
   const getPlayerById = useCallback((id: string) => players.find(p => p.id === id), [players]);
 
   const formations = FORMATIONS[teamSize];
@@ -872,23 +879,17 @@ export default function PreGameLineupScreen({
               }
             </p>
             <div className="flex gap-1.5">
-              {(() => {
-                const hasAssignments = slots.some(s => s.assignedPlayerId);
-                return (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-11 text-sm px-3"
-                    onClick={handleAutoFill}
-                    disabled={hasAssignments}
-                    aria-label="Auto-fill all positions"
-                    title={hasAssignments ? "Clear assignments first to auto-fill" : undefined}
-                  >
-                    <Zap className="h-4 w-4 mr-1" />
-                    Auto
-                  </Button>
-                );
-              })()}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-11 text-sm px-3"
+                onClick={handleAutoFill}
+                disabled={canConfirm}
+                aria-label="Auto-fill all positions"
+              >
+                <Zap className="h-4 w-4 mr-1" />
+                Auto
+              </Button>
               <Button variant="ghost" size="sm" className="h-11 text-sm px-3" onClick={handleClearAll} aria-label="Clear all assigned players">
                 <RotateCcw className="h-4 w-4 mr-1" />
                 Clear
@@ -986,7 +987,7 @@ export default function PreGameLineupScreen({
         <Button
           className="flex-1"
           onClick={handleConfirm}
-          disabled={filledSlots < totalSlots}
+          disabled={!canConfirm}
         >
           <Check className="h-4 w-4 mr-1.5" />
           Confirm Lineup ({filledSlots}/{totalSlots})

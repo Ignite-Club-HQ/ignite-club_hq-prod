@@ -18,6 +18,7 @@ export interface LineupDeps {
   // setters
   setPlayers: SetPlayers;
   setSelectedFormation: (i: number) => void;
+  setRotateGkAtHalftime: (enabled: boolean) => void;
   setPreferredSecondHalfGkId: (id: string | undefined) => void;
   setAutoSubPlanEditMode: (v: boolean) => void;
   setAutoSubFromPreGame: (v: boolean) => void;
@@ -51,7 +52,7 @@ export interface LineupDeps {
  */
 export function usePitchBoardLineup(depsRef: MutableRefObject<LineupDeps | null>) {
   const handleLineupConfirm = useCallback(
-    (updatedPlayers: Player[], firstHalfGkId?: string, secondHalfGkId?: string) => {
+    (updatedPlayers: Player[], rotateGkAtHalftime: boolean, secondHalfGkId?: string) => {
       const deps = depsRef.current;
       if (!deps) return;
       const seen = new Set<string>();
@@ -59,16 +60,12 @@ export function usePitchBoardLineup(depsRef: MutableRefObject<LineupDeps | null>
         .filter(p => { if (seen.has(p.id)) return false; seen.add(p.id); return true; })
         .map(p => ({ ...p, minutesPlayed: 0 }));
       deps.setPlayers(freshPlayers);
+      deps.setRotateGkAtHalftime(rotateGkAtHalftime);
       deps.setPreferredSecondHalfGkId(secondHalfGkId);
-      if (firstHalfGkId || secondHalfGkId) {
-        console.log("[PitchBoard] Lineup confirmed with GK rotation:", { firstHalfGkId, secondHalfGkId });
-      }
+      deps.setShowLineupPicker(false);
       deps.setAutoSubPlanEditMode(false);
       deps.setAutoSubFromPreGame(true);
       deps.setAutoSubPlanDialogOpen(true);
-      setTimeout(() => {
-        deps.setShowLineupPicker(false);
-      }, 100);
     },
     [depsRef]
   );
@@ -80,11 +77,9 @@ export function usePitchBoardLineup(depsRef: MutableRefObject<LineupDeps | null>
       deps.setPlayers(deps.autoPlacePlayersOnPitch(deps.players, deps.teamSize, deps.selectedFormation));
     }
     deps.setShowLineupPicker(false);
-    setTimeout(() => {
-      deps.setAutoSubPlanEditMode(false);
-      deps.setAutoSubFromPreGame(true);
-      deps.setAutoSubPlanDialogOpen(true);
-    }, 300);
+    deps.setAutoSubPlanEditMode(false);
+    deps.setAutoSubFromPreGame(true);
+    deps.setAutoSubPlanDialogOpen(true);
   }, [depsRef]);
 
   const applyFormationChange = useCallback(

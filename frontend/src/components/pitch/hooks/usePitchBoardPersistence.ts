@@ -33,8 +33,8 @@ interface UsePitchBoardPersistenceArgs {
 /**
  * Step 9c — Persistence effects for PitchBoard.
  *
- * 1) Debounced `savePitchState` writer to localStorage (300ms during active
- *    drag, immediate otherwise) + event-group DB sync trigger.
+ * 1) Save to localStorage on commit, debounced only during active drag,
+ *    then trigger event-group sync.
  * 2) `active_games.pitch_state` mirror for the auto-sub plan so unlinked
  *    boards still feed GlobalSubMonitor's cron `pending_sub` push.
  */
@@ -61,18 +61,10 @@ export function usePitchBoardPersistence({
 }: UsePitchBoardPersistenceArgs) {
   // Save pitch state to localStorage whenever it changes (only after
   // initialization). Debounced to avoid excessive saves during drag.
-  const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   useEffect(() => {
     if (!hasInitialized || readOnly) return;
 
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-    }
-
-    const isActiveDrag = touchDragPlayer !== null || draggedPlayer !== null;
-    const delay = isActiveDrag ? 300 : 0;
-
-    saveTimeoutRef.current = setTimeout(() => {
+    const save = () => {
       savePitchState(teamId, {
         players,
         teamSize,
@@ -90,13 +82,13 @@ export function usePitchBoardPersistence({
       if (isEventGroup) {
         forceEventGroupSync();
       }
-    }, delay);
-
-    return () => {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
     };
+    if (touchDragPlayer === null && draggedPlayer === null) {
+      save();
+      return;
+    }
+    const timer = setTimeout(save, 300);
+    return () => clearTimeout(timer);
   }, [
     hasInitialized, teamId, players, teamSize, selectedFormation, ballPosition,
     autoSubPlan, subAlertRunId, autoSubActive, autoSubPaused, mockMode, linkedEventId, goals,
