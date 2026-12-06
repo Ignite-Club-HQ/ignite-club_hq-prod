@@ -64,7 +64,7 @@ interface AutoSubPlanDialogProps {
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[]) => void;
+  onStartPlan: (plan: SubstitutionEvent[]) => boolean;
   existingPlan?: SubstitutionEvent[];
   editMode?: boolean;
   rotationSpeed?: number; // 1 = slow, 2 = medium, 3 = fast
@@ -114,7 +114,7 @@ function DialogInner({
   players: Player[];
   teamSize: number;
   minutesPerHalf: number;
-  onStartPlan: (plan: SubstitutionEvent[]) => void;
+  onStartPlan: (plan: SubstitutionEvent[]) => boolean;
   onClose: () => void;
   existingPlan?: SubstitutionEvent[];
   editMode?: boolean;
@@ -403,7 +403,7 @@ function DialogInner({
   };
   
   const handleStart = () => {
-    if (plan && plan.length > 0) {
+    if (plan && plan.length > 0 && !isGenerating && onStartPlan(plan)) {
       // If priority bias swapped any starter↔bench positions, push the new
       // lineup back to the parent so the pitch matches the plan that's
       // about to run.
@@ -414,7 +414,6 @@ function DialogInner({
         });
         if (lineupChanged) onLineupChange(effectivePlayers);
       }
-      onStartPlan(plan);
       onClose();
     }
   };
@@ -511,6 +510,13 @@ function DialogInner({
   return (
     <>
       <div className="space-y-4">
+        {plan.length === 0 && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {!rotateGkAtHalftime && benchPlayers.every(p => p.assignedPositions?.length === 1 && p.assignedPositions[0] === "GK")
+              ? "Only goalkeepers are on the bench. Enable goalkeeper rotation in Lineup or add an outfield substitute."
+              : "No substitutions fit this lineup and match settings. Review the lineup or adjust the rotation settings."}
+          </p>
+        )}
         {/* Edit tab removed — manual editing only via parent-driven editMode */}
         
         {activeTab === 'forecast' && (
@@ -759,7 +765,7 @@ function DialogInner({
         <Button variant="outline" onClick={onClose}>
           {isSetupFlow ? "Skip — do subs manually" : "Cancel"}
         </Button>
-        <Button onClick={handleStart} className="gap-2" disabled={plan.length === 0}>
+        <Button onClick={handleStart} className="gap-2" disabled={isGenerating || plan.length === 0}>
           <Play className="h-4 w-4" />
           Start Plan
         </Button>

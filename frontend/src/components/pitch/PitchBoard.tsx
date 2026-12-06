@@ -1445,6 +1445,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     selectedTeamForSettings,
     setPlayers,
     setSelectedFormation,
+    setRotateGkAtHalftime,
     setPreferredSecondHalfGkId,
     setAutoSubPlanEditMode,
     setAutoSubFromPreGame,

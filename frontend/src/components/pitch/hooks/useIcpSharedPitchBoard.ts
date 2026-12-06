@@ -32,6 +32,7 @@ export function useIcpSharedPitchBoard({ teamId, userId, enabled, readOnly, appl
     let signature = '';
     let uncertain = false;
     const session = crypto.randomUUID();
+    const boardKey = `${userId}:${teamId}`;
     const key = `ignite-pitch-board-state-team-${teamId}`;
     function local(): Record<string, unknown> | null {
       try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
@@ -62,7 +63,7 @@ export function useIcpSharedPitchBoard({ teamId, userId, enabled, readOnly, appl
           if (retained) offerDraft(JSON.parse(retained));
         }
         signature = sharedPitchSignature(pitch);
-        lastSynced.set(teamId, { revision: String(revision), signature });
+        lastSynced.set(boardKey, { revision: String(revision), signature });
         localStorage.setItem(key, JSON.stringify(pitch));
         localStorage.setItem('ignite-pitch-board-state', JSON.stringify(pitch));
         applyRef.current(pitch);
@@ -73,16 +74,22 @@ export function useIcpSharedPitchBoard({ teamId, userId, enabled, readOnly, appl
       if (disposed) return;
       try {
         if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+        const beforeRead = !hydrated ? local() : null;
         const remote = await readSharedPitchBoard(teamId);
         if (disposed) return;
-        const seen = lastSynced.get(teamId);
+        const seen = lastSynced.get(boardKey);
         const pending = local();
-        if (!hydrated && !uncertain && remote && pending && !readOnly && seen
-          && seen.revision === String(remote.revision) && sharedPitchSignature(pending) !== seen.signature) {
-          // Board unchanged remotely since this device last synced, but local
-          // edits (e.g. auto-subs set up just before closing) were never sent.
+        const openingSignature = beforeRead && sharedPitchSignature(beforeRead);
+        const remoteSignature = !hydrated && remote ? sharedPitchSignature(remote.pitch) : null;
+        const knownBaseline = (remote && seen?.revision === String(remote.revision))
+          ? seen.signature
+          : openingSignature === remoteSignature ? openingSignature : null;
+        if (!hydrated && !uncertain && remote && pending && !readOnly && knownBaseline &&
+          sharedPitchSignature(pending) !== knownBaseline) {
+          // The returned board still matches our starting point. Keep edits
+          // made while the first read was pending and save against its revision.
           revision = remote.revision;
-          signature = seen.signature;
+          signature = knownBaseline;
           hydrated = true;
         } else if (!hydrated || uncertain || (remote?.revision ?? null) !== revision) {
           adopt(remote);
@@ -99,7 +106,7 @@ export function useIcpSharedPitchBoard({ teamId, userId, enabled, readOnly, appl
         if (disposed) return;
         revision = ack.revision;
         signature = next;
-        lastSynced.set(teamId, { revision: String(revision), signature });
+        lastSynced.set(boardKey, { revision: String(revision), signature });
       } catch (error) {
         // Conflict/unknown write: reload instead of replaying the payload.
         const draft = local();
@@ -119,7 +126,7 @@ export function useIcpSharedPitchBoard({ teamId, userId, enabled, readOnly, appl
       if (!hydrated || uncertain || readOnly || !pitch || sharedPitchSignature(pitch) === signature) return;
       const next = sharedPitchSignature(pitch);
       void writeSharedPitchBoard(teamId, revision, pitch, session)
-        .then(ack => lastSynced.set(teamId, { revision: String(ack.revision), signature: next }))
+        .then(ack => lastSynced.set(boardKey, { revision: String(ack.revision), signature: next }))
         .catch(error => console.warn('[PitchBoard] Final shared board save failed', error));
     };
   }, [enabled, userId, teamId, readOnly]);
