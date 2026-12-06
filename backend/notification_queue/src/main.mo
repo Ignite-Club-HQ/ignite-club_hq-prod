@@ -1678,6 +1678,9 @@ persistent actor class Main(governorInit : Principal) = this {
       try { await usersWithPreferences(audience, "pitch_board_substitution") } catch (_) { return false };
     } else entry.users;
     if (clubDomainCanister != authority or pitchSubAlerts.get(mapKey) != ?entry or isFenced(entry.club) or recipientFenced(entry.owner)) return false;
+    let related = if (board == "") null
+      else if (linked == null or Text.startsWith(board, #text "event-group-")) ?board
+      else ?entry.related;
     var created = false;
     for (alert in due.values()) {
       for (user in recipients.values()) {
@@ -1687,7 +1690,7 @@ persistent actor class Main(governorInit : Principal) = this {
             id; user; club = entry.club; kind = "pitch_board_substitution";
             body = "A planned substitution is due"; idempotency_key = alert.key;
             status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
-            related_id = if (board == "") null else ?entry.related;
+            related_id = related;
             created_at_ms = now;
           } : Types.Notification]);
           created := true;
