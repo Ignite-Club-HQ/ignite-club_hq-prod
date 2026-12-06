@@ -91,8 +91,10 @@ export function useAutoSubScheduler({
   const checkForDueSubs = useCallback(
     (elapsedSeconds: number, currentHalf: 1 | 2, uncreditedSeconds = 0) => {
       if (!autoSubActive || autoSubPlan.length === 0 || autoSubPaused) return false;
-      if (gameTimerRef.current?.isGameFinished()) return false;
-      if (!gameTimerRef.current?.isRunning?.()) return false;
+      const timer = gameTimerRef.current;
+      if (!timer || timer.isGameFinished()) return false;
+      const running = timer.isRunning?.();
+      if (!running && currentHalf === 2 && elapsedSeconds === 0) return false;
       if (Date.now() - skipCooldownRef.current < 3000) return false;
 
       const activationTime = planActivationTimeRef.current;
@@ -123,7 +125,7 @@ export function useAutoSubScheduler({
         return true;
       }
 
-      if (!dueSubs.length) return false;
+      if (!running || !dueSubs.length) return false;
       const latestDueSub = dueSubs[0];
       if (pendingAutoSub && getSubKey(pendingAutoSub) === getSubKey(latestDueSub) &&
         pendingAutoSub.playerIn.id === latestDueSub.playerIn.id) return false;

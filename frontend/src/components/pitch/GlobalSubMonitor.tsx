@@ -996,11 +996,10 @@ export default function GlobalSubMonitor() {
       return;
     }
 
-    // For non-halftime subs, timer must be running
-    if (!timerState.isRunning) return;
-
+    // Repair a backlog at the saved clock even when the coach paused the
+    // match. Only show ordinary due prompts while the clock is running.
     const result = recoverWindows(pitchState, timerState, currentElapsed);
-    if (!result.due.length) return result.repaired;
+    if (!timerState.isRunning || !result.due.length) return result.repaired;
 
     const [primarySub, ...additionalSubs] = result.due;
     const subKey = result.due.map(move => `${getSubKey(move)}:${move.playerIn.id}`).join("|");

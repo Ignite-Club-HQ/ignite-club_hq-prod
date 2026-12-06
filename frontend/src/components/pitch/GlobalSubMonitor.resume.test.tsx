@@ -95,6 +95,17 @@ describe("Auto Subs when the Pitch Board is closed", () => {
     expect(savedPitch().autoSubPlan.slice(0, 2)).toEqual(plan.map(move => ({ ...move, executed: true, skipped: true })));
   });
 
+  it("repairs a backlog from the saved time while the match is paused", () => {
+    const plan = schedule();
+    seed(plan);
+    const timer = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY)!);
+    localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify({ ...timer, isRunning: false, elapsedSeconds: 255 }));
+    render(<GlobalSubMonitor />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(savedPitch().autoSubPlan.slice(0, 2)).toEqual(plan.map(move => ({ ...move, executed: true, skipped: true })));
+    expect(savedPitch().lastTimerSeconds).toBe(255);
+  });
+
   it("offers two substitutions together when they belonged to the same fresh whistle", () => {
     seed(schedule(150));
     vi.setSystemTime(baseTime + 55_000);
