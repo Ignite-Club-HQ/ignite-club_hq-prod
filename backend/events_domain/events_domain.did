@@ -29,6 +29,24 @@ type TeamTrainingPause =
    starts_at_ms: nat64;
    team_id: text;
  };
+type Target =
+ record {
+   auth_secret: text;
+   public_key: text;
+   recipient: text;
+ };
+type Sealed =
+ record {
+   payload: text;
+   public_key: text;
+   recipient: text;
+ };
+type Scope =
+ record {
+   board: text;
+   club: text;
+   event: opt text;
+ };
 type SavedLocation =
  record {
    account_id: text;
@@ -74,16 +92,27 @@ type RoleGrant =
    team_id: opt text;
    user: principal;
  };
-type Result__1 =
+type Result__2 =
  record {
    event_ids: vec text;
    first_event_id: text;
    series_id: opt text;
  };
+type Result__1 =
+ variant {
+   Err: text;
+   Ok: Reply;
+ };
 type Result =
  record {
    hasMore: bool;
    rows: vec Row;
+ };
+type Request__1 =
+ variant {
+   Queue: Alert;
+   Schedule: vec Alert;
+   Targets;
  };
 type Request =
  record {
@@ -91,6 +120,12 @@ type Request =
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
+ };
+type Reply =
+ variant {
+   Queued: nat;
+   Scheduled: nat;
+   Targets: vec Target;
  };
 type ReminderLog =
  record {
@@ -344,7 +379,7 @@ type Main =
    create_event_with_setup: (input: Input) ->
     (variant {
        Err: text;
-       Ok: Result__1;
+       Ok: Result__2;
      });
    create_open_duty: (event_id: text, duty: text) ->
     (variant {
@@ -885,6 +920,7 @@ type Main =
                 Err: text;
                 Ok: nat16;
               });
+   pitch_sub_push: (scope: Scope, request: Request__1) -> (Result__1);
    playhqTransform: (record {
                        context: blob;
                        response: HttpRequestResult;
@@ -1248,6 +1284,8 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_pitch_sub_push_recipient: (owner: principal, scope: Scope, recipient:
+    text) -> (bool);
    read_reward_event: (club: text, id: text) ->
     (opt record {
            team_id: opt text;
@@ -1998,6 +2036,12 @@ type AssociationEvent =
    location: opt text;
    starts_at_ms: nat64;
    title: text;
+ };
+type Alert =
+ record {
+   due_ms: nat64;
+   key: text;
+   sealed: vec Sealed;
  };
 type ActiveGame =
  record {

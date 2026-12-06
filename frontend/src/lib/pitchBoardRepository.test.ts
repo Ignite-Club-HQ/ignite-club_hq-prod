@@ -2,14 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 
 const mocks = vi.hoisted(() => ({
-  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(),
+  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(), named: vi.fn(), seal: vi.fn(),
 }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: mocks.from } }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: mocks.route }));
 vi.mock('@/live/features/club', () => ({ getLiveTeamPlayerPositionsV2: mocks.positions, getLiveTeam: mocks.team }));
 vi.mock('@/components/pitch/hooks/livePitchNotifications', () => ({ livePitchRecipients: mocks.recipients }));
 vi.mock('@/live/features/notifications', () => ({ getLiveNotificationPreferences: mocks.preferences, fanOutLiveNotifications: mocks.fanOut }));
-vi.mock('@/live/domains', () => ({ connectLiveNotificationQueue: async () => ({ actor: { schedule_pitch_sub_alerts: mocks.schedule } }) }));
+vi.mock('@/live/domains', () => ({
+  connectLiveNotificationQueue: async () => ({ actor: { schedule_pitch_sub_alerts: mocks.schedule } }),
+  connectLiveEventsDomain: async () => ({ actor: { pitch_sub_push: mocks.named } }),
+}));
+vi.mock('@/live/privateProfileSession', () => ({ capturePrivateProfileSession: () => () => undefined }));
+vi.mock('@/live/nativeChatPreview', () => ({ prepareNativeChatPreviews: mocks.seal }));
 vi.mock('@/live/features/events', () => ({ notifyLiveGroupPitch: mocks.groupNotify }));
 import { pitchPlayerPositionsQuery, readPitchNotificationPreference, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from './pitchBoardRepository';
 
@@ -42,6 +47,36 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.groupNotify).toHaveBeenCalledWith(expect.any(Object), 'match', 'substitution', '', 'window');
     expect(mocks.from).not.toHaveBeenCalled();
   });
+  it('submits only sealed device previews, keeping the due-window key and expiry', async () => {
+    const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
+    const display = 'Player off: Alex · Player on: Sam';
+    const targets = [{ recipient: 'caller', public_key: 'device', auth_secret: 'auth' }];
+    const sealed = [{ recipient: 'caller', public_key: 'device', payload: 'sealed-record' }];
+    mocks.named.mockResolvedValueOnce({ Ok: { Targets: targets } }).mockResolvedValueOnce({ Ok: { Scheduled: 1n } });
+    mocks.seal.mockImplementation(async load => {
+      expect(await load()).toEqual(targets);
+      return sealed;
+    });
+    const due = Date.now() + 600_000;
+    await expect(scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: due, preview: display }])).resolves.toBe(1);
+    const scope = { board: 'team-g2', club: 'club-g2', event: ['event'] };
+    expect(mocks.seal).toHaveBeenCalledWith(expect.any(Function), 'club-g2', key, display, undefined, due + 300_000);
+    expect(mocks.named.mock.calls).toEqual([[scope, { Targets: null }],
+      [scope, { Schedule: [{ key, due_ms: BigInt(due), sealed }] }]]);
+    expect(mocks.schedule).not.toHaveBeenCalled();
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it('keeps a rejected name-preview directory generic and never retries a denied schedule on the old API', async () => {
+    const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-2-0';
+    mocks.named.mockRejectedValueOnce(new Error('directory unavailable')).mockResolvedValueOnce({ Err: 'Pitch Board access required' });
+    mocks.seal.mockImplementation(async load => await load());
+    await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, 'Player off: Alex · Player on: Sam'))
+      .rejects.toThrow('Pitch Board access required');
+    expect(mocks.named.mock.calls.at(-1)?.[1]).toEqual({ Queue: { key, due_ms: expect.any(BigInt), sealed: [] } });
+    expect(mocks.fanOut).not.toHaveBeenCalled();
+  });
+
   it('loads jerseys and canonical preferred positions from the exact team, including child IDs', async () => {
     mocks.positions.mockResolvedValue([
       { member_id: 'principal:caller', positions: ['GK', 'invalid', 'DEF'], jersey_number: [12] },

@@ -10,6 +10,11 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
+export interface Alert {
+  'key' : string,
+  'sealed' : Array<Sealed>,
+  'due_ms' : bigint,
+}
 export type ChatNotifyBatchResult = { 'Ok' : number } |
   { 'Err' : string };
 export type ChatType = { 'Club' : null } |
@@ -65,7 +70,7 @@ export type DigestSource = { 'Club' : null } |
   { 'Group' : null } |
   { 'Team' : null };
 export interface Main {
-  'acknowledge' : ActorMethod<[string, string], Result>,
+  'acknowledge' : ActorMethod<[string, string], Result__1>,
   'authorize_delivery' : ActorMethod<
     [string, string],
     { 'Ok' : boolean } |
@@ -112,7 +117,7 @@ export interface Main {
   'due_scheduled' : ActorMethod<[bigint, number], ScheduledResults>,
   'enqueue' : ActorMethod<
     [string, string, string, string, string, string],
-    Result
+    Result__1
   >,
   'enqueue_competition_broadcast' : ActorMethod<
     [Array<string>, string, string, string, string],
@@ -124,7 +129,7 @@ export interface Main {
     { 'Ok' : Uint8Array } |
       { 'Err' : string }
   >,
-  'fail' : ActorMethod<[string, string, [] | [bigint]], Result>,
+  'fail' : ActorMethod<[string, string, [] | [bigint]], Result__1>,
   'fan_out' : ActorMethod<
     [Array<string>, string, string, string, string, [] | [string]],
     ResultNat16
@@ -194,7 +199,7 @@ export interface Main {
   'list_scheduled' : ActorMethod<[string, [] | [string]], ScheduledResults>,
   'mark_all_read' : ActorMethod<[string, [] | [string]], ResultNat16>,
   'mark_failed' : ActorMethod<[string, string], ScheduledResult>,
-  'mark_read' : ActorMethod<[string], Result>,
+  'mark_read' : ActorMethod<[string], Result__1>,
   'mark_sent' : ActorMethod<[string, string], ScheduledResult>,
   'memory_stats' : ActorMethod<
     [],
@@ -337,6 +342,10 @@ export interface Main {
     [Principal, Principal, boolean],
     { 'ok' : bigint } |
       { 'err' : string }
+  >,
+  'relay_pitch_sub_push' : ActorMethod<
+    [Principal, Scope, Array<string>, Request__1],
+    Result
   >,
   'remove_device_tokens' : ActorMethod<
     [string, Array<string>],
@@ -566,15 +575,23 @@ export type Recurrence = { 'Weekly' : null } |
   { 'None' : null } |
   { 'Daily' : null } |
   { 'Monthly' : null };
+export type Reply = { 'Queued' : bigint } |
+  { 'Targets' : Array<Target> } |
+  { 'Scheduled' : bigint };
 export interface Request {
   'account_id' : string,
   'inventory_digest' : Uint8Array,
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
-export type Result = { 'Ok' : Notification } |
+export type Request__1 = { 'Targets' : null } |
+  { 'Schedule' : Array<Alert> } |
+  { 'Queue' : Alert };
+export type Result = { 'Ok' : Reply } |
   { 'Err' : string };
 export type ResultNat16 = { 'Ok' : number } |
+  { 'Err' : string };
+export type Result__1 = { 'Ok' : Notification } |
   { 'Err' : string };
 export type Results = { 'Ok' : Array<Notification> } |
   { 'Err' : string };
@@ -616,6 +633,11 @@ export type ScheduledStatus = { 'Failed' : null } |
   { 'Sent' : null } |
   { 'Cancelled' : null } |
   { 'Pending' : null };
+export interface Scope {
+  'club' : string,
+  'event' : [] | [string],
+  'board' : string,
+}
 export interface Sealed {
   'public_key' : string,
   'recipient' : string,

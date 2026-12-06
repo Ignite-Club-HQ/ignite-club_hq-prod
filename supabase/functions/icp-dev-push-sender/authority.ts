@@ -32,7 +32,7 @@ export function pushText(kind: string, body: string | undefined) {
 }
 
 export function canSendPrivatePreview(kind: string) {
-  return kind === 'message_chat' || kind === 'message_reply' || kind === 'message_mention';
+  return kind === 'pitch_board_substitution' || kind === 'message_chat' || kind === 'message_reply' || kind === 'message_mention';
 }
 
 /** No notification bodies, directory reads, Supabase writes or legacy recovery.
@@ -55,8 +55,16 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       } else if (['message_chat', 'message_mention', 'message_reply'].includes(row.kind) && (related || row.scope)) {
         url = `/messages?${new URLSearchParams({ conversation: related || row.scope, message: row.key })}`;
       } else if ((row.kind.startsWith('event') || row.kind.startsWith('duty')) && related) url = `/events/${encodeURIComponent(related)}`;
+      else if (row.kind === 'pitch_board_substitution' && related) {
+        const [board, event] = related.split('\u001f');
+        if (board.startsWith('event-group-') && event) url = `/events/${encodeURIComponent(event)}?openPitchBoard=1`;
+        else if (board.startsWith('team-')) url = `/teams/${encodeURIComponent(board)}?openPitchBoard=1`;
+      }
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
-      const preview = canSendPrivatePreview(row.kind) ? row.private_preview?.[0] : undefined;
+      const attachment = row.private_preview?.[0];
+      const pitchBindingMatches = row.kind !== 'pitch_board_substitution' ||
+        (attachment?.binding === row.key && row.notification_id === `${row.key}-${row.user}`);
+      const preview = canSendPrivatePreview(row.kind) && pitchBindingMatches ? attachment : undefined;
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {

@@ -47,7 +47,7 @@ enum IcpNativePreviewKeys {
             guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw Failure.unavailable }
         }
         let key = try P256.KeyAgreement.PrivateKey(rawRepresentation: installation.key)
-        return ["p256dh": encode64(key.publicKey.x963Representation), "auth": "native-preview-v1:" + encode64(installation.auth)]
+        return ["p256dh": encode64(key.publicKey.x963Representation), "auth": "native-preview-v2:" + encode64(installation.auth)]
     }
 
     static func retire(_ account: String) throws {

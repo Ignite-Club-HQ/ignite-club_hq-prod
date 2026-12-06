@@ -1,3 +1,4 @@
+import PitchSubPush "../../shared/PitchSubPush";
 import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
@@ -1500,6 +1501,109 @@ persistent actor class Main(governorInit : Principal) = this {
   type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [{ key : Text; due_ms : Nat64 }] };
   let pitchSubAlerts : Map.Map<Text, PitchSubAlertBoard>;
 
+  // Short-lived encrypted device attachments. The stable schedule and inbox
+  // only contain generic text, so old clients and upgrades keep working.
+  type PitchDevicePreview = {
+    owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
+  };
+  transient let pitchSubPreviews = Map.empty<Text, PitchDevicePreview>();
+
+  public shared ({ caller }) func relay_pitch_sub_push(
+    owner : Principal, scope : PitchSubPush.Scope, audience : [Text], request : PitchSubPush.Request,
+  ) : async PitchSubPush.Result {
+    if (clubDomainCanister != ?caller or Principal.isAnonymous(owner) or
+      removalReceiver.denied(owner) or isFenced(scope.club)) return #Err("Club authority required");
+    let related = PitchSubPush.related(scope);
+    if (not valid(scope.club) or not valid(scope.board) or related.size() > 200 or audience.size() > 50)
+      return #Err("Invalid pitch alert scope");
+    let users = audience.filter(func user =
+      not recipientFenced(user) and recipientAllowed(user, PitchSubPush.kind));
+    switch (request) {
+      case (#Targets) {
+        let targets = List.empty<NativeChatPreview.Target>();
+        for (device in device_tokens.values()) {
+          if (targets.size() >= NativeChatPreview.maxTargets) break;
+          if (users.any(func user = user == device.user) and
+            not device_tokens.any(func other = other.token == device.token and other.user != device.user)) {
+            switch (NativeChatPreview.pitchTarget(device.user, device.platform, device.p256dh, device.auth)) {
+              case (?target) { targets.add(target) };
+              case null {};
+            };
+          };
+        };
+        return #Ok(#Targets(targets.toArray()));
+      };
+      case _ {};
+    };
+    let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    let mapKey = owner.toText() # "|" # scope.board;
+    let (alerts, queuedNow) = switch (request) {
+      case (#Schedule(rows)) (rows, false);
+      case (#Queue(row)) ([row], true);
+      case (#Targets) return #Err("Invalid pitch alert request");
+    };
+    if (alerts.size() > 30) return #Err("Too many pitch alerts");
+    for (alert in alerts.values()) {
+      if (alert.key.size() > 200 or not PitchSubPush.keyMatches(scope.board, alert.key) or
+        alert.due_ms > now + 3 * 60 * 60 * 1000 or alert.sealed.size() > NativeChatPreview.maxTargets or
+        not alert.sealed.values().all(NativeChatPreview.valid)) return #Err("Invalid pitch alert");
+    };
+    if (not queuedNow) {
+      switch (pitchSubAlerts.get(mapKey)) {
+        case (?prior) {
+          for (alert in prior.alerts.values()) {
+            switch (pitchSubPreviews.get(alert.key)) {
+              case (?preview) {
+                if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(alert.key);
+              }; case null {};
+            };
+          };
+        };
+        case null {
+          var mine = 0;
+          for ((k, _) in pitchSubAlerts.entries()) { if (Text.startsWith(k, #text (owner.toText() # "|"))) mine += 1 };
+          if (alerts.size() > 0 and (mine >= 5 or pitchSubAlerts.size() >= 2000)) return #Err("Too many active boards");
+        };
+      };
+    };
+    for (alert in alerts.values()) {
+      if (alert.key.size() <= 128 and pitchSubPreviews.size() < 512) {
+        let rows = alert.sealed.filter(func row = users.any(func user = user == row.recipient));
+        if (rows.size() > 0 and pitchSubPreviews.get(alert.key) == null) {
+          let expiry = (if (queuedNow) now else alert.due_ms) + 300_000;
+          pitchSubPreviews.add(alert.key, { owner; scope; expires = expiry; rows });
+        };
+      };
+    };
+    if (queuedNow) {
+      let alert = alerts[0];
+      var created = 0;
+      for (user in users.values()) {
+        if (queuePitchSubAlert(alert.key, user, scope.club, related, now)) created += 1;
+      };
+      if (created > 0) wakeNativeSender<system>();
+      #Ok(#Queued(created))
+    } else {
+      if (alerts.size() == 0) ignore pitchSubAlerts.remove(mapKey)
+      else pitchSubAlerts.add(mapKey, {
+        owner = owner.toText(); club = scope.club; users; related;
+        alerts = alerts.map(func alert = { key = alert.key; due_ms = alert.due_ms })
+      });
+      #Ok(#Scheduled(alerts.size()))
+    }
+  };
+
+  func queuePitchSubAlert(key : Text, user : Text, club : Text, related : Text, now : Nat64) : Bool {
+    let id = key # "-" # user;
+    if (recipientFenced(user) or not recipientAllowed(user, PitchSubPush.kind) or get(id) != null) return false;
+    items := items.concat([{
+      id; user; club; kind = PitchSubPush.kind; body = PitchSubPush.summary; idempotency_key = key;
+      status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
+      related_id = if (related == "") null else ?related; created_at_ms = now
+    } : Types.Notification]);
+    true
+  };
+
   public shared ({ caller }) func schedule_pitch_sub_alerts(
     board : Text, club : Text, inputUsers : [Text], related : Text, alerts : [{ key : Text; due_ms : Nat64 }],
   ) : async { #Ok : Nat; #Err : Text } {
@@ -1539,8 +1643,11 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func deliverDuePitchSubAlerts<system>() {
-    if (pitchSubAlerts.size() == 0) return;
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    for ((key, preview) in pitchSubPreviews.entries().toArray().values()) {
+      if (preview.expires <= now) ignore pitchSubPreviews.remove(key);
+    };
+    if (pitchSubAlerts.size() == 0) return;
     var woke = false;
     for ((mapKey, entry) in pitchSubAlerts.entries().toArray().values()) {
       let due = entry.alerts.filter(func a = a.due_ms <= now);
@@ -1548,17 +1655,7 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not isFenced(entry.club)) {
           for (a in due.values()) {
             for (user in entry.users.values()) {
-              let id = a.key # "-" # user;
-              if (recipientAllowed(user, "pitch_board_substitution") and get(id) == null) {
-                items := items.concat([{
-                  id; user; club = entry.club; kind = "pitch_board_substitution";
-                  body = "A planned substitution is due"; idempotency_key = a.key;
-                  status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
-                  related_id = if (entry.related == "") null else ?entry.related;
-                  created_at_ms = now;
-                } : Types.Notification]);
-                woke := true;
-              };
+              if (queuePitchSubAlert(a.key, user, entry.club, entry.related, now)) woke := true;
             };
           };
         };
@@ -2123,10 +2220,40 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         case (#Ok(true)) {};
       };
+      let pitchPreview = if (captured.kind == PitchSubPush.kind) (do ? {
+        let preview = pitchSubPreviews.get(captured.idempotency_key)!;
+        let related = captured.related_id!;
+        if (preview.scope.club != captured.club or
+          (related != preview.scope.board and related != PitchSubPush.related(preview.scope)) or
+          preview.expires <= now or not preview.rows.any(func row = row.recipient == captured.user)) null!;
+        preview
+      }) else null;
+      let checkedPitchPreview = switch (pitchPreview) {
+        case (?preview) {
+          switch (clubDomainCanister) {
+            case (?authority) {
+              let clubs : actor { read_pitch_sub_push_recipient : shared (Principal, PitchSubPush.Scope, Text) -> async Bool } =
+                actor(authority.toText());
+              let allowed = try {
+                await (with timeout = 12) clubs.read_pitch_sub_push_recipient(preview.owner, preview.scope, captured.user)
+              } catch (_) { false };
+              if (allowed and clubDomainCanister == ?authority and
+                pitchSubPreviews.get(captured.idempotency_key) == ?preview) ?preview else null
+            };
+            case null null;
+          }
+        };
+        case null null;
+      };
+      if (nativePushWorker != ?caller or not ownsLease(captured.id, caller)) return #Err("Sender authority changed");
       // Re-check after all awaits, then reserve atomically without another await.
       let currentIndex = findIndex(captured.id) ?? return #Err("Notification removed");
       if (items[currentIndex] != processing or isFenced(captured.club) or recipientFenced(captured.user) or
         device_tokens.filter(func d = d.user == captured.user) != devicesBefore) return #Err("Notification or device changed; source held");
+      if (captured.kind == PitchSubPush.kind and not recipientAllowed(captured.user, captured.kind)) {
+        replace(currentIndex, { processing with status = #Failed }); clearLease(captured.id);
+        continue;
+      };
       let eligible = device_tokens.filter(func d = d.user == captured.user and (d.platform == "android" or d.platform == "ios") and
         not device_tokens.any(func other = other.token == d.token and other.user != d.user) and
         not NativePush.occupied(nativePushAttempts, captured.id, d.token, d.updated_at_ms));
@@ -2137,18 +2264,29 @@ persistent actor class Main(governorInit : Principal) = this {
         continue;
       };
       let device = eligible[0];
-      let private_preview : ?NativeChatPreview.Delivery = do ? {
+      let private_preview : ?NativeChatPreview.Delivery = if (captured.kind == PitchSubPush.kind) (do ? {
+        let preview = checkedPitchPreview!;
+        if (not recipientAllowed(device.user, PitchSubPush.kind) or
+          preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
+        let target = NativeChatPreview.pitchTarget(device.user, device.platform, device.p256dh, device.auth)!;
+        let row = preview.rows.find(func row = row.recipient == device.user and row.public_key == target.public_key)!;
+        { binding = captured.idempotency_key; payload = row.payload }
+      }) else (do ? {
         if (not (findPreference(device.user) ?? defaultPreferences(device.user)).show_message_preview) null!;
         let target = NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)!;
         let preview = nativeChatPreviews.get(captured.id)!;
         if (preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
         let row = preview.rows.find(func row = row.recipient == device.user and row.public_key == target.public_key)!;
         { binding = preview.binding; payload = row.payload }
-      };
+      });
       nativePushSequence += 1;
       let receipt = nativePushSequence.toText();
       nativePushAttempts := nativePushAttempts.concat([{ receipt; notification_id = captured.id; user = device.user; token = device.token; platform = device.platform; device_stamp = device.updated_at_ms; worker = caller; status = "sending" }]);
-      return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id = captured.related_id; scope = captured.club; key = captured.idempotency_key; body = captured.body; private_preview });
+      let related_id = switch (checkedPitchPreview) {
+        case (?pitch) ?PitchSubPush.related(pitch.scope);
+        case null captured.related_id;
+      };
+      return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id; scope = captured.club; key = captured.idempotency_key; body = captured.body; private_preview });
     };
     #Ok(null)
   };
