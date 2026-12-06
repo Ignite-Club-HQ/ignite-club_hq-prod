@@ -90,7 +90,7 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.recipients).toHaveBeenCalledWith(expect.any(Object), 'team-g2', 'event', 'caller', true, true);
     expect(mocks.fanOut).toHaveBeenCalledWith(expect.any(Object), {
       userIds: ['caller', 'coach'], clubId: 'club-g2', kind: 'pitch_board_substitution',
-      body: 'A planned substitution is due', relatedId: 'team-g2', idempotencyKeyPrefix: 'operation-1',
+      body: 'A planned substitution is due', relatedId: 'team-g2\u001fevent', idempotencyKeyPrefix: 'operation-1',
     });
     expect(mocks.route.mock.calls[0][2]).toMatchObject({ teamId: 'team-g2', attempts: 1 });
     expect(mocks.from).not.toHaveBeenCalled();

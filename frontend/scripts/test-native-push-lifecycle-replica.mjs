@@ -247,6 +247,53 @@ try {
       queue.setPrincipal(member);
       ok(await queue.register_device_token('android', 'fixture-android', [], []));
       ok(await queue.register_device_token('web', 'fixture-web', [], []));
+      const pitchAuthority = await policyReplica.setupCanister({
+        wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM),
+        idlFactory: () => IDL.Service({}),
+      });
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(pitchAuthority.canisterId));
+      const pitchClub = 'pitch-fixture-club', pitchTeam = 'pitch-fixture-team', pitchMatch = ['pitch-fixture-match'];
+      const schedulePitch = rows => queue.schedule_pitch_sub_alerts(pitchTeam, pitchClub,
+        [recipient, stranger.toText()], pitchTeam, rows, pitchMatch);
+      const dueWindow = { key: 'pitch-sub-release-due', due_ms: BigInt(await policyReplica.getTime()) };
+      const futureWindow = { key: 'pitch-sub-release-future', due_ms: dueWindow.due_ms + 120_000n };
+      queue.setPrincipal(stranger);
+      assert.ok('Err' in await schedulePitch([dueWindow]), 'An unrelated user cannot schedule a pitch alert');
+      queue.setPrincipal(member);
+      assert.equal(ok(await schedulePitch([dueWindow, futureWindow])), 2);
+      assert.equal(ok(await schedulePitch([futureWindow])), 1);
+      const dueId = `${dueWindow.key}-${recipient}`;
+      const [dueNotice] = await queue.get_notification(dueId);
+      assert.equal(dueNotice?.body, 'A planned substitution is due', 'Replacing a schedule must keep its due window');
+      assert.deepEqual(dueNotice.related_id, [`${pitchTeam}\u001f${pitchMatch[0]}`]);
+      queue.setPrincipal(worker);
+      const duePush = ok(await queue.reserve_native_push())[0];
+      assert.equal(duePush?.notification_id, dueId);
+      assert.equal(duePush.token, 'fixture-android');
+      ok(await queue.settle_native_push(duePush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(stranger);
+      assert.deepEqual(await queue.get_notification(`${dueWindow.key}-${stranger.toText()}`), []);
+      queue.setPrincipal(member);
+      const cancelledDue = { key: 'pitch-sub-release-cancel-due', due_ms: BigInt(await policyReplica.getTime()) };
+      const staleWindow = { key: 'pitch-sub-release-stale', due_ms: cancelledDue.due_ms - 60_001n };
+      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 3);
+      assert.equal(ok(await queue.schedule_pitch_sub_alerts(pitchTeam, 'none', [], pitchTeam, [], pitchMatch)), 0);
+      await policyReplica.advanceTime(10_001);
+      for (let i = 0; i < 12; i += 1) await policyReplica.tick();
+      assert.equal((await queue.get_notification(`${cancelledDue.key}-${recipient}`)).length, 1);
+      assert.deepEqual(await queue.get_notification(`${staleWindow.key}-${recipient}`), []);
+      assert.deepEqual(await queue.get_notification(`${futureWindow.key}-${recipient}`), []);
+      queue.setPrincipal(worker);
+      const cancelPush = ok(await queue.reserve_native_push())[0];
+      assert.equal(cancelPush?.notification_id, `${cancelledDue.key}-${recipient}`);
+      ok(await queue.settle_native_push(cancelPush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(clubAuthority));
+      report.checks.push('PROD pitch replacement and cancellation preserve fresh due rows once; wrong recipients, future and stale windows are excluded');
+
       queue.setPrincipal(stranger);
       for (const kind of ['team_rejected', 'guardian_added', 'season_published', 'join_request_declined', 'player_of_match', 'update_reminder']) {
         const key = `forged-${kind}`;

@@ -66,6 +66,7 @@ export interface UseAutoSubsOptions {
   halftimePromptAckKey?: string | null;
   /** Whether GK rotation at halftime is enabled */
   rotateGkAtHalftime: boolean;
+  onDueWindow?: (sub: SubstitutionEvent) => void;
   /** Push to undo history before making changes (ref to avoid hook ordering issues) */
   pushToUndoHistoryRef: React.MutableRefObject<((description: string, snapshot: Player[]) => void) | null>;
   /** Run the sub animation effect (ref to avoid hook ordering issues) */
@@ -84,6 +85,7 @@ export function useAutoSubs({
   teamSize,
   halftimePromptAckKey,
   rotateGkAtHalftime,
+  onDueWindow,
   pushToUndoHistoryRef,
   runSubAnimationRef,
 }: UseAutoSubsOptions) {
@@ -277,6 +279,7 @@ export function useAutoSubs({
     planActivationTimeRef,
     safeRecalculate,
     shouldRecalculateAfterSkip,
+    onDueWindow,
     toast,
   });
   // The scheduler's `setNextSubInfo` is internal; the local `setNextSubInfo`

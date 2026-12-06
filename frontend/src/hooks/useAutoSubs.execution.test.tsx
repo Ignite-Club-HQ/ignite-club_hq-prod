@@ -38,6 +38,36 @@ function setup(players: Player[]) {
 }
 
 describe("Pitch Board substitution confirmation", () => {
+  it("alerts when the clock reaches a window already open in the manual preview", () => {
+    const onDueWindow = vi.fn();
+    const move = { ...laterSub, half: 1 as const };
+    const { result } = renderHook(() => useAutoSubs({
+      initialPlan: [move],
+      initialActive: true,
+      playersRef: { current: [keeper, reserve] },
+      setPlayers: vi.fn(),
+      teamSize: "7",
+      rotateGkAtHalftime: false,
+      pushToUndoHistoryRef: { current: null },
+      runSubAnimationRef: { current: null },
+      gameTimerRef: { current: {
+        getElapsedSeconds: () => 0,
+        getCurrentHalf: () => 1,
+        getMinutesPerHalf: () => 20,
+        isRunning: () => true,
+      } as unknown as GameTimerRef },
+      onDueWindow,
+    }));
+    act(() => result.current.setPendingAutoSub(move));
+    act(() => result.current.checkForDueSubs(299, 1));
+    expect(onDueWindow).not.toHaveBeenCalled();
+    act(() => result.current.checkForDueSubs(300, 1));
+    expect(onDueWindow).toHaveBeenCalledExactlyOnceWith(move);
+    act(() => result.current.checkForDueSubs(361, 1));
+    expect(onDueWindow).toHaveBeenCalledOnce();
+  });
+
+
   it("executes a dependent halftime window in plan order and keeps a playable second half", () => {
     const { result, setPlayers } = setup([keeper, nominated, defender, reserve]);
     act(() => {

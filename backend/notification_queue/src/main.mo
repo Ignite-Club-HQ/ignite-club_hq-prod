@@ -1590,7 +1590,25 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alerts.size() > 30 or inputUsers.size() > 50) return #Err("Too many alerts or recipients");
       let owner = caller.toText();
       let mapKey = owner # "|" # board;
-      if (alerts.size() == 0) { ignore pitchSubAlerts.delete(mapKey); return #Ok(0) };
+      if (openCloudProdNativeQueue and (related != board or related.contains(#char '\u{1F}') or (event_id ?? "").contains(#char '\u{1F}'))) {
+        return #Err("Invalid board reference");
+      };
+      let destination = if (openCloudProdNativeQueue) related # "\u{1F}" # (event_id ?? "") else related;
+      if (alerts.size() == 0) {
+        // Cancel future windows immediately; the timer still authorizes any
+        // freshly due windows from the same match before enqueueing them.
+        switch (pitchSubAlerts.get(mapKey)) {
+          case (?entry) {
+            if (entry.related == destination and (entry.club == club or club == "none")) {
+              let due = freshDuePitchAlerts(entry, Nat64.fromIntWrap(Time.now() / 1_000_000));
+              if (due.size() > 0) pitchSubAlerts.add(mapKey, { entry with alerts = due })
+              else ignore pitchSubAlerts.delete(mapKey);
+            } else ignore pitchSubAlerts.delete(mapKey);
+          };
+          case null {};
+        };
+        return #Ok(0);
+      };
       do { let r = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); r };
       if (isFenced(club)) return #Err("Club is temporarily locked for a transfer");
       let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
@@ -1613,16 +1631,71 @@ persistent actor class Main(governorInit : Principal) = this {
         if (mine >= 5 or pitchSubAlerts.size() >= 2000) return #Err("Too many active boards");
       };
       if (openCloudProdNativeQueue) {
-        if (related != board or related.contains(#char '\u{1F}') or (event_id ?? "").contains(#char '\u{1F}')) return #Err("Invalid board reference");
         switch (await prodPitchAudience(caller, club, board, event_id, users)) {
           case (#Err(reason)) return #Err(reason);
           case (#Ok(audience)) { users := audience };
         };
       };
-      let destination = if (openCloudProdNativeQueue) related # "\u{1F}" # (event_id ?? "") else related;
+      let previous = pitchSubAlerts.get(mapKey);
+      switch (previous) {
+        case (?entry) {
+          if (entry.club == club and entry.related == destination) {
+            let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
+            let due = freshDuePitchAlerts(entry, stamp);
+            if (due.size() > 0 and not (await* enqueueDuePitchAlerts<system>(mapKey, entry, due, stamp))) {
+              return #Err("Could not settle the due Pitch Board windows; retry the schedule");
+            };
+          };
+        };
+        case null {};
+      };
+      if (pitchSubAlerts.get(mapKey) != previous or isFenced(club) or removalReceiver.denied(caller)) {
+        return #Err("Pitch Board schedule changed");
+      };
       pitchSubAlerts.add(mapKey, { owner; club; users; related = destination; alerts });
       #Ok(alerts.size())
     } finally { removalReceiver.leave(caller) };
+  };
+
+  type ScheduledPitchAlert = { key : Text; due_ms : Nat64 };
+  transient let pitchSubGraceMs : Nat64 = 60_000;
+
+  func freshDuePitchAlerts(entry : PitchSubAlertBoard, now : Nat64) : [ScheduledPitchAlert] {
+    entry.alerts.filter(func alert = alert.due_ms <= now and now - alert.due_ms <= pitchSubGraceMs)
+  };
+
+  func enqueueDuePitchAlerts<system>(mapKey : Text, entry : PitchSubAlertBoard, due : [ScheduledPitchAlert], now : Nat64) : async* Bool {
+    if (isFenced(entry.club) or recipientFenced(entry.owner)) return false;
+    let destination = Text.split(entry.related, #char '\u{1F}');
+    let board = destination.next() ?? "";
+    let linked = switch (destination.next()) { case (?"") null; case other other };
+    let authority = clubDomainCanister;
+    let recipients = if (openCloudProdNativeQueue) {
+      let audience = switch (await prodPitchAudience(Principal.fromText(entry.owner), entry.club, board, linked, entry.users)) {
+        case (#Ok(users)) users;
+        case (#Err(_)) return false;
+      };
+      try { await usersWithPreferences(audience, "pitch_board_substitution") } catch (_) { return false };
+    } else entry.users;
+    if (clubDomainCanister != authority or pitchSubAlerts.get(mapKey) != ?entry or isFenced(entry.club) or recipientFenced(entry.owner)) return false;
+    var created = false;
+    for (alert in due.values()) {
+      for (user in recipients.values()) {
+        let id = alert.key # "-" # user;
+        if (not recipientFenced(user) and recipientAllowed(user, "pitch_board_substitution") and get(id) == null) {
+          items := items.concat([{
+            id; user; club = entry.club; kind = "pitch_board_substitution";
+            body = "A planned substitution is due"; idempotency_key = alert.key;
+            status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
+            related_id = if (board == "") null else ?entry.related;
+            created_at_ms = now;
+          } : Types.Notification]);
+          created := true;
+        };
+      };
+    };
+    if (created) wakeNativeSender<system>();
+    true
   };
 
   transient var pitchSubDeliveryRunning = false;
@@ -1631,48 +1704,16 @@ persistent actor class Main(governorInit : Principal) = this {
     if (pitchSubDeliveryRunning) return;
     pitchSubDeliveryRunning := true;
     try {
-    if (pitchSubAlerts.size() == 0) return;
-    let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
-    var woke = false;
-    for ((mapKey, entry) in pitchSubAlerts.entries().toArray().values()) {
-      let viable = entry.alerts.filter(func a = a.due_ms + 300_000 >= now);
-      if (viable.size() == 0) { ignore pitchSubAlerts.delete(mapKey); continue };
-      let due = viable.filter(func a = a.due_ms <= now);
-      if (due.size() > 0) {
-        let destination = Text.split(entry.related, #char '\u{1F}');
-        let board = destination.next() ?? "";
-        let linked = switch (destination.next()) { case (?"") null; case other other };
-        let recipients = if (openCloudProdNativeQueue) {
-          let nowAudience = switch (await prodPitchAudience(Principal.fromText(entry.owner), entry.club, board, linked, entry.users)) {
-            case (#Ok(users)) users;
-            case (#Err(_)) continue;
-          };
-          try { await usersWithPreferences(nowAudience, "pitch_board_substitution") } catch (_) { continue };
-        } else entry.users;
+      let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+      for ((mapKey, entry) in pitchSubAlerts.entries().toArray().values()) {
         if (pitchSubAlerts.get(mapKey) != ?entry) continue;
-        if (not isFenced(entry.club)) {
-          for (a in due.values()) {
-            for (user in recipients.values()) {
-              let id = a.key # "-" # user;
-              if (recipientAllowed(user, "pitch_board_substitution") and get(id) == null) {
-                items := items.concat([{
-                  id; user; club = entry.club; kind = "pitch_board_substitution";
-                  body = "A planned substitution is due"; idempotency_key = a.key;
-                  status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
-                  related_id = if (board == "") null else ?board;
-                  created_at_ms = now;
-                } : Types.Notification]);
-                woke := true;
-              };
-            };
-          };
-        };
-        let rest = viable.filter(func a = a.due_ms > now);
+        if (not entry.alerts.any(func alert = alert.due_ms <= now)) continue;
+        let due = freshDuePitchAlerts(entry, now);
+        if (due.size() > 0 and not (await* enqueueDuePitchAlerts<system>(mapKey, entry, due, now))) continue;
+        let rest = entry.alerts.filter(func alert = alert.due_ms > now);
         if (rest.size() == 0) ignore pitchSubAlerts.delete(mapKey)
         else pitchSubAlerts.add(mapKey, { entry with alerts = rest });
       };
-    };
-    if (woke) wakeNativeSender<system>();
     } finally { pitchSubDeliveryRunning := false };
   };
 

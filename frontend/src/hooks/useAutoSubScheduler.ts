@@ -56,6 +56,7 @@ export interface UseAutoSubSchedulerArgs {
     half: 1 | 2,
     halfDurationSeconds: number
   ) => boolean;
+  onDueWindow?: (sub: SubstitutionEvent) => void;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
@@ -72,6 +73,7 @@ export function useAutoSubScheduler({
   planActivationTimeRef,
   safeRecalculate,
   shouldRecalculateAfterSkip,
+  onDueWindow,
   toast,
 }: UseAutoSubSchedulerArgs) {
   // ── Dialog UI state owned by the scheduler ────────────────────
@@ -169,6 +171,12 @@ export function useAutoSubScheduler({
         return olderSubs.length > 0;
       }
 
+      // An early manual preview can already be open when the clock reaches
+      // this window. Alert from the clock while the window is still fresh.
+      if (latestDueSub.half === currentHalf && elapsedSeconds - latestDueSub.time <= 60) {
+        onDueWindow?.(dueSubs[0]);
+      }
+
       // Already pointing at this same time-slot → keep current dialog open
       if (
         pendingAutoSub &&
@@ -209,9 +217,7 @@ export function useAutoSubScheduler({
       setPendingBatchSubs(additionalSubs);
       setSubConfirmDialogOpen(true);
 
-      // Poke server so push fan-out to other staff happens immediately.
-      const dedupeKey = `${primarySub.half}-${primarySub.time}-${primarySub.playerOut.id}`;
-      void triggerPitchCheck("pitch-board-pending-sub", dedupeKey);
+      if (!onDueWindow) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(primarySub));
       return true;
     },
     [
@@ -219,6 +225,7 @@ export function useAutoSubScheduler({
       autoSubPlan,
       autoSubPaused,
       pendingAutoSub,
+      onDueWindow,
       lockedPlayerIds,
       toast,
       gameTimerRef,
@@ -334,6 +341,7 @@ export function useAutoSubScheduler({
       setTimeout(() => {
         if (!stillAtHalftimeBoundary()) return;
         const [primarySub, ...additionalSubs] = halftimeSubs;
+        if (autoSubActive && !autoSubPaused) onDueWindow?.(primarySub);
         const notificationBody =
           halftimeSubs.length > 1
             ? `Halftime: ${halftimeSubs.length} substitutions`
@@ -346,7 +354,7 @@ export function useAutoSubScheduler({
 
       return true;
     },
-    [autoSubPlan, setAutoSubPlan, halftimePromptAckKey]
+    [autoSubActive, autoSubPaused, autoSubPlan, setAutoSubPlan, halftimePromptAckKey, onDueWindow]
   );
 
   return {
