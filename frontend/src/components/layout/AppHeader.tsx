@@ -720,7 +720,7 @@ export function AppHeader() {
     queryFn: async () => {
       if (!user?.id) return [];
       if (resolveAuthBackend() === "icp") {
-        const { listLiveInbox } = await import("@/live/features/notifications");
+        const { listLiveInbox, toIcpSubstitutionNotice } = await import("@/live/features/notifications");
         const { withFeatureBackend } = await import("@/live/featureRouter");
         const inbox = await withFeatureBackend("notifications", {
           supabase: async () => [] as any[],
@@ -737,6 +737,7 @@ export function AppHeader() {
             club_id: Array.isArray(n.club_id) ? (n.club_id[0] ?? null) : (n.club_id ?? null),
             club: Array.isArray(n.club) ? (n.club[0] ?? null) : (n.club ?? null),
             idempotency_key: n.idempotency_key ?? null,
+            substitution: toIcpSubstitutionNotice(n),
           }))
           .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
       }
@@ -1505,7 +1506,8 @@ export function AppHeader() {
                         {renderNotificationIcon(notification.type, notification.message)}
                         <div className="flex-1 min-w-0">
                           <p className="text-sm line-clamp-2 font-medium text-foreground">
-                            <NotificationMessageText message={notification.message} />
+                            <NotificationMessageText message={notification.message}
+                              substitution={"substitution" in notification ? notification.substitution : undefined} />
                           </p>
                           <p className="text-xs text-muted-foreground mt-1">
                             {formatDistanceToNow(new Date(notification.created_at), { addSuffix: true })}

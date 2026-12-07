@@ -1,6 +1,8 @@
-import { createDecipheriv, createECDH, hkdfSync, randomBytes, webcrypto } from 'node:crypto';
+import { createDecipheriv, createECDH, generateKeyPairSync, hkdfSync, randomBytes, webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prepareNativeChatPreviews } from './nativeChatPreview';
+import { createNativeQueueAuthority } from '../../../supabase/functions/icp-dev-push-sender/authority';
+import { createNativeFcmTransport } from '../../../supabase/functions/icp-dev-push-sender/fcm';
 
 beforeEach(() => vi.stubGlobal('crypto', webcrypto));
 afterEach(() => vi.unstubAllGlobals());
@@ -72,6 +74,45 @@ describe('sealed native chat previews', () => {
       const [sealed] = await result;
       expect(open(sealed.payload)).toEqual(['runner', 'club-1', key, preview, due + 300_000]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('carries the two names from the authorized queue through LIVE FCM to the intended Android installation', async () => {
+    const { target, open } = installation('runner');
+    const key = 'pitch-grp-1-pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-2-0';
+    const names = 'Player off: Alex · Player on: Sam';
+    const expiry = Date.now() + 300_000;
+    const [sealed] = await prepareNativeChatPreviews(async () => [target], 'club-1', key, names, undefined, expiry);
+    const reserved = await createNativeQueueAuthority({
+      reserve_native_push: async () => ({ Ok: [{
+        receipt: 'receipt', user: target.recipient, token: 'test-device', platform: 'android',
+        notification_id: `${key}-${target.recipient}`, kind: 'pitch_board_substitution',
+        related_id: ['event-group-grp-1\u001fevt-1'], scope: 'club-1', key,
+        body: ['A planned substitution is due'], private_preview: [{ binding: key, payload: sealed.payload }],
+      }] }),
+      settle_native_push: async () => ({ Ok: null }),
+    }).reserveNext();
+    expect(reserved).toBeDefined();
+
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const mockFetch = vi.fn(async (_url: string, _options?: RequestInit) =>
+      _url === 'https://oauth2.googleapis.com/token'
+        ? Response.json({ access_token: 'fixture-token' })
+        : Response.json({ name: 'projects/ignite-club-hq/messages/test' }));
+    const send = createNativeFcmTransport({
+      supabaseUrl: 'https://yabcfiuntwqjwvschnji.supabase.co',
+      serviceAccountJson: JSON.stringify({
+        project_id: 'ignite-club-hq', client_email: 'fixture@example.invalid',
+        private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      }),
+    }, mockFetch);
+    expect(await send(reserved!.device, reserved!.payload)).toMatchObject({ ok: true });
+    const [, [url, request]] = mockFetch.mock.calls;
+    expect(url).toBe('https://fcm.googleapis.com/v1/projects/ignite-club-hq/messages:send');
+    const { message } = JSON.parse(String(request?.body));
+    expect(message.notification).toBeUndefined();
+    expect(message.data).toMatchObject({ preview_environment: 'prod', preview_binding: key, url: '/events/evt-1?openPitchBoard=1' });
+    expect(request?.body).not.toContain('Alex');
+    expect(open(message.data.preview_cipher)).toEqual(['runner', 'club-1', key, names, expiry]);
   });
 
   it('returns no body when the directory is absent or the key is invalid', async () => {

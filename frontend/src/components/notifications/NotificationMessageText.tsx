@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { fetchProfilesWithCache } from "@/lib/profileCache";
+import type { IcpSubstitutionNotice } from "@/live/icpForegroundAlertPreview";
+import { IcpSubstitutionMessage } from "./IcpSubstitutionMessage";
 
 const REQUESTER_TOKEN = /\{u:([a-z0-9-]+)\}/g;
 
@@ -17,7 +19,15 @@ export function renderNotificationMessage(message: string, names: Map<string, st
  * Notification text with requester names unlocked in the browser — the
  * notification queue only stores a principal token, never a plaintext name.
  */
-export function NotificationMessageText({ message }: { message: string }) {
+export function NotificationMessageText({ message, substitution }: {
+  message: string;
+  substitution?: IcpSubstitutionNotice;
+}) {
+  return substitution ? <IcpSubstitutionMessage notice={substitution} fallback={message} />
+    : <RequesterMessage message={message} />;
+}
+
+function RequesterMessage({ message }: { message: string }) {
   const ids = notificationRequesterIds(message ?? "");
   const { data } = useQuery({
     queryKey: ["notification-requester-names", ids],

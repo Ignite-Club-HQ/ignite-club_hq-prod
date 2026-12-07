@@ -5,6 +5,7 @@ import { unwrapCandid, unwrapCandidOpt } from "./candid";
 import { notificationRecipients } from '../notificationRecipients';
 import { hydrateNotificationNames } from '../notificationNames';
 import { icpNotificationNotice } from '../notificationText';
+import type { IcpSubstitutionNotice } from '../icpForegroundAlertPreview';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -88,6 +89,12 @@ export async function getLiveNotification(ctx: FeatureBackendContext, notificati
 export function readableNotification<T extends { body: string; kind?: string; club?: string }>(row: T): T {
   const body = icpNotificationNotice(row);
   return body === row.body ? row : { ...row, body };
+}
+
+export function toIcpSubstitutionNotice(row: IcpSubstitutionNotice): IcpSubstitutionNotice | undefined {
+  if (row.kind !== 'pitch_board_substitution') return;
+  const { id, user, kind, club, related_id, idempotency_key } = row;
+  return { id, user, kind, club, related_id, idempotency_key, created_at_ms: Number(row.created_at_ms) };
 }
 
 /**

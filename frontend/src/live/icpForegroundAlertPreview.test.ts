@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { FeatureBackendContext } from './featureRouter';
 import { retirePrivateProfileSession } from './privateProfileSession';
-import { resolveIcpForegroundAlert, substitutionWindow } from './icpForegroundAlertPreview';
+import { readIcpSubstitutionNotice, resolveIcpForegroundAlert, substitutionWindow } from './icpForegroundAlertPreview';
 
 const mocks = vi.hoisted(() => ({
   preferences: vi.fn(), notification: vi.fn(), dm: vi.fn(), thread: vi.fn(), board: vi.fn(), group: vi.fn(), names: vi.fn(),
@@ -21,6 +21,8 @@ const subKey = `pitch-sub-${run}-2-0`;
 const subAlert = { id: `${subKey}-account-a`, kind: 'pitch_board_substitution', url: '/teams/team-1?pitchBoard=1' };
 const pair = { half: 2, time: 0, playerOut: { name: 'Player A' }, playerIn: { name: 'Player B' } };
 const pitch = { subAlertRunId: run, linkedEventId: 'evt-1', autoSubPlan: [pair] };
+const notice = () => ({ id: subAlert.id, user: 'account-a', club: 'club-1', related_id: ['team-1\u001fevt-1'],
+  created_at_ms: Date.now(), idempotency_key: subKey, kind: subAlert.kind });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -28,8 +30,7 @@ beforeEach(() => {
   mocks.preferences.mockResolvedValue({ messagesEnabled: true, showMessagePreview: true, pitchBoardEnabled: true });
   mocks.dm.mockResolvedValue({ author: 'account-b', body: 'Hi @[Alex](private-id)' });
   mocks.thread.mockResolvedValue({ sender: { toText: () => 'account-b' }, body: 'The team message', attachment: [] });
-  mocks.notification.mockResolvedValue({ id: subAlert.id, user: 'account-a', club: 'club-1', related_id: ['team-1\u001fevt-1'],
-    created_at_ms: BigInt(Date.now()), idempotency_key: subKey, kind: subAlert.kind });
+  mocks.notification.mockResolvedValue(notice());
   mocks.board.mockResolvedValue({ pitch });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -81,15 +82,43 @@ it('does not show private substitutions for another recipient or when the app is
 it('unlocks only the matching group substitution names and hides unresolved references', async () => {
   const off = 'pitchname:event-group-grp-1:out';
   const on = 'pitchname:event-group-grp-1:in';
-  mocks.notification.mockImplementation(async () => ({ id: subAlert.id, user: 'account-a', club: 'club-1',
-    related_id: ['event-group-grp-1'], created_at_ms: BigInt(Date.now()), idempotency_key: `pitch-grp-1-${subKey}`, kind: subAlert.kind }));
+  const groupKey = `pitch-grp-1-${subKey}`;
+  const groupAlert = { ...subAlert, id: `${groupKey}-account-a` };
+  mocks.notification.mockImplementation(async () => ({ ...notice(), id: groupAlert.id,
+    related_id: ['event-group-grp-1'], idempotency_key: groupKey }));
   mocks.group.mockResolvedValue({ event_id: 'evt-1', pitch_state_json: [JSON.stringify({ ...pitch,
     players: [{ name: 'pitchname:other' }],
     autoSubPlan: [{ ...pair, playerOut: { name: off }, playerIn: { name: on } }],
   })] });
   mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A'], [on, 'Player B']]));
-  expect(await preview(subAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
+  expect(await preview(groupAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
   expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
   mocks.names.mockResolvedValueOnce(new Map([[off, 'Player A']]));
-  expect(await preview(subAlert)).toBeUndefined();
+  expect(await preview(groupAlert)).toBeUndefined();
+});
+
+it('uses the saved roster for placeholders on the exact inbox substitution', async () => {
+  const off = 'pitchname:team-1:out';
+  const on = 'pitchname:team-1:in';
+  mocks.board.mockResolvedValue({ pitch: { ...pitch,
+    players: [{ id: 'out', name: off }, { id: 'in', name: on }, { id: 'unused', name: 'pitchname:team-1:unused' }],
+    autoSubPlan: [{ ...pair, playerOut: { id: 'out', name: 'Player' }, playerIn: { id: 'in', name: 'Player' } }],
+  } });
+  mocks.names.mockResolvedValue(new Map([[off, 'Player A'], [on, 'Player B']]));
+  expect(await readIcpSubstitutionNotice(context, notice(), () => {})).toBe('Player off: Player A · Player on: Player B');
+  expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
+});
+
+it('does not look up expired, mismatched or malformed inbox substitution rows', async () => {
+  for (const bad of [
+    { ...notice(), created_at_ms: Date.now() - 301_000 },
+    { ...notice(), id: 'other-notification' },
+    { ...notice(), user: 'another-account' },
+    { ...notice(), related_id: ['event-group-other\u001fevt-1'] },
+    { ...notice(), related_id: ['team-1\u001fevt-1\u001funexpected'] },
+  ]) {
+    expect(await readIcpSubstitutionNotice(context, bad, () => {})).toBeUndefined();
+  }
+  expect(mocks.board).not.toHaveBeenCalled();
+  expect(mocks.group).not.toHaveBeenCalled();
 });
