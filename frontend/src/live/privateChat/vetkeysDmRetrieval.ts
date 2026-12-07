@@ -3,9 +3,10 @@ import type { Principal } from "@icp-sdk/core/principal";
 import type { _SERVICE } from "@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
 import type { ActorCalls } from "../features/candid";
 import { type NativeVetKeySlot } from "../devNativeVetKeyCache";
+import type { nativeChatKeyCache } from "../nativeChatKeyCache";
 import { AccountWrappingKey } from "../accountWrappingKey";
 
-export type DmKeyService = Pick<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
+export type DmKeyService = ActorCalls<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
 
 function bytes(reply: { Ok: Uint8Array | number[] } | { Err: string }): Uint8Array {
   if ("Err" in reply) throw new Error("DM key retrieval rejected");
@@ -16,16 +17,26 @@ export async function dmVerificationKey(service: DmKeyService) {
   return DerivedPublicKey.deserialize(bytes(await service.get_dm_vetkey_public_key()));
 }
 
+export type DmKeyRecovery = {
+  cache: NonNullable<ReturnType<typeof nativeChatKeyCache>>;
+  authorize: (conversation: string) => Promise<void>;
+};
+
 export async function retrieveDmKeyMaterial(
-  service: DmKeyService, verification: DerivedPublicKey, authority: Principal, conversation: string,
+  service: DmKeyService, verification: DerivedPublicKey, authority: Principal, conversation: string, recovery?: DmKeyRecovery, active = () => {},
 ) {
   if (!conversation || [...conversation].length > 128 || conversation.includes("\u001f")) {
     throw new Error("Invalid DM conversation scope");
   }
   const input = new TextEncoder().encode(authority.toText() + "\u001f" + conversation);
+  const retained = await recovery?.cache.restore('dm', input, async () => verification, () => recovery.authorize(conversation));
+  active();
+  if (retained) return await retained.asDerivedKeyMaterial();
   const transport = TransportSecretKey.random();
   const encrypted = bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes()));
   const verified = EncryptedVetKey.deserialize(encrypted).decryptAndVerify(transport, verification, input);
+  active();
+  if (recovery) void recovery.cache.save('dm', input, verified);
   return await verified.asDerivedKeyMaterial();
 }
 

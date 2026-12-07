@@ -872,6 +872,7 @@ export interface Main {
     [string, bigint, [] | [string]],
     DmAudienceWrapResult
   >,
+  'read_dm_vetkey_access' : ActorMethod<[string], boolean>,
   'read_dm_vetkeys' : ActorMethod<
     [string, Cursor, bigint],
     { 'Ok' : Page } |

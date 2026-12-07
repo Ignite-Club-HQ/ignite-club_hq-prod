@@ -1,5 +1,4 @@
 import type { FeatureBackendContext } from "../featureRouter";
-import type { IcpTargetConfig } from "../targetRegistry";
 import { EncryptedScreenSession } from "./screenSession";
 import { VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
@@ -7,37 +6,11 @@ import { DmSignInKeys } from "./vetkeysDmRetrieval";
 import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
 import { onPrivateProfileSessionRetired } from "../privateProfileSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
+import { baseDevPii, isAutomaticDevTarget, isAutomaticProdTarget } from '../chatAuthorities';
+import { nativeChatKeyCache } from '../nativeChatKeyCache';
+import { DmAccessError } from './encryptedDmContent';
 
-const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
-const devPiiByMessaging: Readonly<Record<string, string>> = {
-  "gzgek-byaaa-aaac5-aadwq-cai": baseDevPii,
-  "f4s7b-4qaaa-aaac5-aad5a-cai": "fjvom-5yaaa-aaac5-aad6q-cai",
-};
-
-export function isAutomaticDevTarget(target: IcpTargetConfig): boolean {
-  const { messaging_domain, pii_access_control, identity_access } = target.canisterIds;
-  return target.provider === "icp" && target.networkKind === "cloud_engine" && target.status === "active" &&
-    target.host === "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" &&
-    identity_access === "h5lly-yyaaa-aaac5-aadqq-cai" && !!messaging_domain && !!pii_access_control &&
-    devPiiByMessaging[messaging_domain] === pii_access_control;
-}
-
-const prodPiiByMessaging: Readonly<Record<string, string>> = {
-  "e4jpf-qqaaa-aaac5-aaegq-cai": "gpwmf-yiaaa-aaac5-aaeia-cai",
-  "hz5uo-nyaaa-aaac5-aaena-cai": "hm2fd-mqaaa-aaac5-aaeoq-cai",
-};
-
-export function isAutomaticProdTarget(target: IcpTargetConfig): boolean {
-  const { messaging_domain, pii_access_control, identity_access } = target.canisterIds;
-  return target.provider === "icp" && target.networkKind === "cloud_engine" && target.status === "active" &&
-    target.host === "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net" &&
-    identity_access === "fyeax-jqaaa-aaac5-aaeaq-cai" && !!messaging_domain && !!pii_access_control &&
-    prodPiiByMessaging[messaging_domain] === pii_access_control;
-}
-
-export function isNativeDmTarget(target: IcpTargetConfig): boolean {
-  return isAutomaticDevTarget(target) || isAutomaticProdTarget(target);
-}
+export { isAutomaticDevTarget, isAutomaticProdTarget, isNativeDmTarget } from '../chatAuthorities';
 
 let principal: string | undefined;
 let generation = 0;
@@ -110,19 +83,26 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain ||
     pii.canisterId.toText() !== target.canisterIds.pii_access_control) throw new Error("Encrypted DM authority changed");
   const delegation = activeDelegationId(identity);
-  if (signInKeys && signInDelegation !== delegation) {
+  const cache = nativeChatKeyCache(ctx);
+  if ((signInKeys || cache) && keySessions.size && signInDelegation !== delegation) {
     const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
     const current = await getCurrentInternetIdentity();
     const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
     if (request !== generation || !isCurrent) throw new Error("Encrypted DM session ended");
-    if (signInKeys && signInDelegation !== delegation) releaseDmSessions();
+    if (keySessions.size && signInDelegation !== delegation) releaseDmSessions();
   }
   const authority = messaging.canisterId;
   const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
   let keys = keySessions.get(key);
   if (!keys) {
-    keys = new VetKeysDmSession(authority, userId, pii.actor);
+    keys = new VetKeysDmSession(authority, userId, pii.actor, cache && {
+      cache,
+      async authorize(conversation) {
+        if (!await messaging.actor.read_dm_vetkey_access(conversation)) throw new DmAccessError('Encrypted DM access denied');
+      },
+    });
     keySessions.set(key, keys);
+    signInDelegation = delegation;
   }
   const mailbox = encryptedDmMailbox(target, userId);
   if (prod) return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };

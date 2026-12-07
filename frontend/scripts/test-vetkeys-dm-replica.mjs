@@ -287,6 +287,7 @@ async function run() {
     assert.equal(await fixture.fixture_retired_dm_rows(), 3n);
     denied(await as(chat, governor).retire_dev_dm_mls());
     denied(await as(chat, alice).read_dm_vetkeys(oldDm, { latest: null }, 32n));
+    assert.equal(await as(chat, alice).read_dm_vetkey_access(oldDm), false);
     denied(await as(chat, alice).send_message(oldDm, "Retired DM still rejects plaintext", "old", [], []));
     const conversation = ok(await as(chat, alice).get_or_create_dm(bob)).id;
     assert.notEqual(conversation, oldDm);
@@ -301,7 +302,10 @@ async function run() {
       const scope = encoder.encode(messagingId.toText() + "\u001f" + conversation);
       return EncryptedVetKey.deserialize(Uint8Array.from(wrapped)).decryptAndVerify(transport, publicKey, scope).asDerivedKeyMaterial();
     }
+    assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), true);
+    assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), true);
     for (const nonParticipant of [governor, outsider, Principal.anonymous()]) {
+      assert.equal(await as(chat, nonParticipant).read_dm_vetkey_access(conversation), false);
       denied(await as(pii, nonParticipant).get_dm_vetkey(messagingId, conversation, TransportSecretKey.random().publicKeyBytes()));
       denied(await as(chat, nonParticipant).read_dm_vetkeys(conversation, { latest: null }, 32n));
     }
@@ -315,6 +319,10 @@ async function run() {
     assert.equal(stored.sequence, receipt.sequence);
     assert.equal(decoder.decode(await (await keyFor(bob)).decryptMessage(Uint8Array.from(stored.envelope.ciphertext), domain, aad)), message);
     assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, conversation);
+    ok(await as(chat, bob).block_user(alice));
+    assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), false);
+    assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), false);
+    ok(await as(chat, bob).unblock_user(alice));
     console.log("PASS: disposable PROD pins, encrypted participant round trip, plaintext and nonparticipant denial, and retained legacy history");
   }
   const today = BigInt(Math.floor((await replica.getTime()) / 86_400_000));
@@ -491,6 +499,7 @@ async function run() {
   assert.equal(ok(await as(chat, alice).read_thread_encryption_epoch(teamThread)), 2n);
   denied(await as(pii, bob).get_thread_vetkey(messagingId, teamThread, 1n, TransportSecretKey.random().publicKeyBytes()));
   denied(await as(pii, bob).read_thread_key_copy(messagingId, teamThread, 1n));
+  denied(await as(chat, bob).read_thread_encryption_epoch(teamThread));
   assert.ok(await threadKey(alice, teamThread, 1n));
   await assert.rejects(as(chat, bob).read_account_get_group_metadata(teamThread), /access forbidden|membership revoked/i);
   ok(await as(chat, alice).soft_delete_group(groupThread));
@@ -610,7 +619,10 @@ async function run() {
   assert.equal((await as(chat, bob).read_account_my_unread_counts()).length, 0);
   assert.equal(ok(await as(chat, alice).read_account_list_read_receipts(conversation))[0].message_id, id);
 
+  assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), true);
   ok(await as(chat, bob).block_user(alice));
+  assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), false);
+  assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), false);
   denied(await as(chat, alice).read_dm_vetkeys(conversation, { latest: null }, 32n));
   denied(await as(chat, alice).read_dm_vetkeys_reactions(conversation, id));
   denied(await as(chat, bob).set_dm_vetkeys_reaction(conversation, id, 2n, removed));

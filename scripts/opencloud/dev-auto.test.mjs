@@ -11,12 +11,15 @@ const on = { ...config, activation: { lovableRouting: true, autoDeploy: true } }
 test('activation defaults off and explicit switches independently control DEV routing and deployment', () => {
   const off = { ...config, activation: {} };
   const autoOnly = { ...config, activation: { autoDeploy: true, lovableRouting: false } };
-  assert.deepEqual(activation(off), { lovableRouting: false, autoDeploy: false, threadVetKeys: false });
-  assert.deepEqual(activation(autoOnly), { lovableRouting: false, autoDeploy: true, threadVetKeys: false });
+  assert.deepEqual(activation(off), { lovableRouting: false, autoDeploy: false, threadVetKeys: false, chatKeyReuse: false });
+  assert.deepEqual(activation(autoOnly), { lovableRouting: false, autoDeploy: true, threadVetKeys: false, chatKeyReuse: false });
   assert.equal(previewEnv(off, 'k'), null);
   assert.equal(previewEnv(autoOnly, 'k'), null);
-  assert.deepEqual(activation(on), { lovableRouting: true, autoDeploy: true, threadVetKeys: false });
+  assert.deepEqual(activation(on), { lovableRouting: true, autoDeploy: true, threadVetKeys: false, chatKeyReuse: false });
   assert.throws(() => activation({ activation: { autoDeploy: 'yes' } }));
+  assert.throws(() => activation({ activation: { chatKeyReuse: 'yes' } }));
+  assert.equal(activation(config).chatKeyReuse, true);
+  assert.equal(previewEnv(config, 'anon').IGNITE_LIVE_DEV_CHAT_KEY_REUSE, '1');
 });
 
 test('only main, opencloud-dev and the exact 32 targets are accepted', () => {
