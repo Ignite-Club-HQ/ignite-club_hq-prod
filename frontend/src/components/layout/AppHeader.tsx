@@ -780,7 +780,8 @@ export function AppHeader() {
    * (read + unread) stays available via "View all notifications".
    */
   const DROPDOWN_MAX_UNREAD = 8;
-  const groupedUnread = groupEarlyRsvpNotifications(recentNotifications).filter(n => !n.is_read);
+  type RecentNotification = (typeof recentNotifications)[number];
+  const groupedUnread = groupEarlyRsvpNotifications<RecentNotification>(recentNotifications).filter(n => !n.is_read);
   const dropdownUnread = groupedUnread.slice(0, DROPDOWN_MAX_UNREAD);
 
 
@@ -895,7 +896,7 @@ export function AppHeader() {
 
   const navigateWithFreshJump = (to: string) => navigate(withChatJumpNonce(to));
 
-  const handleNotificationClick = async (notification: GroupedNotification<typeof recentNotifications[0]>) => {
+  const handleNotificationClick = async (notification: GroupedNotification<RecentNotification>) => {
     if (!notification.is_read) {
       void markAsRead.mutateAsync(notification.groupIds ?? [notification.id]).catch(() => {
         // The next inbox refetch reconciles unsuccessful writes.
