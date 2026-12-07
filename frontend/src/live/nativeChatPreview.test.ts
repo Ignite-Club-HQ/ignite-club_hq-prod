@@ -57,6 +57,23 @@ describe('sealed native chat previews', () => {
     expect(JSON.stringify(sealed)).not.toContain('Alex');
   });
 
+  it('seals a substitution when the scoped device lookup takes longer than the chat budget', async () => {
+    vi.useFakeTimers();
+    try {
+      const { target, open } = installation('runner');
+      const due = Date.now() + 60_000;
+      const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
+      const preview = 'Player off: Alex · Player on: Sam';
+      const result = prepareNativeChatPreviews(
+        () => new Promise(resolve => setTimeout(() => resolve([target]), 5000)),
+        'club-1', key, preview, undefined, due + 300_000, 15_000,
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      const [sealed] = await result;
+      expect(open(sealed.payload)).toEqual(['runner', 'club-1', key, preview, due + 300_000]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('returns no body when the directory is absent or the key is invalid', async () => {
     expect(await prepareNativeChatPreviews(async () => { throw new Error('Unavailable'); }, 'dm-1', 'send-1', 'Private')).toEqual([]);
     const target = { ...installation('recipient').target, public_key: 'A'.repeat(87) };
