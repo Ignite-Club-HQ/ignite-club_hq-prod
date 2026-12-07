@@ -47,7 +47,10 @@ BEGIN
     active_trial := entitlement.is_trial AND entitlement.trial_ends_at > checked_at;
 
     IF active_paid OR active_trial THEN
-      IF entitlement.pricing_version = 'usd_v2' AND entitlement.plan::text IN ('small', 'growing', 'starter', 'standard') THEN
+      -- PROD's legacy catalog has no pricing_version column. Preserve its
+      -- stored allowances until a subscription carries a versioned plan.
+      IF pg_catalog.to_jsonb(entitlement)->>'pricing_version' = 'usd_v2'
+        AND entitlement.plan::text IN ('small', 'growing', 'starter', 'standard') THEN
         allowance := CASE entitlement.plan::text
           WHEN 'small' THEN 3
           WHEN 'growing' THEN 5
