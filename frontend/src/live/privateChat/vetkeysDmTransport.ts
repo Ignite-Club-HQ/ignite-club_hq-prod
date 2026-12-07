@@ -40,7 +40,11 @@ export class VetKeysDmTransport {
     const account = await this.accountCrypto?.encrypt({ purpose: 'message', id, revision: 1n }, encodeAccountDmContent(text, replyTo));
     if (!account || !this.service.schedule_account_dm || !this.service.read_my_account_dm_schedule) throw new Error('Encrypted scheduling is unavailable for this DM.');
     const envelope = { version: 4n, message_id: id, ciphertext: account };
-    const send = () => this.service.schedule_account_dm!(this.conversation, when, envelope);
+    const sealed = this.service.plan_native_chat_preview
+      ? await prepareNativeChatPreviews(() => this.service.plan_native_chat_preview!(this.conversation), this.conversation,
+        id, text, this.service, Number(when) + 300_000)
+      : [];
+    const send = () => this.service.schedule_account_dm!(this.conversation, when, envelope, sealed.length ? [sealed] : []);
     const reply = await send().catch(async () => {
       const state = await this.service.read_my_account_dm_schedule!(this.conversation, id);
       if ('Ok' in state && state.Ok.at === when && state.Ok.message_id === id) return state;

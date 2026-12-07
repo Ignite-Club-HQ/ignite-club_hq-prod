@@ -67,6 +67,11 @@ export const idlFactory = ({ IDL }) => {
     'sequence' : IDL.Nat64,
     'idempotency_key' : IDL.Text,
   });
+  const Sealed = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'payload' : IDL.Text,
+  });
   const GroupSummary = IDL.Record({
     'conversation_id' : IDL.Text,
     'kind' : IDL.Text,
@@ -411,11 +416,6 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : ChatPhotoReminderRunResult,
     'Err' : IDL.Text,
   });
-  const Sealed = IDL.Record({
-    'public_key' : IDL.Text,
-    'recipient' : IDL.Text,
-    'payload' : IDL.Text,
-  });
   const RecapConfig = IDL.Record({
     'model' : IDL.Text,
     'api_key' : IDL.Text,
@@ -587,6 +587,12 @@ export const idlFactory = ({ IDL }) => {
           IDL.Text,
           IDL.Opt(Attachment),
           IDL.Opt(IDL.Text),
+          IDL.Opt(
+            IDL.Record({
+              'sealed' : IDL.Vec(Sealed),
+              'mentions' : IDL.Vec(IDL.Principal),
+            })
+          ),
         ],
         [IDL.Variant({ 'Ok' : Message, 'Err' : IDL.Text })],
         [],
@@ -1366,6 +1372,11 @@ export const idlFactory = ({ IDL }) => {
         ],
         [],
       ),
+    'read_native_dm_notice_access' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Text],
+        [IDL.Bool],
+        [],
+      ),
     'read_native_push_access' : IDL.Func(
         [IDL.Principal, IDL.Text],
         [IDL.Bool],
@@ -1511,7 +1522,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'schedule_account_dm' : IDL.Func(
-        [IDL.Text, IDL.Nat64, Envelope],
+        [IDL.Text, IDL.Nat64, Envelope, IDL.Opt(IDL.Vec(Sealed))],
         [IDL.Variant({ 'Ok' : Receipt__2, 'Err' : IDL.Text })],
         [],
       ),

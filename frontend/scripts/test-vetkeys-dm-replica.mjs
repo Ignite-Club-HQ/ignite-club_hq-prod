@@ -18,6 +18,8 @@ import { idlFactory as competitionIdl } from "../src/lab/bindings/competition_do
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
 const prod = process.argv.includes("--prod");
+const prodNative = prod && readFileSync(join(root, 'backend/notification_queue/src/main.mo'), 'utf8')
+  .includes('transient let openCloudProdNativeQueue');
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
 const [governor, alice, bob, outsider, admin, pushSender, clubAdmin] = [1, 2, 3, 4, 5, 6, 7].map(person);
@@ -212,8 +214,11 @@ async function run() {
     }
     if (name === "notification_queue") {
       const file = join(actor, "main.mo");
-      writeFileSync(file, readFileSync(file, "utf8")
-        .replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
+      const source = readFileSync(file, "utf8");
+      writeFileSync(file, prodNative
+        ? source.replaceAll("fyeax-jqaaa-aaac5-aaeaq-cai", identityId.toText())
+          .replaceAll("eslcn-laaaa-aaac5-aaehq-cai", queueId.toText())
+        : source.replaceAll("h5lly-yyaaa-aaac5-aadqq-cai", identityId.toText())
         .replaceAll("gzgek-byaaa-aaac5-aadwq-cai", messagingId.toText())
         .replaceAll("gxejc-2iaaa-aaac5-aadxq-cai", queueId.toText()));
     }
@@ -342,7 +347,7 @@ async function run() {
   if (prod) {
     const due = BigInt(await replica.getTime()) + 300_000n;
     ok(await as(queue, alice).schedule_message("pre-cutover", alice.toText(), { Group: null }, [], [], ["prior-chat"], [],
-      "Legacy schedule retained", [], [], due, { None: null }, []));
+      "Legacy schedule retained", [], [], due, { None: null }, [], []));
     await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: [...common, chatFeature] });
     await replica.upgradeCanister({ canisterId: queueId, sender: governor, wasm: queueWasm, arg: init,
       upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
@@ -350,7 +355,9 @@ async function run() {
   await assert.rejects(as(queue, outsider).configure_native_push_worker(pushSender), /Governor required/);
   ok(await as(queue, governor).configure_native_push_worker(pushSender));
   ok(await as(queue, governor).configure_native_push_rollout(true, pushSender));
-  ok(await as(queue, bob).register_device_token("android", "replica-only-bob", [], []));
+  const deviceKey = 'A'.repeat(87);
+  const sealedPreview = { recipient: bob.toText(), public_key: deviceKey, payload: 'C'.repeat(160) };
+  ok(await as(queue, bob).register_device_token("android", "replica-only-bob", [deviceKey], [`native-preview-v2:${'B'.repeat(22)}`]));
   ok(await as(queue, alice).register_device_token("ios", "replica-only-alice", [], []));
   const admission = replica.createActor(({ IDL: I }) => I.Service({
     eligibility_batch_count: I.Func([], [I.Nat], ["query"]),
@@ -478,7 +485,7 @@ async function run() {
   const slot = BigInt(await replica.getTime()) + 15_000n;
   const scheduledThreadBody = sealThread(groupThread, 1n, "sched:shared-fixture", "Fixture scheduled message");
   const schedule = body => as(queue, alice).schedule_message("shared-fixture", alice.toText(), { Group: null }, [], [], [groupThread], [],
-    body, [], [], slot, { None: null }, []);
+    body, [], [], slot, { None: null }, [], [{ mentions: [bob], sealed: [sealedPreview] }]);
   denied(await schedule("Plain schedule is forbidden"));
   ok(await schedule(scheduledThreadBody.wire));
   await replica.advanceTime(305_000);
@@ -494,6 +501,22 @@ async function run() {
   const newest = ok(await as(chat, bob).read_account_list_latest_messages_page(groupThread, [], 1)).messages[0];
   assert.equal(newest.body, scheduledThreadBody.wire);
   assert.equal(newest.idempotency_key, `sched:shared-fixture:${slot}`);
+  const scheduledAlertId = `chat-${newest.id}-${bob.toText()}`;
+  const [scheduledAlert] = await as(queue, bob).get_notification(scheduledAlertId);
+  assert.equal(scheduledAlert?.kind, 'message_mention');
+  assert.ok(!scheduledAlert.body.includes(sealedPreview.payload));
+  const reserveFor = async notificationId => {
+    for (let i = 0; i < 40; i++) {
+      const [push] = ok(await as(queue, pushSender).reserve_native_push());
+      if (!push || push.notification_id === notificationId) return push;
+      ok(await as(queue, pushSender).settle_native_push(push.receipt, 'accepted'));
+    }
+  };
+  if (prodNative) {
+    const threadPush = await reserveFor(scheduledAlertId);
+    assert.deepEqual(threadPush?.private_preview, [{ binding: `sched:shared-fixture:${slot}`, payload: sealedPreview.payload }]);
+    ok(await as(queue, pushSender).settle_native_push(threadPush.receipt, 'accepted'));
+  }
   await as(admission, governor).remove_bob_chat_membership();
   await assert.rejects(as(chat, bob).list_club_admin_threads("thread-fixture"), /Club chat access forbidden/);
   assert.equal(ok(await as(chat, alice).read_thread_encryption_epoch(teamThread)), 2n);
@@ -549,6 +572,9 @@ async function run() {
   const aliceKey = await keyFor(alice);
   const id = "new-message";
   const envelope = { version: 1n, message_id: id, ciphertext: await aliceKey.encryptMessage(message, domain, aad(id, alice)) };
+  // An unavailable queue cannot prevent the DM from committing. The same
+  // notice is handed to the restored queue once the retry becomes due.
+  ok(await as(chat, governor).set_notification_queue_canister(unknownId));
   const committed = ok(await as(chat, alice).send_dm_vetkeys(conversation, envelope));
   assert.equal(committed.sender.toText(), alice.toText());
   assert.equal(ok(await as(chat, alice).send_dm_vetkeys(conversation, envelope)).sequence, committed.sequence);
@@ -565,6 +591,11 @@ async function run() {
     assert.equal(row.last_message_at_ms, committed.created_at_ms);
   }
   assert.deepEqual(ok(await as(freshChat, outsider).read_my_vetkeys_dm_inbox(100)), []);
+  await replica.tick(10);
+  assert.deepEqual(await as(queue, bob).get_notification(`chat-encrypted-${conversation}-${id}-${bob.toText()}`), []);
+  ok(await as(chat, governor).set_notification_queue_canister(queueId));
+  await replica.advanceTime(31_000);
+  await replica.tick(16);
   let alerts;
   for (let attempt = 0; attempt < 6; attempt++) {
     alerts = ok(await as(queue, bob).list_inbox(bob.toText(), [], 1));
@@ -651,6 +682,9 @@ async function run() {
     if (latestAlert?.idempotency_key.endsWith(id2)) break;
   }
   assert.equal(latestAlert?.idempotency_key, "encrypted-" + conversation + "-" + id2);
+  assert.equal(await as(chat, queueId).read_native_dm_notice_access(bob, conversation, `encrypted-${conversation}-${id}`), false);
+  assert.equal(await as(chat, queueId).read_native_dm_notice_access(bob, conversation, `encrypted-${conversation}-${id2}`), true);
+  assert.equal(await as(chat, outsider).read_native_dm_notice_access(bob, conversation, `encrypted-${conversation}-${id2}`), false);
   ok(await as(chat, bob).block_user(alice));
   assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), [], "Blocking stops queued phone delivery");
   ok(await as(chat, bob).unblock_user(alice));
@@ -733,16 +767,16 @@ async function run() {
   const scheduled = { version: 3n, message_id: 'account-scheduled', ciphertext: encodeEpoch(2n) };
   const cancelled = { ...scheduled, message_id: 'account-cancelled' };
   const obsolete = { ...scheduled, message_id: 'account-obsolete' };
-  const acceptedSchedule = ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled));
-  assert.deepEqual(ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled)), acceptedSchedule);
+  const acceptedSchedule = ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled, [[sealedPreview]]));
+  assert.deepEqual(ok(await as(chat, alice).schedule_account_dm(reopened, due, scheduled, [[sealedPreview]])), acceptedSchedule);
   assert.deepEqual(acceptedSchedule.status, { Pending: null });
-  denied(await as(chat, governor).schedule_account_dm(reopened, due, scheduled));
+  denied(await as(chat, governor).schedule_account_dm(reopened, due, scheduled, []));
   denied(await as(chat, bob).read_my_account_dm_schedule(reopened, scheduled.message_id));
   denied(await as(chat, alice).send_dm_vetkeys(reopened, scheduled));
-  ok(await as(chat, alice).schedule_account_dm(reopened, due, cancelled));
+  ok(await as(chat, alice).schedule_account_dm(reopened, due, cancelled, [[sealedPreview]]));
   denied(await as(chat, bob).cancel_account_dm_schedule(reopened, cancelled.message_id));
   ok(await as(chat, alice).cancel_account_dm_schedule(reopened, cancelled.message_id));
-  ok(await as(chat, alice).schedule_account_dm(reopened, due + 30_000n, obsolete));
+  ok(await as(chat, alice).schedule_account_dm(reopened, due + 30_000n, obsolete, []));
   assert.equal(ok(await as(chat, alice).list_my_account_dm_schedules(reopened, [])).rows.length, 3);
   assert.deepEqual(ok(await as(chat, bob).list_my_account_dm_schedules(reopened, [])).rows, []);
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, scheduled.message_id)), []);
@@ -750,6 +784,10 @@ async function run() {
   await replica.tick(25);
   assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, scheduled.message_id)).status, { Sent: null });
   assert.deepEqual(ok(await as(chat, bob).read_dm_vetkeys_message(reopened, cancelled.message_id)), []);
+  const scheduledDmId = `chat-encrypted-${reopened}-${scheduled.message_id}-${bob.toText()}`;
+  const dmPush = await reserveFor(scheduledDmId);
+  assert.deepEqual(dmPush?.private_preview, [{ binding: scheduled.message_id, payload: sealedPreview.payload }]);
+  ok(await as(queue, pushSender).settle_native_push(dmPush.receipt, 'accepted'));
   await as(admission, governor).rotate_bob_device();
   await replica.advanceTime(31_000);
   await replica.tick(25);
@@ -792,7 +830,7 @@ async function run() {
   }
   denied(await as(pii, Principal.anonymous()).get_dm_sign_in_vetkey(nextDevice.publicKeyBytes()));
   const automaticScheduled = { ...autoMessage, message_id: 'sign-in-scheduled' };
-  ok(await as(chat, alice).schedule_account_dm(reopened, BigInt(await replica.getTime()) + 15_000n, automaticScheduled));
+  ok(await as(chat, alice).schedule_account_dm(reopened, BigInt(await replica.getTime()) + 15_000n, automaticScheduled, []));
   await replica.advanceTime(16_000);
   await replica.tick(25);
   assert.deepEqual(ok(await as(chat, alice).read_my_account_dm_schedule(reopened, automaticScheduled.message_id)).status, { Sent: null });
