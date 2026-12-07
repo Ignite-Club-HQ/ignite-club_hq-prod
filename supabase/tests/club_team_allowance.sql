@@ -87,4 +87,22 @@ BEGIN
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', paid_club));
 END;
 $$;
+
+ALTER TABLE public.club_subscriptions DROP COLUMN pricing_version;
+DO $$
+DECLARE
+  legacy_club uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO public.clubs VALUES (legacy_club);
+  INSERT INTO public.club_subscriptions (club_id, is_pro, plan, team_limit)
+    VALUES (legacy_club, true, 'starter', 2);
+  INSERT INTO public.teams (club_id) VALUES (legacy_club), (legacy_club);
+  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
+  IF (SELECT count(*) FROM public.teams WHERE club_id = legacy_club) <> 2 THEN
+    RAISE EXCEPTION 'Legacy paid allowance changed without a pricing_version column';
+  END IF;
+  UPDATE public.club_subscriptions SET expires_at = now() - interval '1 day' WHERE club_id = legacy_club;
+  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
+END;
+$$;
 ROLLBACK;
