@@ -6,7 +6,7 @@ import { type NativeVetKeySlot } from "../devNativeVetKeyCache";
 import type { nativeChatKeyCache } from "../nativeChatKeyCache";
 import { AccountWrappingKey } from "../accountWrappingKey";
 
-export type DmKeyService = Pick<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
+export type DmKeyService = ActorCalls<_SERVICE, "get_dm_vetkey_public_key" | "get_dm_vetkey">;
 
 function bytes(reply: { Ok: Uint8Array | number[] } | { Err: string }): Uint8Array {
   if ("Err" in reply) throw new Error("DM key retrieval rejected");

@@ -45,15 +45,25 @@ async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = a
 }
 
 async function installRelay(ctx: FeatureBackendContext, kind: 'thread' | 'dm') {
-  const { DerivedPublicKey, EncryptedVetKey, VetKey } = await import('@icp-sdk/vetkeys');
+  const { DerivedPublicKey, VetKey } = await import('@icp-sdk/vetkeys');
   const authority = Principal.fromText(ctx.target.canisterIds.messaging_domain);
   const relay = Principal.fromText(ctx.target.canisterIds.pii_access_control);
   const input = encoder.encode([authority.toText(), scopeId, ...(kind === 'thread' ? ['1'] : [])].join('\u001f'));
   const hash = bls12_381.G1.hashToCurve(new Uint8Array([...publicBytes, ...input]),
     { DST: 'BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_AUG_' }).multiply(scalar);
-  const verified = VetKey.deserialize(bls12_381.G1.Point.fromAffine(hash.toAffine()).toBytes());
-  vi.spyOn(EncryptedVetKey, 'deserialize').mockReturnValue({ decryptAndVerify: () => verified } as ReturnType<typeof EncryptedVetKey.deserialize>);
-  const paid = vi.fn().mockResolvedValue({ Ok: new Uint8Array() });
+  const signature = bls12_381.G1.Point.fromAffine(hash.toAffine());
+  const verified = VetKey.deserialize(signature.toBytes());
+  const paid = vi.fn(async (_authority: Principal, _id: string, ...args: [Uint8Array] | [bigint, Uint8Array]) => {
+    // Deterministic test replica for the SDK transport. All verification and
+    // decryption on the app side use the unmodified vetKeys SDK.
+    const nonce = 17n;
+    const transport = bls12_381.G1.Point.fromBytes(args.length === 1 ? args[0] : args[1]);
+    return { Ok: Uint8Array.of(
+      ...bls12_381.G1.Point.BASE.multiply(nonce).toBytes(),
+      ...bls12_381.G2.Point.BASE.multiply(nonce).toBytes(),
+      ...signature.add(transport.multiply(nonce)).toBytes(),
+    ) };
+  });
   const copy = vi.fn().mockRejectedValue(new Error('Unexpected portable account key read'));
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: { read_thread_encryption_epoch: epoch } });
   mock.pii.mockResolvedValue({ canisterId: relay, actor: {
@@ -123,7 +133,7 @@ it('reuses a legacy DM key after restart and denies a blocked DM without another
   let { nativeChatKeyCache } = await import('./nativeChatKeyCache');
   let { VetKeysDmSession } = await import('./privateChat/vetkeysDmSession');
   const service: DmKeyService = {
-    get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: Array.from(publicKey.publicKeyBytes()) }),
+    get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: publicKey.publicKeyBytes() }),
   };
   const sender = initial.identity.getPrincipal().toText();
   let session = new VetKeysDmSession(authority, sender, service, { cache: nativeChatKeyCache(initial)!, authorize });
