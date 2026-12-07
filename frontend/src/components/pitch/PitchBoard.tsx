@@ -58,6 +58,7 @@ import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
 import { pitchSubPreview } from '@/lib/pitchSubPreview';
 import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
+import { usePitchSubAlertRun } from './hooks/usePitchSubAlertRun';
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
@@ -913,10 +914,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
 
   // One run id per started plan: the open board and the server timer share alert
   // keys, so a sub due while the board is open still alerts only once.
-  const subAlertRunId = useRef<string>(savedState?.subAlertRunId ?? crypto.randomUUID());
-  const subAlertWasActive = useRef(autoSubActive);
-  if (autoSubActive && !subAlertWasActive.current) subAlertRunId.current = crypto.randomUUID();
-  subAlertWasActive.current = autoSubActive;
+  const { run: subAlertRun, restoreRun: restoreSubAlertRun } = usePitchSubAlertRun(autoSubActive, savedState?.subAlertRunId);
 
   // Secure sign-in: register this half's upcoming sub times on the secure servers
   // so alerts still arrive with the phone locked or the app closed. Re-sent only
@@ -951,7 +949,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
         }
       }
       const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => ({
-        key: pitchSubAlertKey(subAlertRunId.current, window[0]),
+        key: pitchSubAlertKey(subAlertRun.current.id, window[0]),
         dueMs: now + (time - elapsed) * 1000,
         preview: describeSubWindow(window),
       }));
@@ -971,14 +969,14 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     sync();
     const interval = window.setInterval(sync, 5000);
     return () => window.clearInterval(interval);
-  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow]);
+  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow, subAlertRun]);
 
   // A window can be seen by the open board and the server timer. Both
   // use the same key. Only refresh the inbox after the queue acknowledges it.
   const notifiedSubSlots = useRef(new Set<string>());
   dueSubAlert.current = (moves) => {
     if (!icp || authLoading || !user?.id || readOnly || !moves.length) return;
-    const key = pitchSubAlertKey(subAlertRunId.current, moves[0]);
+    const key = pitchSubAlertKey(subAlertRun.current.id, moves[0]);
     const slot = JSON.stringify([user.id, teamId, linkedEventId, key]);
     if (notifiedSubSlots.current.has(slot)) return;
     notifiedSubSlots.current.add(slot);
@@ -1209,10 +1207,13 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       if (state.teamSize) setTeamSize(state.teamSize);
       if (typeof state.selectedFormation === 'number') setSelectedFormation(state.selectedFormation);
       if (state.ballPosition) setBallPosition(state.ballPosition);
-      if (Array.isArray(state.autoSubPlan)) restoreAutoSubs(
-        repairPitchPlaceholderNames(state.autoSubPlan, id => mockPlayerName(id) ?? playersRef.current.find(p => p.id === id)?.name),
-        state.autoSubActive === true, state.autoSubPaused === true, state.autoSubPlanSettings,
-      );
+      if (Array.isArray(state.autoSubPlan)) {
+        restoreSubAlertRun(state.autoSubActive === true, state.subAlertRunId);
+        restoreAutoSubs(
+          repairPitchPlaceholderNames(state.autoSubPlan, id => mockPlayerName(id) ?? playersRef.current.find(p => p.id === id)?.name),
+          state.autoSubActive === true, state.autoSubPaused === true, state.autoSubPlanSettings,
+        );
+      }
       if (Array.isArray(state.goals)) setGoals(state.goals);
       if ('linkedEventId' in state) setLinkedEventId(state.linkedEventId ?? null);
     },
@@ -1232,7 +1233,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     lastTimerSeconds: lastTimeUpdateRef.current
       ? (lastTimeUpdateRef.current.half - 1) * minutesPerHalf * 60 + lastTimeUpdateRef.current.seconds
       : undefined,
-    subAlertRunId: icp && autoSubActive ? subAlertRunId.current : undefined,
+    subAlertRunId: icp && autoSubActive ? subAlertRun.current.id : undefined,
     autoSubActive,
     autoSubPaused,
     mockMode,
