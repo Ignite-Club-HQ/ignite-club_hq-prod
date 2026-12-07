@@ -152,7 +152,7 @@ export default function CreateTeamPage() {
   });
 
   // Get team count and club subscription
-  const { data: teamCount = 0 } = useQuery({
+  const { data: teamCount = 0, isSuccess: teamCountKnown } = useQuery({
     queryKey: ["club-team-count", clubId, providerKey],
     queryFn: async () => {
       if (isPersonalIcp) return 0;
@@ -179,7 +179,7 @@ export default function CreateTeamPage() {
     enabled: !!clubId,
   });
 
-  const { data: clubSubscription } = useQuery({
+  const { data: clubSubscription, isSuccess: clubSubscriptionKnown } = useQuery({
     queryKey: ["club-subscription", clubId, providerKey],
     queryFn: async () => {
       if (isPersonalIcp) return null;
@@ -195,11 +195,12 @@ export default function CreateTeamPage() {
           },
         }, { clubId: clubId! });
       }
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("club_subscriptions")
         .select("*")
         .eq("club_id", clubId!)
         .maybeSingle();
+      if (error) throw error;
       return data;
     },
     enabled: !!clubId,
@@ -241,7 +242,8 @@ export default function CreateTeamPage() {
   });
 
   // Check if team limit is exceeded
-  const teamLimitExceeded = !isPersonalIcp && teamCount >= effectiveTeamLimit(clubSubscription);
+  const teamLimit = effectiveTeamLimit(clubSubscription);
+  const teamLimitExceeded = !isPersonalIcp && teamCountKnown && clubSubscriptionKnown && teamCount >= teamLimit;
 
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState("");
@@ -478,7 +480,7 @@ export default function CreateTeamPage() {
     // for membership; description, logo, folder and team_type are on the
     // canister ClubTeam — class-mode and RSVP-audience fields stay
     // Supabase-only.
-    const { data: team, error: teamError } = await withFeatureBackend<{ data: { id: string; name?: string } | null; error: { code?: string } | null }>("membership", {
+    const { data: team, error: teamError } = await withFeatureBackend<{ data: { id: string; name?: string } | null; error: { code?: string; message?: string } | null }>("membership", {
       supabase: async () => supabase
       .from("teams")
       .insert({
@@ -543,14 +545,17 @@ export default function CreateTeamPage() {
           }
           return { data: { id, name: name.trim() }, error: null };
         } catch (error) {
-          return { data: null, error: error as { code?: string } };
+          return { data: null, error: error as { code?: string; message?: string } };
         }
       },
     }, writeOnce({ clubId: clubId! }));
 
     if (teamError) {
       setSaving(false);
-      // Check if it's a unique constraint violation
+      if (teamError.message?.includes("TeamLimitReached:")) {
+        navigate(`/clubs/${clubId}/upgrade`);
+        return;
+      }
       if (teamError.code === '23505') {
         toast({
           title: `${entityLabel(club)} name already exists`,
@@ -872,7 +877,7 @@ export default function CreateTeamPage() {
               <AlertCircle className="h-4 w-4" />
               <AlertDescription className="flex flex-col gap-3">
                 <span>
-                  Your club has reached its {entityLabelLower(club)} limit ({clubSubscription?.team_limit} {entityLabelLower(club)}es). 
+                  Your club plan includes {teamLimit} {entityLabelLower(club)} {teamLimit === 1 ? "slot" : "slots"}.
                   Please upgrade your club subscription to add more.
                 </span>
                 <Button asChild size="sm" className="w-fit">

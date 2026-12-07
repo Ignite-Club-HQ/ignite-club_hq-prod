@@ -70,16 +70,18 @@ export function teamProductId(tier: PaidTier, annual: boolean): string {
 export const FREE_TEAM_LIMIT = 1;
 export function effectiveTeamLimit(sub: { team_limit?: number | null; is_pro?: boolean; is_pro_football?: boolean;
   admin_pro_override?: boolean; admin_pro_football_override?: boolean; expires_at?: string | null;
-  is_trial?: boolean; trial_ends_at?: string | null; plan?: string | null } | null | undefined, now = Date.now()): number {
+  is_trial?: boolean; trial_ends_at?: string | null; plan?: string | null; pricing_version?: string | null } | null | undefined, now = Date.now()): number {
   if (!sub) return FREE_TEAM_LIMIT;
   const override = sub.admin_pro_override || sub.admin_pro_football_override;
   const paid = (sub.is_pro || sub.is_pro_football) && (!sub.expires_at || Date.parse(sub.expires_at) > now);
   const trial = sub.is_trial && !!sub.trial_ends_at && Date.parse(sub.trial_ends_at) > now;
-  if (!(override || paid || trial)) return FREE_TEAM_LIMIT;
-  if (sub.plan === "usd_v2_small") return 3;
-  if (sub.plan === "usd_v2_growing") return 5;
-  if (sub.plan === "usd_v2_starter") return 10;
-  if (sub.plan === "usd_v2_standard") {
+  if (!(override || paid || trial) || (!override && /^(?:usd_v2_)?team(?:_|$)/.test(sub.plan ?? ""))) return FREE_TEAM_LIMIT;
+  const plan = sub.pricing_version === "usd_v2" && sub.plan && !sub.plan.startsWith("usd_v2_")
+    ? `usd_v2_${sub.plan}` : sub.plan;
+  if (plan === "usd_v2_small") return 3;
+  if (plan === "usd_v2_growing") return 5;
+  if (plan === "usd_v2_starter") return 10;
+  if (plan === "usd_v2_standard") {
     if (trial && !paid && !override) return 20;
     return sub.team_limit != null && Number.isSafeInteger(sub.team_limit) && sub.team_limit > 20 ? sub.team_limit : 20;
   }

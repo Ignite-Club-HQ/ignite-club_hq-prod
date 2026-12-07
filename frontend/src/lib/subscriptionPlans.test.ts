@@ -21,10 +21,10 @@ describe("Approved USD subscriptions", () => {
     expect([FREE_MEDIA_BYTES,TEAM_MEDIA_BYTES,CLUB_MEDIA_BYTES]).toEqual([262144000,1073741824,3221225472]);
   });
   it("requires paid allowance before adding team 21", () => {
-    expect(effectiveTeamLimit(null)).toBe(20);
+    expect(effectiveTeamLimit(null)).toBe(1);
     expect(effectiveTeamLimit({ is_pro:true, team_limit:20 })).toBe(20);
     expect(effectiveTeamLimit({ is_pro:true, team_limit:21 })).toBe(21);
-    expect(effectiveTeamLimit({ is_pro:true, team_limit:21, expires_at:"2020-01-01" })).toBe(20);
+    expect(effectiveTeamLimit({ is_pro:true, team_limit:21, expires_at:"2020-01-01" })).toBe(1);
     expect(effectiveTeamLimit({ is_trial:true, trial_ends_at:"2099-01-01", team_limit:21 })).toBe(20);
   });
   it("binds new SKUs to the purchased total instead of legacy prices", () => {
@@ -43,7 +43,7 @@ it("does not charge for an unconfigured new plan", () => {
 
 it("preserves active Unlimited grants without granting unlimited to expired promos", () => {
   expect(effectiveTeamLimit({ is_pro:true, plan:"unlimited", team_limit:null })).toBe(100000);
-  expect(effectiveTeamLimit({ is_pro:true, plan:"unlimited", team_limit:null, expires_at:"2020-01-01" })).toBe(20);
+  expect(effectiveTeamLimit({ is_pro:true, plan:"unlimited", team_limit:null, expires_at:"2020-01-01" })).toBe(1);
 });
 it("scopes Single Team storage and never stacks it onto club Pro", () => {
   expect(mediaAllowance(null, { is_pro:true })).toEqual({ baseBytes:1073741824, limitBytes:1073741824, teamScoped:true, premium:true });
@@ -79,4 +79,14 @@ describe("customer-facing plan names", () => {
     expect(fullPlanName("pro", "starter")).toBe("Ignite Pro – Starter (legacy)");
     expect(subscriptionPlanLabel("unlimited")).toBe("Unlimited (legacy)");
   });
+});
+
+it("maps the Supabase USD catalog and returns to one team when a trial ends", () => {
+  expect(effectiveTeamLimit({ is_pro: true, plan: "starter", pricing_version: "usd_v2" })).toBe(10);
+  expect(effectiveTeamLimit({ is_trial: true, trial_ends_at: "2020-01-01", team_limit: 20 })).toBe(1);
+  expect(effectiveTeamLimit({ admin_pro_override: true, team_limit: 10, expires_at: "2020-01-01" })).toBe(10);
+});
+
+it.each(["team_pro", "team_pro_football"])("does not turn a %s subscription into a club allowance", plan => {
+  expect(effectiveTeamLimit({ is_pro: true, plan, team_limit: 20 })).toBe(1);
 });
