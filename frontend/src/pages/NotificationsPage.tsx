@@ -66,7 +66,9 @@ import {
   clearLiveInbox,
   listLiveInbox,
   markAllLiveNotificationsRead,
+  toIcpSubstitutionNotice,
 } from "@/live/features/notifications";
+import type { IcpSubstitutionNotice } from "@/live/icpForegroundAlertPreview";
 
 
 /**
@@ -117,6 +119,7 @@ interface Notification {
   club?: string | null;
   club_id?: string | null;
   idempotency_key?: string | null;
+  substitution?: IcpSubstitutionNotice;
   message: string;
   read: boolean;
   created_at: string;
@@ -311,6 +314,7 @@ export default function NotificationsPage() {
             message: n.body,
             club: n.club,
             idempotency_key: n.idempotency_key,
+            substitution: toIcpSubstitutionNotice(n),
             read: n.read,
             created_at: new Date(Number(n.created_at_ms)).toISOString(),
             related_id: Array.isArray(n.related_id) ? (n.related_id[0] ?? null) : null,
