@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyProdPublication } from './prod-publication-gate.mjs';
+import { readFileSync } from 'node:fs';
+import { cliWaitMs, verifyProdPublication } from './prod-publication-gate.mjs';
 const sha = 'a'.repeat(40);
 const env = { CM_BRANCH: 'prod', CM_COMMIT: sha };
 function reader(change = {}) {
@@ -87,12 +88,63 @@ test('finished failure blocks without waiting', async () => {
   assert.equal(polls, 0);
 });
 
-test('CLI wait defaults to 10 minutes, overridable by PROD_PUBLICATION_GATE_WAIT_MS', async () => {
-  const { cliWaitMs } = await import('./prod-publication-gate.mjs');
+test('production publication wait defaults to 30 minutes and accepts a configured override', () => {
   assert.equal(cliWaitMs({}), 1800000);
   assert.equal(cliWaitMs({ PROD_PUBLICATION_GATE_WAIT_MS: '720000' }), 720000);
   assert.equal(cliWaitMs({ PROD_PUBLICATION_GATE_WAIT_MS: 'abc' }), 0);
   assert.equal(cliWaitMs({ PROD_PUBLICATION_GATE_WAIT_MS: '-5' }), 0);
+});
+
+test('hosting waits past 12 minutes for the exact OpenCloud production release', async t => {
+  const host = readFileSync(new URL('./host-build-env.mjs', import.meta.url), 'utf8');
+  assert.match(host, /await verifyProdPublication\(env, \{ waitMs: cliWaitMs\(env\) \}\)/);
+  assert.ok(host.indexOf('await verifyProdPublication(') < host.indexOf('buildFrontend(work'));
+  const hostEnv = { BRANCH: 'prod', COMMIT_REF: sha, IGNITE_PROD_PUBLICATION_TARGET: 'opencloud' };
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => elapsed);
+  const readyAt = 13 * 60_000 + 22_000;
+  const respond = value => ({ ok: true, json: async () => value });
+  const complete = name => ({ name, status: 'completed', conclusion: 'success' });
+  const fetcher = async url => {
+    if (url.includes('/commits/')) return respond({});
+    const database = url.includes('promote-to-prod') || url.includes('/runs/1/');
+    if (url.includes('/jobs?')) {
+      if (database) return respond({ jobs: [complete('Production database deployment')] });
+      assert.ok(elapsed >= readyAt);
+      return respond({ jobs: [complete('upgrade'), complete('frontend')] });
+    }
+    const workflow = database ? 'promote-to-prod.yml' : 'opencloud-prod-auto-deploy.yml';
+    return respond({ total_count: 1, workflow_runs: [{
+      id: database ? 1 : 2,
+      path: `.github/workflows/${workflow}`,
+      head_sha: sha,
+      head_branch: 'prod',
+      event: 'push',
+      status: database || elapsed >= readyAt ? 'completed' : 'in_progress',
+    }] });
+  };
+  await verifyProdPublication(hostEnv, {
+    fetcher, waitMs: cliWaitMs(hostEnv), sleep: async ms => { elapsed += ms; },
+  });
+  assert.equal(elapsed, 14 * 60_000);
+});
+
+test('uses the final partial polling interval before the wait expires', async t => {
+  let elapsed = 0;
+  t.mock.method(Date, 'now', () => elapsed);
+  const base = reader();
+  const fetcher = async url => {
+    if (!url.includes('/runs?') || !url.includes('promote-to-prod') || elapsed >= 80_000) return base(url);
+    const response = await base(url);
+    const data = await response.json();
+    data.workflow_runs[0].status = 'in_progress';
+    return { ok: true, json: async () => data };
+  };
+  const intervals = [];
+  await verifyProdPublication(env, {
+    fetcher, waitMs: 90_000, sleep: async ms => { intervals.push(ms); elapsed += ms; },
+  });
+  assert.deepEqual(intervals, [60_000, 30_000]);
 });
 
 test('an earlier successful run for the same commit still counts', async () => {
