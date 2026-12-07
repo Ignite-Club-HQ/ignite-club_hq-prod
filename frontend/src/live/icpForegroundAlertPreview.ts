@@ -1,5 +1,6 @@
 import { formatMessagePreview } from '@/lib/messagePreview';
-import { isPitchNameRef, resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
+import { pitchSubPreview } from '@/lib/pitchSubPreview';
+import { resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
 import { readContentInScope } from './contentRouting';
 import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
@@ -95,13 +96,7 @@ async function substitutionPreview(contexts: readonly FeatureBackendContext[], a
     const names = await resolveLivePiiTextBatch(owner, refs, 'name', 'Read substitution preview', 'Player names');
     return resolveSharedPitchNames(matches, names) as Substitution[];
   });
-  const descriptions = pairs.flatMap(({ playerOut, playerIn }) => {
-    const off = playerOut?.name?.trim();
-    const on = playerIn?.name?.trim();
-    return off && on && off !== 'Player' && on !== 'Player' && ![off, on].some(isPitchNameRef)
-      ? [`Player off: ${off.slice(0, 80)} · Player on: ${on.slice(0, 80)}`] : [];
-  });
-  return descriptions.join(' / ');
+  return pitchSubPreview(pairs, 280);
 }
 
 export async function resolveIcpForegroundAlert(

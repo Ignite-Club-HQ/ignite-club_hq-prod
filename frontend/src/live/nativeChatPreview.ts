@@ -47,7 +47,7 @@ async function hkdf(key: CryptoKey, salt: Uint8Array<ArrayBuffer>, info: Uint8Ar
 }
 
 /** RFC 8291 Web Push content encoding, using one final RFC 8188 record. */
-async function seal(target: Target, scope: string, binding: string, text: string): Promise<SealedNativePreview | undefined> {
+async function seal(target: Target, scope: string, binding: string, text: string, expiresAtMs: number): Promise<SealedNativePreview | undefined> {
   if (!/^[A-Za-z0-9_-]{87}$/.test(target.public_key) || !/^[A-Za-z0-9_-]{22}$/.test(target.auth_secret)) return;
   const receiver = decode64(target.public_key);
   const auth = decode64(target.auth_secret);
@@ -65,7 +65,7 @@ async function seal(target: Target, scope: string, binding: string, text: string
     hkdf(key, salt, encode.encode('Content-Encoding: nonce\0'), 12),
   ]);
   const aes = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
-  const body = encode.encode(JSON.stringify([target.recipient, scope, binding, text, Date.now() + 5 * 60_000]));
+  const body = encode.encode(JSON.stringify([target.recipient, scope, binding, text, expiresAtMs]));
   if (body.length > 1000) return;
   const ciphertext = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, aes, join(body, Uint8Array.of(2))));
   const header = new Uint8Array(5);
@@ -75,7 +75,8 @@ async function seal(target: Target, scope: string, binding: string, text: string
 }
 
 export async function prepareNativeChatPreviews(
-  loadTargets: () => Promise<readonly Target[]>, scope: string, binding: string, body: string, directoryOwner?: object,
+  loadTargets: () => Promise<readonly Target[]>, scope: string, binding: string, body: string,
+  directoryOwner?: object, expiresAtMs = Date.now() + 5 * 60_000, timeoutMs = 4000,
 ): Promise<SealedNativePreview[]> {
   const preview = Array.from(formatMessagePreview(body).trim()).slice(0, 140).join('');
   if (!preview || !scope || scope.length > 200 || !binding || binding.length > 128) return [];
@@ -85,10 +86,10 @@ export async function prepareNativeChatPreviews(
     return await Promise.race([
       (async () => {
         const targets = await (directoryOwner ? previewTargets(directoryOwner, scope, loadTargets) : loadTargets());
-        const encrypted = await Promise.allSettled(targets.slice(0, maxTargets).map(target => seal(target, scope, binding, preview)));
+        const encrypted = await Promise.allSettled(targets.slice(0, maxTargets).map(target => seal(target, scope, binding, preview, expiresAtMs)));
         return encrypted.flatMap(value => value.status === 'fulfilled' && value.value ? [value.value] : []);
       })(),
-      new Promise<SealedNativePreview[]>(resolve => { timer = setTimeout(() => resolve([]), 4000); }),
+      new Promise<SealedNativePreview[]>(resolve => { timer = setTimeout(() => resolve([]), timeoutMs); }),
     ]);
   } catch { return []; }
   finally { if (timer !== undefined) clearTimeout(timer); }

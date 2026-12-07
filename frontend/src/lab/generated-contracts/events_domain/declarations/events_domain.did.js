@@ -131,7 +131,7 @@ export const idlFactory = ({ IDL }) => {
     'opponent' : IDL.Opt(IDL.Text),
     'duty_team_id' : IDL.Opt(IDL.Text),
   });
-  const Result__1 = IDL.Record({
+  const Result__2 = IDL.Record({
     'event_ids' : IDL.Vec(IDL.Text),
     'series_id' : IDL.Opt(IDL.Text),
     'first_event_id' : IDL.Text,
@@ -455,6 +455,37 @@ export const idlFactory = ({ IDL }) => {
     'match_id' : IDL.Text,
     'competition_id' : IDL.Text,
   });
+  const Scope = IDL.Record({
+    'club' : IDL.Text,
+    'event' : IDL.Opt(IDL.Text),
+    'board' : IDL.Text,
+  });
+  const Sealed = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'payload' : IDL.Text,
+  });
+  const Alert = IDL.Record({
+    'key' : IDL.Text,
+    'sealed' : IDL.Vec(Sealed),
+    'due_ms' : IDL.Nat64,
+  });
+  const Request__1 = IDL.Variant({
+    'Targets' : IDL.Null,
+    'Schedule' : IDL.Vec(Alert),
+    'Queue' : Alert,
+  });
+  const Target = IDL.Record({
+    'public_key' : IDL.Text,
+    'recipient' : IDL.Text,
+    'auth_secret' : IDL.Text,
+  });
+  const Reply = IDL.Variant({
+    'Queued' : IDL.Nat,
+    'Targets' : IDL.Vec(Target),
+    'Scheduled' : IDL.Nat,
+  });
+  const Result__1 = IDL.Variant({ 'Ok' : Reply, 'Err' : IDL.Text });
   const HttpHeader = IDL.Record({ 'value' : IDL.Text, 'name' : IDL.Text });
   const HttpRequestResult = IDL.Record({
     'status' : IDL.Nat,
@@ -679,7 +710,7 @@ export const idlFactory = ({ IDL }) => {
       ),
     'create_event_with_setup' : IDL.Func(
         [Input],
-        [IDL.Variant({ 'Ok' : Result__1, 'Err' : IDL.Text })],
+        [IDL.Variant({ 'Ok' : Result__2, 'Err' : IDL.Text })],
         [],
       ),
     'create_open_duty' : IDL.Func(
@@ -1356,6 +1387,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'pitch_sub_push' : IDL.Func([Scope, Request__1], [Result__1], []),
     'playhqTransform' : IDL.Func(
         [
           IDL.Record({
@@ -1820,6 +1852,11 @@ export const idlFactory = ({ IDL }) => {
           IDL.Vec(IDL.Text),
         ],
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Text), 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_pitch_sub_push_recipient' : IDL.Func(
+        [IDL.Principal, Scope, IDL.Text],
+        [IDL.Bool],
         [],
       ),
     'read_reward_event' : IDL.Func(

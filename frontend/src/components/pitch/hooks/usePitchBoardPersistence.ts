@@ -20,6 +20,7 @@ interface UsePitchBoardPersistenceArgs {
   autoSubPlan: SubstitutionEvent[];
   autoSubPlanSettings?: AutoSubPlanSettings;
   subAlertRunId?: string;
+  lastTimerSeconds?: number;
   autoSubActive: boolean;
   autoSubPaused: boolean;
   mockMode: boolean;
@@ -51,6 +52,7 @@ export function usePitchBoardPersistence({
   autoSubPlan,
   autoSubPlanSettings,
   subAlertRunId,
+  lastTimerSeconds,
   autoSubActive,
   autoSubPaused,
   mockMode,
@@ -75,6 +77,7 @@ export function usePitchBoardPersistence({
         ballPosition,
         autoSubPlan,
         autoSubPlanSettings,
+        lastTimerSeconds,
         ...(subAlertRunId ? { subAlertRunId } : {}),
         autoSubActive,
         autoSubPaused,
@@ -95,7 +98,7 @@ export function usePitchBoardPersistence({
     return () => clearTimeout(timer);
   }, [
     hasInitialized, teamId, players, teamSize, selectedFormation, ballPosition,
-    autoSubPlan, autoSubPlanSettings, subAlertRunId, autoSubActive, autoSubPaused, mockMode, linkedEventId, goals,
+    autoSubPlan, autoSubPlanSettings, subAlertRunId, lastTimerSeconds, autoSubActive, autoSubPaused, mockMode, linkedEventId, goals,
     isEventGroup, forceEventGroupSync, touchDragPlayer, draggedPlayer, readOnly,
   ]);
 

@@ -40,7 +40,7 @@ export function pushText(kind: string, body: string | undefined) {
 }
 
 export function canSendPrivatePreview(kind: string) {
-  return kind === 'message_chat' || kind === 'message_reply' || kind === 'message_mention';
+  return kind === 'pitch_board_substitution' || kind === 'message_chat' || kind === 'message_reply' || kind === 'message_mention';
 }
 
 /** No notification bodies, directory reads, Supabase writes or legacy recovery.
@@ -71,7 +71,9 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
       else if (row.kind.startsWith('pitch_board') && related) {
         const [board, match] = related.split('\u001f');
-        if (match || board.startsWith('evt-')) url = `/events/${encodeURIComponent(match || board)}`;
+        if (row.kind === 'pitch_board_substitution' && match && board.startsWith('event-group-')) {
+          url = `/events/${encodeURIComponent(match)}?openPitchBoard=1`;
+        } else if (match || board.startsWith('evt-')) url = `/events/${encodeURIComponent(match || board)}`;
         else if (board.startsWith('event-group-')) url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
         else url = `/teams/${encodeURIComponent(board)}?pitchBoard=1`;
       }
@@ -90,7 +92,10 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       } else if (row.kind === 'leaderboard_update' || row.kind.startsWith('streak_')) url = '/leaderboard';
       else if (row.kind.startsWith('reward_') || ['points_awarded', 'early_rsvp_points', 'duty_points', 'attendance_points', 'player_of_match'].includes(row.kind)) url = '/profile?section=points-history';
       else if (row.kind === 'update_reminder') url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
-      const preview = canSendPrivatePreview(row.kind) ? row.private_preview?.[0] : undefined;
+      const attachment = row.private_preview?.[0];
+      const pitchBindingMatches = row.kind !== 'pitch_board_substitution' ||
+        (attachment?.binding === row.key && row.notification_id === `${row.key}-${row.user}`);
+      const preview = canSendPrivatePreview(row.kind) && pitchBindingMatches ? attachment : undefined;
       return { receipt: row.receipt,
         device: { user: row.user, token: row.token, platform: row.platform, active: true },
         payload: { notification: pushText(row.kind, row.body?.[0]), data: {

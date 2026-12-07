@@ -18,8 +18,8 @@ import type { Json } from "@/integrations/supabase/types";
 import { setSyncStatus } from "@/hooks/useSyncStatus";
 import { hasAnchoredTimerMarker } from "@/lib/serverTimer";
 import { getCurrentGameSeconds, MAX_EXTRAPOLATION_SECS } from "./timerUtils";
-import { recalculateRemainingPlanTeamAware as recalculateRemainingPlan, validateAndFixRemainingPlan } from "./pitchStateUtils";
-import { planHonoursSettings } from "./planner/validation";
+import { recalculateRemainingPlanTeamAware as recalculateRemainingPlan } from "./pitchStateUtils";
+import { creditPitchTime, getSubWindowsAtClock, rebuildAfterSkippedWindow } from "./autoSub/missedWindows";
 import type { Player, SubstitutionEvent, TimerState, PitchBoardState, Goal } from "./types";
 import {
   PITCH_STATE_KEY,
@@ -33,9 +33,6 @@ import {
   getPendingConfirmationMoves,
   markSubsExecuted,
   calculateSubDelay,
-  getDueSubGroups,
-  getSubTotalSeconds,
-  STALE_SUB_GRACE_SECONDS,
 } from "./autoSubHelpers";
 import { acknowledgeHalftimePrompt, canShowHalftimePrompt, getHalftimePromptAckKey } from "./halftimePromptAck";
 import { shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
@@ -880,7 +877,34 @@ export default function GlobalSubMonitor() {
 
 
 
-  const checkForPendingSubs = useCallback(() => {
+  const clearSubPrompt = useCallback(() => {
+    setSubConfirmDialogOpen(false);
+    setPendingAutoSub(null);
+    setPendingBatchSubs([]);
+    lastCheckedSubRef.current = null;
+  }, []);
+
+  const recoverWindows = useCallback((pitch: PitchBoardState, timer: TimerState, elapsed: number, atHalftime = false) => {
+    if (!pitch.autoSubActive) return { state: pitch, due: [], repaired: false };
+    const clock = { half: timer.currentHalf, elapsed, halfSeconds: timer.minutesPerHalf * 60, atHalftime };
+    const { actionable, missed } = getSubWindowsAtClock(pitch.autoSubPlan, clock);
+    const invalidWindow = actionable.length > 0 && executeSubstitutionWindows(actionable, pitch.players,
+      pitch.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
+    const expired = missed.length ? missed : invalidWindow ? actionable : [];
+    if (expired.length === 0) return { state: pitch, due: actionable, repaired: false };
+    const total = (clock.half - 1) * clock.halfSeconds + elapsed;
+    const players = creditPitchTime(pitch.players, pitch.lastTimerSeconds, total);
+    const autoSubPlan = rebuildAfterSkippedWindow({
+      plan: pitch.autoSubPlan, skipped: expired, players, teamSize: getTeamSizeNumber(pitch.teamSize),
+      clock, settings: pitch.autoSubPlanSettings,
+    });
+    const state = { ...pitch, players, autoSubPlan, lastTimerSeconds: total, lastUpdateTime: Date.now() };
+    clearSubPrompt();
+    savePitchState(state);
+    return { state, due: getSubWindowsAtClock(autoSubPlan, clock).actionable, repaired: true };
+  }, [clearSubPrompt]);
+
+  const checkForPendingSubs = useCallback((reopen = false) => {
     // Check if pitch board is currently open (it handles its own subs)
     const isPitchBoardOpen = localStorage.getItem(PITCH_BOARD_OPEN_KEY) === "true";
     if (isPitchBoardOpen) return;
@@ -931,26 +955,12 @@ export default function GlobalSubMonitor() {
       if (!canShowHalftimePrompt(timerState, pitchState)) return;
 
 
-      const staleFirstHalfSubs = pitchState.autoSubPlan.filter(sub => !sub.executed && sub.half === 1);
-      const halftimeSubs = pitchState.autoSubPlan.filter(sub =>
-        !sub.executed && sub.half === 2 && sub.time === 0
-      );
-
-      let nextPitchState = pitchState;
-      if (staleFirstHalfSubs.length > 0) {
-        const staleKeys = staleFirstHalfSubs.map(getSubKey);
-        const updatedPlan = markSubsExecuted(pitchState.autoSubPlan, staleKeys, true);
-        nextPitchState = { ...pitchState, autoSubPlan: updatedPlan, lastUpdateTime: Date.now() };
-        savePitchState(nextPitchState);
-        setPendingAutoSub(null);
-        setPendingBatchSubs([]);
-        setSubConfirmDialogOpen(false);
-        lastCheckedSubRef.current = null;
-      }
+      const { state: nextPitchState, due: halftimeSubs } =
+        recoverWindows(pitchState, timerState, currentElapsed, true);
 
       if (halftimeSubs.length > 0) {
         const [primarySub, ...additionalSubs] = halftimeSubs;
-        const subKey = `halftime-batch-${halftimeSubs.length}`;
+        const subKey = `halftime-${halftimeSubs.map(getSubKey).join("|")}`;
         if (lastCheckedSubRef.current !== subKey) {
           lastCheckedSubRef.current = subKey;
           if (timerState.soundEnabled) {
@@ -990,85 +1000,37 @@ export default function GlobalSubMonitor() {
       return;
     }
 
-    // For non-halftime subs, timer must be running
-    if (!timerState.isRunning) return;
+    // Repair a backlog at the saved clock even when the coach paused the
+    // match. Only show ordinary due prompts while the clock is running.
+    const result = recoverWindows(pitchState, timerState, currentElapsed);
+    if (!timerState.isRunning || !result.due.length) return result.repaired;
 
-    const { latestDueSubs: dueSubs, olderDueSubs: olderSubs } = getDueSubGroups(
-      pitchState.autoSubPlan,
-      currentHalf,
-      currentElapsed,
-      halfDuration
-    );
-
-    if (dueSubs.length > 0) {
-      let activePitchState = pitchState;
-
-      // Grace-window bundling: a slightly-late missed sub (within
-      // STALE_SUB_GRACE_SECONDS of the newest due sub) is folded into the
-      // current confirm batch instead of being silently auto-skipped.
-      // Only truly stale subs (older than the grace window) get auto-skipped.
-      const latestDueAbs = getSubTotalSeconds(dueSubs[0], halfDuration);
-      const recentlyMissed = olderSubs.filter(
-        s => latestDueAbs - getSubTotalSeconds(s, halfDuration) <= STALE_SUB_GRACE_SECONDS
-      );
-      const trulyStale = olderSubs.filter(
-        s => latestDueAbs - getSubTotalSeconds(s, halfDuration) > STALE_SUB_GRACE_SECONDS
-      );
-
-      if (trulyStale.length > 0) {
-        const staleKeys = trulyStale.map(s => getSubKey(s));
-        const updatedPlan = markSubsExecuted(pitchState.autoSubPlan, staleKeys, true);
-        activePitchState = { ...pitchState, autoSubPlan: updatedPlan };
-        savePitchState(activePitchState);
+    const [primarySub, ...additionalSubs] = result.due;
+    const subKey = result.due.map(move => `${getSubKey(move)}:${move.playerIn.id}`).join("|");
+    const isNewWindow = lastCheckedSubRef.current !== subKey;
+    if (isNewWindow) {
+      lastCheckedSubRef.current = subKey;
+      if (timerState.soundEnabled) {
+        try { playSubAlertBeep(); } catch { /* Audio may fail silently */ }
       }
 
-      // Show recently-missed (oldest first) then the newest due batch.
-      const batchSubs = [
-        ...recentlyMissed.sort(
-          (a, b) => getSubTotalSeconds(a, halfDuration) - getSubTotalSeconds(b, halfDuration)
-        ),
-        ...dueSubs,
-      ];
-
-      if (batchSubs.length === 0) return;
-
-      const [primarySub, ...additionalSubs] = batchSubs;
-      const subKey = `${primarySub.half}-${primarySub.time}-batch-${batchSubs.length}`;
-
-      if (lastCheckedSubRef.current !== subKey) {
-        lastCheckedSubRef.current = subKey;
-
-        const notificationBody = batchSubs.length > 1
-          ? `Time for ${batchSubs.length} substitutions`
-          : `${primarySub.playerOut.name || `#${primarySub.playerOut.number}`} → Bench. ${primarySub.playerIn.name || `#${primarySub.playerIn.number}`} → ${primarySub.playerOut.currentPitchPosition || 'Unknown'}`;
-
-        if (timerState.soundEnabled) {
-          try {
-            playSubAlertBeep();
-          } catch {
-            // Audio may fail silently
-          }
-        }
-
-        // IMPORTANT: Do not create browser/DB notifications here.
-        // Server-side check-pending-subs already sends pending_sub notifications,
-        // and triggering them here causes duplicate device notifications.
-
-        // Trigger immediate DB sync AND immediate server-side check so push
-        // fires right away instead of waiting for the next background cycle.
-        void (async () => {
-          await syncToDatabase();
-          // Secure-mode alerts never carry child names.
-          await triggerImmediatePitchCheck('client-pending-sub-sync', subKey, { teamId: timerState.teamId || pitchState.teamId || null, message: 'A planned substitution is due' });
-        })();
-
-        setCurrentPlayers(activePitchState.players);
-        setPendingAutoSub(primarySub);
-        setPendingBatchSubs(additionalSubs);
-        setSubConfirmDialogOpen(true);
-      }
+      // The server owns push delivery. Refresh its plan without replaying older windows.
+      void (async () => {
+        await syncToDatabase();
+        await triggerImmediatePitchCheck("client-pending-sub-sync", subKey, {
+          teamId: timerState.teamId || pitchState.teamId || null,
+          message: "A planned substitution is due",
+        });
+      })();
     }
-  }, [syncToDatabase, triggerImmediatePitchCheck]);
+    if (isNewWindow || reopen) {
+      setCurrentPlayers(result.state.players);
+      setPendingAutoSub(primarySub);
+      setPendingBatchSubs(additionalSubs);
+      setSubConfirmDialogOpen(true);
+    }
+    return true;
+  }, [recoverWindows, syncToDatabase, triggerImmediatePitchCheck]);
 
   // Check if there's an active game that needs monitoring
   const hasActiveGame = useCallback(() => {
@@ -1099,122 +1061,11 @@ export default function GlobalSubMonitor() {
     return true;
   }, []);
 
-  // Force-open sub confirmation from notification click
+  // Notification taps use the same clock and plan as the background monitor.
   const forceOpenSubConfirmation = useCallback(() => {
-    const timerState = loadTimerState();
-    const pitchState = loadPitchState(timerState?.teamId);
-    if (!pitchState || !timerState) return;
-
-    // Calculate current elapsed time using centralized utility
-    const halfDuration = timerState.minutesPerHalf * 60;
-    const currentElapsed = getCurrentGameSeconds(timerState);
-    const currentHalf = timerState.currentHalf;
-
-    const { latestDueSubs: dueSubs, olderDueSubs: olderSubs } = getDueSubGroups(
-      pitchState.autoSubPlan || [],
-      currentHalf,
-      currentElapsed,
-      timerState.minutesPerHalf * 60
-    );
-
-    if (dueSubs.length > 0) {
-      // Auto-skip older time groups, then rebuild future subs from the current game state.
-      let nextPitchState = pitchState;
-      const latestDueSub = dueSubs[0];
-      let latestTime = latestDueSub.time;
-
-      // Grace-window bundling (mirrors the regular monitor flow): a missed
-      // sub that's only a little stale is presented in the same dialog as
-      // the newest due sub instead of being silently auto-skipped, giving
-      // the coach a chance to action it.
-      const latestDueAbs = getSubTotalSeconds(latestDueSub, timerState.minutesPerHalf * 60);
-      const recentlyMissed = olderSubs.filter(
-        s => latestDueAbs - getSubTotalSeconds(s, timerState.minutesPerHalf * 60) <= STALE_SUB_GRACE_SECONDS
-      );
-      const trulyStaleOlderSubs = olderSubs.filter(
-        s => latestDueAbs - getSubTotalSeconds(s, timerState.minutesPerHalf * 60) > STALE_SUB_GRACE_SECONDS
-      );
-
-      if (trulyStaleOlderSubs.length > 0) {
-        const olderKeys = trulyStaleOlderSubs.map(s => getSubKey(s));
-        const latestMissedSub = trulyStaleOlderSubs[trulyStaleOlderSubs.length - 1];
-
-        let updatedPlan = markSubsExecuted(pitchState.autoSubPlan || [], olderKeys, true);
-
-        if (latestMissedSub) {
-          const executedSubs = updatedPlan.filter(s => s.executed);
-          const currentDueSubs = updatedPlan.filter(s => !s.executed && s.half === currentHalf && s.time === latestTime);
-          const futureSubsExist = updatedPlan.some(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
-
-          if (futureSubsExist) {
-                // Simulate currentDueSubs on the players array using shared helper
-                const { updatedPlayers: simulatedPlayers } = executeSubstitutionWindows(currentDueSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
-                const existingFutureSubs = updatedPlan.filter(s => !s.executed && !(s.half === currentHalf && s.time === latestTime));
-
-                const recalculated = recalculateRemainingPlan(
-                  simulatedPlayers,
-                  getTeamSizeNumber(pitchState.teamSize),
-                  timerState.minutesPerHalf * 60,
-                  currentElapsed,
-                  currentHalf,
-                  latestMissedSub,
-                  true,
-                  pitchState.autoSubPlanSettings,
-                );
-
-                // Safety guard: preserve existing future subs if recalculation shrinks the plan
-                if (recalculated.length >= existingFutureSubs.length || existingFutureSubs.length === 0) {
-                  updatedPlan = [...executedSubs, ...currentDueSubs, ...recalculated];
-                } else {
-                  const benchPlayers = simulatedPlayers.filter((p: Player) => p.position === null && !p.isInjured);
-                  if (benchPlayers.length > 0 && recalculated.length === 0) {
-                    console.warn("[GlobalSubMonitor] Auto-skip recalculation returned empty — preserving existing future subs");
-                    updatedPlan = [...executedSubs, ...currentDueSubs, ...existingFutureSubs];
-                  } else {
-                    console.warn("[GlobalSubMonitor] Auto-skip recalculation shortened plan — preserving existing future subs");
-                    updatedPlan = [...executedSubs, ...currentDueSubs, ...existingFutureSubs];
-                  }
-                }
-              }
-        }
-
-        nextPitchState = { ...pitchState, autoSubPlan: updatedPlan };
-        savePitchState(nextPitchState);
-        window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
-      }
-
-      const refreshedDueSubs = getDueSubGroups(
-        nextPitchState.autoSubPlan || [],
-        currentHalf,
-        currentElapsed,
-        timerState.minutesPerHalf * 60
-      ).latestDueSubs.filter(sub => sub.time === latestTime);
-      // Surface recently-missed subs (oldest first) alongside the newest due batch.
-      const orderedRecentlyMissed = [...recentlyMissed].sort(
-        (a, b) =>
-          getSubTotalSeconds(a, timerState.minutesPerHalf * 60) -
-          getSubTotalSeconds(b, timerState.minutesPerHalf * 60)
-      );
-      const combined = [...orderedRecentlyMissed, ...refreshedDueSubs];
-      const [primarySub, ...additionalSubs] = combined;
-      setCurrentPlayers(nextPitchState.players);
-      setPendingAutoSub(primarySub);
-      setPendingBatchSubs(additionalSubs);
-      setSubConfirmDialogOpen(true);
-      return;
-    }
-
-    // No pending subs - show the most recent executed sub in read-only mode
-    const executedSubs = pitchState.autoSubPlan?.filter(s => s.executed) || [];
-    if (executedSubs.length > 0) {
-      const lastExecuted = executedSubs[executedSubs.length - 1];
-      setCurrentPlayers(pitchState.players);
-      setPendingAutoSub(lastExecuted);
-      setPendingBatchSubs([]);
-      setSubConfirmDialogOpen(true);
-    }
-  }, []);
-
+    if (localStorage.getItem(PITCH_BOARD_OPEN_KEY) === "true") return;
+    checkForPendingSubs(true);
+  }, [checkForPendingSubs]);
 
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
@@ -1256,8 +1107,8 @@ export default function GlobalSubMonitor() {
       if (document.visibilityState === 'visible') {
         // Immediately sync on foreground return to refresh updated_at
         // This prevents the edge function from marking the game as stale
-        syncToDatabase();
         startPolling();
+        syncToDatabase();
       } else {
         // When app goes to background, do one final sync
         syncToDatabase();
@@ -1277,8 +1128,8 @@ export default function GlobalSubMonitor() {
         appStateListener = await CapApp.addListener('appStateChange', ({ isActive }) => {
           if (isActive) {
             console.log('[SYNC] Native app resumed - forcing sync');
-            syncToDatabase();
             startPolling();
+            syncToDatabase();
           } else {
             console.log('[SYNC] Native app backgrounded - final sync');
             syncToDatabase();
@@ -1340,14 +1191,24 @@ export default function GlobalSubMonitor() {
       window.removeEventListener('open-pitch-board', handleOpenPitchBoard);
       appStateListener?.remove?.();
     };
-  }, [checkForPendingSubs, checkForGameFinished, hasActiveGame, syncToDatabase]);
+  }, [checkForPendingSubs, checkForGameFinished, forceOpenSubConfirmation, hasActiveGame, syncToDatabase]);
 
   const handleConfirmAutoSub = useCallback(() => {
     if (!pendingAutoSub) return;
 
     const timerState = loadTimerState();
     const pitchState = loadPitchState(timerState?.teamId);
-    if (!pitchState) return;
+    if (!pitchState || !timerState || !pitchState.autoSubActive || pitchState.autoSubPaused || timerState.isGameFinished) return;
+    const halfDuration = timerState.minutesPerHalf * 60;
+    const currentElapsed = getCurrentGameSeconds(timerState);
+    if (currentElapsed >= halfDuration) {
+      clearSubPrompt();
+      return;
+    }
+    const atHalftime = !timerState.isRunning && timerState.currentHalf === 2 && currentElapsed === 0;
+    if (recoverWindows(pitchState, timerState, currentElapsed, atHalftime).repaired) return;
+    const total = (timerState.currentHalf - 1) * halfDuration + currentElapsed;
+    const players = creditPitchTime(pitchState.players, pitchState.lastTimerSeconds, total);
 
     const allPendingSubs = getPendingConfirmationMoves(pitchState.autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
     if (allPendingSubs.length === 0) {
@@ -1359,7 +1220,7 @@ export default function GlobalSubMonitor() {
     }
 
     // Use shared helper to execute subs
-    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, pitchState.players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
+    const { updatedPlayers, executedSubKeys, skippedSubKeys } = executeSubstitutionWindows(allPendingSubs, players, pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions);
 
     // Mark processed subs as executed, and skipped subs as skipped
     let finalPlan = markSubsExecuted(pitchState.autoSubPlan, executedSubKeys);
@@ -1367,8 +1228,6 @@ export default function GlobalSubMonitor() {
     
     // Recalculate if significantly late (>30s)
     if (timerState && finalPlan.some(sub => !sub.executed)) {
-      const halfDuration = timerState.minutesPerHalf * 60;
-      const currentElapsed = getCurrentGameSeconds(timerState);
       const delaySeconds = calculateSubDelay(pendingAutoSub, currentElapsed, timerState.currentHalf as 1 | 2, halfDuration);
       
       // Also detect early execution
@@ -1393,6 +1252,7 @@ export default function GlobalSubMonitor() {
           { ...pendingAutoSub, executed: true },
           true,
           pitchState.autoSubPlanSettings,
+          finalPlan,
         );
         // Safety guard: don't let recalculation wipe the plan
         if (recalculated.length > 0 || remainingSubs.length === 0) {
@@ -1420,6 +1280,7 @@ export default function GlobalSubMonitor() {
       players: updatedPlayers,
       autoSubPlan: finalPlan,
       autoSubActive: pitchState.autoSubActive,
+      lastTimerSeconds: total,
       lastUpdateTime: Date.now(),
     });
     
@@ -1427,90 +1288,30 @@ export default function GlobalSubMonitor() {
     setPendingAutoSub(null);
     setPendingBatchSubs([]);
     lastCheckedSubRef.current = null;
-  }, [pendingAutoSub, pendingBatchSubs]);
+  }, [pendingAutoSub, pendingBatchSubs, clearSubPrompt, recoverWindows]);
 
   const handleSkipAutoSub = useCallback(() => {
     if (!pendingAutoSub) return;
-
     const timerState = loadTimerState();
-    const pitchState = loadPitchState(timerState?.teamId);
-    if (!pitchState) return;
-
-    const subsToSkip = [pendingAutoSub, ...pendingBatchSubs];
-    const skippedKeys = subsToSkip.map(sub => getSubKey(sub));
-
-    let updatedPlan = markSubsExecuted(pitchState.autoSubPlan, skippedKeys, true);
-    const existingUnexecuted = updatedPlan.filter(sub => !sub.executed);
-    const executedSubs = updatedPlan.filter(sub => sub.executed);
-
-    let finalPlan = updatedPlan;
-
-    if (timerState && existingUnexecuted.length > 0) {
-      const halfDuration = timerState.minutesPerHalf * 60;
-      const currentElapsed = getCurrentGameSeconds(timerState);
-      const currentHalf = timerState.currentHalf as 1 | 2;
-
-      // Recalculate if significantly late (>30s overdue) OR if skipping a halftime sub
-      // (player positions change at the break, so remaining plan would reference stale positions)
-      const isHalftimeSkip = pendingAutoSub.half === 2 && pendingAutoSub.time === 0;
-      const settings = pitchState.autoSubPlanSettings;
-      const canKeepRemaining = !settings || planHonoursSettings(
-        pitchState.players, existingUnexecuted, halfDuration, settings, currentHalf, currentElapsed,
-      );
-      const shouldRecalculate = !canKeepRemaining || isHalftimeSkip || subsToSkip.some(sub =>
-        calculateSubDelay(sub, currentElapsed, currentHalf, halfDuration) > 30
-      );
-
-      if (shouldRecalculate) {
-        const recalculated = recalculateRemainingPlan(
-          pitchState.players,
-          getTeamSizeNumber(pitchState.teamSize),
-          halfDuration,
-          currentElapsed,
-          currentHalf,
-          pendingAutoSub,
-          true,
-          pitchState.autoSubPlanSettings,
-        );
-
-        if (settings) {
-          const next = recalculated.length === 0 && canKeepRemaining ? existingUnexecuted : recalculated;
-          finalPlan = [...executedSubs, ...next];
-        } else if (recalculated.length >= existingUnexecuted.length || existingUnexecuted.length === 0) {
-          finalPlan = [...executedSubs, ...recalculated];
-        } else {
-          // Check if bench players still exist — only preserve if they do
-          const benchPlayers = pitchState.players.filter((p: Player) => p.position === null && !p.isInjured);
-          if (benchPlayers.length > 0 && recalculated.length === 0) {
-            console.warn("[GlobalSubMonitor] Recalculation returned empty but bench players remain — preserving existing plan");
-            finalPlan = [...executedSubs, ...existingUnexecuted];
-          } else {
-            console.warn("[GlobalSubMonitor] Recalculation shortened plan — preserving existing plan");
-            finalPlan = [...executedSubs, ...existingUnexecuted];
-          }
-        }
-      } else {
-        // Not significantly late — just keep the existing unexecuted subs
-        finalPlan = [...executedSubs, ...existingUnexecuted];
-      }
+    const pitch = loadPitchState(timerState?.teamId);
+    if (!pitch || !timerState || !pitch.autoSubActive || pitch.autoSubPaused || timerState.isGameFinished) return;
+    const clock = {
+      half: timerState.currentHalf,
+      elapsed: getCurrentGameSeconds(timerState),
+      halfSeconds: timerState.minutesPerHalf * 60,
+    };
+    const skipped = getPendingConfirmationMoves(pitch.autoSubPlan, [pendingAutoSub, ...pendingBatchSubs]);
+    if (skipped.length) {
+      const total = (clock.half - 1) * clock.halfSeconds + clock.elapsed;
+      const players = creditPitchTime(pitch.players, pitch.lastTimerSeconds, total);
+      const autoSubPlan = rebuildAfterSkippedWindow({
+        plan: pitch.autoSubPlan, skipped, players, teamSize: getTeamSizeNumber(pitch.teamSize),
+        clock, settings: pitch.autoSubPlanSettings,
+      });
+      savePitchState({ ...pitch, players, autoSubPlan, lastTimerSeconds: total, lastUpdateTime: Date.now() });
     }
-
-    if (!timerState || !pitchState.autoSubPlanSettings) {
-      finalPlan = validateAndFixRemainingPlan(finalPlan, pitchState.players);
-    }
-
-    savePitchState({
-      ...pitchState,
-      autoSubPlan: finalPlan,
-      autoSubActive: pitchState.autoSubActive,
-      lastUpdateTime: Date.now(),
-    });
-    
-    setSubConfirmDialogOpen(false);
-    setPendingAutoSub(null);
-    setPendingBatchSubs([]);
-    lastCheckedSubRef.current = null;
-  }, [pendingAutoSub, pendingBatchSubs]);
+    clearSubPrompt();
+  }, [pendingAutoSub, pendingBatchSubs, clearSubPrompt]);
 
   const handleAcknowledgeHalftime = useCallback(() => {
     const timerState = loadTimerState();

@@ -1,4 +1,4 @@
-name: "[PROD] Align Paul’s OpenCloud app-admin access"
+name: "[PROD] Manage approved OpenCloud app-admin access"
 on:
   workflow_dispatch:
     inputs:
@@ -6,8 +6,13 @@ on:
         type: choice
         options: [dev, prod]
         default: dev
+      subject:
+        description: "Fixed approved access recipient"
+        type: choice
+        options: [paul, website_ads_publisher]
+        default: paul
       action:
-        description: "Check existing permissions or grant the owner-approved exact login"
+        description: "Check or grant the selected approved identity"
         type: choice
         options: [check, grant]
         default: check
@@ -28,6 +33,7 @@ jobs:
       DEV_DEPLOYER_PRINCIPAL: ${{ vars.DEV_DEPLOYER_PRINCIPAL }}
       ADMIN_ACTION: ${{ inputs.action }}
       ADMIN_ENV: ${{ inputs.target }}
+      ADMIN_SUBJECT: ${{ inputs.subject }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,11 +43,12 @@ jobs:
         run: node --test scripts/prod-app-admin-policy.test.mjs
       - name: Install isolated pinned SDK
         run: npm install --prefix "$RUNNER_TEMP/prod-admin-deps" @icp-sdk/core@6.1.1 --no-fund --no-audit
-      - name: Read or align Paul's existing production account
+      - name: Read or align the approved production account
         env:
           PEM_IN: ${{ secrets.GOVERNOR_PEM }}
           PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
           PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
+          ICP_AD_PUBLISHER_SEED: ${{ secrets.ICP_AD_PUBLISHER_SEED }}
         run: |
           set -euo pipefail
           umask 077

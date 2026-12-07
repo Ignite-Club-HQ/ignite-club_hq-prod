@@ -44,7 +44,7 @@ interface UsePitchBoardTimerOptions {
   setPlayersRef: RefObject<Dispatch<SetStateAction<Player[]>> | null>;
   setElapsedGameTimeRef: RefObject<Dispatch<SetStateAction<number>> | null>;
   updateNextSubInfoRef: RefObject<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>;
-  checkForDueSubsRef: RefObject<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>;
+  checkForDueSubsRef: RefObject<((elapsedSeconds: number, currentHalf: 1 | 2, uncreditedSeconds: number) => void) | null>;
 }
 
 export interface UsePitchBoardTimerResult {
@@ -74,13 +74,23 @@ export function usePitchBoardTimer({
   // doubling minutes.
   const lastTimeUpdateRef = useRef<{ seconds: number; half: 1 | 2 } | null>(null);
   const hasInitializedTimeRef = useRef(false);
+  const restoreFloor = useRef<number | null>(null);
   const lastPositionsRef=useRef(new Map<string,string|undefined>());
   if (savedState && !hasInitializedTimeRef.current) {
     const timerNow = loadTimerStateForMinutes(teamId);
     if (timerNow) {
       const halfElapsed = getCurrentGameSeconds(timerNow);
       const currentHalf = (timerNow.currentHalf || 1) as 1 | 2;
-      lastTimeUpdateRef.current = { seconds: halfElapsed, half: currentHalf };
+      const halfSeconds = timerNow.minutesPerHalf * 60;
+      const total = (currentHalf - 1) * halfSeconds + halfElapsed;
+      const checkpoint = savedState.lastTimerSeconds;
+      const hasCheckpoint = checkpoint !== undefined && checkpoint >= 0 && checkpoint <= total;
+      const recordedHalf = hasCheckpoint && checkpoint < halfSeconds ? 1 : currentHalf;
+      lastTimeUpdateRef.current = {
+        seconds: hasCheckpoint ? checkpoint - (recordedHalf - 1) * halfSeconds : halfElapsed,
+        half: recordedHalf,
+      };
+      restoreFloor.current = hasCheckpoint ? checkpoint : total;
       hasInitializedTimeRef.current = true;
       console.log("[PitchState] Pre-initialized time ref:", { halfElapsed, currentHalf });
     }
@@ -101,6 +111,12 @@ export function usePitchBoardTimer({
   });
 
   const handleTimerUpdate = useCallback((elapsedSeconds: number, currentHalf: 1 | 2) => {
+    const halfDuration = (gameTimerRef.current?.getMinutesPerHalf() || (minutesPerHalfRef.current ?? 10)) * 60;
+    const totalElapsed = (currentHalf - 1) * halfDuration + elapsedSeconds;
+    // Ignore the timer's initial zero frame until the saved clock hydrates.
+    if (restoreFloor.current !== null && totalElapsed < restoreFloor.current) return;
+    restoreFloor.current = null;
+
     // Mark game as in progress once timer starts
     if (elapsedSeconds > 0 && !gameInProgress) {
       setGameInProgress(true);
@@ -116,9 +132,8 @@ export function usePitchBoardTimer({
 
     // Track minutes played for players on pitch
     const lastUpdate = lastTimeUpdateRef.current;
+    let secondsElapsed = 0;
     if (lastUpdate) {
-      let secondsElapsed = 0;
-      const halfDuration = (gameTimerRef.current?.getMinutesPerHalf() || (minutesPerHalfRef.current ?? 10)) * 60;
       if (lastUpdate.half === currentHalf && elapsedSeconds > lastUpdate.seconds) {
         // Normal tick within the same half
         secondsElapsed = elapsedSeconds - lastUpdate.seconds;
@@ -140,9 +155,7 @@ export function usePitchBoardTimer({
         // half-transition catchup colliding with a normal tick, or stale
         // refs after remount). A player's on-pitch time can never logically
         // exceed total game elapsed.
-        const totalElapsedNow = currentHalf === 2
-          ? halfDuration + elapsedSeconds
-          : elapsedSeconds;
+        const totalElapsedNow = totalElapsed;
         setPlayersRef.current?.(prev => prev.map(p => {
           if (p.position !== null) {
             const next = (p.minutesPlayed || 0) + secondsElapsed;
@@ -162,15 +175,12 @@ export function usePitchBoardTimer({
     setPlayersRef.current?.(players=>{lastPositionsRef.current=new Map(players.map(p=>[p.id,p.position===null?undefined:p.currentPitchPosition]));return players});
 
     // Update reactive elapsed game time for MatchStatsPanel
-    const totalElapsed = currentHalf === 2
-      ? (gameTimerRef.current?.getMinutesPerHalf() || (minutesPerHalfRef.current ?? 10)) * 60 + elapsedSeconds
-      : elapsedSeconds;
     setElapsedGameTimeRef.current?.(totalElapsed);
 
     // Delegate next-sub countdown and due-sub detection to the auto-sub hook.
     // Refs because useAutoSubs runs later in the parent component.
     updateNextSubInfoRef.current?.(elapsedSeconds, currentHalf);
-    checkForDueSubsRef.current?.(elapsedSeconds, currentHalf);
+    checkForDueSubsRef.current?.(elapsedSeconds, currentHalf, secondsElapsed);
   }, [gameInProgress, minutesPerHalfRef, gameTimerRef, setPlayersRef, setElapsedGameTimeRef, updateNextSubInfoRef, checkForDueSubsRef]);
 
   return {

@@ -22,6 +22,12 @@ type Sealed =
    public_key: text;
    recipient: text;
  };
+type Scope =
+ record {
+   board: text;
+   club: text;
+   event: opt text;
+ };
 type ScheduledStatus =
  variant {
    Cancelled;
@@ -76,6 +82,11 @@ type Results =
    Err: text;
    Ok: vec Notification;
  };
+type Result__1 =
+ variant {
+   Err: text;
+   Ok: Notification;
+ };
 type ResultNat16 =
  variant {
    Err: text;
@@ -84,7 +95,13 @@ type ResultNat16 =
 type Result =
  variant {
    Err: text;
-   Ok: Notification;
+   Ok: Reply;
+ };
+type Request__1 =
+ variant {
+   Queue: Alert;
+   Schedule: vec Alert;
+   Targets;
  };
 type Request =
  record {
@@ -92,6 +109,12 @@ type Request =
    generation: nat64;
    inventory_digest: blob;
    subjects: vec principal;
+ };
+type Reply =
+ variant {
+   Queued: nat;
+   Scheduled: nat;
+   Targets: vec Target;
  };
 type Recurrence =
  variant {
@@ -229,7 +252,7 @@ type NativeReservation =
  };
 type Main =
  service {
-   acknowledge: (id: text, key: text) -> (Result);
+   acknowledge: (id: text, key: text) -> (Result__1);
    authorize_delivery: (id: text, key: text) ->
     (variant {
        Err: text;
@@ -269,7 +292,7 @@ type Main =
                                        });
    due_scheduled: (now_ms: nat64, limit: nat16) -> (ScheduledResults);
    enqueue: (id: text, user: text, club: text, kind: text, body: text, key:
-    text) -> (Result);
+    text) -> (Result__1);
    enqueue_competition_broadcast: (users: vec text, club: text, related:
     text, body: text, key: text) -> (variant {
                                        Err: text;
@@ -280,7 +303,7 @@ type Main =
        Err: text;
        Ok: blob;
      }) query;
-   fail: (id: text, error: text, retry_at_ms: opt nat64) -> (Result);
+   fail: (id: text, error: text, retry_at_ms: opt nat64) -> (Result__1);
    fan_out: (inputUsers: vec text, club: text, kind: text, body: text,
     key_prefix: text, related_id: opt text) -> (ResultNat16);
    get_digest: (source: DigestSource, chat_scope_id: text, since_ms:
@@ -338,7 +361,7 @@ type Main =
     (ScheduledResults) query;
    mark_all_read: (user: text, club: opt text) -> (ResultNat16);
    mark_failed: (id: text, error: text) -> (ScheduledResult);
-   mark_read: (id: text) -> (Result);
+   mark_read: (id: text) -> (Result__1);
    mark_sent: (id: text, sent_message_id: text) -> (ScheduledResult);
    memory_stats: () ->
     (record {
@@ -465,6 +488,8 @@ type Main =
                 err: text;
                 ok: nat;
               });
+   relay_pitch_sub_push: (owner: principal, scope: Scope, audience: vec text,
+    request: Request__1) -> (Result);
    remove_device_tokens: (user: text, tokens: vec text) ->
     (DeviceTokenCountResult);
    request_browser_push_test: (id: text) -> (variant {
@@ -630,5 +655,11 @@ type ChatNotifyBatchResult =
  variant {
    Err: text;
    Ok: nat16;
+ };
+type Alert =
+ record {
+   due_ms: nat64;
+   key: text;
+   sealed: vec Sealed;
  };
 service : (governorInit: principal) -> Main

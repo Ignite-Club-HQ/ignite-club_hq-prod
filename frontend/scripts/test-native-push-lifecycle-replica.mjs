@@ -173,10 +173,18 @@ try {
   report.checks.push('thirty-minute stale-alert cutoff; ordinary-member disabled event preference prevents native reservation');
 
   const sealed = IDL.Record({ recipient: IDL.Text, payload: IDL.Text, public_key: IDL.Text });
-  const previewRelay = await pic.setupCanister({ wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM), idlFactory: () => IDL.Service({
+  const pitchScope = IDL.Record({ board: IDL.Text, club: IDL.Text, event: IDL.Opt(IDL.Text) });
+  const pitchAlert = IDL.Record({ key: IDL.Text, due_ms: IDL.Nat64, sealed: IDL.Vec(sealed) });
+  const targetType = IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text });
+  const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Queue: pitchAlert });
+  const pitchReply = IDL.Variant({ Ok: IDL.Variant({ Targets: IDL.Vec(targetType), Scheduled: IDL.Nat, Queued: IDL.Nat }), Err: IDL.Text });
+  const previewRelayIdl = () => IDL.Service({
+    pitch_relay: IDL.Func([IDL.Principal, IDL.Principal, pitchScope, IDL.Vec(IDL.Text), pitchAction], [pitchReply], []),
+    set_pitch_preview_access: IDL.Func([IDL.Bool], [], []),
     targets: IDL.Func([IDL.Principal, IDL.Text], [IDL.Vec(IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text }))], []),
     send: IDL.Func([IDL.Principal, IDL.Text, IDL.Text, sealed], [IDL.Variant({ Ok: IDL.Nat16, Err: IDL.Text })], []),
-  }) });
+  });
+  const previewRelay = await pic.setupCanister({ wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM), idlFactory: previewRelayIdl });
   l.setPrincipal(governor);
   ok(await l.set_messaging_domain_canister(previewRelay.canisterId));
   l.setPrincipal(member);
@@ -214,6 +222,80 @@ try {
   empty(await l.reserve_native_push());
   report.checks.push('preview directory restricted to messaging authority; encrypted attachment excluded from inbox; selected install receives it once; preference rechecked at reservation');
 
+  // This uses a disposable authority fixture to exercise real queue staging,
+  // device capability selection, preference checks and reservation.
+  l.setPrincipal(governor);
+  ok(await l.set_club_domain_canister(previewRelay.canisterId));
+  l.setPrincipal(member);
+  const scope = { board: 'team-test', club: 'preview-fixture', event: ['evt-fixture'] };
+  const relay = action => previewRelay.actor.pitch_relay(live.canisterId, member, scope, [member.toText()], action);
+  assert.ok('Err' in await l.relay_pitch_sub_push(member, scope, [member.toText()], { Targets: null }));
+  assert.deepEqual(ok(await relay({ Targets: null })), { Targets: [] }, 'Old app must keep generic Android notifications');
+  ok(await l.register_device_token('android', 'member-current-phone', [publicKey], [`native-preview-v2:${auth}`]));
+  assert.deepEqual(ok(await relay({ Targets: null })), { Targets: [{ ...target, auth_secret: auth }] });
+  assert.ok('Err' in await relay({ Queue: { key: 'bad', due_ms: 0n, sealed: [attachment] } }));
+  const pitchKey = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-300';
+  const due = BigInt(await pic.getTime()) + 30_000n;
+  assert.deepEqual(ok(await relay({ Schedule: [{ key: pitchKey, due_ms: due, sealed: [attachment] }] })), { Scheduled: 1n });
+  l.setPrincipal(worker);
+  empty(await l.reserve_native_push());
+  await pic.advanceTime(41_000);
+  await pic.tick(3);
+  const sub = ok(await l.reserve_native_push())[0];
+  assert.equal(sub.notification_id, `${pitchKey}-${member.toText()}`);
+  assert.equal(sub.body, 'A planned substitution is due');
+  assert.deepEqual(sub.private_preview, [{ binding: pitchKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(sub.receipt, 'accepted'));
+  assert.deepEqual(ok(await relay({ Queue: { key: pitchKey, due_ms: due, sealed: [attachment] } })), { Queued: 0n });
+
+  const revokedKey = pitchKey.replace('-300', '-600');
+  await previewRelay.actor.set_pitch_preview_access(false);
+  assert.deepEqual(ok(await relay({ Queue: { key: revokedKey, due_ms: due, sealed: [attachment] } })), { Queued: 1n });
+  const deniedPreview = ok(await l.reserve_native_push())[0];
+  assert.deepEqual(deniedPreview.private_preview, [], 'Revoked board access keeps the background fallback generic');
+  ok(await l.settle_native_push(deniedPreview.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('scheduled substitutions select capable devices; generic durable text; duplicate due-window suppressed; access revoked before reservation strips the preview');
+
+  // The clock dropped the last window while the ten-second sweep was
+  // still asleep. Replacing the schedule must queue it now, exactly once.
+  const replaceKey = pitchKey.replace('-300', '-750');
+  const currentMs = BigInt(await pic.getTime());
+  assert.deepEqual(ok(await relay({ Schedule: [{ key: replaceKey, due_ms: currentMs, sealed: [] }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Queue: { key: replaceKey, due_ms: currentMs, sealed: [] } })), { Queued: 0n });
+  l.setPrincipal(member);
+  const [replacedInboxRow] = await l.get_notification(`${replaceKey}-${member.toText()}`);
+  assert.equal(replacedInboxRow?.kind, 'pitch_board_substitution');
+  assert.equal(replacedInboxRow.body, 'A planned substitution is due');
+  l.setPrincipal(worker);
+  const replacementPush = ok(await l.reserve_native_push())[0];
+  assert.equal(replacementPush.notification_id, replacedInboxRow.id);
+  ok(await l.settle_native_push(replacementPush.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+
+  const futureKey = replaceKey.replace('-750', '-760');
+  const staleKey = replaceKey.replace('-750', '-770');
+  assert.deepEqual(ok(await relay({ Schedule: [
+    { key: futureKey, due_ms: currentMs + 30_000n, sealed: [] },
+    { key: staleKey, due_ms: currentMs - 61_000n, sealed: [] },
+  ] })), { Scheduled: 2n });
+  assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
+  l.setPrincipal(member);
+  assert.deepEqual(await l.get_notification(`${futureKey}-${member.toText()}`), []);
+  assert.deepEqual(await l.get_notification(`${staleKey}-${member.toText()}`), []);
+  report.checks.push('schedule replacement preserves a fresh due inbox row and push reservation once; cancellation drops future and stale windows');
+
+  // A scheduled substitution wakes the HTTP sender. Settle only mocked
+  // outcalls before upgrading so the canister has no pending callbacks.
+  for (let i = 0; i < 6; i += 1) {
+    await pic.tick(3);
+    for (const { requestId, subnetId } of await pic.getPendingHttpsOutcalls()) {
+      await pic.mockPendingHttpsOutcall({ requestId, subnetId, response: {
+        type: 'success', body: new Uint8Array(), statusCode: 202, headers: [],
+      } });
+    }
+  }
   await pic.upgradeCanister({ canisterId: live.canisterId, wasm, sender: governor,
     arg: IDL.encode([IDL.Principal], [governor]),
     upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
@@ -249,7 +331,7 @@ try {
       ok(await queue.register_device_token('web', 'fixture-web', [], []));
       const pitchAuthority = await policyReplica.setupCanister({
         wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM),
-        idlFactory: () => IDL.Service({}),
+        idlFactory: previewRelayIdl,
       });
       queue.setPrincipal(governor);
       ok(await queue.set_club_domain_canister(pitchAuthority.canisterId));
@@ -290,6 +372,25 @@ try {
       assert.equal(cancelPush?.notification_id, `${cancelledDue.key}-${recipient}`);
       ok(await queue.settle_native_push(cancelPush.receipt, 'accepted'));
       empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('android', 'fixture-android', [publicKey], [`native-preview-v2:${auth}`]));
+      const productionScope = { club: pitchClub, board: pitchTeam, event: pitchMatch };
+      const namedWindow = { key: 'pitch-sub-12345678-1234-1234-1234-123456789abc-1-300',
+        due_ms: BigInt(await policyReplica.getTime()), sealed: [attachment] };
+      const productionRelay = request => pitchAuthority.actor.pitch_relay(prod.canisterId, member, productionScope, [recipient], request);
+      assert.deepEqual(ok(await productionRelay({ Targets: null })), { Targets: [{ ...target, auth_secret: auth }] });
+      assert.deepEqual(ok(await productionRelay({ Schedule: [namedWindow] })), { Scheduled: 1n });
+      assert.deepEqual(ok(await productionRelay({ Schedule: [] })), { Scheduled: 0n });
+      const [namedNotice] = await queue.get_notification(`${namedWindow.key}-${recipient}`);
+      assert.equal(namedNotice?.body, 'A planned substitution is due');
+      queue.setPrincipal(worker);
+      const namedPush = ok(await queue.reserve_native_push())[0];
+      assert.equal(namedPush?.notification_id, namedNotice.id);
+      assert.deepEqual(namedPush.private_preview, [{ binding: namedWindow.key, payload: attachment.payload }]);
+      ok(await queue.settle_native_push(namedPush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('PROD named schedule replacement preserves one generic inbox row and an encrypted preview on the capable phone');
+
       queue.setPrincipal(governor);
       ok(await queue.set_club_domain_canister(clubAuthority));
       report.checks.push('PROD pitch replacement and cancellation preserve fresh due rows once; wrong recipients, future and stale windows are excluded');

@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { useAutoSubs } from "@/hooks/useAutoSubs";
 import AutoSubPlanDialog from "./AutoSubPlanDialog";
+import { ordinaryWindows } from "./planner/practicalSchedule";
 import PreGameLineupScreen from "./PreGameLineupScreen";
 import { usePitchBoardLineup, type LineupDeps } from "./hooks/usePitchBoardLineup";
 import { usePitchBoardPersistence } from "./hooks/usePitchBoardPersistence";
@@ -162,4 +163,58 @@ describe("Auto-subs from Setup", () => {
     fireEvent.click(confirm);
     expect(onConfirm).toHaveBeenCalledOnce();
   });
+});
+
+it("lets a Standard coach explicitly choose a beneficial fifth stoppage", async () => {
+  localStorage.clear();
+  const roles = ["DEF", "MID", "FWD"] as const;
+  const roster: Player[] = [
+    { id: "keeper", name: "Keeper", position: { x: 50, y: 6 }, currentPitchPosition: "GK", assignedPositions: ["GK"] },
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `start-${i}`, name: `Starter ${i}`, position: { x: 10 + 15 * i, y: 50 },
+      currentPitchPosition: roles[(i + 1) % 3], assignedPositions: [roles[(i + 1) % 3]],
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      id: `bench-${i}`, name: `Reserve ${i}`, position: null, assignedPositions: [roles[i % 3]],
+    })),
+  ];
+  const onStartPlan = vi.fn<React.ComponentProps<typeof AutoSubPlanDialog>["onStartPlan"]>(() => true);
+  render(<AutoSubPlanDialog open onOpenChange={noop}
+    players={roster} teamSize={5} minutesPerHalf={10} rotateGkAtHalftime={false}
+    disableBatchSubs disablePositionSwaps rotationSpeed={1}
+    advancedOverrides={{ restrictToPreferredPositions: true }} onStartPlan={onStartPlan}
+  />);
+  const option = await screen.findByRole("button", { name: "Use one extra stoppage" });
+  expect(screen.getByText("Playing-time target 2.0 min")).toBeVisible();
+  fireEvent.click(option);
+  fireEvent.click(screen.getByRole("button", { name: "Keep Standard schedule" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use one extra stoppage" }));
+  fireEvent.click(screen.getByRole("button", { name: "Start Plan" }));
+  expect(ordinaryWindows(onStartPlan.mock.calls[0]?.[0] ?? [], 600)).toHaveLength(5);
+  expect(onStartPlan).toHaveBeenCalledWith(expect.any(Array), expect.any(Array), expect.objectContaining({
+    rotationSpeed: 1,
+    maxSpreadMinutes: 2,
+    advancedOverrides: { restrictToPreferredPositions: true, practicalSchedule: { extraStoppage: true } },
+  }));
+});
+
+
+it("preserves the coach’s extra-stoppage choice when editing an active plan", async () => {
+  const onStartPlan = vi.fn(() => true);
+  const keeper = lineup.find(player => player.currentPitchPosition === "GK")!;
+  const existingPlan = [{ half: 2 as const, time: 0, playerOut: keeper, playerIn: reserve }];
+  render(<AutoSubPlanDialog open editMode onOpenChange={noop}
+    players={[...lineup, reserve]} teamSize={7} minutesPerHalf={10}
+    existingPlan={existingPlan} preferredSecondHalfGkId={reserve.id}
+    savedPlanSettings={{
+      rotationSpeed: 1, disableBatchSubs: false, disablePositionSwaps: false,
+      rotateGkAtHalftime: true, maxSpreadMinutes: 2,
+      advancedOverrides: { practicalSchedule: { extraStoppage: true } },
+    }}
+    onStartPlan={onStartPlan}
+  />);
+  fireEvent.click(await screen.findByRole("button", { name: "Start Plan" }));
+  expect(onStartPlan).toHaveBeenCalledWith(existingPlan, expect.any(Array), expect.objectContaining({
+    advancedOverrides: { practicalSchedule: { extraStoppage: true } },
+  }));
 });

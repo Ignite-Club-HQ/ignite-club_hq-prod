@@ -1,3 +1,4 @@
+import { creditPitchTime, getSubWindowsAtClock, rebuildAfterSkippedWindow } from "./autoSub/missedWindows";
 import type { AutoSubPlanSettings } from "./planner/advancedOverrides";
 import { planHonoursSettings } from "./planner/validation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -97,6 +98,7 @@ interface PitchBoardState {
   teamSize: string;
   autoSubPlan: SubstitutionEvent[];
   autoSubPlanSettings?: AutoSubPlanSettings;
+  lastTimerSeconds?: number;
   autoSubActive: boolean;
   autoSubPaused: boolean;
   goals?: Goal[];
@@ -254,7 +256,9 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
   const [subsExpanded, setSubsExpanded] = useState(false);
   const [gameFinished, setGameFinished] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
-  const [selectedSubIndex, setSelectedSubIndex] = useState<number>(0);
+  const [selection, setSelection] = useState<{
+    move: SubstitutionEvent; teamId?: string; eventId?: string | null;
+  } | null>(null);
   const [editedPlayerOutId, setEditedPlayerOutId] = useState<string | null>(null);
   const [editedPlayerInId, setEditedPlayerInId] = useState<string | null>(null);
 
@@ -264,7 +268,18 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
   const playersOnPitch = useMemo(() => allPlayers.filter(p => p.position !== null), [allPlayers]);
   const availableBenchPlayers = useMemo(() => allPlayers.filter(p => p.position === null && !p.isInjured), [allPlayers]);
 
-  const selectedSub = allSubs[selectedSubIndex] || null;
+  const selectedMove = selection?.teamId === timerState?.teamId && selection?.eventId === timerState?.eventId
+    ? selection?.move : undefined;
+  const selectedSubIndex = selectedMove ? allSubs.findIndex(({ sub }) =>
+    getSubKey(sub) === getSubKey(selectedMove) && sub.playerIn.id === selectedMove.playerIn.id &&
+    sub.positionSwap?.player.id === selectedMove.positionSwap?.player.id &&
+    sub.positionSwap?.fromPosition === selectedMove.positionSwap?.fromPosition &&
+    sub.positionSwap?.toPosition === selectedMove.positionSwap?.toPosition) : -1;
+  const selectedSub = allSubs[selectedSubIndex] ?? null;
+
+  useEffect(() => {
+    if (showConfirmDialog && selectedSubIndex === -1) setShowConfirmDialog(false);
+  }, [selectedSubIndex, showConfirmDialog]);
   
   // All due subs at the same time slot are actionable together
   const firstDueTimeKey = allSubs.find(s => s.isDue) 
@@ -375,31 +390,19 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
             return a.time - b.time;
           });
           
-          // Find the first (earliest) due time slot
-          let firstDueTimeSlot: string | null = null;
-          const subInfos: SubInfo[] = sorted.map(sub => {
-            // Skipped/executed subs are never "due"
-            if (sub.executed || sub.skipped || isGameFinished) {
-              return { sub, isDue: false, secondsUntil: 0 };
-            }
-            const subTotal = getTotalSeconds(sub.time, sub.half, mph);
-            const isDue = subTotal <= currentTotal;
-            if (isDue && !firstDueTimeSlot) {
-              firstDueTimeSlot = `${sub.half}-${sub.time}`;
-            }
-            return { sub, isDue, secondsUntil: Math.max(0, subTotal - currentTotal) };
+          const { actionable, missed } = getSubWindowsAtClock(sorted, {
+            half: saved.currentHalf, elapsed: currentElapsed, halfSeconds: mph * 60,
+            atHalftime: !saved.isRunning && saved.currentHalf === 2 && currentElapsed === 0,
           });
+          const unavailable = new Set(missed);
+          const due = new Set(actionable);
+          const subInfos: SubInfo[] = sorted.filter(sub => isGameFinished || (!unavailable.has(sub) &&
+            (due.has(sub) || sub.half > saved.currentHalf || sub.time > currentElapsed))).map(sub => ({
+            sub,
+            isDue: !isGameFinished && due.has(sub),
+            secondsUntil: Math.max(0, getTotalSeconds(sub.time, sub.half, mph) - currentTotal),
+          }));
 
-          // Only mark the FIRST due time-slot batch as "due now";
-          // later overdue batches show as upcoming so they don't pile up
-          if (firstDueTimeSlot) {
-            for (const info of subInfos) {
-              if (info.isDue && `${info.sub.half}-${info.sub.time}` !== firstDueTimeSlot) {
-                info.isDue = false;
-              }
-            }
-          }
-          
           subInfos.sort((a, b) => {
             if (a.isDue && !b.isDue) return -1;
             if (!a.isDue && b.isDue) return 1;
@@ -746,34 +749,62 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
   }, [swipeOffset, handleDismiss]);
 
   const openSubDialog = (index: number) => {
-    setSelectedSubIndex(index);
+    const move = allSubs[index]?.sub;
+    if (!move) return;
+    setSelection({ move, teamId: timerState?.teamId, eventId: timerState?.eventId });
     setEditedPlayerOutId(null);
     setEditedPlayerInId(null);
     setShowConfirmDialog(true);
+  };
+
+  // Re-read the match clock before a widget action. The app may have resumed
+  // or the monitor may have replaced this window since the dialog opened.
+  const readSubAction = (sub: SubstitutionEvent) => {
+    const timer = loadActiveTimerState();
+    if (!timer || timer.teamId !== selection?.teamId || timer.eventId !== selection?.eventId || timer.isGameFinished) return;
+    const pitch = readPitchState(timer.teamId);
+    if (!pitch?.autoSubActive || pitch.autoSubPaused) return;
+    const elapsed = getCurrentElapsed(timer);
+    const clock = {
+      half: timer.currentHalf,
+      elapsed,
+      halfSeconds: timer.minutesPerHalf * 60,
+      atHalftime: !timer.isRunning && timer.currentHalf === 2 && elapsed === 0,
+    };
+    if (clock.elapsed >= clock.halfSeconds) return;
+    const total = (clock.half - 1) * clock.halfSeconds + clock.elapsed;
+    const players = creditPitchTime(pitch.players, pitch.lastTimerSeconds, total);
+    const { actionable, missed } = getSubWindowsAtClock(pitch.autoSubPlan, clock);
+    if (missed.length) {
+      const autoSubPlan = rebuildAfterSkippedWindow({
+        plan: pitch.autoSubPlan, skipped: missed, players, teamSize: parseInt(pitch.teamSize),
+        clock, settings: pitch.autoSubPlanSettings,
+      });
+      writePitchState({ ...pitch, players, autoSubPlan, lastTimerSeconds: total });
+      return;
+    }
+    if (actionable.length && !actionable.some(move => getSubKey(move) === getSubKey(sub))) return;
+    const matchingSub = pitch.autoSubPlan.find(move => !move.executed && !move.skipped &&
+      getSubKey(move) === getSubKey(sub) && move.playerIn.id === sub.playerIn.id &&
+      move.positionSwap?.player.id === sub.positionSwap?.player.id &&
+      move.positionSwap?.fromPosition === sub.positionSwap?.fromPosition &&
+      move.positionSwap?.toPosition === sub.positionSwap?.toPosition);
+    if (matchingSub) return { pitchState: { ...pitch, players, lastTimerSeconds: total }, matchingSub, clock };
   };
 
   const executeSubstitution = () => {
     if (!selectedSub) return;
     const { sub } = selectedSub;
     try {
-      const pitchState = readPitchState(timerState?.teamId);
-      if (!pitchState) return;
-
-      // Guard: check if this sub was already skipped (e.g., by auto-skip while dialog was open)
-      const matchingSub = pitchState.autoSubPlan?.find(s =>
-        s.playerOut.id === sub.playerOut.id && s.playerIn.id === sub.playerIn.id && s.time === sub.time && s.half === sub.half
-      );
-      if (!matchingSub || matchingSub.executed || matchingSub.skipped) {
-        toast({ title: "Substitution expired", description: "This sub was already skipped — a newer one is due", variant: "destructive" });
+      const action = readSubAction(sub);
+      if (!action) {
+        toast({ title: "Substitution window changed", description: "Review the updated plan." });
         setShowConfirmDialog(false);
         return;
       }
-      let currentElapsedSeconds = 0, currentHalf: 1 | 2 = 1, minutesPerHalf = 20;
-      if (timerState) {
-        minutesPerHalf = timerState.minutesPerHalf || 20;
-        currentHalf = timerState.currentHalf || 1;
-        currentElapsedSeconds = getCurrentElapsed(timerState);
-      }
+      const { pitchState, matchingSub, clock } = action;
+      const { elapsed: currentElapsedSeconds, half: currentHalf, halfSeconds } = clock;
+      const minutesPerHalf = halfSeconds / 60;
 
       const playerOut = actualPlayerOut || sub.playerOut;
       const playerIn = actualPlayerIn || sub.playerIn;
@@ -793,47 +824,11 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           setShowConfirmDialog(false);
           return;
         }
-        // Invalid state - skip this sub and refresh remaining plan against live players
-        let updatedPlan = pitchState.autoSubPlan.map(s =>
-          s.playerOut.id === sub.playerOut.id && s.playerIn.id === sub.playerIn.id && s.time === sub.time && s.half === sub.half
-            ? { ...s, executed: true, skipped: true } : s
-        );
-
-        const halfDur = minutesPerHalf * 60;
-        const remaining = updatedPlan.filter(s => !s.executed);
-        if (remaining.length > 0) {
-          const recalculated = recalculateRemainingPlan(
-            pitchState.players,
-            parseInt(pitchState.teamSize),
-            halfDur,
-            currentElapsedSeconds,
-            currentHalf as 1 | 2,
-            { ...sub, executed: true, skipped: true },
-            true,
-            pitchState.autoSubPlanSettings,
-          );
-
-          const executedSubs = updatedPlan.filter(s => s.executed);
-          if (recalculated.length > 0 || remaining.length === 0) {
-            updatedPlan = [...executedSubs, ...recalculated];
-          } else {
-            const benchPlayers = pitchState.players.filter(p => p.position === null && !p.isInjured);
-            if (benchPlayers.length > 0) {
-              console.warn("[GameTimerWidget] Invalid-state recalculation returned empty but bench players remain — preserving existing plan");
-              updatedPlan = [...executedSubs, ...remaining];
-            } else {
-              updatedPlan = [...executedSubs, ...recalculated];
-            }
-          }
-        }
-
-        if (pitchState.autoSubPlanSettings?.advancedOverrides?.restrictToPreferredPositions) {
-          const replay = executeSubstitutionWindows(updatedPlan, pitchState.players, true);
-          updatedPlan = markSubsExecuted(updatedPlan, replay.skippedSubKeys, true);
-        } else {
-          updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
-        }
-        writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
+        const autoSubPlan = rebuildAfterSkippedWindow({
+          plan: pitchState.autoSubPlan, skipped: [matchingSub], players: pitchState.players,
+          teamSize: parseInt(pitchState.teamSize), clock, settings: pitchState.autoSubPlanSettings,
+        });
+        writePitchState({ ...pitchState, autoSubPlan });
         window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
         toast({ title: "Sub rescheduled", description: `The lineup changed. Review the remaining substitutions.`, variant: "default" });
         setShowConfirmDialog(false);
@@ -866,6 +861,7 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
           { ...sub, executed: true },
           true,
           pitchState.autoSubPlanSettings,
+          updatedPlan,
         );
         const executedSubs = updatedPlan.filter(s => s.executed);
 
@@ -904,59 +900,18 @@ export default function GameTimerWidget({ onOpenPitchBoard, readOnly = false }: 
     if (!selectedSub) return;
     const { sub } = selectedSub;
     try {
-      const pitchState = readPitchState(timerState?.teamId);
-      if (!pitchState) return;
-      let currentElapsedSeconds = 0, currentHalf: 1 | 2 = 1, minutesPerHalf = 20;
-      if (timerState) {
-        minutesPerHalf = timerState.minutesPerHalf || 20;
-        currentHalf = timerState.currentHalf || 1;
-        currentElapsedSeconds = getCurrentElapsed(timerState);
+      const action = readSubAction(sub);
+      if (action) {
+        const { pitchState, matchingSub, clock } = action;
+        const autoSubPlan = rebuildAfterSkippedWindow({
+          plan: pitchState.autoSubPlan, skipped: [matchingSub], players: pitchState.players,
+          teamSize: parseInt(pitchState.teamSize), clock: { ...clock, atHalftime: false },
+          settings: pitchState.autoSubPlanSettings,
+        });
+        writePitchState({ ...pitchState, autoSubPlan });
+        window.dispatchEvent(new StorageEvent("storage", { key: PITCH_STATE_KEY }));
+        toast({ title: "Substitution skipped", description: "Auto Subs updated for the remaining time." });
       }
-      let updatedPlan = pitchState.autoSubPlan.map(s =>
-        s.playerOut.id === sub.playerOut.id && s.playerIn.id === sub.playerIn.id && s.time === sub.time && s.half === sub.half
-          ? { ...s, executed: true, skipped: true } : s
-      );
-
-      const remaining = updatedPlan.filter(s => !s.executed);
-
-      if (remaining.length > 0) {
-        const halfDur = minutesPerHalf * 60;
-        const recalculated = recalculateRemainingPlan(
-          pitchState.players,
-          parseInt(pitchState.teamSize),
-          halfDur,
-          currentElapsedSeconds,
-          currentHalf as 1 | 2,
-          { ...sub, executed: true, skipped: true },
-          true,
-          pitchState.autoSubPlanSettings,
-        );
-
-        const executedSubs = updatedPlan.filter(s => s.executed);
-        if (pitchState.autoSubPlanSettings) {
-          const next = recalculated.length === 0 && planHonoursSettings(
-            pitchState.players, remaining, halfDur, pitchState.autoSubPlanSettings, currentHalf, currentElapsedSeconds,
-          ) ? remaining : recalculated;
-          updatedPlan = [...executedSubs, ...next];
-        } else if (recalculated.length > 0) {
-          updatedPlan = [...executedSubs, ...recalculated];
-        } else {
-          const benchPlayers = pitchState.players.filter(p => p.position === null && !p.isInjured);
-          if (benchPlayers.length > 0) {
-            console.warn("[GameTimerWidget] Skip recalculation returned empty but bench players remain — preserving existing plan");
-            updatedPlan = [...executedSubs, ...remaining];
-          } else {
-            updatedPlan = [...executedSubs, ...recalculated];
-          }
-        }
-      }
-
-      if (!pitchState.autoSubPlanSettings) {
-        updatedPlan = validateAndFixRemainingPlan(updatedPlan, pitchState.players);
-      }
-      writePitchState({ ...pitchState, autoSubPlan: updatedPlan });
-      window.dispatchEvent(new StorageEvent('storage', { key: PITCH_STATE_KEY }));
-      toast({ title: "Substitution skipped", description: "Remaining subs have been rescheduled" });
     } catch (e) {
       console.error("[GameTimerWidget] Error skipping sub:", e);
       toast({ title: "Error", description: "Failed to skip substitution", variant: "destructive" });

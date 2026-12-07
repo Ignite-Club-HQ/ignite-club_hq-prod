@@ -121,7 +121,7 @@ export function EventPitchBoardPortal({
           teamSubscription?.minutes_per_half ||
           defaultMinutesPerHalfForTeamName(event.teams?.name)
         }
-        initialMaxSpreadMinutes={teamSubscription?.max_spread_minutes ?? 5}
+        initialMaxSpreadMinutes={teamSubscription?.max_spread_minutes ?? undefined}
         initialTeamSize={teamSubscription?.team_size}
         initialFormation={teamSubscription?.formation || undefined}
         initialLinkedEventId={eventId}

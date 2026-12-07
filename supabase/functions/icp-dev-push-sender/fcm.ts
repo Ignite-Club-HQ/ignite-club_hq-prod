@@ -70,7 +70,8 @@ function createEnvelopeTransport(environment: 'dev' | 'prod', post: (body: strin
     }
     const { preview_cipher, preview_binding, preview_scope, ...routing } = payload.data;
     const privatePreview = canSendPrivatePreview(routing.kind) && /^[A-Za-z0-9_-]{136,1600}$/.test(preview_cipher ?? '') &&
-      !!preview_scope && preview_scope.length <= 200 && !!preview_binding && preview_binding.length <= 128;
+      !!preview_scope && preview_scope.length <= 200 && !!preview_binding && preview_binding.length <= 128 &&
+      (routing.kind !== 'pitch_board_substitution' || routing.notification_id === `${preview_binding}-${routing.recipient}`);
     const androidPreview = privatePreview && device.platform === 'android';
     const iosPreview = privatePreview && device.platform === 'ios';
     // Android must receive a data message to decrypt it before displaying it.

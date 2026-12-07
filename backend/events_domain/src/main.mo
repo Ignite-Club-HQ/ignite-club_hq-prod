@@ -1,4 +1,5 @@
 import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import PitchSubPush "../../shared/PitchSubPush";
 import Queue "mo:core/Queue";
 import RewardEvents "../../shared/RewardEvents";
 import AccountAdmission "../../shared/AccountAdmission";
@@ -3930,6 +3931,92 @@ persistent actor class Main(governorInit : Principal) = this {
         else "A planned substitution is due";
       await (with timeout = 10) relay.relay_group_pitch_alert(recipients, latest.club_id, "pitch_board_" # action, body, "pitch-" # group_id # "-" # key, "event-group-" # group_id)
     } finally { removalReceiver.leave(caller) }
+  };
+
+  // The same authorised board audience drives the key directory, scheduled
+  // notices and the worker's pre-delivery access check.
+  func pitchSubAudience(caller : Principal, scope : PitchSubPush.Scope) : async ?[Text] {
+    if (Principal.isAnonymous(caller) or removalReceiver.denied(caller) or isFenced(scope.club)) return null;
+    let authority = clubDomainCanister ?? return null;
+    let event = switch (scope.event) {
+      case (?id) {
+        let row = events.find(func e = e.id == id and e.club_id == scope.club and not e.deleted and not e.cancelled) ?? return null;
+        ?row
+      };
+      case null null;
+    };
+    let membership = switch (await currentEventMembership(scope.club)) {
+      case (#Ok(rows)) rows;
+      case (#Err(_)) return null;
+    };
+    let knownMember = func(id : Text) : Bool {
+      membership.roles.any(func grant = grant.user.toText() == id)
+    };
+    let runner = caller.toText();
+    var users = [runner];
+
+    switch (Text.stripStart(scope.board, #text "event-group-")) {
+      case (?id) {
+        let match = event ?? return null;
+        if (not (await* canViewMatch(caller, match))) return null;
+        let group = eventGroups.find(func g = g.id == id and g.event_id == match.id) ?? return null;
+        if (groupFenced(id) or not canEditGroupState(caller, group)) return null;
+        users := users.concat(BoardSync.dutyRecipients(eventGroupDuties, id));
+      };
+      case null {
+        switch (event) {
+          case (?row) { if (row.team_id != ?scope.board) return null };
+          case null {};
+        };
+        if (not (await boardAccess(caller, scope.club, scope.board, true))) return null;
+        let clubs : actor { read_pitch_notice_flags : shared (Text, Text) -> async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } } =
+          actor(authority.toText());
+        let flags = (await (with timeout = 8) clubs.read_pitch_notice_flags(scope.club, scope.board)) ?? return null;
+        users := users.concat(membership.roles.filter(func grant = grant.team_id == ?scope.board and
+          ((flags.coach and grant.role == "coach") or (flags.team_admin and grant.role == "team_admin")))
+          .map(func grant = grant.user.toText()));
+        switch (event) {
+          case (?row) if (flags.subs_manager) {
+            users := users.concat(duties.filter(func duty = duty.event_id == row.id and
+              Text.toLower(duty.duty) == "subs manager").map(func duty = duty.account_id));
+          };
+          case _ {};
+        };
+      };
+    };
+    if (authority != clubDomainCanister or isFenced(scope.club) or removalReceiver.denied(caller)) return null;
+    switch (event) {
+      case (?row) { if (eventFenced(row.id) or not events.any(func e = e == row)) return null };
+      case null {};
+    };
+    let filtered = users.filter(knownMember);
+    if (not filtered.any(func user = user == runner) or filtered.size() > 50) return null;
+    ?filtered
+  };
+
+  public shared ({ caller }) func pitch_sub_push(scope : PitchSubPush.Scope, request : PitchSubPush.Request) : async PitchSubPush.Result {
+    if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+    try {
+      await admitAccount(caller);
+      let authority = clubDomainCanister ?? return #Err("Club authority unavailable");
+      // The queue keys cancellation by the authenticated runner and board.
+      let cancel = switch (request) { case (#Schedule(rows)) rows.size() == 0; case _ false };
+      let users = if (cancel) [] else ((await pitchSubAudience(caller, scope)) ?? return #Err("Pitch Board access required"));
+      if (authority != clubDomainCanister or removalReceiver.denied(caller)) return #Err("Pitch Board access changed");
+      let clubs : actor { relay_pitch_sub_push : shared (Principal, PitchSubPush.Scope, [Text], PitchSubPush.Request) -> async PitchSubPush.Result } =
+        actor(authority.toText());
+      await (with timeout = 20) clubs.relay_pitch_sub_push(caller, scope, users, request)
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func read_pitch_sub_push_recipient(
+    owner : Principal, scope : PitchSubPush.Scope, recipient : Text,
+  ) : async Bool {
+    if (clubDomainCanister != ?caller or not removalReceiver.enter(owner)) return false;
+    try {
+      let users = (await pitchSubAudience(owner, scope)) ?? return false;
+      clubDomainCanister == ?caller and users.any(func user = user == recipient)
+    } finally { removalReceiver.leave(owner) }
   };
 
   // Shared-session model (mirrors Supabase active_games): one active row per

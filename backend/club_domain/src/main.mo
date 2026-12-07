@@ -1,4 +1,5 @@
 import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
+import PitchSubPush "../../shared/PitchSubPush";
 import RewardEvents "../../shared/RewardEvents";
 import PrivateNameWriterWindow "../../shared/PrivateNameWriterWindow";
 import PrivateNameWriterEndpoints "../../shared/PrivateNameWriterEndpoints";
@@ -7991,6 +7992,27 @@ persistent actor class Main(governorInit : Principal) = this {
     await (with timeout = 10) queue.fan_out(users, club, kind, body, key, ?related)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  public shared ({ caller }) func relay_pitch_sub_push(
+    owner : Principal, scope : PitchSubPush.Scope, audience : [Text], request : PitchSubPush.Request,
+  ) : async PitchSubPush.Result {
+    if (eventsDomainCanister != ?caller or isTransferFenced(scope.club)) return #Err("Events authority required");
+    let queue = notificationQueueCanister ?? return #Err("Notification queue unavailable");
+    let service : actor { relay_pitch_sub_push : shared (Principal, PitchSubPush.Scope, [Text], PitchSubPush.Request) -> async PitchSubPush.Result } =
+      actor(queue.toText());
+    await (with timeout = 15) service.relay_pitch_sub_push(owner, scope, audience, request)
+  };
+
+  public shared ({ caller }) func read_pitch_sub_push_recipient(
+    owner : Principal, scope : PitchSubPush.Scope, recipient : Text,
+  ) : async Bool {
+    if (notificationQueueCanister != ?caller or isTransferFenced(scope.club)) return false;
+    let events = eventsDomainCanister ?? return false;
+    let service : actor { read_pitch_sub_push_recipient : shared (Principal, PitchSubPush.Scope, Text) -> async Bool } =
+      actor(events.toText());
+    let allowed = await (with timeout = 12) service.read_pitch_sub_push_recipient(owner, scope, recipient);
+    allowed and notificationQueueCanister == ?caller and eventsDomainCanister == ?events and not isTransferFenced(scope.club)
   };
 
   // No names or emails: only this group's configured event authority may

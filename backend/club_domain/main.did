@@ -137,6 +137,12 @@ type Team =
    club: text;
    id: text;
  };
+type Target =
+ record {
+   auth_secret: text;
+   public_key: text;
+   recipient: text;
+ };
 type Submission =
  record {
    ciphertext: blob;
@@ -207,10 +213,22 @@ type Season =
    status: text;
    updated_at_ms: nat64;
  };
-type Scope =
+type Sealed =
+ record {
+   payload: text;
+   public_key: text;
+   recipient: text;
+ };
+type Scope__1 =
  record {
    club: text;
    kind: Kind;
+ };
+type Scope =
+ record {
+   board: text;
+   club: text;
+   event: opt text;
  };
 type Row = vec Cell;
 type RoleRequest =
@@ -233,25 +251,30 @@ type RoleGrant =
    team: opt text;
    user: principal;
  };
-type Result__3 =
+type Result__4 =
  record {
    hasMore: bool;
    rows: vec Row;
  };
-type Result__2_2 =
+type Result__3_2 =
  variant {
    Err: text;
    Ok: Plan;
  };
-type Result__2_1 =
+type Result__3_1 =
  variant {
    Err: text;
    Ok: Personal;
  };
-type Result__2 =
+type Result__3 =
  variant {
    Err: text;
    Ok: opt Personal;
+ };
+type Result__2 =
+ variant {
+   Err: text;
+   Ok: Reply;
  };
 type Result__1 =
  variant {
@@ -277,12 +300,18 @@ type Reservation =
    store: principal;
    token: text;
  };
-type Request__2 =
+type Request__3 =
  record {
    club: text;
    expected_revision: nat64;
    operation: Operation__1;
    request_id: text;
+ };
+type Request__2 =
+ variant {
+   Queue: Alert;
+   Schedule: vec Alert;
+   Targets;
  };
 type Request__1 =
  record {
@@ -296,6 +325,12 @@ type Request =
    generation: nat64;
    inventory_digest: blob;
    operation_id: text;
+ };
+type Reply =
+ variant {
+   Queued: nat;
+   Scheduled: nat;
+   Targets: vec Target;
  };
 type RemovedMember =
  record {
@@ -865,7 +900,7 @@ type Main =
                                  Err: text;
                                  Ok;
                                });
-   execute: (input: text) -> (Result__3) query;
+   execute: (input: text) -> (Result__4) query;
    export_account_claims: (club: text, offset: nat, limit: nat) ->
     (variant {
        Err: text;
@@ -1451,7 +1486,7 @@ type Main =
                              Err: text;
                              Ok: SeasonTeamAssignment;
                            });
-   mutate: (req: Request__2) -> (variant {
+   mutate: (req: Request__3) -> (variant {
                                    Err: text;
                                    Ok: Mutation;
                                  });
@@ -1469,7 +1504,7 @@ type Main =
    /// Read-only: which private-details service this club service trusts.
    /// Used by the upgrade workflow to confirm the link before release.
    pii_canister_status: () -> (opt principal) query;
-   plan_versioned_club_audience: (scope: Scope) -> (Result__2_2);
+   plan_versioned_club_audience: (scope: Scope__1) -> (Result__3_2);
    prepare_account_removal: (request: Request__1) ->
     (variant {
        Err: text;
@@ -1489,8 +1524,8 @@ type Main =
                                            Err: text;
                                            Ok: Season;
                                          });
-   publish_versioned_club_audience: (scope: Scope, previous: nat64, wrapped:
-    vec Submission) -> (Result__2_1);
+   publish_versioned_club_audience: (scope: Scope__1, previous: nat64,
+    wrapped: vec Submission) -> (Result__3_1);
    purge_club_snapshot: (club: text) -> (variant {
                                            Err: text;
                                            Ok: nat;
@@ -1508,7 +1543,7 @@ type Main =
        Err: text;
        Ok;
      });
-   read_account_execute: (input: text) -> (Result__3);
+   read_account_execute: (input: text) -> (Result__4);
    read_account_find_pending_invite_by_email_hash: (club_id: text, hash:
     text) -> (variant {
                 Err: text;
@@ -2045,6 +2080,8 @@ type Main =
            subs_manager: bool;
            team_admin: bool;
          });
+   read_pitch_sub_push_recipient: (owner: principal, scope: Scope, recipient:
+    text) -> (bool);
    read_private_name_cleanup_pending: () ->
     (variant {
        Err: text;
@@ -2121,7 +2158,8 @@ type Main =
     adminThreadOwner: opt principal, candidates: vec principal) ->
     (opt vec principal);
    read_vault_erasure_scope: (club: text, team: opt text) -> (bool) query;
-   read_versioned_club_audience: (scope: Scope, epoch: nat64) -> (Result__2);
+   read_versioned_club_audience: (scope: Scope__1, epoch: nat64) ->
+    (Result__3);
    reconcile_competition_broadcast: (club: text, key: text) ->
     (variant {
        Err: text;
@@ -2218,6 +2256,8 @@ type Main =
                                           Err: text;
                                           Ok: nat16;
                                         });
+   relay_pitch_sub_push: (owner: principal, scope: Scope, audience: vec text,
+    request: Request__2) -> (Result__2);
    remove_member: (club: text, user: principal) -> (variant {
                                                       Err: text;
                                                       Ok;
@@ -3092,6 +3132,12 @@ type Authority =
              };
    NoName;
    Unresolved;
+ };
+type Alert =
+ record {
+   due_ms: nat64;
+   key: text;
+   sealed: vec Sealed;
  };
 type Acl =
  record {

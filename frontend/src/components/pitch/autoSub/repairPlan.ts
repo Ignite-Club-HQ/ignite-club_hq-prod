@@ -101,7 +101,7 @@ export function repairForComposition(
     if (anchor && replay.skippedSubKeys.length > 0) {
       const recalculated = recalculateRemainingPlan(
         players, live.teamSize, live.minutesPerHalfSecs, live.currentElapsed, live.currentHalf,
-        anchor, live.rotateGkAtHalftime, live.autoSubPlanSettings,
+        anchor, live.rotateGkAtHalftime, live.autoSubPlanSettings, matched,
       );
       if (recalculated.length > 0) {
         return {
@@ -191,6 +191,7 @@ export function repairForInjury(args: InjuryRepairArgs): RepairIntent {
     anchor,
     rotateGkAtHalftime,
     autoSubPlanSettings,
+    plan,
   );
 
   if (recalculated.length > 0 || remainingSubs.length === 0) {
