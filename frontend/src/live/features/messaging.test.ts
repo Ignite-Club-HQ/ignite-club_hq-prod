@@ -45,6 +45,7 @@ import {
   isLiveConversationAbsent,
   getLiveDirectConversation,
   getLiveMessageWindow,
+  readLiveMessageAlertSender,
   listLiveConversationOnlineUsers,
   listLiveBroadcastMessageReaders,
 } from "./messaging";
@@ -82,6 +83,13 @@ describe("exact private messaging reads", () => {
     await expect(getLiveMessageWindow(ctx, "group-1", "target")).rejects.toThrow("identity mismatch");
     mocks.get_message_window.mockResolvedValue({ Ok: { messages: [{ id: "target", conversation_id: "group-1" }] } });
     expect((await getLiveMessageWindow(ctx, "group-1", "target")).messages).toHaveLength(1);
+  });
+  it("reads only the exact authorized sender for a notification name", async () => {
+    const target = { id: "target", conversation_id: "group-1", sender: other, body: "ignite-thread-v1:ciphertext" };
+    mocks.get_message_window.mockResolvedValueOnce({ Ok: { messages: [{ ...target, id: "nearby" }, target] } });
+    expect(await readLiveMessageAlertSender(ctx, "group-1", "target")).toBe("aaaaa-aa");
+    mocks.get_message_window.mockResolvedValueOnce({ Ok: { messages: [{ ...target, conversation_id: "foreign" }] } });
+    await expect(readLiveMessageAlertSender(ctx, "group-1", "target")).rejects.toThrow("identity mismatch");
   });
   it("uses only the authorized conversation presence API and preserves refusals", async () => {
     mocks.list_conversation_online_users.mockResolvedValue({ Ok: [other] });

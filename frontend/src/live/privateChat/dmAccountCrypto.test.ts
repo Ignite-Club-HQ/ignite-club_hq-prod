@@ -56,9 +56,16 @@ it('publishes one epoch and decrypts for an offline peer on a fresh sign-in with
   const read = vi.fn(async () => ({ Ok: saved[1] }));
   const bobSession = signIn(bobKey);
   const reader = new DmAccountCrypto(authority, bob, service({ read_dm_sign_in_audience: read }), 'dm-1', bobSession);
+  await expect(reader.decryptCached({ ...record, author: alice }, first)).resolves.toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  expect(bobSession.unlock).not.toHaveBeenCalled();
   expect(new TextDecoder().decode(await reader.decrypt({ ...record, author: alice }, first))).toBe('sealed');
+  expect(new TextDecoder().decode(await reader.decryptCached({ ...record, author: alice }, first))).toBe('sealed');
   await expect(reader.decrypt({ ...record, author: bob }, first)).rejects.toThrow();
   expect(read).toHaveBeenCalledExactlyOnceWith('dm-1', 1n, ['message-1']);
+  expect(bobSession.unlock).toHaveBeenCalledOnce();
+  reader.invalidate();
+  await expect(reader.decryptCached({ ...record, author: alice }, first)).resolves.toBeUndefined();
   expect(bobSession.unlock).toHaveBeenCalledOnce();
 });
 
@@ -84,7 +91,7 @@ it('preserves historical device protection without falling back to the sign-in k
   await expect(reader.decrypt({ ...record, author: alice }, frame)).rejects.toThrow('trusted device');
 });
 
-it('overlaps the account unlock with the history wrap read and still requires the authorised wrap', async () => {
+it('checks the history wrap before paying for an account unlock', async () => {
   type Reply = Awaited<ReturnType<Service['read_dm_sign_in_audience']>>;
   let finish!: (reply: Reply) => void;
   const wrap = new Promise<Reply>(resolve => { finish = resolve; });
@@ -94,9 +101,10 @@ it('overlaps the account unlock with the history wrap read and still requires th
   frame.set(new TextEncoder().encode('IG DMEv2'));
   new DataView(frame.buffer).setBigUint64(8, 1n);
   const opened = reader.decrypt({ ...record, author: alice }, frame);
-  expect(keys.unlock).toHaveBeenCalledOnce();
+  expect(keys.unlock).not.toHaveBeenCalled();
   finish({ Err: 'Access denied' });
   await expect(opened).rejects.toBeInstanceOf(DmAccessError);
+  expect(keys.unlock).not.toHaveBeenCalled();
 });
 
 it('deduplicates a paid sign-in request and rejects its late result after logout', async () => {

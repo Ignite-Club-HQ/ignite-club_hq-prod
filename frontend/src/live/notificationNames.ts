@@ -19,10 +19,9 @@ export async function hydrateNotificationNames<T extends Row>(ctx: FeatureBacken
     }
     if (!row.idempotency_key.startsWith('msg-')) return;
     try {
-      const [{ readContentInScope }, { getLiveMessageWindow }] = await Promise.all([import('./contentRouting'), import('./features/messaging')]);
-      const page = await readContentInScope(ctx, 'messaging', { conversationId: row.club }, owner => getLiveMessageWindow(owner, row.club, row.idempotency_key));
+      const [{ readContentInScope }, { readLiveMessageAlertSender }] = await Promise.all([import('./contentRouting'), import('./features/messaging')]);
+      const sender = await readContentInScope(ctx, 'messaging', { conversationId: row.club }, owner => readLiveMessageAlertSender(owner, row.club, row.idempotency_key));
       active();
-      const sender = page.messages.find(m => m.id === row.idempotency_key)?.sender.toText();
       // A truncated reference must still belong to this exact message's sender.
       if (sender && subject && sender.startsWith(subject)) subjects.set(row, sender);
     } catch { /* Deleted/unreadable messages retain a neutral title. */ }

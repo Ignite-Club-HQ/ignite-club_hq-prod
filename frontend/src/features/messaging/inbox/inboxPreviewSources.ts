@@ -508,7 +508,7 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
-export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined, warmThreads = false) {
+export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
   const requireCurrentSession = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
   requireCurrentSession();
@@ -552,11 +552,6 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
         requireCurrentSession();
-        if (warmThreads) {
-          const { encryptedDmMailbox } = await import("@/live/privateChat/encryptedPreviewMemory");
-          requireCurrentSession();
-          dm.warmRecentEncryptedDms(me, encryptedDmMailbox(scoped.target, me), rows);
-        }
         for (const row of rows) {
           const peer = row.peer.toText();
           if (peer === me) continue;
@@ -628,15 +623,13 @@ export async function fetchDirectMessageConversations({
   userId,
   cachedData,
   getPreviousConversations,
-  warmThreads,
 }: {
   client: InboxDataClient;
   userId: string;
   cachedData: ReturnType<typeof getCachedMessagesPageData>;
   getPreviousConversations: () => any[] | undefined;
-  warmThreads?: boolean;
 }) {
-  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations, warmThreads);
+  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations);
   const { data: conversations, error } = await client
     .from("direct_conversations")
     .select("*")

@@ -36,6 +36,35 @@ describe("SDK message encryption and in-memory key lifetime", () => {
     await expect(mobile.decrypt("dm", "id", "alice", first)).rejects.toThrow();
   });
 
+  it("authorizes preview reads even with a cached conversation key and never derives for previews", async () => {
+    const account = authority.toText();
+    const keys = new VetKeysDmSession(authority, account, service);
+    const sender = new VetKeysDmSession(authority, account, service);
+    const ciphertext = await sender.encrypt("dm", "first", input);
+    const read = vi.fn<VetKeysMessagingService["read_dm_vetkeys_message"]>().mockResolvedValue({ Ok: [{
+      envelope: { version: 1n, message_id: "first", ciphertext }, sequence: 1n, sender: authority, created_at_ms: 200n,
+    }] });
+    const unexpected = async (): Promise<never> => { throw new Error("Unexpected DM request"); };
+    const transport = new VetKeysDmTransport({
+      read_dm_vetkeys_message: read, read_dm_vetkeys: unexpected, send_dm_vetkeys: unexpected,
+      read_dm_vetkeys_reactions: unexpected, set_dm_vetkeys_reaction: unexpected,
+    }, keys, "dm");
+
+    retrieval.derive.mockClear();
+    await expect(transport.findPreview("first")).resolves.toBeUndefined();
+    expect(retrieval.derive).not.toHaveBeenCalled();
+    await expect(transport.find("first")).resolves.toMatchObject({ body: "Private" });
+    expect(retrieval.derive).toHaveBeenCalledOnce();
+    await expect(transport.findPreview("first")).resolves.toMatchObject({ body: "Private" });
+
+    read.mockResolvedValueOnce({ Err: "Access denied" });
+    await expect(transport.findPreview("first")).rejects.toThrow("request rejected");
+    transport.invalidate();
+    await expect(transport.findPreview("first")).resolves.toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(retrieval.derive).toHaveBeenCalledOnce();
+  });
+
   it("invalidates one conversation and refuses operations after logout", async () => {
     const session = new VetKeysDmSession(authority, "alice", service);
     await session.encrypt("dm", "id", input);

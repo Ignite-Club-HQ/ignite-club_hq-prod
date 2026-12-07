@@ -115,11 +115,19 @@ export async function getLiveMessageWindow(ctx: FeatureBackendContext, conversat
   return openThreadPage(ctx, await readMessageWindow(ctx, conversationId, messageId));
 }
 
-export async function readLiveMessageAlertPreview(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+async function readAlertMessage(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
   const page = await readMessageWindow(ctx, conversationId, messageId);
-  const message = page.messages.find(row => row.id === messageId);
+  return page.messages.find(row => row.id === messageId);
+}
+
+export async function readLiveMessageAlertSender(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+  return (await readAlertMessage(ctx, conversationId, messageId))?.sender.toText();
+}
+
+export async function readLiveMessageAlertPreview(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
+  const message = await readAlertMessage(ctx, conversationId, messageId);
   if (!message || (isEncryptedThreadBody(message.body) && !threadEncryptionBuild())) return undefined;
-  return (await openThreadRows(ctx, [message]))[0];
+  return (await openThreadRows(ctx, [message], true))[0];
 }
 
 export async function listLiveConversationOnlineUsers(ctx: FeatureBackendContext, conversationId: string): Promise<string[]> {
