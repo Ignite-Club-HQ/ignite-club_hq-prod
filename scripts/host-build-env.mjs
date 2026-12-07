@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readFileSync, cpSync, mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { buildFrontend } from './opencloud/frontend-artifacts.mjs';
-import { verifyProdPublication } from './prod-publication-gate.mjs';
+import { cliWaitMs, verifyProdPublication } from './prod-publication-gate.mjs';
 import { PROD_CHECK_IDS } from './prod-connection-check-policy.mjs';
 
 // A PROD site with a missing or partial service table would silently talk to nothing.
@@ -54,7 +54,7 @@ export function resolveHostBuildEnv(env) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const env = resolveHostBuildEnv(process.env);
-    if (env.IGNITE_ICP_ENV === 'prod') await verifyProdPublication(env, { waitMs: 12 * 60 * 1000 });
+    if (env.IGNITE_ICP_ENV === 'prod') await verifyProdPublication(env, { waitMs: cliWaitMs(env) });
     if (env.IGNITE_ICP_ENV === 'prod' && env.IGNITE_PROD_PUBLICATION_TARGET === 'opencloud') {
       const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
       const canonical = JSON.parse(readFileSync(path.join(root, 'deploy/opencloud/prod.json'), 'utf8'));

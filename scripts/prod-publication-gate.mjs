@@ -123,9 +123,10 @@ export async function verifyProdPublication(env, { databaseOnly = false, fetcher
     // Wait only while the promotion is still missing or running; a finished failure blocks at once.
     // Job details are read only once the newest run has finished, keeping polls to one request.
     const pending = !candidate || candidate.status !== 'completed';
-    if (pending && Date.now() + pollMs <= deadline) {
+    const remainingMs = deadline - Date.now();
+    if (pending && remainingMs > 0) {
       console.log(`Waiting for ${job} to finish for ${evidenceSha.slice(0, 7)}...`);
-      await sleep(pollMs);
+      await sleep(Math.min(pollMs, remainingMs));
       continue;
     }
     const jobsByRun = {};
