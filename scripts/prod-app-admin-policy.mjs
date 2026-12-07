@@ -3,7 +3,7 @@ export const ADMIN_TARGETS = Object.freeze({ identity: 'wb3hl-byaaa-aaaai-ayeqa-
 // App-wide grants on club_domain use this scope label; isAppAdmin ignores the club.
 export const APP_ADMIN_SCOPE = 'app';
 
-export const WEBSITE_ADS_PUBLISHER_PROD_PRINCIPAL = 'p1co5-k62c-mmlzx-colat-yfchd-jzxpf-cf4up-dikww-zwl76-7pu56-3qe';
+export const WEBSITE_ADS_PUBLISHER_PROD_PRINCIPAL = 'plco5-k62zc-mmlzx-colat-yfchd-jzxpf-cf4up-dikww-zwl76-7pu56-3qe';
 export const WEBSITE_ADS_PUBLISHER_INSIGHTS = Object.freeze([
   'ejo6i-ryaaa-aaac5-aaefa-cai',
   'g2r5i-zaaaa-aaac5-aaelq-cai',
