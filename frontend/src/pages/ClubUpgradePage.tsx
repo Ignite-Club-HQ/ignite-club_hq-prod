@@ -1,4 +1,4 @@
-import { assertPurchaseCatalogReady } from "@/lib/subscriptionPlans";
+import { assertPurchaseCatalogReady, effectiveTeamLimit, FREE_TEAM_LIMIT } from "@/lib/subscriptionPlans";
 import { useState, useEffect } from "react";
 import { CLUB_PRICING as APPROVED_CLUB_PRICING, CLUB_PLAN_ORDER, CLUB_PLAN_NAMES, clubQuote, recommendedClubPlan, type ClubPlan } from "@/lib/subscriptionPlans";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -244,7 +244,8 @@ export default function ClubUpgradePage() {
       const { count, error } = await supabase
         .from("teams")
         .select("*", { count: "exact", head: true })
-        .eq("club_id", clubId!);
+        .eq("club_id", clubId!)
+        .is("deleted_at", null);
       if (error) throw error;
       return count || 0;
     },
@@ -303,7 +304,7 @@ export default function ClubUpgradePage() {
   const expiresAt = subscription?.expires_at ? parseISO(subscription.expires_at) : null;
   const isExpired = expiresAt ? isPast(expiresAt) : false;
   const currentPlan = subscription?.plan as PlanTier | undefined;
-  const currentTeamLimit = subscription?.team_limit;
+  const currentTeamLimit = effectiveTeamLimit(subscription);
   const isOnTrial = subscription?.is_trial && subscription?.trial_ends_at && !isPast(parseISO(subscription.trial_ends_at));
   const trialEndsAt = subscription?.trial_ends_at ? parseISO(subscription.trial_ends_at) : null;
 
@@ -377,8 +378,7 @@ export default function ClubUpgradePage() {
 
   const recommendedPlan = getRecommendedPlan(teamCount);
 
-  // Check if team count exceeds limit (only relevant if there's an active subscription)
-  const isOverLimit = isProActive && currentTeamLimit !== null && teamCount > (currentTeamLimit || 0);
+  const isOverLimit = teamCount > currentTeamLimit;
 
   const applyPromoMutation = useMutation({
     mutationFn: async ({ 
@@ -844,7 +844,7 @@ export default function ClubUpgradePage() {
               <p className="font-semibold text-destructive">Team Limit Exceeded</p>
               <p className="text-sm text-muted-foreground">
                 Your club has {teamCount} teams but your current plan only allows {currentTeamLimit}. 
-                Please upgrade to continue using Pro features for all teams.
+                Existing teams stay in your club. Upgrade your plan to add more teams.
               </p>
             </div>
           </CardContent>
@@ -864,6 +864,9 @@ export default function ClubUpgradePage() {
     return (
       <div className="space-y-3 mb-4">
         <Label className="text-sm font-medium">Select Plan</Label>
+        <p className="text-sm text-muted-foreground">
+          Ignite Free includes {FREE_TEAM_LIMIT} team. A Team Pro subscription upgrades a single existing team.
+        </p>
         <div className="grid gap-2">
           {CLUB_PLAN_ORDER.map((p) => {
             const planPricing = pricing[p];
@@ -939,7 +942,7 @@ export default function ClubUpgradePage() {
             <div className="flex flex-col items-center gap-1">
               <Badge variant="outline" className="text-base px-4 py-1">
                 {currentPlan.charAt(0).toUpperCase() + currentPlan.slice(1)} Plan
-                {currentTeamLimit ? ` (${teamCount}/${currentTeamLimit} teams)` : " (Unlimited teams)"}
+                {currentTeamLimit >= 100_000 ? " (Unlimited teams)" : ` (${teamCount}/${currentTeamLimit} teams)`}
               </Badge>
               {!isOnTrial && (
                 <Badge variant="secondary" className="text-xs">

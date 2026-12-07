@@ -22,7 +22,8 @@ const APPROVED = ['20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
 test('offline validation preserves all originals and the exact previously approved sources without granting deployment authority', () => {
   const r = validateSafeSources(root);
   assert.deepEqual(r.approved, APPROVED);
-  assert.equal(r.held.length, 46);
+  assert.equal(r.held.length, 47);
+  assert.ok(r.held.some(({ file }) => file === '20261207030000_enforce_club_team_allowance.sql'));
   assert.deepEqual(r.sourceInventory.map(({ file, sha256 }) => ({ file, sha256 })),
     readSafeInputs(root).manifest.sources.map(({ file, sha256 }) => ({ file, sha256 })));
   assert.equal(r.deploymentAuthorized, false);

@@ -7,8 +7,11 @@ const MEMBERS = 150;
 const TEAMS = 10;
 const NATIVE_MEMBERS = 149;
 const PRICE_AUD = 26_153_846_153 / 1e12 / 0.4951;
-const ENGINE_BUDGET_AUD = [160 / 0.664, 180 / 0.664];
-const PHOTO_EGRESS_HIGH_AUD = 6 * 0.09 / 0.664;
+const USD_PER_AUD = 0.664;
+const ENGINE_BUDGET_USD = [160, 180];
+const PHOTO_EGRESS_HIGH_USD = 6 * 0.09;
+const ENGINE_BUDGET_AUD = ENGINE_BUDGET_USD.map(usd => usd / USD_PER_AUD);
+const PHOTO_EGRESS_HIGH_AUD = PHOTO_EGRESS_HIGH_USD / USD_PER_AUD;
 const VOLUME_GB_PER_CLUB_MONTH = 0.30;
 
 export const SCENARIOS = {
@@ -211,7 +214,8 @@ export function simulate({ clubsPerEngine = 25, seed = 20261202, delegationDays 
   });
   return {
     days: DAYS, teams: TEAMS, members: MEMBERS, nativeMembers: NATIVE_MEMBERS, seed, delegationDays, recoveryDays, clubsPerEngine,
-    modeledCostPerKeyAud: PRICE_AUD, engineBudgetAud: ENGINE_BUDGET_AUD, photoEgressHighAud: PHOTO_EGRESS_HIGH_AUD,
+    modeledCostPerKeyAud: PRICE_AUD, modeledCostPerKeyUsd: PRICE_AUD * USD_PER_AUD,
+    engineBudgetUsd: ENGINE_BUDGET_USD, photoEgressHighUsd: PHOTO_EGRESS_HIGH_USD, engineBudgetAud: ENGINE_BUDGET_AUD, photoEgressHighAud: PHOTO_EGRESS_HIGH_AUD,
     retainedPhotoGBPerEngineAfterYear: clubsPerEngine * VOLUME_GB_PER_CLUB_MONTH * 12,
     scenarios: cases,
   };

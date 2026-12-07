@@ -58,6 +58,14 @@ export class VetKeysDmSession {
       key.encryptMessage(plaintext, domain, this.aad(conversation, message, this.account)));
   }
 
+  async decryptCached(conversation: string, message: string, sender: string, ciphertext: Uint8Array) {
+    const pending = this.cache.peek(conversation);
+    if (this.closed || !pending) return undefined;
+    const key = await pending;
+    const plaintext = await key.decryptMessage(ciphertext, domain, this.aad(conversation, message, sender));
+    if (this.cache.current(conversation, pending)) return plaintext;
+  }
+
   decrypt(conversation: string, message: string, sender: string, ciphertext: Uint8Array) {
     return this.useKey(conversation, key =>
       key.decryptMessage(ciphertext, domain, this.aad(conversation, message, sender)));

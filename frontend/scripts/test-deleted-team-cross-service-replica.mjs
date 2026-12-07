@@ -1,5 +1,6 @@
 // Isolated PocketIC security regression. The canisters, accounts and clubs
 // are synthetic; no live IC, device token, key or production ID is contacted.
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 import assert from 'node:assert/strict';
 import {PocketIc, PocketIcServer} from '@dfinity/pic';
 import {Principal} from '@icp-sdk/core/principal';
@@ -75,6 +76,7 @@ try{
 
   ok(await as(club,owner).create_club(clubId,'Disposable Club','disposable-club',[],[]));
   ok(await as(club,owner).save_team(team(deletedId,'U10')));
+  ok(await as(club,owner).save_club_subscription(bronzeClubSubscription(clubId)));
   ok(await as(club,owner).save_team(team(liveId,'U12')));
   for(const [human,role,teamId] of [
     [u10Only,'parent',deletedId],[twoTeams,'parent',deletedId],[twoTeams,'parent',liveId],

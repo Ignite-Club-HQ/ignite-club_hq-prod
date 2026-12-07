@@ -1366,7 +1366,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func teamCapacityError(club : Text, additions : Nat) : ?Text {
-    if (club == "") return null;
+    if (club == "" or additions == 0) return null;
     let cap = SubscriptionPolicy.limit(clubSubscriptions.find(func(s) = s.club_id == club), nowMs());
     let used = teams.filter(func(t) = t.club_id == club and t.deleted_at_ms == null).size();
     if (used + additions > cap) ?"TeamLimitReached: Upgrade your club plan or pay for additional teams before adding another team." else null
@@ -1385,12 +1385,12 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isTransferFenced(team.club_id)) return #Err("Club is temporarily locked for a transfer");
     switch (prior) { case (?old) { if (old.club_id != team.club_id and not isAdmin(caller, old.club_id)) return #Err("Original club admin required") }; case null {} };
     let addsSeat = team.deleted_at_ms == null and (switch (prior) { case null true; case (?old) old.deleted_at_ms != null or old.club_id != team.club_id });
-    if (addsSeat) { switch (teamCapacityError(team.club_id, 1)) { case (?error) return #Err(error); case null {} } };
     if (team.club_id == "") {
       if (not (isGovernor(caller) or isNew or isPersonalTeamOwner(caller, team.id))) return #Err("Team owner required");
     } else if (not isAdmin(caller, team.club_id)) {
       return #Err("Club admin required");
     };
+    if (addsSeat) { switch (teamCapacityError(team.club_id, 1)) { case (?error) return #Err(error); case null {} } };
     bumpMembershipDiscovery();
     teams := teams.filter(func(t) = t.id != team.id);
     bumpMembershipDiscovery();

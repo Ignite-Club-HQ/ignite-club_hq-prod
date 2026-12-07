@@ -1,0 +1,64 @@
+# VetKeys costs and staged release
+
+## Evidence from DEV and PROD source
+
+The reviewed DEV (`main`, `7b820b32a`) and PROD (`prod`, `878b91456`) sources contain the same core encryption paths. Runtime settings and authority pins determine which paths are active. The existing PROD shared-chat release uses per-thread keys with authorized cache reuse. DEV additionally has account-wrapped DMs, portable copies for shared threads, names and photos, and the device-protected account recovery cache. The isolated versioned-audience rehearsal covers club display names and new club-wide gallery uploads. It leaves existing gallery photos and other media formats on their original readers. Public-key verification and authorization checks are excluded from paid derivation counts. [DEV baseline](dev-vetkeys-cost-baseline.md) · [PROD shared chat](prod-shared-chat.md)
+
+This candidate removes speculative DM page unlocks from the inbox and conversation prefetch. It checks authorization before unlocking the account key for a DM history wrap. In-app previews use previously unlocked keys after an authorized message read. DMs also require the matching conversation to be open. The notification list can look up the exact sender without unlocking its message body. Club-name reads request a shared key only after an authorized response contains matching shared ciphertext. An authorized legacy name remains readable when no shared copy exists. Existing native push previews use their separate delivery path. The changes retain historical formats and the existing activation controls.
+
+Disposable DEV and PROD-configured replicas passed encrypted DM history, participant checks, revocation and shared-chat checks. The DEV rehearsal also passed versioned name and gallery authorization, independent epochs and stale-write rejection. These results use synthetic accounts and local replicas.
+
+## Monthly USD sensitivity by plan
+
+The typical synthetic trace models 150 active accounts across ten active teams. The table scales recurring derivations and egress with active teams and splits the model's US$160–180 monthly engine budget across 25 clubs. The upgrade column doubles the engine budget with the same occupancy. Those budgets are assumptions from the existing replay and the upgrade sensitivity, with no provider quote. Use the commands below with Node.js 24 to vary activity, engine budget and occupancy. Annual revenue is the upfront catalog price divided by 12. Infrastructure contribution subtracts the modeled costs for existing DM and PII paths from revenue. Figures exclude payment or store fees, taxes, labor and unmetered infrastructure. Treat the partial cost as a lower-scope estimate.
+
+| Plan | Active teams | Monthly revenue | Annual revenue / month | Existing DM + PII cost | 50% active teams | Upgraded engine | Monthly contribution | Annual contribution / month |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ignite Free | 1 | 0.00 | 0.00 | 13.83–14.68 | 13.83–14.68 | 20.23–21.88 | -14.68–-13.83 | -14.68–-13.83 |
+| Team Pro | 1 | 15.00 | 13.25 | 13.83–14.68 | 13.83–14.68 | 20.23–21.88 | 0.32–1.17 | -1.43–-0.58 |
+| Team Football Pro | 1 | 20.00 | 18.25 | 13.83–14.68 | 13.83–14.68 | 20.23–21.88 | 5.32–6.17 | 3.57–4.42 |
+| Ignite Pro Bronze | 3 | 45.00 | 41.58 | 28.69–29.65 | 21.26–22.17 | 35.09–36.85 | 15.35–16.31 | 11.93–12.89 |
+| Ignite Pro Silver | 5 | 65.00 | 58.25 | 43.55–44.62 | 28.69–29.65 | 49.95–51.82 | 20.38–21.45 | 13.63–14.70 |
+| Ignite Pro Gold | 10 | 110.00 | 99.92 | 80.69–82.03 | 43.55–44.62 | 87.09–89.23 | 27.97–29.31 | 17.89–19.23 |
+| Ignite Pro Platinum | 20 | 210.00 | 191.58 | 154.98–156.86 | 80.69–82.03 | 161.38–164.06 | 53.14–55.02 | 34.72–36.60 |
+| Ignite Pro Platinum + 5 seats | 25 | 260.00 | 241.58 | 192.13–194.28 | 102.98–104.48 | 198.53–201.48 | 65.72–67.87 | 47.30–49.45 |
+| Ignite Football Pro Bronze | 3 | 60.00 | 54.08 | 28.69–29.65 | 21.26–22.17 | 35.09–36.85 | 30.35–31.31 | 24.43–25.39 |
+| Ignite Football Pro Silver | 5 | 85.00 | 74.92 | 43.55–44.62 | 28.69–29.65 | 49.95–51.82 | 40.38–41.45 | 30.30–31.37 |
+| Ignite Football Pro Gold | 10 | 140.00 | 124.92 | 80.69–82.03 | 43.55–44.62 | 87.09–89.23 | 57.97–59.31 | 42.89–44.23 |
+| Ignite Football Pro Platinum | 20 | 260.00 | 233.25 | 154.98–156.86 | 80.69–82.03 | 161.38–164.06 | 103.14–105.02 | 76.39–78.27 |
+| Ignite Football Pro Platinum + 5 seats | 25 | 335.00 | 308.25 | 192.13–194.28 | 102.98–104.48 | 198.53–201.48 | 140.72–142.87 | 113.97–116.12 |
+
+One-team plans have the same modeled activity because there are no measured usage differences by subscription. The catalog media limits are 250 MiB on Free, 1 GiB for a team subscription and 3 GiB for a club subscription. The model applies the same egress assumption per active team across plans. A Team plan's revenue applies to one team, and the model counts one share of hosting when it is the only paid team. The base Club tiers use 3, 5, 10 and 20 active teams, with five additional paid teams shown for each Platinum product. Football subscriptions add product capabilities without evidence of a separate vetKeys tariff.
+
+## Cost by feature
+
+| Feature | What the model or meter can attribute |
+| --- | --- |
+| DMs | Synthetic baseline has 298 paid requests per typical ten-team club using the earlier native cache with portable PII. DEV steady recovery moves DM cost into its own account recovery bin. The DEV meter has a direct-message bin. |
+| Team chat | Included in shared-thread activity forecasts. Actual team-only count unavailable in the current shared-thread bin. |
+| Club and group chat | Included in the same shared-thread bin. An actual count split by team, club and group scope requires additional authoritative meter labels. |
+| Photos | The earlier native cache with portable PII models 114 club-photo requests. DEV steady recovery combines some photo and name requests in the PII recovery bin. Club photos have their own paid meter bin. |
+| Adult names | Shared club-name requests are measured together. The earlier synthetic model includes 162 shared name and 150 individual name calls, across name types. A separate adult-name figure is unavailable. |
+| Child names | Individual and scoped name meter bins are shared with other names. A separate child-name figure is unavailable. |
+| Other encrypted media and records | Separate meter bins exist. Actual costs and a synthetic workload for these records are unavailable. |
+
+For the same typical ten-team club, the earlier replay models 2,118 paid calls with existing DM and PII paths, 788 in the first month of portable recovery and 263 in a steady recovery month. Its future versioned migration forecast models 130 calls across all chat types using shared recovery. At the modeled rate of about US$0.035 per call, the ten-team direct monthly costs including hosting and egress are US$80.69–82.03 for the existing paths, US$34.04–35.38 in the first recovery month, US$15.63–16.97 with steady recovery and US$10.96–12.30 after full migration. The future scenario still exceeds the 94-call budget in the earlier brief. Those rates and counts cannot establish realized savings. A 30-day meter readback and isolated provider debit for that same UTC window are required. The existing cohort counts activity by verified pilot member across the two pinned DEV relays and includes unresolved and unsettled requests conservatively. It cannot assign shared recovery to individual features or establish a club's own share of cross-club activity. Bind the exported cohort to its verified plan using an operator record for the same dates. Keep user, device and record identifiers outside the workbook.
+
+```sh
+node scripts/opencloud/vetkeys-profitability.mjs
+node scripts/opencloud/vetkeys-profitability.mjs --active-share=0.5 --clubs-per-engine=12 --engine-multiplier=2 --usage=busy
+node scripts/opencloud/vetkeys-profitability.mjs --meter=dev-meter.json --bill=settled-debit.json
+node --test scripts/vetkeys-profitability.test.mjs scripts/opencloud/{simulate-vetkeys-cost,dev-vetkeys-cost-readback}.test.mjs
+```
+
+The bill input requires `startUtc`, `days` (30), `currency` (`USD`), `settledVetKeysUsd` and a non-sensitive `evidence` reference. First isolate settled key charges from top-ups, other requests and overhead. Record any currency conversion in the evidence. The report exposes an observed rate only for fully attributed and settled submissions. None were available for this report.
+
+## DEV acceptance and release sequence
+
+1. Validate the two branches independently. For subscription enforcement, exercise actual ICP and Supabase DEV writes through create, duplicate, restore, rollover, import and the plugin/API. Use Free, Team Pro, each club tier, expiry, active trials, overrides and an already over-limit club. Confirm the app links administrators to club upgrade and that restoring a whole club respects capacity when teams are included. Keep the Supabase migration under the project's DEV and PROD migration approval workflow.
+2. Validate the paid-free preview path against the existing DEV candidate. With two Internet Identity accounts on physical iOS, Android and web, test offline peer delivery, opening a cold history, cached preview, busy inbox, sign-out, account switch, delegation renewal, reinstall, reapproval and expired or corrupt recovery. Check email and older native clients. Verify that removed or blocked accounts cannot fetch newly authorized content, and that surviving members can decrypt their earlier history. Capture aggregate paid derivation counts before and after each scenario.
+3. Rehearse upgraded readers before any versioned writes. Use the same authority pins and recorded vetKD key name. Validate that each new record is version-tagged and bound to the current membership generation. Confirm existing ciphertext remains readable through its original authority. Rehearse account deletion, membership rotation, unsupported devices and recovery when the roster manager is offline. Record any individual-name fallback where an authorized shared copy is absent. Leave old-client writers compatible until all supported clients can read and write the new formats.
+4. Measure the current and candidate paths on the verified DEV cohort and reconcile settled charges. Keep onboarding and migration activity separate from steady state. Review engine tenancy, storage and bandwidth alongside the key charges.
+5. Prepare PROD from verified artifacts with previous client assets, exact canister module hashes, key authority readbacks and a recovery checkpoint. Obtain explicit release approval after the DEV and financial evidence is complete. Apply readers first, verify existing history on both groups, then permit new writes in a limited cohort. Keep historical readers through rollback. If a reader fails, stop new writes and restore the previously verified assets while retaining a reader for any new ciphertext. If the quota trigger causes an entitlement regression, use an approved forward migration that removes the trigger and check subscription and team inventory before reopening writes. Never reinstall an encryption authority as a rollback.
+
+Live DEV, physical devices, production migration of existing media, cross-scope cost attribution and provider billing remain open.

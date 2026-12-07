@@ -56,6 +56,18 @@ export class EncryptedScreenSession {
     if (this.snapshot.phase === "ready" && !this.pagedOlder &&
         this.snapshot.messages.length <= DM_PAGE_SIZE && !this.transport.usedTrustedDeviceHistory?.()) return this.lastReadAt;
   }
+  async readAlertPreview(id: string) {
+    if (this.closed || this.snapshot.phase !== "ready") return undefined;
+    const revision = this.revision;
+    try {
+      const message = await this.transport.findPreview(id);
+      if (!this.closed && revision === this.revision) return message;
+    } catch (error) {
+      if (!this.closed && revision === this.revision && error instanceof DmAccessError) this.fail(error);
+      throw error;
+    }
+  }
+
   canScheduleAccountDm(): boolean { return !this.closed && this.transport.canScheduleAccountDm(); }
 
   async scheduleAccountDm(id: string, body: string, when: bigint, replyTo?: string) {

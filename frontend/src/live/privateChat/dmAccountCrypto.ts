@@ -1,5 +1,4 @@
 import type { Principal } from '@icp-sdk/core/principal';
-import type { VetKey } from '@icp-sdk/vetkeys';
 import type { _SERVICE } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { createEncryptedAudience, openEncryptedAudience, type EncryptedContentRecord } from '../accountEncryptionContent';
 import { unwrapCandid, type ActorCalls } from '../features/candid';
@@ -84,9 +83,9 @@ export class DmAccountCrypto {
     return pending;
   }
 
-  private async openSignedIn(generation: number, row: Wrap, alreadyUnlocked?: VetKey) {
+  private async openSignedIn(generation: number, row: Wrap) {
     if (row.account !== this.principal.toText() || row.generation !== 1n) throw new Error('DM recipient changed');
-    const key = alreadyUnlocked ?? await this.signIn.unlock();
+    const key = await this.signIn.unlock();
     this.active(generation);
     return openEncryptedAudience(this.scope(4, row.epoch), row, Uint8Array.from(row.ciphertext), key);
   }
@@ -146,6 +145,18 @@ export class DmAccountCrypto {
     return withEpoch(current.epoch, ciphertext);
   }
 
+  async decryptCached(record: EncryptedContentRecord, ciphertext: Uint8Array): Promise<Uint8Array | undefined> {
+    const header = dmAudienceRecord(ciphertext);
+    // Trusted-device history requires a device check and stays available in the conversation view.
+    if (header?.version !== 4) return undefined;
+    const slot = `4:${header.epoch}`;
+    const pending = this.keys.get(slot);
+    if (!pending) return undefined;
+    const cipher = await pending;
+    const plaintext = await cipher.decrypt(record, ciphertext.subarray(16));
+    if (this.keys.get(slot) === pending) return plaintext;
+  }
+
   async decrypt(record: EncryptedContentRecord, ciphertext: Uint8Array, expected?: Version): Promise<Uint8Array> {
     const header = dmAudienceRecord(ciphertext);
     if (!header || (expected && header.version !== expected)) throw new Error('Invalid account-encrypted DM');
@@ -155,16 +166,13 @@ export class DmAccountCrypto {
     const cipher = await this.remember(version, epoch, async () => {
       const wrap = device ? this.service.read_dm_account_audience(this.id, epoch, [record.id])
         : this.service.read_dm_sign_in_audience(this.id, epoch, [record.id]);
-      // The transport already received this record from an authorized read.
-      // Start the account unlock alongside the participant's wrap lookup.
-      const accountKey = device ? undefined : this.signIn.unlock();
-      const [row, key] = await Promise.all([wrap.then(reply => {
-        if ('Err' in reply) throw new DmAccessError(`Read DM history key failed: ${reply.Err}`);
-        return reply.Ok;
-      }), accountKey]);
+      // Authorize the participant's wrap before paying to unlock their account key.
+      const reply = await wrap;
+      if ('Err' in reply) throw new DmAccessError(`Read DM history key failed: ${reply.Err}`);
+      const row = reply.Ok;
       if (row.epoch !== epoch) throw new Error('DM audience changed');
       this.active(generation);
-      return device ? this.openLegacy(generation, row, device) : this.openSignedIn(generation, row, key);
+      return device ? this.openLegacy(generation, row, device) : this.openSignedIn(generation, row);
     });
     this.active(generation);
     const plaintext = await cipher.decrypt(record, ciphertext.subarray(16));

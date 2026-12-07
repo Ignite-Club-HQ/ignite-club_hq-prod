@@ -8,6 +8,8 @@ export class DmKeyCache<T> {
     return this.entries.get(conversation) === promise;
   }
 
+  peek(conversation: string): Promise<T> | undefined { return this.entries.get(conversation); }
+
   get(conversation: string, load: () => Promise<T>): Promise<T> {
     const existing = this.entries.get(conversation);
     if (existing) {
