@@ -142,6 +142,12 @@
       "sha256": "22b4c7d32d4fe22cf406166d3363e8cdc2cb0d65c443ad5afd47849f7a773cc5",
       "finding": "AlterObjectSchemaStmt: not a structural release statement",
       "occurrences": 1
+    },
+    {
+      "file": "20261207030000_enforce_club_team_allowance.sql",
+      "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3",
+      "finding": "public.club_team_allowance_locks: explicit service_role grant required in the same migration",
+      "occurrences": 1
     }
   ]
 }

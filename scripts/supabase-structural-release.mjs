@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { auditAuthMigrationPlan } from './auth-release-preflight.mjs';
 import { readSafeInputs, planSafeStaging } from './supabase-safe-staging.mjs';
 import { planSafeApply } from './supabase-safe-apply.mjs';
+import { assertTeamAllowanceCatalog, TEAM_ALLOWANCE_FILE, teamAllowanceCatalogSql } from './club-team-allowance-preflight.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_REF = 'yabcfiuntwqjwvschnji';
@@ -184,6 +185,16 @@ function readStaffAttendanceCatalog(connection) {
   }));
 }
 
+function readTeamAllowanceCatalog(connection, installed) {
+  const catalog = JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', teamAllowanceCatalogSql], {
+    releaseStage: installed ? 'club team allowance readback' : 'read-only club team allowance preflight',
+    env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD,
+      PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=2000' },
+  }));
+  assertTeamAllowanceCatalog(catalog, installed);
+  return catalog;
+}
+
 export function checkStaffAttendanceCatalog(catalog, installed) {
   if (catalog?.rsvpsPresent !== true || catalog.rsvpsRls !== true ||
       catalog.pointsIncrementPresent !== true || !Array.isArray(catalog.triggers) ||
@@ -300,14 +311,31 @@ async function main() {
       save();
       checkStaffAttendanceCatalog(report.staffAttendancePreflight, false);
     }
+    if (apply.some(item => item.file === TEAM_ALLOWANCE_FILE)) {
+      report.teamAllowancePreflight = readTeamAllowanceCatalog(connection, false);
+      save();
+    }
     for (const item of apply) {
       // One transaction per approved file: its exact SQL plus its own truthful ledger row.
-      const sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
+      let sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
+      if (item.file === TEAM_ALLOWANCE_FILE) {
+        sql += `DO $check_team_allowance$
+        BEGIN
+          IF ((${teamAllowanceCatalogSql})->'allowanceProtected') IS DISTINCT FROM 'true'::jsonb THEN
+            RAISE EXCEPTION 'Club team allowance permissions or trigger did not match';
+          END IF;
+        END $check_team_allowance$;\n`;
+      }
       run('psql', [connection, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-q'], {
         releaseStage: `approved migration ${item.file}`,
         input: sql, env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c statement_timeout=60000 -c lock_timeout=5000' },
       });
       report.applied = [...(report.applied || []), item.file]; save();
+      if (item.file === TEAM_ALLOWANCE_FILE) {
+        report.teamAllowanceReadback = readTeamAllowanceCatalog(connection, true);
+        save();
+        console.log('Club team allowance trigger, private locks and migration ledger verified.');
+      }
       if (item.file === STAFF_GAME_RSVP_POINTS_FILE) {
         report.staffAttendanceReadback = readStaffAttendanceCatalog(connection);
         save();

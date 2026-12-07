@@ -427,8 +427,8 @@
     {
       "file": "20261207030000_enforce_club_team_allowance.sql",
       "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3",
-      "disposition": "hold",
-      "reason": "Club seat enforcement passed disposable PostgreSQL checks. Hold for live DEV verification, production catalog review and explicit release approval."
+      "disposition": "candidate",
+      "reason": "Owner requested production release after testing. Exact DDL and authorization passed the hosted DEV rollback rehearsal; PROD catalog matched including legacy pricing compatibility. GitHub Actions run 47771810065."
     }
   ]
 }

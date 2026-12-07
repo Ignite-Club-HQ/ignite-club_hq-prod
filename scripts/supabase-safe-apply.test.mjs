@@ -9,6 +9,7 @@ import { planSafeApply } from './supabase-safe-apply.mjs';
 import { planSafeStaging, readSafeInputs, SAFE_TARGET } from './supabase-safe-staging.mjs';
 import { approvedEmailPushSource, competitionUploadDependencies, PHOTO_COMMENT_NOTICE_FILE,
   publishEmailPushFunctions, STAFF_GAME_RSVP_POINTS_FILE } from './supabase-structural-release.mjs';
+import { assertTeamAllowanceCatalog, TEAM_ALLOWANCE_FILE } from './club-team-allowance-preflight.mjs';
 
 const digest = t => createHash('sha256').update(t).digest('hex');
 const a = '20261104000000_safe.sql', b = '20261104000001_held.sql';
@@ -79,6 +80,7 @@ const APPROVED_FILES = [
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
   PHOTO_COMMENT_NOTICE_FILE,
   STAFF_GAME_RSVP_POINTS_FILE,
+  TEAM_ALLOWANCE_FILE,
 ].sort();
 
 function realRelease() {
@@ -135,16 +137,21 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
   const catalog = { rsvpsPresent: true, rsvpsRls: true, pointsIncrementPresent: true, triggers: [] };
   const readback = { ...catalog, triggers: [{ name: 'award_staff_game_rsvp_points',
     schema: 'public', function: 'award_staff_game_rsvp_points', enabled: 'O', events: 29, writesStaffAttendance: true }] };
+  const seats = { missing: [], clubIdIsKey: true, subscriptionClubIsKey: true, pricingVersionPresent: false,
+    allowanceObjectsPresent: false, migrationRecorded: false, allowanceProtected: false };
+  const appliedSeats = { ...seats, allowanceObjectsPresent: true, migrationRecorded: true, allowanceProtected: true };
   try {
     writeFileSync(path.join(temp, 'psql'), [
       '#!/bin/sh',
       'for a in "$@"; do',
       `  case "$a" in *competition-upload-dependency-preflight*) printf '%s' '${JSON.stringify(competitionUploadDependencies.map((_, id) => ({ id, exists: true })))}'; exit 0;; esac`,
       `  case "$a" in *staff-attendance-catalog*) if [ -f "$SAFE_TEST_LOG.attendance" ]; then printf '%s' '${JSON.stringify(readback)}'; else printf '%s' '${JSON.stringify(catalog)}'; fi; exit 0;; esac`,
+      `  case "$a" in *club-team-allowance-catalog*) if [ -f "$SAFE_TEST_LOG.seats" ]; then printf '%s' '${JSON.stringify(appliedSeats)}'; else printf '%s' '${JSON.stringify(seats)}'; fi; exit 0;; esac`,
       '  if [ "$a" = "--single-transaction" ]; then',
       '    printf "\\n=== WRITE ===\\n" >> "$SAFE_TEST_LOG"',
       '    cat >> "$SAFE_TEST_LOG"',
       '    if grep -q "CREATE TRIGGER award_staff_game_rsvp_points" "$SAFE_TEST_LOG"; then touch "$SAFE_TEST_LOG.attendance"; fi',
+      '    if grep -q "DO \\$check_team_allowance" "$SAFE_TEST_LOG"; then touch "$SAFE_TEST_LOG.seats"; fi',
       '    exit 0',
       '  fi',
       'done',
@@ -164,6 +171,8 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
     assert.deepEqual(report.apply, APPROVED_FILES);
     assert.deepEqual(report.applied, APPROVED_FILES);
     assert.deepEqual(report.alreadyApplied, []);
+    assert.deepEqual(report.teamAllowancePreflight, seats);
+    assert.deepEqual(report.teamAllowanceReadback, appliedSeats);
     assert.equal(report.dataCopy, false);
     const input = readSafeInputs(process.cwd());
     assert.deepEqual(report.held, input.manifest.sources
@@ -190,7 +199,6 @@ for (const file of [
   '20261121225522_160f9101-5bfe-46cc-9f5d-f8de60ed0cac.sql',
   '20261203091622_801bec81-e9be-4e95-b287-e11da9e9f8a5.sql',
   '20261203093334_c1e1d98a-cb17-41b6-98b5-1df0df015fd8.sql',
-  '20261207030000_enforce_club_team_allowance.sql',
 ]) {
   test(`DEV migration remains fingerprinted and held, even with an attempted approval: ${file}`, () => {
     const input = readSafeInputs(process.cwd());
@@ -202,6 +210,16 @@ for (const file of [
       stage, input.files, []), /held original cannot be approved/);
   });
 }
+
+test('seat rollout accepts the legacy production schema and requires verified protections after install', () => {
+  const catalog = { missing: [], clubIdIsKey: true, subscriptionClubIsKey: true, pricingVersionPresent: false,
+    allowanceObjectsPresent: false, migrationRecorded: false, allowanceProtected: false };
+  assert.doesNotThrow(() => assertTeamAllowanceCatalog(catalog));
+  assert.throws(() => assertTeamAllowanceCatalog({ ...catalog, missing: ['teams.deleted_at'] }), /dependencies/);
+  const installed = { ...catalog, allowanceObjectsPresent: true, migrationRecorded: true };
+  assert.throws(() => assertTeamAllowanceCatalog(installed, true), /dependencies/);
+  assert.doesNotThrow(() => assertTeamAllowanceCatalog({ ...installed, allowanceProtected: true }, true));
+});
 
 test('email push deployment is bound to the approved source and requires the exact migration on PROD', () => {
   const { files: sources } = readSafeInputs(process.cwd());

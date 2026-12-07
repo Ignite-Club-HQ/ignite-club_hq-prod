@@ -24,6 +24,7 @@ const APPROVED_FILES = [
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
   '20261204060000_notify_photo_comment_reactions.sql',
   '20261204074000_staff_game_rsvp_points.sql',
+  '20261207030000_enforce_club_team_allowance.sql',
 ];
 
 /** Offline consistency only. An empty ledger makes no claim about target history. */
