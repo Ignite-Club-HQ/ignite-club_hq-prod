@@ -4,6 +4,7 @@ import { formatDistanceToNow, parseISO } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { SwipeableNotificationCard } from "@/components/SwipeableNotificationCard";
 import { useNotificationIcon } from "@/components/NotificationIcon";
+import type { IcpSubstitutionNotice } from "@/live/icpForegroundAlertPreview";
 
 export interface NotificationListItem {
   id: string;
@@ -12,6 +13,7 @@ export interface NotificationListItem {
   read: boolean;
   created_at: string;
   related_id: string | null;
+  substitution?: IcpSubstitutionNotice;
 }
 
 const EVENT_LINK_NOTIFICATION_TYPES = [
@@ -86,7 +88,7 @@ export function NotificationListCard({
         <NotificationIconWrapper type={notification.type} isRead={notification.read} message={notification.message} />
         <div className="flex-1 min-w-0">
           <p className={isEarlier ? "text-sm text-muted-foreground" : "text-sm"}>
-            <NotificationMessageText message={notification.message} />
+            <NotificationMessageText message={notification.message} substitution={notification.substitution} />
             {EVENT_LINK_NOTIFICATION_TYPES.includes(notification.type) && notification.related_id && (
               <Button
                 variant="link"
