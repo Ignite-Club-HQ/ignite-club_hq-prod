@@ -33,7 +33,7 @@ describe('ICP notification presentation boundaries', () => {
     expect(body).not.toMatch(/parent|player|team admin/);
   });
   it.each([
-    ['event_invite', 'event'], ['event_cancelled', 'event'], ['event_updated', 'event'], ['event_note', 'event'],
+    ['event_invite', 'event'], ['event_cancelled', 'event'], ['event_updated', 'event'], ['rsvp_update', 'event'], ['rsvp_updated', 'event'], ['event_note', 'event'],
     ['event_reminder', 'event'], ['duty_assigned', 'event'], ['duty_completed', 'event'], ['duty_reminder', 'event'],
     ['event_points_reminder', 'event'], ['pitch_board_substitution', 'event'], ['photo_prompt_reminder', 'media'],
     ['club_invite', 'membership'], ['team_invite', 'membership'], ['membership_removed', 'membership'],

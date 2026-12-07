@@ -793,11 +793,11 @@ export function AppHeader() {
     queryFn: async () => {
       if (!user?.id || !activeClubFilter) return 0;
       if (resolveAuthBackend() === "icp") {
-        const { listLiveInbox } = await import("@/live/features/notifications");
+        const { listLiveInboxRows } = await import("@/live/features/notifications");
         const { withFeatureBackend } = await import("@/live/featureRouter");
         const inbox = await withFeatureBackend("notifications", {
           supabase: async () => [] as any[],
-          icp: async (ctx) => listLiveInbox(ctx, user.id, activeClubFilter, 500),
+          icp: async (ctx) => listLiveInboxRows(ctx, user.id, activeClubFilter, 500),
         }, acrossLists);
         return (inbox as any[]).filter((n) => !n.read).length;
       }

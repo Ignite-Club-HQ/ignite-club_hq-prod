@@ -19,8 +19,8 @@ describe('ICP notification club scope', () => {
     expect(await filterNotificationInboxScope([encrypted], 'club-a', resolve)).toEqual([encrypted]);
     expect(resolve).toHaveBeenCalledExactlyOnceWith('dm-conversation');
   });
-  it('resolves ordinary chat, mention and reply conversation scopes rather than comparing IDs to clubs', async () => {
-    const rows = ['message_chat', 'message_mention', 'message_reply'].map(kind => ({ club: 'team-chat', kind }));
+  it('resolves ordinary chat, mention, reply and reaction conversation scopes rather than comparing IDs to clubs', async () => {
+    const rows = ['message_chat', 'message_mention', 'message_reply', 'message_reaction'].map(kind => ({ club: 'team-chat', kind }));
     const resolve = vi.fn().mockResolvedValue(true);
     expect(await filterNotificationInboxScope(rows, 'club-a', resolve)).toEqual(rows);
     expect(resolve).toHaveBeenCalledTimes(1);

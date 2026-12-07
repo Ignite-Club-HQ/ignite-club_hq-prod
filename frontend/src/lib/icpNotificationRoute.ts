@@ -86,7 +86,7 @@ export async function getIcpNotificationRoute(
   notification: IcpNotificationRouteInput,
 ): Promise<string> {
   const { kind, relatedId, club, messageId } = notification;
-  if (kind === "message_chat" || kind === "message_mention" || kind === "message_reply") {
+  if (kind === "message_chat" || kind === "message_mention" || kind === "message_reply" || kind === "message_reaction") {
     const conversationId = club ?? relatedId;
     if (!conversationId) return "/messages";
     return resolveChatRoute(ctx, conversationId, messageId);

@@ -6,7 +6,7 @@ vi.mock('./domains', () => ({ connectLiveNotificationQueue: async () => ({ actor
 vi.mock('./notificationNames', () => ({ hydrateNotificationNames: mocks.hydrate }));
 vi.mock('./notificationInboxScope', () => ({ scopeNotificationInbox: mocks.scope }));
 vi.mock('@/lib/pushTokenHandover', () => ({ markSecurePushRegistered: vi.fn() }));
-import { getLiveNotification, listLiveInbox } from './features/notifications';
+import { getLiveNotification, listLiveInbox, listLiveInboxRows } from './features/notifications';
 
 const ctx = {} as FeatureBackendContext;
 const row = { id: 'alert-1', user: 'recipient', club: 'dm-1', kind: 'message_chat', body: 'private-name-reference\u001fTest',
@@ -33,6 +33,11 @@ describe('ICP notice reads', () => {
     expect({ ...notice, body: row.body }).toEqual(row);
     expect(mocks.list).toHaveBeenCalledWith('recipient', [], 500);
     expect(mocks.hydrate).toHaveBeenCalledWith(ctx, [row]);
+  });
+  it('reads inbox metadata without unlocking private names for badge and delivery recovery callers', async () => {
+    expect(await listLiveInboxRows(ctx, 'recipient', 'club-a')).toEqual([row]);
+    expect(mocks.scope).toHaveBeenCalledWith(ctx, [row], 'club-a');
+    expect(mocks.hydrate).not.toHaveBeenCalled();
   });
   it('uses the identical notice for single-row reads and the list', async () => {
     const single = await getLiveNotification(ctx, row.id);
