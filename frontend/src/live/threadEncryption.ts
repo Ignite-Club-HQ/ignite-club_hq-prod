@@ -166,7 +166,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     return key;
   })();
   const slot: KeySlot = { work };
-  if (dataKeys.size >= sessionKeyLimit) {
+  if (!portableKey && dataKeys.size >= sessionKeyLimit) {
     const oldest = dataKeys.keys().next().value;
     if (oldest !== undefined) {
       clearTimeout(dataKeys.get(oldest)?.expiry);

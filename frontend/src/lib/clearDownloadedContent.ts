@@ -5,9 +5,7 @@ import { forgetSavedQueryCopies } from './queryCachePersistence';
 import { clearMediaCache } from './mediaCache';
 import { clearClubTeamCache } from './clubTeamCache';
 
-/** Never sweep a namespace: auth, drafts and write receipts must survive.
- * Saved key copies are removed here — sign-out keeps them for speed, so this
- * explicit action is the user's way of taking them back. */
+/** Remove downloaded data and saved key copies while preserving auth, drafts and write receipts. */
 export async function clearDownloadedContent(): Promise<void> {
   clearAllMessageCaches();
   clearMessagesPageCache();

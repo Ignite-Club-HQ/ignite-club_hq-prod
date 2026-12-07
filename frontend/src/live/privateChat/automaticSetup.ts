@@ -83,7 +83,8 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain ||
     pii.canisterId.toText() !== target.canisterIds.pii_access_control) throw new Error("Encrypted DM authority changed");
   const delegation = activeDelegationId(identity);
-  if (keySessions.size && signInDelegation !== delegation) {
+  const cache = nativeChatKeyCache(ctx);
+  if ((signInKeys || cache) && keySessions.size && signInDelegation !== delegation) {
     const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
     const current = await getCurrentInternetIdentity();
     const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
@@ -94,7 +95,6 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
   let keys = keySessions.get(key);
   if (!keys) {
-    const cache = nativeChatKeyCache(ctx);
     keys = new VetKeysDmSession(authority, userId, pii.actor, cache && {
       cache,
       async authorize(conversation) {
