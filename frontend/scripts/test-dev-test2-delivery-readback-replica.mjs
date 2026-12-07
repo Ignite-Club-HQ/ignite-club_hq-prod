@@ -3,6 +3,7 @@
 // There is no network agent, real device token, push worker or live notification.
 // A PASS verifies the exact deployed-source authorization path in a replica,
 // NOT delivery to Test2's actual phone.
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 import assert from 'node:assert/strict';
 import { PocketIc, PocketIcServer } from '@dfinity/pic';
 import { Principal } from '@icp-sdk/core/principal';
@@ -206,6 +207,7 @@ try {
   c.setPrincipal(governor);
   ok(await c.remove_role_grant(test2, clubId, 'parent', [teamId]));
   const otherTeamId = '00000000-0000-4000-8000-000000001234';
+  ok(await c.save_club_subscription(bronzeClubSubscription(clubId)));
   ok(await c.save_team({ ...teamInput(), id: otherTeamId, name: 'Disposable unrelated team' }));
   ok(await c.add_role_grant(test2, clubId, 'parent', [otherTeamId]));
   c.setPrincipal(test2);

@@ -662,7 +662,6 @@ export default function MessagesPage() {
         userId: user!.id,
         cachedData,
         getPreviousConversations: () => queryClient.getQueryData<any[]>(["dm-conversations", user?.id]),
-        warmThreads: nativeDmInbox,
       });
     },
     // Fetch DMs in parallel with everything else; Pro gating happens at

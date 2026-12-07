@@ -1,8 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Principal } from '@icp-sdk/core/principal';
-const mocks = vi.hoisted(() => ({ profiles: vi.fn(), window: vi.fn() }));
+const mocks = vi.hoisted(() => ({ profiles: vi.fn(), sender: vi.fn() }));
 vi.mock('./features/identityAccessClient', () => ({ listLiveProfilesByIds: mocks.profiles }));
-vi.mock('./features/messaging', () => ({ getLiveMessageWindow: mocks.window }));
+vi.mock('./features/messaging', () => ({ readLiveMessageAlertSender: mocks.sender }));
 vi.mock('./contentRouting', () => ({ readContentInScope: (ctx: unknown, _feature: unknown, _scope: unknown, read: (c: unknown) => unknown) => read(ctx) }));
 import { hydrateNotificationNames } from './notificationNames';
 import { retirePrivateProfileSession } from './privateProfileSession';
@@ -19,13 +18,13 @@ describe('recipient-authorized ICP notification names', () => {
     expect(result[0].body).toBe('Paul Cranwell\u001fTest');
     expect(row.body).toBe(`${reference}\u001fTest`);
     expect(mocks.profiles).toHaveBeenCalledWith(ctx, [sender]);
-    expect(mocks.window).not.toHaveBeenCalled();
+    expect(mocks.sender).not.toHaveBeenCalled();
   });
   it('repairs display of old truncated references using the exact message sender', async () => {
-    mocks.window.mockResolvedValue({ messages: [{ id: row.idempotency_key, sender: Principal.fromText(sender) }] });
+    mocks.sender.mockResolvedValue(sender);
     const result = await hydrateNotificationNames(ctx, [{ ...row, body: `${reference.slice(0, 60)} · U12\u001fTest` }]);
     expect(result[0].body).toBe('Paul Cranwell · U12\u001fTest');
-    expect(mocks.window).toHaveBeenCalledWith(ctx, 'dm-1', 'msg-dm-1-1');
+    expect(mocks.sender).toHaveBeenCalledWith(ctx, 'dm-1', 'msg-dm-1-1');
   });
   it('never displays a private reference when authorized name reads fail', async () => {
     mocks.profiles.mockRejectedValue(new Error('denied'));

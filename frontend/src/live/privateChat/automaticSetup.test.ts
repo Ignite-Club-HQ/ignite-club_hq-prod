@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearDmSession, invalidateDmConversation, isNativeDmTarget, openEncryptedDm, warmRecentEncryptedDms } from "./automaticSetup";
+import { clearDmSession, invalidateDmConversation, isNativeDmTarget, openEncryptedDm, readEncryptedDmAlertMessage } from "./automaticSetup";
 import { encryptedDmMailbox } from "./encryptedPreviewMemory";
 import type { IcpTargetConfig } from "../targetRegistry";
 import type { EncryptedDmMessage } from "./vetkeysDmTransport";
 
 const wire = vi.hoisted(() => ({
-  prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
+  prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), findPreview: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
   selectTarget: null as IcpTargetConfig | null, piiConnections: vi.fn(),
   target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
     status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
@@ -21,6 +21,7 @@ vi.mock("./vetkeysDmTransport", () => ({
     send = wire.send;
     invalidate = wire.invalidate;
     readPage = wire.readPage;
+    findPreview = wire.findPreview;
   },
   DmAccessError: class extends Error {},
 }));
@@ -127,33 +128,21 @@ describe("encrypted DM sends across navigation", () => {
 describe("encrypted DM opens from the inbox", () => {
   afterEach(() => { clearDmSession(); vi.resetAllMocks(); vi.useRealTimers(); });
 
-  it("joins the prefetched page on tap and immediately shows its confirmed rows on reopen", async () => {
-    const reading = deferred<{ messages: EncryptedDmMessage[]; lastSequence: bigint }>();
-    wire.readPage.mockReturnValueOnce(reading.promise);
-    const mailbox = encryptedDmMailbox(wire.target, "alice");
-    const activity = [{ conversation_id: "dm-v2-1", last_message_at_ms: 200n, message_count: 1n }];
-    warmRecentEncryptedDms("alice", mailbox, activity);
-    warmRecentEncryptedDms("alice", mailbox, activity);
-    await vi.waitFor(() => expect(wire.readPage).toHaveBeenCalledOnce());
-
+  it("reads a message preview only while the matching conversation is open and unlocked", async () => {
+    await expect(readEncryptedDmAlertMessage("alice", "dm-v2-1", "first")).resolves.toBeUndefined();
     const opened = await openEncryptedDm("alice", "dm-v2-1");
-    const initialPage = opened.session.refreshOnOpen();
-    expect(wire.readPage).toHaveBeenCalledOnce();
-    reading.resolve({ messages: [receipt], lastSequence: 1n });
-    await initialPage;
-    opened.close();
+    await expect(readEncryptedDmAlertMessage("alice", "dm-v2-1", "first")).resolves.toBeUndefined();
+    expect(wire.findPreview).not.toHaveBeenCalled();
 
-    const reopened = await openEncryptedDm("alice", "dm-v2-1");
-    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [receipt] });
-    const revalidation = deferred<{ messages: EncryptedDmMessage[] }>();
-    wire.readPage.mockReturnValueOnce(revalidation.promise);
-    const refreshing = reopened.session.refreshOnOpen();
-    expect(reopened.session.getSnapshot().messages).toEqual([receipt]);
-    revalidation.resolve({ messages: [] });
-    await refreshing;
-    expect(reopened.session.getSnapshot()).toMatchObject({ phase: "ready", messages: [] });
-    expect(wire.readPage.mock.calls).toEqual([[{ latest: null }], [{ latest: null }]]);
-    reopened.close();
+    wire.readPage.mockResolvedValueOnce({ messages: [receipt], lastSequence: 1n });
+    await opened.session.refreshOnOpen();
+    wire.findPreview.mockResolvedValueOnce(receipt);
+    await expect(readEncryptedDmAlertMessage("alice", "dm-v2-1", "first")).resolves.toEqual(receipt);
+    await expect(readEncryptedDmAlertMessage("bob", "dm-v2-1", "first")).resolves.toBeUndefined();
+    await expect(readEncryptedDmAlertMessage("alice", "dm-v2-2", "first")).resolves.toBeUndefined();
+    opened.close();
+    await expect(readEncryptedDmAlertMessage("alice", "dm-v2-1", "first")).resolves.toBeUndefined();
+    expect(wire.findPreview).toHaveBeenCalledExactlyOnceWith("first");
   });
 
   it.each(["socket access change", "logout", "expiry"])("retires a retained page on %s", async reason => {

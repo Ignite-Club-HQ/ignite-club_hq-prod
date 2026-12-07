@@ -449,12 +449,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
 
   const { actor } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
   active();
-  // The legacy club key can overlap its ciphertext read outside OpenCloud DEV.
-  // DEV requests the paid key only for an authorized, returned shared copy.
   if (audience?.kind === 'app_admin') prewarmPiiVerificationKey(ctx);
-  const earlyClubKey = opencloudEnvironment() !== 'opencloud-dev' && audience?.kind === 'club' && field === FIELD && clubNameDisplaysActive(ctx.target) && missing.length <= 25 && new Set(missing).size === missing.length
-    ? Promise.resolve().then(() => fetchClubNameVetKey(ctx, missing, audience, active)).catch(() => undefined)
-    : undefined;
   const rows = await unwrapCandid(
     audience ? actor.get_private_profile_names_batch(missing, audience) : actor.get_encrypted_pii_batch(missing, field, "profile_display", "Read authorized personal details"),
     "Read private display names",
@@ -519,7 +514,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
       ? keyRead(individualRows.map(row => row.pii_id), 'Personal-name fallback', guard => fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: guard, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }), 20_000)
       : Promise.resolve(new Map<string, import('@icp-sdk/vetkeys').VetKey>()),
     clubRows.length && audience
-      ? (async () => (await earlyClubKey) ?? await fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active))()
+      ? fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)
       : undefined,
     adminRows.length && audience && adminGeneration
       ? keyRead(adminRows.map(row => row.pii_id), 'Shared admin-name key', guard => fetchAppAdminNameVetKey(ctx, adminRows.map(row => row.pii_id), audience, guard, adminGeneration), 120_000)

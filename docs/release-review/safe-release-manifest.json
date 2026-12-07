@@ -423,6 +423,12 @@
       "sha256": "985df5b8a9743ec12fb39d8c6777fc0fba2b407bf75ffed25eca697f30f9c7a2",
       "disposition": "candidate",
       "reason": "Promotes the DEV 10-point staff game RSVP rule with signed reversals that preserve ledger history."
+    },
+    {
+      "file": "20261207030000_enforce_club_team_allowance.sql",
+      "sha256": "9c9783f457708f58870f2904758f7268521f64c9c98789e425d3261976356b42",
+      "disposition": "hold",
+      "reason": "Club seat enforcement passed disposable PostgreSQL checks. Hold for live DEV verification, production catalog review and explicit release approval."
     }
   ]
 }

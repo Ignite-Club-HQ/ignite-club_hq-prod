@@ -17,6 +17,8 @@ export async function readUpgradeClubSubscription(clubId: string) {
       return {
         is_pro: row.is_pro || row.admin_pro_override,
         is_pro_football: row.is_pro_football || row.admin_pro_football_override,
+        admin_pro_override: row.admin_pro_override,
+        admin_pro_football_override: row.admin_pro_football_override,
         expires_at: row.expires_at_ms.length ? new Date(Number(row.expires_at_ms[0])).toISOString() : null,
         plan: row.plan || null,
         team_limit: row.team_limit.length ? Number(row.team_limit[0]) : null,

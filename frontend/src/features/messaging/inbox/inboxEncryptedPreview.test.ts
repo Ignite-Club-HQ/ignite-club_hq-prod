@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), warm: vi.fn(), roles: vi.fn(), candidates: vi.fn(), names: vi.fn() }));
+const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), roles: vi.fn(), candidates: vi.fn(), names: vi.fn() }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/profileCache", () => ({}));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "me" }) }) }));
@@ -12,7 +12,7 @@ vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: string, 
   handlers.icp({ target: { canisterIds: {} }, identity: { getPrincipal: () => ({ toText: () => "me" }) } }) }));
 vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: f.candidates }));
 vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: f.names, unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
-vi.mock("@/live/privateChat/automaticSetup", () => ({ isNativeDmTarget: () => true, warmRecentEncryptedDms: f.warm }));
+vi.mock("@/live/privateChat/automaticSetup", () => ({ isNativeDmTarget: () => true }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
 import { fetchIcpDirectConversations } from "./inboxPreviewSources";
 import { filterInboxDirectMessages } from "./inboxFilterPolicy";
@@ -43,16 +43,6 @@ describe("confirmed encrypted DM inbox rows", () => {
     expect(f.inbox).toHaveBeenCalledOnce();
     expect(f.recent).not.toHaveBeenCalled();
     expect(f.latest).not.toHaveBeenCalled();
-    expect(f.warm).not.toHaveBeenCalled();
-  });
-
-  it("lets the Messages inbox warm verified rows without awaiting the content", async () => {
-    f.warm.mockReturnValue(new Promise(() => undefined));
-    const rows = await fetchIcpDirectConversations("me", () => [], true);
-    expect(rows).toHaveLength(1);
-    expect(f.warm).toHaveBeenCalledWith("me", expect.stringContaining("me"), expect.arrayContaining([
-      expect.objectContaining({ conversation_id: "dm", message_count: 1n }),
-    ]));
   });
 
   it("starts shared-club roster reads before the encrypted DM directory responds", async () => {
@@ -102,7 +92,6 @@ describe("confirmed encrypted DM inbox rows", () => {
       retirePrivateProfileSession();
       return { Ok: [] };
     });
-    await expect(fetchIcpDirectConversations("me", () => [], true)).rejects.toThrow("Private profile session retired");
-    expect(f.warm).not.toHaveBeenCalled();
+    await expect(fetchIcpDirectConversations("me", () => [])).rejects.toThrow("Private profile session retired");
   });
 });
