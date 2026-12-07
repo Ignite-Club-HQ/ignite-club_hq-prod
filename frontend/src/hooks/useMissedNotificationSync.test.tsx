@@ -17,7 +17,13 @@ vi.mock("@/live/authBackendMode", () => ({
 }));
 
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_: string, h: { supabase: () => unknown; icp: (ctx: unknown) => unknown }) => icpMode ? h.icp({}) : h.supabase() }));
-vi.mock("@/live/features/notifications", () => ({ listLiveInbox: (...args: unknown[]) => listInbox(...args) }));
+vi.mock("@/live/features/notifications", async () => {
+  const { icpNotificationNotice } = await import("@/live/notificationText");
+  return {
+    listLiveInboxRows: (...args: unknown[]) => listInbox(...args),
+    readableNotification: (row: { body: string }) => ({ ...row, body: icpNotificationNotice(row) }),
+  };
+});
 
 import { useMissedNotificationSync } from "./useMissedNotificationSync";
 
@@ -243,6 +249,18 @@ describe.runIf(icpMode)("useMissedNotificationSync ICP boundary", () => {
     expect(Object.keys(shown).sort()).toEqual(["newest", "older"]);
     expect(Object.values(shown).every((timestamp: any) => timestamp >= syncStartedAt && timestamp <= syncStartedAt + 2_000)).toBe(true);
     expect(from).not.toHaveBeenCalled();
+  });
+
+  it("hides private title references and requester tokens in local alert text", async () => {
+    listInbox.mockResolvedValue([
+      { id: "chat", kind: "message_chat", body: "pii-display-name:reference\u001fPreview", read: false, created_at_ms: BigInt(Date.now() - 60_000) },
+      { id: "join", kind: "join_request", body: "{u:rrkah-fqaaa-aaaaa-aaaaq-cai} wants to join Ignite", read: false, created_at_ms: BigInt(Date.now() - 120_000) },
+    ]);
+    const { result } = renderHook(() => useMissedNotificationSync("principal-1"));
+    await manuallySync(result);
+    expect(showNotification.mock.calls.map((call) => call[1].body)).toEqual([
+      "Someone sent you a message", "Someone requested to join Ignite",
+    ]);
   });
 
   it("does not mark a canister inbox failure as synced and permits retry", async () => {

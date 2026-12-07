@@ -94,6 +94,22 @@ describe.runIf(supabaseMode)("notification repository — Supabase", () => {
     expect(fake.calls.some((call) => call.method === "or")).toBe(false);
   });
 
+  it("preserves the exact gallery reactor for the in-app profile lookup", async () => {
+    const comment = "caa840ab-ded0-4db3-b6ec-30c0a2f64ad5";
+    const actor = "6bf83078-3d5d-4716-8ec2-ffaab9bbb6ee";
+    const row = { id: "reaction", type: "comment_reaction", message: "Someone reacted to your gallery comment.",
+      user_id: "user-a", related_id: "photo-1", created_at: "2026-08-18T00:00:00Z", is_read: false };
+    const fake = fakeClient({ data: [
+      { ...row, dedupe_key: `photo-comment-reaction:${comment}:${actor}` },
+      { ...row, id: "missing-key", dedupe_key: `photo-comment-reaction:${actor}` },
+    ] });
+    const notices = await listNotifications("user-a", null, fake.client);
+    expect(notices.map(notice => notice.message)).toEqual([
+      `{u:${actor}} reacted to your gallery comment.`, row.message,
+    ]);
+    expect(fake.calls.find(call => call.method === "select")?.args[0]).toContain("dedupe_key");
+  });
+
   it("scopes lists to the active club while retaining only explicit global types", async () => {
     const fake = fakeClient({ data: [] });
     await listNotifications("user-a", scope, fake.client);

@@ -1,4 +1,5 @@
 import { acrossLists } from "@/live/featureScopes";
+import { supabaseNotificationMessage } from "@/features/notifications/notificationMessage";
 import { groupNotificationsByRead } from "@/features/notifications/notificationOrder";
 import { groupEarlyRsvpNotifications, type GroupedNotification } from "@/features/notifications/earlyRsvpNotificationGroups";
 import { deleteNotification as deleteInboxNotification, markNotificationRead, updateNotificationGroup } from "@/features/notifications/notificationRepository";
@@ -281,7 +282,7 @@ export default function NotificationsPage() {
         supabase: async () => {
           const { data, error } = await supabase
             .from("notifications")
-            .select("id, user_id, type, message, related_id, is_read, created_at, club_id")
+            .select("id, user_id, type, message, related_id, is_read, created_at, club_id, dedupe_key")
             .eq("user_id", user!.id)
             .order("created_at", { ascending: false })
             .limit(500); // Cap at 500 for performance
@@ -298,7 +299,7 @@ export default function NotificationsPage() {
           if (activeClubFilter) {
             rows = await filterClubScopedNotifications(rows, user!.id, activeClubFilter);
           }
-          return rows.map(n => ({ ...n, read: n.is_read })) as Notification[];
+          return rows.map(n => ({ ...n, message: supabaseNotificationMessage(n), read: n.is_read })) as Notification[];
         },
         icp: async (ctx) => {
           // Provisional mapping until verified against a deployed canister:

@@ -1,4 +1,5 @@
 import { acrossLists } from "@/live/featureScopes";
+import { supabaseNotificationMessage } from "./notificationMessage";
 import { groupNotificationsByRead } from "./notificationOrder";
 import { writeOnce } from "@/live/clubScope";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -54,7 +55,7 @@ export async function listNotifications(
     supabase: async () => {
       let query = client
         .from("notifications")
-        .select("id, user_id, type, message, related_id, is_read, created_at, club_id")
+        .select("id, user_id, type, message, related_id, is_read, created_at, club_id, dedupe_key")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(500);
@@ -65,7 +66,7 @@ export async function listNotifications(
         id: notification.id,
         user_id: notification.user_id,
         type: notification.type,
-        message: notification.message,
+        message: supabaseNotificationMessage(notification),
         related_id: notification.related_id,
         created_at: notification.created_at,
         read: notification.is_read,

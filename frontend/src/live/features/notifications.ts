@@ -104,7 +104,7 @@ export function toIcpSubstitutionNotice(row: IcpSubstitutionNotice): IcpSubstitu
  * trusted on its own. Inbox reads are update calls (not queries) because the
  * ownership check awaits that inter-canister lookup.
  */
-export async function listLiveInbox(
+export async function listLiveInboxRows(
   ctx: FeatureBackendContext,
   userId: string,
   clubId: string | null,
@@ -120,8 +120,12 @@ export async function listLiveInbox(
   const scoped = clubId
     ? await (await import('../notificationInboxScope')).scopeNotificationInbox(ctx, rows, clubId)
     : rows;
-  const recent = [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
-  return (await hydrateNotificationNames(ctx, recent)).map(readableNotification);
+  return [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
+}
+
+export async function listLiveInbox(ctx: FeatureBackendContext, userId: string, clubId: string | null, limit = 500) {
+  const rows = await listLiveInboxRows(ctx, userId, clubId, limit);
+  return (await hydrateNotificationNames(ctx, rows)).map(readableNotification);
 }
 
 export async function getLiveScheduleRefreshes(ctx: FeatureBackendContext, clubIds: string[]) {
@@ -176,7 +180,7 @@ async function mutateOwnedInbox(userId: string, clubId: string | null, action: '
   const { writeOnce } = await import('../clubScope');
   const rows = await withFeatureBackend('notifications', {
     supabase: async () => { throw new Error('ICP inbox required'); },
-    icp: ctx => listLiveInbox(ctx, userId, clubId, 500),
+    icp: ctx => listLiveInboxRows(ctx, userId, clubId, 500),
   }, acrossLists);
   const selected = rows.filter(row => action === 'delete' || !row.read);
   // Each ID resolves its actual queue and executes once. Failed writes never
