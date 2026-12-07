@@ -35,6 +35,16 @@ function clubScopeFilter(clubId: string): string {
   return `club_id.eq.${clubId},type.in.(${CROSS_CLUB_NOTIFICATION_TYPES.join(",")})`;
 }
 
+/** Each canister inbox row must be mutated through the queue that owns it. */
+export async function updateNotificationGroup(
+  ids: readonly string[],
+  update: (id: string) => Promise<unknown>,
+): Promise<void> {
+  const results = await Promise.allSettled(ids.map(id => update(id)));
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
 export async function listNotifications(
   userId: string,
   activeClubId: string | null,

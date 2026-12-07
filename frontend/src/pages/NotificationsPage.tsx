@@ -1,5 +1,7 @@
 import { acrossLists } from "@/live/featureScopes";
 import { groupNotificationsByRead } from "@/features/notifications/notificationOrder";
+import { groupEarlyRsvpNotifications, type GroupedNotification } from "@/features/notifications/earlyRsvpNotificationGroups";
+import { deleteNotification as deleteInboxNotification, markNotificationRead, updateNotificationGroup } from "@/features/notifications/notificationRepository";
 import { writeOnce } from "@/live/clubScope";
 import { useEffect, useCallback, useState, useRef } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
@@ -62,10 +64,8 @@ import { getLiveMiniLeague } from "@/live/features/miniLeagues";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import {
   clearLiveInbox,
-  deleteLiveNotification,
   listLiveInbox,
   markAllLiveNotificationsRead,
-  markLiveNotificationRead,
 } from "@/live/features/notifications";
 
 
@@ -115,6 +115,7 @@ interface Notification {
   user_id: string;
   type: string;
   club?: string | null;
+  club_id?: string | null;
   idempotency_key?: string | null;
   message: string;
   read: boolean;
@@ -333,7 +334,9 @@ export default function NotificationsPage() {
   // Split into unread (newest first) and earlier/read (newest first) BEFORE
   // paginating, so unread rows are never hidden behind the "load more" cut-off
   // (which made the bell show unread while the page showed only "Earlier").
-  const { unread: allUnread, read: allEarlier } = groupNotificationsByRead(notifications ?? []);
+  const { unread: allUnread, read: allEarlier } = groupNotificationsByRead(
+    groupEarlyRsvpNotifications(notifications ?? []),
+  );
   const unreadNotifications = allUnread;
   const earlierNotifications = allEarlier.slice(0, Math.max(0, displayCount - allUnread.length));
   const displayedNotifications = [...unreadNotifications, ...earlierNotifications];
@@ -373,7 +376,7 @@ export default function NotificationsPage() {
       return { count: rows.length, singleClubName };
     },
   });
-  const hasMore = (notifications?.length || 0) > displayCount;
+  const remainingCount = allEarlier.length - earlierNotifications.length;
 
   const loadMore = useCallback(() => {
     setDisplayCount(prev => prev + NOTIFICATIONS_PER_PAGE);
@@ -406,7 +409,7 @@ export default function NotificationsPage() {
           const newNotification: Notification = { ...raw, read: raw.is_read };
           queryClient.setQueriesData<Notification[]>(
             { queryKey: notificationListFamilyKey(user.id) },
-            (old) => old ? [newNotification, ...old] : [newNotification]
+            (old) => [newNotification, ...(old ?? []).filter(n => n.id !== newNotification.id)]
           );
           
           refreshUnreadCount();
@@ -453,37 +456,22 @@ export default function NotificationsPage() {
   }, [user, queryClient, refreshUnreadCount, useIcpLab]);
 
   const markAsRead = useMutation({
-    mutationFn: async (id: string) => {
-      if (useIcpLab) return id;
-
-      await withFeatureBackend("notifications", {
-        supabase: async () => {
-          const { error } = await supabase
-            .from("notifications")
-            .update({ is_read: true })
-            .eq("id", id);
-          if (error) throw error;
-        },
-        icp: async (ctx) => {
-          await markLiveNotificationRead(ctx, id);
-        },
-      }, writeOnce({ notificationId: id }));
-      return id;
+    mutationFn: async (ids: string[]) => {
+      if (!useIcpLab) await updateNotificationGroup(ids, id => markNotificationRead(id));
     },
-    onMutate: async (id) => {
-      // Optimistic update
+    onMutate: (ids) => {
+      const selected = new Set(ids);
       queryClient.setQueriesData<Notification[]>(
         { queryKey: notificationKeys.list(user?.id, activeClubFilter) },
-        (old) => old?.map(n => n.id === id ? { ...n, read: true } : n) || []
+        (old) => old?.map(n => selected.has(n.id) ? { ...n, read: true } : n) || []
       );
       // The header bell counts its own cached inbox; mark the row read there too.
       queryClient.setQueriesData<any[]>(
         { queryKey: notificationKeys.recent },
-        (old) => Array.isArray(old) ? old.map((n) => n?.id === id ? { ...n, is_read: true } : n) : old
+        (old) => Array.isArray(old) ? old.map(n => selected.has(n?.id) ? { ...n, is_read: true } : n) : old
       );
     },
-    onError: () => { invalidateNotificationSurfaces(queryClient); refreshUnreadCount(); },
-    onSuccess: () => {
+    onSettled: () => {
       invalidateNotificationSurfaces(queryClient);
       refreshUnreadCount();
     },
@@ -530,31 +518,18 @@ export default function NotificationsPage() {
 
 
   const deleteNotification = useMutation({
-    mutationFn: async (id: string) => {
-      if (useIcpLab) return id;
-
-      await withFeatureBackend("notifications", {
-        supabase: async () => {
-          const { error } = await supabase
-            .from("notifications")
-            .delete()
-            .eq("id", id);
-          if (error) throw error;
-        },
-        icp: async (ctx) => {
-          await deleteLiveNotification(ctx, id);
-        },
-      }, writeOnce({ notificationId: id }));
-      return id;
+    mutationFn: async (ids: string[]) => {
+      if (!useIcpLab) await updateNotificationGroup(ids, id => deleteInboxNotification(id));
     },
-    onMutate: async (id) => {
-      // Optimistic update - remove from list
+    onMutate: (ids) => {
+      const selected = new Set(ids);
       queryClient.setQueriesData<Notification[]>(
         { queryKey: notificationKeys.list(user?.id, activeClubFilter) },
-        (old) => old?.filter(n => n.id !== id) || []
+        (old) => old?.filter(n => !selected.has(n.id)) || []
       );
     },
-    onSuccess: () => {
+    onSettled: () => {
+      invalidateNotificationSurfaces(queryClient);
       refreshUnreadCount();
     },
   });
@@ -811,7 +786,7 @@ export default function NotificationsPage() {
     return true;
   };
 
-  const handleNotificationClick = async (notification: Notification) => {
+  const handleNotificationClick = async (notification: GroupedNotification<Notification>) => {
     // Every non-chat branch below navigates straight into club-owned content
     // (`/events/:id`, `/media?photo=…`, `/teams/:id`, `/clubs/:id`, …). Route
     // those through a club-scope-aware navigate: a bell tap is user-driven, so
@@ -826,7 +801,7 @@ export default function NotificationsPage() {
 
     // Mark as read first
     if (!notification.read) {
-      markAsRead.mutate(notification.id);
+      markAsRead.mutate(notification.groupIds ?? [notification.id]);
     }
 
     // Internet Identity: route via the on-chain notification fields.
@@ -1249,7 +1224,7 @@ export default function NotificationsPage() {
     return () => { active = false; if (openedNativeNotice.current === id) openedNativeNotice.current = undefined; };
   }, [noticeSearch, user?.id, routerNavigate]);
 
-  const unreadCount = notifications?.filter((n) => !n.read).length || 0;
+  const unreadCount = allUnread.length;
 
   return (
     <div 
@@ -1354,14 +1329,14 @@ export default function NotificationsPage() {
                   notification={notification}
                   variant="unread"
                   onClick={() => handleNotificationClick(notification)}
-                  onDelete={() => deleteNotification.mutate(notification.id)}
+                  onDelete={() => deleteNotification.mutate(notification.groupIds ?? [notification.id])}
                   onViewEvent={() => {
                     if (!notification.read) {
-                      markAsRead.mutate(notification.id);
+                      markAsRead.mutate([notification.id]);
                     }
                     navigate(`/events/${notification.related_id}`);
                   }}
-                  onMarkAsRead={() => markAsRead.mutate(notification.id)}
+                  onMarkAsRead={() => markAsRead.mutate(notification.groupIds ?? [notification.id])}
                   onApproveJoinRequest={() => approveRequest.mutate(notification.related_id!)}
                   onDenyJoinRequest={() => denyRequest.mutate(notification.related_id!)}
                   joinRequestActionsDisabled={approveRequest.isPending || denyRequest.isPending}
@@ -1382,14 +1357,14 @@ export default function NotificationsPage() {
                   notification={notification}
                   variant="earlier"
                   onClick={() => handleNotificationClick(notification)}
-                  onDelete={() => deleteNotification.mutate(notification.id)}
+                  onDelete={() => deleteNotification.mutate(notification.groupIds ?? [notification.id])}
                   onViewEvent={() => {
                     if (!notification.read) {
-                      markAsRead.mutate(notification.id);
+                      markAsRead.mutate([notification.id]);
                     }
                     navigate(`/events/${notification.related_id}`);
                   }}
-                  onMarkAsRead={() => markAsRead.mutate(notification.id)}
+                  onMarkAsRead={() => markAsRead.mutate(notification.groupIds ?? [notification.id])}
                   onApproveJoinRequest={() => approveRequest.mutate(notification.related_id!)}
                   onDenyJoinRequest={() => denyRequest.mutate(notification.related_id!)}
                   joinRequestActionsDisabled={approveRequest.isPending || denyRequest.isPending}
@@ -1398,13 +1373,13 @@ export default function NotificationsPage() {
             </section>
           )}
           
-          {hasMore && (
+          {remainingCount > 0 && (
             <Button
               variant="outline"
               className="w-full"
               onClick={loadMore}
             >
-              Load more ({(notifications?.length || 0) - displayCount} remaining)
+              Load more ({remainingCount} remaining)
             </Button>
           )}
         </div>
