@@ -264,6 +264,10 @@ export const idlFactory = ({ IDL }) => {
     'notification_id' : IDL.Text,
     'related_id' : IDL.Opt(IDL.Text),
   });
+  const ScheduledChatNoticeInput = IDL.Record({
+    'sealed' : IDL.Vec(Sealed),
+    'mentions' : IDL.Vec(IDL.Principal),
+  });
   const PreferencesInput = IDL.Record({
     'email_pitch_board_enabled' : IDL.Bool,
     'admin_enabled' : IDL.Bool,
@@ -720,6 +724,7 @@ export const idlFactory = ({ IDL }) => {
           IDL.Nat64,
           Recurrence,
           IDL.Opt(IDL.Nat64),
+          IDL.Opt(ScheduledChatNoticeInput),
         ],
         [ScheduledResult],
         [],
@@ -789,6 +794,7 @@ export const idlFactory = ({ IDL }) => {
           IDL.Opt(IDL.Nat64),
           IDL.Opt(Recurrence),
           IDL.Opt(IDL.Nat64),
+          IDL.Opt(ScheduledChatNoticeInput),
         ],
         [ScheduledResult],
         [],

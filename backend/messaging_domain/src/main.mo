@@ -1520,6 +1520,9 @@ persistent actor class Main(governorInit : Principal) = this {
       purgeDmAudiences(id);
       purgeDmSchedules(id);
     };
+    for ((key, notice) in pendingChatNotices.entries().toArray().values()) {
+      if (inDoomed(notice.conversation)) ignore pendingChatNotices.remove(key);
+    };
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = not inDoomed(c.id));
     direct_conversation_deletions := direct_conversation_deletions.filter(func(d) = not inDoomed(d.conversation_id));
@@ -1824,6 +1827,86 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  type PendingChatNotice = {
+    conversation : Text; sender : Principal; recipients : [Principal]; body : Text;
+    binding : Text; sealed : [NativeChatPreview.Sealed]; dmMessage : ?Text;
+    created : Nat64; nextAttempt : Nat64;
+  };
+  let pendingChatNotices : Map.Map<Text, PendingChatNotice>;
+
+  func removeChatNoticeParticipants(removed : Principal -> Bool) {
+    for ((key, notice) in pendingChatNotices.entries().toArray().values()) {
+      let recipients = notice.recipients.filter(func p = not removed(p));
+      if (removed(notice.sender) or recipients.size() == 0) {
+        ignore pendingChatNotices.remove(key);
+      } else if (recipients.size() != notice.recipients.size()) {
+        let sealed = notice.sealed.filter(func row = recipients.any(func p = p.toText() == row.recipient));
+        pendingChatNotices.add(key, { notice with recipients; sealed });
+      };
+    };
+    for ((key, preview) in dmScheduledPreviews.entries().toArray().values()) {
+      if (removed(preview.author) or removed(preview.peer)) ignore dmScheduledPreviews.remove(key);
+    };
+  };
+
+  func queueChatNotice(key : Text, conversation : Text, sender : Principal, recipients : [Principal],
+    body : Text, binding : Text, sealed : [NativeChatPreview.Sealed], dmMessage : ?Text) : async* () {
+    if (recipients.size() == 0 or pendingChatNotices.size() >= 2048 or pendingChatNotices.get(key) != null) return;
+    let created = nowMs();
+    pendingChatNotices.add(key, { conversation; sender; recipients; body; binding; sealed; dmMessage; created; nextAttempt = created });
+    ignore deliverChatNotice(key);
+  };
+
+  func deliverChatNotice(key : Text) : async () {
+    let ?notice = pendingChatNotices.get(key) else return;
+    let now = nowMs();
+    if (notice.nextAttempt > now) return;
+    if (now >= notice.created + 1_800_000 or removalReceiver.denied(notice.sender)) {
+      ignore pendingChatNotices.remove(key);
+      return;
+    };
+    let pending = { notice with nextAttempt = now + 30_000; sealed = if (now >= notice.created + 300_000) [] else notice.sealed };
+    pendingChatNotices.add(key, pending);
+    let ?queueId = notificationQueueCanister else return;
+    if (convFenced(notice.conversation) or not removalReceiver.enter(notice.sender)) return;
+    try {
+      let conversation = switch (pending.dmMessage) {
+        case (?_) dmPair(pending.sender, pending.conversation);
+        case null conversations.find(func c = c.id == pending.conversation and canAccessConversation(pending.sender, c.id));
+      };
+      let ?room = conversation else { ignore pendingChatNotices.remove(key); return };
+      let audience = chatAudience(room);
+      let recipients = pending.recipients.filter(func recipient = audience.any(func member = member == recipient) and
+        not isBlockedPair(pending.sender, recipient) and not removalReceiver.denied(recipient) and
+        not mutePreferences.any(func m = m.user == recipient and m.conversation_id == room.id and m.muted) and
+        (switch (pending.dmMessage) {
+          case (?messageId) switch (vetkeys_dm_threads.get(room.id)) {
+            case (?thread) switch (VetKeysDmStore.byId(thread, messageId)) {
+              case (?message) encryptedMessageVisible(recipient, room.id, message.created_at_ms);
+              case null false;
+            };
+            case null false;
+          };
+          case null true;
+        }));
+      if (recipients.size() == 0) { ignore pendingChatNotices.remove(key); return };
+      let queue : actor {
+        record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text };
+        record_chat_notify_batch_with_previews : shared (Text, Text, Text, Text, [Text], [Text], Text, [NativeChatPreview.Sealed]) -> async { #Ok : Nat16; #Err : Text };
+      } = actor(queueId.toText());
+      let users = recipients.map(Principal.toText);
+      let reply = if (pending.sealed.size() == 0) {
+        await (with timeout = 12) queue.record_chat_notify_batch(key, room.id, pending.sender.toText(), pending.body, users, [])
+      } else {
+        await (with timeout = 12) queue.record_chat_notify_batch_with_previews(key, room.id, pending.sender.toText(), pending.body, users, [], pending.binding, pending.sealed)
+      };
+      switch (reply) {
+        case (#Ok(_)) { if (notificationQueueCanister == ?queueId and pendingChatNotices.get(key) == ?pending) ignore pendingChatNotices.remove(key) };
+        case (#Err(_)) {};
+      };
+    } catch (_) {} finally { removalReceiver.leave(notice.sender) };
+  };
+
   public shared ({ caller }) func plan_native_chat_preview(conversation_id : Text) : async [NativeChatPreview.Target] {
     if (caller == Principal.anonymous() or not valid(conversation_id) or not removalReceiver.enter(caller)) return [];
     try {
@@ -1856,56 +1939,27 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func fanOutChatNotifyWithMentions(msg : Types.Message, encryptedMentions : [Principal], previews : [NativeChatPreview.Sealed]) : async () {
-    if (not removalReceiver.enter(msg.sender)) throw Error.reject("Account removal fenced or operation capacity reached");
-    try {
-    switch (notificationQueueCanister) {
-      case null {};
-      case (?nq) {
-        var conv : ?Types.Conversation = null;
-        for (c in conversations.values()) { if (c.id == msg.conversation_id) { conv := ?c } };
-        switch (conv) {
-          case null {};
-          case (?conversation) {
-            let members = chatAudience(conversation);
-            var recipients : [Text] = [];
-            var muted : [Text] = [];
-            for (p in members.values()) {
-              // notification_queue caps batches at 500 recipients.
-              if (recipients.size() < 500 and not p.equal(msg.sender) and not isBlockedPair(msg.sender, p)) {
-                let recipient = Principal.toText(p);
-                recipients := recipients.concat([recipient]);
-                if (mutePreferences.any(func(m) = m.user.equal(p) and m.conversation_id == conversation.id and m.muted)) {
-                  muted := muted.concat([recipient]);
-                };
-              };
-            };
-            let queue : actor {
-              record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text };
-              record_chat_notify_batch_with_previews : shared (Text, Text, Text, Text, [Text], [Text], Text, [NativeChatPreview.Sealed]) -> async { #Ok : Nat16; #Err : Text };
-            } = actor (Principal.toText(nq));
-            try {
-              // Chat name travels ahead of U+001F; the queue adds the sender's name.
-              let chatName = switch (getGroupMetadataFor(conversation.id)) { case (?meta) meta.name; case null "" };
-              // Reply author and mentioned people ride after the text (U+001F fields);
-              // the queue only honours ids already in the recipient list.
-              let replyAuthor = switch (msg.reply_to_id) {
-                case (?rid) { switch (messages.find(func(m : Types.Message) : Bool = m.id == rid and m.conversation_id == msg.conversation_id)) { case (?m) Principal.toText(m.sender); case null "" } };
-                case null "";
-              };
-              let (cleanBody, mentioned) = if (sealedThreadBody(msg.conversation_id, msg.body)) ("New message", encryptedMentions.map(Principal.toText)) else chatMentions(msg.body);
-              let body = chatName # "\u{1F}" # chatNotifyPreview(cleanBody, msg.attachment) # "\u{1F}" # replyAuthor # "\u{1F}" # Text.join(mentioned.vals(), ",");
-              if (previews.size() == 0) {
-                ignore await queue.record_chat_notify_batch(msg.id, conversation.id, msg.sender.toText(), body, recipients, muted);
-              } else {
-                ignore await queue.record_chat_notify_batch_with_previews(msg.id, conversation.id, msg.sender.toText(), body, recipients, muted, msg.idempotency_key, previews);
-              };
-            } catch (_) {};
-          };
-        };
+    let ?conversation = conversations.find(func c = c.id == msg.conversation_id) else return;
+    // Snapshot the original eligible audience. Retries can narrow this list,
+    // so someone who joins later does not receive a past notification.
+    let recipients = chatAudience(conversation).values().filter(func p =
+      p != msg.sender and not isBlockedPair(msg.sender, p) and
+      not mutePreferences.any(func m = m.user == p and m.conversation_id == conversation.id and m.muted)
+    ).take(500).toArray();
+    let chatName = switch (getGroupMetadataFor(conversation.id)) { case (?meta) meta.name; case null "" };
+    let replyAuthor = switch (msg.reply_to_id) {
+      case (?id) switch (messages.find(func row = row.id == id and row.conversation_id == conversation.id)) {
+        case (?row) row.sender.toText();
+        case null "";
       };
+      case null "";
     };
-  
-    } finally { removalReceiver.leave(msg.sender) };
+    let (cleanBody, mentioned) = if (sealedThreadBody(msg.conversation_id, msg.body)) {
+      ("New message", encryptedMentions.map(Principal.toText))
+    } else chatMentions(msg.body);
+    let body = chatName # "\u{1F}" # chatNotifyPreview(cleanBody, msg.attachment) # "\u{1F}" #
+      replyAuthor # "\u{1F}" # Text.join(mentioned.vals(), ",");
+    await* queueChatNotice(msg.id, conversation.id, msg.sender, recipients, body, msg.idempotency_key, previews, null);
   };
 
   // Realtime poke fan-out: hands each chat member (including the sender —
@@ -1994,14 +2048,17 @@ persistent actor class Main(governorInit : Principal) = this {
   // canister may call this; the author still goes through every send_message
   // check (membership, blocks, admin-only posting, broadcast admin), so a
   // scheduled message can never post where its author could not post live.
-  public shared ({ caller }) func deliver_scheduled_message(sender : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text) : async { #Ok : Types.Message; #Err : Text } {
+  public shared ({ caller }) func deliver_scheduled_message(sender : Principal, conversation_id : Text, body : Text, idempotency_key : Text, attachment : ?Types.Attachment, reply_to_id : ?Text,
+    notice : ?{ mentions : [Principal]; sealed : [NativeChatPreview.Sealed] }) : async { #Ok : Types.Message; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
     let trusted = switch (notificationQueueCanister) { case (?nq) { nq.equal(caller) }; case null { false } };
     if (not trusted) return #Err("Only notification_queue may deliver scheduled messages");
     if (sender.equal(Principal.anonymous())) return #Err("Invalid sender");
-    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id, [], [])
+    let metadata = notice ?? ({ mentions = []; sealed = [] });
+    let mentions = metadata.mentions.values().take(20).toArray();
+    await* sendAs(sender, conversation_id, body, idempotency_key, attachment, reply_to_id, mentions, metadata.sealed)
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
@@ -2715,6 +2772,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     let keepMessages = messages.filter(func(m) = not m.sender.equal(caller));
+    removeChatNoticeParticipants(func subject = subject == caller);
     mediaEvidenceRevision += 1;
     removed += messages.size() - keepMessages.size(); messages := keepMessages;
     let keepReceipts = receipts.filter(func(r) = not r.user.equal(caller));
@@ -7219,6 +7277,19 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(subject) }
   };
 
+  public shared ({ caller }) func read_native_dm_notice_access(subject : Principal, conversation_id : Text, key : Text) : async Bool {
+    if (notificationQueueCanister != ?caller) return false;
+    let ?messageId = Text.stripStart(key, #text ("encrypted-" # conversation_id # "-")) else return false;
+    if (messageId == "" or messageId.size() > 128 or not removalReceiver.enter(subject)) return false;
+    try {
+      try { ignore await* authorizeVetKeysDm(subject, conversation_id) } catch (_) { return false };
+      let ?thread = vetkeys_dm_threads.get(conversation_id) else return false;
+      let ?message = VetKeysDmStore.byId(thread, messageId) else return false;
+      notificationQueueCanister == ?caller and encryptedMessageVisible(subject, conversation_id, message.created_at_ms) and
+      not mutePreferences.any(func m = m.user == subject and m.conversation_id == conversation_id and m.muted)
+    } finally { removalReceiver.leave(subject) }
+  };
+
   public shared ({ caller }) func read_account_can_read_digest(subject : Principal, conversation_id : Text) : async Bool {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -7286,6 +7357,7 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         // Cancel only unfinished local schedules; preserve historical messages.
         scheduledMessages := scheduledMessages.filter(func(s) = s.replayed_at_ms != null or not request.subjects.any(func(p) = p.equal(s.sender)));
+        removeChatNoticeParticipants(removalReceiver.denied);
         #Ok
       }
     }
@@ -7601,6 +7673,10 @@ persistent actor class Main(governorInit : Principal) = this {
 
   transient var dmScheduleTimer : ?Nat = null;
   transient var dmScheduleBusy = false;
+  type DmScheduledPreview = { author : Principal; peer : Principal; at : Nat64; sealed : [NativeChatPreview.Sealed] };
+  let dmScheduledPreviews : Map.Map<Text, DmScheduledPreview>;
+
+  func dmScheduledPreviewKey(conversation : Text, jobKey : Text) : Text = conversation # "\u{1F}" # jobKey;
 
   func removeDmScheduleReferences(at : Nat64, remove : (DmAccountSchedule.Reference) -> Bool) {
     let ?queued = dm_account_due.get(at) else return;
@@ -7610,8 +7686,9 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func purgeDmSchedules(conversation : Text) {
     let ?thread = dm_account_jobs.get(conversation) else return;
-    for ((_, job) in thread.entries()) {
+    for ((key, job) in thread.entries()) {
       if (job.status == #Pending) removeDmScheduleReferences(job.at, func reference = reference.conversation == conversation);
+      ignore dmScheduledPreviews.remove(dmScheduledPreviewKey(conversation, key));
     };
     dm_account_jobs.remove(conversation);
   };
@@ -7643,15 +7720,21 @@ persistent actor class Main(governorInit : Principal) = this {
       let stillPending = func() : Bool {
         switch (dm_account_jobs.get(reference.conversation)) { case (?current) current.get(reference.job_key) == ?job; case null false }
       };
-      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending, []);
+      let previewKey = dmScheduledPreviewKey(reference.conversation, reference.job_key);
+      let previews = switch (dmScheduledPreviews.get(previewKey)) {
+        case (?preview) if (preview.at == job.at and nowMs() < job.at + 300_000) preview.sealed else [];
+        case null [];
+      };
+      let result = await* storeDmEnvelope(job.author, reference.conversation, job.envelope, stillPending, previews);
       if (stillPending()) {
+        ignore dmScheduledPreviews.remove(previewKey);
         thread.add(reference.job_key, { job with status = switch (result) { case (#Ok(_)) #Sent; case (#Err(_)) #Reencrypt } });
       };
     };
     removeDmScheduleReferences(at, func reference = batch.any(func sent = sent == reference))
   };
 
-  public shared ({ caller }) func schedule_account_dm(id : Text, at : Nat64, envelope : VetKeysDmEnvelope.Envelope) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
+  public shared ({ caller }) func schedule_account_dm(id : Text, at : Nat64, envelope : VetKeysDmEnvelope.Envelope, previews : ?[NativeChatPreview.Sealed]) : async { #Ok : DmAccountSchedule.Receipt; #Err : Text } {
     if (not dmAccountEncryption or envelope.version < 3 or not VetKeysDmEnvelope.valid(envelope) or not removalReceiver.enter(caller)) return #Err("Account-encrypted scheduling unavailable");
     try {
       let conversation = await* authorizeVetKeysDm(caller, id);
@@ -7672,6 +7755,14 @@ persistent actor class Main(governorInit : Principal) = this {
       let job = { author = caller; envelope; at; status = #Pending };
       thread.add(job_key, job);
       dm_account_jobs.add(id, thread);
+      if (dmScheduledPreviews.size() < 2048) switch (conversation.participants.find(func p = p != caller)) {
+        case (?peer) {
+          let sealed = (previews ?? []).values().take(NativeChatPreview.maxTargets).filter(func row =
+            NativeChatPreview.valid(row) and peer.toText() == row.recipient).toArray();
+          if (sealed.size() > 0) dmScheduledPreviews.add(dmScheduledPreviewKey(id, job_key), { author = caller; peer; at; sealed });
+        };
+        case null {};
+      };
       dm_account_due.add(at, (dm_account_due.get(at) ?? []).concat([{ conversation = id; job_key }]));
       armDmSchedule<system>();
       #Ok(DmAccountSchedule.receipt(job))
@@ -7689,6 +7780,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (job.status == #Cancelled) return #Ok;
       if (job.status != #Pending) return #Err("Scheduled DM already settled");
       thread.add(key, { job with status = #Cancelled });
+      ignore dmScheduledPreviews.remove(dmScheduledPreviewKey(id, key));
       removeDmScheduleReferences(job.at, func reference = reference.conversation == id and reference.job_key == key);
       armDmSchedule<system>();
       #Ok
@@ -7889,27 +7981,25 @@ persistent actor class Main(governorInit : Principal) = this {
     for (owner in audience.values()) { try { ignore await ws.send(owner, payload) } catch (_) {} };
   };
   func privateChatNotify(id : Text, message_id : Text, sender : Principal, previews : [NativeChatPreview.Sealed]) : async () {
-    if (not removalReceiver.enter(sender)) return;
-    try {
-      let nq = notificationQueueCanister ?? return;
-      let ?conversation = dmPair(sender, id) else return;
-      let recipients = conversation.participants.filter(func p = p != sender);
-      let muted = recipients.filter(func p = mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
-      let queue : actor {
-        record_chat_notify_batch : shared (Text, Text, Text, Text, [Text], [Text]) -> async { #Ok : Nat16; #Err : Text };
-        record_chat_notify_batch_with_previews : shared (Text, Text, Text, Text, [Text], [Text], Text, [NativeChatPreview.Sealed]) -> async { #Ok : Nat16; #Err : Text };
-      } = actor(nq.toText());
-      try {
-        let notification = "encrypted-" # id # "-" # message_id;
-        let users = recipients.map<Principal, Text>(func p = p.toText());
-        let mutedUsers = muted.map<Principal, Text>(func p = p.toText());
-        if (previews.size() == 0) {
-          ignore await queue.record_chat_notify_batch(notification, id, sender.toText(), "\u{1F}New encrypted message", users, mutedUsers);
-        } else {
-          ignore await queue.record_chat_notify_batch_with_previews(notification, id, sender.toText(), "\u{1F}New encrypted message", users, mutedUsers, message_id, previews);
-        };
-      } catch (_) {};
-    } finally { removalReceiver.leave(sender) }
+    let ?conversation = dmPair(sender, id) else return;
+    let recipients = conversation.participants.filter(func p = p != sender and
+      not mutePreferences.any(func m = m.user == p and m.conversation_id == id and m.muted));
+    await* queueChatNotice("encrypted-" # id # "-" # message_id, id, sender, recipients,
+      "\u{1F}New encrypted message", message_id, previews, ?message_id);
   };
+  transient var drainingChatNotices = false;
+  transient let _chatNoticeRetry = Timer.recurringTimer<system>(#seconds(15), func() : async () {
+    if (drainingChatNotices) return;
+    drainingChatNotices := true;
+    try {
+      let now = nowMs();
+      for ((key, preview) in dmScheduledPreviews.entries().toArray().values()) {
+        if (preview.at + 300_000 <= now) ignore dmScheduledPreviews.remove(key);
+      };
+      let due = pendingChatNotices.entries().filter(func (_, row) = row.nextAttempt <= now).take(16).toArray();
+      for ((key, _) in due.values()) await deliverChatNotice(key);
+    } finally { drainingChatNotices := false };
+  });
+
   transient let _dmScheduleResume = armDmSchedule<system>();
 }

@@ -68,6 +68,11 @@ type ScheduledMessage =
    team_id: opt text;
    updated_at_ms: nat64;
  };
+type ScheduledChatNoticeInput =
+ record {
+   mentions: vec principal;
+   sealed: vec Sealed;
+ };
 type Row =
  record {
    expires: nat64;
@@ -512,7 +517,7 @@ type Main =
     opt text, club_id: opt text, group_id: opt text, conversation_id:
     opt text, body: text, image_url: opt text, reply_to_id: opt text,
     scheduled_for_ms: nat64, recurrence: Recurrence, recurrence_until_ms:
-    opt nat64) -> (ScheduledResult);
+    opt nat64, notice: opt ScheduledChatNoticeInput) -> (ScheduledResult);
    schedule_pitch_sub_alerts: (board: text, club: text, inputUsers: vec text,
     related: text, alerts: vec record {
                                  due_ms: nat64;
@@ -562,7 +567,8 @@ type Main =
    unregister_device_token: (token: text) -> (DeviceTokenCountResult);
    update_scheduled_message: (id: text, author: text, body: opt text,
     image_url: opt text, scheduled_for_ms: opt nat64, recurrence:
-    opt Recurrence, recurrence_until_ms: opt nat64) -> (ScheduledResult);
+    opt Recurrence, recurrence_until_ms: opt nat64, notice:
+    opt ScheduledChatNoticeInput) -> (ScheduledResult);
    upsert_preferences: (user: text, input: PreferencesInput) ->
     (PreferencesResult);
    upsert_push_alert_settings: (input: PushAlertSettingsInput) ->

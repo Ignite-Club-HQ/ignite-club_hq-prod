@@ -289,8 +289,11 @@ try {
     sealed: [attachment],
   };
   assert.deepEqual(ok(await relay({ Schedule: [upgradeWindow] })), { Scheduled: 1n });
-  // Settle mocked sender outcalls before upgrading, while the substitution is
-  // still waiting on its timer.
+  ok(await l.upsert_preferences(member.toText(), { ...prefs, show_message_preview: true }));
+  const pendingChatKey = 'preview-before-upgrade';
+  assert.equal(ok(await previewRelay.actor.send(live.canisterId, pendingChatKey, member.toText(), attachment)), 1);
+  // Settle only mocked wakes. Both the queued chat and the scheduled substitution
+  // still await reservation when the queue upgrades.
   for (let i = 0; i < 6; i += 1) {
     await pic.tick(3);
     for (const { requestId, subnetId } of await pic.getPendingHttpsOutcalls()) {
@@ -302,6 +305,14 @@ try {
   await pic.upgradeCanister({ canisterId: live.canisterId, wasm, sender: governor,
     arg: IDL.encode([IDL.Principal], [governor]),
     upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
+  l.setPrincipal(worker);
+  const chatAfterUpgrade = ok(await l.reserve_native_push())[0];
+  assert.equal(chatAfterUpgrade?.notification_id, `chat-${pendingChatKey}-${member.toText()}`);
+  assert.deepEqual(chatAfterUpgrade.private_preview, [{ binding: pendingChatKey, payload: attachment.payload }],
+    'A queued chat alert retains its device-encrypted preview across the queue upgrade');
+  ok(await l.settle_native_push(chatAfterUpgrade.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('a queued chat alert keeps its device-encrypted preview across a queue upgrade and is reserved once');
   await pic.advanceTime(40_000);
   for (let i = 0; i < 12; i += 1) await pic.tick();
   l.setPrincipal(worker);
@@ -312,6 +323,16 @@ try {
   ok(await l.settle_native_push(afterUpgrade.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('a due substitution keeps its device-encrypted preview across a queue upgrade and is reserved once');
+
+  const expiringChatKey = 'expiring-chat-preview';
+  assert.equal(ok(await previewRelay.actor.send(live.canisterId, expiringChatKey, member.toText(), attachment)), 1);
+  await pic.advanceTime(301_000);
+  const expiredChat = ok(await l.reserve_native_push())[0];
+  assert.equal(expiredChat?.notification_id, `chat-${expiringChatKey}-${member.toText()}`);
+  assert.deepEqual(expiredChat.private_preview, [], 'The alert remains eligible after its preview expires');
+  ok(await l.settle_native_push(expiredChat.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('chat previews still expire after five minutes while the alert remains deliverable');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));

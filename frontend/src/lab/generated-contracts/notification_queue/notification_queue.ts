@@ -173,16 +173,13 @@ export type ScheduledResult = {
     __kind__: "Err";
     Err: string;
 };
+export interface ScheduledChatNoticeInput {
+    sealed: Array<Sealed>;
+    mentions: Array<Principal>;
+}
 export type Results = {
     __kind__: "Ok";
     Ok: Array<Notification>;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export type DeviceTokensResult = {
-    __kind__: "Ok";
-    Ok: Array<DeviceToken>;
 } | {
     __kind__: "Err";
     Err: string;
@@ -487,7 +484,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    schedule_message(id: string, author: string, chat_type: ChatType, team_id: string | null, club_id: string | null, group_id: string | null, conversation_id: string | null, body: string, image_url: string | null, reply_to_id: string | null, scheduled_for_ms: bigint, recurrence: Recurrence, recurrence_until_ms: bigint | null): Promise<ScheduledResult>;
+    schedule_message(id: string, author: string, chat_type: ChatType, team_id: string | null, club_id: string | null, group_id: string | null, conversation_id: string | null, body: string, image_url: string | null, reply_to_id: string | null, scheduled_for_ms: bigint, recurrence: Recurrence, recurrence_until_ms: bigint | null, notice: ScheduledChatNoticeInput | null): Promise<ScheduledResult>;
     schedule_pitch_sub_alerts(board: string, club: string, inputUsers: Array<string>, related: string, alerts: Array<{
         key: string;
         due_ms: bigint;
@@ -555,15 +552,17 @@ export interface MainInterface {
         Err: string;
     }>;
     unregister_device_token(token: string): Promise<DeviceTokenCountResult>;
-    update_scheduled_message(id: string, author: string, body: string | null, image_url: string | null, scheduled_for_ms: bigint | null, recurrence: Recurrence | null, recurrence_until_ms: bigint | null): Promise<ScheduledResult>;
+    update_scheduled_message(id: string, author: string, body: string | null, image_url: string | null, scheduled_for_ms: bigint | null, recurrence: Recurrence | null, recurrence_until_ms: bigint | null, notice: ScheduledChatNoticeInput | null): Promise<ScheduledResult>;
     upsert_preferences(user: string, input: PreferencesInput): Promise<PreferencesResult>;
     upsert_push_alert_settings(input: PushAlertSettingsInput): Promise<PushAlertSettings>;
 }
-export interface Alert {
-    key: string;
-    sealed: Array<Sealed>;
-    due_ms: bigint;
-}
+export type DeviceTokensResult = {
+    __kind__: "Ok";
+    Ok: Array<DeviceToken>;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export interface PreferencesInput {
     email_pitch_board_enabled: boolean;
     admin_enabled: boolean;
@@ -644,6 +643,11 @@ export type ChatNotifyBatchResult = {
     __kind__: "Err";
     Err: string;
 };
+export interface Alert {
+    key: string;
+    sealed: Array<Sealed>;
+    due_ms: bigint;
+}
 export interface Target {
     public_key: string;
     recipient: string;
@@ -777,7 +781,7 @@ export enum Status {
 }
 export interface notification_queueInterface extends MainInterface {
 }
-import type { Alert as _Alert, ChatNotifyBatchResult as _ChatNotifyBatchResult, ChatType as _ChatType, Configuration as _Configuration, Delivery as _Delivery, DeviceToken as _DeviceToken, DeviceTokenCountResult as _DeviceTokenCountResult, DeviceTokensResult as _DeviceTokensResult, DigestClassification as _DigestClassification, DigestItem as _DigestItem, DigestResult as _DigestResult, DigestResults as _DigestResults, DigestSource as _DigestSource, NativeReservation as _NativeReservation, Notification as _Notification, Preferences as _Preferences, PreferencesPage as _PreferencesPage, PreferencesPageResult as _PreferencesPageResult, PreferencesResult as _PreferencesResult, PushAlertSettings as _PushAlertSettings, PushDeliveryHealth as _PushDeliveryHealth, PushDeliveryHealthResult as _PushDeliveryHealthResult, Receipt as _Receipt, Recurrence as _Recurrence, Reply as _Reply, Request__1 as _Request__1, Result as _Result, ResultNat16 as _ResultNat16, Result__1 as _Result__1, Results as _Results, Row as _Row, ScheduledMessage as _ScheduledMessage, ScheduledResult as _ScheduledResult, ScheduledResults as _ScheduledResults, ScheduledStatus as _ScheduledStatus, Scope as _Scope, State as _State, Status as _Status, Target as _Target } from "./declarations/notification_queue.did";
+import type { Alert as _Alert, ChatNotifyBatchResult as _ChatNotifyBatchResult, ChatType as _ChatType, Configuration as _Configuration, Delivery as _Delivery, DeviceToken as _DeviceToken, DeviceTokenCountResult as _DeviceTokenCountResult, DeviceTokensResult as _DeviceTokensResult, DigestClassification as _DigestClassification, DigestItem as _DigestItem, DigestResult as _DigestResult, DigestResults as _DigestResults, DigestSource as _DigestSource, NativeReservation as _NativeReservation, Notification as _Notification, Preferences as _Preferences, PreferencesPage as _PreferencesPage, PreferencesPageResult as _PreferencesPageResult, PreferencesResult as _PreferencesResult, PushAlertSettings as _PushAlertSettings, PushDeliveryHealth as _PushDeliveryHealth, PushDeliveryHealthResult as _PushDeliveryHealthResult, Receipt as _Receipt, Recurrence as _Recurrence, Reply as _Reply, Request__1 as _Request__1, Result as _Result, ResultNat16 as _ResultNat16, Result__1 as _Result__1, Results as _Results, Row as _Row, ScheduledChatNoticeInput as _ScheduledChatNoticeInput, ScheduledMessage as _ScheduledMessage, ScheduledResult as _ScheduledResult, ScheduledResults as _ScheduledResults, ScheduledStatus as _ScheduledStatus, Scope as _Scope, State as _State, Status as _Status, Target as _Target } from "./declarations/notification_queue.did";
 export class Notification_queue implements notification_queueInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async acknowledge(arg0: string, arg1: string): Promise<Result__1> {
@@ -1298,8 +1302,8 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.revoke_browser_push_test(arg0);
         return from_candid_variant_n33(result);
     }
-    async schedule_message(arg0: string, arg1: string, arg2: ChatType, arg3: string | null, arg4: string | null, arg5: string | null, arg6: string | null, arg7: string, arg8: string | null, arg9: string | null, arg10: bigint, arg11: Recurrence, arg12: bigint | null): Promise<ScheduledResult> {
-        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n99(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n101(arg11), to_candid_opt_n38(arg12));
+    async schedule_message(arg0: string, arg1: string, arg2: ChatType, arg3: string | null, arg4: string | null, arg5: string | null, arg6: string | null, arg7: string, arg8: string | null, arg9: string | null, arg10: bigint, arg11: Recurrence, arg12: bigint | null, arg13: ScheduledChatNoticeInput | null): Promise<ScheduledResult> {
+        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n99(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n101(arg11), to_candid_opt_n38(arg12), to_candid_opt_n103(arg13));
         return from_candid_ScheduledResult_n9(result);
     }
     async schedule_pitch_sub_alerts(arg0: string, arg1: string, arg2: Array<string>, arg3: string, arg4: Array<{
@@ -1399,13 +1403,13 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.unregister_device_token(arg0);
         return from_candid_DeviceTokenCountResult_n28(result);
     }
-    async update_scheduled_message(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: bigint | null, arg5: Recurrence | null, arg6: bigint | null): Promise<ScheduledResult> {
-        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n38(arg4), to_candid_opt_n103(arg5), to_candid_opt_n38(arg6));
+    async update_scheduled_message(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: bigint | null, arg5: Recurrence | null, arg6: bigint | null, arg7: ScheduledChatNoticeInput | null): Promise<ScheduledResult> {
+        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n38(arg4), to_candid_opt_n104(arg5), to_candid_opt_n38(arg6), to_candid_opt_n103(arg7));
         return from_candid_ScheduledResult_n9(result);
     }
     async upsert_preferences(arg0: string, arg1: PreferencesInput): Promise<PreferencesResult> {
         const result = await this.actor.upsert_preferences(arg0, arg1);
-        return from_candid_PreferencesResult_n104(result);
+        return from_candid_PreferencesResult_n105(result);
     }
     async upsert_push_alert_settings(arg0: PushAlertSettingsInput): Promise<PushAlertSettings> {
         const result = await this.actor.upsert_push_alert_settings(arg0);
@@ -1454,8 +1458,8 @@ function from_candid_Notification_n3(value: _Notification): Notification {
 function from_candid_PreferencesPageResult_n62(value: _PreferencesPageResult): PreferencesPageResult {
     return from_candid_variant_n63(value);
 }
-function from_candid_PreferencesResult_n104(value: _PreferencesResult): PreferencesResult {
-    return from_candid_variant_n105(value);
+function from_candid_PreferencesResult_n105(value: _PreferencesResult): PreferencesResult {
+    return from_candid_variant_n106(value);
 }
 function from_candid_PushAlertSettings_n52(value: _PushAlertSettings): PushAlertSettings {
     return from_candid_record_n53(value);
@@ -1901,7 +1905,7 @@ function from_candid_variant_n10(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n105(value: {
+function from_candid_variant_n106(value: {
     Ok: _Preferences;
 } | {
     Err: string;
@@ -2586,7 +2590,10 @@ function to_candid_Request__1_n88(value: Request__1): _Request__1 {
 function to_candid_Scope_n86(value: Scope): _Scope {
     return to_candid_record_n87(value);
 }
-function to_candid_opt_n103(value: Recurrence | null): [] | [_Recurrence] {
+function to_candid_opt_n103(value: ScheduledChatNoticeInput | null): [] | [_ScheduledChatNoticeInput] {
+    return value === null ? candid_none() : candid_some(value);
+}
+function to_candid_opt_n104(value: Recurrence | null): [] | [_Recurrence] {
     return value === null ? candid_none() : candid_some(to_candid_Recurrence_n101(value));
 }
 function to_candid_opt_n30(value: string | null): [] | [string] {

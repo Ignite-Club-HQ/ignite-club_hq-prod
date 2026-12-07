@@ -330,7 +330,7 @@ export default function NotificationsPage() {
     refetchOnMount: "always",
     // ICP-routed notifications have no realtime channel (see the effect
     // below) — poll the canister inbox via query calls instead.
-    refetchInterval: useIcpLab ? 30000 : false,
+    refetchInterval: useIcpLab || resolveAuthBackend() === "icp" ? 30_000 : false,
   });
 
   // Split into unread (newest first) and earlier/read (newest first) BEFORE
