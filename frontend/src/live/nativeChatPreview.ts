@@ -76,7 +76,7 @@ async function seal(target: Target, scope: string, binding: string, text: string
 
 export async function prepareNativeChatPreviews(
   loadTargets: () => Promise<readonly Target[]>, scope: string, binding: string, body: string,
-  directoryOwner?: object, expiresAtMs = Date.now() + 5 * 60_000,
+  directoryOwner?: object, expiresAtMs = Date.now() + 5 * 60_000, timeoutMs = 4000,
 ): Promise<SealedNativePreview[]> {
   const preview = Array.from(formatMessagePreview(body).trim()).slice(0, 140).join('');
   if (!preview || !scope || scope.length > 200 || !binding || binding.length > 128) return [];
@@ -89,7 +89,7 @@ export async function prepareNativeChatPreviews(
         const encrypted = await Promise.allSettled(targets.slice(0, maxTargets).map(target => seal(target, scope, binding, preview, expiresAtMs)));
         return encrypted.flatMap(value => value.status === 'fulfilled' && value.value ? [value.value] : []);
       })(),
-      new Promise<SealedNativePreview[]>(resolve => { timer = setTimeout(() => resolve([]), 4000); }),
+      new Promise<SealedNativePreview[]>(resolve => { timer = setTimeout(() => resolve([]), timeoutMs); }),
     ]);
   } catch { return []; }
   finally { if (timer !== undefined) clearTimeout(timer); }
