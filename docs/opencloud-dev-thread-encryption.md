@@ -22,3 +22,11 @@ Clients keep verified thread keys and previews in session memory, scoped to the 
 This cutover uses the existing DEV canisters and committed Candid. PROD, Netlify and email publish settings keep their existing paths. No history deletion is part of this release.
 
 References [ICP vetKeys documentation](https://docs.internetcomputer.org/concepts/vetkeys/) and [ICP vetKeys SDK](https://github.com/dfinity/vetkeys).
+
+## Native key reuse
+
+Matching DEV builds set `IGNITE_LIVE_DEV_CHAT_KEY_REUSE=1`. An iOS or Android device with a valid Internet Identity session can reuse up to 64 verified shared-thread or legacy DM keys for 30 days. The OS vault retains one random wrapping key. The app stores authenticated ciphertext for the chat keys. Recovery verifies the key against the original vetKeys public key and checks the exact thread generation or live DM participants through the owning messaging canister. Recovery submits zero paid vetKeys calls. A missing or unusable copy goes through the original paid unlock. Sign-out, an account change, and clearing downloaded content discard the saved copies.
+
+The DEV browser retains the account-wrapped shared-thread recovery path. Inbox and push previews never start device recovery. The normal encrypted DM write format and historic ciphertext remain compatible with older clients.
+
+Before enabling `activation.chatKeyReuse` in the PROD configuration, exercise both DEV groups on iOS and Android. Force-close and reopen one populated team or group chat and one legacy encrypted DM under the same sign-in. Confirm the first open without a saved key submits one paid unlock and three reopens submit zero. Repeat after signing out, switching accounts, removing team membership, and blocking the DM participant. Use the same-device case to measure restart savings. A second device performs its own unlock.

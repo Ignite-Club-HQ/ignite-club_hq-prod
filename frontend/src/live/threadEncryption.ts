@@ -6,7 +6,8 @@ import type { FeatureBackendContext } from "./featureRouter";
 import { unwrapCandid } from "./features/candid";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./privateProfileSession";
 import { opencloudEnvironment } from "./opencloudEnvironment";
-import { isAutomaticDevTarget, isAutomaticProdTarget } from "./privateChat/automaticSetup";
+import { isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
+import { nativeChatKeyCache } from "./nativeChatKeyCache";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
@@ -14,7 +15,7 @@ const copyDomain = "ignite-opencloud-dev-thread-key-copy-v1";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const keyLifetimeMs = 120_000;
-const prodSessionKeyLimit = 64;
+const sessionKeyLimit = 64;
 type KeySlot = { work: Promise<VetKey>; ready?: VetKey; expiry?: ReturnType<typeof setTimeout> };
 export class InvalidThreadCiphertext extends Error {}
 let publicKeys = new Map<string, Promise<DerivedPublicKey>>();
@@ -105,7 +106,7 @@ export async function encryptThreadText(ctx: FeatureBackendContext, authority: P
 
 function cachedKeySlot(slotId: string): KeySlot | undefined {
   const existing = dataKeys.get(slotId);
-  if (existing && opencloudEnvironment() === "opencloud-prod") {
+  if (existing) {
     dataKeys.delete(slotId);
     dataKeys.set(slotId, existing);
   }
@@ -117,11 +118,21 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   if (existing) return existing.work;
   const active = capturePrivateProfileSession();
   const input = keyInput(authority, id, epoch);
-  const portableKey = opencloudEnvironment() !== "opencloud-prod";
+  const device = nativeChatKeyCache(ctx);
+  const portableKey = !device && opencloudEnvironment() !== "opencloud-prod";
   const associated = JSON.stringify([ctx.target.host, ctx.target.canisterIds.pii_access_control, ctx.identity.getPrincipal().toText(), decoder.decode(input)]);
   async function root() { return (await (await getDevPiiWrappingKey(ctx)).unlock()).asDerivedKeyMaterial(); }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
+    const retained = await device?.restore("thread", input, verification, async () => {
+      const { actor: messaging, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+      active();
+      if (canisterId.toText() !== authority.toText()) throw new Error("Encrypted chat authority changed");
+      const current = await unwrapCandid(messaging.read_thread_encryption_epoch(id), "Verify current chat audience");
+      if (epoch > current) throw new Error("Encrypted chat generation unavailable");
+    });
+    active();
+    if (retained) return retained;
     const [copy] = portableKey
       ? await unwrapCandid(actor.read_thread_key_copy(authority, id, epoch), "Read portable chat key") : [];
     active();
@@ -141,6 +152,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     ]);
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(ciphertext)).decryptAndVerify(transport, publicKey, input);
+    if (device) void device.save("thread", input, key);
     if (portableKey) void (async () => {
       const material = await root();
       active();
@@ -154,9 +166,12 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     return key;
   })();
   const slot: KeySlot = { work };
-  if (!portableKey && dataKeys.size >= prodSessionKeyLimit) {
+  if (!portableKey && dataKeys.size >= sessionKeyLimit) {
     const oldest = dataKeys.keys().next().value;
-    if (oldest !== undefined) dataKeys.delete(oldest);
+    if (oldest !== undefined) {
+      clearTimeout(dataKeys.get(oldest)?.expiry);
+      dataKeys.delete(oldest);
+    }
   }
   dataKeys.set(slotId, slot);
   const retire = () => { if (dataKeys.get(slotId) === slot) dataKeys.delete(slotId); };
@@ -173,7 +188,7 @@ export async function decryptThreadText(ctx: FeatureBackendContext, authority: P
   if (!encryptsSharedThreads(ctx) || authority.toText() !== ctx.target.canisterIds.messaging_domain) throw new Error("Encrypted chat target unavailable");
   const active = capturePrivateProfileSession();
   const { epoch, bytes } = parse(body);
-  const slot = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.pii_access_control,
+  const slot = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.pii_access_control,
     authority.toText(), binding.conversation, epoch.toString()]);
   const cached = cachedKeySlot(slot)?.ready;
   if (previewOnly && !cached) return "";

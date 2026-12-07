@@ -7423,6 +7423,16 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { false } finally { removalReceiver.leave(subject) }
   };
 
+  // A device may reuse a previously verified key only after the exact same
+  // live participant, block, account and retained-conversation checks.
+  public shared ({ caller }) func read_dm_vetkey_access(id : Text) : async Bool {
+    if (caller.isAnonymous() or not removalReceiver.enter(caller)) return false;
+    try {
+      ignore await* authorizeVetKeysDm(caller, id);
+      true
+    } catch (_) { false } finally { removalReceiver.leave(caller) }
+  };
+
   // DEV DM ids cannot include the separator. Keep sign-in and trusted-device
   // wraps disjoint while preserving existing stable keys and history.
   func dmAudienceKey(id : Text, signIn : Bool) : Text = if (signIn) "\u{1f}" # id else id;

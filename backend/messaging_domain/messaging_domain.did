@@ -1006,6 +1006,7 @@ type Main =
     opt text) -> (DmAudienceWrapResult);
    read_dm_sign_in_audience: (id: text, epoch: nat64, message_id:
     opt text) -> (DmAudienceWrapResult);
+   read_dm_vetkey_access: (id: text) -> (bool);
    read_dm_vetkeys: (id: text, cursor: Cursor, limit: nat) ->
     (variant {
        Err: text;

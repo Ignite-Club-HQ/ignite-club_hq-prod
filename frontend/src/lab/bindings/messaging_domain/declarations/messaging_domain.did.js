@@ -1310,6 +1310,7 @@ export const idlFactory = ({ IDL }) => {
         [DmAudienceWrapResult],
         [],
       ),
+    'read_dm_vetkey_access' : IDL.Func([IDL.Text], [IDL.Bool], []),
     'read_dm_vetkeys' : IDL.Func(
         [IDL.Text, Cursor, IDL.Nat],
         [IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text })],

@@ -1,5 +1,5 @@
 import type { Principal } from "@icp-sdk/core/principal";
-import { dmVerificationKey, retrieveDmKeyMaterial, type DmKeyService } from "./vetkeysDmRetrieval";
+import { dmVerificationKey, retrieveDmKeyMaterial, type DmKeyService, type DmKeyRecovery } from "./vetkeysDmRetrieval";
 import { DmKeyCache } from "./vetkeysDmCache";
 
 type Material = Awaited<ReturnType<typeof retrieveDmKeyMaterial>>;
@@ -12,7 +12,7 @@ export class VetKeysDmSession {
   private closed = false;
 
   constructor(
-    readonly authority: Principal, readonly account: string, private readonly service: DmKeyService,
+    readonly authority: Principal, readonly account: string, private readonly service: DmKeyService, private readonly recovery?: DmKeyRecovery,
   ) {}
 
   close(): void {
@@ -40,8 +40,11 @@ export class VetKeysDmSession {
     if (this.closed) throw new Error("DM session ended");
     const pending = this.cache.get(conversation, async () => {
       const verification = await this.publicKey();
-      if (this.closed || !this.cache.current(conversation, pending)) throw new Error("DM session ended");
-      return retrieveDmKeyMaterial(this.service, verification, this.authority, conversation);
+      const active = () => {
+        if (this.closed || !this.cache.current(conversation, pending)) throw new Error("DM session ended");
+      };
+      active();
+      return retrieveDmKeyMaterial(this.service, verification, this.authority, conversation, this.recovery, active);
     });
     const result = await work(await pending);
     if (!this.cache.current(conversation, pending)) throw new Error("DM session ended");
