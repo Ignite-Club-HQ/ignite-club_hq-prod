@@ -22,11 +22,11 @@ import type { GameTimerRef } from "@/components/pitch/GameTimer";
 import { playSubAlertBeep } from "@/components/pitch/GameTimer";
 import {
   getSubKey,
-  markSubsExecuted,
-  getDueSubGroups,
+  executeSubstitutionWindows,
   findRelevantNextSub,
 } from "@/components/pitch/autoSubHelpers";
-import { validateAndFixRemainingPlan } from "@/components/pitch/pitchStateUtils";
+import { creditPitchTime, getSubWindowsAtClock, rebuildAfterSkippedWindow } from "@/components/pitch/autoSub/missedWindows";
+import type { AutoSubPlanSettings } from "@/components/pitch/planner/advancedOverrides";
 import { triggerPitchCheck } from "@/lib/triggerPitchCheck";
 import { hasAcknowledgedHalftimePrompt } from "@/components/pitch/halftimePromptAck";
 
@@ -41,22 +41,10 @@ export interface UseAutoSubSchedulerArgs {
   gameTimerRef: MutableRefObject<GameTimerRef | null>;
   skipCooldownRef: MutableRefObject<number>;
   planActivationTimeRef: MutableRefObject<{ seconds: number; half: 1 | 2 } | null>;
-  /** Recalc when older subs are auto-skipped because the clock skipped past them. */
-  safeRecalculate: (
-    players: Player[],
-    halfDurationSeconds: number,
-    currentElapsed: number,
-    half: 1 | 2,
-    skippedSub: SubstitutionEvent,
-    existingUnexecuted: SubstitutionEvent[]
-  ) => SubstitutionEvent[];
-  shouldRecalculateAfterSkip: (
-    skippedSubs: SubstitutionEvent[],
-    currentElapsed: number,
-    half: 1 | 2,
-    halfDurationSeconds: number
-  ) => boolean;
-  onDueWindow?: (sub: SubstitutionEvent) => void;
+  teamSize: number;
+  settings?: AutoSubPlanSettings;
+  rotateKeeper: boolean;
+  onDueWindow?: (moves: SubstitutionEvent[]) => void;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
@@ -71,8 +59,9 @@ export function useAutoSubScheduler({
   gameTimerRef,
   skipCooldownRef,
   planActivationTimeRef,
-  safeRecalculate,
-  shouldRecalculateAfterSkip,
+  teamSize,
+  settings,
+  rotateKeeper,
   onDueWindow,
   toast,
 }: UseAutoSubSchedulerArgs) {
@@ -92,12 +81,23 @@ export function useAutoSubScheduler({
     countdown: string;
   } | null>(null);
 
+  const clearPrompt = useCallback(() => {
+    setPendingAutoSub(null);
+    setPendingBatchSubs([]);
+    setSubConfirmDialogOpen(false);
+    setSubDuePlayerIds(new Set());
+    setNextSubInfo(null);
+    if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
+  }, []);
+
   // ── Due-sub detection (called from handleTimerUpdate) ─────────
   const checkForDueSubs = useCallback(
-    (elapsedSeconds: number, currentHalf: 1 | 2) => {
+    (elapsedSeconds: number, currentHalf: 1 | 2, uncreditedSeconds = 0) => {
       if (!autoSubActive || autoSubPlan.length === 0 || autoSubPaused) return false;
-      if (gameTimerRef.current?.isGameFinished()) return false;
-      if (!gameTimerRef.current?.isRunning?.()) return false;
+      const timer = gameTimerRef.current;
+      if (!timer || timer.isGameFinished()) return false;
+      const running = timer.isRunning?.();
+      if (!running && currentHalf === 2 && elapsedSeconds === 0) return false;
       if (Date.now() - skipCooldownRef.current < 3000) return false;
 
       const activationTime = planActivationTimeRef.current;
@@ -110,89 +110,33 @@ export function useAutoSubScheduler({
         return true;
       });
 
-      const { latestDueSubs, olderDueSubs: olderSubs } = getDueSubGroups(
-        eligibleSubs,
-        currentHalf,
-        elapsedSeconds,
-        halfDurationSeconds
-      );
-
-      if (latestDueSubs.length === 0) return false;
-      const latestDueSub = latestDueSubs[0];
-
-      // ── Cascade-skip subs the clock has run past ──
-      if (olderSubs.length > 0) {
-        const olderKeys = olderSubs.map((s) => getSubKey(s));
-        const shouldRecalculate = shouldRecalculateAfterSkip(
-          olderSubs,
-          elapsedSeconds,
-          currentHalf,
-          halfDurationSeconds
-        );
-
-        setAutoSubPlan((prev) => {
-          const markedPlan = markSubsExecuted(prev, olderKeys, true);
-          const executedSubs = markedPlan.filter((s) => s.executed);
-          const existingUnexecuted = markedPlan.filter((s) => !s.executed);
-          const recalculated = shouldRecalculate
-            ? safeRecalculate(
-                playersRef.current,
-                halfDurationSeconds,
-                elapsedSeconds,
-                currentHalf,
-                olderSubs[olderSubs.length - 1],
-                existingUnexecuted
-              )
-            : existingUnexecuted;
-
-          return validateAndFixRemainingPlan(
-            [...executedSubs, ...recalculated],
-            playersRef.current
-          );
-        });
-
-        toast({
-          title: `${olderSubs.length} missed sub${olderSubs.length > 1 ? "s" : ""} skipped`,
-          description: shouldRecalculate
-            ? "Plan recalculated for remaining time"
-            : "Remaining substitutions preserved",
-        });
+      const clock = { half: currentHalf, elapsed: elapsedSeconds, halfSeconds: halfDurationSeconds };
+      const { actionable, missed } = getSubWindowsAtClock(eligibleSubs, clock);
+      if (actionable.length === 0 && missed.length === 0) return false;
+      const dueSubs = actionable.filter(sub => !lockedPlayerIds.has(sub.playerOut.id));
+      const invalidWindow = dueSubs.length > 0 && executeSubstitutionWindows(dueSubs, playersRef.current,
+        settings?.advancedOverrides?.restrictToPreferredPositions).skippedSubKeys.length > 0;
+      const expired = invalidWindow ? actionable : missed;
+      if (expired.length) {
+        const total = (currentHalf - 1) * halfDurationSeconds + elapsedSeconds;
+        const players = creditPitchTime(playersRef.current, total - uncreditedSeconds, total);
+        setAutoSubPlan(prev => rebuildAfterSkippedWindow({
+          plan: prev, skipped: expired, players, teamSize, clock, settings, rotateKeeper,
+        }));
+        clearPrompt();
+        toast({ title: "Missed substitutions skipped", description: "Auto Subs updated for the remaining time." });
+        return true;
       }
 
-      const dueSubs = latestDueSubs.filter((sub) => !lockedPlayerIds.has(sub.playerOut.id));
-      if (dueSubs.length === 0) {
-        if (olderSubs.length > 0 && pendingAutoSub) {
-          setPendingAutoSub(null);
-          setPendingBatchSubs([]);
-          setSubConfirmDialogOpen(false);
-          setSubDuePlayerIds(new Set());
-          if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
-        }
-        return olderSubs.length > 0;
-      }
-
-      // An early manual preview can already be open when the clock reaches
-      // this window. Alert from the clock while the window is still fresh.
-      if (latestDueSub.half === currentHalf && elapsedSeconds - latestDueSub.time <= 60) {
-        onDueWindow?.(dueSubs[0]);
-      }
-
-      // Already pointing at this same time-slot → keep current dialog open
-      if (
-        pendingAutoSub &&
-        pendingAutoSub.half === latestDueSub.half &&
-        pendingAutoSub.time === latestDueSub.time
-      ) {
-        return olderSubs.length > 0;
-      }
-
-      if (pendingAutoSub) {
-        setPendingAutoSub(null);
-        setPendingBatchSubs([]);
-        setSubConfirmDialogOpen(false);
-        setSubDuePlayerIds(new Set());
-        if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
-      }
+      if (!running || !dueSubs.length) return false;
+      const latestDueSub = dueSubs[0];
+      // A coach may already have this dialog open from a manual preview.
+      // Only an actual due check invokes the secure alert producer, which
+      // deduplicates repeated clock ticks using the match window key.
+      onDueWindow?.(dueSubs);
+      if (pendingAutoSub && getSubKey(pendingAutoSub) === getSubKey(latestDueSub) &&
+        pendingAutoSub.playerIn.id === latestDueSub.playerIn.id) return false;
+      if (pendingAutoSub) clearPrompt();
 
       const [primarySub, ...additionalSubs] = dueSubs;
 
@@ -230,8 +174,10 @@ export function useAutoSubScheduler({
       toast,
       gameTimerRef,
       playersRef,
-      safeRecalculate,
-      shouldRecalculateAfterSkip,
+      teamSize,
+      settings,
+      rotateKeeper,
+      clearPrompt,
       setAutoSubPlan,
       skipCooldownRef,
       planActivationTimeRef,
@@ -290,27 +236,24 @@ export function useAutoSubScheduler({
 
   // ── Half-change handler ───────────────────────────────────────
   const checkHalftimeSubs = useCallback(
-    (newHalf: 1 | 2) => {
+    (newHalf: 1 | 2, uncreditedSeconds = 0) => {
       if (newHalf !== 2) return false;
 
       const ackKey = halftimePromptAckKey ?? null;
       if (hasAcknowledgedHalftimePrompt(ackKey)) return false;
 
-      const staleFirstHalfSubs = autoSubPlan.filter(
-        (sub) => !sub.executed && sub.half === 1
-      );
-      const halftimeSubs = autoSubPlan.filter(
-        (sub) => !sub.executed && sub.half === 2 && sub.time === 0
-      );
-
-      if (staleFirstHalfSubs.length > 0) {
-        const staleKeys = staleFirstHalfSubs.map(getSubKey);
-        setAutoSubPlan((prev) => markSubsExecuted(prev, staleKeys, true));
-        setPendingAutoSub(null);
-        setPendingBatchSubs([]);
-        setSubConfirmDialogOpen(false);
-        setSubDuePlayerIds(new Set());
-        if (subDueTimerRef.current) clearTimeout(subDueTimerRef.current);
+      const halfSeconds = (gameTimerRef.current?.getMinutesPerHalf() || 45) * 60;
+      const clock = { half: newHalf, elapsed: 0, halfSeconds, atHalftime: true };
+      const { actionable, missed } = getSubWindowsAtClock(autoSubPlan, clock);
+      let halftimeSubs = actionable;
+      if (autoSubActive && !autoSubPaused && missed.length) {
+        const players = creditPitchTime(playersRef.current, halfSeconds - uncreditedSeconds, halfSeconds);
+        const repaired = rebuildAfterSkippedWindow({
+          plan: autoSubPlan, skipped: missed, players, teamSize, clock, settings, rotateKeeper,
+        });
+        setAutoSubPlan(repaired);
+        clearPrompt();
+        halftimeSubs = getSubWindowsAtClock(repaired, clock).actionable;
       }
 
       // Shared guard reused by both setTimeout branches: only fire the
@@ -341,7 +284,7 @@ export function useAutoSubScheduler({
       setTimeout(() => {
         if (!stillAtHalftimeBoundary()) return;
         const [primarySub, ...additionalSubs] = halftimeSubs;
-        if (autoSubActive && !autoSubPaused) onDueWindow?.(primarySub);
+        onDueWindow?.(halftimeSubs);
         const notificationBody =
           halftimeSubs.length > 1
             ? `Halftime: ${halftimeSubs.length} substitutions`
@@ -354,7 +297,8 @@ export function useAutoSubScheduler({
 
       return true;
     },
-    [autoSubActive, autoSubPaused, autoSubPlan, setAutoSubPlan, halftimePromptAckKey, onDueWindow]
+    [autoSubActive, autoSubPaused, autoSubPlan, setAutoSubPlan, halftimePromptAckKey,
+      gameTimerRef, playersRef, teamSize, settings, rotateKeeper, clearPrompt, onDueWindow]
   );
 
   return {

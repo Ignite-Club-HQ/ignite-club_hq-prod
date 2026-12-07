@@ -1,3 +1,4 @@
+import { AUTOMATIC_SPREAD_TARGET, resolveSpreadTarget } from "./planner/practicalSchedule";
 import { useState, useRef, useEffect, useCallback, useMemo, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { Capacitor } from "@capacitor/core";
@@ -55,6 +56,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
+import { pitchSubPreview } from '@/lib/pitchSubPreview';
 import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -192,7 +194,7 @@ const PitchBoardLoading = ({ message = "Loading..." }: { message?: string }) => 
   </div>
 );
 
-function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs = false, initialRotationSpeed = 1, initialDisablePositionSwaps = false, initialDisableBatchSubs = false, initialRotateGkAtHalftime = true, initialMinutesPerHalf = 10, initialMaxSpreadMinutes = 5, initialTeamSize, initialFormation, readOnly = false, isSubsManager = false, initialLinkedEventId, initialShowMatchHeader = true, initialShowLineupPicker = true, miniLeagueTeams, onUnlinkEvent }: PitchBoardProps) {
+function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs = false, initialRotationSpeed = 1, initialDisablePositionSwaps = false, initialDisableBatchSubs = false, initialRotateGkAtHalftime = true, initialMinutesPerHalf = 10, initialMaxSpreadMinutes = AUTOMATIC_SPREAD_TARGET, initialTeamSize, initialFormation, readOnly = false, isSubsManager = false, initialLinkedEventId, initialShowMatchHeader = true, initialShowLineupPicker = true, miniLeagueTeams, onUnlinkEvent }: PitchBoardProps) {
   const { toast } = useToast();
   const { user, loading: authLoading } = useAuth();
   const icp = resolveAuthBackend() === 'icp';
@@ -263,14 +265,13 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   const setPlayersRef = useRef<React.Dispatch<React.SetStateAction<Player[]>> | null>(null);
   const setElapsedGameTimeRef = useRef<React.Dispatch<React.SetStateAction<number>> | null>(null);
   const updateNextSubInfoRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>(null);
-  const checkForDueSubsRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2) => void) | null>(null);
+  const checkForDueSubsRef_timer = useRef<((elapsedSeconds: number, currentHalf: 1 | 2, uncreditedSeconds: number) => void) | null>(null);
   const minutesPerHalfRef = useRef<number>(initialMinutesPerHalf);
   const gameTimerRef = useRef<GameTimerRef>(null);
   const {
     gameInProgress,
     setGameInProgress,
     lastTimeUpdateRef,
-    hasInitializedTimeRef,
     handleTimerUpdate,
   } = usePitchBoardTimer({
     teamId,
@@ -858,13 +859,13 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
 
   const fallbackPlanSettings = useMemo(() => ({
     rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
-    preferredSecondHalfGkId, maxSpreadMinutes,
+    preferredSecondHalfGkId, maxSpreadMinutes: resolveSpreadTarget(maxSpreadMinutes, minutesPerHalf),
   }), [rotationSpeed, disableBatchSubs, disablePositionSwaps, rotateGkAtHalftime,
-    preferredSecondHalfGkId, maxSpreadMinutes]);
+    preferredSecondHalfGkId, maxSpreadMinutes, minutesPerHalf]);
 
   // ── Auto-sub hook (centralizes plan state & handlers) ──
-  const dueSubAlert = useRef<((sub: SubstitutionEvent) => void) | null>(null);
-  const onDueSubWindow = useCallback((sub: SubstitutionEvent) => dueSubAlert.current?.(sub), []);
+  const dueSubAlert = useRef<((moves: SubstitutionEvent[]) => void) | null>(null);
+  const onDueSubWindow = useCallback((moves: SubstitutionEvent[]) => dueSubAlert.current?.(moves), []);
 
   const {
     autoSubPlan, setAutoSubPlan, autoSubPlanSettings,
@@ -920,6 +921,11 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // Secure sign-in: register this half's upcoming sub times on the secure servers
   // so alerts still arrive with the phone locked or the app closed. Re-sent only
   // when the projected times change (pause, resume, half change, plan edit).
+  // The queue applies the preference of each recipient, including the runner.
+  const describeSubWindow = useCallback((moves: SubstitutionEvent[]) => {
+    const names = new Map(playersRef.current.map(player => [player.id, player.name]));
+    return pitchSubPreview(repairPitchPlaceholderNames(moves, id => names.get(id)));
+  }, []);
   const autoSubPlanRef = useRef(autoSubPlan);
   autoSubPlanRef.current = autoSubPlan;
   const lastSubAlertSignature = useRef<string | undefined>(undefined);
@@ -934,16 +940,25 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       const elapsed = timer.getElapsedSeconds();
       const half = timer.getCurrentHalf();
       const now = Date.now();
-      const alerts = autoSubActive && !autoSubPaused && running
-        ? (autoSubPlanRef.current ?? [])
-            .filter(sub => sub.half === half && !sub.executed && !sub.skipped && sub.time > elapsed)
-            .slice(0, 30)
-            .map(sub => ({ key: pitchSubAlertKey(subAlertRunId.current, sub), dueMs: now + (sub.time - elapsed) * 1000 }))
-        : [];
+      const windows = new Map<number, typeof autoSubPlan>();
+      if (autoSubActive && !autoSubPaused && running) {
+        for (const sub of autoSubPlanRef.current) {
+          if (sub.half !== half || sub.executed || sub.skipped || sub.time <= elapsed) continue;
+          const time = Math.round(sub.time);
+          const group = windows.get(time);
+          if (group) group.push(sub);
+          else windows.set(time, [sub]);
+        }
+      }
+      const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => ({
+        key: pitchSubAlertKey(subAlertRunId.current, window[0]),
+        dueMs: now + (time - elapsed) * 1000,
+        preview: describeSubWindow(window),
+      }));
       if (!alerts.length && lastSubAlertSignature.current === undefined) return;
-      // Round to 10s so normal clock ticks do not resend the same schedule.
+      // Clock ticks don't change the schedule. A changed lineup in a window does.
       const signature = JSON.stringify([userId, teamId, linkedEventId,
-        alerts.map(a => [a.key, Math.round(a.dueMs / 10_000)])]);
+        alerts.map(a => [a.key, Math.round(a.dueMs / 10_000), a.preview])]);
       if (signature === lastSubAlertSignature.current) return;
       lastSubAlertSignature.current = signature;
       subAlertSchedule.current = subAlertSchedule.current.then(async () => {
@@ -957,18 +972,18 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     sync();
     const interval = window.setInterval(sync, 5000);
     return () => window.clearInterval(interval);
-  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId]);
+  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow]);
 
-  // Use the same window key as the server timer and refresh the inbox
-  // after the notification canister acknowledges the request.
+  // A window can be seen by the open board and the server timer. Both
+  // use the same key. Only refresh the inbox after the queue acknowledges it.
   const notifiedSubSlots = useRef(new Set<string>());
-  dueSubAlert.current = (sub) => {
-    if (!icp || authLoading || !user?.id || readOnly) return;
-    const key = pitchSubAlertKey(subAlertRunId.current, sub);
+  dueSubAlert.current = (moves) => {
+    if (!icp || authLoading || !user?.id || readOnly || !moves.length) return;
+    const key = pitchSubAlertKey(subAlertRunId.current, moves[0]);
     const slot = JSON.stringify([user.id, teamId, linkedEventId, key]);
     if (notifiedSubSlots.current.has(slot)) return;
     notifiedSubSlots.current.add(slot);
-    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key)
+    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves))
       .then(() => invalidateNotificationSurfaces(queryClient))
       .catch(() => console.warn('Pitch-board reminder could not be confirmed'));
   };
@@ -1215,6 +1230,9 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     ballPosition,
     autoSubPlan,
     autoSubPlanSettings,
+    lastTimerSeconds: lastTimeUpdateRef.current
+      ? (lastTimeUpdateRef.current.half - 1) * minutesPerHalf * 60 + lastTimeUpdateRef.current.seconds
+      : undefined,
     subAlertRunId: icp && autoSubActive ? subAlertRunId.current : undefined,
     autoSubActive,
     autoSubPaused,
@@ -1517,7 +1535,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   minutesPerHalfRef.current = minutesPerHalf;
   setElapsedGameTimeRef.current = setElapsedGameTime;
   updateNextSubInfoRef_timer.current = updateNextSubInfo;
-  checkForDueSubsRef_timer.current = checkForDueSubs;
+  checkForDueSubsRef_timer.current = readOnly ? null : checkForDueSubs;
 
   // Half change callback - check for halftime subs (including batch)
   const handleHalfChange = useCallback((newHalf: 1 | 2, source: 'live' | 'reconcile' = 'live') => {
@@ -1533,7 +1551,11 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     }
 
     // Delegate auto-sub halftime checks to the hook
-    if (checkHalftimeSubs(newHalf)) return;
+    const previousClock = lastTimeUpdateRef.current;
+    const uncreditedHalftime = newHalf === 2 && previousClock?.half === 1
+      ? Math.max(0, (gameTimerRef.current?.getMinutesPerHalf() ?? minutesPerHalf) * 60 - previousClock.seconds)
+      : 0;
+    if (checkHalftimeSubs(newHalf, uncreditedHalftime)) return;
 
     // Case 2: No auto-sub plan, but a preferred 2nd half GK was selected — prompt GK swap
     if (newHalf === 2 && preferredSecondHalfGkId) {
@@ -1574,7 +1596,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
         setSubConfirmDialogOpen(true);
       }, 500);
     }
-  }, [checkHalftimeSubs, halftimePromptAckKey, preferredSecondHalfGkId, players, savedState, setPendingAutoSub, setPendingBatchSubs, setSubConfirmDialogOpen, teamId]);
+  }, [checkHalftimeSubs, halftimePromptAckKey, lastTimeUpdateRef, minutesPerHalf, preferredSecondHalfGkId, players, savedState, setPendingAutoSub, setPendingBatchSubs, setSubConfirmDialogOpen, teamId]);
 
   // Ball drag/touch handlers now live in usePitchBoardBall (top of component).
 

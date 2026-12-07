@@ -6,6 +6,7 @@ import type { Player, SubstitutionEvent } from "@/components/pitch/types";
 
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/components/pitch/GameTimer", () => ({ playSubAlertBeep: vi.fn() }));
+vi.mock("@/lib/triggerPitchCheck", () => ({ triggerPitchCheck: vi.fn() }));
 
 const keeper: Player = { id: "keeper", name: "Keeper", position: { x: 50, y: 85 }, currentPitchPosition: "GK" };
 const nominated: Player = { id: "nominated", name: "Nominated", position: null };
@@ -38,37 +39,6 @@ function setup(players: Player[]) {
 }
 
 describe("Pitch Board substitution confirmation", () => {
-  it("alerts when the clock reaches a window already open in the manual preview", () => {
-    const onDueWindow = vi.fn();
-    const move = { ...laterSub, half: 1 as const };
-    const { result } = renderHook(() => useAutoSubs({
-      initialPlan: [move],
-      initialActive: true,
-      playersRef: { current: [keeper, reserve] },
-      setPlayers: vi.fn(),
-      teamSize: "7",
-      rotateGkAtHalftime: false,
-      pushToUndoHistoryRef: { current: null },
-      runSubAnimationRef: { current: null },
-      gameTimerRef: { current: {
-        getElapsedSeconds: () => 0,
-        getCurrentHalf: () => 1,
-        getMinutesPerHalf: () => 20,
-        isRunning: () => true,
-        isGameFinished: () => false,
-      } as unknown as GameTimerRef },
-      onDueWindow,
-    }));
-    act(() => result.current.setPendingAutoSub(move));
-    act(() => result.current.checkForDueSubs(299, 1));
-    expect(onDueWindow).not.toHaveBeenCalled();
-    act(() => result.current.checkForDueSubs(300, 1));
-    expect(onDueWindow).toHaveBeenCalledExactlyOnceWith(move);
-    act(() => result.current.checkForDueSubs(361, 1));
-    expect(onDueWindow).toHaveBeenCalledOnce();
-  });
-
-
   it("executes a dependent halftime window in plan order and keeps a playable second half", () => {
     const { result, setPlayers } = setup([keeper, nominated, defender, reserve]);
     act(() => {
@@ -112,5 +82,68 @@ describe("Pitch Board substitution confirmation", () => {
       expect(result.current.handleStartAutoSubPlan([returnToField, handover], true)).toBe(false);
     });
     expect(result.current.autoSubPlan).toEqual([handover, returnToField, laterSub]);
+  });
+});
+
+describe("open Pitch Board missed windows", () => {
+  it("replaces a still-open prompt when its only due window expires", () => {
+    let elapsed = 200;
+    const starters: Player[] = ["left", "middle", "right"].map(id => ({
+      id, name: id, position: { x: 50, y: 50 }, currentPitchPosition: "MID", minutesPlayed: 200,
+    }));
+    const bench = [{ ...reserve, minutesPlayed: 0 }, { ...nominated, minutesPlayed: 0 }];
+    const first: SubstitutionEvent = { half: 1, time: 200, playerOut: starters[0], playerIn: bench[0] };
+    const setPlayers = vi.fn();
+    const { result } = renderHook(() => useAutoSubs({
+      initialPlan: [first], initialActive: true, teamSize: "3", rotateGkAtHalftime: false,
+      initialPlanSettings: {
+        rotationSpeed: 1, rotateGkAtHalftime: false, maxSpreadMinutes: 2,
+        disableBatchSubs: false, disablePositionSwaps: false, advancedOverrides: { practicalSchedule: {} },
+      },
+      playersRef: { current: [...starters, ...bench] }, setPlayers,
+      pushToUndoHistoryRef: { current: null }, runSubAnimationRef: { current: null },
+      gameTimerRef: { current: {
+        getElapsedSeconds: () => elapsed, getCurrentHalf: () => 1,
+        getMinutesPerHalf: () => 10, isRunning: () => true, isGameFinished: () => false,
+      } as unknown as GameTimerRef },
+    }));
+    act(() => result.current.checkForDueSubs(elapsed, 1));
+    expect(result.current.pendingAutoSub).toEqual(first);
+    elapsed = 261;
+    act(() => result.current.checkForDueSubs(elapsed, 1, 61));
+    expect(result.current.subConfirmDialogOpen).toBe(false);
+    expect(result.current.pendingAutoSub).toBeNull();
+    expect(result.current.autoSubPlan[0]).toEqual({ ...first, executed: true, skipped: true });
+    expect(result.current.autoSubPlan.some(move => !move.executed)).toBe(true);
+    expect(setPlayers).not.toHaveBeenCalled();
+    act(() => result.current.handleConfirmAutoSub());
+    expect(setPlayers).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("clock-driven substitution notifications", () => {
+  it("notifies only at the scheduled time even when the coach previewed the window early", () => {
+    let elapsed = 100;
+    const first: SubstitutionEvent = { half: 1, time: 120, playerOut: defender, playerIn: reserve };
+    const second: SubstitutionEvent = { half: 1, time: 120, playerOut: keeper, playerIn: nominated };
+    const onDueWindow = vi.fn();
+    const { result } = renderHook(() => useAutoSubs({
+      initialPlan: [first, second], initialActive: true, teamSize: "3", rotateGkAtHalftime: false,
+      playersRef: { current: [keeper, defender, reserve, nominated] }, setPlayers: vi.fn(), onDueWindow,
+      pushToUndoHistoryRef: { current: null }, runSubAnimationRef: { current: null },
+      gameTimerRef: { current: {
+        getElapsedSeconds: () => elapsed, getCurrentHalf: () => 1,
+        getMinutesPerHalf: () => 10, isRunning: () => true, isGameFinished: () => false,
+      } as unknown as GameTimerRef },
+    }));
+    act(() => result.current.handleExecuteNow());
+    expect(result.current.subConfirmDialogOpen).toBe(true);
+    act(() => result.current.checkForDueSubs(elapsed, 1));
+    expect(onDueWindow).not.toHaveBeenCalled();
+
+    elapsed = 120;
+    act(() => result.current.checkForDueSubs(elapsed, 1));
+    expect(onDueWindow).toHaveBeenCalledExactlyOnceWith([first, second]);
   });
 });

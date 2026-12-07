@@ -1,3 +1,4 @@
+import { AUTOMATIC_SPREAD_TARGET, practicalWindowLimit, resolveSpreadTarget } from "./planner/practicalSchedule";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { 
@@ -144,7 +145,7 @@ export function PitchSettingsDialog({
   onDisableBatchSubsChange,
   rotateGkAtHalftime = true,
   onRotateGkAtHalftimeChange,
-  maxSpreadMinutes = 5,
+  maxSpreadMinutes = AUTOMATIC_SPREAD_TARGET,
   onMaxSpreadMinutesChange,
   onOpenPositionEditor,
   mockMode,
@@ -314,30 +315,31 @@ export function PitchSettingsDialog({
               </div>
               <p className="text-[10px] text-muted-foreground leading-relaxed">
                 {rotationSpeed === 1
-                  ? `Subs roughly every 7 min — minimal disruption`
-                  : `Subs every ~${Math.round(minutesPerHalf / 3)} min`}
+                  ? `Up to ${practicalWindowLimit(minutesPerHalf * 60)} in-play stoppages per half`
+                  : "Up to one additional in-play stoppage per match"}
               </p>
 
               {onMaxSpreadMinutesChange && (
                 <div className="space-y-1.5 pt-1">
-                  <Label className="text-xs text-muted-foreground">Max Playing-Time Spread</Label>
+                  <Label className="text-xs text-muted-foreground">Playing-time target</Label>
                   <Select
                     value={maxSpreadMinutes.toString()}
                     onValueChange={(v) => onMaxSpreadMinutesChange(parseInt(v))}
                     disabled={readOnly}
                   >
                     <SelectTrigger className="h-10" data-vaul-no-drag>
-                      <SelectValue>{maxSpreadMinutes} min</SelectValue>
+                      <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="z-[1000010] bg-popover" data-vaul-no-drag>
-                      <SelectItem value="3">3 min — strict fairness</SelectItem>
-                      <SelectItem value="5">5 min — recommended</SelectItem>
-                      <SelectItem value="7">7 min — relaxed</SelectItem>
-                      <SelectItem value="10">10 min — queue-first</SelectItem>
+                      <SelectItem value={String(AUTOMATIC_SPREAD_TARGET)}>Automatic ({resolveSpreadTarget(AUTOMATIC_SPREAD_TARGET, minutesPerHalf)} min)</SelectItem>
+                      <SelectItem value="3">3 min</SelectItem>
+                      <SelectItem value="5">5 min</SelectItem>
+                      <SelectItem value="7">7 min</SelectItem>
+                      <SelectItem value="10">10 min</SelectItem>
                     </SelectContent>
                   </Select>
                   <p className="text-[10px] text-muted-foreground leading-relaxed">
-                    Subs follow queue order; fairness only overrides queue once the projected gap between most & least played would exceed this cap.
+                    Automatic targets a gap of 10% of match length, up to five minutes. A tight target can be out of reach with a short match or a large bench.
                   </p>
                 </div>
               )}

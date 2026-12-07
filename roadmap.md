@@ -984,3 +984,9 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Give cards compact equal heights and aligned RSVP buttons, with concise duties and attendance summaries.
 - [x] Run focused regressions and inspect rendered mobile light/dark/custom-theme cards; keep PROD unchanged.
 - [ ] Signed-in DEV phone save/reopen acceptance: member sessions and physical phones unavailable; see docs/next-up-aligned-rsvp-validation-2026-12-04.md.
+
+## PROD website-ads publisher access — prepare only
+- [x] Extend the existing app-admin workflow with one fixed PROD publisher principal; self-register a fresh publisher, grant identity admission, then app-admin on both insights_domain canisters only.
+- [x] Add regression coverage proving Paul's existing workflow is unchanged and the publisher receives no club or messaging grants.
+- [x] Validate locally: 34 focused access/workflow checks, script syntax, exact canister inventory and YAML parsing passed.
+- [ ] Merge and PROD workflow execution remain held by Paul. First live admission also requires the existing website seed as the production environment's ICP_AD_PUBLISHER_SEED secret.

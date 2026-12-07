@@ -26,14 +26,18 @@ export function PlanStatusCard({
   spreadMin,
   shortShifts,
   hasHalftimeClash,
+  stoppages,
+  targetMinutes = 6,
 }: {
   totalSubs: number;
   spreadMin: number;
-  shortShifts: number;
-  hasHalftimeClash: boolean;
+  shortShifts?: number;
+  hasHalftimeClash?: boolean;
+  stoppages?: number;
+  targetMinutes?: number;
 }) {
-  const hasShortShifts = shortShifts > 0;
-  const hasSpread = spreadMin > 6;
+  const hasShortShifts = (shortShifts ?? 0) > 0;
+  const hasSpread = spreadMin > targetMinutes;
   const needsAdjustment = hasHalftimeClash || hasShortShifts || hasSpread;
 
   const toneClasses = needsAdjustment
@@ -44,7 +48,7 @@ export function PlanStatusCard({
     <div className={cn("rounded-lg border p-3 mb-2", toneClasses)}>
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-md bg-background/60 border border-border p-2 text-center">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Subs</div>
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{stoppages === undefined ? "Subs" : "Player changes"}</div>
           <div className="text-sm font-bold text-foreground tabular-nums">{totalSubs}</div>
         </div>
         <div className="rounded-md bg-background/60 border border-border p-2 text-center">
@@ -54,9 +58,9 @@ export function PlanStatusCard({
           </div>
         </div>
         <div className="rounded-md bg-background/60 border border-border p-2 text-center">
-          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">Very short turns</div>
+          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{stoppages === undefined ? "Very short turns" : "In-play stoppages"}</div>
           <div className={cn("text-sm font-bold tabular-nums", hasShortShifts ? "text-amber-600" : "text-emerald-600")}>
-            {shortShifts}
+            {stoppages ?? shortShifts}
           </div>
         </div>
       </div>
@@ -275,12 +279,12 @@ const MODE_TOGGLES: { id: 1 | 2; title: string; tradeoff: string }[] = [
   {
     id: 1,
     title: "Standard",
-    tradeoff: "Fewer substitutions, longer shifts. Minutes may differ a little more between players.",
+    tradeoff: "Limits in-play stoppages and groups changes where possible.",
   },
   {
     id: 2,
     title: "Frequent",
-    tradeoff: "More substitutions, tighter rotation. Minutes even out faster across the squad.",
+    tradeoff: "Allows one extra stoppage per match when it improves the rotation.",
   },
 ];
 

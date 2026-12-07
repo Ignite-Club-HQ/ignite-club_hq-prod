@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AdvancedSettingsPanel } from "./AdvancedSettingsPanel";
 
-const renderPanel = (overrides = {}, readOnly = false) => {
+const renderPanel = (overrides = {}, readOnly = false, target = 5) => {
   const onChange = vi.fn();
   render(
     <AdvancedSettingsPanel
@@ -11,13 +11,19 @@ const renderPanel = (overrides = {}, readOnly = false) => {
       overrides={overrides}
       readOnly={readOnly}
       onChange={onChange}
-      defaultMaxSpreadMinutes={5}
+      defaultMaxSpreadMinutes={target}
     />,
   );
   return onChange;
 };
 
 describe("AdvancedSettingsPanel", () => {
+  it("shows the automatic target for short games and the practical shift floor", () => {
+    renderPanel({}, false, 1);
+    expect(screen.getByLabelText("Max playing-time spread")).toHaveValue("60");
+    expect(screen.getByLabelText("Allow short cameos vs protect player shifts")).toHaveValue("120");
+  });
+
   it("updates only the adjusted expert control", () => {
     const onChange = renderPanel();
 

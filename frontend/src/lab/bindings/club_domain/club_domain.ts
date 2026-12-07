@@ -51,20 +51,420 @@ function candid_none<T>(): [] {
 function record_opt_to_undefined<T>(arg: T | null): T | undefined {
     return arg == null ? undefined : arg;
 }
-export interface HttpRequest {
-    url: string;
-    method: string;
-    body: Uint8Array;
-    headers: Array<[string, string]>;
-}
-export interface Plan {
-    previous: bigint;
-    recipients: Array<Principal>;
-    current?: bigint;
-}
 export interface AccountExclusion {
     account_id: string;
     club: string;
+}
+export interface AcceptedInvite {
+    id: string;
+    invited_user_id: string;
+    accepted_at_ms: bigint;
+}
+export type Result__1 = {
+    __kind__: "Ok";
+    Ok: Operation;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface RemovedMember {
+    club: string;
+    user: Principal;
+    removed_at_ms: bigint;
+    removed_by: Principal;
+}
+export interface RoleGrant {
+    club?: string;
+    role: string;
+    team?: string;
+    user: Principal;
+}
+export interface PendingInviteEmailHash {
+    hash: string;
+    invite_id: string;
+    club_id: string;
+}
+export interface TeamPlayerPositionAssignment {
+    team_id: string;
+    member_id: string;
+    positions: Array<string>;
+    jersey_number?: number;
+}
+export interface ProfileTeamHistoryEntry {
+    season_start_date: string;
+    season_id: string;
+    team_id: string;
+    season_name: string;
+    team_level_age?: string;
+    team_name: string;
+    joined_at_ms: bigint;
+    membership_id: string;
+    season_end_date: string;
+    club_name: string;
+    club_id: string;
+    season_status: string;
+}
+export interface Mutation {
+    link?: Link;
+    revision: bigint;
+}
+export interface Intent {
+    id: string;
+    submitted: boolean;
+    club: string;
+    user: Principal;
+    account?: Account__1;
+}
+export interface Proof {
+    members: Array<boolean>;
+    intent: Intent;
+}
+export interface Batch {
+    requester: Principal;
+    members: Array<boolean>;
+    subjects: Array<Principal>;
+    club: string;
+    revision: bigint;
+}
+export interface State {
+    schema: number;
+    accounts: Array<Account>;
+    exclusions: Array<AccountExclusion>;
+    families: Array<Family>;
+    challenges: Array<Challenge>;
+    roles: Array<AccountRole>;
+    next_challenge: bigint;
+}
+export interface WelcomeEmailJob {
+    to: string;
+    subject: string;
+    invite_id: string;
+    team_name: string;
+    message: string;
+    club_name: string;
+}
+export interface Team {
+    id: string;
+    club: string;
+}
+export interface GuardianMeta {
+    user: Principal;
+    is_primary: boolean;
+    relationship_type: string;
+    child_id: string;
+}
+export type Result__3 = {
+    __kind__: "Ok";
+    Ok: Personal | null;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface PendingInvite {
+    id: string;
+    status: string;
+    kind: string;
+    resent_at_ms?: bigint;
+    role?: string;
+    accepted_by?: Principal;
+    team_id?: string;
+    email: string;
+    child_id?: string;
+    created_at_ms: bigint;
+    accepted_at_ms?: bigint;
+    invited_by: Principal;
+    club_id: string;
+}
+export interface TeamClassScheduleRow {
+    day: string;
+    duration_minutes?: bigint;
+    time?: string;
+    team_id: string;
+    capacity?: bigint;
+}
+export interface TeamCreationRequest {
+    id: string;
+    status: string;
+    decided_at_ms?: bigint;
+    name: string;
+    division?: string;
+    team_id?: string;
+    requested_by: Principal;
+    created_at_ms: bigint;
+    club_id: string;
+    decided_by?: Principal;
+    age_group?: string;
+}
+export type Request__2 = {
+    __kind__: "Targets";
+    Targets: null;
+} | {
+    __kind__: "Schedule";
+    Schedule: Array<Alert>;
+} | {
+    __kind__: "Queue";
+    Queue: Alert;
+};
+export interface InviteStats {
+    total: bigint;
+    accepted: bigint;
+}
+export type Result = {
+    __kind__: "Ok";
+    Ok: Reservation;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Configuration {
+    protocol: number;
+    admission_required: boolean;
+    removal_enabled: boolean;
+    authority?: Principal;
+    receiver: Principal;
+    rehearsal: boolean;
+}
+export interface Personal {
+    ciphertext: Uint8Array;
+    epoch: bigint;
+}
+export interface TeamSponsorAllocation {
+    team_id: string;
+    sponsor_id: string;
+}
+export type Result__3_2 = {
+    __kind__: "Ok";
+    Ok: Plan;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
+export interface Account {
+    id: string;
+    legacy_subject: Principal;
+    version: bigint;
+    principals: Array<Principal>;
+}
+export type Operation__1 = {
+    __kind__: "SetActive";
+    SetActive: {
+        id: string;
+        active: boolean;
+    };
+} | {
+    __kind__: "Save";
+    Save: {
+        id?: string;
+        draft: Draft;
+    };
+} | {
+    __kind__: "Remove";
+    Remove: {
+        id: string;
+    };
+} | {
+    __kind__: "Reorder";
+    Reorder: {
+        first: string;
+        second: string;
+    };
+};
+export interface SeasonTeamAssignment {
+    season_id: string;
+    added_at_ms: bigint;
+    team_id: string;
+    member_id: string;
+}
+export interface Acl {
+    teams: Array<Team>;
+    guardians: Array<Guardian>;
+    clubs: Array<string>;
+    children: Array<Child>;
+    exclusions: Array<Exclusion>;
+    roles: Array<RoleGrant>;
+}
+export interface ClassEnrolment {
+    id: string;
+    status: string;
+    term_id: string;
+    updated_at_ms: bigint;
+    created_at_ms: bigint;
+    member_id: string;
+    club_id: string;
+    class_id: string;
+}
+export interface Claimed {
+    principal: Principal;
+    claimed_ms: bigint;
+    source_user: string;
+}
+export interface ClubProfile {
+    id: string;
+    secondary_color?: string;
+    playhq_tenant?: string;
+    name: string;
+    slug: string;
+    description?: string;
+    created_at_ms: bigint;
+    logo_url?: string;
+    sport?: string;
+    playhq_org_id?: string;
+    is_active: boolean;
+    primary_color?: string;
+    deleted_at_ms?: bigint;
+}
+export interface Request {
+    inventory_digest: Uint8Array;
+    generation: bigint;
+    operation_id: string;
+}
+export interface Season {
+    id: string;
+    status: string;
+    name: string;
+    updated_at_ms: bigint;
+    end_date: string;
+    created_at_ms: bigint;
+    start_date: string;
+    club_id: string;
+}
+export interface Job {
+    id: string;
+    resource: string;
+    ciphertext: string;
+    attempt: bigint;
+    kind: string;
+    provider_id: string;
+    created_at_ms: bigint;
+    state: string;
+    worker?: Principal;
+}
+export interface Scope__1 {
+    club: string;
+    kind: Kind;
+}
+export interface TeamWelcomeEmail {
+    subject: string;
+    team_id: string;
+    enabled: boolean;
+    message: string;
+    club_id: string;
+}
+export interface ClubGeneralSettings {
+    class_mode_enabled: boolean;
+    allow_guests_default: boolean;
+    events_sponsor_strip_enabled: boolean;
+    max_guests_per_member_default: bigint;
+    club_id: string;
+}
+export interface Page__2 {
+    references: Array<Reference>;
+    next?: bigint;
+    scanned: bigint;
+    revision: bigint;
+}
+export interface Alert {
+    key: string;
+    sealed: Array<Sealed>;
+    due_ms: bigint;
+}
+export interface TeamInvite {
+    id: string;
+    revoked: boolean;
+    role: string;
+    accepted_by?: Principal;
+    team_id: string;
+    email: string;
+    created_at_ms: bigint;
+    invited_by: Principal;
+    club_id: string;
+    expires_at_ms: bigint;
+}
+export interface InviteMessageDefault {
+    message: string;
+    club_id: string;
+}
+export type Row = Array<Cell>;
+export interface Listing {
+    links: Array<Link>;
+    revision: bigint;
+}
+export interface Reservation {
+    status: Variant_reserved_committed_released;
+    token: string;
+    cycle: bigint;
+    store: Principal;
+    category: string;
+    bytes: bigint;
+    club_id: string;
+}
+export interface Target {
+    public_key: string;
+    recipient: string;
+    auth_secret: string;
+}
+export interface SeasonPlayerStat {
+    season_id: string;
+    team_id: string;
+    updated_at_ms: bigint;
+    player_name: string;
+    club_player_id: string;
+    events_total: number;
+    attendance_pct: number;
+    events_attended: number;
+    games_played: number;
+    club_id: string;
+}
+export interface AccountRole {
+    account_id: string;
+    club?: string;
+    role: string;
+    team?: string;
+}
+export interface HttpResponse {
+    body: Uint8Array;
+    headers: Array<[string, string]>;
+    status_code: number;
+}
+export interface Progress {
+    total?: bigint;
+    done: boolean;
+    offset: bigint;
+}
+export interface ClubTerm {
+    id: string;
+    status: string;
+    name: string;
+    end_date: string;
+    created_at_ms: bigint;
+    start_date: string;
+    is_active: boolean;
+    club_id: string;
+}
+export interface ClubTeam {
+    id: string;
+    playhq_team_id?: string;
+    name: string;
+    division?: string;
+    description?: string;
+    team_type?: string;
+    logo_url?: string;
+    shell_invited_by?: Principal;
+    shell_contact_name?: string;
+    shell_claim_token?: string;
+    is_shell: boolean;
+    gender?: string;
+    shell_claimed_at_ms?: bigint;
+    is_active: boolean;
+    playhq_auto_create_events: boolean;
+    playhq_competition_id?: string;
+    folder_id?: string;
+    shell_contact_email?: string;
+    shell_claimed_by?: Principal;
+    club_id: string;
+    archived: boolean;
+    age_group?: string;
+    deleted_at_ms?: bigint;
 }
 export interface Access {
     member: boolean;
@@ -75,6 +475,28 @@ export interface Access {
     guardian: boolean;
     roles: Array<[string, string | null]>;
     team_member: boolean;
+}
+export interface Reference {
+    url: string;
+    path?: string;
+    content_hash?: string;
+    store?: string;
+    resource_id: string;
+}
+export interface ParentInvite {
+    id: string;
+    accepted_by?: Principal;
+    team_id?: string;
+    child_id: string;
+    created_at_ms: bigint;
+    invited_by: Principal;
+    club_id: string;
+    expires_at_ms: bigint;
+}
+export interface Plan {
+    previous: bigint;
+    recipients: Array<Principal>;
+    current?: bigint;
 }
 export interface TeamFolder {
     id: string;
@@ -100,13 +522,6 @@ export interface Registration {
     expires_ms: bigint;
     token_hash: string;
 }
-export type Result__1 = {
-    __kind__: "Ok";
-    Ok: Operation;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
 export interface ClubJoinRequest {
     id: string;
     status: string;
@@ -116,11 +531,13 @@ export interface ClubJoinRequest {
     club_id: string;
     decided_by?: Principal;
 }
-export interface AcceptedInvite {
-    id: string;
-    invited_user_id: string;
-    accepted_at_ms: bigint;
-}
+export type Result__3_1 = {
+    __kind__: "Ok";
+    Ok: Personal;
+} | {
+    __kind__: "Err";
+    Err: string;
+};
 export interface Receipt__1 {
     active: bigint;
     request: Request;
@@ -128,17 +545,19 @@ export interface Receipt__1 {
     closing: boolean;
     receiver: Principal;
 }
-export interface RemovedMember {
-    club: string;
-    user: Principal;
-    removed_at_ms: bigint;
-    removed_by: Principal;
+export interface Draft {
+    url: string;
+    title: string;
+    icon: string;
+    is_active: boolean;
+    open_mode: string;
+    subtitle?: string;
 }
-export interface RoleGrant {
-    club?: string;
-    role: string;
-    team?: string;
-    user: Principal;
+export interface Request__3 {
+    request_id: string;
+    club: string;
+    operation: Operation__1;
+    expected_revision: bigint;
 }
 export interface NewsPost {
     id: string;
@@ -157,23 +576,10 @@ export interface NewsPost {
     attachments: Array<NewsAttachment>;
     target_competition_id?: string;
 }
-export interface PendingInviteEmailHash {
-    hash: string;
-    invite_id: string;
-    club_id: string;
-}
 export interface Receipt {
     outstanding: bigint;
     request: Request__1;
     receiver: Principal;
-}
-export interface Draft {
-    url: string;
-    title: string;
-    icon: string;
-    is_active: boolean;
-    open_mode: string;
-    subtitle?: string;
 }
 export interface Page {
     subjects: Array<Principal>;
@@ -181,11 +587,9 @@ export interface Page {
     scanned: bigint;
     revision: bigint;
 }
-export interface TeamPlayerPositionAssignment {
-    team_id: string;
-    member_id: string;
-    positions: Array<string>;
-    jersey_number?: number;
+export interface Guardian {
+    child: string;
+    user: Principal;
 }
 export interface Request__1 {
     account_id: string;
@@ -193,40 +597,36 @@ export interface Request__1 {
     subjects: Array<Principal>;
     generation: bigint;
 }
-export interface ProfileTeamHistoryEntry {
-    season_start_date: string;
-    season_id: string;
-    team_id: string;
-    season_name: string;
-    team_level_age?: string;
-    team_name: string;
-    joined_at_ms: bigint;
-    membership_id: string;
-    season_end_date: string;
-    club_name: string;
-    club_id: string;
-    season_status: string;
-}
-export interface Mutation {
-    link?: Link;
-    revision: bigint;
+export interface Cell {
+    value: Value;
+    name: string;
 }
 export interface Snapshot {
     schema: number;
     clubs: Array<[string, Listing]>;
 }
-export interface Proof {
-    members: Array<boolean>;
-    intent: Intent;
-}
-export interface State {
-    schema: number;
-    accounts: Array<Account>;
-    exclusions: Array<AccountExclusion>;
-    families: Array<Family>;
-    challenges: Array<Challenge>;
-    roles: Array<AccountRole>;
-    next_challenge: bigint;
+export interface ClubSettings {
+    logo_only_mode: boolean;
+    invite_email_style?: string;
+    theme_dark_accent_color?: string;
+    theme_primary_color?: string;
+    events_sponsor_strip_enabled: boolean;
+    header_logo_enabled: boolean;
+    chat_thread_ads_enabled: boolean;
+    theme_accent_color?: string;
+    contact_email?: string;
+    club_switcher_hint?: string;
+    theme_dark_primary_color?: string;
+    header_club_name_enabled: boolean;
+    membership_open: boolean;
+    announcement?: string;
+    public_directory: boolean;
+    theme_secondary_color?: string;
+    media_header_sponsors_enabled: boolean;
+    theme_dark_secondary_color?: string;
+    media_sponsors_enabled: boolean;
+    club_id: string;
+    theme_enabled: boolean;
 }
 export interface Submission {
     ciphertext: Uint8Array;
@@ -239,24 +639,17 @@ export type Subject = {
     __kind__: "Child";
     Child: string;
 };
-export interface WelcomeEmailJob {
-    to: string;
-    subject: string;
-    invite_id: string;
-    team_name: string;
-    message: string;
-    club_name: string;
-}
-export interface Team {
-    id: string;
-    club: string;
-}
 export interface Link {
     id: string;
     sort_order: number;
     created_at_ms: bigint;
     draft: Draft;
     club_id: string;
+}
+export interface ClubBranding {
+    name: string;
+    contact_email?: string;
+    logo_url?: string;
 }
 export interface MainInterface {
     accept_identity_link(id: bigint): Promise<{
@@ -712,7 +1105,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    execute(input: string): Promise<Result__3>;
+    execute(input: string): Promise<Result__4>;
     export_account_claims(club: string, offset: bigint, limit: bigint): Promise<{
         __kind__: "Ok";
         Ok: Array<Claimed>;
@@ -1496,7 +1889,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    mutate(req: Request__2): Promise<{
+    mutate(req: Request__3): Promise<{
         __kind__: "Ok";
         Ok: Mutation;
     } | {
@@ -1523,7 +1916,7 @@ export interface MainInterface {
      * / Used by the upgrade workflow to confirm the link before release.
      */
     pii_canister_status(): Promise<Principal | null>;
-    plan_versioned_club_audience(scope: Scope): Promise<Result__2_2>;
+    plan_versioned_club_audience(scope: Scope__1): Promise<Result__3_2>;
     prepare_account_removal(request: Request__1): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1548,7 +1941,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    publish_versioned_club_audience(scope: Scope, previous: bigint, wrapped: Array<Submission>): Promise<Result__2_1>;
+    publish_versioned_club_audience(scope: Scope__1, previous: bigint, wrapped: Array<Submission>): Promise<Result__3_1>;
     purge_club_snapshot(club: string): Promise<{
         __kind__: "Ok";
         Ok: bigint;
@@ -1577,7 +1970,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    read_account_execute(input: string): Promise<Result__3>;
+    read_account_execute(input: string): Promise<Result__4>;
     read_account_find_pending_invite_by_email_hash(club_id: string, hash: string): Promise<{
         __kind__: "Ok";
         Ok: PendingInviteEmailHash | null;
@@ -2214,6 +2607,7 @@ export interface MainInterface {
         coach: boolean;
         team_admin: boolean;
     } | null>;
+    read_pitch_sub_push_recipient(owner: Principal, scope: Scope, recipient: string): Promise<boolean>;
     read_private_name_cleanup_pending(): Promise<{
         __kind__: "Ok";
         Ok: Array<Intent>;
@@ -2305,7 +2699,7 @@ export interface MainInterface {
     }>;
     read_thread_encryption_members(club: string, team: string | null, adminThreadOwner: Principal | null, candidates: Array<Principal>): Promise<Array<Principal> | null>;
     read_vault_erasure_scope(club: string, team: string | null): Promise<boolean>;
-    read_versioned_club_audience(scope: Scope, epoch: bigint): Promise<Result__2>;
+    read_versioned_club_audience(scope: Scope__1, epoch: bigint): Promise<Result__3>;
     reconcile_competition_broadcast(club: string, key: string): Promise<{
         __kind__: "Ok";
         Ok: number | null;
@@ -2445,6 +2839,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    relay_pitch_sub_push(owner: Principal, scope: Scope, audience: Array<string>, request: Request__2): Promise<Result__2>;
     remove_member(club: string, user: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -3174,70 +3569,6 @@ export interface MainInterface {
         Err: string;
     }>;
 }
-export interface Intent {
-    id: string;
-    submitted: boolean;
-    club: string;
-    user: Principal;
-    account?: Account__1;
-}
-export interface GuardianMeta {
-    user: Principal;
-    is_primary: boolean;
-    relationship_type: string;
-    child_id: string;
-}
-export interface Guardian {
-    child: string;
-    user: Principal;
-}
-export interface Result__3 {
-    hasMore: boolean;
-    rows: Array<Row>;
-}
-export interface ClubSettings {
-    logo_only_mode: boolean;
-    invite_email_style?: string;
-    theme_dark_accent_color?: string;
-    theme_primary_color?: string;
-    events_sponsor_strip_enabled: boolean;
-    header_logo_enabled: boolean;
-    chat_thread_ads_enabled: boolean;
-    theme_accent_color?: string;
-    contact_email?: string;
-    club_switcher_hint?: string;
-    theme_dark_primary_color?: string;
-    header_club_name_enabled: boolean;
-    membership_open: boolean;
-    announcement?: string;
-    public_directory: boolean;
-    theme_secondary_color?: string;
-    media_header_sponsors_enabled: boolean;
-    theme_dark_secondary_color?: string;
-    media_sponsors_enabled: boolean;
-    club_id: string;
-    theme_enabled: boolean;
-}
-export interface ClubBranding {
-    name: string;
-    contact_email?: string;
-    logo_url?: string;
-}
-export interface PendingInvite {
-    id: string;
-    status: string;
-    kind: string;
-    resent_at_ms?: bigint;
-    role?: string;
-    accepted_by?: Principal;
-    team_id?: string;
-    email: string;
-    child_id?: string;
-    created_at_ms: bigint;
-    accepted_at_ms?: bigint;
-    invited_by: Principal;
-    club_id: string;
-}
 export interface SeasonTeamSummary {
     season_id: string;
     avg_attendance_pct: number;
@@ -3248,47 +3579,6 @@ export interface SeasonTeamSummary {
     events_count: number;
     club_id: string;
 }
-export interface TeamClassScheduleRow {
-    day: string;
-    duration_minutes?: bigint;
-    time?: string;
-    team_id: string;
-    capacity?: bigint;
-}
-export interface TeamCreationRequest {
-    id: string;
-    status: string;
-    decided_at_ms?: bigint;
-    name: string;
-    division?: string;
-    team_id?: string;
-    requested_by: Principal;
-    created_at_ms: bigint;
-    club_id: string;
-    decided_by?: Principal;
-    age_group?: string;
-}
-export interface Request__2 {
-    request_id: string;
-    club: string;
-    operation: Operation__1;
-    expected_revision: bigint;
-}
-export interface InviteStats {
-    total: bigint;
-    accepted: bigint;
-}
-export interface Cell {
-    value: Value;
-    name: string;
-}
-export interface Batch {
-    requester: Principal;
-    members: Array<boolean>;
-    subjects: Array<Principal>;
-    club: string;
-    revision: bigint;
-}
 export interface Account__1 {
     account_id: string;
     account_version: bigint;
@@ -3296,42 +3586,27 @@ export interface Account__1 {
     principals: Array<Principal>;
     revision: bigint;
 }
-export type Result = {
-    __kind__: "Ok";
-    Ok: Reservation;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
 export type Result__2 = {
     __kind__: "Ok";
-    Ok: Personal | null;
+    Ok: Reply;
 } | {
     __kind__: "Err";
     Err: string;
 };
-export interface Configuration {
-    protocol: number;
-    admission_required: boolean;
-    removal_enabled: boolean;
-    authority?: Principal;
-    receiver: Principal;
-    rehearsal: boolean;
+export interface Result__4 {
+    hasMore: boolean;
+    rows: Array<Row>;
 }
-export interface TeamSponsorAllocation {
-    team_id: string;
-    sponsor_id: string;
-}
-export interface Personal {
-    ciphertext: Uint8Array;
-    epoch: bigint;
-}
-export interface Account {
-    id: string;
-    legacy_subject: Principal;
-    version: bigint;
-    principals: Array<Principal>;
-}
+export type Reply = {
+    __kind__: "Queued";
+    Queued: bigint;
+} | {
+    __kind__: "Targets";
+    Targets: Array<Target>;
+} | {
+    __kind__: "Scheduled";
+    Scheduled: bigint;
+};
 export interface PromoCode {
     id: string;
     access_level: string;
@@ -3345,66 +3620,6 @@ export interface PromoCode {
     club_id?: string;
     expires_at_ms?: bigint;
 }
-export interface SeasonTeamAssignment {
-    season_id: string;
-    added_at_ms: bigint;
-    team_id: string;
-    member_id: string;
-}
-export type Operation__1 = {
-    __kind__: "SetActive";
-    SetActive: {
-        id: string;
-        active: boolean;
-    };
-} | {
-    __kind__: "Save";
-    Save: {
-        id?: string;
-        draft: Draft;
-    };
-} | {
-    __kind__: "Remove";
-    Remove: {
-        id: string;
-    };
-} | {
-    __kind__: "Reorder";
-    Reorder: {
-        first: string;
-        second: string;
-    };
-};
-export interface Acl {
-    teams: Array<Team>;
-    guardians: Array<Guardian>;
-    clubs: Array<string>;
-    children: Array<Child>;
-    exclusions: Array<Exclusion>;
-    roles: Array<RoleGrant>;
-}
-export interface ClassEnrolment {
-    id: string;
-    status: string;
-    term_id: string;
-    updated_at_ms: bigint;
-    created_at_ms: bigint;
-    member_id: string;
-    club_id: string;
-    class_id: string;
-}
-export interface Claimed {
-    principal: Principal;
-    claimed_ms: bigint;
-    source_user: string;
-}
-export type Result__2_1 = {
-    __kind__: "Ok";
-    Ok: Personal;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
 export interface Object {
     club: string;
     path: string;
@@ -3418,58 +3633,6 @@ export interface Cursor__1 {
     phase: bigint;
     revision: bigint;
 }
-export interface ClubProfile {
-    id: string;
-    secondary_color?: string;
-    playhq_tenant?: string;
-    name: string;
-    slug: string;
-    description?: string;
-    created_at_ms: bigint;
-    logo_url?: string;
-    sport?: string;
-    playhq_org_id?: string;
-    is_active: boolean;
-    primary_color?: string;
-    deleted_at_ms?: bigint;
-}
-export interface Request {
-    inventory_digest: Uint8Array;
-    generation: bigint;
-    operation_id: string;
-}
-export interface TeamPlayerPosition {
-    team_id: string;
-    member_id: string;
-    position: string;
-}
-export interface Season {
-    id: string;
-    status: string;
-    name: string;
-    updated_at_ms: bigint;
-    end_date: string;
-    created_at_ms: bigint;
-    start_date: string;
-    club_id: string;
-}
-export interface Job {
-    id: string;
-    resource: string;
-    ciphertext: string;
-    attempt: bigint;
-    kind: string;
-    provider_id: string;
-    created_at_ms: bigint;
-    state: string;
-    worker?: Principal;
-}
-export interface Child {
-    id: string;
-    teams: Array<string>;
-    club_id?: string;
-    parent?: Principal;
-}
 export interface Challenge {
     id: bigint;
     account_id: string;
@@ -3479,6 +3642,30 @@ export interface Challenge {
     expires_at_ns: bigint;
     expected_version: bigint;
 }
+export interface TeamPlayerPosition {
+    team_id: string;
+    member_id: string;
+    position: string;
+}
+export interface Child {
+    id: string;
+    teams: Array<string>;
+    club_id?: string;
+    parent?: Principal;
+}
+export type Authority = {
+    __kind__: "NoName";
+    NoName: null;
+} | {
+    __kind__: "Existing";
+    Existing: {
+        subject: Principal;
+        sink: Principal;
+    };
+} | {
+    __kind__: "Unresolved";
+    Unresolved: null;
+};
 export type Edge = {
     __kind__: "Parent";
     Parent: {
@@ -3523,40 +3710,22 @@ export type Edge = {
         club: string;
     };
 };
-export type Authority = {
-    __kind__: "NoName";
-    NoName: null;
-} | {
-    __kind__: "Existing";
-    Existing: {
-        subject: Principal;
-        sink: Principal;
-    };
-} | {
-    __kind__: "Unresolved";
-    Unresolved: null;
-};
-export interface TeamWelcomeEmail {
-    subject: string;
-    team_id: string;
-    enabled: boolean;
-    message: string;
-    club_id: string;
-}
-export interface Scope {
-    club: string;
-    kind: Kind;
-}
 export interface Exclusion {
     club: string;
     user: Principal;
 }
-export interface ClubGeneralSettings {
-    class_mode_enabled: boolean;
-    allow_guests_default: boolean;
-    events_sponsor_strip_enabled: boolean;
-    max_guests_per_member_default: bigint;
-    club_id: string;
+export interface Scope {
+    club: string;
+    event?: string;
+    board: string;
+}
+export interface Binding {
+    inventory_digest: Uint8Array;
+    deployment: string;
+    generation: bigint;
+    group: string;
+    identity: Principal;
+    router: Principal;
 }
 export type Value = {
     __kind__: "int";
@@ -3571,24 +3740,10 @@ export type Value = {
     __kind__: "text";
     text: string;
 };
-export interface Page__2 {
-    references: Array<Reference>;
-    next?: bigint;
-    scanned: bigint;
-    revision: bigint;
-}
 export interface InvitePayload {
     to: string;
     subject: string;
     body: string;
-}
-export interface Binding {
-    inventory_digest: Uint8Array;
-    deployment: string;
-    generation: bigint;
-    group: string;
-    identity: Principal;
-    router: Principal;
 }
 export interface Operation {
     token: string;
@@ -3599,26 +3754,27 @@ export interface Operation {
     store: Principal;
     bytes: bigint;
 }
-export interface TeamInvite {
+export interface ClubSponsor {
     id: string;
-    revoked: boolean;
-    role: string;
-    accepted_by?: Principal;
-    team_id: string;
-    email: string;
-    created_at_ms: bigint;
-    invited_by: Principal;
+    website_url?: string;
+    name: string;
+    tier: string;
+    sort_order: number;
+    description?: string;
+    logo_url?: string;
+    is_team_only: boolean;
+    is_active: boolean;
     club_id: string;
-    expires_at_ms: bigint;
+    exposure_percentage?: number;
 }
-export interface InviteMessageDefault {
-    message: string;
-    club_id: string;
-}
-export type Row = Array<Cell>;
-export interface Listing {
-    links: Array<Link>;
+export interface Cursor {
+    offset: bigint;
+    phase: bigint;
     revision: bigint;
+}
+export interface Family {
+    account_id: string;
+    child_id: string;
 }
 export interface RoleRequest {
     id: string;
@@ -3659,21 +3815,6 @@ export interface TeamSubscription {
     disable_position_swaps: boolean;
     disable_team_pom_rewards: boolean;
 }
-export interface Reservation {
-    status: Variant_reserved_committed_released;
-    token: string;
-    cycle: bigint;
-    store: Principal;
-    category: string;
-    bytes: bigint;
-    club_id: string;
-}
-export interface PitchNotifyFlags {
-    subs_manager: boolean;
-    coach: boolean;
-    team_id: string;
-    team_admin: boolean;
-}
 export interface MemberPayment {
     id: string;
     payment_type: string;
@@ -3686,14 +3827,11 @@ export interface MemberPayment {
     amount: number;
     club_id: string;
 }
-export interface Family {
-    account_id: string;
-    child_id: string;
-}
-export interface Cursor {
-    offset: bigint;
-    phase: bigint;
-    revision: bigint;
+export interface PitchNotifyFlags {
+    subs_manager: boolean;
+    coach: boolean;
+    team_id: string;
+    team_admin: boolean;
 }
 export interface Config {
     acl: Acl;
@@ -3715,62 +3853,11 @@ export interface ClubSubscription {
     club_id: string;
     expires_at_ms?: bigint;
 }
-export interface ClubSponsor {
-    id: string;
-    website_url?: string;
-    name: string;
-    tier: string;
-    sort_order: number;
-    description?: string;
-    logo_url?: string;
-    is_team_only: boolean;
-    is_active: boolean;
-    club_id: string;
-    exposure_percentage?: number;
-}
 export interface TeamClassSchedule {
     day: string;
     duration_minutes?: bigint;
     time?: string;
     capacity?: bigint;
-}
-export interface SeasonPlayerStat {
-    season_id: string;
-    team_id: string;
-    updated_at_ms: bigint;
-    player_name: string;
-    club_player_id: string;
-    events_total: number;
-    attendance_pct: number;
-    events_attended: number;
-    games_played: number;
-    club_id: string;
-}
-export interface AccountRole {
-    account_id: string;
-    club?: string;
-    role: string;
-    team?: string;
-}
-export interface HttpResponse {
-    body: Uint8Array;
-    headers: Array<[string, string]>;
-    status_code: number;
-}
-export interface Progress {
-    total?: bigint;
-    done: boolean;
-    offset: bigint;
-}
-export interface ClubTerm {
-    id: string;
-    status: string;
-    name: string;
-    end_date: string;
-    created_at_ms: bigint;
-    start_date: string;
-    is_active: boolean;
-    club_id: string;
 }
 export interface PitchFormation {
     id: string;
@@ -3783,44 +3870,14 @@ export interface PitchFormation {
     formation_json: string;
     club_id: string;
 }
-export interface ClubTeam {
-    id: string;
-    playhq_team_id?: string;
-    name: string;
-    division?: string;
-    description?: string;
-    team_type?: string;
-    logo_url?: string;
-    shell_invited_by?: Principal;
-    shell_contact_name?: string;
-    shell_claim_token?: string;
-    is_shell: boolean;
-    gender?: string;
-    shell_claimed_at_ms?: bigint;
-    is_active: boolean;
-    playhq_auto_create_events: boolean;
-    playhq_competition_id?: string;
-    folder_id?: string;
-    shell_contact_email?: string;
-    shell_claimed_by?: Principal;
-    club_id: string;
-    archived: boolean;
-    age_group?: string;
-    deleted_at_ms?: bigint;
+export interface Sealed {
+    public_key: string;
+    recipient: string;
+    payload: string;
 }
 export interface TeamCaptain {
     user: Principal;
     team_id: string;
-}
-export interface ParentInvite {
-    id: string;
-    accepted_by?: Principal;
-    team_id?: string;
-    child_id: string;
-    created_at_ms: bigint;
-    invited_by: Principal;
-    club_id: string;
-    expires_at_ms: bigint;
 }
 export interface TeamInviteLink {
     id: string;
@@ -3833,19 +3890,11 @@ export interface TeamInviteLink {
     created_at_ms: bigint;
     club_id: string;
 }
-export type Result__2_2 = {
-    __kind__: "Ok";
-    Ok: Plan;
-} | {
-    __kind__: "Err";
-    Err: string;
-};
-export interface Reference {
+export interface HttpRequest {
     url: string;
-    path?: string;
-    content_hash?: string;
-    store?: string;
-    resource_id: string;
+    method: string;
+    body: Uint8Array;
+    headers: Array<[string, string]>;
 }
 export enum Kind {
     names = "names",
@@ -3858,7 +3907,7 @@ export enum Variant_reserved_committed_released {
 }
 export interface club_domainInterface extends MainInterface {
 }
-import type { AcceptedInvite as _AcceptedInvite, Access as _Access, Account as _Account, AccountExclusion as _AccountExclusion, AccountRole as _AccountRole, Account__1 as _Account__1, Acl as _Acl, Authority as _Authority, Batch as _Batch, Binding as _Binding, Cell as _Cell, Challenge as _Challenge, Child as _Child, Claimed as _Claimed, ClassEnrolment as _ClassEnrolment, ClubBranding as _ClubBranding, ClubGeneralSettings as _ClubGeneralSettings, ClubJoinRequest as _ClubJoinRequest, ClubProfile as _ClubProfile, ClubSettings as _ClubSettings, ClubSponsor as _ClubSponsor, ClubSubscription as _ClubSubscription, ClubTeam as _ClubTeam, ClubTerm as _ClubTerm, Config as _Config, Configuration as _Configuration, Cursor as _Cursor, Cursor__1 as _Cursor__1, Draft as _Draft, Edge as _Edge, Exclusion as _Exclusion, Family as _Family, Guardian as _Guardian, GuardianMeta as _GuardianMeta, Intent as _Intent, InviteMessageDefault as _InviteMessageDefault, InvitePayload as _InvitePayload, InviteStats as _InviteStats, Job as _Job, Kind as _Kind, Link as _Link, Listing as _Listing, MemberPayment as _MemberPayment, Mutation as _Mutation, NewsAttachment as _NewsAttachment, NewsPost as _NewsPost, Object as _Object, Operation as _Operation, Operation__1 as _Operation__1, Page as _Page, Page__1 as _Page__1, Page__2 as _Page__2, ParentInvite as _ParentInvite, PendingInvite as _PendingInvite, PendingInviteEmailHash as _PendingInviteEmailHash, Personal as _Personal, PitchFormation as _PitchFormation, PitchNotifyFlags as _PitchNotifyFlags, Plan as _Plan, ProfileTeamHistoryEntry as _ProfileTeamHistoryEntry, Progress as _Progress, PromoCode as _PromoCode, Proof as _Proof, Receipt as _Receipt, Receipt__1 as _Receipt__1, Reference as _Reference, RemovedMember as _RemovedMember, Request__2 as _Request__2, Reservation as _Reservation, Result as _Result, Result__1 as _Result__1, Result__2 as _Result__2, Result__2_1 as _Result__2_1, Result__2_2 as _Result__2_2, Result__3 as _Result__3, RoleGrant as _RoleGrant, RoleRequest as _RoleRequest, Row as _Row, Scope as _Scope, Season as _Season, SeasonPlayerStat as _SeasonPlayerStat, SeasonTeamAssignment as _SeasonTeamAssignment, SeasonTeamSummary as _SeasonTeamSummary, Snapshot as _Snapshot, State as _State, Subject as _Subject, Team as _Team, TeamCaptain as _TeamCaptain, TeamClassSchedule as _TeamClassSchedule, TeamClassScheduleRow as _TeamClassScheduleRow, TeamCreationRequest as _TeamCreationRequest, TeamFolder as _TeamFolder, TeamInvite as _TeamInvite, TeamInviteLink as _TeamInviteLink, TeamPlayerPosition as _TeamPlayerPosition, TeamPlayerPositionAssignment as _TeamPlayerPositionAssignment, TeamSponsorAllocation as _TeamSponsorAllocation, TeamSubscription as _TeamSubscription, TeamWelcomeEmail as _TeamWelcomeEmail, Value as _Value, WelcomeEmailJob as _WelcomeEmailJob } from "./declarations/club_domain.did";
+import type { AcceptedInvite as _AcceptedInvite, Access as _Access, Account as _Account, AccountExclusion as _AccountExclusion, AccountRole as _AccountRole, Account__1 as _Account__1, Acl as _Acl, Alert as _Alert, Authority as _Authority, Batch as _Batch, Binding as _Binding, Cell as _Cell, Challenge as _Challenge, Child as _Child, Claimed as _Claimed, ClassEnrolment as _ClassEnrolment, ClubBranding as _ClubBranding, ClubGeneralSettings as _ClubGeneralSettings, ClubJoinRequest as _ClubJoinRequest, ClubProfile as _ClubProfile, ClubSettings as _ClubSettings, ClubSponsor as _ClubSponsor, ClubSubscription as _ClubSubscription, ClubTeam as _ClubTeam, ClubTerm as _ClubTerm, Config as _Config, Configuration as _Configuration, Cursor as _Cursor, Cursor__1 as _Cursor__1, Draft as _Draft, Edge as _Edge, Exclusion as _Exclusion, Family as _Family, Guardian as _Guardian, GuardianMeta as _GuardianMeta, Intent as _Intent, InviteMessageDefault as _InviteMessageDefault, InvitePayload as _InvitePayload, InviteStats as _InviteStats, Job as _Job, Kind as _Kind, Link as _Link, Listing as _Listing, MemberPayment as _MemberPayment, Mutation as _Mutation, NewsAttachment as _NewsAttachment, NewsPost as _NewsPost, Object as _Object, Operation as _Operation, Operation__1 as _Operation__1, Page as _Page, Page__1 as _Page__1, Page__2 as _Page__2, ParentInvite as _ParentInvite, PendingInvite as _PendingInvite, PendingInviteEmailHash as _PendingInviteEmailHash, Personal as _Personal, PitchFormation as _PitchFormation, PitchNotifyFlags as _PitchNotifyFlags, Plan as _Plan, ProfileTeamHistoryEntry as _ProfileTeamHistoryEntry, Progress as _Progress, PromoCode as _PromoCode, Proof as _Proof, Receipt as _Receipt, Receipt__1 as _Receipt__1, Reference as _Reference, RemovedMember as _RemovedMember, Reply as _Reply, Request__2 as _Request__2, Request__3 as _Request__3, Reservation as _Reservation, Result as _Result, Result__1 as _Result__1, Result__2 as _Result__2, Result__3 as _Result__3, Result__3_1 as _Result__3_1, Result__3_2 as _Result__3_2, Result__4 as _Result__4, RoleGrant as _RoleGrant, RoleRequest as _RoleRequest, Row as _Row, Scope as _Scope, Scope__1 as _Scope__1, Season as _Season, SeasonPlayerStat as _SeasonPlayerStat, SeasonTeamAssignment as _SeasonTeamAssignment, SeasonTeamSummary as _SeasonTeamSummary, Snapshot as _Snapshot, State as _State, Subject as _Subject, Target as _Target, Team as _Team, TeamCaptain as _TeamCaptain, TeamClassSchedule as _TeamClassSchedule, TeamClassScheduleRow as _TeamClassScheduleRow, TeamCreationRequest as _TeamCreationRequest, TeamFolder as _TeamFolder, TeamInvite as _TeamInvite, TeamInviteLink as _TeamInviteLink, TeamPlayerPosition as _TeamPlayerPosition, TeamPlayerPositionAssignment as _TeamPlayerPositionAssignment, TeamSponsorAllocation as _TeamSponsorAllocation, TeamSubscription as _TeamSubscription, TeamWelcomeEmail as _TeamWelcomeEmail, Value as _Value, WelcomeEmailJob as _WelcomeEmailJob } from "./declarations/club_domain.did";
 export class Club_domain implements club_domainInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async accept_identity_link(arg0: bigint): Promise<{
@@ -4513,9 +4562,9 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.erase_my_membership();
         return from_candid_variant_n17(result);
     }
-    async execute(arg0: string): Promise<Result__3> {
+    async execute(arg0: string): Promise<Result__4> {
         const result = await this.actor.execute(arg0);
-        return from_candid_Result__3_n88(result);
+        return from_candid_Result__4_n88(result);
     }
     async export_account_claims(arg0: string, arg1: bigint, arg2: bigint): Promise<{
         __kind__: "Ok";
@@ -5661,14 +5710,14 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.move_season_team_assignment(arg0, arg1, arg2);
         return from_candid_variant_n19(result);
     }
-    async mutate(arg0: Request__2): Promise<{
+    async mutate(arg0: Request__3): Promise<{
         __kind__: "Ok";
         Ok: Mutation;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.mutate(to_candid_Request__2_n260(arg0));
+        const result = await this.actor.mutate(to_candid_Request__3_n260(arg0));
         return from_candid_variant_n265(result);
     }
     async my_role_grants(): Promise<Array<RoleGrant>> {
@@ -5699,9 +5748,9 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.pii_canister_status();
         return from_candid_opt_n5(result);
     }
-    async plan_versioned_club_audience(arg0: Scope): Promise<Result__2_2> {
-        const result = await this.actor.plan_versioned_club_audience(to_candid_Scope_n268(arg0));
-        return from_candid_Result__2_2_n272(result);
+    async plan_versioned_club_audience(arg0: Scope__1): Promise<Result__3_2> {
+        const result = await this.actor.plan_versioned_club_audience(to_candid_Scope__1_n268(arg0));
+        return from_candid_Result__3_2_n272(result);
     }
     async prepare_account_removal(arg0: Request__1): Promise<{
         __kind__: "Ok";
@@ -5745,9 +5794,9 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.publish_season(arg0);
         return from_candid_variant_n32(result);
     }
-    async publish_versioned_club_audience(arg0: Scope, arg1: bigint, arg2: Array<Submission>): Promise<Result__2_1> {
-        const result = await this.actor.publish_versioned_club_audience(to_candid_Scope_n268(arg0), arg1, arg2);
-        return from_candid_Result__2_1_n279(result);
+    async publish_versioned_club_audience(arg0: Scope__1, arg1: bigint, arg2: Array<Submission>): Promise<Result__3_1> {
+        const result = await this.actor.publish_versioned_club_audience(to_candid_Scope__1_n268(arg0), arg1, arg2);
+        return from_candid_Result__3_1_n279(result);
     }
     async purge_club_snapshot(arg0: string): Promise<{
         __kind__: "Ok";
@@ -5789,9 +5838,9 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.queue_pending_invite_email(arg0, arg1);
         return from_candid_variant_n17(result);
     }
-    async read_account_execute(arg0: string): Promise<Result__3> {
+    async read_account_execute(arg0: string): Promise<Result__4> {
         const result = await this.actor.read_account_execute(arg0);
-        return from_candid_Result__3_n88(result);
+        return from_candid_Result__4_n88(result);
     }
     async read_account_find_pending_invite_by_email_hash(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -6717,6 +6766,10 @@ export class Club_domain implements club_domainInterface {
         const result = await this.actor.read_pitch_notice_flags(arg0, arg1);
         return from_candid_opt_n332(result);
     }
+    async read_pitch_sub_push_recipient(arg0: Principal, arg1: Scope, arg2: string): Promise<boolean> {
+        const result = await this.actor.read_pitch_sub_push_recipient(arg0, to_candid_Scope_n333(arg1), arg2);
+        return result;
+    }
     async read_private_name_cleanup_pending(): Promise<{
         __kind__: "Ok";
         Ok: Array<Intent>;
@@ -6725,7 +6778,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_cleanup_pending();
-        return from_candid_variant_n333(result);
+        return from_candid_variant_n335(result);
     }
     async read_private_name_preparation(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -6735,7 +6788,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_preparation(arg0);
-        return from_candid_variant_n342(result);
+        return from_candid_variant_n344(result);
     }
     async read_private_name_removal_proof(arg0: string): Promise<{
         __kind__: "Ok";
@@ -6745,7 +6798,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_removal_proof(arg0);
-        return from_candid_variant_n343(result);
+        return from_candid_variant_n345(result);
     }
     async read_private_name_writer_window(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -6755,7 +6808,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_private_name_writer_window(arg0);
-        return from_candid_variant_n342(result);
+        return from_candid_variant_n344(result);
     }
     async read_profile_candidates(arg0: string, arg1: Cursor | null): Promise<{
         __kind__: "Ok";
@@ -6764,8 +6817,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.read_profile_candidates(arg0, to_candid_opt_n346(arg1));
-        return from_candid_variant_n347(result);
+        const result = await this.actor.read_profile_candidates(arg0, to_candid_opt_n348(arg1));
+        return from_candid_variant_n349(result);
     }
     async read_profile_family_batch(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint | null): Promise<{
         __kind__: "Ok";
@@ -6775,7 +6828,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_family_batch(arg0, arg1, arg2, to_candid_opt_n296(arg3));
-        return from_candid_variant_n351(result);
+        return from_candid_variant_n353(result);
     }
     async read_profile_membership_batch(arg0: Principal, arg1: string, arg2: Array<Principal>, arg3: bigint | null): Promise<{
         __kind__: "Ok";
@@ -6785,7 +6838,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_membership_batch(arg0, arg1, arg2, to_candid_opt_n296(arg3));
-        return from_candid_variant_n351(result);
+        return from_candid_variant_n353(result);
     }
     async read_profile_remote_revision(arg0: Array<Principal>, arg1: bigint | null): Promise<{
         __kind__: "Ok";
@@ -6805,7 +6858,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.read_profile_team_membership_batch(arg0, arg1, arg2, to_candid_opt_n296(arg3));
-        return from_candid_variant_n351(result);
+        return from_candid_variant_n353(result);
     }
     async read_removal_media_registry(): Promise<{
         __kind__: "Ok";
@@ -6821,12 +6874,12 @@ export class Club_domain implements club_domainInterface {
         return from_candid_variant_n324(result);
     }
     async read_reward_access(arg0: Principal, arg1: string, arg2: Subject, arg3: string | null): Promise<Access | null> {
-        const result = await this.actor.read_reward_access(arg0, arg1, to_candid_Subject_n352(arg2), to_candid_opt_n18(arg3));
-        return from_candid_opt_n354(result);
+        const result = await this.actor.read_reward_access(arg0, arg1, to_candid_Subject_n354(arg2), to_candid_opt_n18(arg3));
+        return from_candid_opt_n356(result);
     }
     async read_reward_child_access_batch(arg0: Principal, arg1: string, arg2: Array<string>, arg3: string | null): Promise<Array<[string, boolean]> | null> {
         const result = await this.actor.read_reward_child_access_batch(arg0, arg1, arg2, to_candid_opt_n18(arg3));
-        return from_candid_opt_n357(result);
+        return from_candid_opt_n359(result);
     }
     async read_season_club(arg0: string): Promise<{
         __kind__: "Ok";
@@ -6850,15 +6903,15 @@ export class Club_domain implements club_domainInterface {
     }
     async read_thread_encryption_members(arg0: string, arg1: string | null, arg2: Principal | null, arg3: Array<Principal>): Promise<Array<Principal> | null> {
         const result = await this.actor.read_thread_encryption_members(arg0, to_candid_opt_n18(arg1), to_candid_opt_n62(arg2), arg3);
-        return from_candid_opt_n358(result);
+        return from_candid_opt_n360(result);
     }
     async read_vault_erasure_scope(arg0: string, arg1: string | null): Promise<boolean> {
         const result = await this.actor.read_vault_erasure_scope(arg0, to_candid_opt_n18(arg1));
         return result;
     }
-    async read_versioned_club_audience(arg0: Scope, arg1: bigint): Promise<Result__2> {
-        const result = await this.actor.read_versioned_club_audience(to_candid_Scope_n268(arg0), arg1);
-        return from_candid_Result__2_n359(result);
+    async read_versioned_club_audience(arg0: Scope__1, arg1: bigint): Promise<Result__3> {
+        const result = await this.actor.read_versioned_club_audience(to_candid_Scope__1_n268(arg0), arg1);
+        return from_candid_Result__3_n361(result);
     }
     async reconcile_competition_broadcast(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -6868,7 +6921,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.reconcile_competition_broadcast(arg0, arg1);
-        return from_candid_variant_n362(result);
+        return from_candid_variant_n364(result);
     }
     async reconcile_email_job(arg0: string, arg1: bigint, arg2: string): Promise<{
         __kind__: "Ok";
@@ -6900,7 +6953,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.redeem_account_claim(arg0);
-        return from_candid_variant_n363(result);
+        return from_candid_variant_n365(result);
     }
     async redeem_club_promo_code(arg0: string, arg1: string, arg2: string, arg3: string, arg4: number, arg5: boolean): Promise<{
         __kind__: "Ok";
@@ -7000,7 +7053,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_competition_broadcast(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n366(result);
     }
     async relay_event_notice(arg0: Array<string>, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string): Promise<{
         __kind__: "Ok";
@@ -7010,7 +7063,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_event_notice(arg0, arg1, arg2, arg3, arg4, arg5);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n366(result);
     }
     async relay_gallery_notice(arg0: Principal, arg1: string, arg2: string | null, arg3: Principal, arg4: Principal | null, arg5: string, arg6: string, arg7: string): Promise<{
         __kind__: "Ok";
@@ -7020,7 +7073,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_gallery_notice(arg0, arg1, to_candid_opt_n18(arg2), arg3, to_candid_opt_n62(arg4), arg5, arg6, arg7);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n366(result);
     }
     async relay_group_pitch_alert(arg0: Array<string>, arg1: string, arg2: string, arg3: string, arg4: string, arg5: string): Promise<{
         __kind__: "Ok";
@@ -7030,7 +7083,11 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.relay_group_pitch_alert(arg0, arg1, arg2, arg3, arg4, arg5);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n366(result);
+    }
+    async relay_pitch_sub_push(arg0: Principal, arg1: Scope, arg2: Array<string>, arg3: Request__2): Promise<Result__2> {
+        const result = await this.actor.relay_pitch_sub_push(arg0, to_candid_Scope_n333(arg1), arg2, to_candid_Request__2_n367(arg3));
+        return from_candid_Result__2_n369(result);
     }
     async remove_member(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
@@ -7079,7 +7136,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.replace_acl(arg0, to_candid_Acl_n365(arg1));
+        const result = await this.actor.replace_acl(arg0, to_candid_Acl_n373(arg1));
         return from_candid_variant_n130(result);
     }
     async request_club_join(arg0: string): Promise<{
@@ -7205,7 +7262,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.retire_media_quota_records(arg0, arg1);
-        return from_candid_variant_n373(result);
+        return from_candid_variant_n381(result);
     }
     async retire_retained_media_records(arg0: string): Promise<{
         __kind__: "Ok";
@@ -7218,7 +7275,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.retire_retained_media_records(arg0);
-        return from_candid_variant_n374(result);
+        return from_candid_variant_n382(result);
     }
     async revoke_identity(arg0: Principal, arg1: bigint): Promise<{
         __kind__: "Ok";
@@ -7297,7 +7354,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_profile(to_candid_ClubProfile_n375(arg0));
+        const result = await this.actor.save_club_profile(to_candid_ClubProfile_n383(arg0));
         return from_candid_variant_n59(result);
     }
     async save_club_settings(arg0: ClubSettings): Promise<{
@@ -7307,7 +7364,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_settings(to_candid_ClubSettings_n377(arg0));
+        const result = await this.actor.save_club_settings(to_candid_ClubSettings_n385(arg0));
         return from_candid_variant_n54(result);
     }
     async save_club_subscription(arg0: ClubSubscription): Promise<{
@@ -7317,8 +7374,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_club_subscription(to_candid_ClubSubscription_n379(arg0));
-        return from_candid_variant_n381(result);
+        const result = await this.actor.save_club_subscription(to_candid_ClubSubscription_n387(arg0));
+        return from_candid_variant_n389(result);
     }
     async save_club_term(arg0: ClubTerm): Promise<{
         __kind__: "Ok";
@@ -7328,7 +7385,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_club_term(arg0);
-        return from_candid_variant_n382(result);
+        return from_candid_variant_n390(result);
     }
     async save_home_banner(arg0: string, arg1: boolean, arg2: string | null): Promise<{
         __kind__: "Ok";
@@ -7348,7 +7405,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_pitch_formation(arg0, arg1, arg2, arg3, to_candid_opt_n18(arg4));
-        return from_candid_variant_n383(result);
+        return from_candid_variant_n391(result);
     }
     async save_season(arg0: Season): Promise<{
         __kind__: "Ok";
@@ -7368,7 +7425,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_season_player_stat(arg0);
-        return from_candid_variant_n384(result);
+        return from_candid_variant_n392(result);
     }
     async save_season_team_summary(arg0: SeasonTeamSummary): Promise<{
         __kind__: "Ok";
@@ -7378,7 +7435,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_season_team_summary(arg0);
-        return from_candid_variant_n385(result);
+        return from_candid_variant_n393(result);
     }
     async save_sponsor(arg0: ClubSponsor): Promise<{
         __kind__: "Ok";
@@ -7387,8 +7444,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_sponsor(to_candid_ClubSponsor_n386(arg0));
-        return from_candid_variant_n388(result);
+        const result = await this.actor.save_sponsor(to_candid_ClubSponsor_n394(arg0));
+        return from_candid_variant_n396(result);
     }
     async save_team(arg0: ClubTeam): Promise<{
         __kind__: "Ok";
@@ -7397,7 +7454,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team(to_candid_ClubTeam_n389(arg0));
+        const result = await this.actor.save_team(to_candid_ClubTeam_n397(arg0));
         return from_candid_variant_n33(result);
     }
     async save_team_folder(arg0: TeamFolder): Promise<{
@@ -7407,8 +7464,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team_folder(to_candid_TeamFolder_n391(arg0));
-        return from_candid_variant_n393(result);
+        const result = await this.actor.save_team_folder(to_candid_TeamFolder_n399(arg0));
+        return from_candid_variant_n401(result);
     }
     async save_team_pitch_settings(arg0: string, arg1: boolean, arg2: number, arg3: boolean, arg4: boolean, arg5: boolean, arg6: number | null, arg7: number | null, arg8: number | null, arg9: string | null, arg10: boolean, arg11: boolean): Promise<{
         __kind__: "Ok";
@@ -7418,7 +7475,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_team_pitch_settings(arg0, arg1, arg2, arg3, arg4, arg5, to_candid_opt_n80(arg6), to_candid_opt_n80(arg7), to_candid_opt_n80(arg8), to_candid_opt_n18(arg9), arg10, arg11);
-        return from_candid_variant_n394(result);
+        return from_candid_variant_n402(result);
     }
     async save_team_subscription(arg0: TeamSubscription): Promise<{
         __kind__: "Ok";
@@ -7427,8 +7484,8 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.save_team_subscription(to_candid_TeamSubscription_n395(arg0));
-        return from_candid_variant_n394(result);
+        const result = await this.actor.save_team_subscription(to_candid_TeamSubscription_n403(arg0));
+        return from_candid_variant_n402(result);
     }
     async schema(): Promise<string> {
         const result = await this.actor.schema();
@@ -7462,7 +7519,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.send_fee_reminders(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n364(result);
+        return from_candid_variant_n366(result);
     }
     async send_invite_email(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -7542,7 +7599,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_invite_message_default(arg0, arg1);
-        return from_candid_variant_n397(result);
+        return from_candid_variant_n405(result);
     }
     async set_club_kind(arg0: string, arg1: string): Promise<{
         __kind__: "Ok";
@@ -7592,7 +7649,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_club_term_status(arg0, arg1);
-        return from_candid_variant_n382(result);
+        return from_candid_variant_n390(result);
     }
     async set_club_theme_enabled(arg0: string, arg1: boolean): Promise<{
         __kind__: "Ok";
@@ -7841,7 +7898,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_team_class_schedule(arg0, to_candid_opt_n398(arg1));
+        const result = await this.actor.set_team_class_schedule(arg0, to_candid_opt_n406(arg1));
         return from_candid_variant_n17(result);
     }
     async set_team_folder(arg0: string, arg1: string | null): Promise<{
@@ -7881,7 +7938,7 @@ export class Club_domain implements club_domainInterface {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.set_team_player_positions_v2(arg0, arg1, arg2, to_candid_opt_n401(arg3));
+        const result = await this.actor.set_team_player_positions_v2(arg0, arg1, arg2, to_candid_opt_n409(arg3));
         return from_candid_variant_n17(result);
     }
     async set_team_sponsor_allocation(arg0: string, arg1: string, arg2: boolean): Promise<{
@@ -7902,7 +7959,7 @@ export class Club_domain implements club_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.set_team_welcome_email(arg0, arg1, arg2, arg3);
-        return from_candid_variant_n402(result);
+        return from_candid_variant_n410(result);
     }
     async set_theme_preference(arg0: string): Promise<{
         __kind__: "Ok";
@@ -8068,20 +8125,20 @@ export class Club_domain implements club_domainInterface {
         return from_candid_variant_n17(result);
     }
 }
-function from_candid_Access_n355(value: _Access): Access {
-    return from_candid_record_n356(value);
+function from_candid_Access_n357(value: _Access): Access {
+    return from_candid_record_n358(value);
 }
 function from_candid_AccountRole_n120(value: _AccountRole): AccountRole {
     return from_candid_record_n121(value);
 }
-function from_candid_Account__1_n338(value: _Account__1): Account__1 {
-    return from_candid_record_n339(value);
+function from_candid_Account__1_n340(value: _Account__1): Account__1 {
+    return from_candid_record_n341(value);
 }
 function from_candid_Acl_n101(value: _Acl): Acl {
     return from_candid_record_n102(value);
 }
-function from_candid_Authority_n340(value: _Authority): Authority {
-    return from_candid_variant_n341(value);
+function from_candid_Authority_n342(value: _Authority): Authority {
+    return from_candid_variant_n343(value);
 }
 function from_candid_Cell_n93(value: _Cell): Cell {
     return from_candid_record_n94(value);
@@ -8122,8 +8179,8 @@ function from_candid_Draft_n114(value: _Draft): Draft {
 function from_candid_Edge_n311(value: _Edge): Edge {
     return from_candid_variant_n312(value);
 }
-function from_candid_Intent_n335(value: _Intent): Intent {
-    return from_candid_record_n336(value);
+function from_candid_Intent_n337(value: _Intent): Intent {
+    return from_candid_record_n338(value);
 }
 function from_candid_Job_n52(value: _Job): Job {
     return from_candid_record_n53(value);
@@ -8155,8 +8212,8 @@ function from_candid_Page__1_n307(value: _Page__1): Page__1 {
 function from_candid_Page__2_n298(value: _Page__2): Page__2 {
     return from_candid_record_n299(value);
 }
-function from_candid_Page_n348(value: _Page): Page {
-    return from_candid_record_n349(value);
+function from_candid_Page_n350(value: _Page): Page {
+    return from_candid_record_n351(value);
 }
 function from_candid_ParentInvite_n3(value: _ParentInvite): ParentInvite {
     return from_candid_record_n4(value);
@@ -8179,11 +8236,14 @@ function from_candid_Progress_n257(value: _Progress): Progress {
 function from_candid_PromoCode_n83(value: _PromoCode): PromoCode {
     return from_candid_record_n84(value);
 }
-function from_candid_Proof_n344(value: _Proof): Proof {
-    return from_candid_record_n345(value);
+function from_candid_Proof_n346(value: _Proof): Proof {
+    return from_candid_record_n347(value);
 }
 function from_candid_Reference_n301(value: _Reference): Reference {
     return from_candid_record_n302(value);
+}
+function from_candid_Reply_n371(value: _Reply): Reply {
+    return from_candid_variant_n372(value);
 }
 function from_candid_Reservation_n40(value: _Reservation): Reservation {
     return from_candid_record_n41(value);
@@ -8191,16 +8251,19 @@ function from_candid_Reservation_n40(value: _Reservation): Reservation {
 function from_candid_Result__1_n43(value: _Result__1): Result__1 {
     return from_candid_variant_n44(value);
 }
-function from_candid_Result__2_1_n279(value: _Result__2_1): Result__2_1 {
+function from_candid_Result__2_n369(value: _Result__2): Result__2 {
+    return from_candid_variant_n370(value);
+}
+function from_candid_Result__3_1_n279(value: _Result__3_1): Result__3_1 {
     return from_candid_variant_n280(value);
 }
-function from_candid_Result__2_2_n272(value: _Result__2_2): Result__2_2 {
+function from_candid_Result__3_2_n272(value: _Result__3_2): Result__3_2 {
     return from_candid_variant_n273(value);
 }
-function from_candid_Result__2_n359(value: _Result__2): Result__2 {
-    return from_candid_variant_n360(value);
+function from_candid_Result__3_n361(value: _Result__3): Result__3 {
+    return from_candid_variant_n362(value);
 }
-function from_candid_Result__3_n88(value: _Result__3): Result__3 {
+function from_candid_Result__4_n88(value: _Result__4): Result__4 {
     return from_candid_record_n89(value);
 }
 function from_candid_Result_n38(value: _Result): Result {
@@ -8338,22 +8401,22 @@ function from_candid_opt_n332(value: [] | [{
 } | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n337(value: [] | [_Account__1]): Account__1 | null {
-    return value.length === 0 ? null : from_candid_Account__1_n338(value[0]);
+function from_candid_opt_n339(value: [] | [_Account__1]): Account__1 | null {
+    return value.length === 0 ? null : from_candid_Account__1_n340(value[0]);
 }
-function from_candid_opt_n350(value: [] | [_Cursor]): Cursor | null {
+function from_candid_opt_n352(value: [] | [_Cursor]): Cursor | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n354(value: [] | [_Access]): Access | null {
-    return value.length === 0 ? null : from_candid_Access_n355(value[0]);
+function from_candid_opt_n356(value: [] | [_Access]): Access | null {
+    return value.length === 0 ? null : from_candid_Access_n357(value[0]);
 }
-function from_candid_opt_n357(value: [] | [Array<[string, boolean]>]): Array<[string, boolean]> | null {
+function from_candid_opt_n359(value: [] | [Array<[string, boolean]>]): Array<[string, boolean]> | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n358(value: [] | [Array<Principal>]): Array<Principal> | null {
+function from_candid_opt_n360(value: [] | [Array<Principal>]): Array<Principal> | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n361(value: [] | [_Personal]): Personal | null {
+function from_candid_opt_n363(value: [] | [_Personal]): Personal | null {
     return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n47(value: [] | [_Object]): Object | null {
@@ -9472,7 +9535,7 @@ function from_candid_record_n331(value: {
         acl_revision: value.acl_revision
     };
 }
-function from_candid_record_n336(value: {
+function from_candid_record_n338(value: {
     id: string;
     submitted: boolean;
     club: string;
@@ -9490,10 +9553,10 @@ function from_candid_record_n336(value: {
         submitted: value.submitted,
         club: value.club,
         user: value.user,
-        account: record_opt_to_undefined(from_candid_opt_n337(value.account))
+        account: record_opt_to_undefined(from_candid_opt_n339(value.account))
     };
 }
-function from_candid_record_n339(value: {
+function from_candid_record_n341(value: {
     account_id: string;
     account_version: bigint;
     original_authority: _Authority;
@@ -9509,12 +9572,12 @@ function from_candid_record_n339(value: {
     return {
         account_id: value.account_id,
         account_version: value.account_version,
-        original_authority: from_candid_Authority_n340(value.original_authority),
+        original_authority: from_candid_Authority_n342(value.original_authority),
         principals: value.principals,
         revision: value.revision
     };
 }
-function from_candid_record_n345(value: {
+function from_candid_record_n347(value: {
     members: Array<boolean>;
     intent: _Intent;
 }): {
@@ -9523,25 +9586,7 @@ function from_candid_record_n345(value: {
 } {
     return {
         members: value.members,
-        intent: from_candid_Intent_n335(value.intent)
-    };
-}
-function from_candid_record_n349(value: {
-    subjects: Array<Principal>;
-    next: [] | [_Cursor];
-    scanned: bigint;
-    revision: bigint;
-}): {
-    subjects: Array<Principal>;
-    next?: Cursor;
-    scanned: bigint;
-    revision: bigint;
-} {
-    return {
-        subjects: value.subjects,
-        next: record_opt_to_undefined(from_candid_opt_n350(value.next)),
-        scanned: value.scanned,
-        revision: value.revision
+        intent: from_candid_Intent_n337(value.intent)
     };
 }
 function from_candid_record_n35(value: {
@@ -9619,7 +9664,25 @@ function from_candid_record_n35(value: {
         deleted_at_ms: record_opt_to_undefined(from_candid_opt_n10(value.deleted_at_ms))
     };
 }
-function from_candid_record_n356(value: {
+function from_candid_record_n351(value: {
+    subjects: Array<Principal>;
+    next: [] | [_Cursor];
+    scanned: bigint;
+    revision: bigint;
+}): {
+    subjects: Array<Principal>;
+    next?: Cursor;
+    scanned: bigint;
+    revision: bigint;
+} {
+    return {
+        subjects: value.subjects,
+        next: record_opt_to_undefined(from_candid_opt_n352(value.next)),
+        scanned: value.scanned,
+        revision: value.revision
+    };
+}
+function from_candid_record_n358(value: {
     member: boolean;
     team_active: boolean;
     premium: boolean;
@@ -12307,7 +12370,7 @@ function from_candid_variant_n330(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n333(value: {
+function from_candid_variant_n335(value: {
     Ok: Array<_Intent>;
 } | {
     Err: string;
@@ -12320,13 +12383,13 @@ function from_candid_variant_n333(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_vec_n334(value.Ok)
+        Ok: from_candid_vec_n336(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n341(value: {
+function from_candid_variant_n343(value: {
     NoName: null;
 } | {
     Existing: {
@@ -12359,7 +12422,7 @@ function from_candid_variant_n341(value: {
         Unresolved: value.Unresolved
     } : value;
 }
-function from_candid_variant_n342(value: {
+function from_candid_variant_n344(value: {
     Ok: _Receipt__1;
 } | {
     Err: string;
@@ -12378,7 +12441,7 @@ function from_candid_variant_n342(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n343(value: {
+function from_candid_variant_n345(value: {
     Ok: _Proof;
 } | {
     Err: string;
@@ -12391,13 +12454,13 @@ function from_candid_variant_n343(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Proof_n344(value.Ok)
+        Ok: from_candid_Proof_n346(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n347(value: {
+function from_candid_variant_n349(value: {
     Ok: _Page;
 } | {
     Err: string;
@@ -12410,13 +12473,13 @@ function from_candid_variant_n347(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Page_n348(value.Ok)
+        Ok: from_candid_Page_n350(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n351(value: {
+function from_candid_variant_n353(value: {
     Ok: _Batch;
 } | {
     Err: string;
@@ -12454,7 +12517,7 @@ function from_candid_variant_n36(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n360(value: {
+function from_candid_variant_n362(value: {
     Ok: [] | [_Personal];
 } | {
     Err: string;
@@ -12467,13 +12530,13 @@ function from_candid_variant_n360(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n361(value.Ok)
+        Ok: from_candid_opt_n363(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n362(value: {
+function from_candid_variant_n364(value: {
     Ok: [] | [number];
 } | {
     Err: string;
@@ -12492,7 +12555,7 @@ function from_candid_variant_n362(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n363(value: {
+function from_candid_variant_n365(value: {
     Ok: {
         club_id: string;
     };
@@ -12515,7 +12578,7 @@ function from_candid_variant_n363(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n364(value: {
+function from_candid_variant_n366(value: {
     Ok: number;
 } | {
     Err: string;
@@ -12553,59 +12616,105 @@ function from_candid_variant_n37(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n373(value: {
-    Ok: {
-        reservation_cursor: string;
-        usage_cursor: string;
-        removed: bigint;
-    };
+function from_candid_variant_n370(value: {
+    Ok: _Reply;
 } | {
     Err: string;
 }): {
     __kind__: "Ok";
-    Ok: {
-        reservation_cursor: string;
-        usage_cursor: string;
-        removed: bigint;
-    };
+    Ok: Reply;
 } | {
     __kind__: "Err";
     Err: string;
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: value.Ok
+        Ok: from_candid_Reply_n371(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n374(value: {
-    Ok: {
-        cursor: string;
-        removed: bigint;
-    };
+function from_candid_variant_n372(value: {
+    Queued: bigint;
 } | {
-    Err: string;
+    Targets: Array<_Target>;
+} | {
+    Scheduled: bigint;
 }): {
-    __kind__: "Ok";
-    Ok: {
-        cursor: string;
-        removed: bigint;
-    };
+    __kind__: "Queued";
+    Queued: bigint;
 } | {
-    __kind__: "Err";
-    Err: string;
+    __kind__: "Targets";
+    Targets: Array<Target>;
+} | {
+    __kind__: "Scheduled";
+    Scheduled: bigint;
 } {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
+    return "Queued" in value ? {
+        __kind__: "Queued",
+        Queued: value.Queued
+    } : "Targets" in value ? {
+        __kind__: "Targets",
+        Targets: value.Targets
+    } : "Scheduled" in value ? {
+        __kind__: "Scheduled",
+        Scheduled: value.Scheduled
     } : value;
 }
 function from_candid_variant_n381(value: {
+    Ok: {
+        reservation_cursor: string;
+        usage_cursor: string;
+        removed: bigint;
+    };
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: {
+        reservation_cursor: string;
+        usage_cursor: string;
+        removed: bigint;
+    };
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n382(value: {
+    Ok: {
+        cursor: string;
+        removed: bigint;
+    };
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: {
+        cursor: string;
+        removed: bigint;
+    };
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n389(value: {
     Ok: _ClubSubscription;
 } | {
     Err: string;
@@ -12619,101 +12728,6 @@ function from_candid_variant_n381(value: {
     return "Ok" in value ? {
         __kind__: "Ok",
         Ok: from_candid_ClubSubscription_n151(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n382(value: {
-    Ok: _ClubTerm;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: ClubTerm;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n383(value: {
-    Ok: _PitchFormation;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: PitchFormation;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_PitchFormation_n222(value.Ok)
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n384(value: {
-    Ok: _SeasonPlayerStat;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: SeasonPlayerStat;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n385(value: {
-    Ok: _SeasonTeamSummary;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: SeasonTeamSummary;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: value.Ok
-    } : "Err" in value ? {
-        __kind__: "Err",
-        Err: value.Err
-    } : value;
-}
-function from_candid_variant_n388(value: {
-    Ok: _ClubSponsor;
-} | {
-    Err: string;
-}): {
-    __kind__: "Ok";
-    Ok: ClubSponsor;
-} | {
-    __kind__: "Err";
-    Err: string;
-} {
-    return "Ok" in value ? {
-        __kind__: "Ok",
-        Ok: from_candid_ClubSponsor_n166(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -12738,7 +12752,102 @@ function from_candid_variant_n39(value: {
         Err: value.Err
     } : value;
 }
+function from_candid_variant_n390(value: {
+    Ok: _ClubTerm;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: ClubTerm;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n391(value: {
+    Ok: _PitchFormation;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: PitchFormation;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_PitchFormation_n222(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n392(value: {
+    Ok: _SeasonPlayerStat;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: SeasonPlayerStat;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
 function from_candid_variant_n393(value: {
+    Ok: _SeasonTeamSummary;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: SeasonTeamSummary;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: value.Ok
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n396(value: {
+    Ok: _ClubSponsor;
+} | {
+    Err: string;
+}): {
+    __kind__: "Ok";
+    Ok: ClubSponsor;
+} | {
+    __kind__: "Err";
+    Err: string;
+} {
+    return "Ok" in value ? {
+        __kind__: "Ok",
+        Ok: from_candid_ClubSponsor_n166(value.Ok)
+    } : "Err" in value ? {
+        __kind__: "Err",
+        Err: value.Err
+    } : value;
+}
+function from_candid_variant_n401(value: {
     Ok: _TeamFolder;
 } | {
     Err: string;
@@ -12757,7 +12866,7 @@ function from_candid_variant_n393(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n394(value: {
+function from_candid_variant_n402(value: {
     Ok: _TeamSubscription;
 } | {
     Err: string;
@@ -12776,7 +12885,7 @@ function from_candid_variant_n394(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n397(value: {
+function from_candid_variant_n405(value: {
     Ok: _InviteMessageDefault;
 } | {
     Err: string;
@@ -12795,7 +12904,7 @@ function from_candid_variant_n397(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n402(value: {
+function from_candid_variant_n410(value: {
     Ok: _TeamWelcomeEmail;
 } | {
     Err: string;
@@ -13311,8 +13420,8 @@ function from_candid_vec_n320(value: Array<{
 }> {
     return value.map((x)=>from_candid_record_n321(x));
 }
-function from_candid_vec_n334(value: Array<_Intent>): Array<Intent> {
-    return value.map((x)=>from_candid_Intent_n335(x));
+function from_candid_vec_n336(value: Array<_Intent>): Array<Intent> {
+    return value.map((x)=>from_candid_Intent_n337(x));
 }
 function from_candid_vec_n75(value: Array<_NewsAttachment>): Array<NewsAttachment> {
     return value.map((x)=>from_candid_NewsAttachment_n76(x));
@@ -13323,26 +13432,26 @@ function from_candid_vec_n90(value: Array<_Row>): Array<Row> {
 function from_candid_vec_n92(value: Array<_Cell>): Array<Cell> {
     return value.map((x)=>from_candid_Cell_n93(x));
 }
-function to_candid_Acl_n365(value: Acl): _Acl {
-    return to_candid_record_n366(value);
+function to_candid_Acl_n373(value: Acl): _Acl {
+    return to_candid_record_n374(value);
 }
-function to_candid_Child_n368(value: Child): _Child {
-    return to_candid_record_n369(value);
+function to_candid_Child_n376(value: Child): _Child {
+    return to_candid_record_n377(value);
 }
-function to_candid_ClubProfile_n375(value: ClubProfile): _ClubProfile {
-    return to_candid_record_n376(value);
+function to_candid_ClubProfile_n383(value: ClubProfile): _ClubProfile {
+    return to_candid_record_n384(value);
 }
-function to_candid_ClubSettings_n377(value: ClubSettings): _ClubSettings {
-    return to_candid_record_n378(value);
+function to_candid_ClubSettings_n385(value: ClubSettings): _ClubSettings {
+    return to_candid_record_n386(value);
 }
-function to_candid_ClubSponsor_n386(value: ClubSponsor): _ClubSponsor {
-    return to_candid_record_n387(value);
+function to_candid_ClubSponsor_n394(value: ClubSponsor): _ClubSponsor {
+    return to_candid_record_n395(value);
 }
-function to_candid_ClubSubscription_n379(value: ClubSubscription): _ClubSubscription {
-    return to_candid_record_n380(value);
+function to_candid_ClubSubscription_n387(value: ClubSubscription): _ClubSubscription {
+    return to_candid_record_n388(value);
 }
-function to_candid_ClubTeam_n389(value: ClubTeam): _ClubTeam {
-    return to_candid_record_n390(value);
+function to_candid_ClubTeam_n397(value: ClubTeam): _ClubTeam {
+    return to_candid_record_n398(value);
 }
 function to_candid_Draft_n194(value: Draft): _Draft {
     return to_candid_record_n195(value);
@@ -13362,29 +13471,35 @@ function to_candid_NewsAttachment_n69(value: NewsAttachment): _NewsAttachment {
 function to_candid_Operation__1_n262(value: Operation__1): _Operation__1 {
     return to_candid_variant_n263(value);
 }
-function to_candid_Request__2_n260(value: Request__2): _Request__2 {
+function to_candid_Request__2_n367(value: Request__2): _Request__2 {
+    return to_candid_variant_n368(value);
+}
+function to_candid_Request__3_n260(value: Request__3): _Request__3 {
     return to_candid_record_n261(value);
 }
-function to_candid_RoleGrant_n371(value: RoleGrant): _RoleGrant {
-    return to_candid_record_n372(value);
+function to_candid_RoleGrant_n379(value: RoleGrant): _RoleGrant {
+    return to_candid_record_n380(value);
 }
-function to_candid_Scope_n268(value: Scope): _Scope {
+function to_candid_Scope__1_n268(value: Scope__1): _Scope__1 {
     return to_candid_record_n269(value);
+}
+function to_candid_Scope_n333(value: Scope): _Scope {
+    return to_candid_record_n334(value);
 }
 function to_candid_Snapshot_n196(value: Snapshot): _Snapshot {
     return to_candid_record_n197(value);
 }
-function to_candid_Subject_n352(value: Subject): _Subject {
-    return to_candid_variant_n353(value);
+function to_candid_Subject_n354(value: Subject): _Subject {
+    return to_candid_variant_n355(value);
 }
-function to_candid_TeamClassSchedule_n399(value: TeamClassSchedule): _TeamClassSchedule {
+function to_candid_TeamClassSchedule_n407(value: TeamClassSchedule): _TeamClassSchedule {
+    return to_candid_record_n408(value);
+}
+function to_candid_TeamFolder_n399(value: TeamFolder): _TeamFolder {
     return to_candid_record_n400(value);
 }
-function to_candid_TeamFolder_n391(value: TeamFolder): _TeamFolder {
-    return to_candid_record_n392(value);
-}
-function to_candid_TeamSubscription_n395(value: TeamSubscription): _TeamSubscription {
-    return to_candid_record_n396(value);
+function to_candid_TeamSubscription_n403(value: TeamSubscription): _TeamSubscription {
+    return to_candid_record_n404(value);
 }
 function to_candid_opt_n18(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
@@ -13395,13 +13510,13 @@ function to_candid_opt_n296(value: bigint | null): [] | [bigint] {
 function to_candid_opt_n305(value: Cursor__1 | null): [] | [_Cursor__1] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n346(value: Cursor | null): [] | [_Cursor] {
+function to_candid_opt_n348(value: Cursor | null): [] | [_Cursor] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n398(value: TeamClassSchedule | null): [] | [_TeamClassSchedule] {
-    return value === null ? candid_none() : candid_some(to_candid_TeamClassSchedule_n399(value));
+function to_candid_opt_n406(value: TeamClassSchedule | null): [] | [_TeamClassSchedule] {
+    return value === null ? candid_none() : candid_some(to_candid_TeamClassSchedule_n407(value));
 }
-function to_candid_opt_n401(value: number | null): [] | [number] {
+function to_candid_opt_n409(value: number | null): [] | [number] {
     return value === null ? candid_none() : candid_some(value);
 }
 function to_candid_opt_n62(value: Principal | null): [] | [Principal] {
@@ -13527,7 +13642,22 @@ function to_candid_record_n269(value: {
         kind: to_candid_Kind_n270(value.kind)
     };
 }
-function to_candid_record_n366(value: {
+function to_candid_record_n334(value: {
+    club: string;
+    event?: string;
+    board: string;
+}): {
+    club: string;
+    event: [] | [string];
+    board: string;
+} {
+    return {
+        club: value.club,
+        event: value.event ? candid_some(value.event) : candid_none(),
+        board: value.board
+    };
+}
+function to_candid_record_n374(value: {
     teams: Array<Team>;
     guardians: Array<Guardian>;
     clubs: Array<string>;
@@ -13546,12 +13676,12 @@ function to_candid_record_n366(value: {
         teams: value.teams,
         guardians: value.guardians,
         clubs: value.clubs,
-        children: to_candid_vec_n367(value.children),
+        children: to_candid_vec_n375(value.children),
         exclusions: value.exclusions,
-        roles: to_candid_vec_n370(value.roles)
+        roles: to_candid_vec_n378(value.roles)
     };
 }
-function to_candid_record_n369(value: {
+function to_candid_record_n377(value: {
     id: string;
     teams: Array<string>;
     club_id?: string;
@@ -13569,7 +13699,7 @@ function to_candid_record_n369(value: {
         parent: value.parent ? candid_some(value.parent) : candid_none()
     };
 }
-function to_candid_record_n372(value: {
+function to_candid_record_n380(value: {
     club?: string;
     role: string;
     team?: string;
@@ -13587,7 +13717,7 @@ function to_candid_record_n372(value: {
         user: value.user
     };
 }
-function to_candid_record_n376(value: {
+function to_candid_record_n384(value: {
     id: string;
     secondary_color?: string;
     playhq_tenant?: string;
@@ -13632,7 +13762,7 @@ function to_candid_record_n376(value: {
         deleted_at_ms: value.deleted_at_ms ? candid_some(value.deleted_at_ms) : candid_none()
     };
 }
-function to_candid_record_n378(value: {
+function to_candid_record_n386(value: {
     logo_only_mode: boolean;
     invite_email_style?: string;
     theme_dark_accent_color?: string;
@@ -13701,7 +13831,7 @@ function to_candid_record_n378(value: {
         theme_enabled: value.theme_enabled
     };
 }
-function to_candid_record_n380(value: {
+function to_candid_record_n388(value: {
     activated_at_ms?: bigint;
     trial_ends_at_ms?: bigint;
     team_limit?: number;
@@ -13743,7 +13873,7 @@ function to_candid_record_n380(value: {
         expires_at_ms: value.expires_at_ms ? candid_some(value.expires_at_ms) : candid_none()
     };
 }
-function to_candid_record_n387(value: {
+function to_candid_record_n395(value: {
     id: string;
     website_url?: string;
     name: string;
@@ -13782,7 +13912,7 @@ function to_candid_record_n387(value: {
         exposure_percentage: value.exposure_percentage ? candid_some(value.exposure_percentage) : candid_none()
     };
 }
-function to_candid_record_n390(value: {
+function to_candid_record_n398(value: {
     id: string;
     playhq_team_id?: string;
     name: string;
@@ -13857,7 +13987,7 @@ function to_candid_record_n390(value: {
         deleted_at_ms: value.deleted_at_ms ? candid_some(value.deleted_at_ms) : candid_none()
     };
 }
-function to_candid_record_n392(value: {
+function to_candid_record_n400(value: {
     id: string;
     name: string;
     color: string;
@@ -13887,7 +14017,7 @@ function to_candid_record_n392(value: {
         club_id: value.club_id
     };
 }
-function to_candid_record_n396(value: {
+function to_candid_record_n404(value: {
     max_spread_minutes?: number;
     formation?: string;
     trial_ends_at_ms?: bigint;
@@ -13950,7 +14080,7 @@ function to_candid_record_n396(value: {
         disable_team_pom_rewards: value.disable_team_pom_rewards
     };
 }
-function to_candid_record_n400(value: {
+function to_candid_record_n408(value: {
     day: string;
     duration_minutes?: bigint;
     time?: string;
@@ -14062,7 +14192,7 @@ function to_candid_variant_n271(value: Kind): {
         photos: null
     } : value;
 }
-function to_candid_variant_n353(value: {
+function to_candid_variant_n355(value: {
     __kind__: "User";
     User: string;
 } | {
@@ -14079,17 +14209,41 @@ function to_candid_variant_n353(value: {
         Child: value.Child
     } : value;
 }
+function to_candid_variant_n368(value: {
+    __kind__: "Targets";
+    Targets: null;
+} | {
+    __kind__: "Schedule";
+    Schedule: Array<Alert>;
+} | {
+    __kind__: "Queue";
+    Queue: Alert;
+}): {
+    Targets: null;
+} | {
+    Schedule: Array<_Alert>;
+} | {
+    Queue: _Alert;
+} {
+    return value.__kind__ === "Targets" ? {
+        Targets: value.Targets
+    } : value.__kind__ === "Schedule" ? {
+        Schedule: value.Schedule
+    } : value.__kind__ === "Queue" ? {
+        Queue: value.Queue
+    } : value;
+}
 function to_candid_vec_n191(value: Array<Link>): Array<_Link> {
     return value.map((x)=>to_candid_Link_n192(x));
 }
 function to_candid_vec_n198(value: Array<[string, Listing]>): Array<[string, _Listing]> {
     return value.map((x)=>to_candid_tuple_n199(x));
 }
-function to_candid_vec_n367(value: Array<Child>): Array<_Child> {
-    return value.map((x)=>to_candid_Child_n368(x));
+function to_candid_vec_n375(value: Array<Child>): Array<_Child> {
+    return value.map((x)=>to_candid_Child_n376(x));
 }
-function to_candid_vec_n370(value: Array<RoleGrant>): Array<_RoleGrant> {
-    return value.map((x)=>to_candid_RoleGrant_n371(x));
+function to_candid_vec_n378(value: Array<RoleGrant>): Array<_RoleGrant> {
+    return value.map((x)=>to_candid_RoleGrant_n379(x));
 }
 function to_candid_vec_n68(value: Array<NewsAttachment>): Array<_NewsAttachment> {
     return value.map((x)=>to_candid_NewsAttachment_n69(x));

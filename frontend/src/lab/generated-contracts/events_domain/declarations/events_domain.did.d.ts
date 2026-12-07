@@ -20,6 +20,11 @@ export interface ActiveGame {
   'is_active' : boolean,
   'pitch_state_json' : string,
 }
+export interface Alert {
+  'key' : string,
+  'sealed' : Array<Sealed>,
+  'due_ms' : bigint,
+}
 export interface AssociationEvent {
   'id' : string,
   'title' : string,
@@ -451,7 +456,7 @@ export interface Main {
   >,
   'create_event_with_setup' : ActorMethod<
     [Input],
-    { 'Ok' : Result__1 } |
+    { 'Ok' : Result__2 } |
       { 'Err' : string }
   >,
   'create_open_duty' : ActorMethod<
@@ -1017,6 +1022,7 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'pitch_sub_push' : ActorMethod<[Scope, Request__1], Result__1>,
   'playhqTransform' : ActorMethod<
     [{ 'context' : Uint8Array, 'response' : HttpRequestResult }],
     HttpRequestResult
@@ -1397,6 +1403,10 @@ export interface Main {
     [Principal, string, string, [] | [string], Array<string>],
     { 'Ok' : Array<string> } |
       { 'Err' : string }
+  >,
+  'read_pitch_sub_push_recipient' : ActorMethod<
+    [Principal, Scope, string],
+    boolean
   >,
   'read_reward_event' : ActorMethod<
     [string, string],
@@ -1983,14 +1993,22 @@ export interface ReminderLog {
   'event_id' : string,
   'channel' : string,
 }
+export type Reply = { 'Queued' : bigint } |
+  { 'Targets' : Array<Target> } |
+  { 'Scheduled' : bigint };
 export interface Request {
   'account_id' : string,
   'inventory_digest' : Uint8Array,
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
+export type Request__1 = { 'Targets' : null } |
+  { 'Schedule' : Array<Alert> } |
+  { 'Queue' : Alert };
 export interface Result { 'hasMore' : boolean, 'rows' : Array<Row> }
-export interface Result__1 {
+export type Result__1 = { 'Ok' : Reply } |
+  { 'Err' : string };
+export interface Result__2 {
   'event_ids' : Array<string>,
   'series_id' : [] | [string],
   'first_event_id' : string,
@@ -2028,6 +2046,21 @@ export interface SavedLocation {
   'location_label' : string,
   'created_at_ms' : bigint,
   'address' : string,
+}
+export interface Scope {
+  'club' : string,
+  'event' : [] | [string],
+  'board' : string,
+}
+export interface Sealed {
+  'public_key' : string,
+  'recipient' : string,
+  'payload' : string,
+}
+export interface Target {
+  'public_key' : string,
+  'recipient' : string,
+  'auth_secret' : string,
 }
 export interface TeamTrainingPause {
   'id' : string,

@@ -58,13 +58,20 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
     if (workflow.file === 'prod-app-admin.yml') {
       assert.match(workflow.text, /refs\/heads\/main/);
       assert.match(workflow.text, /options: \[dev, prod\]/);
+      assert.match(workflow.text, /options: \[paul, website_ads_publisher\]/);
       assert.match(workflow.text, /ADMIN_ENV: \$\{\{ inputs.target \}\}/);
+      assert.match(workflow.text, /ADMIN_SUBJECT: \$\{\{ inputs.subject \}\}/);
+      assert.match(workflow.text, /ICP_AD_PUBLISHER_SEED: \$\{\{ secrets.ICP_AD_PUBLISHER_SEED \}\}/);
       assert.match(workflow.text, /scripts\/opencloud-app-admin\.mjs/);
       const runner = readFileSync(path.join(ROOT, 'scripts/opencloud-app-admin.mjs'), 'utf8');
       assert.match(runner, /env\.GITHUB_REF !== 'refs\/heads\/main'/);
       assert.match(runner, /!\['dev','prod'\]\.includes\(env\.ADMIN_ENV\)/);
       assert.match(runner, /config\.applicationKey !== 'ignite_'\+env\.ADMIN_ENV\+'_v2'/);
       assert.match(runner, /identity\.getPrincipal\(\)\.toText\(\) !== config\.controllers\.governor/);
+      assert.match(runner, /resolveOpenCloudAdminPrincipal\(env\.ADMIN_ENV, subject\)/);
+      assert.match(runner, /alignWebsiteAdsPublisher\(\{/);
+      assert.match(runner, /registerAccount: registerWebsiteAdsPublisher/);
+      assert.match(runner, /publisherIdentity\.getPrincipal\(\)\.toText\(\) !== principal/);
       continue;
     }
     const operatorRunner = { 'prod-sign-in-routing.yml': 'scripts/prod-sign-in-routing.mjs' }[workflow.file];
