@@ -411,6 +411,18 @@
       "sha256": "22b4c7d32d4fe22cf406166d3363e8cdc2cb0d65c443ad5afd47849f7a773cc5",
       "disposition": "candidate",
       "reason": "Paul approved the production banner repair 2026-12-03; release-safe Pro/club-admin structural setup tested in isolated PostgreSQL and applied on DEV. Original DEV-pinned migrations remain held."
+    },
+    {
+      "file": "20261204051749_51f0e8e3-b6f2-47eb-a352-59b42e14333e.sql",
+      "sha256": "fc9baf2de45b4a3cc45d3d5ca835741ffbd2614270f4e34f22e67e0cb5710acc",
+      "disposition": "hold",
+      "reason": "Previously unlisted DEV attendance rule. Production uses a separately reviewed attendance migration."
+    },
+    {
+      "file": "20261207030000_enforce_club_team_allowance.sql",
+      "sha256": "9c9783f457708f58870f2904758f7268521f64c9c98789e425d3261976356b42",
+      "disposition": "hold",
+      "reason": "Club seat enforcement passed disposable PostgreSQL checks. Hold for live DEV verification, production catalog review and explicit release approval."
     }
   ]
 }

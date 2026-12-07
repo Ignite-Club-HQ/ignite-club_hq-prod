@@ -1,4 +1,5 @@
 // Disposable consensus canisters only. Never uses a production identity.
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 import assert from 'node:assert/strict';
 import { PocketIc, PocketIcServer } from '@dfinity/pic';
 import { Principal } from '@icp-sdk/core/principal';
@@ -84,6 +85,7 @@ try {
   rosterGroup.actor.setPrincipal(governor);
   const otherTeam = { id: 'u8', club_id: rosterGroup.name, name: 'U8', archived: false, is_active: true, is_shell: false, playhq_auto_create_events: false };
   for (const key of ['age_group', 'deleted_at_ms', 'description', 'division', 'folder_id', 'gender', 'logo_url', 'playhq_competition_id', 'playhq_team_id', 'shell_claim_token', 'shell_claimed_at_ms', 'shell_claimed_by', 'shell_contact_email', 'shell_contact_name', 'shell_invited_by', 'team_type']) otherTeam[key] = [];
+  ok(await rosterGroup.actor.save_club_subscription(bronzeClubSubscription(rosterGroup.name)));
   ok(await rosterGroup.actor.save_team(otherTeam));
   ok(await rosterGroup.actor.add_role_grant(otherParent, rosterGroup.name, 'parent', ['u8']));
 

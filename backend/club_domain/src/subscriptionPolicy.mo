@@ -1,4 +1,5 @@
 import Nat32 "mo:core/Nat32";
+import Text "mo:core/Text";
 import Nat64 "mo:core/Nat64";
 import Types "types";
 module {
@@ -21,12 +22,17 @@ module {
     // a new purchase from a legacy promo/entitlement.
     switch (sub) { case (?s) { if (s.plan == "unlimited" or s.plan == "starter" or s.plan == "standard") 5_368_709_120 else 3_221_225_472 }; case null 262_144_000 }
   };
+  public let freeTeamLimit : Nat = 1;
+
   public func limit(sub : ?Types.ClubSubscription, now : Nat64) : Nat {
     switch (sub) {
-      case null 20;
+      case null freeTeamLimit;
       case (?s) {
         let trial = s.is_trial and (switch (s.trial_ends_at_ms) { case (?expires) expires > now; case null false });
-        if (not paid(s, now) and not trial) return 20;
+        if (not s.admin_pro_override and not s.admin_pro_football_override and
+          (s.plan == "team" or s.plan == "usd_v2_team" or s.plan.startsWith(#text "team_") or
+            s.plan.startsWith(#text "usd_v2_team_"))) return freeTeamLimit;
+        if (not paid(s, now) and not trial) return freeTeamLimit;
         if (versionedPlan(s.plan)) {
           let purchased = switch (s.team_limit) { case (?n) n.toNat(); case null 0 };
           if (s.plan == "usd_v2_small") return 3;
