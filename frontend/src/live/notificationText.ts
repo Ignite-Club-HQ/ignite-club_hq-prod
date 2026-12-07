@@ -6,7 +6,7 @@ const categories: Record<string, NotificationCategory> = {
   direct_message: 'message', team_message: 'message', club_message: 'message', group_message: 'message',
   broadcast: 'message', message_reaction: 'message', message_forwarded: 'message',
   event_invite: 'event', event_updated: 'event', event_cancelled: 'event', event_note: 'event',
-  event_reminder: 'event', event_view_reminder: 'event', event_points_reminder: 'event',
+  rsvp_update: 'event', rsvp_updated: 'event', event_reminder: 'event', event_view_reminder: 'event', event_points_reminder: 'event',
   duty_assigned: 'event', duty_completed: 'event', duty_reminder: 'event', pitch_board_substitution: 'event',
   club_invite: 'membership', team_invite: 'membership', membership_removed: 'membership',
   role_assigned: 'membership', role_removed: 'membership', join_request: 'membership',
@@ -36,13 +36,14 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
   const text = separator < 0 ? row.body : row.body.slice(separator + 1);
   const category = notificationCategory(kind);
 
-  if (['message_chat', 'message_mention', 'message_reply'].includes(kind)) {
+  if (['message_chat', 'message_mention', 'message_reply', 'message_reaction'].includes(kind)) {
     // The inbox is a notice, not the lock-screen/chat preview. Never include
     // message text (including encrypted-message markers) in this sentence.
     const split = title.indexOf(' · ');
     const rawSender = split < 0 ? title : title.slice(0, split);
     const context = split < 0 ? '' : title.slice(split + 3).trim();
     const sender = rawSender && rawSender !== 'New message' && !rawSender.startsWith('pii-') ? rawSender : 'Someone';
+    if (kind === 'message_reaction') return `${sender} reacted to your message`;
     if (kind === 'message_reply') return `${sender} replied to your message`;
     if (kind === 'message_mention') return `${sender} mentioned you in ${context || (row.club === 'broadcast' ? 'a broadcast' : 'a chat')}`;
     if (row.club === 'broadcast') return 'New announcement from Ignite Support';
@@ -55,16 +56,22 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
     if (role) return `You have been assigned the ${role.replace(/_/g, ' ')} role`;
   }
 
+  if ((kind === 'rsvp_update' || kind === 'rsvp_updated') && text === 'A member updated their RSVP') {
+    return title ? `${title}: RSVP updated` : 'RSVP updated';
+  }
+
   if (title && category === 'event') {
     switch (kind) {
       case 'event_invite': return `📅 New event: ${title}`;
       case 'event_cancelled': return `Event cancelled: ${title} has been cancelled`;
       // ICP doesn't store the changed-field list; don't invent what changed.
       case 'event_updated': return `📅 ${title} updated: event details changed`;
-      case 'event_note': return `A note has been added to ${title}`;
+      case 'event_note':
+        return text === 'A note has been added to the event' ? `A note has been added to ${title}` : `${title}: ${text}`;
       case 'event_reminder': return `Reminder: Please RSVP for "${title}" happening soon!`;
       case 'duty_assigned': return `You have been assigned to a duty for ${title}`;
-      case 'duty_completed': return `A duty has been completed for ${title}`;
+      case 'duty_completed':
+        return text === 'An event duty has been completed' ? `A duty has been completed for ${title}` : `${title}: ${text}`;
       case 'duty_reminder': return `Reminder: You have a duty for "${title}" coming up`;
       case 'event_points_reminder': return `RSVP to "${title}" to earn points`;
     }

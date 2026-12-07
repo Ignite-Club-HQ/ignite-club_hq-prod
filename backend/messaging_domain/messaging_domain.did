@@ -405,10 +405,14 @@ type Main =
               });
    deliver_scheduled_message: (sender: principal, conversation_id: text,
     body: text, idempotency_key: text, attachment: opt Attachment,
-    reply_to_id: opt text) -> (variant {
-                                 Err: text;
-                                 Ok: Message;
-                               });
+    reply_to_id: opt text, notice:
+    opt record {
+          mentions: vec principal;
+          sealed: vec Sealed;
+        }) -> (variant {
+                 Err: text;
+                 Ok: Message;
+               });
    dm_attachments_disabled: (user: principal) -> (bool) query;
    enable_ai_catch_up_for_all_members: (club_id: text) ->
     (variant {
@@ -1050,6 +1054,8 @@ type Main =
            peer: principal;
          };
      });
+   read_native_dm_notice_access: (subject: principal, conversation_id:
+    text, key: text) -> (bool);
    read_native_push_access: (subject: principal, conversation_id: text) ->
     (bool);
    read_private_name_preparation: (request: Request) ->
@@ -1168,11 +1174,11 @@ type Main =
    run_chat_photo_gallery_reminders: (now_ms: nat64, window_start_hours:
     nat32, window_end_hours: nat32, cooldown_days: nat32) ->
     (ChatPhotoReminderResult);
-   schedule_account_dm: (id: text, at: nat64, envelope: Envelope) ->
-    (variant {
-       Err: text;
-       Ok: Receipt__2;
-     });
+   schedule_account_dm: (id: text, at: nat64, envelope: Envelope, previews:
+    opt vec Sealed) -> (variant {
+                          Err: text;
+                          Ok: Receipt__2;
+                        });
    seal_account_removal: (request: Request__1) ->
     (variant {
        Err: text;

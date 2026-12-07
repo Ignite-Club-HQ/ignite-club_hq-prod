@@ -2,7 +2,7 @@ import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
 
 type InboxRow = { club: string; kind: string };
-const chatKinds = new Set(['message_chat', 'message_mention', 'message_reply']);
+const chatKinds = new Set(['message_chat', 'message_mention', 'message_reply', 'message_reaction']);
 
 /** Queue chat scopes are conversation IDs, not club IDs. Resolve before filtering. */
 export async function filterNotificationInboxScope<T extends InboxRow>(

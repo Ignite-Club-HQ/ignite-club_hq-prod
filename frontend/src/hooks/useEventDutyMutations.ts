@@ -231,8 +231,6 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
       } catch (error) { throw new DutyNotificationPartialError(error instanceof Error ? error.message : 'Notification failed'); }
       return;
     }
-    const memberName = profile?.display_name || "A member";
-
     const roleQuery = event.team_id
       ? supabase.from("user_roles").select("user_id").eq("team_id", event.team_id).in("role", ["team_admin", "coach", "club_admin", "committee_member"])
       : supabase.from("user_roles").select("user_id").eq("club_id", event.club_id).in("role", ["club_admin", "committee_member"]);
@@ -245,7 +243,15 @@ export function useEventDutyMutations(params: UseEventDutyMutationsArgs) {
       new Set(admins.map(a => a.user_id).filter((userId): userId is string => !!userId && userId !== user?.id))
     );
     if (recipientIds.length === 0) return;
-    const message = `${memberName} completed ${duty.name} for ${event.title}`;
+    let name = duty.assigned_to === user?.id ? profile?.display_name?.trim() : duty.profiles?.display_name?.trim();
+    if (!name && duty.assigned_to) {
+      try {
+        const { data } = await supabase.from("profiles").select("display_name").eq("id", duty.assigned_to).maybeSingle();
+        name = data?.display_name?.trim();
+      } catch { /* A missing display name does not prevent the duty notice. */ }
+    }
+    const subject = name ? `${name}’s duty` : "The duty";
+    const message = `${subject}, ${duty.name}, was completed for ${event.title}`;
 
     await withFeatureBackend("notifications", {
       supabase: async () => {

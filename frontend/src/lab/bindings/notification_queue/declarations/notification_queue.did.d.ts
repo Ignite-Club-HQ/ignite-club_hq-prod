@@ -390,6 +390,7 @@ export interface Main {
       bigint,
       Recurrence,
       [] | [bigint],
+      [] | [ScheduledChatNoticeInput],
     ],
     ScheduledResult
   >,
@@ -455,6 +456,7 @@ export interface Main {
       [] | [bigint],
       [] | [Recurrence],
       [] | [bigint],
+      [] | [ScheduledChatNoticeInput],
     ],
     ScheduledResult
   >,
@@ -607,6 +609,10 @@ export interface Row {
   'expires' : bigint,
   'owner' : Principal,
   'worker' : [] | [Principal],
+}
+export interface ScheduledChatNoticeInput {
+  'sealed' : Array<Sealed>,
+  'mentions' : Array<Principal>,
 }
 export interface ScheduledMessage {
   'id' : string,

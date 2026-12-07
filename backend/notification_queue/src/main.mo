@@ -204,6 +204,15 @@ persistent actor class Main(governorInit : Principal) = this {
     for ((key, r) in Map.entries(competitionBroadcastReceipts).toArray().values()) if (r.club == c) { Map.remove(competitionBroadcastReceipts, Text.compare, key); Map.remove(competitionBroadcastAudiences, Text.compare, key) };
     items := items.filter(func(x) = not (x.club == c));
     scheduled := scheduled.filter(func(x) = not (x.club_id == ?c));
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if (preview.scope == c) ignore nativeChatPreviews.remove(id);
+    };
+    for ((id, notice) in scheduledChatNotices.entries().toArray().values()) {
+      if (notice.club == ?c) ignore scheduledChatNotices.remove(id);
+    };
+    for ((key, preview) in pitchSubPreviews.entries().toArray().values()) {
+      if (preview.scope.club == c) ignore pitchSubPreviews.remove(key);
+    };
   };
   public query ({ caller }) func export_club_snapshot(club : Text) : async { #Ok : Blob; #Err : Text } {
     if (not fenceGov(caller)) return #Err("Governor required");
@@ -913,6 +922,9 @@ persistent actor class Main(governorInit : Principal) = this {
       if (BroadcastErasure.matches(subjects, e.owner)) ignore pitchSubAlerts.delete(k)
       else pitchSubAlerts.add(k, { e with users = e.users.filter(func u = not BroadcastErasure.matches(subjects, u)) });
     };
+    removePitchSubPreviewsFor(func user = BroadcastErasure.matches(subjects, user));
+    removeNativeChatPreviewsFor(func user = BroadcastErasure.matches(subjects, user));
+    removeScheduledChatNoticeParticipants(func user = BroadcastErasure.matches(subjects, user));
     digests := digests.map(func n = { n with mentions = n.mentions.filter(func u = not BroadcastErasure.matches(subjects, u)) });
     #Ok(removed.size())
   };
@@ -1006,7 +1018,10 @@ persistent actor class Main(governorInit : Principal) = this {
     let index = switch (findIndex(id)) { case null return #Err("Unknown notification"); case (?i) i };
     if (items[index] != captured) return #Err("Notification changed");
     if (captured.status == #Processing) return #Err("Notification delivery must settle before deletion");
-    items := items.filter(func(item) = item.id != id); clearLease(id); #Ok
+    items := items.filter(func(item) = item.id != id);
+    ignore nativeChatPreviews.remove(id);
+    clearLease(id);
+    #Ok
   
     } finally { removalReceiver.leave(caller) };
   };
@@ -1031,6 +1046,11 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     items := kept;
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if ((club == null or club == ?preview.scope) and preview.rows.any(func row = row.recipient == user)) {
+        ignore nativeChatPreviews.remove(id);
+      };
+    };
     #Ok(removed)
   
     } finally { removalReceiver.leave(caller) };
@@ -1245,9 +1265,43 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func replaceScheduled(index : Nat, item : Types.ScheduledMessage) {
+    switch (scheduledChatNotices.get(item.id)) {
+      case (?notice) {
+        if (item.status != #Pending) ignore scheduledChatNotices.remove(item.id)
+        else if (item.scheduled_for_ms != notice.slot) {
+          scheduledChatNotices.add(item.id, { notice with slot = item.scheduled_for_ms; sealed = [] });
+        };
+      };
+      case null {};
+    };
     scheduled := Array.tabulate<Types.ScheduledMessage>(scheduled.size(), func(position) {
       if (position == index) { item } else { scheduled[position] }
     });
+  };
+
+  type ScheduledChatNoticeInput = { mentions : [Principal]; sealed : [NativeChatPreview.Sealed] };
+  type ScheduledChatNotice = { author : Text; club : ?Text; slot : Nat64; mentions : [Principal]; sealed : [NativeChatPreview.Sealed] };
+  let scheduledChatNotices : Map.Map<Text, ScheduledChatNotice>;
+
+  func storeScheduledChatNotice(item : Types.ScheduledMessage, notice : ScheduledChatNoticeInput) {
+    if (scheduledChatNotices.size() >= 2048 and scheduledChatNotices.get(item.id) == null) return;
+    let mentions = notice.mentions.values().take(20).toArray();
+    let sealed = notice.sealed.values().take(NativeChatPreview.maxTargets).filter(NativeChatPreview.valid).toArray();
+    if (mentions.size() == 0 and sealed.size() == 0) { ignore scheduledChatNotices.remove(item.id); return };
+    scheduledChatNotices.add(item.id, { author = item.author; club = item.club_id; slot = item.scheduled_for_ms; mentions; sealed });
+  };
+
+  func removeScheduledChatNoticeParticipants(removed : Text -> Bool) {
+    for ((id, notice) in scheduledChatNotices.entries().toArray().values()) {
+      if (removed(notice.author)) ignore scheduledChatNotices.remove(id)
+      else {
+        let sealed = notice.sealed.filter(func row = not removed(row.recipient));
+        let mentions = notice.mentions.filter(func p = not removed(p.toText()));
+        if (sealed.size() != notice.sealed.size() or mentions.size() != notice.mentions.size()) {
+          scheduledChatNotices.add(id, { notice with sealed; mentions });
+        };
+      };
+    };
   };
 
   func scheduledTarget(item : Types.ScheduledMessage) : ?Text {
@@ -1281,6 +1335,7 @@ persistent actor class Main(governorInit : Principal) = this {
     scheduled_for_ms : Nat64,
     recurrence : Types.Recurrence,
     recurrence_until_ms : ?Nat64,
+    notice : ?ScheduledChatNoticeInput,
   ) : async Types.ScheduledResult {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1314,6 +1369,10 @@ persistent actor class Main(governorInit : Principal) = this {
           recurrence_parent_id = null;
         };
         scheduled := scheduled.concat([message]);
+        if (ThreadVetKeys.epoch(body) != null) switch (notice) {
+          case (?metadata) storeScheduledChatNotice(message, metadata);
+          case null {};
+        };
         #Ok(message)
       };
     }
@@ -1347,6 +1406,7 @@ persistent actor class Main(governorInit : Principal) = this {
     scheduled_for_ms : ?Nat64,
     recurrence : ?Types.Recurrence,
     recurrence_until_ms : ?Nat64,
+    notice : ?ScheduledChatNoticeInput,
   ) : async Types.ScheduledResult {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1377,6 +1437,12 @@ persistent actor class Main(governorInit : Principal) = this {
           updated_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
         };
         replaceScheduled(index, updated);
+        if (ThreadVetKeys.epoch(newBody) != null) switch (notice) {
+          case (?metadata) storeScheduledChatNotice(updated, metadata);
+          case null {
+            if (newBody != item.body or newImage != item.image_url) ignore scheduledChatNotices.remove(id);
+          };
+        };
         #Ok(updated)
       };
     }
@@ -1518,7 +1584,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (due.size() == 0) { return };
     deliveringScheduled := true;
     let chat : actor {
-      deliver_scheduled_message : shared (Principal, Text, Text, Text, ?{ kind : Text; ref_id : Text; url : ?Text }, ?Text) -> async { #Ok : { id : Text }; #Err : Text };
+      deliver_scheduled_message : shared (Principal, Text, Text, Text, ?{ kind : Text; ref_id : Text; url : ?Text }, ?Text, ?ScheduledChatNoticeInput) -> async { #Ok : { id : Text }; #Err : Text };
     } = actor (Principal.toText(messaging));
     for (item in due.values()) {
       if (not looksLikePrincipal(item.author)) continue;
@@ -1546,8 +1612,13 @@ persistent actor class Main(governorInit : Principal) = this {
               case null { null };
             };
             let body = if (item.body == "" and attachment != null) { " " } else { item.body };
+            let notice = do ? {
+              let metadata = scheduledChatNotices.get(item.id)!;
+              if (metadata.slot != slot or metadata.author != item.author) null!;
+              { mentions = metadata.mentions; sealed = if (now < slot + 300_000) metadata.sealed else [] }
+            };
             try {
-              switch (await chat.deliver_scheduled_message(Principal.fromText(item.author), conversation, body, "sched:" # item.id # ":" # Nat64.toText(slot), attachment, item.reply_to_id)) {
+              switch (await chat.deliver_scheduled_message(Principal.fromText(item.author), conversation, body, "sched:" # item.id # ":" # Nat64.toText(slot), attachment, item.reply_to_id, notice)) {
                 case (#Ok(msg)) { if (not removalReceiver.denied(author) and messagingDomainCanister == ?messaging) settleScheduled(item.id, slot, #Sent(msg.id)) };
                 case (#Err(e)) { if (not removalReceiver.denied(author) and messagingDomainCanister == ?messaging) settleScheduled(item.id, slot, #Failed(e)) };
               };
@@ -1580,12 +1651,24 @@ persistent actor class Main(governorInit : Principal) = this {
     result
   };
 
-  // Short-lived encrypted device attachments. The stable schedule and inbox
-  // only contain generic text, so old clients and upgrades keep working.
+
+  // Keep the short-lived, device-encrypted attachment across upgrades with
+  // its schedule. The inbox row still contains only the generic notice.
   type PitchDevicePreview = {
     owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
   };
-  transient let pitchSubPreviews = Map.empty<Text, PitchDevicePreview>();
+  let pitchSubPreviews : Map.Map<Text, PitchDevicePreview>;
+
+  func removePitchSubPreviewsFor(removed : Text -> Bool) {
+    for ((key, preview) in pitchSubPreviews.entries().toArray().values()) {
+      let rows = preview.rows.filter(func row = not removed(row.recipient));
+      if (removed(preview.owner.toText()) or rows.size() == 0) {
+        ignore pitchSubPreviews.remove(key);
+      } else if (rows.size() != preview.rows.size()) {
+        pitchSubPreviews.add(key, { preview with rows });
+      };
+    };
+  };
 
   public shared ({ caller }) func relay_pitch_sub_push(
     owner : Principal, scope : PitchSubPush.Scope, audience : [Text], request : PitchSubPush.Request,
@@ -2019,9 +2102,26 @@ persistent actor class Main(governorInit : Principal) = this {
     chat_notified_messages.any(func(id) = id == message_id)
   };
 
-  // A short-lived copy for delivery only. The durable inbox never carries the
-  // attachment. A restart or exhausted preview budget leaves the generic push.
-  transient let nativeChatPreviews = Map.empty<Text, { binding : Text; expires : Nat64; rows : [NativeChatPreview.Sealed] }>();
+  // A short-lived, device-encrypted attachment for delivery across upgrades.
+  // The inbox does not carry the attachment.
+  type NativeChatDeliveryPreview = {
+    sender : Text; scope : Text; binding : Text; expires : Nat64; rows : [NativeChatPreview.Sealed];
+  };
+  let nativeChatPreviews : Map.Map<Text, NativeChatDeliveryPreview>;
+
+  func removeNativeChatPreviewsFor(removed : Text -> Bool) {
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if (removed(preview.sender) or preview.rows.any(func row = removed(row.recipient))) {
+        ignore nativeChatPreviews.remove(id);
+      };
+    };
+  };
+
+  func expireNativeChatPreviews(now : Nat64) {
+    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
+      if (preview.expires <= now) ignore nativeChatPreviews.remove(id);
+    };
+  };
 
   public shared ({ caller }) func list_native_chat_preview_targets(users : [Text]) : async [NativeChatPreview.Target] {
     if (caller == Principal.anonymous() or messagingDomainCanister != ?caller or users.size() > 500) return [];
@@ -2106,8 +2206,9 @@ persistent actor class Main(governorInit : Principal) = this {
     let senderName = await chatSenderName(sender);
     let title = if (senderName == "") chatName else if (chatName == "") senderName else senderName # " · " # chatName;
     let storedBody = if (title == "") text else title # "\u{1F}" # text;
-    var allowedRecipients : [Text] = [];
+    var allowedRecipients = recipients;
     if (accountAdmissionEnabled) {
+      allowedRecipients := [];
       var offset = 0;
       while (offset < recipients.size()) {
         let chunk = Array.tabulate<Text>(Nat.min(200, recipients.size() - offset), func i = recipients[offset + i]);
@@ -2128,7 +2229,7 @@ persistent actor class Main(governorInit : Principal) = this {
     for (recipient in recipients.values()) {
       let muted = effective_mute_list.any(func(m) = m == recipient);
       let kind = if (reactionMessage != null) "message_reaction" else chatKind(recipient, replyAuthor, mentioned);
-      if ((not accountAdmissionEnabled or prefsAllowed.any(func(u) = u == recipient)) and valid(recipient) and recipient != sender and not muted and recipientAllowed(recipient, kind)) {
+      if (prefsAllowed.any(func(u) = u == recipient) and valid(recipient) and recipient != sender and not muted and recipientAllowed(recipient, kind)) {
         let id = "chat-" # message_id # "-" # recipient;
         switch (get(id)) {
           case (?_) {};
@@ -2150,10 +2251,10 @@ persistent actor class Main(governorInit : Principal) = this {
             items := items.concat([notification]);
             switch (previewConfig) {
               case (?config) {
-                if (nativeChatPreviews.size() < 2048 and valid(config.binding) and config.rows.size() <= NativeChatPreview.maxTargets and
+                if (nativeChatPreviews.size() < 2048 and not recipientFenced(sender) and valid(config.binding) and config.rows.size() <= NativeChatPreview.maxTargets and
                   recipientAllowed(recipient, "native_chat_preview")) {
                   let rows = config.rows.filter(func row = row.recipient == recipient and NativeChatPreview.valid(row));
-                  if (rows.size() > 0) nativeChatPreviews.add(id, { binding = config.binding; expires = stamp + 300_000; rows });
+                  if (rows.size() > 0) nativeChatPreviews.add(id, { sender; scope = conversation_id; binding = config.binding; expires = stamp + 300_000; rows });
                 };
               };
               case null {};
@@ -2425,9 +2526,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (nativePushWorker != ?caller or caller == Principal.anonymous()) return #Err("Native sender required");
     if (nativeSenderUrl() == null) return #Err("Native push queue only");
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
-    for ((id, preview) in nativeChatPreviews.entries().toArray().values()) {
-      if (preview.expires <= now) ignore nativeChatPreviews.remove(id);
-    };
+    expireNativeChatPreviews(now);
     nativePushAttempts := nativePushAttempts.filter(func a = NativePush.retain(a, func(id : Text) : Bool {
       switch (get(id)) {
         case (?n) (n.status == #Delivered or n.status == #Failed) and not NativeRolloutPolicy.fresh(n.created_at_ms, now);
@@ -2535,7 +2634,8 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not permitsPreview or not recipientAllowed(device.user, "native_chat_preview")) null!;
         let target = NativeChatPreview.target(device.user, device.platform, device.p256dh, device.auth)!;
         let preview = nativeChatPreviews.get(captured.id)!;
-        if (preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
+        if (preview.scope != captured.club or recipientFenced(preview.sender) or
+          preview.expires <= Nat64.fromIntWrap(Time.now() / 1_000_000)) null!;
         let row = preview.rows.find(func row = row.recipient == device.user and row.public_key == target.public_key)!;
         { binding = preview.binding; payload = row.payload }
       });
@@ -2569,8 +2669,17 @@ persistent actor class Main(governorInit : Principal) = this {
       var permitted = false;
       if (isChatKind(captured.kind)) {
         let authority = messagingDomainCanister ?? return #Err("Messaging authority unavailable");
-        let messaging : actor { read_native_push_access : shared (Principal, Text) -> async Bool } = actor(authority.toText());
-        permitted := await (with timeout = 10) messaging.read_native_push_access(subject, captured.club);
+        let messaging : actor {
+          read_native_push_access : shared (Principal, Text) -> async Bool;
+          read_native_dm_notice_access : shared (Principal, Text, Text) -> async Bool;
+        } = actor(authority.toText());
+        let encryptedDm = key.startsWith(#text ("encrypted-" # captured.club # "-"));
+        permitted := if (encryptedDm) {
+          await (with timeout = 12) messaging.read_native_dm_notice_access(subject, captured.club, key)
+        } else {
+          await (with timeout = 10) messaging.read_native_push_access(subject, captured.club)
+        };
+        if (messagingDomainCanister != ?authority) return #Err("Messaging authority changed");
       } else if (captured.kind != "competition_broadcast" and (
         captured.club == "" or captured.club == "global" or captured.club == "app" or
         captured.kind == "club_invite" or captured.kind == "team_invite" or captured.kind == "membership_removed" or captured.kind == "role_removed" or
@@ -3124,6 +3233,9 @@ persistent actor class Main(governorInit : Principal) = this {
         // Cancelling an unclaimed notification is not evidence an external send ended.
         items := items.map(func(item) = if (recipientFenced(item.user) and item.status == #Pending) ({ item with status = #Failed }) else item);
         scheduled := scheduled.map(func(item) = if (recipientFenced(item.author) and item.status == #Pending) ({ item with status = #Cancelled }) else item);
+        removePitchSubPreviewsFor(recipientFenced);
+        removeNativeChatPreviewsFor(recipientFenced);
+        removeScheduledChatNoticeParticipants(recipientFenced);
         #Ok
       }
     }
@@ -3140,6 +3252,13 @@ persistent actor class Main(governorInit : Principal) = this {
   // ICP owns the backup. No GitHub polling delay, extra credentials, or legacy
   // worker activation. Idle queues make no HTTPS calls; each scan is bounded.
   transient let _nativeBackupTimer = Timer.recurringTimer<system>(#seconds(NativeWakePolicy.backupSeconds), func() : async () {
+    let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+    expireNativeChatPreviews(now);
+    for ((id, notice) in scheduledChatNotices.entries().toArray().values()) {
+      if (notice.sealed.size() > 0 and notice.slot + 300_000 <= now) {
+        scheduledChatNotices.add(id, { notice with sealed = [] });
+      };
+    };
     if (nativePushWorker == null or nativeSenderUrl() == null or nativeWakePending) return;
     let count = items.size();
     var scanned = 0;
