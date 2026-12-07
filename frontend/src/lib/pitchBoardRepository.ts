@@ -167,7 +167,13 @@ async function withNamedSubAlerts(
     // The Pitch Board directory crosses the events, club and queue canisters.
     // Allow that scoped lookup more time than the direct chat device lookup.
     const needsTargets = unique.some(alert => !!alert.preview && placedSubKey(board, alert.key).length <= 128);
-    const targets = needsTargets ? actor.pitch_sub_push(scope, { Targets: null }).then(result => {
+    const readTargets = () => {
+      active();
+      return actor.pitch_sub_push(scope, { Targets: null });
+    };
+    // A transport rejection can be retried for this read-only request. The
+    // shared encryption deadline still bounds both reads and the alert write runs once.
+    const targets = needsTargets ? readTargets().catch(readTargets).then(result => {
       if ('Err' in result || !('Targets' in result.Ok)) return [];
       return result.Ok.Targets;
     }).catch(() => []) : Promise.resolve([]);

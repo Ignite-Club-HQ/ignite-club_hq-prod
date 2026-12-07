@@ -203,6 +203,9 @@ persistent actor class Main(governorInit : Principal) = this {
     for ((key, r) in Map.entries(competitionBroadcastReceipts).toArray().values()) if (r.club == c) { Map.remove(competitionBroadcastReceipts, Text.compare, key); Map.remove(competitionBroadcastAudiences, Text.compare, key) };
     items := items.filter(func(x) = not (x.club == c));
     scheduled := scheduled.filter(func(x) = not (x.club_id == ?c));
+    for ((key, preview) in pitchSubPreviews.entries().toArray().values()) {
+      if (preview.scope.club == c) ignore pitchSubPreviews.remove(key);
+    };
   };
   public query ({ caller }) func export_club_snapshot(club : Text) : async { #Ok : Blob; #Err : Text } {
     if (not fenceGov(caller)) return #Err("Governor required");
@@ -843,6 +846,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (BroadcastErasure.matches(subjects, e.owner)) ignore pitchSubAlerts.delete(k)
       else pitchSubAlerts.add(k, { e with users = e.users.filter(func u = not BroadcastErasure.matches(subjects, u)) });
     };
+    removePitchSubPreviewsFor(func user = BroadcastErasure.matches(subjects, user));
     digests := digests.map(func n = { n with mentions = n.mentions.filter(func u = not BroadcastErasure.matches(subjects, u)) });
     #Ok(removed.size())
   };
@@ -1501,15 +1505,27 @@ persistent actor class Main(governorInit : Principal) = this {
   type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [{ key : Text; due_ms : Nat64 }] };
   let pitchSubAlerts : Map.Map<Text, PitchSubAlertBoard>;
 
-  // Short-lived encrypted device attachments. The stable schedule and inbox
-  // only contain generic text, so old clients and upgrades keep working.
-  type PitchDevicePreview = {
-    owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
-  };
-  transient let pitchSubPreviews = Map.empty<Text, PitchDevicePreview>();
   // Match the live board's missed-window grace. Old scheduled windows must
   // not produce catch-up pushes if a timer was paused by a canister upgrade.
   transient let pitchSubGraceMs : Nat64 = 60_000;
+
+  // Keep the short-lived, device-encrypted attachment across upgrades with
+  // its schedule. The inbox row still contains only the generic notice.
+  type PitchDevicePreview = {
+    owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
+  };
+  let pitchSubPreviews : Map.Map<Text, PitchDevicePreview>;
+
+  func removePitchSubPreviewsFor(removed : Text -> Bool) {
+    for ((key, preview) in pitchSubPreviews.entries().toArray().values()) {
+      let rows = preview.rows.filter(func row = not removed(row.recipient));
+      if (removed(preview.owner.toText()) or rows.size() == 0) {
+        ignore pitchSubPreviews.remove(key);
+      } else if (rows.size() != preview.rows.size()) {
+        pitchSubPreviews.add(key, { preview with rows });
+      };
+    };
+  };
 
   public shared ({ caller }) func relay_pitch_sub_push(
     owner : Principal, scope : PitchSubPush.Scope, audience : [Text], request : PitchSubPush.Request,
@@ -2848,6 +2864,7 @@ persistent actor class Main(governorInit : Principal) = this {
         // Cancelling an unclaimed notification is not evidence an external send ended.
         items := items.map(func(item) = if (recipientFenced(item.user) and item.status == #Pending) ({ item with status = #Failed }) else item);
         scheduled := scheduled.map(func(item) = if (recipientFenced(item.author) and item.status == #Pending) ({ item with status = #Cancelled }) else item);
+        removePitchSubPreviewsFor(recipientFenced);
         #Ok
       }
     }

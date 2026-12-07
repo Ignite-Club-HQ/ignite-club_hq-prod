@@ -282,8 +282,15 @@ try {
   assert.deepEqual(await l.get_notification(`${staleKey}-${member.toText()}`), []);
   report.checks.push('schedule replacement preserves a fresh due inbox row and push reservation once; cancellation drops future and stale windows');
 
-  // A scheduled substitution wakes the HTTP sender. Settle only mocked
-  // outcalls before upgrading so the canister has no pending callbacks.
+  await previewRelay.actor.set_pitch_preview_access(true);
+  const upgradeWindow = {
+    key: pitchKey.replace('-300', '-305'),
+    due_ms: BigInt(await pic.getTime()) + 30_000n,
+    sealed: [attachment],
+  };
+  assert.deepEqual(ok(await relay({ Schedule: [upgradeWindow] })), { Scheduled: 1n });
+  // Settle mocked sender outcalls before upgrading, while the substitution is
+  // still waiting on its timer.
   for (let i = 0; i < 6; i += 1) {
     await pic.tick(3);
     for (const { requestId, subnetId } of await pic.getPendingHttpsOutcalls()) {
@@ -295,6 +302,16 @@ try {
   await pic.upgradeCanister({ canisterId: live.canisterId, wasm, sender: governor,
     arg: IDL.encode([IDL.Principal], [governor]),
     upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
+  await pic.advanceTime(40_000);
+  for (let i = 0; i < 12; i += 1) await pic.tick();
+  l.setPrincipal(worker);
+  const afterUpgrade = ok(await l.reserve_native_push())[0];
+  assert.equal(afterUpgrade?.notification_id, `${upgradeWindow.key}-${member.toText()}`);
+  assert.deepEqual(afterUpgrade.private_preview, [{ binding: upgradeWindow.key, payload: attachment.payload }],
+    'A waiting substitution retains its device-encrypted names across the queue upgrade');
+  ok(await l.settle_native_push(afterUpgrade.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('a due substitution keeps its device-encrypted preview across a queue upgrade and is reserved once');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));
