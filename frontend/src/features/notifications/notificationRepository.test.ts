@@ -7,6 +7,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  updateNotificationGroup,
 } from "./notificationRepository";
 
 const notificationMocks = vi.hoisted(() => ({
@@ -58,6 +59,22 @@ function fakeClient(result: { data?: unknown; error?: unknown } = {}) {
 
 const scope = "club-a";
 const scopeExpression = "club_id.eq.club-a,type.in.(direct_message,streak_progress,reward_unlocked)";
+
+it("reconciles a partially successful grouped action after every row settles", async () => {
+  const error = new Error("Could not update first row");
+  let completeLast!: () => void;
+  const last = new Promise<void>(resolve => { completeLast = resolve; });
+  const update = vi.fn().mockRejectedValueOnce(error).mockReturnValueOnce(last);
+  const settled = vi.fn();
+  const result = updateNotificationGroup(["first", "last"], update).catch(settled);
+
+  await Promise.resolve();
+  expect(update.mock.calls).toEqual([["first"], ["last"]]);
+  expect(settled).not.toHaveBeenCalled();
+  completeLast();
+  await result;
+  expect(settled).toHaveBeenCalledWith(error);
+});
 
 describe.runIf(supabaseMode)("notification repository — Supabase", () => {
   it("loads newest notifications with a bounded global query and maps is_read", async () => {
