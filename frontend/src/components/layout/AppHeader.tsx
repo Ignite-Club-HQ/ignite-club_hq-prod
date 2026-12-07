@@ -1,5 +1,6 @@
 import { isClubSubscriptionActive } from "@/lib/proEntitlement";
 import { groupEarlyRsvpNotifications, type GroupedNotification } from "@/features/notifications/earlyRsvpNotificationGroups";
+import { supabaseNotificationMessage } from "@/features/notifications/notificationMessage";
 import { notificationBellCount } from '@/features/notifications/notificationBellCount';
 import { strictIcpActive } from "@/live/strictIcpTransport";
 import { acrossLists } from "@/live/featureScopes";
@@ -743,7 +744,7 @@ export function AppHeader() {
       }
       let q = supabase
         .from("notifications")
-        .select("id, message, type, created_at, is_read, related_id, club_id")
+        .select("id, message, type, created_at, is_read, related_id, club_id, dedupe_key")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(40);
@@ -764,7 +765,7 @@ export function AppHeader() {
       }
 
 
-      return rows;
+      return rows.map((row) => ({ ...row, message: supabaseNotificationMessage(row) }));
     },
     enabled: !!user?.id,
     // Realtime subscription in useAuth invalidates this key on new/updated
