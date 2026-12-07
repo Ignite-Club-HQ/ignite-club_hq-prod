@@ -417,8 +417,8 @@ describe('shared-club names with original-name fallback for missing copies', () 
     expect(mocks.scopedRead).toHaveBeenCalledTimes(1); // one membership-checked read
     expect(mocks.decrypt).toHaveBeenCalledWith('one-club-key');
   });
-  it('waits for an authorised shared copy before requesting a paid key on OpenCloud DEV', async () => {
-    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+  it.each(['opencloud-dev', 'opencloud-prod'])('waits for an authorised shared copy before requesting a paid key on %s', async environment => {
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', environment);
     vi.stubEnv('IGNITE_LIVE_SHARED_CLUB_NAMES', '1');
     let finish!: (value: unknown) => void;
     const ciphertext = new Promise(resolve => { finish = resolve; });
@@ -449,6 +449,7 @@ describe('shared-club names with original-name fallback for missing copies', () 
       fresh: true, assertActive: expect.any(Function), audience: clubScope,
     });
     expect(mocks.decrypt).toHaveBeenCalled();
+    expect(mocks.clubKey).not.toHaveBeenCalled();
   });
   it('allows any enforced ICP club a 60s ciphertext deadline, not the legacy 6s limit', async () => {
     vi.useFakeTimers();
@@ -461,7 +462,7 @@ describe('shared-club names with original-name fallback for missing copies', () 
       // The reader is still waiting at 6s; no keys are ever derived from a
       // stalled ciphertext read.
       expect(mocks.keys).not.toHaveBeenCalled();
-      expect(mocks.clubKey.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(mocks.clubKey).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(101_000);
       await rejection;
       expect(mocks.keys).not.toHaveBeenCalled();

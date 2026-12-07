@@ -60,7 +60,9 @@ export class VetKeysDmTransport {
     unwrap(await this.service.cancel_account_dm_schedule(this.conversation, id));
   }
 
-  private async decode(record: DmReceipt): Promise<EncryptedDmMessage> {
+  private decode(record: DmReceipt): Promise<EncryptedDmMessage>;
+  private decode(record: DmReceipt, cachedOnly: true): Promise<EncryptedDmMessage | undefined>;
+  private async decode(record: DmReceipt, cachedOnly = false): Promise<EncryptedDmMessage | undefined> {
     const { envelope, sender, sequence, created_at_ms: sentAt } = record;
     if (sequence <= 0n || envelope.version < 1n || envelope.version > 4n) throw new Error("Invalid DM record");
     const author = sender.toText();
@@ -68,10 +70,18 @@ export class VetKeysDmTransport {
     const bytes = Uint8Array.from(envelope.ciphertext);
     const isAccountEncrypted = envelope.version >= 3n;
     if (isAccountEncrypted && !this.accountCrypto) throw new Error('DM account cipher unavailable');
-    const plaintext = isAccountEncrypted
-      ? await this.accountCrypto!.decrypt(
-        { purpose: 'message', id: envelope.message_id, author: sender, revision: 1n }, bytes, envelope.version === 4n ? 4 : 3)
-      : await this.keys.decrypt(this.conversation, cipherId, author, bytes);
+    const content = { purpose: 'message' as const, id: envelope.message_id, author: sender, revision: 1n };
+    let plaintext: Uint8Array | undefined;
+    if (cachedOnly) {
+      plaintext = isAccountEncrypted
+        ? envelope.version === 4n ? await this.accountCrypto!.decryptCached(content, bytes) : undefined
+        : await this.keys.decryptCached(this.conversation, cipherId, author, bytes);
+    } else {
+      plaintext = isAccountEncrypted
+        ? await this.accountCrypto!.decrypt(content, bytes, envelope.version === 4n ? 4 : 3)
+        : await this.keys.decrypt(this.conversation, cipherId, author, bytes);
+    }
+    if (!plaintext) return undefined;
     return { id: envelope.message_id, author, sequence, sentAtMs: Number(sentAt),
       ...decodeDmContent(decoder.decode(plaintext), envelope.version), delivery: "confirmed" };
   }
@@ -102,10 +112,20 @@ export class VetKeysDmTransport {
   }
 
   async find(messageId: string): Promise<EncryptedDmMessage | undefined> {
+    const record = await this.readRecord(messageId);
+    if (record) return this.decode(record);
+  }
+
+  async findPreview(messageId: string): Promise<EncryptedDmMessage | undefined> {
+    const record = await this.readRecord(messageId);
+    if (record) return this.decode(record, true);
+  }
+
+  private async readRecord(messageId: string) {
     const [record] = unwrap(await this.service.read_dm_vetkeys_message(this.conversation, messageId));
     if (!record) return undefined;
     if (record.envelope.message_id !== messageId) throw new Error("Invalid DM record");
-    return await this.decode(record);
+    return record;
   }
 
   private async decodeReaction(row: SealedReaction): Promise<EncryptedDmReaction> {

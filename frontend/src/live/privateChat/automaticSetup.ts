@@ -6,8 +6,7 @@ import { VetKeysDmSession } from "./vetkeysDmSession";
 import { DmSignInKeys } from "./vetkeysDmRetrieval";
 import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
 import { onPrivateProfileSessionRetired } from "../privateProfileSession";
-import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox, rememberEncryptedPreview } from "./encryptedPreviewMemory";
-import { lastConfirmedEncryptedPreview } from "./latestInboxPreview";
+import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 
 const baseDevPii = "ekzhk-jaaaa-aaac5-aadya-cai";
 const devPiiByMessaging: Readonly<Record<string, string>> = {
@@ -49,8 +48,6 @@ type Thread = { session: EncryptedScreenSession; views: number; idle?: ReturnTyp
 const active = new Map<string, Thread>();
 const idleThreads = new Set<string>();
 const pendingConnections = new Map<string, ReturnType<typeof routeDm>>();
-const warmedActivity = new Map<string, string>();
-const warming = new Map<string, object>();
 const idleLifetimeMs = 60_000;
 const idleLimit = 3;
 let stopIdleAccessUpdates: (() => void) | undefined;
@@ -72,8 +69,6 @@ export function clearDmSession(): void {
 function releaseDmSessions(): void {
   for (const [key, thread] of active) dropThread(key, thread);
   pendingConnections.clear();
-  warmedActivity.clear();
-  warming.clear();
   stopIdleAccessUpdates?.();
   stopIdleAccessUpdates = undefined;
   for (const session of keySessions.values()) session.close();
@@ -190,10 +185,14 @@ function watchIdleDmAccess(): void {
 }
 
 export async function readEncryptedDmAlertMessage(userId: string, conversationId: string, messageId: string) {
+  if (principal !== userId || active.size === 0) return undefined;
   const request = generation;
-  const { transport } = await connection(userId, conversationId);
-  const message = await transport.find(messageId);
-  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  const { mailbox } = await connection(userId, conversationId);
+  const key = JSON.stringify([mailbox, conversationId]);
+  const thread = active.get(key);
+  if (!thread?.views) return undefined;
+  const message = await thread.session.readAlertPreview(messageId);
+  if (request !== generation || principal !== userId || active.get(key) !== thread || !thread.views) return undefined;
   return message;
 }
 
@@ -239,42 +238,4 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
     thread.views--;
     releaseIfIdle();
   } };
-}
-
-export async function warmEncryptedDm(userId: string, id: string, mailbox: string): Promise<void> {
-  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
-  const key = JSON.stringify([mailbox, id]);
-  if (warming.has(key) || warming.size >= 2) return;
-  const request = {};
-  warming.set(key, request);
-  try {
-    const { session, close } = await openEncryptedDm(userId, id);
-    try {
-      if (session.scope.mailbox !== mailbox || session.getSnapshot().phase === "ready") return;
-      await session.refreshOnOpen();
-      if (session.getSnapshot().phase !== "ready") return;
-      const preview = lastConfirmedEncryptedPreview(session.getSnapshot().messages);
-      if (preview) rememberEncryptedPreview(mailbox, id, preview);
-    } finally { close(); }
-  } catch { /* The selected thread can retry the read on open. */ }
-  finally { if (warming.get(key) === request) warming.delete(key); }
-}
-
-/** Warm a bounded set of authorized inbox rows, once per observed activity. */
-export function warmRecentEncryptedDms(userId: string, mailbox: string,
-  threads: readonly { conversation_id: string; last_message_at_ms: bigint; message_count: bigint }[]): void {
-  if (document.visibilityState !== "visible" || (principal !== undefined && principal !== userId)) return;
-  for (const { conversation_id: id, last_message_at_ms, message_count } of threads.filter(row => row.message_count > 0n).slice(0, 2)) {
-    if (warming.size >= 2) break;
-    const key = JSON.stringify([mailbox, id]);
-    const activity = `${last_message_at_ms}:${message_count}`;
-    if (warming.has(key) || warmedActivity.get(key) === activity) continue;
-    warmedActivity.delete(key);
-    warmedActivity.set(key, activity);
-    if (warmedActivity.size > 12) {
-      const oldest = warmedActivity.keys().next().value;
-      if (oldest !== undefined) warmedActivity.delete(oldest);
-    }
-    void warmEncryptedDm(userId, id, mailbox);
-  }
 }
