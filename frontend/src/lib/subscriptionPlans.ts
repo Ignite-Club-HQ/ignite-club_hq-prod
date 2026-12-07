@@ -66,15 +66,16 @@ export function clubProductId(tier: PaidTier, plan: ClubPlan, annual: boolean, e
 export function teamProductId(tier: PaidTier, annual: boolean): string {
   return `ignite_v2_${tier === "pro" ? "pro" : "football"}_team_${annual ? "annual" : "monthly"}`;
 }
-/** Free retains existing team rules up to 20. No missing/expired row grants team 21. */
+/** Free permits one team; paid, trial and legacy entitlements retain their own limits. */
+export const FREE_TEAM_LIMIT = 1;
 export function effectiveTeamLimit(sub: { team_limit?: number | null; is_pro?: boolean; is_pro_football?: boolean;
   admin_pro_override?: boolean; admin_pro_football_override?: boolean; expires_at?: string | null;
   is_trial?: boolean; trial_ends_at?: string | null; plan?: string | null } | null | undefined, now = Date.now()): number {
-  if (!sub) return 20;
+  if (!sub) return FREE_TEAM_LIMIT;
   const override = sub.admin_pro_override || sub.admin_pro_football_override;
   const paid = (sub.is_pro || sub.is_pro_football) && (!sub.expires_at || Date.parse(sub.expires_at) > now);
   const trial = sub.is_trial && !!sub.trial_ends_at && Date.parse(sub.trial_ends_at) > now;
-  if (!(override || paid || trial)) return 20;
+  if (!(override || paid || trial)) return FREE_TEAM_LIMIT;
   if (sub.plan === "usd_v2_small") return 3;
   if (sub.plan === "usd_v2_growing") return 5;
   if (sub.plan === "usd_v2_starter") return 10;
