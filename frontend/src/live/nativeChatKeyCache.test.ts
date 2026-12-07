@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import dev from '../../../deploy/opencloud/dev.json';
 import prod from '../../../deploy/opencloud/prod.json';
 import type { FeatureBackendContext } from './featureRouter';
+import type { DmKeyService } from './privateChat/vetkeysDmRetrieval';
 
 const mock = vi.hoisted(() => ({
   platform: 'ios',
@@ -51,7 +52,7 @@ async function installRelay(ctx: FeatureBackendContext, kind: 'thread' | 'dm') {
   const hash = bls12_381.G1.hashToCurve(new Uint8Array([...publicBytes, ...input]),
     { DST: 'BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_AUG_' }).multiply(scalar);
   const verified = VetKey.deserialize(bls12_381.G1.Point.fromAffine(hash.toAffine()).toBytes());
-  vi.spyOn(EncryptedVetKey, 'deserialize').mockReturnValue({ decryptAndVerify: () => verified } as EncryptedVetKey);
+  vi.spyOn(EncryptedVetKey, 'deserialize').mockReturnValue({ decryptAndVerify: () => verified } as ReturnType<typeof EncryptedVetKey.deserialize>);
   const paid = vi.fn().mockResolvedValue({ Ok: new Uint8Array() });
   const copy = vi.fn().mockRejectedValue(new Error('Unexpected portable account key read'));
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: { read_thread_encryption_epoch: epoch } });
@@ -121,7 +122,9 @@ it('reuses a legacy DM key after restart and denies a blocked DM without another
   const authorize = vi.fn().mockResolvedValue(undefined);
   let { nativeChatKeyCache } = await import('./nativeChatKeyCache');
   let { VetKeysDmSession } = await import('./privateChat/vetkeysDmSession');
-  const service = { get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: publicKey.publicKeyBytes() }) };
+  const service: DmKeyService = {
+    get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: Array.from(publicKey.publicKeyBytes()) }),
+  };
   const sender = initial.identity.getPrincipal().toText();
   let session = new VetKeysDmSession(authority, sender, service, { cache: nativeChatKeyCache(initial)!, authorize });
   const ciphertext = await session.encrypt(scopeId, 'message', encoder.encode('Legacy encrypted DM'));
