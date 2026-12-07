@@ -922,6 +922,10 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // so alerts still arrive with the phone locked or the app closed. Re-sent only
   // when the projected times change (pause, resume, half change, plan edit).
   // The queue applies the preference of each recipient, including the runner.
+  const describeSubWindow = useCallback((moves: SubstitutionEvent[]) => {
+    const names = new Map(playersRef.current.map(player => [player.id, player.name]));
+    return pitchSubPreview(repairPitchPlaceholderNames(moves, id => names.get(id)));
+  }, []);
   const autoSubPlanRef = useRef(autoSubPlan);
   autoSubPlanRef.current = autoSubPlan;
   const lastSubAlertSignature = useRef('');
@@ -949,7 +953,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => ({
         key: pitchSubAlertKey(subAlertRunId.current, window[0]),
         dueMs: now + (time - elapsed) * 1000,
-        preview: pitchSubPreview(window),
+        preview: describeSubWindow(window),
       }));
       // Clock ticks don't change the schedule. A changed lineup in a window does.
       const signature = JSON.stringify([userId, teamId, linkedEventId,
@@ -967,7 +971,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     sync();
     const interval = window.setInterval(sync, 5000);
     return () => window.clearInterval(interval);
-  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId]);
+  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow]);
 
   // A window can be seen by the open board and the server timer. Both
   // use the same key. Only refresh the inbox after the queue acknowledges it.
@@ -978,7 +982,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     const slot = JSON.stringify([user.id, teamId, linkedEventId, key]);
     if (notifiedSubSlots.current.has(slot)) return;
     notifiedSubSlots.current.add(slot);
-    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, pitchSubPreview(moves))
+    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves))
       .then(() => invalidateNotificationSurfaces(queryClient))
       .catch(() => console.warn('Pitch-board reminder could not be confirmed'));
   };

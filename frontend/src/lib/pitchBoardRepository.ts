@@ -164,7 +164,8 @@ async function withNamedSubAlerts(
     active();
     const unique = [...new Map(alerts.map(alert => [alert.key, alert])).values()];
     const { prepareNativeChatPreviews } = await import('@/live/nativeChatPreview');
-    // Load the canonical device audience once per schedule update.
+    // The Pitch Board directory crosses the events, club and queue canisters.
+    // Allow that scoped lookup more time than the direct chat device lookup.
     const needsTargets = unique.some(alert => !!alert.preview && placedSubKey(board, alert.key).length <= 128);
     const targets = needsTargets ? actor.pitch_sub_push(scope, { Targets: null }).then(result => {
       if ('Err' in result || !('Targets' in result.Ok)) return [];
@@ -174,7 +175,7 @@ async function withNamedSubAlerts(
       const due = Math.max(0, Math.round(alert.dueMs));
       const key = placedSubKey(board, alert.key);
       const sealed = alert.preview ? await prepareNativeChatPreviews(
-        () => targets, club, key, alert.preview, undefined, due + 5 * 60_000,
+        () => targets, club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
       ) : [];
       return { key, due_ms: BigInt(due), sealed };
     }));

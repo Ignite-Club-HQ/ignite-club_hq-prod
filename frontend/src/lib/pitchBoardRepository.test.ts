@@ -60,7 +60,7 @@ describe('pitch-board on-chain gaps', () => {
     const due = Date.now() + 600_000;
     await expect(scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: due, preview: display }])).resolves.toBe(1);
     const scope = { board: 'team-g2', club: 'club-g2', event: ['event'] };
-    expect(mocks.seal).toHaveBeenCalledWith(expect.any(Function), 'club-g2', key, display, undefined, due + 300_000);
+    expect(mocks.seal).toHaveBeenCalledWith(expect.any(Function), 'club-g2', key, display, undefined, due + 300_000, 15_000);
     expect(mocks.named.mock.calls).toEqual([[scope, { Targets: null }],
       [scope, { Schedule: [{ key, due_ms: BigInt(due), sealed }] }]]);
     expect(mocks.schedule).not.toHaveBeenCalled();
