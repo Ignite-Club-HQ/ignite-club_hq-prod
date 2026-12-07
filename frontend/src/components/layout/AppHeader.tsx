@@ -1,5 +1,5 @@
 import { isClubSubscriptionActive } from "@/lib/proEntitlement";
-import { newestNotificationsFirst } from "@/features/notifications/notificationOrder";
+import { groupEarlyRsvpNotifications, type GroupedNotification } from "@/features/notifications/earlyRsvpNotificationGroups";
 import { notificationBellCount } from '@/features/notifications/notificationBellCount';
 import { strictIcpActive } from "@/live/strictIcpTransport";
 import { acrossLists } from "@/live/featureScopes";
@@ -780,8 +780,8 @@ export function AppHeader() {
    * (read + unread) stays available via "View all notifications".
    */
   const DROPDOWN_MAX_UNREAD = 8;
-  const dropdownUnread = newestNotificationsFirst(recentNotifications.filter((n) => !n.is_read))
-    .slice(0, DROPDOWN_MAX_UNREAD);
+  const groupedUnread = groupEarlyRsvpNotifications(recentNotifications).filter(n => !n.is_read);
+  const dropdownUnread = groupedUnread.slice(0, DROPDOWN_MAX_UNREAD);
 
 
 
@@ -821,28 +821,25 @@ export function AppHeader() {
 
 
   // Effective unread count: club-scoped when a filter is on, otherwise global
-  const unreadCount = notificationBellCount(resolveAuthBackend() === 'icp', recentNotifications,
+  const rawUnreadCount = notificationBellCount(resolveAuthBackend() === 'icp', recentNotifications,
     activeClubFilter ? clubUnreadCount : globalUnreadCount);
+  const mergedUnreadCount = recentNotifications.filter(n => !n.is_read).length - groupedUnread.length;
+  const unreadCount = Math.max(0, rawUnreadCount - mergedUnreadCount);
 
   const markAsRead = useMutation({
-    mutationFn: async (id: string) => {
+    mutationFn: async (ids: string[]) => {
       if (resolveAuthBackend() === "icp") {
-        const { markLiveNotificationRead } = await import("@/live/features/notifications");
-        const { withFeatureBackend } = await import("@/live/featureRouter");
-        await withFeatureBackend("notifications", {
-          supabase: async () => {},
-          icp: async (ctx) => { await markLiveNotificationRead(ctx, id); },
-        }, writeOnce({ notificationId: id }));
-        return id;
+        const { markNotificationRead, updateNotificationGroup } = await import("@/features/notifications/notificationRepository");
+        await updateNotificationGroup(ids, id => markNotificationRead(id));
+        return;
       }
       const { error } = await supabase
         .from("notifications")
         .update({ is_read: true })
-        .eq("id", id);
+        .in("id", ids);
       if (error) throw error;
-      return id;
     },
-    onSuccess: () => {
+    onSettled: () => {
       invalidateNotificationSurfaces(queryClient);
     },
   });
@@ -898,17 +895,13 @@ export function AppHeader() {
 
   const navigateWithFreshJump = (to: string) => navigate(withChatJumpNonce(to));
 
-  const handleNotificationClick = async (notification: typeof recentNotifications[0]) => {
+  const handleNotificationClick = async (notification: GroupedNotification<typeof recentNotifications[0]>) => {
+    if (!notification.is_read) {
+      void markAsRead.mutateAsync(notification.groupIds ?? [notification.id]).catch(() => {
+        // The next inbox refetch reconciles unsuccessful writes.
+      });
+    }
     if (resolveAuthBackend() === "icp") {
-      // The canister has no per-type route metadata (chat/event containers
-      // live in Supabase-shaped tables that don't exist on-chain), so the
-      // dropdown always lands on the full inbox — but the tap still marks
-      // the item read on-chain instead of silently doing nothing.
-      if (!notification.is_read) {
-        void markAsRead.mutateAsync(notification.id).catch(() => {
-          // Silent — the read state will reconcile on next inbox refetch.
-        });
-      }
       try {
         const { getIcpNotificationRoute } = await import("@/lib/icpNotificationRoute");
         const { withFeatureBackend } = await import("@/live/featureRouter");
@@ -939,15 +932,6 @@ export function AppHeader() {
         created_at: notification.created_at,
         is_read: notification.is_read,
       });
-      // Mark as read in the background — do NOT block navigation on the network RTT.
-      // The unread badge update can settle after the user has already landed on the thread.
-      if (!notification.is_read) {
-        void markAsRead.mutateAsync(notification.id).catch(() => {
-          // Silent — the read state will reconcile on next inbox refetch.
-        });
-      }
-
-
       const relatedId = notification.related_id;
       if (!relatedId) {
         navigate("/notifications");
