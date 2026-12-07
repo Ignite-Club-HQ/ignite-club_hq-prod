@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Principal } from "@icp-sdk/core/principal";
 import devInventory from '../../../deploy/opencloud/dev.json';
+import prodInventory from '../../../deploy/opencloud/prod.json';
 import type { FeatureBackendContext } from "./featureRouter";
 import { opencloudPinnedTarget } from './opencloudEnvironment';
 
@@ -517,15 +518,15 @@ describe('shared-club names with original-name fallback for missing copies', () 
   });
 });
 
-describe('recent OpenCloud DEV club names', () => {
-  function setup() {
-    const ids = { ...devInventory.shared } as Record<string, string>;
-    for (const group of devInventory.groups) {
+describe('recent OpenCloud club names', () => {
+  function setup(inventory: typeof devInventory | typeof prodInventory = devInventory) {
+    const ids = { ...inventory.shared } as Record<string, string>;
+    for (const group of inventory.groups) {
       for (const [service, id] of Object.entries(group.canisterIds)) ids[`${group.id}_${service}`] = id;
     }
-    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', inventory.environment);
     vi.stubEnv('IGNITE_LIVE_OPENCLOUD_IDS_JSON', JSON.stringify(ids));
-    vi.stubEnv('IGNITE_LIVE_ICP_HOST', devInventory.apiHost);
+    vi.stubEnv('IGNITE_LIVE_ICP_HOST', inventory.apiHost);
     const target = { ...ctx.target, ...opencloudPinnedTarget()!, provider: 'icp' as const, networkKind: 'cloud_engine' as const };
     const reader = { ...ctx, target };
     const profiles = [{ display_name: privateProfileNameReference(ids.g1_pii_access_control, subject) }];
@@ -537,8 +538,8 @@ describe('recent OpenCloud DEV club names', () => {
 
   afterEach(() => retirePrivateProfileSession());
 
-  it('reuses a missing-copy name only after re-reading its authorised ciphertext', async () => {
-    const { reader, profiles, audience } = setup();
+  it.each([devInventory, prodInventory])('reuses a missing-copy name in $environment only after re-reading its authorised ciphertext', async inventory => {
+    const { reader, profiles, audience } = setup(inventory);
     for (let count = 0; count < 3; count++) {
       expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
     }

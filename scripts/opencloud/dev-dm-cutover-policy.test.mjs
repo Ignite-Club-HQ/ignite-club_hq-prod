@@ -32,6 +32,10 @@ test('enables all six existing DEV messaging, relay and queue canisters with the
     ['messaging_domain', 'pii_access_control', 'notification_queue'].map(service => group.canisterIds[service])).sort());
   assert.ok([...settings.values()].every(value => value.IGNITE_CHAT_VETKEYS_DEV === '1'));
   assert.equal(frontendEnv(dev).IGNITE_LIVE_DEV_THREAD_VETKEYS, '1');
+  assert.equal(frontendEnv(dev).IGNITE_LIVE_DEV_CHAT_KEY_REUSE, '1');
+  assert.equal(frontendEnv(dev).IGNITE_LIVE_PROD_CHAT_KEY_REUSE, undefined);
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_DEV_CHAT_KEY_REUSE, undefined);
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_PROD_CHAT_KEY_REUSE, undefined);
   assert.throws(() => threadCutoverSettings({ ...prod, activation: dev.activation }), /Pinned DEV/);
   assert.equal(frontendEnv({ ...prod, activation: dev.activation }).IGNITE_LIVE_DEV_THREAD_VETKEYS, undefined);
   dev.groups[0].canisterIds.notification_queue = prod.groups[0].canisterIds.notification_queue;

@@ -1,3 +1,5 @@
+import { clearNativeChatKeyCache } from './nativeChatKeyVault';
+
 /** Synchronous local disclosure retirement; never a canister access grant. */
 let generation = 0;
 let principal: string | undefined;
@@ -10,6 +12,7 @@ export function capturePrivateProfileSession(): () => void {
 }
 export function retirePrivateProfileSession(): void {
   generation++;
+  void clearNativeChatKeyCache().catch(() => undefined);
   for (const listener of listeners) {
     try { listener(); } catch { /* Retirement must reach every mounted reader. */ }
   }
