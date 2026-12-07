@@ -5,7 +5,7 @@ import { IcpSubstitutionMessage } from "./IcpSubstitutionMessage";
 
 const REQUESTER_TOKEN = /\{u:([a-z0-9-]+)\}/g;
 
-/** Principals referenced by "{u:<principal>}" tokens in an ICP notification body. */
+/** Profile IDs referenced by "{u:<id>}" tokens in a notification body. */
 export function notificationRequesterIds(message: string): string[] {
   return [...new Set([...message.matchAll(REQUESTER_TOKEN)].map((m) => m[1]))];
 }
@@ -16,8 +16,8 @@ export function renderNotificationMessage(message: string, names: Map<string, st
 }
 
 /**
- * Notification text with requester names unlocked in the browser — the
- * notification queue only stores a principal token, never a plaintext name.
+ * Resolves notification profile IDs in the signed-in app through the
+ * existing profile reader.
  */
 export function NotificationMessageText({ message, substitution }: {
   message: string;

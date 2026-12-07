@@ -278,7 +278,15 @@ export interface Main {
       { 'Err' : string }
   >,
   'deliver_scheduled_message' : ActorMethod<
-    [Principal, string, string, string, [] | [Attachment], [] | [string]],
+    [
+      Principal,
+      string,
+      string,
+      string,
+      [] | [Attachment],
+      [] | [string],
+      [] | [{ 'sealed' : Array<Sealed>, 'mentions' : Array<Principal> }],
+    ],
     { 'Ok' : Message } |
       { 'Err' : string }
   >,
@@ -918,6 +926,10 @@ export interface Main {
       } |
       { 'Err' : string }
   >,
+  'read_native_dm_notice_access' : ActorMethod<
+    [Principal, string, string],
+    boolean
+  >,
   'read_native_push_access' : ActorMethod<[Principal, string], boolean>,
   'read_private_name_preparation' : ActorMethod<
     [Request],
@@ -1026,7 +1038,7 @@ export interface Main {
     ChatPhotoReminderResult
   >,
   'schedule_account_dm' : ActorMethod<
-    [string, bigint, Envelope],
+    [string, bigint, Envelope, [] | [Array<Sealed>]],
     { 'Ok' : Receipt__2 } |
       { 'Err' : string }
   >,

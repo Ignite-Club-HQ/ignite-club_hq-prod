@@ -104,7 +104,7 @@ export function toIcpSubstitutionNotice(row: IcpSubstitutionNotice): IcpSubstitu
  * trusted on its own. Inbox reads are update calls (not queries) because the
  * ownership check awaits that inter-canister lookup.
  */
-export async function listLiveInbox(
+export async function listLiveInboxRows(
   ctx: FeatureBackendContext,
   userId: string,
   clubId: string | null,
@@ -120,8 +120,12 @@ export async function listLiveInbox(
   const scoped = clubId
     ? await (await import('../notificationInboxScope')).scopeNotificationInbox(ctx, rows, clubId)
     : rows;
-  const recent = [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
-  return (await hydrateNotificationNames(ctx, recent)).map(readableNotification);
+  return [...scoped].sort((a, b) => a.created_at_ms > b.created_at_ms ? -1 : a.created_at_ms < b.created_at_ms ? 1 : 0).slice(0, limit);
+}
+
+export async function listLiveInbox(ctx: FeatureBackendContext, userId: string, clubId: string | null, limit = 500) {
+  const rows = await listLiveInboxRows(ctx, userId, clubId, limit);
+  return (await hydrateNotificationNames(ctx, rows)).map(readableNotification);
 }
 
 export async function getLiveScheduleRefreshes(ctx: FeatureBackendContext, clubIds: string[]) {
@@ -176,7 +180,7 @@ async function mutateOwnedInbox(userId: string, clubId: string | null, action: '
   const { writeOnce } = await import('../clubScope');
   const rows = await withFeatureBackend('notifications', {
     supabase: async () => { throw new Error('ICP inbox required'); },
-    icp: ctx => listLiveInbox(ctx, userId, clubId, 500),
+    icp: ctx => listLiveInboxRows(ctx, userId, clubId, 500),
   }, acrossLists);
   const selected = rows.filter(row => action === 'delete' || !row.read);
   // Each ID resolves its actual queue and executes once. Failed writes never
@@ -386,6 +390,20 @@ async function openScheduledThread(ctx: FeatureBackendContext, row: LiveSchedule
   return { ...row, body };
 }
 
+async function prepareScheduledChatNotice(ctx: FeatureBackendContext, conversation: string, id: string, slot: number, body: string, photo: boolean) {
+  const [{ extractMentionedUserIds }, { Principal }, { connectLiveMessagingDomain }, { prepareNativeChatPreviews }] = await Promise.all([
+    import('@/lib/photoCommentMentions'), import('@icp-sdk/core/principal'), import('../domains'), import('../nativeChatPreview'),
+  ]);
+  const mentions = [...new Set(extractMentionedUserIds(body))].slice(0, 20).flatMap(id => {
+    try { return [Principal.fromText(id)]; } catch { return []; }
+  });
+  const sealed = await connectLiveMessagingDomain(ctx.target, ctx.identity).then(({ actor }) =>
+    prepareNativeChatPreviews(() => actor.plan_native_chat_preview(conversation), conversation,
+      `sched:${id}:${Math.trunc(slot)}`, body.trim() || (photo ? 'Photo' : ''), actor, slot + 300_000),
+  ).catch(() => []);
+  return { mentions, sealed };
+}
+
 export async function scheduleLiveMessage(
   ctx: FeatureBackendContext,
   input: LiveScheduleMessageInput,
@@ -393,17 +411,21 @@ export async function scheduleLiveMessage(
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const { threadEncryptionBuild } = await import("../threadEncryptionMode");
   let body = input.body;
+  let notice: [] | [Awaited<ReturnType<typeof prepareScheduledChatNotice>>] = [];
   if (threadEncryptionBuild()) {
     const { encryptThreadText } = await import("../threadEncryption");
     const { connectLiveMessagingDomain } = await import("../domains");
     const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-    body = await encryptThreadText(ctx, canisterId, {
-      conversation: scheduledThread({
-        chatType: input.chatType, conversationId: input.conversationId ?? null, clubId: input.clubId ?? null,
-        teamId: input.teamId ?? null, groupId: input.groupId ?? null,
-      }),
-      author: ctx.identity.getPrincipal(), key: `sched:${input.id}`, reply: input.replyToId,
-    }, input.body || " ");
+    const conversation = scheduledThread({
+      chatType: input.chatType, conversationId: input.conversationId ?? null, clubId: input.clubId ?? null,
+      teamId: input.teamId ?? null, groupId: input.groupId ?? null,
+    });
+    const [ciphertext, metadata] = await Promise.all([
+      encryptThreadText(ctx, canisterId, { conversation, author: ctx.identity.getPrincipal(), key: `sched:${input.id}`, reply: input.replyToId }, input.body || " "),
+      prepareScheduledChatNotice(ctx, conversation, input.id, input.scheduledForMs, input.body, !!input.imageUrl),
+    ]);
+    body = ciphertext;
+    notice = [metadata];
   }
   const result = await unwrapCandid(
     actor.schedule_message(
@@ -420,6 +442,7 @@ export async function scheduleLiveMessage(
       BigInt(Math.trunc(input.scheduledForMs)),
       recurrenceToCandid(input.recurrence ?? "none"),
       input.recurrenceUntilMs != null ? [BigInt(Math.trunc(input.recurrenceUntilMs))] : [],
+      notice,
     ),
     "Schedule message",
   );
@@ -471,17 +494,24 @@ export async function updateLiveScheduledMessage(
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const { threadEncryptionBuild } = await import("../threadEncryptionMode");
   let body = input.body;
-  if (threadEncryptionBuild() && body != null) {
+  let notice: [] | [Awaited<ReturnType<typeof prepareScheduledChatNotice>>] = [];
+  if (threadEncryptionBuild() && (body != null || input.scheduledForMs != null || input.imageUrl !== undefined)) {
     const rows = await unwrapCandid(actor.read_account_list_scheduled(input.author, []), "Read schedule edit scope");
     const match = rows.find(row => row.id === input.id);
     if (!match) throw new Error("Encrypted schedule unavailable");
     const row = fromCandidScheduledMessage(match);
-    const { encryptThreadText } = await import("../threadEncryption");
-    const { connectLiveMessagingDomain } = await import("../domains");
-    const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-    body = await encryptThreadText(ctx, canisterId, {
-      conversation: scheduledThread(row), author: ctx.identity.getPrincipal(), key: `sched:${row.id}`, reply: row.replyToId,
-    }, body || " ");
+    const clear = body ?? (await openScheduledThread(ctx, row)).body;
+    const conversation = scheduledThread(row);
+    const image = input.imageUrl === undefined ? row.imageUrl : input.imageUrl;
+    notice = [await prepareScheduledChatNotice(ctx, conversation, row.id, input.scheduledForMs ?? row.scheduledForMs, clear, !!image)];
+    if (body != null) {
+      const { encryptThreadText } = await import("../threadEncryption");
+      const { connectLiveMessagingDomain } = await import("../domains");
+      const { canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+      body = await encryptThreadText(ctx, canisterId, {
+        conversation, author: ctx.identity.getPrincipal(), key: `sched:${row.id}`, reply: row.replyToId,
+      }, clear || " ");
+    }
   }
   const result = await unwrapCandid(
     actor.update_scheduled_message(
@@ -492,6 +522,7 @@ export async function updateLiveScheduledMessage(
       input.scheduledForMs != null ? [BigInt(Math.trunc(input.scheduledForMs))] : [],
       input.recurrence != null ? [recurrenceToCandid(input.recurrence)] : [],
       input.recurrenceUntilMs === undefined ? [] : [input.recurrenceUntilMs === null ? 0n : BigInt(Math.trunc(input.recurrenceUntilMs))],
+      notice,
     ),
     "Update scheduled message",
   );

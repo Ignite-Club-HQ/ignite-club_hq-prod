@@ -174,14 +174,8 @@ export function useMissedNotificationSync(userId: string | undefined) {
             .order("created_at", { ascending: false })
             .limit(10),
         icp: async (ctx) => {
-          const { listLiveInbox } = await import("@/live/features/notifications");
-          const inbox = (await listLiveInbox(ctx, userId, null, 100)) as Array<{
-            id: string;
-            kind: string;
-            body: string;
-            read: boolean;
-            created_at_ms: bigint;
-          }>;
+          const { listLiveInboxRows, readableNotification } = await import("@/live/features/notifications");
+          const inbox = await listLiveInboxRows(ctx, userId, null, 100);
           const cutoff = twoHoursAgo.getTime();
           const data = inbox
             .filter((n) => !n.read && Number(n.created_at_ms) >= cutoff)
@@ -189,7 +183,7 @@ export function useMissedNotificationSync(userId: string | undefined) {
             .slice(0, 10)
             .map((n) => ({
               id: n.id,
-              message: n.body,
+              message: readableNotification(n).body.replace(/\{u:[a-z0-9-]+\}/g, 'Someone'),
               type: n.kind,
               created_at: new Date(Number(n.created_at_ms)).toISOString(),
             }));

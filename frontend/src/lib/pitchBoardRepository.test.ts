@@ -67,9 +67,24 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
-  it('keeps a rejected name-preview directory generic and never retries a denied schedule on the old API', async () => {
+  it('recovers the encrypted preview after a transient device directory rejection', async () => {
     const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-2-0';
-    mocks.named.mockRejectedValueOnce(new Error('directory unavailable')).mockResolvedValueOnce({ Err: 'Pitch Board access required' });
+    const device = { recipient: 'caller', public_key: 'device', auth_secret: 'auth' };
+    const sealed = [{ recipient: 'caller', public_key: 'device', payload: 'sealed-record' }];
+    mocks.named.mockRejectedValueOnce(new Error('directory unavailable'))
+      .mockResolvedValueOnce({ Ok: { Targets: [device] } }).mockResolvedValueOnce({ Ok: { Queued: 1n } });
+    mocks.seal.mockImplementation(async load => (await load()).length ? sealed : []);
+    await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, 'Player off: Alex · Player on: Sam')).resolves.toBe(1);
+    expect(mocks.named.mock.calls.map(([, request]) => request)).toEqual([
+      { Targets: null }, { Targets: null }, { Queue: { key, due_ms: expect.any(BigInt), sealed } },
+    ]);
+  });
+
+  it('keeps an unavailable device directory generic and never retries a denied write on the old API', async () => {
+    const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-2-0';
+    mocks.named.mockRejectedValueOnce(new Error('directory unavailable'))
+      .mockRejectedValueOnce(new Error('directory still unavailable'))
+      .mockResolvedValueOnce({ Err: 'Pitch Board access required' });
     mocks.seal.mockImplementation(async load => await load());
     await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, 'Player off: Alex · Player on: Sam'))
       .rejects.toThrow('Pitch Board access required');

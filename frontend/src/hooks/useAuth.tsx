@@ -407,8 +407,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return count || 0;
         },
         icp: async (ctx) => {
-          const { listLiveInbox } = await import("@/live/features/notifications");
-          const inbox = await listLiveInbox(ctx, userId, null, 500);
+          const { listLiveInboxRows } = await import("@/live/features/notifications");
+          const inbox = await listLiveInboxRows(ctx, userId, null, 500);
           return (inbox as any[]).filter((n) => !n.read).length;
         },
       }, { everyGroup: true, merge: (parts: number[]) => parts.reduce((a, b) => a + b, 0) }),
