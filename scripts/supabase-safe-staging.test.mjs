@@ -81,8 +81,11 @@ test('workflow runner safe-plan stops before every write and records a held phas
     assert.equal(report.phase, 'safe-plan-held');
     assert.equal(report.deploymentAuthorized, false);
     assert.deepEqual(report.functions, []);
-    assert.equal(report.candidates.length, 22);
-    assert.equal(report.held.length, 46);
+    const { manifest } = readSafeInputs(process.cwd());
+    assert.deepEqual(report.candidates.map(row => row.file), manifest.sources
+      .filter(row => row.disposition === 'candidate').map(row => row.file));
+    assert.deepEqual(report.held.map(row => row.file), manifest.sources
+      .filter(row => row.disposition === 'hold').map(row => row.file));
     const approved = JSON.parse(readFileSync('docs/release-review/safe-apply-approval.json', 'utf8')).migrations.map(m => m.file);
     assert.deepEqual(approved.slice().sort(), report.candidates.map(c => c.file).filter(f => approved.includes(f)).sort());
     const commands = readFileSync(log, 'utf8');

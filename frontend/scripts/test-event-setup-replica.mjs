@@ -1,4 +1,5 @@
 // Disposable canisters only; this test never uses a production identity or ID.
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 import assert from 'node:assert/strict';
 import { PocketIc, PocketIcServer } from '@dfinity/pic';
 import { Principal } from '@icp-sdk/core/principal';
@@ -39,6 +40,7 @@ try {
   assert.equal(ok(await events.actor.read_account_list_duties(created.first_event_id)).length,1);
   assert.equal(ok(await events.actor.read_account_list_duties(created.event_ids[1])).length,0);
   const second = created.event_ids[1];
+  ok(await club.actor.save_club_subscription(bronzeClubSubscription('club-a')));
   ok(await club.actor.save_team({ ...team, id: 'team-b', name: 'Other team' }));
   assert.ok('Err' in await events.actor.set_event_duty_team(second, ['team-b']));
   ok(await events.actor.set_event_duty_team(second, ['team-a']));

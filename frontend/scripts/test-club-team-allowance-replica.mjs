@@ -2,17 +2,14 @@ import assert from 'node:assert/strict';
 import { PocketIc, PocketIcServer } from '@dfinity/pic';
 import { IDL } from '@icp-sdk/core/candid';
 import { Principal } from '@icp-sdk/core/principal';
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 import { idlFactory } from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
 
 const wasm = process.env.CLUB_DOMAIN_WASM;
 if (!wasm) throw new Error('Provide the compiled club canister via CLUB_DOMAIN_WASM');
 const governor = Principal.fromUint8Array(Uint8Array.of(1, 1));
 const club = 'allowance-test';
-const subscription = {
-  club_id: club, plan: 'usd_v2_small', is_pro: true, is_pro_football: false,
-  admin_pro_override: false, admin_pro_football_override: false, is_trial: false,
-  expires_at_ms: [], team_limit: [], trial_ends_at_ms: [], cancelled_at_ms: [], activated_at_ms: [],
-};
+const subscription = bronzeClubSubscription(club);
 const team = id => ({
   id, name: id, club_id: club, is_active: true, is_shell: false, archived: false,
   division: [], gender: [], age_group: [], description: [], logo_url: [], team_type: [], deleted_at_ms: [],
