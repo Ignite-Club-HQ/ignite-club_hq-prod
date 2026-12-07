@@ -30,9 +30,9 @@ onPrivateProfileSessionRetired(() => { recentClubNames = new WeakMap(); });
 
 /** Called only after the canister has authorised the exact audience and
  * returned the current ciphertext. Reuse a display result, never a grant or
- * another person's key. Restrict this to the OpenCloud DEV club read path. */
-function devClubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileAudience | undefined, field: string) {
-  if (field !== FIELD || audience?.kind !== 'club' || opencloudEnvironment() !== 'opencloud-dev'
+ * another person's key. Restrict this to pinned OpenCloud club reads. */
+function clubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileAudience | undefined, field: string) {
+  if (field !== FIELD || audience?.kind !== 'club' || !opencloudEnvironment()
     || !devClubNameReleaseTarget(ctx.target)) return;
   let entries = recentClubNames.get(ctx.identity);
   if (!entries) {
@@ -460,7 +460,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   if (!rows.length) return out;
   if (audience && rows.length !== missing.length) throw new Error('Private-name audience did not authorize every candidate.');
   const fallbackCache = rows.some(row => row.master_key_id === 'vetkey-ibe-v1')
-    ? devClubFallbackCache(ctx, audience, field) : undefined;
+    ? clubFallbackCache(ctx, audience, field) : undefined;
   const validRows = rows.filter(row => {
     if (row.master_key_id !== 'vetkey-ibe-v1') return true;
     const name = fallbackCache?.read(row.pii_id, row.ciphertext);

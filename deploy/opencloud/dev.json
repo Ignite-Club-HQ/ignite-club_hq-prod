@@ -6,7 +6,8 @@
   "activation": {
     "lovableRouting": true,
     "autoDeploy": true,
-    "threadVetKeys": true
+    "threadVetKeys": true,
+    "chatKeyReuse": true
   },
   "branch": "main",
   "networkKind": "cloud_engine",

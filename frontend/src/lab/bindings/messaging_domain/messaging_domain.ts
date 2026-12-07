@@ -1149,6 +1149,7 @@ export interface MainInterface {
     }>;
     read_dm_account_audience(id: string, epoch: bigint, message_id: string | null): Promise<DmAudienceWrapResult>;
     read_dm_sign_in_audience(id: string, epoch: bigint, message_id: string | null): Promise<DmAudienceWrapResult>;
+    read_dm_vetkey_access(id: string): Promise<boolean>;
     read_dm_vetkeys(id: string, cursor: Cursor, limit: bigint): Promise<{
         __kind__: "Ok";
         Ok: Page;
@@ -3353,6 +3354,10 @@ export class Messaging_domain implements messaging_domainInterface {
     async read_dm_sign_in_audience(arg0: string, arg1: bigint, arg2: string | null): Promise<DmAudienceWrapResult> {
         const result = await this.actor.read_dm_sign_in_audience(arg0, arg1, to_candid_opt_n12(arg2));
         return from_candid_DmAudienceWrapResult_n111(result);
+    }
+    async read_dm_vetkey_access(arg0: string): Promise<boolean> {
+        const result = await this.actor.read_dm_vetkey_access(arg0);
+        return result;
     }
     async read_dm_vetkeys(arg0: string, arg1: Cursor, arg2: bigint): Promise<{
         __kind__: "Ok";

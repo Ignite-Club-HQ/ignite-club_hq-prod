@@ -19,10 +19,11 @@ const OPENCLOUD_SHARED = [/^scripts\/opencloud\/deployment\.mjs$/, /^deploy\/ope
 
 export function activation(config) {
   const a = config?.activation ?? {};
-  const names = ['lovableRouting', 'autoDeploy', 'threadVetKeys'];
+  const names = ['lovableRouting', 'autoDeploy', 'threadVetKeys', 'chatKeyReuse'];
   for (const k of Object.keys(a)) if (!names.includes(k)) throw Error(`Unknown activation switch: ${k}`);
   for (const k of names) if (a[k] !== undefined && typeof a[k] !== 'boolean') throw Error(`${k} must be true or false`);
-  return { lovableRouting: a.lovableRouting === true, autoDeploy: a.autoDeploy === true, threadVetKeys: a.threadVetKeys === true };
+  return { lovableRouting: a.lovableRouting === true, autoDeploy: a.autoDeploy === true,
+    threadVetKeys: a.threadVetKeys === true, chatKeyReuse: a.chatKeyReuse === true };
 }
 
 /** Exact DEV-only context: main branch, opencloud-dev, 32 unique IDs, no PROD/mainnet overlap. */
