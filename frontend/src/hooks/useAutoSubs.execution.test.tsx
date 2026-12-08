@@ -128,13 +128,14 @@ describe("clock-driven substitution notifications", () => {
   it.each([
     { mockMode: true, incomingId: "reserve" },
     { mockMode: false, incomingId: "mock-2" },
-  ])("keeps a rehearsal prompt on the board without notifying ($mockMode, $incomingId)", ({ mockMode, incomingId }) => {
+  ])("sends the normal due window through the private alert handler ($mockMode, $incomingId)", ({ mockMode, incomingId }) => {
     vi.mocked(playSubAlertBeep).mockClear();
     vi.mocked(triggerPitchCheck).mockClear();
     const incoming = { ...reserve, id: incomingId };
     const move: SubstitutionEvent = { half: 1, time: 120, playerOut: defender, playerIn: incoming };
+    const onDueWindow = vi.fn();
     const { result } = renderHook(() => useAutoSubs({
-      initialPlan: [move], initialActive: true, teamSize: "3", rotateGkAtHalftime: false, mockMode,
+      initialPlan: [move], initialActive: true, teamSize: "3", rotateGkAtHalftime: false, mockMode, onDueWindow,
       playersRef: { current: [keeper, defender, incoming] }, setPlayers: vi.fn(),
       pushToUndoHistoryRef: { current: null }, runSubAnimationRef: { current: null },
       gameTimerRef: { current: {
@@ -144,6 +145,7 @@ describe("clock-driven substitution notifications", () => {
     }));
     act(() => result.current.checkForDueSubs(120, 1));
     expect(result.current.pendingAutoSub).toEqual(move);
+    expect(onDueWindow).toHaveBeenCalledExactlyOnceWith([move]);
     expect(playSubAlertBeep).not.toHaveBeenCalled();
     expect(triggerPitchCheck).not.toHaveBeenCalled();
   });

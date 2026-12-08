@@ -515,7 +515,6 @@ export default function PitchBoardLandscapeLayout() {
                   onMaxSpreadMinutesChange={handleMaxSpreadMinutesChange}
                   onOpenPositionEditor={() => setPositionEditorOpen(true)}
                   mockMode={mockMode}
-                  autoSubPlan={autoSubPlan}
                   onMockModeChange={handleMockModeChange}
                   readOnly={readOnly}
                   gameInProgress={gameInProgress}

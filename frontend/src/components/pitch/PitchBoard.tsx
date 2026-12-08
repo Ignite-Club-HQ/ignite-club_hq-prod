@@ -56,8 +56,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
-import { isPitchMockPlayer, pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
-import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
+import { describePitchSubWindow, isPersonalPitchWindow, isPitchMockPlayer } from '@/lib/pitchSubPreview';
+import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, notifyMyMockSubstitution, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
 import { usePitchSubAlertRun } from './hooks/usePitchSubAlertRun';
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -865,8 +865,8 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     preferredSecondHalfGkId, maxSpreadMinutes, minutesPerHalf]);
 
   // ── Auto-sub hook (centralizes plan state & handlers) ──
-  const dueSubAlert = useRef<((moves: SubstitutionEvent[]) => void) | null>(null);
-  const onDueSubWindow = useCallback((moves: SubstitutionEvent[]) => dueSubAlert.current?.(moves), []);
+  const dueSubAlert = useRef<((moves: SubstitutionEvent[]) => boolean) | null>(null);
+  const onDueSubWindow = useCallback((moves: SubstitutionEvent[]) => dueSubAlert.current?.(moves) ?? false, []);
 
   const {
     autoSubPlan, setAutoSubPlan, autoSubPlanSettings,
@@ -908,7 +908,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     halftimePromptAckKey,
     rotateGkAtHalftime,
     mockMode,
-    onDueWindow: icp ? onDueSubWindow : undefined,
+    onDueWindow: onDueSubWindow,
     pushToUndoHistoryRef: pushToUndoHistoryRef_autoSubs,
     runSubAnimationRef: runSubAnimationRef_autoSubs,
   });
@@ -921,10 +921,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // so alerts still arrive with the phone locked or the app closed. Re-sent only
   // when the projected times change (pause, resume, half change, plan edit).
   // The queue applies the preference of each recipient, including the runner.
-  const describeSubWindow = useCallback((moves: SubstitutionEvent[]) => {
-    const names = new Map(playersRef.current.map(player => [player.id, player.name]));
-    return pitchSubPreview(repairPitchPlaceholderNames(moves, id => names.get(id)));
-  }, []);
+  const describeSubWindow = useCallback((moves: SubstitutionEvent[]) => describePitchSubWindow(moves, playersRef.current), []);
   const autoSubPlanRef = useRef(autoSubPlan);
   autoSubPlanRef.current = autoSubPlan;
   const lastSubAlertSignature = useRef('');
@@ -940,7 +937,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       const now = Date.now();
       const windows = new Map<number, typeof autoSubPlan>();
       if (autoSubActive && !autoSubPaused && timer?.isRunning()) {
-        for (const sub of pitchNotificationPairs(autoSubPlanRef.current, mockMode)) {
+        for (const sub of autoSubPlanRef.current) {
           if (sub.half !== half || sub.executed || sub.skipped || sub.time <= elapsed) continue;
           const time = Math.round(sub.time);
           const group = windows.get(time);
@@ -949,7 +946,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
         }
       }
       const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => ({
-        key: pitchSubAlertKey(subAlertRun.current.id, window[0]),
+        key: pitchSubAlertKey(subAlertRun.current.id, window[0], isPersonalPitchWindow(window, mockMode)),
         dueMs: now + (time - elapsed) * 1000,
         preview: describeSubWindow(window),
       }));
@@ -975,16 +972,20 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // use the same key. Only refresh the inbox after the queue acknowledges it.
   const notifiedSubSlots = useRef(new Set<string>());
   dueSubAlert.current = (moves) => {
-    if (!icp || authLoading || !user?.id || readOnly) return;
-    const pairs = pitchNotificationPairs(moves, mockMode);
-    if (!pairs.length) return;
-    const key = pitchSubAlertKey(subAlertRun.current.id, pairs[0]);
+    const personal = isPersonalPitchWindow(moves, mockMode);
+    if (!icp && !personal) return false;
+    if (authLoading || !user?.id || readOnly || !moves.length) return true;
+    const key = pitchSubAlertKey(subAlertRun.current.id, moves[0], personal);
     const slot = JSON.stringify([user.id, teamId, linkedEventId, key]);
-    if (notifiedSubSlots.current.has(slot)) return;
+    if (notifiedSubSlots.current.has(slot)) return true;
     notifiedSubSlots.current.add(slot);
-    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(pairs))
+    const delivery = icp
+      ? notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves))
+      : notifyMyMockSubstitution(user.id, key, describeSubWindow(moves));
+    void delivery
       .then(() => invalidateNotificationSurfaces(queryClient))
       .catch(() => console.warn('Pitch-board reminder could not be confirmed'));
+    return true;
   };
 
   // manualSubConfirmOpen + pendingManualSub now live in usePitchBoardManualSub (declared below).
@@ -1235,7 +1236,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     lastTimerSeconds: lastTimeUpdateRef.current
       ? (lastTimeUpdateRef.current.half - 1) * minutesPerHalf * 60 + lastTimeUpdateRef.current.seconds
       : undefined,
-    subAlertRunId: icp && autoSubActive ? subAlertRun.current.id : undefined,
+    subAlertRunId: autoSubActive ? subAlertRun.current.id : undefined,
     autoSubActive,
     autoSubPaused,
     mockMode,

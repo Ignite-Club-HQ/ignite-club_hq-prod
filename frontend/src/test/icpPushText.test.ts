@@ -8,10 +8,6 @@ describe('ICP phone alert wording', () => {
   it('labels sub alerts', () => {
     expect(pushText('pitch_board_substitution', 'A planned substitution is due').title).toBe('Sub due');
   });
-  it('displays both mock names in a phone test', () => {
-    expect(pushText('native_test', 'Mock substitution test\u001fPlayer off: Alex Smith · Player on: Jordan Lee'))
-      .toEqual({ title: 'Mock substitution test', body: 'Player off: Alex Smith · Player on: Jordan Lee' });
-  });
   it('falls back only when no text was stored', () => {
     expect(pushText('event_invite', undefined).body).toBe('You have a new update.');
   });

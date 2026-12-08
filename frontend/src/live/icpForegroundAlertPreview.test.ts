@@ -91,6 +91,18 @@ it('hides old mock substitution previews from the inbox and foreground alerts', 
   expect(await preview(subAlert)).toBeUndefined();
 });
 
+it('shows both mock names through the ordinary inbox and foreground alert for a personal window', async () => {
+  const personal = subKey + '-self';
+  const row = { ...notice(), idempotency_key: personal, id: `${personal}-account-a` };
+  mocks.notification.mockResolvedValue(row);
+  mocks.board.mockResolvedValue({ pitch: { ...pitch, mockMode: true, autoSubPlan: [{
+    ...pair, playerOut: { id: 'mock-1', name: 'Player' }, playerIn: { id: 'mock-2', name: 'Player' },
+  }] } });
+  const description = 'Player off: Alex Smith · Player on: Jordan Lee';
+  expect(await readIcpSubstitutionNotice(context, row, () => {})).toBe(description);
+  expect(await preview({ ...subAlert, id: row.id })).toEqual({ title: 'Sub due', description });
+});
+
 it('unlocks only the matching group substitution names and hides unresolved references', async () => {
   const off = 'pitchname:event-group-grp-1:out';
   const on = 'pitchname:event-group-grp-1:in';

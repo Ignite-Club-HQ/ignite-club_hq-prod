@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { withFeatureBackend, type FeatureBackendContext } from '@/live/featureRouter';
 import { writeOnce } from '@/live/clubScope';
 import type { PitchPosition } from '@/components/pitch/PositionBadge';
+import { isPersonalPitchKey } from './pitchSubPreview';
 
 const positions: readonly string[] = ['GK', 'DEF', 'MID', 'FWD'];
 const canonicalPositions = (values: string[]) => values.filter(
@@ -54,30 +55,6 @@ export async function readPitchNotificationPreference(userId: string, icp: boole
   return data?.pitch_board_enabled ?? true;
 }
 
-export function sendMyMockSubTest(off: number, on: number) {
-  return withFeatureBackend<{ push: 'queued' | 'sent' | 'unconfirmed' }>('notifications', {
-    supabase: async () => {
-      const { data, error } = await supabase.functions.invoke('test-push-notification', {
-        body: { mockSubstitution: { off, on } },
-      });
-      if (error) {
-        const result = error.context instanceof Response ? await error.context.json().catch(() => null) : null;
-        throw new Error(result?.error ?? "The mock test couldn't be sent.");
-      }
-      if (data?.blocked) throw new Error('Test push is disabled in this environment.');
-      if (!data?.notificationId || typeof data.pushSent !== 'boolean') throw new Error("Named mock tests aren't available here yet.");
-      return { push: data.pushSent ? 'sent' : 'unconfirmed' };
-    },
-    icp: async ({ target, identity }) => {
-      const { connectLiveNotificationQueue } = await import('@/live/domains');
-      const { actor } = await connectLiveNotificationQueue(target, identity);
-      const result = await actor.queue_my_mock_sub_test(off, on);
-      if ('Err' in result) throw new Error(result.Err);
-      return { push: 'queued' };
-    },
-  }, writeOnce({ shared: 'person' as const }));
-}
-
 /** Sub-due alert from the open board to the runner and match staff (no child names). */
 export async function notifyIcpSubstitutionDue(
   teamId: string, eventId: string | null, userId: string, key: string, preview?: string,
@@ -91,6 +68,7 @@ export async function notifyIcpSubstitutionDue(
         const count = await withNamedSubAlerts(ctx, teamId, eventId, [{ key, dueMs: Date.now(), preview }], true);
         if (count !== undefined) return count;
       }
+      if (isPersonalPitchKey(key)) throw new Error('Personal Pitch Board alerts require the updated queue');
       if (teamId.startsWith('event-group-')) {
         const { notifyLiveGroupPitch } = await import('@/live/features/events');
         return notifyLiveGroupPitch(ctx, teamId.slice('event-group-'.length), 'substitution', '', key);
@@ -128,6 +106,7 @@ export async function scheduleIcpSubAlerts(
         const count = await withNamedSubAlerts(ctx, teamId, eventId, alerts, false);
         if (count !== undefined) return count;
       }
+      if (alerts.some(alert => isPersonalPitchKey(alert.key))) throw new Error('Personal Pitch Board alerts require the updated queue');
       const { connectLiveNotificationQueue } = await import('@/live/domains');
       const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
       let clubId = '';
@@ -212,7 +191,8 @@ async function withNamedSubAlerts(
       const due = Math.max(0, Math.round(alert.dueMs));
       const key = placedSubKey(board, alert.key);
       const sealed = alert.preview ? await prepareNativeChatPreviews(
-        () => targets, club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
+        () => isPersonalPitchKey(key) ? targets.then(devices => devices.filter(device => device.recipient === ctx.identity.getPrincipal().toText())) : targets,
+        club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
       ) : [];
       return { key, due_ms: BigInt(due), sealed };
     }));
@@ -230,8 +210,22 @@ async function withNamedSubAlerts(
 }
 
 /** One alert per due window, even when multiple players change together. */
-export function pitchSubAlertKey(runId: string, sub: { half: number; time: number; playerOut: { id: string }; playerIn: { id: string } }) {
-  return `pitch-sub-${runId}-${sub.half}-${Math.round(sub.time)}`.slice(0, 128);
+export function pitchSubAlertKey(runId: string, sub: { half: number; time: number; playerOut: { id: string }; playerIn: { id: string } }, personal = false) {
+  const suffix = personal ? '-self' : '';
+  return `pitch-sub-${runId}-${sub.half}-${Math.round(sub.time)}`.slice(0, 128 - suffix.length) + suffix;
+}
+
+/** The authenticated email-mode handler infers the recipient. */
+export async function notifyMyMockSubstitution(userId: string, key: string, preview: string) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || session.user.id !== userId) throw new Error('Pitch-board account changed');
+  const { data, error } = await supabase.functions.invoke('test-push-notification', {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    body: { mockSubstitution: { key, preview } },
+  });
+  if (error || (!data?.duplicate && (!data?.notificationId || typeof data.pushSent !== 'boolean'))) {
+    throw new Error('Personal substitution delivery could not be confirmed');
+  }
 }
 
 /** ICP's registered server timer owns closed-board substitution delivery. */

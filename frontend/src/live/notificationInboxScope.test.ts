@@ -32,11 +32,6 @@ describe('ICP notification club scope', () => {
     const own = { club: 'club-a', kind: 'event_invite' };
     expect(await filterNotificationInboxScope([own, { club: 'club-b', kind: 'event_invite' }], 'club-a', async () => true)).toEqual([own]);
   });
-  it('shows a personal mock test in a club-filtered inbox', async () => {
-    const test = { club: 'app', kind: 'native_test', body: 'Mock substitution test\u001fPlayer off: Alex · Player on: Jordan' };
-    const generic = { club: 'app', kind: 'native_test', body: 'Test alert' };
-    expect(await filterNotificationInboxScope([test, generic], 'club-a', async () => false)).toEqual([test]);
-  });
   it('does not turn an unavailable authorization read into an empty inbox', async () => {
     await expect(filterNotificationInboxScope([{ club: 'dm', kind: 'message_chat' }], 'club-a', async () => { throw new Error('unavailable'); })).rejects.toThrow('unavailable');
   });

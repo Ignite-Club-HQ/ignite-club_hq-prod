@@ -231,7 +231,6 @@ export interface Main {
       { 'Err' : string }
   >,
   'purge_my_data' : ActorMethod<[], { 'Ok' : bigint } | { 'Err' : string }>,
-  'queue_my_mock_sub_test' : ActorMethod<[number, number], { 'Ok' : string } | { 'Err' : string }>,
   'queue_my_native_test_alert' : ActorMethod<
     [],
     { 'Ok' : string } |

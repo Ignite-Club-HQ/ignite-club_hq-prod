@@ -1,14 +1,11 @@
 export const mockSubstitutionTestKind = "mock_substitution_test";
-export const mockSubstitutionTestTitle = "Mock substitution test";
+export const mockSubstitutionTestTitle = "Sub due";
 
-const names = ["Alex Smith", "Jordan Lee", "Casey Brown", "Taylor Wilson", "Morgan Davis",
-  "Riley Johnson", "Quinn Anderson", "Avery Thomas", "Cameron White", "Drew Martinez",
-  "Jamie Garcia", "Peyton Robinson", "Skyler Clark"];
-
-export function mockSubstitutionTestBody(input: unknown): string | undefined {
+export function personalSubstitutionDetails(input: unknown): { key: string; body: string } | undefined {
   if (!input || typeof input !== "object") return;
-  const { off, on } = input as { off?: number; on?: number };
-  if (typeof off !== "number" || typeof on !== "number" || !Number.isInteger(off) || !Number.isInteger(on) || off === on) return;
-  if (!names[off - 1] || !names[on - 1]) return;
-  return `Player off: ${names[off - 1]} · Player on: ${names[on - 1]}`;
+  const { key, preview } = input as { key?: unknown; preview?: unknown };
+  if (typeof key !== "string" || !/^pitch-sub-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}-[12]-\d{1,5}-self$/.test(key)) return;
+  if (typeof preview !== "string" || Array.from(preview).length > 140 || /[\u0000-\u001f\u007f]/.test(preview)) return;
+  if (!preview.startsWith("Player off: ") || !preview.includes(" · Player on: ")) return;
+  return { key, body: preview };
 }

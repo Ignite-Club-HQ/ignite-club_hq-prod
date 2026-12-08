@@ -1,10 +1,19 @@
-import { isPitchNameRef } from './sharedPitchPrivacy';
+import { mockPlayerName } from '@/components/pitch/hooks/usePitchBoardMockPlayers';
+import { isPitchNameRef, repairPitchPlaceholderNames } from './sharedPitchPrivacy';
 
 type PitchPlayer = { id?: string; name?: string };
 type PitchPair = { playerOut?: PitchPlayer; playerIn?: PitchPlayer };
 
 export function isPitchMockPlayer(id: string | undefined): boolean {
   return /^mock-\d+$/.test(id ?? '');
+}
+
+export function isPersonalPitchWindow(pairs: readonly PitchPair[], mockMode = false): boolean {
+  return mockMode || pairs.some(pair => isPitchMockPlayer(pair?.playerOut?.id) || isPitchMockPlayer(pair?.playerIn?.id));
+}
+
+export function isPersonalPitchKey(key: string): boolean {
+  return key.endsWith('-self');
 }
 
 export function pitchNotificationPairs<T extends PitchPair>(pairs: readonly T[], mockMode = false): T[] {
@@ -27,7 +36,7 @@ function displayName(name: string | undefined) {
 export function pitchSubPreview(pairs: readonly PitchPair[], maxLength = 140): string {
   const lines: string[] = [];
   let length = 0;
-  for (const pair of pitchNotificationPairs(pairs)) {
+  for (const pair of pairs) {
     const off = displayName(pair.playerOut?.name);
     const on = displayName(pair.playerIn?.name);
     if (!off || !on) continue;
@@ -38,4 +47,9 @@ export function pitchSubPreview(pairs: readonly PitchPair[], maxLength = 140): s
     length = nextLength;
   }
   return lines.join(' / ');
+}
+
+export function describePitchSubWindow(pairs: readonly PitchPair[], players: readonly PitchPlayer[]): string {
+  const names = new Map(players.map(player => [player.id, player.name]));
+  return pitchSubPreview(repairPitchPlaceholderNames(pairs, id => mockPlayerName(id) ?? names.get(id)));
 }

@@ -14,11 +14,10 @@ import { Switch } from "@/components/ui/switch";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Settings, Users, Trash2, Settings2, Save, ChevronDown, CalendarCheck, EyeOff, SlidersHorizontal, List, UserPlus, Scale, Play, ClipboardList, Link2Off, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { SubstitutionEvent, TeamSize } from "./types";
+import { TeamSize } from "./types";
 import { exportTimerAuditLog } from "@/lib/timerAuditLog";
 import { toast } from "@/hooks/use-toast";
 import { PitchBoardNotifyRoleToggles } from "./PitchBoardNotifyRoleToggles";
-import { MockSubTestButton } from "./MockSubTestButton";
 
 
 interface Formation {
@@ -66,7 +65,6 @@ interface PitchSettingsDialogProps {
   
   // Mock data
   mockMode: boolean;
-  autoSubPlan?: readonly SubstitutionEvent[];
   onMockModeChange: (enabled: boolean) => void;
   
   // Read-only mode
@@ -151,7 +149,6 @@ export function PitchSettingsDialog({
   onMaxSpreadMinutesChange,
   onOpenPositionEditor,
   mockMode,
-  autoSubPlan = [],
   onMockModeChange,
   readOnly = false,
   gameInProgress = false,
@@ -475,8 +472,6 @@ export function PitchSettingsDialog({
                     />
                   </div>
                 )}
-
-                {!readOnly && mockMode && <MockSubTestButton plan={autoSubPlan} />}
 
                 {/* Per-role pitch board notification toggles */}
                 {!readOnly && teamId && (

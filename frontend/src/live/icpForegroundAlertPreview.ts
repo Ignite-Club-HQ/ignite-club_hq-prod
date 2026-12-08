@@ -1,5 +1,6 @@
 import { formatMessagePreview } from '@/lib/messagePreview';
-import { pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
+import { isPersonalPitchKey, pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
+import { mockPlayerName } from '@/components/pitch/hooks/usePitchBoardMockPlayers';
 import { repairPitchPlaceholderNames, resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
 import { readContentInScope } from './contentRouting';
 import type { FeatureBackendContext } from './featureRouter';
@@ -65,11 +66,12 @@ export type IcpSubstitutionNotice = {
 
 /** A notice may outlive its board. Never resolve a name from a different match or plan run. */
 export function substitutionWindow(pitch: Record<string, unknown>, key: string): Substitution[] {
-  const slot = /^pitch-sub-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-([12])-(\d{1,5})$/.exec(key);
-  if (!slot || pitch.mockMode === true || pitch.subAlertRunId !== slot[1] || !Array.isArray(pitch.autoSubPlan)) return [];
+  const slot = /^pitch-sub-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-([12])-(\d{1,5})(?:-self)?$/.exec(key);
+  const personal = isPersonalPitchKey(key);
+  if (!slot || (!personal && pitch.mockMode === true) || pitch.subAlertRunId !== slot[1] || !Array.isArray(pitch.autoSubPlan)) return [];
   const matching = pitch.autoSubPlan.filter((sub: Substitution) => sub && sub.half === Number(slot[2]) &&
     Math.round(sub.time) === Number(slot[3]) && !sub.skipped);
-  return pitchNotificationPairs(matching).slice(0, 4);
+  return (personal ? matching : pitchNotificationPairs(matching)).slice(0, 4);
 }
 
 async function substitutionPreview(contexts: readonly FeatureBackendContext[], account: string, alert: ForegroundAlert, active: () => void) {
@@ -129,7 +131,10 @@ export async function readIcpSubstitutionNotice(
     }
     const visibleRoster = resolveSharedPitchNames(roster, names) as SubPlayer[];
     const byId = new Map(visibleRoster.map(player => [player.id, player.name]));
-    return repairPitchPlaceholderNames(resolveSharedPitchNames(matches, names) as Substitution[], id => byId.get(id));
+    return repairPitchPlaceholderNames(resolveSharedPitchNames(matches, names) as Substitution[], id => {
+      const name = byId.get(id);
+      return name && name !== 'Player' ? name : mockPlayerName(id);
+    });
   });
   active();
   return pitchSubPreview(pairs, 280);

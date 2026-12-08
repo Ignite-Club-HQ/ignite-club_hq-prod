@@ -517,6 +517,7 @@ function getPreferenceColumn(notificationType: string | undefined): string | nul
     'substitution': 'pitch_board_enabled',
     'substitution_alert': 'pitch_board_enabled',
     'pending_sub': 'pitch_board_enabled',
+    'mock_substitution_test': 'pitch_board_enabled',
     'game_started': 'pitch_board_enabled',
     'game_finished': 'pitch_board_enabled',
     'game_ended': 'pitch_board_enabled',

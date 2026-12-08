@@ -27,7 +27,7 @@ import {
 import { creditPitchTime, getSubWindowsAtClock, rebuildAfterSkippedWindow } from "@/components/pitch/autoSub/missedWindows";
 import type { AutoSubPlanSettings } from "@/components/pitch/planner/advancedOverrides";
 import { triggerPitchCheck } from "@/lib/triggerPitchCheck";
-import { pitchNotificationPairs } from "@/lib/pitchSubPreview";
+import { isPersonalPitchWindow } from "@/lib/pitchSubPreview";
 import { hasAcknowledgedHalftimePrompt } from "@/components/pitch/halftimePromptAck";
 
 export interface UseAutoSubSchedulerArgs {
@@ -45,7 +45,7 @@ export interface UseAutoSubSchedulerArgs {
   settings?: AutoSubPlanSettings;
   rotateKeeper: boolean;
   mockMode?: boolean;
-  onDueWindow?: (moves: SubstitutionEvent[]) => void;
+  onDueWindow?: (moves: SubstitutionEvent[]) => boolean | void;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
@@ -135,8 +135,8 @@ export function useAutoSubScheduler({
       // A coach may already have this dialog open from a manual preview.
       // Only an actual due check invokes the secure alert producer, which
       // deduplicates repeated clock ticks using the match window key.
-      const alertable = pitchNotificationPairs(dueSubs, mockMode);
-      if (alertable.length) onDueWindow?.(alertable);
+      const handled = onDueWindow != null && onDueWindow(dueSubs) !== false;
+      const alertable = isPersonalPitchWindow(dueSubs, mockMode) ? [] : dueSubs;
       if (pendingAutoSub && getSubKey(pendingAutoSub) === getSubKey(latestDueSub) &&
         pendingAutoSub.playerIn.id === latestDueSub.playerIn.id) return false;
       if (pendingAutoSub) clearPrompt();
@@ -150,7 +150,7 @@ export function useAutoSubScheduler({
         playSubAlertBeep(alertable.length > 1
           ? `Time for ${alertable.length} substitutions`
           : `Time to sub: ${playerOutName} ➜ ${playerInName}`);
-        if (!onDueWindow) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(firstAlert));
+        if (!handled) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(firstAlert));
       }
 
       const dueIds = new Set<string>();
@@ -289,10 +289,10 @@ export function useAutoSubScheduler({
       setTimeout(() => {
         if (!stillAtHalftimeBoundary()) return;
         const [primarySub, ...additionalSubs] = halftimeSubs;
-        const alertable = pitchNotificationPairs(halftimeSubs, mockMode);
+        onDueWindow?.(halftimeSubs);
+        const alertable = isPersonalPitchWindow(halftimeSubs, mockMode) ? [] : halftimeSubs;
         const [firstAlert] = alertable;
         if (firstAlert) {
-          onDueWindow?.(alertable);
           playSubAlertBeep(alertable.length > 1
             ? `Halftime: ${alertable.length} substitutions`
             : `Halftime sub: ${firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`} ➜ ${firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`}`);

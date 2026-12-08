@@ -150,37 +150,6 @@ try {
   assert.equal(current.user, member.toText());
   ok(await l.settle_native_push(current.receipt, 'accepted'));
   empty(await l.reserve_native_push());
-
-  // A named mock test uses only the caller's inbox and verified device.
-  await pic.advanceTime(60_000);
-  l.setPrincipal(Principal.anonymous());
-  assert.ok('Err' in await l.queue_my_mock_sub_test(1, 2));
-  l.setPrincipal(member);
-  ok(await l.register_device_token('android', 'formerly-shared-test-phone', [], []));
-  l.setPrincipal(stranger);
-  ok(await l.register_device_token('ios', 'other-members-phone', [], []));
-  ok(await l.register_device_token('android', 'formerly-shared-test-phone', [], []));
-  l.setPrincipal(member);
-  assert.ok('Err' in await l.queue_my_mock_sub_test(1, 1));
-  assert.ok('Err' in await l.queue_my_mock_sub_test(1, 14));
-  const mockId = ok(await l.queue_my_mock_sub_test(1, 2));
-  assert.ok('Err' in await l.queue_my_mock_sub_test(3, 4), 'A second test in the same minute is refused');
-  const mockBody = 'Mock substitution test\u001fPlayer off: Alex Smith · Player on: Jordan Lee';
-  const ownMock = ok(await l.list_inbox(member.toText(), [], 20)).find(row => row.id === mockId);
-  assert.equal(ownMock.body, mockBody);
-  assert.equal(ownMock.read, false);
-  l.setPrincipal(stranger);
-  assert.equal(ok(await l.list_inbox(stranger.toText(), [], 20)).some(row => row.id === mockId), false);
-  assert.ok('Err' in await l.get_my_native_test_alert(mockId));
-  l.setPrincipal(worker);
-  const mockSend = ok(await l.reserve_native_push())[0];
-  assert.equal(mockSend.notification_id, mockId);
-  assert.equal(mockSend.token, 'member-current-phone');
-  assert.equal(mockSend.body, mockBody);
-  ok(await l.settle_native_push(mockSend.receipt, 'accepted'));
-  empty(await l.reserve_native_push());
-  report.checks.push('Named mock sub alert is unread in the caller inbox and reserved only for the caller phone');
-
   l.setPrincipal(governor);
   ok(await l.enqueue('expired-new-alert', member.toText(), 'app', 'club_news', 'Update', 'expired-new-alert'));
   await pic.advanceTime(1_800_001);
@@ -274,6 +243,23 @@ try {
   assert.deepEqual(sub.private_preview, [{ binding: pitchKey, payload: attachment.payload }]);
   ok(await l.settle_native_push(sub.receipt, 'accepted'));
   assert.deepEqual(ok(await relay({ Queue: { key: pitchKey, due_ms: due, sealed: [attachment] } })), { Queued: 0n });
+
+  const personalKey = pitchKey.replace('-300', '-309-self');
+  l.setPrincipal(stranger);
+  ok(await l.register_device_token('ios', 'different-account-phone', [], []));
+  const personal = { key: personalKey, due_ms: BigInt(await pic.getTime()),
+    sealed: [attachment, { ...attachment, recipient: stranger.toText() }] };
+  assert.deepEqual(ok(await previewRelay.actor.pitch_relay(live.canisterId, member, scope,
+    [member.toText(), stranger.toText()], { Queue: personal })), { Queued: 1n });
+  assert.deepEqual(await l.get_notification(`${personalKey}-${stranger.toText()}`), []);
+  l.setPrincipal(worker);
+  const personalPush = ok(await l.reserve_native_push())[0];
+  assert.equal(personalPush.user, member.toText());
+  assert.equal(personalPush.token, 'member-current-phone');
+  assert.deepEqual(personalPush.private_preview, [{ binding: personalKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(personalPush.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('Personal substitution has the usual push kind and retains the owner preview without reserving for an additional recipient');
 
   const revokedKey = pitchKey.replace('-300', '-600');
   await previewRelay.actor.set_pitch_preview_access(false);

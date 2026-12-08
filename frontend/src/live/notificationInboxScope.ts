@@ -1,7 +1,7 @@
 import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
 
-type InboxRow = { club: string; kind: string; body?: string };
+type InboxRow = { club: string; kind: string };
 const chatKinds = new Set(['message_chat', 'message_mention', 'message_reply', 'message_reaction']);
 
 /** Queue chat scopes are conversation IDs, not club IDs. Resolve before filtering. */
@@ -15,10 +15,7 @@ export async function filterNotificationInboxScope<T extends InboxRow>(
       if (await resolveChat(id)) allowed.add(id);
     }));
   }
-  return rows.filter(row => {
-    if (row.kind === 'native_test' && row.club === 'app' && row.body?.startsWith('Mock substitution test\u001f')) return true;
-    return chatKinds.has(row.kind) ? allowed.has(row.club) : row.club === clubId;
-  });
+  return rows.filter(row => chatKinds.has(row.kind) ? allowed.has(row.club) : row.club === clubId);
 }
 
 export async function scopeNotificationInbox<T extends InboxRow>(ctx: FeatureBackendContext, rows: readonly T[], clubId: string): Promise<T[]> {

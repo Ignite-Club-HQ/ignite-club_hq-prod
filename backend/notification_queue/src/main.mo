@@ -17,7 +17,6 @@ import Cycles "mo:core/Cycles";
 import Array "mo:core/Array";
 import Blob "mo:core/Blob";
 import Nat "mo:core/Nat";
-import Nat8 "mo:core/Nat8";
 import Nat16 "mo:core/Nat16";
 import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
@@ -613,6 +612,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (RewardEvents.privilegedKind(kind) or Text.startsWith(id, #text "reward:") or Text.startsWith(key, #text "reward:"))
       return #Err("Trusted reward receipt required");
+    if (kind == PitchSubPush.kind and PitchSubPush.isPersonal(key)) return #Err("Use the trusted Pitch Board relay");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, id, key, caller)) return #Err("Trusted club event-invitation relay required");
@@ -681,6 +681,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     if (RewardEvents.privilegedKind(kind) or Text.startsWith(key_prefix, #text "reward:")) return #Err("Trusted reward receipt required");
+    if (kind == PitchSubPush.kind and PitchSubPush.isPersonal(key_prefix)) return #Err("Use the trusted Pitch Board relay");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if (not eventInviteWriteAllowed(kind, "", key_prefix, caller)) return #Err("Trusted club event-invitation relay required");
@@ -1646,9 +1647,10 @@ persistent actor class Main(governorInit : Principal) = this {
             if (queueDuePitchSubAlerts(prior, now)) wakeNativeSender<system>();
           };
           for (alert in prior.alerts.values()) {
-            switch (pitchSubPreviews.get(alert.key)) {
+              let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+              switch (pitchSubPreviews.get(previewKey)) {
               case (?preview) {
-                if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(alert.key);
+                  if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(previewKey);
               }; case null {};
             };
           };
@@ -1662,17 +1664,19 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     for (alert in alerts.values()) {
       if (alert.key.size() <= 128 and pitchSubPreviews.size() < 512) {
-        let rows = alert.sealed.filter(func row = users.any(func user = user == row.recipient));
-        if (rows.size() > 0 and pitchSubPreviews.get(alert.key) == null) {
+        let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
+        let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
+        let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+        if (rows.size() > 0 and pitchSubPreviews.get(previewKey) == null) {
           let expiry = (if (queuedNow) now else alert.due_ms) + 300_000;
-          pitchSubPreviews.add(alert.key, { owner; scope; expires = expiry; rows });
+          pitchSubPreviews.add(previewKey, { owner; scope; expires = expiry; rows });
         };
       };
     };
     if (queuedNow) {
       let alert = alerts[0];
       var created = 0;
-      for (user in users.values()) {
+      for (user in PitchSubPush.recipients(alert.key, owner.toText(), users).values()) {
         if (queuePitchSubAlert(alert.key, user, scope.club, related, now)) created += 1;
       };
       if (created > 0) wakeNativeSender<system>();
@@ -1703,7 +1707,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var created = false;
     for (alert in entry.alerts.values()) {
       if (alert.due_ms <= now and now - alert.due_ms <= pitchSubGraceMs) {
-        for (user in entry.users.values()) {
+        for (user in PitchSubPush.recipients(alert.key, entry.owner, entry.users).values()) {
           if (queuePitchSubAlert(alert.key, user, entry.club, entry.related, now)) created := true;
         };
       };
@@ -1728,7 +1732,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
       let horizon = now + 3 * 60 * 60 * 1000;
       for (a in alerts.values()) {
-        if (not valid(a.key) or a.key.size() > 200 or a.due_ms > horizon) return #Err("Invalid alert");
+        if (not valid(a.key) or PitchSubPush.isPersonal(a.key) or a.key.size() > 200 or a.due_ms > horizon) return #Err("Invalid alert");
       };
       var users : [Text] = [];
       for (raw in inputUsers.values()) {
@@ -2167,6 +2171,9 @@ persistent actor class Main(governorInit : Principal) = this {
   };
   func nativeNotificationKindAllowed(item : Types.Notification) : Bool {
     if (not openCloudDevNativeQueue) return true;
+    if (item.kind == PitchSubPush.kind and PitchSubPush.isPersonal(item.idempotency_key)) {
+      return item.id == item.idempotency_key # "-" # item.user
+    };
     if (item.kind == "native_test") {
       return item.id == item.idempotency_key and Text.startsWith(item.id, #text ("native-test-" # item.user # "-"))
     };
@@ -2251,8 +2258,9 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok
   };
 
-  // Personal test alerts share the regular test quota and native sender.
-  func queueNativeTest<system>(caller : Principal, body : Text, read : Bool) : async* { #Ok : Text; #Err : Text } {
+  // Caller-owned native test alert: queues one generic app-scope item for the
+  // caller only, through the normal fast-sender path. At most one per minute.
+  public shared ({ caller }) func queue_my_native_test_alert() : async { #Ok : Text; #Err : Text } {
     if (caller == Principal.anonymous()) return #Err("Sign in required");
     if (nativeSenderUrl() == null or nativePushWorker == null) return #Err("Fast sender not configured");
     let user = caller.toText();
@@ -2260,38 +2268,19 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
     try {
       await admitAccount(caller);
-      if (removalReceiver.denied(caller) or recipientFenced(user)) return #Err("Account unavailable");
-      if (nativePushWorker == null or not nativeRecipientAllowed(user)) return #Err("Account not enabled for native alerts");
+      if (removalReceiver.denied(caller)) return #Err("Account unavailable");
       let minute = Nat64.fromIntWrap(Time.now() / 60_000_000_000);
       let id = "native-test-" # user # "-" # minute.toText();
       if (get(id) != null) return #Err("A test alert was already queued this minute");
       let notification : Types.Notification = {
-        id; user; club = "app"; kind = "native_test"; body;
+        id; user; club = "app"; kind = "native_test"; body = "Test alert";
         idempotency_key = id; status = #Pending; attempts = 0; next_attempt_ms = 0;
-        read; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
+        read = true; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
       };
       items := items.concat([notification]);
       wakeNativeSender<system>();
       #Ok(id)
     } finally { removalReceiver.leave(caller) }
-  };
-
-  public shared ({ caller }) func queue_my_native_test_alert() : async { #Ok : Text; #Err : Text } {
-    await* queueNativeTest<system>(caller, "Test alert", true)
-  };
-
-  public shared ({ caller }) func queue_my_mock_sub_test(player_off : Nat8, player_on : Nat8) : async { #Ok : Text; #Err : Text } {
-    // Match the generated Pitch Board roster. Ingress carries no names or audience.
-    let names = ["Alex Smith", "Jordan Lee", "Casey Brown", "Taylor Wilson", "Morgan Davis",
-      "Riley Johnson", "Quinn Anderson", "Avery Thomas", "Cameron White", "Drew Martinez",
-      "Jamie Garcia", "Peyton Robinson", "Skyler Clark"];
-    let off = Nat8.toNat(player_off);
-    let on = Nat8.toNat(player_on);
-    if (off == 0 or on == 0 or off == on or off > names.size() or on > names.size()) {
-      return #Err("Choose two different mock players");
-    };
-    let body = "Mock substitution test\u{1F}Player off: " # names[off - 1] # " · Player on: " # names[on - 1];
-    await* queueNativeTest<system>(caller, body, false)
   };
 
   // Caller-owned outcome of one of the caller's own test alerts. Reveals only
@@ -2364,8 +2353,9 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         case (#Ok(true)) {};
       };
+      let previewKey = PitchSubPush.previewKey(captured.idempotency_key, captured.user);
       let pitchPreview = if (captured.kind == PitchSubPush.kind) (do ? {
-        let preview = pitchSubPreviews.get(captured.idempotency_key)!;
+        let preview = pitchSubPreviews.get(previewKey)!;
         let related = captured.related_id!;
         if (preview.scope.club != captured.club or
           (related != preview.scope.board and related != PitchSubPush.related(preview.scope)) or
@@ -2382,7 +2372,7 @@ persistent actor class Main(governorInit : Principal) = this {
                 await (with timeout = 12) clubs.read_pitch_sub_push_recipient(preview.owner, preview.scope, captured.user)
               } catch (_) { false };
               if (allowed and clubDomainCanister == ?authority and
-                pitchSubPreviews.get(captured.idempotency_key) == ?preview) ?preview else null
+                pitchSubPreviews.get(previewKey) == ?preview) ?preview else null
             };
             case null null;
           }

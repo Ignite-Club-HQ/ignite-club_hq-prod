@@ -69,7 +69,7 @@ export interface UseAutoSubsOptions {
   rotateGkAtHalftime: boolean;
   mockMode?: boolean;
   /** Notify for an actual timer-driven window. */
-  onDueWindow?: (moves: SubstitutionEvent[]) => void;
+  onDueWindow?: (moves: SubstitutionEvent[]) => boolean | void;
   /** Push to undo history before making changes (ref to avoid hook ordering issues) */
   pushToUndoHistoryRef: React.MutableRefObject<((description: string, snapshot: Player[]) => void) | null>;
   /** Run the sub animation effect (ref to avoid hook ordering issues) */
