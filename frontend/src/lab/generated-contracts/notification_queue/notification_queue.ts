@@ -142,6 +142,9 @@ export type Request__1 = {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 };
 export interface Delivery {
     binding: string;
@@ -2577,8 +2580,8 @@ function from_candid_vec_n59(value: Array<{
 function from_candid_vec_n66(value: Array<_DeviceToken>): Array<DeviceToken> {
     return value.map((x)=>from_candid_DeviceToken_n67(x));
 }
-function to_candid_Alert_n90(value: Alert): _Alert {
-    return to_candid_record_n91(value);
+function to_candid_Alert_n91(value: Alert): _Alert {
+    return to_candid_record_n92(value);
 }
 function to_candid_ChatType_n102(value: ChatType): _ChatType {
     return to_candid_variant_n103(value);
@@ -2625,7 +2628,7 @@ function to_candid_record_n87(value: {
         board: value.board
     };
 }
-function to_candid_record_n91(value: {
+function to_candid_record_n92(value: {
     key: string;
     sealed: Array<Sealed>;
     players?: Array<Players>;
@@ -2736,23 +2739,30 @@ function to_candid_variant_n89(value: {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 }): {
     Targets: null;
 } | {
     Schedule: Array<_Alert>;
 } | {
     Queue: _Alert;
+} | {
+    Previews: Array<_Alert>;
 } {
     return value.__kind__ === "Targets" ? {
         Targets: value.Targets
     } : value.__kind__ === "Schedule" ? {
-        Schedule: to_candid_vec_n92(value.Schedule)
+        Schedule: to_candid_vec_n90(value.Schedule)
     } : value.__kind__ === "Queue" ? {
-        Queue: to_candid_Alert_n90(value.Queue)
+        Queue: to_candid_Alert_n91(value.Queue)
+    } : value.__kind__ === "Previews" ? {
+        Previews: to_candid_vec_n90(value.Previews)
     } : value;
 }
-function to_candid_vec_n92(value: Array<Alert>): Array<_Alert> {
-    return value.map((x)=>to_candid_Alert_n90(x));
+function to_candid_vec_n90(value: Array<Alert>): Array<_Alert> {
+    return value.map((x)=>to_candid_Alert_n91(x));
 }
 export interface CreateActorOptions {
     agent?: Agent;

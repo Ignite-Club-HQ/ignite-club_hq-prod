@@ -104,6 +104,7 @@ type Result =
  };
 type Request__1 =
  variant {
+   Previews: vec Alert;
    Queue: Alert;
    Schedule: vec Alert;
    Targets;

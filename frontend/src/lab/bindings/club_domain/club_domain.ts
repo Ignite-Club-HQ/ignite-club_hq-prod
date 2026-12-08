@@ -208,6 +208,9 @@ export type Request__2 = {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 };
 export interface InviteStats {
     total: bigint;
@@ -13401,8 +13404,8 @@ function from_candid_vec_n92(value: Array<_Cell>): Array<Cell> {
 function to_candid_Acl_n376(value: Acl): _Acl {
     return to_candid_record_n377(value);
 }
-function to_candid_Alert_n369(value: Alert): _Alert {
-    return to_candid_record_n370(value);
+function to_candid_Alert_n370(value: Alert): _Alert {
+    return to_candid_record_n371(value);
 }
 function to_candid_Child_n379(value: Child): _Child {
     return to_candid_record_n380(value);
@@ -13626,7 +13629,7 @@ function to_candid_record_n334(value: {
         board: value.board
     };
 }
-function to_candid_record_n370(value: {
+function to_candid_record_n371(value: {
     key: string;
     sealed: Array<Sealed>;
     players?: Array<Players>;
@@ -14205,19 +14208,26 @@ function to_candid_variant_n368(value: {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 }): {
     Targets: null;
 } | {
     Schedule: Array<_Alert>;
 } | {
     Queue: _Alert;
+} | {
+    Previews: Array<_Alert>;
 } {
     return value.__kind__ === "Targets" ? {
         Targets: value.Targets
     } : value.__kind__ === "Schedule" ? {
-        Schedule: to_candid_vec_n371(value.Schedule)
+        Schedule: to_candid_vec_n369(value.Schedule)
     } : value.__kind__ === "Queue" ? {
-        Queue: to_candid_Alert_n369(value.Queue)
+        Queue: to_candid_Alert_n370(value.Queue)
+    } : value.__kind__ === "Previews" ? {
+        Previews: to_candid_vec_n369(value.Previews)
     } : value;
 }
 function to_candid_vec_n191(value: Array<Link>): Array<_Link> {
@@ -14226,8 +14236,8 @@ function to_candid_vec_n191(value: Array<Link>): Array<_Link> {
 function to_candid_vec_n198(value: Array<[string, Listing]>): Array<[string, _Listing]> {
     return value.map((x)=>to_candid_tuple_n199(x));
 }
-function to_candid_vec_n371(value: Array<Alert>): Array<_Alert> {
-    return value.map((x)=>to_candid_Alert_n369(x));
+function to_candid_vec_n369(value: Array<Alert>): Array<_Alert> {
+    return value.map((x)=>to_candid_Alert_n370(x));
 }
 function to_candid_vec_n378(value: Array<Child>): Array<_Child> {
     return value.map((x)=>to_candid_Child_n379(x));

@@ -189,6 +189,7 @@ export interface TimerState {
   soundEnabled: boolean;
   lastUpdateTime: number;
   teamId?: string;
+  eventId?: string | null;
   teamName?: string;
   isGameFinished?: boolean;
   gameFinishedAt?: number;

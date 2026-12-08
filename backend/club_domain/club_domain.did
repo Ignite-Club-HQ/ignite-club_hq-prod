@@ -309,6 +309,7 @@ type Request__3 =
  };
 type Request__2 =
  variant {
+   Previews: vec Alert;
    Queue: Alert;
    Schedule: vec Alert;
    Targets;

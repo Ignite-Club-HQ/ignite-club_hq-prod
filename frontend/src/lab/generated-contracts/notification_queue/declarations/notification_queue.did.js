@@ -245,6 +245,7 @@ export const idlFactory = ({ IDL }) => {
     'Targets' : IDL.Null,
     'Schedule' : IDL.Vec(Alert),
     'Queue' : Alert,
+    'Previews' : IDL.Vec(Alert),
   });
   const Reply = IDL.Variant({
     'Queued' : IDL.Nat,

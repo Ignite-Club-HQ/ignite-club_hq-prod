@@ -20,6 +20,7 @@ import Nat "mo:core/Nat";
 import Nat16 "mo:core/Nat16";
 import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
+import Queue "mo:core/Queue";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
@@ -143,6 +144,10 @@ persistent actor class Main(governorInit : Principal) = this {
   var transferFences : [Text];
   // Local-only bounded polling experiment; resets on upgrade, never authority.
   transient var rehearsalClaimCursor : Nat = 0;
+  // The rotating scan still handles other alerts and survives missed wakes.
+  // Keep a bounded hint for newly due substitutions so a full inbox cannot
+  // delay their first reservation or expiry of the encrypted name preview.
+  transient let nativePitchPushHints = Queue.empty<{ index : Nat; id : Text }>();
 
   public shared ({ caller }) func set_messaging_domain_canister(id : Principal) : async { #Ok; #Err : Text } {
     governorOnly(caller);
@@ -1577,7 +1582,12 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Match the live board's missed-window grace. Old scheduled windows must
   // not produce catch-up pushes if a timer was paused by a canister upgrade.
-  transient let pitchSubGraceMs : Nat64 = 60_000;
+  transient let pitchSubAdmissionGraceMs : Nat64 = 60_000;
+  transient let pitchSubDeliveryGraceMs : Nat64 = 180_000;
+
+  func allowPitchSchedule(due : Nat64, now : Nat64) : Bool {
+    due >= now or now - due <= pitchSubAdmissionGraceMs
+  };
 
   // Keep the short-lived, device-encrypted attachment across upgrades with
   // its schedule. The durable inbox uses opaque player IDs, never names.
@@ -1626,13 +1636,14 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
     let mapKey = owner.toText() # "|" # scope.board;
-    let (alerts, queuedNow) = switch (request) {
-      case (#Schedule(rows)) (rows, false);
-      case (#Queue(row)) ([row], true);
+    let (requested, queuedNow, previewOnly) = switch (request) {
+      case (#Schedule(rows)) (rows, false, false);
+      case (#Previews(rows)) (rows, false, true);
+      case (#Queue(row)) ([row], true, false);
       case (#Targets) return #Err("Invalid pitch alert request");
     };
-    if (alerts.size() > 30) return #Err("Too many pitch alerts");
-    for (alert in alerts.values()) {
+    if (requested.size() > 30) return #Err("Too many pitch alerts");
+    for (alert in requested.values()) {
       if (alert.key.size() > 200 or not PitchSubPush.keyMatches(scope.board, alert.key) or
         alert.due_ms > now + 3 * 60 * 60 * 1000 or alert.sealed.size() > NativeChatPreview.maxTargets or
         not alert.sealed.values().all(NativeChatPreview.valid)) return #Err("Invalid pitch alert");
@@ -1640,6 +1651,20 @@ persistent actor class Main(governorInit : Principal) = this {
         case (?players) { if (not PitchSubPush.validPlayers(alert.key, players)) return #Err("Invalid substitution player references") };
         case null {};
       };
+    };
+    let alerts = if (queuedNow or previewOnly) requested else requested.filter(func alert =
+      allowPitchSchedule(alert.due_ms, now));
+    if (requested.size() > 0 and alerts.size() == 0) return #Ok(#Scheduled(0));
+    if (previewOnly) {
+      let pending = pitchSubAlerts.get(mapKey) ?? return #Ok(#Scheduled(0));
+      if (pending.club != scope.club or pending.related != related) return #Ok(#Scheduled(0));
+      var attached = 0;
+      for (alert in alerts.values()) {
+        if (alert.due_ms > now and pending.alerts.any(func row =
+          row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players) and
+          storePitchDevicePreview(owner, scope, users, alert, alert.due_ms)) attached += 1;
+      };
+      return #Ok(#Scheduled(attached));
     };
     if (not queuedNow) {
       switch (pitchSubAlerts.get(mapKey)) {
@@ -1652,12 +1677,9 @@ persistent actor class Main(governorInit : Principal) = this {
             if (queueDuePitchSubAlerts(prior, now)) wakeNativeSender<system>();
           };
           for (alert in prior.alerts.values()) {
-              let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
-              switch (pitchSubPreviews.get(previewKey)) {
-              case (?preview) {
-                  if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(previewKey);
-              }; case null {};
-            };
+            if (prior.related == related and prior.club == scope.club and alerts.any(func row =
+              row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players)) continue;
+            removeFuturePitchPreview(owner, prior.club, alert, now);
           };
         };
         case null {
@@ -1668,15 +1690,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     for (alert in alerts.values()) {
-      if (alert.key.size() <= 128 and pitchSubPreviews.size() < 512) {
-        let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
-        let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
-        let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
-        if (rows.size() > 0 and pitchSubPreviews.get(previewKey) == null) {
-          let expiry = (if (queuedNow) now else alert.due_ms) + 300_000;
-          pitchSubPreviews.add(previewKey, { owner; scope; expires = expiry; rows });
-        };
-      };
+      ignore storePitchDevicePreview(owner, scope, users, alert, if (queuedNow) now else alert.due_ms);
     };
     if (queuedNow) {
       let alert = alerts[0];
@@ -1700,9 +1714,27 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  func removeFuturePitchPreview(owner : Principal, club : Text, alert : ScheduledPitchAlert, now : Nat64) {
+    if (alert.due_ms <= now) return;
+    let key = PitchSubPush.previewKey(alert.key, owner.toText());
+    let preview = pitchSubPreviews.get(key) ?? return;
+    if (preview.owner == owner and preview.scope.club == club) ignore pitchSubPreviews.remove(key);
+  };
+
+  func storePitchDevicePreview(owner : Principal, scope : PitchSubPush.Scope, users : [Text], alert : PitchSubPush.Alert, due : Nat64) : Bool {
+    if (alert.sealed.size() == 0 or alert.key.size() > 128 or pitchSubPreviews.size() >= 512) return false;
+    let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
+    let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
+    let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+    if (rows.size() == 0 or pitchSubPreviews.get(previewKey) != null) return false;
+    pitchSubPreviews.add(previewKey, { owner; scope; expires = due + 300_000; rows });
+    true
+  };
+
   func queuePitchSubAlert(key : Text, user : Text, club : Text, related : Text, now : Nat64) : Bool {
     let id = key # "-" # user;
     if (recipientFenced(user) or not recipientAllowed(user, PitchSubPush.kind) or get(id) != null) return false;
+    hintNativePitchPush(items.size(), id);
     items := items.concat([{
       id; user; club; kind = PitchSubPush.kind; body = PitchSubPush.summary; idempotency_key = key;
       status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
@@ -1715,7 +1747,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isFenced(entry.club) or recipientFenced(entry.owner)) return false;
     var created = false;
     for (alert in entry.alerts.values()) {
-      if (alert.due_ms <= now and now - alert.due_ms <= pitchSubGraceMs) {
+      if (alert.due_ms <= now and now - alert.due_ms <= pitchSubDeliveryGraceMs) {
         let related = switch (alert.players) {
           case (?players) {
             let destination = entry.related.split(#char '\u{1F}');
@@ -1744,7 +1776,20 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alerts.size() > 30 or inputUsers.size() > 50) return #Err("Too many alerts or recipients");
       let owner = caller.toText();
       let mapKey = owner # "|" # board;
-      if (alerts.size() == 0) { ignore pitchSubAlerts.delete(mapKey); return #Ok(0) };
+      if (alerts.size() == 0) {
+        switch (pitchSubAlerts.get(mapKey)) {
+          case (?entry) {
+            if (entry.related == related and (entry.club == club or club == "none")) {
+              let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
+              if (queueDuePitchSubAlerts(entry, now)) wakeNativeSender<system>();
+              for (alert in entry.alerts.values()) removeFuturePitchPreview(caller, entry.club, alert, now);
+            };
+            ignore pitchSubAlerts.remove(mapKey);
+          };
+          case null {};
+        };
+        return #Ok(0);
+      };
       do { let r = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); r };
       if (isFenced(club)) return #Err("Club is temporarily locked for a transfer");
       let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
@@ -1752,6 +1797,8 @@ persistent actor class Main(governorInit : Principal) = this {
       for (a in alerts.values()) {
         if (not valid(a.key) or PitchSubPush.isPersonal(a.key) or a.key.size() > 200 or a.due_ms > horizon) return #Err("Invalid alert");
       };
+      let accepted = alerts.filter(func alert = allowPitchSchedule(alert.due_ms, now));
+      if (accepted.size() == 0) return #Ok(0);
       var users : [Text] = [];
       for (raw in inputUsers.values()) {
         let text = switch (Text.stripStart(raw, #text "principal:")) { case (?bare) bare; case null raw };
@@ -1767,8 +1814,8 @@ persistent actor class Main(governorInit : Principal) = this {
         if (mine >= 5 or pitchSubAlerts.size() >= 2000) return #Err("Too many active boards");
       };
       pitchSubAlerts.add(mapKey, { owner; club; users; related;
-        alerts = alerts.map(func alert = { alert with players = null }) });
-      #Ok(alerts.size())
+        alerts = accepted.map(func alert = { alert with players = null }) });
+      #Ok(accepted.size())
     } finally { removalReceiver.leave(caller) };
   };
 
@@ -2329,6 +2376,29 @@ persistent actor class Main(governorInit : Principal) = this {
     private_preview : ?NativeChatPreview.Delivery;
   };
 
+  func hintNativePitchPush(index : Nat, id : Text) {
+    if (nativePitchPushHints.size() >= 64) ignore nativePitchPushHints.popFront();
+    nativePitchPushHints.pushBack({ index; id });
+  };
+
+  func retryNativePitchAuthorization<system>(id : Text) {
+    ignore Timer.setTimer<system>(#seconds(30), func() : async () {
+      let index = findIndex(id) ?? return;
+      let notice = items[index];
+      let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
+      if (notice.kind == PitchSubPush.kind and notice.status == #Pending and notice.next_attempt_ms <= stamp and
+        NativeRolloutPolicy.fresh(notice.created_at_ms, stamp)) {
+        hintNativePitchPush(index, id);
+        wakeNativeSender<system>();
+      };
+    });
+  };
+
+  func sameNativeSource(left : Types.Notification, right : Types.Notification) : Bool {
+    // Reading the inbox changes presentation state without changing delivery authority.
+    { left with read = right.read } == right
+  };
+
   public shared ({ caller }) func reserve_native_push() : async { #Ok : ?NativeReservation; #Err : Text } {
     if (nativePushWorker != ?caller or caller == Principal.anonymous()) return #Err("Native sender required");
     if (nativeSenderUrl() == null) return #Err("Native push queue only");
@@ -2342,11 +2412,23 @@ persistent actor class Main(governorInit : Principal) = this {
     }));
     if (nativePushAttempts.filter(NativePush.unresolved).size() >= 10000) return #Err("Unresolved delivery capacity reached");
     var scanned = 0;
-    let count = items.size();
-    while (scanned < Nat.min(count, 200)) {
-      let captured = items[rehearsalClaimCursor % count];
-      rehearsalClaimCursor := (rehearsalClaimCursor + 1) % count;
-      scanned += 1;
+    var hinted = 0;
+    label scan while (scanned < Nat.min(items.size(), NativeWakePolicy.scanLimit)) {
+      let count = items.size();
+      let candidate = if (hinted < 16) nativePitchPushHints.popFront() else null;
+      let captured = switch (candidate) {
+        case (?hint) {
+          hinted += 1;
+          if (hint.index < count and items[hint.index].id == hint.id) items[hint.index]
+          else get(hint.id) ?? continue scan
+        };
+        case null {
+          let item = items[rehearsalClaimCursor % count];
+          rehearsalClaimCursor := (rehearsalClaimCursor + 1) % count;
+          scanned += 1;
+          item
+        };
+      };
       if (captured.status != #Pending or isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user)) continue;
       if (not nativeNotificationKindAllowed(captured)) continue;
       let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
@@ -2364,11 +2446,24 @@ persistent actor class Main(governorInit : Principal) = this {
       let allowed = try { await this.authorize_native_push(captured.id, captured.idempotency_key, caller) } catch (_) { #Err("Authority unavailable") };
       if (nativePushWorker != ?caller or not ownsLease(captured.id, caller)) return #Err("Sender authority changed");
       switch (allowed) {
-        case (#Err(_)) { return #Err("Delivery permission could not be confirmed; source held") };
+        case (#Err(_)) {
+          if (captured.kind != PitchSubPush.kind) return #Err("Delivery permission could not be confirmed; source held");
+          // Authorization failed before a device reservation or provider send.
+          // Release this claim so a transient authority failure can recover.
+          let pendingIndex = findIndex(captured.id) ?? return #Err("Notification removed");
+          let pending = items[pendingIndex];
+          if (not sameNativeSource(pending, processing)) return #Err("Notification changed");
+          let retryAt = Nat64.fromIntWrap(Time.now() / 1_000_000) + 30_000;
+          replace(pendingIndex, { pending with status = #Pending; next_attempt_ms = retryAt });
+          clearLease(captured.id);
+          if (pending.kind == PitchSubPush.kind) retryNativePitchAuthorization<system>(pending.id);
+          return #Err("Delivery permission temporarily unavailable")
+        };
         case (#Ok(false)) {
           let deniedIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-          if (items[deniedIndex] != processing) return #Err("Notification changed");
-          replace(deniedIndex, { processing with status = #Failed }); clearLease(captured.id); continue
+          let denied = items[deniedIndex];
+          if (not sameNativeSource(denied, processing)) return #Err("Notification changed");
+          replace(deniedIndex, { denied with status = #Failed }); clearLease(captured.id); continue
         };
         case (#Ok(true)) {};
       };
@@ -2401,10 +2496,21 @@ persistent actor class Main(governorInit : Principal) = this {
       if (nativePushWorker != ?caller or not ownsLease(captured.id, caller)) return #Err("Sender authority changed");
       // Re-check after all awaits, then reserve atomically without another await.
       let currentIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-      if (items[currentIndex] != processing or isFenced(captured.club) or recipientFenced(captured.user) or
-        device_tokens.filter(func d = d.user == captured.user) != devicesBefore) return #Err("Notification or device changed; source held");
+      let current = items[currentIndex];
+      if (nativePushWorker != ?caller or not ownsLease(captured.id, caller) or not sameNativeSource(current, processing))
+        return #Err("Notification changed; source held");
+      if (isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user) or
+        device_tokens.filter(func d = d.user == captured.user) != devicesBefore) {
+        // This attempt has never reserved a device or reached the provider.
+        replace(currentIndex, { current with status = #Pending });
+        clearLease(captured.id);
+        if (current.kind == PitchSubPush.kind and not isFenced(captured.club) and not recipientFenced(captured.user) and
+          nativeRecipientAllowed(captured.user)) hintNativePitchPush(currentIndex, current.id);
+        wakeNativeSender<system>();
+        return #Ok(null);
+      };
       if (captured.kind == PitchSubPush.kind and not recipientAllowed(captured.user, captured.kind)) {
-        replace(currentIndex, { processing with status = #Failed }); clearLease(captured.id);
+        replace(currentIndex, { current with status = #Failed }); clearLease(captured.id);
         continue;
       };
       let eligible = device_tokens.filter(func d = d.user == captured.user and (d.platform == "android" or d.platform == "ios") and
@@ -2413,7 +2519,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (eligible.size() == 0) {
         let recorded = nativePushAttempts.filter(func a = a.notification_id == captured.id);
         let successful = recorded.size() > 0 and recorded.all(func a = a.status == "accepted" or a.status == "inactive");
-        replace(currentIndex, { processing with status = if (successful) #Delivered else #Failed }); clearLease(captured.id);
+        replace(currentIndex, { current with status = if (successful) #Delivered else #Failed }); clearLease(captured.id);
         continue;
       };
       let device = eligible[0];
@@ -2478,8 +2584,11 @@ persistent actor class Main(governorInit : Principal) = this {
         let authority = clubDomainCanister ?? return #Err("Club authority unavailable");
         let clubs : actor { read_has_club_membership : shared (Principal, Text) -> async Bool } = actor(authority.toText());
         permitted := await (with timeout = 10) clubs.read_has_club_membership(subject, captured.club);
+        if (clubDomainCanister != ?authority) return #Err("Club authority changed");
       };
-      if (nativePushWorker != ?sender or not ownsLease(id, sender) or get(id) != ?captured or isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
+      if (nativePushWorker != ?sender or not ownsLease(id, sender) or
+        not sameNativeSource(get(id) ?? return #Err("Notification removed"), captured) or
+        isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
       #Ok(permitted and recipientAllowed(captured.user, captured.kind))
     } finally { removalReceiver.leave(subject) }
   };
