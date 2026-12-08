@@ -227,6 +227,15 @@ serve(async (req) => {
       );
     }
 
+    if (notificationType === "mock_substitution_test") {
+      const { data: shared, error: ownershipError } = await supabase.from("fcm_tokens").select("user_id")
+        .in("token", tokens.map(token => token.token)).neq("user_id", userId).limit(1);
+      if (ownershipError || shared?.length) {
+        return new Response(JSON.stringify({ sent: 0, message: "Test device ownership could not be confirmed" }),
+          { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+      }
+    }
+
     console.log(`[FCM] Found ${tokens.length} FCM token(s)`);
 
     // Get access token

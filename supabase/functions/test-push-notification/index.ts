@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { outboundBlockedResponse } from "../_shared/outboundGuard.ts";
+import { personalSubstitutionDetails, mockSubstitutionTestKind, mockSubstitutionTestTitle } from "../_shared/mockSubstitutionTest.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -25,7 +26,38 @@ serve(async (req) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
 
-    const { delay, userId: targetUserId, email } = await req.json().catch(() => ({}));
+    const { delay, userId: targetUserId, email, mockSubstitution } = await req.json().catch(() => ({}));
+
+    if (mockSubstitution !== undefined) {
+      const reply = (data: object, status = 200) => new Response(JSON.stringify(data), {
+        status, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+      const personal = personalSubstitutionDetails(mockSubstitution);
+      if (!personal || targetUserId !== undefined || email !== undefined) return reply({ error: "Invalid personal substitution alert." }, 400);
+      const authorization = req.headers.get("Authorization");
+      if (!authorization) return reply({ error: "Sign in to send a test." }, 401);
+      const caller = createClient(supabaseUrl, supabaseAnonKey, { global: { headers: { Authorization: authorization } } });
+      const { data: { user }, error: authError } = await caller.auth.getUser();
+      if (authError || !user) return reply({ error: "Sign in to send a test." }, 401);
+
+      const service = createClient(supabaseUrl, supabaseServiceKey);
+      const dedupeKey = `${mockSubstitutionTestKind}:${user.id}:${personal.key}`;
+      const body = personal.body;
+      const { data: row, error: writeError } = await service.from("notifications").insert({
+        user_id: user.id, type: mockSubstitutionTestKind, message: `${mockSubstitutionTestTitle}: ${body}`,
+        is_read: false, skip_push: true, dedupe_key: dedupeKey,
+      }).select("id").single();
+      if (writeError?.code === "23505") return reply({ duplicate: true });
+      if (writeError || !row) return reply({ error: "The mock test couldn't be added to your inbox." }, 500);
+
+      const { data: push, error: pushError } = await service.functions.invoke("send-push-notification", {
+        body: {
+          userId: user.id, title: mockSubstitutionTestTitle, body, url: "/notifications",
+          notificationType: mockSubstitutionTestKind, notificationId: row.id,
+        },
+      });
+      return reply({ notificationId: row.id, pushSent: !pushError && Number(push?.sent) > 0 });
+    }
 
     let userId: string | null = null;
 

@@ -33,6 +33,28 @@ beforeEach(() => {
 });
 
 describe('pitch-board on-chain gaps', () => {
+  it('seals the personal window only for the caller and never fans it out on an older queue', async () => {
+    const move = { half: 1, time: 300, playerOut: { id: 'mock-1' }, playerIn: { id: 'mock-2' } };
+    const key = pitchSubAlertKey('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', move, true);
+    const names = 'Player off: Alex Smith · Player on: Jordan Lee';
+    const targets = [{ recipient: 'caller' }, { recipient: 'coach' }];
+    mocks.named.mockResolvedValueOnce({ Ok: { Targets: targets } }).mockResolvedValueOnce({ Ok: { Queued: 1n } });
+    mocks.seal.mockImplementationOnce(async readTargets => {
+      expect(await readTargets()).toEqual([targets[0]]);
+      return [];
+    });
+    await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, names)).resolves.toBe(1);
+    expect(mocks.seal.mock.calls[0].slice(1, 4)).toEqual(['club-g2', key, names]);
+
+    mocks.named.mockRejectedValue(new Error('has no update method pitch_sub_push'));
+    mocks.seal.mockResolvedValue([]);
+    await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, names)).rejects.toThrow('updated queue');
+    await expect(scheduleIcpSubAlerts('team-g2', null, 'caller', [{ key, dueMs: 1000, preview: names }]))
+      .rejects.toThrow('updated queue');
+    expect(mocks.fanOut).not.toHaveBeenCalled();
+    expect(mocks.schedule).not.toHaveBeenCalled();
+  });
+
   it('registers two simultaneous changes as one server alert using the open-board key', async () => {
     const key = pitchSubAlertKey('run', { half: 1, time: 300, playerOut: { id: 'a' }, playerIn: { id: 'b' } });
     await scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: 1000 }, { key, dueMs: 1000 }]);

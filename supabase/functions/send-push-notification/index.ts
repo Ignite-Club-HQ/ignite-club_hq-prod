@@ -517,6 +517,7 @@ function getPreferenceColumn(notificationType: string | undefined): string | nul
     'substitution': 'pitch_board_enabled',
     'substitution_alert': 'pitch_board_enabled',
     'pending_sub': 'pitch_board_enabled',
+    'mock_substitution_test': 'pitch_board_enabled',
     'game_started': 'pitch_board_enabled',
     'game_finished': 'pitch_board_enabled',
     'game_ended': 'pitch_board_enabled',
@@ -804,7 +805,7 @@ Deno.serve(async (req) => {
       );
     }
     
-    const { data: subscriptions, error: subError } = await supabase
+    const { data: registeredSubscriptions, error: subError } = await supabase
       .from('push_subscriptions')
       .select('*')
       .eq('user_id', userId);
@@ -818,6 +819,13 @@ Deno.serve(async (req) => {
       );
     }
     
+    let subscriptions = registeredSubscriptions;
+    if (notificationType === "mock_substitution_test" && subscriptions?.length) {
+      const { data: shared, error: ownershipError } = await supabase.from("push_subscriptions").select("user_id")
+        .in("endpoint", subscriptions.map(subscription => subscription.endpoint)).neq("user_id", userId).limit(1);
+      if (ownershipError || shared?.length) subscriptions = [];
+    }
+
     // If no web push subscriptions, just wait for FCM
     if (!subscriptions || subscriptions.length === 0) {
       console.log(`[PUSH] No web push subscriptions found for user ${userId}`);
