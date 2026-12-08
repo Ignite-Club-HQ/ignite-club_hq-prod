@@ -36,6 +36,7 @@ import {
 } from "./autoSubHelpers";
 import { acknowledgeHalftimePrompt, canShowHalftimePrompt, getHalftimePromptAckKey } from "./halftimePromptAck";
 import { notifyMyMockSubstitution, pitchSubAlertKey, shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
+import { syncIcpPitchSubSchedule } from "@/lib/icpPitchSubSchedule";
 import { describePitchSubWindow, isPersonalPitchWindow, pitchNotificationState } from '@/lib/pitchSubPreview';
 
 // Team ids are canister-generated as "team-<club_id>-<n>-<ns>" (see
@@ -135,6 +136,34 @@ const toServerAnchoredTimerState = (t: TimerState) => {
 
 export default function GlobalSubMonitor() {
   const user = useOptionalAuth()?.user ?? null;
+  useEffect(() => {
+    if (!user?.id || resolveAuthBackend() !== 'icp') return;
+    const sync = (clockJustSaved = false) => {
+      if ((!clockJustSaved && document.visibilityState === 'hidden') || (window as Window & { __pitchBoardMounted?: boolean }).__pitchBoardMounted) return;
+      const timer = loadTimerState();
+      if (!timer?.teamId) return;
+      const pitch = loadPitchState(timer.teamId);
+      if (pitch?.teamId !== timer.teamId || (timer.eventId && timer.eventId !== pitch.linkedEventId)) return;
+      void syncIcpPitchSubSchedule(user.id, pitch, timer, 'monitor');
+    };
+    const syncWhenVisible = () => sync();
+    const onGameStateChange = (event: Event) => {
+      const source = (event as CustomEvent<{ source?: string }>).detail?.source;
+      sync(source === 'timer' || source === 'timer-widget');
+    };
+    syncWhenVisible();
+    const interval = window.setInterval(syncWhenVisible, 5000);
+    document.addEventListener('visibilitychange', syncWhenVisible);
+    window.addEventListener('game-state-changed', onGameStateChange);
+    window.addEventListener('online', syncWhenVisible);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncWhenVisible);
+      window.removeEventListener('game-state-changed', onGameStateChange);
+      window.removeEventListener('online', syncWhenVisible);
+    };
+  }, [user?.id]);
+
   const { savePartialGameStats } = useGameStats();
   const { pitchBoardNotificationsEnabled } = usePitchBoardNotifications();
   const [pendingAutoSub, setPendingAutoSub] = useState<SubstitutionEvent | null>(null);

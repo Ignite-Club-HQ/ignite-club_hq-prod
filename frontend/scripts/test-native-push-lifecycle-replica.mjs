@@ -177,11 +177,15 @@ try {
   const pitchAlert = IDL.Record({ key: IDL.Text, due_ms: IDL.Nat64, sealed: IDL.Vec(sealed),
     players: IDL.Opt(IDL.Vec(IDL.Record({ off: IDL.Text, on: IDL.Text }))) });
   const targetType = IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text });
-  const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Queue: pitchAlert });
+  const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Previews: IDL.Vec(pitchAlert), Queue: pitchAlert });
   const pitchReply = IDL.Variant({ Ok: IDL.Variant({ Targets: IDL.Vec(targetType), Scheduled: IDL.Nat, Queued: IDL.Nat }), Err: IDL.Text });
   const previewRelayIdl = () => IDL.Service({
     pitch_relay: IDL.Func([IDL.Principal, IDL.Principal, pitchScope, IDL.Vec(IDL.Text), pitchAction], [pitchReply], []),
     set_pitch_preview_access: IDL.Func([IDL.Bool], [], []),
+    hold_membership: IDL.Func([], [], []),
+    set_membership_available: IDL.Func([IDL.Bool], [], []),
+    membership_held: IDL.Func([], [IDL.Bool], ['query']),
+    release_membership: IDL.Func([], [], []),
     targets: IDL.Func([IDL.Principal, IDL.Text], [IDL.Vec(IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text }))], []),
     send: IDL.Func([IDL.Principal, IDL.Text, IDL.Text, sealed], [IDL.Variant({ Ok: IDL.Nat16, Err: IDL.Text })], []),
   });
@@ -239,7 +243,13 @@ try {
   assert.ok('Err' in await relay({ Queue: { key: 'bad', due_ms: 0n, sealed: [attachment], players: [] } }));
   const pitchKey = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-300';
   const due = BigInt(await pic.getTime()) + 30_000n;
-  assert.deepEqual(ok(await relay({ Schedule: [{ key: pitchKey, due_ms: due, sealed: [attachment], players: pairs }] })), { Scheduled: 1n });
+  const scheduled = { key: pitchKey, due_ms: due, sealed: [], players: pairs };
+  const previewFor = { ...scheduled, sealed: [attachment] };
+  assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Previews: [{ ...previewFor, due_ms: due + 1000n }] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Previews: [previewFor] })), { Scheduled: 1n });
+  // Refreshing the schedule must keep the already attached preview.
+  assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
   l.setPrincipal(worker);
   empty(await l.reserve_native_push());
   await pic.advanceTime(41_000);
@@ -278,6 +288,31 @@ try {
   empty(await l.reserve_native_push());
   report.checks.push('Personal substitution has the usual push kind and retains the owner preview without reserving for an additional recipient');
 
+  const raceKey = pitchKey.replace('-300', '-310-self');
+  const raceId = `${raceKey}-${member.toText()}`;
+  assert.deepEqual(ok(await relay({ Queue: { ...personal, key: raceKey } })), { Queued: 1n });
+  await previewRelay.actor.hold_membership();
+  const signature = idlFactory({ IDL })._fields.find(([name]) => name === 'reserve_native_push')[1];
+  const pending = await pic.client.submitCall({ canisterId: live.canisterId, sender: worker, method: 'reserve_native_push',
+    payload: new Uint8Array(IDL.encode(signature.argTypes, [])) });
+  for (let n = 0; n < 80 && !await previewRelay.actor.membership_held(); n++) await pic.tick();
+  assert.equal(await previewRelay.actor.membership_held(), true);
+  l.setPrincipal(member);
+  ok(await l.mark_read(raceId));
+  await pic.advanceTime(1000);
+  ok(await l.register_device_token('android', 'member-current-phone', [publicKey], [`native-preview-v2:${auth}`]));
+  await previewRelay.actor.release_membership();
+  empty(IDL.decode(signature.retTypes, (await pic.client.awaitCall(pending)).body)[0]);
+  const [readNotice] = await l.get_notification(raceId);
+  assert.equal(readNotice.read, true);
+  l.setPrincipal(worker);
+  const retried = ok(await l.reserve_native_push())[0];
+  assert.equal(retried?.notification_id, raceId);
+  assert.deepEqual(retried.private_preview, [{ binding: raceKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(retried.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('reading the inbox and refreshing a device during authorization preserve the read flag and deliver exactly once');
+
   const revokedKey = pitchKey.replace('-300', '-600');
   await previewRelay.actor.set_pitch_preview_access(false);
   assert.deepEqual(ok(await relay({ Queue: { key: revokedKey, due_ms: due, sealed: [attachment], players: [] } })), { Queued: 1n });
@@ -309,7 +344,7 @@ try {
   assert.deepEqual(ok(await relay({ Schedule: [
     { key: futureKey, due_ms: currentMs + 30_000n, sealed: [], players: [] },
     { key: staleKey, due_ms: currentMs - 61_000n, sealed: [], players: [] },
-  ] })), { Scheduled: 2n });
+  ] })), { Scheduled: 1n });
   assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
   l.setPrincipal(member);
   assert.deepEqual(await l.get_notification(`${futureKey}-${member.toText()}`), []);
@@ -323,6 +358,9 @@ try {
     sealed: [attachment], players: pairs,
   };
   assert.deepEqual(ok(await relay({ Schedule: [upgradeWindow] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Schedule: [{ ...upgradeWindow,
+    key: pitchKey.replace('-300', '-306'), due_ms: BigInt(await pic.getTime()) - 61_000n,
+  }] })), { Scheduled: 0n }, 'A stale-only submission does not replace the pending schedule');
   ok(await l.upsert_preferences(member.toText(), { ...prefs, show_message_preview: true }));
   const pendingChatKey = 'preview-before-upgrade';
   assert.equal(ok(await previewRelay.actor.send(live.canisterId, pendingChatKey, member.toText(), attachment)), 1);
@@ -374,6 +412,32 @@ try {
   ok(await l.settle_native_push(expiredChat.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('chat previews still expire after five minutes while the alert remains deliverable');
+  l.setPrincipal(governor);
+  for (let n = 0; n < 210; n++) {
+    const id = `inbox-only-history-${n}`;
+    ok(await l.enqueue(id, member.toText(), 'app', 'schedule_refresh', 'Old inbox refresh', id));
+  }
+  const backlogKey = pitchKey.replace('-300', '-390-self');
+  assert.deepEqual(ok(await relay({ Queue: { ...personal, key: backlogKey } })), { Queued: 1n });
+  l.setPrincipal(worker);
+  const aheadOfBacklog = ok(await l.reserve_native_push())[0];
+  assert.equal(aheadOfBacklog?.notification_id, `${backlogKey}-${member.toText()}`,
+    'The first wake finds the new substitution beyond a full scan of inbox history');
+  assert.deepEqual(aheadOfBacklog.private_preview, [{ binding: backlogKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(aheadOfBacklog.receipt, 'accepted'));
+  report.checks.push('a due substitution reaches the first push scan past more than 200 older inbox rows');
+  const retryKey = pitchKey.replace('-300', '-391-self');
+  await previewRelay.actor.set_membership_available(false);
+  assert.deepEqual(ok(await relay({ Queue: { ...personal, key: retryKey } })), { Queued: 1n });
+  assert.ok('Err' in await l.reserve_native_push(), 'A failed permission read issues no provider receipt');
+  await pic.advanceTime(31_000);
+  await pic.tick(12);
+  await previewRelay.actor.set_membership_available(true);
+  const authorizedRetry = ok(await l.reserve_native_push())[0];
+  assert.equal(authorizedRetry?.notification_id, `${retryKey}-${member.toText()}`);
+  ok(await l.settle_native_push(authorizedRetry.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('a temporary push permission lookup failure gets a fresh reservation after backoff despite inbox history');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));
@@ -435,7 +499,7 @@ try {
       queue.setPrincipal(member);
       const cancelledDue = { key: 'pitch-sub-release-cancel-due', due_ms: BigInt(await policyReplica.getTime()) };
       const staleWindow = { key: 'pitch-sub-release-stale', due_ms: cancelledDue.due_ms - 60_001n };
-      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 3n);
+      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 2n);
       assert.equal(ok(await queue.schedule_pitch_sub_alerts(pitchTeam, 'none', [], pitchTeam, [], pitchMatch)), 0n);
       await policyReplica.advanceTime(10_001);
       for (let i = 0; i < 12; i += 1) await policyReplica.tick();
@@ -466,6 +530,76 @@ try {
       ok(await queue.settle_native_push(namedPush.receipt, 'accepted'));
       empty(await queue.reserve_native_push());
       report.checks.push('PROD named schedule replacement preserves one generic inbox row and an encrypted preview on the capable phone');
+      // The operator starts each half, then never calls into the app or board
+      // for either due window. The timer alone must enqueue both notices.
+      for (const half of [1, 2]) {
+        const start = BigInt(await policyReplica.getTime());
+        const windows = [15, 45].map(seconds => ({
+          key: `pitch-sub-23456789-1234-1234-1234-123456789abc-${half}-${seconds}-self`,
+          due_ms: start + BigInt(seconds * 1000), sealed: [], players: personalPairs,
+        }));
+        assert.deepEqual(ok(await productionRelay({ Schedule: windows })), { Scheduled: 2n });
+        assert.deepEqual(ok(await productionRelay({ Previews: windows.map(row => ({ ...row, sealed: [attachment] })) })),
+          { Scheduled: 2n });
+        for (const [index, window] of windows.entries()) {
+          await policyReplica.advanceTime(index === 0 ? 25_000 : 30_000);
+          for (let i = 0; i < 15; i++) await policyReplica.tick();
+          const push = ok(await queue.reserve_native_push())[0];
+          assert.equal(push?.notification_id, `${window.key}-${recipient}`, 'The server timer enqueues each closed-board window');
+          assert.deepEqual(push.private_preview, [{ binding: window.key, payload: attachment.payload }]);
+          ok(await queue.settle_native_push(push.receipt, 'accepted'));
+        }
+        empty(await queue.reserve_native_push());
+      }
+      report.checks.push('two mock windows in each half reach the inbox and native sender with no open-board producer');
+
+      const outageStart = BigInt(await policyReplica.getTime());
+      const outageDue = { key: namedWindow.key.replace('-300', '-330'), due_ms: outageStart + 5_000n,
+        sealed: [attachment], players: pairs };
+      const cancelledDuringOutage = { ...outageDue, key: outageDue.key.replace('-330', '-350'), due_ms: outageStart + 120_000n };
+      assert.deepEqual(ok(await productionRelay({ Schedule: [outageDue, cancelledDuringOutage] })), { Scheduled: 2n });
+      await pitchAuthority.actor.set_membership_available(false);
+      await policyReplica.advanceTime(16_000);
+      await policyReplica.tick(15);
+      assert.deepEqual(ok(await productionRelay({ Schedule: [] })), { Scheduled: 0n });
+      await policyReplica.advanceTime(65_000);
+      await policyReplica.tick(15);
+      const outageId = `${outageDue.key}-${recipient}`;
+      queue.setPrincipal(member);
+      assert.deepEqual(await queue.get_notification(outageId), []);
+      await pitchAuthority.actor.set_membership_available(true);
+      await policyReplica.advanceTime(12_000);
+      await policyReplica.tick(15);
+      const [recoveredOutageNotice] = await queue.get_notification(outageId);
+      assert.equal(recoveredOutageNotice?.id, outageId, 'A due window remains recoverable after more than a minute without audience authority');
+      queue.setPrincipal(worker);
+      const outagePush = ok(await queue.reserve_native_push())[0];
+      assert.equal(outagePush?.notification_id, outageId);
+      assert.deepEqual(outagePush.private_preview, [{ binding: outageDue.key, payload: attachment.payload }]);
+      ok(await queue.settle_native_push(outagePush.receipt, 'accepted'));
+      await policyReplica.advanceTime(40_000);
+      await policyReplica.tick(15);
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      assert.deepEqual(await queue.get_notification(`${cancelledDuringOutage.key}-${recipient}`), []);
+      report.checks.push('an authority outage over one minute preserves exactly one due notice and a pause still cancels the future window');
+
+      const expiresDuringOutage = { ...outageDue, key: outageDue.key.replace('-330', '-340'),
+        due_ms: BigInt(await policyReplica.getTime()) + 5_000n };
+      assert.deepEqual(ok(await productionRelay({ Schedule: [expiresDuringOutage] })), { Scheduled: 1n });
+      await pitchAuthority.actor.set_membership_available(false);
+      await policyReplica.advanceTime(196_000);
+      await policyReplica.tick(15);
+      await pitchAuthority.actor.set_membership_available(true);
+      await policyReplica.advanceTime(12_000);
+      await policyReplica.tick(15);
+      assert.deepEqual(await queue.get_notification(`${expiresDuringOutage.key}-${recipient}`), []);
+      queue.setPrincipal(worker);
+      empty(await queue.reserve_native_push());
+      report.checks.push('an expired window does not replay when authority returns after the three-minute delivery limit');
+
+
+
 
       queue.setPrincipal(governor);
       ok(await queue.set_club_domain_canister(clubAuthority));

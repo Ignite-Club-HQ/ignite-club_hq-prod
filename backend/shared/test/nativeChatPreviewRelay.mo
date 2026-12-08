@@ -1,4 +1,5 @@
 import Principal "mo:core/Principal";
+import Error "mo:core/Error";
 import Array "mo:core/Array";
 import Nat16 "mo:core/Nat16";
 import Preview "../NativeChatPreview";
@@ -10,12 +11,28 @@ persistent actor NativeChatPreviewRelay {
     scope == "preview-fixture"
   };
 
+  var membershipAvailable = true;
+  public shared func set_membership_available(available : Bool) : async () { membershipAvailable := available };
+
   public shared func read_pitch_notice_audience(subject : Principal, club : Text, board : Text, event_id : ?Text, users : [Text]) : async { #Ok : [Text]; #Err : Text } {
+    if (not membershipAvailable) return #Err("Fixture membership temporarily unavailable");
     if (not fixturePitchMember(subject, club) or board != "pitch-fixture-team" or event_id != ?"pitch-fixture-match") return #Err("Pitch Board access required");
     #Ok(users.filter(func user = user == subject.toText()))
   };
 
+  var membershipHeld = false;
+  var releaseMembership = true;
+  public shared func hold_membership() : async () { membershipHeld := false; releaseMembership := false };
+  public query func membership_held() : async Bool { membershipHeld and not releaseMembership };
+  public shared func release_membership() : async () { releaseMembership := true };
+  public shared func pulse() : async () {};
+
   public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
+    if (not membershipAvailable) throw Error.reject("Fixture membership temporarily unavailable");
+    if (not releaseMembership) {
+      membershipHeld := true;
+      while (not releaseMembership) { await NativeChatPreviewRelay.pulse() };
+    };
     club == "preview-fixture" or fixturePitchMember(subject, club)
   };
 

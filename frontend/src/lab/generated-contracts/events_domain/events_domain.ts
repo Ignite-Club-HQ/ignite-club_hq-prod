@@ -143,6 +143,9 @@ export type Request__1 = {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 };
 export interface EventRoster {
     guests: Array<EventGuest>;
@@ -8699,8 +8702,8 @@ function from_candid_vec_n95(value: Array<_EventGroupDuty>): Array<EventGroupDut
 function from_candid_vec_n98(value: Array<_RoleGrant>): Array<RoleGrant> {
     return value.map((x)=>from_candid_RoleGrant_n99(x));
 }
-function to_candid_Alert_n198(value: Alert): _Alert {
-    return to_candid_record_n199(value);
+function to_candid_Alert_n199(value: Alert): _Alert {
+    return to_candid_record_n200(value);
 }
 function to_candid_GamePlayerDetail_n239(value: GamePlayerDetail): _GamePlayerDetail {
     return to_candid_record_n240(value);
@@ -8804,7 +8807,7 @@ function to_candid_record_n195(value: {
         board: value.board
     };
 }
-function to_candid_record_n199(value: {
+function to_candid_record_n200(value: {
     key: string;
     sealed: Array<Sealed>;
     players?: Array<Players>;
@@ -9026,19 +9029,26 @@ function to_candid_variant_n197(value: {
 } | {
     __kind__: "Queue";
     Queue: Alert;
+} | {
+    __kind__: "Previews";
+    Previews: Array<Alert>;
 }): {
     Targets: null;
 } | {
     Schedule: Array<_Alert>;
 } | {
     Queue: _Alert;
+} | {
+    Previews: Array<_Alert>;
 } {
     return value.__kind__ === "Targets" ? {
         Targets: value.Targets
     } : value.__kind__ === "Schedule" ? {
-        Schedule: to_candid_vec_n200(value.Schedule)
+        Schedule: to_candid_vec_n198(value.Schedule)
     } : value.__kind__ === "Queue" ? {
-        Queue: to_candid_Alert_n198(value.Queue)
+        Queue: to_candid_Alert_n199(value.Queue)
+    } : value.__kind__ === "Previews" ? {
+        Previews: to_candid_vec_n198(value.Previews)
     } : value;
 }
 function to_candid_variant_n260(value: {
@@ -9058,8 +9068,8 @@ function to_candid_variant_n260(value: {
         mini_league_player: value.mini_league_player
     } : value;
 }
-function to_candid_vec_n200(value: Array<Alert>): Array<_Alert> {
-    return value.map((x)=>to_candid_Alert_n198(x));
+function to_candid_vec_n198(value: Array<Alert>): Array<_Alert> {
+    return value.map((x)=>to_candid_Alert_n199(x));
 }
 function to_candid_vec_n227(value: Array<GroupSpecInput>): Array<_GroupSpecInput> {
     return value.map((x)=>to_candid_GroupSpecInput_n228(x));

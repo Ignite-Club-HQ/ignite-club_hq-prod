@@ -6,7 +6,7 @@ import NativeChatPreview "./NativeChatPreview";
 module {
   public type Players = { off : Text; on : Text };
   public type Alert = { key : Text; due_ms : Nat64; sealed : [NativeChatPreview.Sealed]; players : ?[Players] };
-  public type Request = { #Targets; #Schedule : [Alert]; #Queue : Alert };
+  public type Request = { #Targets; #Schedule : [Alert]; #Previews : [Alert]; #Queue : Alert };
   public type Reply = { #Targets : [NativeChatPreview.Target]; #Scheduled : Nat; #Queued : Nat };
   public type Result = { #Ok : Reply; #Err : Text };
   public type Scope = { board : Text; club : Text; event : ?Text };

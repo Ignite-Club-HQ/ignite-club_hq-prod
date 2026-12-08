@@ -595,7 +595,8 @@ export interface Request {
 }
 export type Request__1 = { 'Targets' : null } |
   { 'Schedule' : Array<Alert> } |
-  { 'Queue' : Alert };
+  { 'Queue' : Alert } |
+  { 'Previews' : Array<Alert> };
 export type Result = { 'Ok' : Reply } |
   { 'Err' : string };
 export type ResultNat16 = { 'Ok' : number } |
