@@ -3850,6 +3850,20 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) }
   };
 
+  func groupPitchRecipients(groupId : Text, operator : Principal, membership : EventAudience.Membership) : [Text] {
+    let runner = operator.toText();
+    let assigned = BoardSync.dutyRecipients(eventGroupDuties, groupId);
+    let candidates = if (assigned.any(func user = user == runner)) assigned else assigned.concat([runner]);
+    candidates.filter(func id = membership.roles.any(func role = role.user.toText() == id))
+  };
+
+  func pitchSubsManager(eventId : ?Text, user : Text) : Bool {
+    switch eventId {
+      case (?match) duties.any(func row = row.event_id == match and row.account_id == user and Text.toLower(row.duty) == "subs manager");
+      case null false;
+    }
+  };
+
   // Match duties are the event_groups shown by MatchDutiesDialog, not the
   // mini-league's session setup duty/player IDs. Resolve recipients here.
   public shared ({ caller }) func notify_group_pitch(group_id : Text, action : Text, detail : Text, key : Text) : async { #Ok : Nat16; #Err : Text } {
@@ -3862,11 +3876,14 @@ persistent actor class Main(governorInit : Principal) = this {
       for (c in detail.chars()) { if (not ((c >= '0' and c <= '9') or c == '-')) return #Err("Invalid pitch detail") };
       let group = eventGroups.find(func(g) = g.id == group_id) ?? return #Err("Group not found");
       let event = events.find(func(e) = e.id == group.event_id) ?? return #Err("Event not found");
+      let membership = switch (await currentEventMembership(event.club_id)) {
+        case (#Ok(rows)) rows; case (#Err(reason)) return #Err(reason);
+      };
       if (not (await* canViewMatch(caller, event))) return #Err("Forbidden");
       let current = eventGroups.find(func(g) = g.id == group_id) ?? return #Err("Group not found");
       let latest = events.find(func(e) = e.id == current.event_id) ?? return #Err("Event not found");
-      if (removalReceiver.denied(caller) or groupFenced(group_id) or latest.deleted or latest.revision != event.revision or current.event_id != event.id or not canEditGroupState(caller, current)) return #Err("Forbidden");
-      let recipients = BoardSync.dutyRecipients(eventGroupDuties, group_id);
+      if (removalReceiver.denied(caller) or groupFenced(group_id) or latest.deleted or latest.cancelled or latest.revision != event.revision or current.event_id != event.id or not canEditGroupState(caller, current)) return #Err("Forbidden");
+      let recipients = groupPitchRecipients(group_id, caller, membership);
       if (recipients.size() == 0) return #Ok(0);
       let relayId = clubDomainCanister ?? return #Err("Club authority not configured");
       let relay : actor { relay_group_pitch_alert : shared ([Text], Text, Text, Text, Text, Text) -> async { #Ok : Nat16; #Err : Text } } = actor (relayId.toText());
@@ -3905,17 +3922,19 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not (await* canViewMatch(caller, match))) return null;
         let group = eventGroups.find(func g = g.id == id and g.event_id == match.id) ?? return null;
         if (groupFenced(id) or not canEditGroupState(caller, group)) return null;
-        users := users.concat(BoardSync.dutyRecipients(eventGroupDuties, id));
+        users := groupPitchRecipients(id, caller, membership);
       };
       case null {
         switch (event) {
           case (?row) { if (row.team_id != ?scope.board) return null };
           case null {};
         };
-        if (not (await boardAccess(caller, scope.club, scope.board, true))) return null;
+        let assigned = pitchSubsManager(scope.event, runner);
+        if (not (await boardAccess(caller, scope.club, scope.board, not assigned))) return null;
         let clubs : actor { read_pitch_notice_flags : shared (Text, Text) -> async ?{ coach : Bool; team_admin : Bool; subs_manager : Bool } } =
           actor(authority.toText());
         let flags = (await (with timeout = 8) clubs.read_pitch_notice_flags(scope.club, scope.board)) ?? return null;
+        if (assigned and not pitchSubsManager(scope.event, runner)) return null;
         users := users.concat(membership.roles.filter(func grant = grant.team_id == ?scope.board and
           ((flags.coach and grant.role == "coach") or (flags.team_admin and grant.role == "team_admin")))
           .map(func grant = grant.user.toText()));
