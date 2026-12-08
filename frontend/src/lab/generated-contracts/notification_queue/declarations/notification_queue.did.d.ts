@@ -13,6 +13,7 @@ import type { Principal } from '@icp-sdk/core/principal';
 export interface Alert {
   'key' : string,
   'sealed' : Array<Sealed>,
+  'players' : [] | [Array<Players>],
   'due_ms' : bigint,
 }
 export type ChatNotifyBatchResult = { 'Ok' : number } |
@@ -491,6 +492,7 @@ export interface Notification {
   'related_id' : [] | [string],
   'idempotency_key' : string,
 }
+export interface Players { 'on' : string, 'off' : string }
 export interface Preferences {
   'email_pitch_board_enabled' : boolean,
   'admin_enabled' : boolean,

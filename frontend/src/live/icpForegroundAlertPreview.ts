@@ -1,7 +1,7 @@
 import { formatMessagePreview } from '@/lib/messagePreview';
-import { isPersonalPitchKey, pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
+import { isPersonalPitchKey, maxPitchSubPairs, pitchNotificationPairs, pitchSubPreview, readPitchSubRelated } from '@/lib/pitchSubPreview';
 import { mockPlayerName } from '@/components/pitch/hooks/usePitchBoardMockPlayers';
-import { repairPitchPlaceholderNames, resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
+import { isPitchNameRef, repairPitchPlaceholderNames, resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
 import { readContentInScope } from './contentRouting';
 import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
@@ -64,14 +64,16 @@ export type IcpSubstitutionNotice = {
   created_at_ms: number | bigint;
 };
 
-/** A notice may outlive its board. Never resolve a name from a different match or plan run. */
+const pitchSlot = /^pitch-sub-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-([12])-(\d{1,5})(?:-self)?$/;
+
+/** Legacy notices can only be recovered against their exact saved plan run. */
 export function substitutionWindow(pitch: Record<string, unknown>, key: string): Substitution[] {
-  const slot = /^pitch-sub-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-([12])-(\d{1,5})(?:-self)?$/.exec(key);
+  const slot = pitchSlot.exec(key);
   const personal = isPersonalPitchKey(key);
   if (!slot || (!personal && pitch.mockMode === true) || pitch.subAlertRunId !== slot[1] || !Array.isArray(pitch.autoSubPlan)) return [];
   const matching = pitch.autoSubPlan.filter((sub: Substitution) => sub && sub.half === Number(slot[2]) &&
     Math.round(sub.time) === Number(slot[3]) && !sub.skipped);
-  return (personal ? matching : pitchNotificationPairs(matching)).slice(0, 4);
+  return (personal ? matching : pitchNotificationPairs(matching)).slice(0, maxPitchSubPairs);
 }
 
 async function substitutionPreview(contexts: readonly FeatureBackendContext[], account: string, alert: ForegroundAlert, active: () => void) {
@@ -84,39 +86,90 @@ async function substitutionPreview(contexts: readonly FeatureBackendContext[], a
   const row = await read(ctx) ?? (await Promise.all(otherQueues.map(read))).find(Boolean);
   active();
   if (row?.id !== alert.id || row.user !== account || row.kind !== alert.kind || !row.related_id[0]) return;
-  return readIcpSubstitutionNotice(ctx, row, active);
+  return readIcpSubstitutionNotice(ctx, row, active, 280);
 }
 
 /** Names are resolved only for the exact owned notice, from currently authorized board data. */
 export async function readIcpSubstitutionNotice(
-  ctx: FeatureBackendContext, row: IcpSubstitutionNotice, active: () => void,
+  ctx: FeatureBackendContext, row: IcpSubstitutionNotice, active: () => void, maxLength = Infinity,
 ) {
   active();
   if (row.kind !== 'pitch_board_substitution' || ctx.identity.getPrincipal().toText() !== row.user ||
       row.id !== `${row.idempotency_key}-${row.user}` || !row.related_id[0] || !row.club) return;
-  const age = Date.now() - Number(row.created_at_ms);
-  if (!Number.isFinite(age) || age > 5 * 60_000 || age < -60_000) return;
-  const [board, event, unexpected] = row.related_id[0].split('\u001f');
-  if (!board || unexpected !== undefined) return;
+  const createdAt = Number(row.created_at_ms);
+  if (!Number.isFinite(createdAt) || createdAt <= 0 || createdAt > Date.now() + 60_000) return;
+  const destination = readPitchSubRelated(row.related_id[0], row.idempotency_key);
+  if (!destination) return;
+  const { board, event, players } = destination;
   const groupId = board.startsWith('event-group-') ? board.slice('event-group-'.length) : undefined;
   const namespace = groupId === undefined ? '' : `pitch-${groupId}-`;
-  const prefix = namespace + 'pitch-sub-';
-  if (groupId === '' || !row.idempotency_key.startsWith(prefix)) return;
-  const { getLiveEventGroup, readLiveSharedBoardSnapshot } = await import('./features/events');
+  if (groupId === '' || !row.idempotency_key.startsWith(namespace)) return;
+  const key = row.idempotency_key.slice(namespace.length);
+  if (!pitchSlot.test(key)) return;
+  const { getLiveEventGroup, listLiveEvents, readLiveSharedBoardSnapshot } = await import('./features/events');
   active();
   const pairs = await readContentInScope(ctx, 'events', groupId ? { eventGroupId: groupId } : { teamId: board }, async owner => {
     active();
     let state: Record<string, unknown>;
+    let groupEvent: string | undefined;
     if (groupId) {
       const group = await getLiveEventGroup(owner, groupId);
-      if (!group?.pitch_state_json[0] || (event && event !== group.event_id)) return [];
-      state = JSON.parse(group.pitch_state_json[0]);
+      active();
+      if (!group || (event && event !== group.event_id)) return [];
+      groupEvent = group.event_id;
+      state = group.pitch_state_json[0] ? JSON.parse(group.pitch_state_json[0]) : {};
     } else {
       const snapshot = await readLiveSharedBoardSnapshot(owner, row.club, board);
-      if (!snapshot || (event && event !== snapshot.pitch.linkedEventId)) return [];
-      state = snapshot.pitch;
+      active();
+      if (!players && (!snapshot || (event && event !== snapshot.pitch.linkedEventId))) return [];
+      state = snapshot?.pitch ?? {};
     }
-    const matches = substitutionWindow(state, row.idempotency_key.slice(namespace.length));
+    if (players) {
+      const ids = [...new Set(players.flatMap(({ off, on }) => [off, on]))];
+      const roster = new Map((Array.isArray(state.players) ? state.players as SubPlayer[] : [])
+        .filter(player => player?.id).map(player => [player.id, player.name]));
+      const byId = new Map<string, string>();
+      const refs = new Map<string, string>();
+      for (const id of ids) {
+        const mock = isPersonalPitchKey(key) ? mockPlayerName(id) : undefined;
+        const saved = roster.get(id);
+        if (mock) byId.set(id, mock);
+        else if (isPitchNameRef(saved)) refs.set(id, saved);
+        else if (saved && !/^Player(?: \d+)?$/.test(saved)) byId.set(id, saved);
+        else if (!groupId) refs.set(id, `pitchname:${board}:${id}`);
+      }
+      if (refs.size) {
+        const { resolveLivePiiTextBatch } = await import('./features/vault');
+        active();
+        const names = await resolveLivePiiTextBatch(owner, [...new Set(refs.values())], 'name', 'Read substitution preview', 'Player names');
+        active();
+        for (const [id, ref] of refs) {
+          const name = names.get(ref);
+          if (name) byId.set(id, name);
+        }
+      }
+      if (groupEvent && ids.some(id => !byId.has(id))) {
+        active();
+        const events = await listLiveEvents(owner, row.club);
+        active();
+        const league = events.find(event => event.id === groupEvent)?.mini_league_id[0];
+        if (league) {
+          const { listLivePlayers } = await import('./features/miniLeagues');
+          const roster = await readContentInScope(ctx, 'mini_leagues', { miniLeagueId: league }, async leagueOwner => {
+            active();
+            return listLivePlayers(leagueOwner, league);
+          });
+          active();
+          for (const player of roster) {
+            if (ids.includes(player.id) && player.name && !byId.has(player.id)) byId.set(player.id, player.name);
+          }
+        }
+      }
+      return players.map(({ off, on }) => ({
+        playerOut: { name: byId.get(off) }, playerIn: { name: byId.get(on) },
+      }));
+    }
+    const matches = substitutionWindow(state, key);
     if (!matches.length) return [];
     const ids = new Set(matches.flatMap(pair => [pair.playerOut?.id, pair.playerIn?.id]).filter(Boolean));
     const roster = (Array.isArray(state.players) ? state.players as SubPlayer[] : [])
@@ -137,7 +190,7 @@ export async function readIcpSubstitutionNotice(
     });
   });
   active();
-  return pitchSubPreview(pairs, 280);
+  return pitchSubPreview(pairs, maxLength);
 }
 
 export async function resolveIcpForegroundAlert(

@@ -171,7 +171,8 @@ try {
 
   const sealed = IDL.Record({ recipient: IDL.Text, payload: IDL.Text, public_key: IDL.Text });
   const pitchScope = IDL.Record({ board: IDL.Text, club: IDL.Text, event: IDL.Opt(IDL.Text) });
-  const pitchAlert = IDL.Record({ key: IDL.Text, due_ms: IDL.Nat64, sealed: IDL.Vec(sealed) });
+  const pitchAlert = IDL.Record({ key: IDL.Text, due_ms: IDL.Nat64, sealed: IDL.Vec(sealed),
+    players: IDL.Opt(IDL.Vec(IDL.Record({ off: IDL.Text, on: IDL.Text }))) });
   const targetType = IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text });
   const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Queue: pitchAlert });
   const pitchReply = IDL.Variant({ Ok: IDL.Variant({ Targets: IDL.Vec(targetType), Scheduled: IDL.Nat, Queued: IDL.Nat }), Err: IDL.Text });
@@ -224,15 +225,17 @@ try {
   ok(await l.set_club_domain_canister(previewRelay.canisterId));
   l.setPrincipal(member);
   const scope = { board: 'team-test', club: 'preview-fixture', event: ['evt-fixture'] };
+  const pairs = [[{ off: 'roster-a', on: 'roster-b' }]];
+  const personalPairs = [[{ off: 'mock-1', on: 'mock-2' }]];
   const relay = action => previewRelay.actor.pitch_relay(live.canisterId, member, scope, [member.toText()], action);
   assert.ok('Err' in await l.relay_pitch_sub_push(member, scope, [member.toText()], { Targets: null }));
   assert.deepEqual(ok(await relay({ Targets: null })), { Targets: [] }, 'Old app must keep generic Android notifications');
   ok(await l.register_device_token('android', 'member-current-phone', [publicKey], [`native-preview-v2:${auth}`]));
   assert.deepEqual(ok(await relay({ Targets: null })), { Targets: [{ ...target, auth_secret: auth }] });
-  assert.ok('Err' in await relay({ Queue: { key: 'bad', due_ms: 0n, sealed: [attachment] } }));
+  assert.ok('Err' in await relay({ Queue: { key: 'bad', due_ms: 0n, sealed: [attachment], players: [] } }));
   const pitchKey = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-300';
   const due = BigInt(await pic.getTime()) + 30_000n;
-  assert.deepEqual(ok(await relay({ Schedule: [{ key: pitchKey, due_ms: due, sealed: [attachment] }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Schedule: [{ key: pitchKey, due_ms: due, sealed: [attachment], players: pairs }] })), { Scheduled: 1n });
   l.setPrincipal(worker);
   empty(await l.reserve_native_push());
   await pic.advanceTime(41_000);
@@ -241,14 +244,20 @@ try {
   assert.equal(sub.notification_id, `${pitchKey}-${member.toText()}`);
   assert.equal(sub.body, 'A planned substitution is due');
   assert.deepEqual(sub.private_preview, [{ binding: pitchKey, payload: attachment.payload }]);
+  assert.deepEqual(sub.related_id, [`${scope.board}\u001f${scope.event[0]}`]);
+  l.setPrincipal(member);
+  const [savedSub] = await l.get_notification(sub.notification_id);
+  assert.equal(savedSub.related_id[0], [scope.board, scope.event[0], 'sub-v1', 'roster-a', 'roster-b'].join('\u001f'));
+  l.setPrincipal(worker);
   ok(await l.settle_native_push(sub.receipt, 'accepted'));
-  assert.deepEqual(ok(await relay({ Queue: { key: pitchKey, due_ms: due, sealed: [attachment] } })), { Queued: 0n });
+  assert.deepEqual(ok(await relay({ Queue: { key: pitchKey, due_ms: due, sealed: [attachment], players: [] } })), { Queued: 0n });
 
   const personalKey = pitchKey.replace('-300', '-309-self');
   l.setPrincipal(stranger);
   ok(await l.register_device_token('ios', 'different-account-phone', [], []));
   const personal = { key: personalKey, due_ms: BigInt(await pic.getTime()),
-    sealed: [attachment, { ...attachment, recipient: stranger.toText() }] };
+    sealed: [attachment, { ...attachment, recipient: stranger.toText() }], players: personalPairs };
+  assert.ok('Err' in await relay({ Queue: { ...personal, key: pitchKey } }), 'Mock IDs are rejected for shared notices');
   assert.deepEqual(ok(await previewRelay.actor.pitch_relay(live.canisterId, member, scope,
     [member.toText(), stranger.toText()], { Queue: personal })), { Queued: 1n });
   assert.deepEqual(await l.get_notification(`${personalKey}-${stranger.toText()}`), []);
@@ -256,6 +265,10 @@ try {
   const personalPush = ok(await l.reserve_native_push())[0];
   assert.equal(personalPush.user, member.toText());
   assert.equal(personalPush.token, 'member-current-phone');
+  l.setPrincipal(member);
+  const [savedMock] = await l.get_notification(personalPush.notification_id);
+  assert.equal(savedMock.related_id[0], [scope.board, scope.event[0], 'sub-v1', 'mock-1', 'mock-2'].join('\u001f'));
+  l.setPrincipal(worker);
   assert.deepEqual(personalPush.private_preview, [{ binding: personalKey, payload: attachment.payload }]);
   ok(await l.settle_native_push(personalPush.receipt, 'accepted'));
   empty(await l.reserve_native_push());
@@ -263,7 +276,7 @@ try {
 
   const revokedKey = pitchKey.replace('-300', '-600');
   await previewRelay.actor.set_pitch_preview_access(false);
-  assert.deepEqual(ok(await relay({ Queue: { key: revokedKey, due_ms: due, sealed: [attachment] } })), { Queued: 1n });
+  assert.deepEqual(ok(await relay({ Queue: { key: revokedKey, due_ms: due, sealed: [attachment], players: [] } })), { Queued: 1n });
   const deniedPreview = ok(await l.reserve_native_push())[0];
   assert.deepEqual(deniedPreview.private_preview, [], 'Revoked board access keeps the background fallback generic');
   ok(await l.settle_native_push(deniedPreview.receipt, 'accepted'));
@@ -274,9 +287,9 @@ try {
   // still asleep. Replacing the schedule must queue it now, exactly once.
   const replaceKey = pitchKey.replace('-300', '-750');
   const currentMs = BigInt(await pic.getTime());
-  assert.deepEqual(ok(await relay({ Schedule: [{ key: replaceKey, due_ms: currentMs, sealed: [] }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Schedule: [{ key: replaceKey, due_ms: currentMs, sealed: [], players: [] }] })), { Scheduled: 1n });
   assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
-  assert.deepEqual(ok(await relay({ Queue: { key: replaceKey, due_ms: currentMs, sealed: [] } })), { Queued: 0n });
+  assert.deepEqual(ok(await relay({ Queue: { key: replaceKey, due_ms: currentMs, sealed: [], players: [] } })), { Queued: 0n });
   l.setPrincipal(member);
   const [replacedInboxRow] = await l.get_notification(`${replaceKey}-${member.toText()}`);
   assert.equal(replacedInboxRow?.kind, 'pitch_board_substitution');
@@ -290,8 +303,8 @@ try {
   const futureKey = replaceKey.replace('-750', '-760');
   const staleKey = replaceKey.replace('-750', '-770');
   assert.deepEqual(ok(await relay({ Schedule: [
-    { key: futureKey, due_ms: currentMs + 30_000n, sealed: [] },
-    { key: staleKey, due_ms: currentMs - 61_000n, sealed: [] },
+    { key: futureKey, due_ms: currentMs + 30_000n, sealed: [], players: [] },
+    { key: staleKey, due_ms: currentMs - 61_000n, sealed: [], players: [] },
   ] })), { Scheduled: 2n });
   assert.deepEqual(ok(await relay({ Schedule: [] })), { Scheduled: 0n });
   l.setPrincipal(member);
@@ -303,7 +316,7 @@ try {
   const upgradeWindow = {
     key: pitchKey.replace('-300', '-305'),
     due_ms: BigInt(await pic.getTime()) + 30_000n,
-    sealed: [attachment],
+    sealed: [attachment], players: pairs,
   };
   assert.deepEqual(ok(await relay({ Schedule: [upgradeWindow] })), { Scheduled: 1n });
   ok(await l.upsert_preferences(member.toText(), { ...prefs, show_message_preview: true }));
@@ -340,6 +353,13 @@ try {
   ok(await l.settle_native_push(afterUpgrade.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('a due substitution keeps its device-encrypted preview across a queue upgrade and is reserved once');
+  await pic.advanceTime(301_000);
+  await pic.tick(3);
+  l.setPrincipal(member);
+  const [laterSub] = await l.get_notification(afterUpgrade.notification_id);
+  assert.equal(laterSub.related_id[0], [scope.board, scope.event[0], 'sub-v1', 'roster-a', 'roster-b'].join('\u001f'));
+  l.setPrincipal(worker);
+  report.checks.push('the authorized inbox still has the exact pair after the native preview expires; worker routes exclude player references');
 
   const expiringChatKey = 'expiring-chat-preview';
   assert.equal(ok(await previewRelay.actor.send(live.canisterId, expiringChatKey, member.toText(), attachment)), 1);

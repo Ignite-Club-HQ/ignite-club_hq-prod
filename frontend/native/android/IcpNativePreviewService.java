@@ -79,6 +79,7 @@ public final class IcpNativePreviewService extends MessagingService {
             catch (SecurityException denied) { return; }
         }
         // A foreground WebView also receives the normal, content-free routing event.
+        routing.putString("native_preview_presented", "1");
         super.onMessageReceived(new RemoteMessage(routing));
     }
 

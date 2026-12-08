@@ -234,9 +234,11 @@ export const idlFactory = ({ IDL }) => {
     'event' : IDL.Opt(IDL.Text),
     'board' : IDL.Text,
   });
+  const Players = IDL.Record({ 'on' : IDL.Text, 'off' : IDL.Text });
   const Alert = IDL.Record({
     'key' : IDL.Text,
     'sealed' : IDL.Vec(Sealed),
+    'players' : IDL.Opt(IDL.Vec(Players)),
     'due_ms' : IDL.Nat64,
   });
   const Request__1 = IDL.Variant({

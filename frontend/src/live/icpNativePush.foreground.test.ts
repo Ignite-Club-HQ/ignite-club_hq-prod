@@ -143,3 +143,17 @@ it('passes only the public alert kind to the native presenter and clears the in-
   document.dispatchEvent(new Event('visibilitychange'));
   expect(state.removeToast).toHaveBeenCalledWith('toast-1');
 });
+
+it('refreshes the app after a native substitution without replacing the system preview', async () => {
+  const received = vi.fn();
+  window.addEventListener('ignite:icp-push-received', received);
+  try {
+    await initializeDevIcpNativePush('account-a', false);
+    const alert = notification();
+    state.firebase.get('notificationReceived')?.({ notification: { ...alert, data: {
+      ...alert.data, kind: 'pitch_board_substitution', native_preview_presented: '1',
+    } } });
+    expect(state.present).not.toHaveBeenCalled();
+    expect(received).toHaveBeenCalledOnce();
+  } finally { window.removeEventListener('ignite:icp-push-received', received); }
+});

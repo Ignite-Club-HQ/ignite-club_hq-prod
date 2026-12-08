@@ -4,12 +4,13 @@ import { retirePrivateProfileSession } from './privateProfileSession';
 import { readIcpSubstitutionNotice, resolveIcpForegroundAlert, substitutionWindow } from './icpForegroundAlertPreview';
 
 const mocks = vi.hoisted(() => ({
-  preferences: vi.fn(), notification: vi.fn(), dm: vi.fn(), thread: vi.fn(), board: vi.fn(), group: vi.fn(), names: vi.fn(),
+  preferences: vi.fn(), notification: vi.fn(), dm: vi.fn(), thread: vi.fn(), board: vi.fn(), group: vi.fn(), names: vi.fn(), events: vi.fn(), league: vi.fn(),
 }));
 vi.mock('./features/notifications', () => ({ getLiveNotification: mocks.notification, getLiveNotificationPreferences: mocks.preferences }));
 vi.mock('./privateChat/automaticSetup', () => ({ readEncryptedDmAlertMessage: mocks.dm }));
 vi.mock('./features/messaging', () => ({ readLiveMessageAlertPreview: mocks.thread }));
-vi.mock('./features/events', () => ({ getLiveEventGroup: mocks.group, readLiveSharedBoardSnapshot: mocks.board }));
+vi.mock('./features/events', () => ({ getLiveEventGroup: mocks.group, listLiveEvents: mocks.events, readLiveSharedBoardSnapshot: mocks.board }));
+vi.mock('./features/miniLeagues', () => ({ listLivePlayers: mocks.league }));
 vi.mock('./features/vault', () => ({ resolveLivePiiTextBatch: mocks.names }));
 vi.mock('./contentRouting', () => ({ readContentInScope: (ctx: unknown, _area: string, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
 
@@ -133,9 +134,9 @@ it('uses the saved roster for placeholders on the exact inbox substitution', asy
   expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
 });
 
-it('does not look up expired, mismatched or malformed inbox substitution rows', async () => {
+it('rejects future, mismatched and malformed inbox rows without reading board data', async () => {
   for (const bad of [
-    { ...notice(), created_at_ms: Date.now() - 301_000 },
+    { ...notice(), created_at_ms: Date.now() + 61_000 },
     { ...notice(), id: 'other-notification' },
     { ...notice(), user: 'another-account' },
     { ...notice(), related_id: ['event-group-other\u001fevt-1'] },
@@ -145,4 +146,56 @@ it('does not look up expired, mismatched or malformed inbox substitution rows', 
   }
   expect(mocks.board).not.toHaveBeenCalled();
   expect(mocks.group).not.toHaveBeenCalled();
+});
+
+it('recovers a legacy alert over an hour later from the exact saved run', async () => {
+  const row = { ...notice(), created_at_ms: Date.now() - 65 * 60_000 };
+  expect(await readIcpSubstitutionNotice(context, row, () => {}))
+    .toBe('Player off: Player A · Player on: Player B');
+});
+
+it('restores an older personal mock window even after clearing the plan and roster', async () => {
+  const key = subKey + '-self';
+  const row = { ...notice(), id: `${key}-account-a`, idempotency_key: key,
+    created_at_ms: Date.now() - 3_600_000, related_id: [['team-1', 'evt-1', 'sub-v1', 'mock-1', 'mock-2'].join('\u001f')] };
+  mocks.board.mockResolvedValue(null);
+  expect(await readIcpSubstitutionNotice(context, row, () => {}))
+    .toBe('Player off: Alex Smith · Player on: Jordan Lee');
+  expect(mocks.names).not.toHaveBeenCalled();
+  const shared = { ...row, id: subAlert.id, idempotency_key: subKey };
+  expect(await readIcpSubstitutionNotice(context, shared, () => {})).toBeUndefined();
+  mocks.board.mockRejectedValueOnce(new Error('Forbidden'));
+  await expect(readIcpSubstitutionNotice(context, row, () => {})).rejects.toThrow('Forbidden');
+});
+
+it('shows the scheduled team pair after relinking the board and changing the plan', async () => {
+  const off = 'pitchname:team-1:original-off';
+  const on = 'pitchname:team-1:original-on';
+  const row = { ...notice(), created_at_ms: Date.now() - 3_600_000,
+    related_id: [['team-1', 'evt-1', 'sub-v1', 'original-off', 'original-on'].join('\u001f')] };
+  mocks.board.mockResolvedValue({ pitch: { ...pitch, linkedEventId: 'evt-2', subAlertRunId: 'later-run' } });
+  mocks.names.mockResolvedValue(new Map([[off, 'Original Off'], [on, 'Original On']]));
+  expect(await readIcpSubstitutionNotice(context, row, () => {}))
+    .toBe('Player off: Original Off · Player on: Original On');
+  expect(mocks.names).toHaveBeenCalledWith(context, [off, on], 'name', 'Read substitution preview', 'Player names');
+});
+
+it('uses the authorized league roster for a scheduled group window after a reset', async () => {
+  const groupKey = `pitch-grp-1-${subKey}`;
+  const row = { ...notice(), id: `${groupKey}-account-a`, idempotency_key: groupKey,
+    related_id: [['event-group-grp-1', 'evt-1', 'sub-v1', 'league-off', 'league-on'].join('\u001f')] };
+  mocks.group.mockResolvedValue({ event_id: 'evt-1', pitch_state_json: [] });
+  mocks.events.mockResolvedValue([{ id: 'evt-other', mini_league_id: ['other'] }, { id: 'evt-1', mini_league_id: ['league-1'] }]);
+  mocks.league.mockResolvedValue([{ id: 'league-off', name: 'League Off' }, { id: 'league-on', name: 'League On' }]);
+  expect(await readIcpSubstitutionNotice(context, row, () => {})).toBe('Player off: League Off · Player on: League On');
+  expect(mocks.league).toHaveBeenCalledWith(context, 'league-1');
+});
+
+it('shows all of the simultaneous changes in the inbox, beyond the native preview length', async () => {
+  const refs = Array.from({ length: 6 }, (_, n) => [`out-${n}`, `in-${n}`]).flat();
+  const names = refs.map(id => ({ id, name: `Named Player With Long Full Name ${id}` }));
+  const row = { ...notice(), related_id: [['team-1', '', 'sub-v1', ...refs].join('\u001f')] };
+  mocks.board.mockResolvedValue({ pitch: { players: names } });
+  const description = await readIcpSubstitutionNotice(context, row, () => {});
+  for (const { name } of names) expect(description).toContain(name);
 });
