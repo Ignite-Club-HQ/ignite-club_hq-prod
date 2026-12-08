@@ -1,10 +1,14 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 vi.mock("@/hooks/useBlockedUsers", () => ({ useBlockedUsers: () => ({ isBlocked: () => false }) }));
-vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "me" } }) }));
+vi.mock("@/hooks/useAuth", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/hooks/useAuth")>(),
+  useAuth: () => ({ user: { id: "me" } }),
+}));
+vi.mock("@/live/features/messaging", () => ({ toggleLiveReaction: vi.fn() }));
 vi.mock("@/lib/scrollMessageIntoLowerThird", () => ({ scrollMessageIntoLowerThird: vi.fn() }));
 vi.mock("@/lib/haptics", () => ({ hapticImpactLight: vi.fn() }));
 vi.mock("./MessageContent", () => ({ MessageContent: ({ text }: { text: string }) => <span>{text}</span> }));
@@ -24,10 +28,7 @@ vi.mock("./ReadReceiptSheet", () => ({
 import { ChatMessage } from "./ChatMessage";
 import { GroupChatMessageRow } from "./GroupChatMessageRow";
 
-afterEach(() => vi.useRealTimers());
-
-it.each(["club", "group"] as const)("opens the exact sent %s message's receipts on touch with zero readers", (kind) => {
-  vi.useFakeTimers();
+it.each(["club", "group"] as const)("opens the exact sent %s message's receipts on touch with zero readers", async (kind) => {
   const client = new QueryClient();
   const id = "sent-message";
   const text = "Any readers yet?";
@@ -45,8 +46,8 @@ it.each(["club", "group"] as const)("opens the exact sent %s message's receipts 
   </MemoryRouter></QueryClientProvider>);
   const bubble = screen.getByText(text, { selector: ".chat-bubble-stable span" });
   fireEvent.touchStart(bubble, { touches: [{ clientX: 2, clientY: 3 }] });
-  act(() => vi.advanceTimersByTime(400));
+  const action = await screen.findByRole("button", { name: "Read by" });
   fireEvent.touchEnd(bubble);
-  fireEvent.click(screen.getByRole("button", { name: "Read by" }));
+  fireEvent.click(action);
   expect(screen.getByRole("dialog")).toHaveTextContent("Read receipts for thread/sent-message");
 });

@@ -56,6 +56,8 @@ interface Reaction {
   reaction_type: string;
 }
 
+const NO_REACTIONS: Reaction[] = [];
+
 interface ReplyToMessage {
   text: string;
   authorName: string | null;
@@ -133,7 +135,7 @@ function ChatMessageInner({
   timestamp,
   isOwn,
   isAdmin = false,
-  reactions = [],
+  reactions = NO_REACTIONS,
   currentUserId,
   messageType,
   queryKey,
