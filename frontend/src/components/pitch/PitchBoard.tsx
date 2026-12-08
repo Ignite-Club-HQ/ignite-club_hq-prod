@@ -56,7 +56,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
-import { pitchSubPreview } from '@/lib/pitchSubPreview';
+import { isPitchMockPlayer, pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
 import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
 import { usePitchSubAlertRun } from './hooks/usePitchSubAlertRun';
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -907,6 +907,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     teamSize,
     halftimePromptAckKey,
     rotateGkAtHalftime,
+    mockMode,
     onDueWindow: icp ? onDueSubWindow : undefined,
     pushToUndoHistoryRef: pushToUndoHistoryRef_autoSubs,
     runSubAnimationRef: runSubAnimationRef_autoSubs,
@@ -933,14 +934,13 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     const userId = user.id;
     const sync = () => {
       const timer = gameTimerRef.current;
-      if (!timer) return;
-      const running = timer.isRunning();
-      const elapsed = timer.getElapsedSeconds();
-      const half = timer.getCurrentHalf();
+      if (!timer && !mockMode) return;
+      const elapsed = timer?.getElapsedSeconds() ?? 0;
+      const half = timer?.getCurrentHalf();
       const now = Date.now();
       const windows = new Map<number, typeof autoSubPlan>();
-      if (autoSubActive && !autoSubPaused && running) {
-        for (const sub of autoSubPlanRef.current) {
+      if (autoSubActive && !autoSubPaused && timer?.isRunning()) {
+        for (const sub of pitchNotificationPairs(autoSubPlanRef.current, mockMode)) {
           if (sub.half !== half || sub.executed || sub.skipped || sub.time <= elapsed) continue;
           const time = Math.round(sub.time);
           const group = windows.get(time);
@@ -969,18 +969,20 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     sync();
     const interval = window.setInterval(sync, 5000);
     return () => window.clearInterval(interval);
-  }, [icp, authLoading, user?.id, readOnly, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow, subAlertRun]);
+  }, [icp, authLoading, user?.id, readOnly, mockMode, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow, subAlertRun]);
 
   // A window can be seen by the open board and the server timer. Both
   // use the same key. Only refresh the inbox after the queue acknowledges it.
   const notifiedSubSlots = useRef(new Set<string>());
   dueSubAlert.current = (moves) => {
-    if (!icp || authLoading || !user?.id || readOnly || !moves.length) return;
-    const key = pitchSubAlertKey(subAlertRun.current.id, moves[0]);
+    if (!icp || authLoading || !user?.id || readOnly) return;
+    const pairs = pitchNotificationPairs(moves, mockMode);
+    if (!pairs.length) return;
+    const key = pitchSubAlertKey(subAlertRun.current.id, pairs[0]);
     const slot = JSON.stringify([user.id, teamId, linkedEventId, key]);
     if (notifiedSubSlots.current.has(slot)) return;
     notifiedSubSlots.current.add(slot);
-    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves))
+    void notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(pairs))
       .then(() => invalidateNotificationSurfaces(queryClient))
       .catch(() => console.warn('Pitch-board reminder could not be confirmed'));
   };
@@ -1347,8 +1349,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       benchMoves: { player: Player; direction: "to-pitch" | "to-bench"; position?: PitchPosition }[];
     }
   ) => {
-    // Notify whenever formation changes (during setup or active game), skip only for read-only or finished games
-    if (!user?.id || readOnly || gameTimerRef.current?.isGameFinished()) return;
+    if (!user?.id || readOnly || mockMode || gameTimerRef.current?.isGameFinished()) return;
 
     if (resolveAuthBackend() === 'icp') {
       await notifyIcpFormationChange(changeType, detail);
@@ -1401,9 +1402,10 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       // Build detailed change description for notification body
       const changeParts: string[] = [];
       if (changeDetails) {
-        const benchExits = changeDetails.benchMoves.filter(m => m.direction === "to-bench");
-        const pitchEntries = changeDetails.benchMoves.filter(m => m.direction === "to-pitch");
-        const swaps = changeDetails.positionSwaps;
+        const benchMoves = changeDetails.benchMoves.filter(move => !isPitchMockPlayer(move.player.id));
+        const benchExits = benchMoves.filter(move => move.direction === "to-bench");
+        const pitchEntries = benchMoves.filter(move => move.direction === "to-pitch");
+        const swaps = changeDetails.positionSwaps.filter(swap => !isPitchMockPlayer(swap.player.id));
         
         if (benchExits.length > 0) {
           changeParts.push(`📤 Off: ${benchExits.map(m => m.player.name).join(", ")}`);
@@ -1451,7 +1453,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     } catch (e) {
       console.error("Failed to send formation change notification:", e);
     }
-  }, [user?.id, teamId, teamName, readOnly, linkedEventId, notifyIcpFormationChange]);
+  }, [user?.id, teamId, teamName, readOnly, mockMode, linkedEventId, notifyIcpFormationChange]);
 
   // applyFormationChange now lives in usePitchBoardLineup (declared at top).
 

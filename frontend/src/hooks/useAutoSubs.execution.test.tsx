@@ -1,6 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useAutoSubs } from "./useAutoSubs";
+import { playSubAlertBeep } from "@/components/pitch/GameTimer";
+import { triggerPitchCheck } from "@/lib/triggerPitchCheck";
 import type { GameTimerRef } from "@/components/pitch/GameTimer";
 import type { Player, SubstitutionEvent } from "@/components/pitch/types";
 
@@ -123,6 +125,29 @@ describe("open Pitch Board missed windows", () => {
 
 
 describe("clock-driven substitution notifications", () => {
+  it.each([
+    { mockMode: true, incomingId: "reserve" },
+    { mockMode: false, incomingId: "mock-2" },
+  ])("keeps a rehearsal prompt on the board without notifying ($mockMode, $incomingId)", ({ mockMode, incomingId }) => {
+    vi.mocked(playSubAlertBeep).mockClear();
+    vi.mocked(triggerPitchCheck).mockClear();
+    const incoming = { ...reserve, id: incomingId };
+    const move: SubstitutionEvent = { half: 1, time: 120, playerOut: defender, playerIn: incoming };
+    const { result } = renderHook(() => useAutoSubs({
+      initialPlan: [move], initialActive: true, teamSize: "3", rotateGkAtHalftime: false, mockMode,
+      playersRef: { current: [keeper, defender, incoming] }, setPlayers: vi.fn(),
+      pushToUndoHistoryRef: { current: null }, runSubAnimationRef: { current: null },
+      gameTimerRef: { current: {
+        getElapsedSeconds: () => 120, getCurrentHalf: () => 1,
+        getMinutesPerHalf: () => 10, isRunning: () => true, isGameFinished: () => false,
+      } as unknown as GameTimerRef },
+    }));
+    act(() => result.current.checkForDueSubs(120, 1));
+    expect(result.current.pendingAutoSub).toEqual(move);
+    expect(playSubAlertBeep).not.toHaveBeenCalled();
+    expect(triggerPitchCheck).not.toHaveBeenCalled();
+  });
+
   it("notifies only at the scheduled time even when the coach previewed the window early", () => {
     let elapsed = 100;
     const first: SubstitutionEvent = { half: 1, time: 120, playerOut: defender, playerIn: reserve };

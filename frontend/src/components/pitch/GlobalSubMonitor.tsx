@@ -34,6 +34,7 @@ import {
 } from "./autoSubHelpers";
 import { acknowledgeHalftimePrompt, canShowHalftimePrompt, getHalftimePromptAckKey } from "./halftimePromptAck";
 import { shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
+import { pitchNotificationPairs, pitchNotificationState } from '@/lib/pitchSubPreview';
 
 // Team ids are canister-generated as "team-<club_id>-<n>-<ns>" (see
 // live/features/events.ts clubIdFromTeamId); recovering the club id here lets
@@ -438,7 +439,7 @@ export default function GlobalSubMonitor() {
               team_id: teamId,
               ...(isServerAnchoredTimer ? {} : { timer_state: syncedTimerState as unknown as Json }),
 
-              pitch_state: pitchState as unknown as Json,
+              pitch_state: pitchNotificationState(pitchState) as unknown as Json,
               is_active: true,
               updated_at: new Date().toISOString(),
             })
@@ -508,7 +509,7 @@ export default function GlobalSubMonitor() {
       user_id: user.id,
       team_id: teamId,
       ...(isServerAnchoredTimer ? {} : { timer_state: syncedTimerState as unknown as Json }),
-      pitch_state: pitchState as unknown as Json,
+      pitch_state: pitchNotificationState(pitchState) as unknown as Json,
       is_active: true,
       updated_at: new Date().toISOString(),
       ...(isAtHalftime ? { last_sub_check_time: halfDurationSecs } : {}),
@@ -1011,13 +1012,15 @@ export default function GlobalSubMonitor() {
       }
 
       // The server owns push delivery. Refresh its plan without replaying older windows.
-      void (async () => {
-        await syncToDatabase();
-        await triggerImmediatePitchCheck("client-pending-sub-sync", subKey, {
-          teamId: timerState.teamId || pitchState.teamId || null,
-          message: "A planned substitution is due",
-        });
-      })();
+      if (pitchNotificationPairs(result.due, pitchState.mockMode).length) {
+        void (async () => {
+          await syncToDatabase();
+          await triggerImmediatePitchCheck("client-pending-sub-sync", subKey, {
+            teamId: timerState.teamId || pitchState.teamId || null,
+            message: "A planned substitution is due",
+          });
+        })();
+      }
     }
     if (isNewWindow || reopen) {
       setCurrentPlayers(result.state.players);

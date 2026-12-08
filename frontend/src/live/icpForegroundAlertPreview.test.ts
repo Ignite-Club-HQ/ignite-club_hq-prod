@@ -79,6 +79,18 @@ it('does not show private substitutions for another recipient or when the app is
   expect(mocks.dm).not.toHaveBeenCalled();
 });
 
+it('hides old mock substitution previews from the inbox and foreground alerts', async () => {
+  const mockPair = { ...pair, playerOut: { id: 'mock-1', name: 'Alex Smith' } };
+  mocks.board.mockResolvedValue({ pitch: { ...pitch, autoSubPlan: [mockPair] } });
+  expect(await readIcpSubstitutionNotice(context, notice(), () => {})).toBe('');
+  expect(await preview(subAlert)).toBeUndefined();
+
+  mocks.board.mockResolvedValue({ pitch: { ...pitch, autoSubPlan: [mockPair, pair] } });
+  expect(await preview(subAlert)).toEqual({ title: 'Sub due', description: 'Player off: Player A · Player on: Player B' });
+  mocks.board.mockResolvedValue({ pitch: { ...pitch, mockMode: true } });
+  expect(await preview(subAlert)).toBeUndefined();
+});
+
 it('unlocks only the matching group substitution names and hides unresolved references', async () => {
   const off = 'pitchname:event-group-grp-1:out';
   const on = 'pitchname:event-group-grp-1:in';

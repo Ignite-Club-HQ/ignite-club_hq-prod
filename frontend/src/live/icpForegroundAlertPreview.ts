@@ -1,5 +1,5 @@
 import { formatMessagePreview } from '@/lib/messagePreview';
-import { pitchSubPreview } from '@/lib/pitchSubPreview';
+import { pitchNotificationPairs, pitchSubPreview } from '@/lib/pitchSubPreview';
 import { repairPitchPlaceholderNames, resolveSharedPitchNames, sharedPitchNameRefs } from '@/lib/sharedPitchPrivacy';
 import { readContentInScope } from './contentRouting';
 import type { FeatureBackendContext } from './featureRouter';
@@ -66,9 +66,10 @@ export type IcpSubstitutionNotice = {
 /** A notice may outlive its board. Never resolve a name from a different match or plan run. */
 export function substitutionWindow(pitch: Record<string, unknown>, key: string): Substitution[] {
   const slot = /^pitch-sub-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})-([12])-(\d{1,5})$/.exec(key);
-  if (!slot || pitch.subAlertRunId !== slot[1] || !Array.isArray(pitch.autoSubPlan)) return [];
-  return pitch.autoSubPlan.filter((sub: Substitution) => sub && sub.half === Number(slot[2]) &&
-    Math.round(sub.time) === Number(slot[3]) && !sub.skipped).slice(0, 4);
+  if (!slot || pitch.mockMode === true || pitch.subAlertRunId !== slot[1] || !Array.isArray(pitch.autoSubPlan)) return [];
+  const matching = pitch.autoSubPlan.filter((sub: Substitution) => sub && sub.half === Number(slot[2]) &&
+    Math.round(sub.time) === Number(slot[3]) && !sub.skipped);
+  return pitchNotificationPairs(matching).slice(0, 4);
 }
 
 async function substitutionPreview(contexts: readonly FeatureBackendContext[], account: string, alert: ForegroundAlert, active: () => void) {
