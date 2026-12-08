@@ -2,21 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 
 const mocks = vi.hoisted(() => ({
-  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(), group: vi.fn(), groupClub: vi.fn(), named: vi.fn(), seal: vi.fn(),
+  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(), group: vi.fn(), groupClub: vi.fn(), named: vi.fn(), seal: vi.fn(), mockSub: vi.fn(), invoke: vi.fn(),
 }));
-vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: mocks.from } }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: mocks.from, functions: { invoke: mocks.invoke } } }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: mocks.route }));
 vi.mock('@/live/features/club', () => ({ getLiveTeamPlayerPositionsV2: mocks.positions, getLiveTeam: mocks.team }));
 vi.mock('@/components/pitch/hooks/livePitchNotifications', () => ({ livePitchRecipients: mocks.recipients }));
 vi.mock('@/live/features/notifications', () => ({ getLiveNotificationPreferences: mocks.preferences, fanOutLiveNotifications: mocks.fanOut }));
 vi.mock('@/live/domains', () => ({
-  connectLiveNotificationQueue: async () => ({ actor: { schedule_pitch_sub_alerts: mocks.schedule } }),
+  connectLiveNotificationQueue: async () => ({ actor: { schedule_pitch_sub_alerts: mocks.schedule, queue_my_mock_sub_test: mocks.mockSub } }),
   connectLiveEventsDomain: async () => ({ actor: { pitch_sub_push: mocks.named, read_account_read_event_group_club: mocks.groupClub } }),
 }));
 vi.mock('@/live/privateProfileSession', () => ({ capturePrivateProfileSession: () => () => undefined }));
 vi.mock('@/live/nativeChatPreview', () => ({ prepareNativeChatPreviews: mocks.seal }));
 vi.mock('@/live/features/events', () => ({ notifyLiveGroupPitch: mocks.groupNotify, getLiveEventGroup: mocks.group }));
-import { pitchPlayerPositionsQuery, readPitchNotificationPreference, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from './pitchBoardRepository';
+import { pitchPlayerPositionsQuery, readPitchNotificationPreference, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey, sendMyMockSubTest } from './pitchBoardRepository';
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -33,6 +33,21 @@ beforeEach(() => {
 });
 
 describe('pitch-board on-chain gaps', () => {
+  it('sends only mock player numbers through the caller-owned test endpoint', async () => {
+    mocks.mockSub.mockResolvedValue({ Ok: 'mine' });
+    await expect(sendMyMockSubTest(1, 8)).resolves.toEqual({ push: 'queued' });
+    expect(mocks.mockSub).toHaveBeenCalledExactlyOnceWith(1, 8);
+    expect(mocks.route.mock.calls[0][2]).toMatchObject({ shared: 'person', attempts: 1 });
+    expect(mocks.fanOut).not.toHaveBeenCalled();
+
+    mocks.route.mockImplementationOnce((_feature, branches) => branches.supabase());
+    mocks.invoke.mockResolvedValue({ data: { notificationId: 'mine', pushSent: false }, error: null });
+    await expect(sendMyMockSubTest(2, 3)).resolves.toEqual({ push: 'unconfirmed' });
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('test-push-notification', {
+      body: { mockSubstitution: { off: 2, on: 3 } },
+    });
+  });
+
   it('registers two simultaneous changes as one server alert using the open-board key', async () => {
     const key = pitchSubAlertKey('run', { half: 1, time: 300, playerOut: { id: 'a' }, playerIn: { id: 'b' } });
     await scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: 1000 }, { key, dueMs: 1000 }]);

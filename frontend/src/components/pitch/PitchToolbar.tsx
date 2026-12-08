@@ -650,6 +650,7 @@ function PitchToolbar({
               onOpenLineupPicker={onOpenLineupPicker}
               onOpenPositionEditor={onOpenPositionEditor}
               mockMode={mockMode}
+              autoSubPlan={autoSubPlan}
               onMockModeChange={onMockModeChange}
               readOnly={readOnly}
               gameInProgress={gameInProgress}
@@ -1013,6 +1014,7 @@ function PitchToolbar({
             onOpenLineupPicker={onOpenLineupPicker}
             onOpenPositionEditor={onOpenPositionEditor}
             mockMode={mockMode}
+            autoSubPlan={autoSubPlan}
             onMockModeChange={onMockModeChange}
             readOnly={readOnly}
             gameInProgress={gameInProgress}

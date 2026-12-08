@@ -17,6 +17,7 @@ import Cycles "mo:core/Cycles";
 import Array "mo:core/Array";
 import Blob "mo:core/Blob";
 import Nat "mo:core/Nat";
+import Nat8 "mo:core/Nat8";
 import Nat16 "mo:core/Nat16";
 import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
@@ -2250,9 +2251,8 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok
   };
 
-  // Caller-owned native test alert: queues one generic app-scope item for the
-  // caller only, through the normal fast-sender path. At most one per minute.
-  public shared ({ caller }) func queue_my_native_test_alert() : async { #Ok : Text; #Err : Text } {
+  // Personal test alerts share the regular test quota and native sender.
+  func queueNativeTest<system>(caller : Principal, body : Text, read : Bool) : async* { #Ok : Text; #Err : Text } {
     if (caller == Principal.anonymous()) return #Err("Sign in required");
     if (nativeSenderUrl() == null or nativePushWorker == null) return #Err("Fast sender not configured");
     let user = caller.toText();
@@ -2260,19 +2260,38 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
     try {
       await admitAccount(caller);
-      if (removalReceiver.denied(caller)) return #Err("Account unavailable");
+      if (removalReceiver.denied(caller) or recipientFenced(user)) return #Err("Account unavailable");
+      if (nativePushWorker == null or not nativeRecipientAllowed(user)) return #Err("Account not enabled for native alerts");
       let minute = Nat64.fromIntWrap(Time.now() / 60_000_000_000);
       let id = "native-test-" # user # "-" # minute.toText();
       if (get(id) != null) return #Err("A test alert was already queued this minute");
       let notification : Types.Notification = {
-        id; user; club = "app"; kind = "native_test"; body = "Test alert";
+        id; user; club = "app"; kind = "native_test"; body;
         idempotency_key = id; status = #Pending; attempts = 0; next_attempt_ms = 0;
-        read = true; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
+        read; related_id = null; created_at_ms = Nat64.fromIntWrap(Time.now() / 1_000_000);
       };
       items := items.concat([notification]);
       wakeNativeSender<system>();
       #Ok(id)
     } finally { removalReceiver.leave(caller) }
+  };
+
+  public shared ({ caller }) func queue_my_native_test_alert() : async { #Ok : Text; #Err : Text } {
+    await* queueNativeTest<system>(caller, "Test alert", true)
+  };
+
+  public shared ({ caller }) func queue_my_mock_sub_test(player_off : Nat8, player_on : Nat8) : async { #Ok : Text; #Err : Text } {
+    // Match the generated Pitch Board roster. Ingress carries no names or audience.
+    let names = ["Alex Smith", "Jordan Lee", "Casey Brown", "Taylor Wilson", "Morgan Davis",
+      "Riley Johnson", "Quinn Anderson", "Avery Thomas", "Cameron White", "Drew Martinez",
+      "Jamie Garcia", "Peyton Robinson", "Skyler Clark"];
+    let off = Nat8.toNat(player_off);
+    let on = Nat8.toNat(player_on);
+    if (off == 0 or on == 0 or off == on or off > names.size() or on > names.size()) {
+      return #Err("Choose two different mock players");
+    };
+    let body = "Mock substitution test\u{1F}Player off: " # names[off - 1] # " · Player on: " # names[on - 1];
+    await* queueNativeTest<system>(caller, body, false)
   };
 
   // Caller-owned outcome of one of the caller's own test alerts. Reveals only

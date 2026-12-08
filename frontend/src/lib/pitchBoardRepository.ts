@@ -54,6 +54,30 @@ export async function readPitchNotificationPreference(userId: string, icp: boole
   return data?.pitch_board_enabled ?? true;
 }
 
+export function sendMyMockSubTest(off: number, on: number) {
+  return withFeatureBackend<{ push: 'queued' | 'sent' | 'unconfirmed' }>('notifications', {
+    supabase: async () => {
+      const { data, error } = await supabase.functions.invoke('test-push-notification', {
+        body: { mockSubstitution: { off, on } },
+      });
+      if (error) {
+        const result = error.context instanceof Response ? await error.context.json().catch(() => null) : null;
+        throw new Error(result?.error ?? "The mock test couldn't be sent.");
+      }
+      if (data?.blocked) throw new Error('Test push is disabled in this environment.');
+      if (!data?.notificationId || typeof data.pushSent !== 'boolean') throw new Error("Named mock tests aren't available here yet.");
+      return { push: data.pushSent ? 'sent' : 'unconfirmed' };
+    },
+    icp: async ({ target, identity }) => {
+      const { connectLiveNotificationQueue } = await import('@/live/domains');
+      const { actor } = await connectLiveNotificationQueue(target, identity);
+      const result = await actor.queue_my_mock_sub_test(off, on);
+      if ('Err' in result) throw new Error(result.Err);
+      return { push: 'queued' };
+    },
+  }, writeOnce({ shared: 'person' as const }));
+}
+
 /** Sub-due alert from the open board to the runner and match staff (no child names). */
 export async function notifyIcpSubstitutionDue(
   teamId: string, eventId: string | null, userId: string, key: string, preview?: string,

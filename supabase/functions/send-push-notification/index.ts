@@ -804,7 +804,7 @@ Deno.serve(async (req) => {
       );
     }
     
-    const { data: subscriptions, error: subError } = await supabase
+    const { data: registeredSubscriptions, error: subError } = await supabase
       .from('push_subscriptions')
       .select('*')
       .eq('user_id', userId);
@@ -818,6 +818,13 @@ Deno.serve(async (req) => {
       );
     }
     
+    let subscriptions = registeredSubscriptions;
+    if (notificationType === "mock_substitution_test" && subscriptions?.length) {
+      const { data: shared, error: ownershipError } = await supabase.from("push_subscriptions").select("user_id")
+        .in("endpoint", subscriptions.map(subscription => subscription.endpoint)).neq("user_id", userId).limit(1);
+      if (ownershipError || shared?.length) subscriptions = [];
+    }
+
     // If no web push subscriptions, just wait for FCM
     if (!subscriptions || subscriptions.length === 0) {
       console.log(`[PUSH] No web push subscriptions found for user ${userId}`);

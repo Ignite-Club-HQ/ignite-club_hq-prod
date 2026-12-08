@@ -26,6 +26,7 @@ interface NotifRow {
 // Types that have no per-club entity — always keep regardless of active club.
 const GLOBAL_PASSTHROUGH = new Set<string>([
   "system_update",
+  "mock_substitution_test",
   "role_request",
   "role_request_approved",
   "role_request_denied",

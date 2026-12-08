@@ -402,6 +402,11 @@ type Main =
                            Err: text;
                            Ok: nat;
                          });
+   queue_my_mock_sub_test: (player_off: nat8, player_on: nat8) ->
+    (variant {
+       Err: text;
+       Ok: text;
+     });
    queue_my_native_test_alert: () -> (variant {
                                         Err: text;
                                         Ok: text;
