@@ -4,7 +4,8 @@ import Array "mo:core/Array";
 import NativeChatPreview "./NativeChatPreview";
 
 module {
-  public type Alert = { key : Text; due_ms : Nat64; sealed : [NativeChatPreview.Sealed] };
+  public type Players = { off : Text; on : Text };
+  public type Alert = { key : Text; due_ms : Nat64; sealed : [NativeChatPreview.Sealed]; players : ?[Players] };
   public type Request = { #Targets; #Schedule : [Alert]; #Queue : Alert };
   public type Reply = { #Targets : [NativeChatPreview.Target]; #Scheduled : Nat; #Queued : Nat };
   public type Result = { #Ok : Reply; #Err : Text };
@@ -27,6 +28,31 @@ module {
 
   public func related(scope : Scope) : Text {
     switch (scope.event) { case (?event) scope.board # "\u{001F}" # event; case null scope.board }
+  };
+
+  func playerId(id : Text, personal : Bool) : Bool {
+    id.size() > 0 and id.size() <= 128 and
+    (personal or not Text.startsWith(id, #text "mock-")) and id.chars().all(func c =
+      (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9') or
+      c == '-' or c == '_' or c == ':')
+  };
+
+  public func validPlayers(key : Text, players : [Players]) : Bool {
+    players.size() > 0 and players.size() <= 11 and players.values().all(func pair =
+      pair.off != pair.on and playerId(pair.off, isPersonal(key)) and playerId(pair.on, isPersonal(key)))
+  };
+
+  // Preserve the legacy route prefix. The opaque IDs are inbox metadata only.
+  public func inboxRelated(scope : Scope, players : [Players]) : Text {
+    let prefix = scope.board # "\u{001F}" # (scope.event ?? "") # "\u{001F}sub-v1";
+    players.foldLeft(prefix, func(prefix, pair) = prefix # "\u{001F}" # pair.off # "\u{001F}" # pair.on)
+  };
+
+  public func routeRelated(value : Text) : Text {
+    let parts = value.split(#char '\u{001F}');
+    let board = parts.next() ?? "";
+    let event = parts.next() ?? "";
+    if (event == "") board else board # "\u{001F}" # event
   };
 
   public func keyMatches(board : Text, key : Text) : Bool {

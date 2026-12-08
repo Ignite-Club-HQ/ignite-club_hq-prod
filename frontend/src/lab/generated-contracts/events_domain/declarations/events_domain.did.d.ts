@@ -23,6 +23,7 @@ export interface ActiveGame {
 export interface Alert {
   'key' : string,
   'sealed' : Array<Sealed>,
+  'players' : [] | [Array<Players>],
   'due_ms' : bigint,
 }
 export interface AssociationEvent {
@@ -1954,6 +1955,7 @@ export interface PlayerStatRow {
   'vice_count' : number,
   'ref_id' : string,
 }
+export interface Players { 'on' : string, 'off' : string }
 export interface PushReachability {
   'user' : Principal,
   'updated_at_ms' : bigint,

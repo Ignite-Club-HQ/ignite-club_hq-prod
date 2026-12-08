@@ -1641,7 +1641,8 @@ persistent actor class Main(governorInit : Principal) = this {
   // Every save replaces the board's whole list; an empty list cancels. The
   // alert carries no child names. Ids match the open-board fan-out
   // (key # "-" # user) so whichever fires first wins and the other is a no-op.
-  type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [{ key : Text; due_ms : Nat64 }] };
+  type ScheduledPitchAlert = { key : Text; due_ms : Nat64; players : ?[PitchSubPush.Players] };
+  type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [ScheduledPitchAlert] };
   let pitchSubAlerts : Map.Map<Text, PitchSubAlertBoard>;
 
   func prodPitchAudience(subject : Principal, club : Text, board : Text, event_id : ?Text, users : [Text]) : async { #Ok : [Text]; #Err : Text } {
@@ -1655,7 +1656,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
 
   // Keep the short-lived, device-encrypted attachment across upgrades with
-  // its schedule. The inbox row still contains only the generic notice.
+  // its schedule. The durable inbox uses opaque player IDs, never names.
   type PitchDevicePreview = {
     owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
   };
@@ -1714,6 +1715,10 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alert.key.size() > 200 or not PitchSubPush.keyMatches(scope.board, alert.key) or
         alert.due_ms > now + 3 * 60 * 60 * 1000 or alert.sealed.size() > NativeChatPreview.maxTargets or
         not alert.sealed.values().all(NativeChatPreview.valid)) return #Err("Invalid pitch alert");
+      switch (alert.players) {
+        case (?players) { if (not PitchSubPush.validPlayers(alert.key, players)) return #Err("Invalid substitution player references") };
+        case null {};
+      };
     };
     if (not queuedNow) {
       let previous = pitchSubAlerts.get(mapKey);
@@ -1760,9 +1765,13 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (queuedNow) {
       let alert = alerts[0];
+      let inboxRelated = switch (alert.players) {
+        case (?players) PitchSubPush.inboxRelated(scope, players);
+        case null related;
+      };
       var created = 0;
       for (user in PitchSubPush.recipients(alert.key, owner.toText(), users).values()) {
-        if (queuePitchSubAlert(alert.key, user, scope.club, related, now)) created += 1;
+        if (queuePitchSubAlert(alert.key, user, scope.club, inboxRelated, now)) created += 1;
       };
       if (created > 0) wakeNativeSender<system>();
       #Ok(#Queued(created))
@@ -1770,7 +1779,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alerts.size() == 0) ignore pitchSubAlerts.remove(mapKey)
       else pitchSubAlerts.add(mapKey, {
         owner = owner.toText(); club = scope.club; users; related;
-        alerts = alerts.map(func alert = { key = alert.key; due_ms = alert.due_ms })
+        alerts = alerts.map(func alert = { key = alert.key; due_ms = alert.due_ms; players = alert.players })
       });
       #Ok(#Scheduled(alerts.size()))
     }
@@ -1860,12 +1869,12 @@ persistent actor class Main(governorInit : Principal) = this {
       if (pitchSubAlerts.get(mapKey) != previous or isFenced(club) or removalReceiver.denied(caller)) {
         return #Err("Pitch Board schedule changed");
       };
-      pitchSubAlerts.add(mapKey, { owner; club; users; related = destination; alerts });
+      pitchSubAlerts.add(mapKey, { owner; club; users; related = destination;
+        alerts = alerts.map(func alert = { alert with players = null }) });
       #Ok(alerts.size())
     } finally { removalReceiver.leave(caller) };
   };
 
-  type ScheduledPitchAlert = { key : Text; due_ms : Nat64 };
   transient let pitchSubGraceMs : Nat64 = 60_000;
 
   func freshDuePitchAlerts(entry : PitchSubAlertBoard, now : Nat64) : [ScheduledPitchAlert] {
@@ -1891,18 +1900,12 @@ persistent actor class Main(governorInit : Principal) = this {
       else ?entry.related;
     var created = false;
     for (alert in due.values()) {
+      let inboxRelated = switch (alert.players) {
+        case (?players) PitchSubPush.inboxRelated({ board; club = entry.club; event = linked }, players);
+        case null related ?? "";
+      };
       for (user in PitchSubPush.recipients(alert.key, entry.owner, recipients).values()) {
-        let id = alert.key # "-" # user;
-        if (not recipientFenced(user) and recipientAllowed(user, "pitch_board_substitution") and get(id) == null) {
-          items := items.concat([{
-            id; user; club = entry.club; kind = "pitch_board_substitution";
-            body = "A planned substitution is due"; idempotency_key = alert.key;
-            status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
-            related_id = related;
-            created_at_ms = now;
-          } : Types.Notification]);
-          created := true;
-        };
+        if (queuePitchSubAlert(alert.key, user, entry.club, inboxRelated, now)) created := true;
       };
     };
     if (created) wakeNativeSender<system>();
@@ -2589,7 +2592,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let previewKey = PitchSubPush.previewKey(captured.idempotency_key, captured.user);
       let pitchPreview = if (captured.kind == PitchSubPush.kind) (do ? {
         let preview = pitchSubPreviews.get(previewKey)!;
-        let related = captured.related_id!;
+        let related = PitchSubPush.routeRelated(captured.related_id!);
         if (preview.scope.club != captured.club or
           (related != preview.scope.board and related != PitchSubPush.related(preview.scope)) or
           preview.expires <= now or not preview.rows.any(func row = row.recipient == captured.user)) null!;
@@ -2653,7 +2656,11 @@ persistent actor class Main(governorInit : Principal) = this {
       nativePushAttempts := nativePushAttempts.concat([{ receipt; notification_id = captured.id; user = device.user; token = device.token; platform = device.platform; device_stamp = device.updated_at_ms; worker = caller; status = "sending" }]);
       let related_id = switch (checkedPitchPreview) {
         case (?pitch) ?PitchSubPush.related(pitch.scope);
-        case null captured.related_id;
+        case null {
+          if (captured.kind == PitchSubPush.kind) {
+            switch (captured.related_id) { case (?value) ?PitchSubPush.routeRelated(value); case null null }
+          } else captured.related_id
+        };
       };
       return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id; scope = captured.club; key = captured.idempotency_key; body = if (openCloudProdNativeQueue and isChatKind(captured.kind)) {
         // G2 uses a generic message preview because the governing setting is on G1.

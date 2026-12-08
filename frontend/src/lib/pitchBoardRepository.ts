@@ -3,7 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { withFeatureBackend, type FeatureBackendContext } from '@/live/featureRouter';
 import { writeOnce } from '@/live/clubScope';
 import type { PitchPosition } from '@/components/pitch/PositionBadge';
-import { isPersonalPitchKey } from './pitchSubPreview';
+import { isPersonalPitchKey, type PitchSubPlayers } from './pitchSubPreview';
 
 const positions: readonly string[] = ['GK', 'DEF', 'MID', 'FWD'];
 const canonicalPositions = (values: string[]) => values.filter(
@@ -57,15 +57,15 @@ export async function readPitchNotificationPreference(userId: string, icp: boole
 
 /** Sub-due alert from the open board to the runner and match staff (no child names). */
 export async function notifyIcpSubstitutionDue(
-  teamId: string, eventId: string | null, userId: string, key: string, preview?: string,
+  teamId: string, eventId: string | null, userId: string, key: string, preview?: string, players?: PitchSubPlayers[],
 ) {
   return withFeatureBackend('membership', {
     supabase: async () => { throw new Error('ICP substitution reminder required'); },
     icp: async ctx => {
       const caller = ctx.identity?.getPrincipal().toText();
       if (!caller || caller !== userId.replace(/^principal:/, '')) throw new Error('Pitch-board account changed');
-      if (preview !== undefined) {
-        const count = await withNamedSubAlerts(ctx, teamId, eventId, [{ key, dueMs: Date.now(), preview }], true);
+      if (preview !== undefined || players?.length) {
+        const count = await withNamedSubAlerts(ctx, teamId, eventId, [{ key, dueMs: Date.now(), preview, players }], true);
         if (count !== undefined) return count;
       }
       if (isPersonalPitchKey(key)) throw new Error('Personal Pitch Board alerts require the updated queue');
@@ -102,7 +102,7 @@ export async function scheduleIcpSubAlerts(
     icp: async ctx => {
       const caller = ctx.identity?.getPrincipal().toText();
       if (!caller || caller !== userId.replace(/^principal:/, '')) throw new Error('Pitch-board account changed');
-      if (alerts.length === 0 || alerts.some(alert => alert.preview !== undefined)) {
+      if (alerts.length === 0 || alerts.some(alert => alert.preview !== undefined || alert.players?.length)) {
         const count = await withNamedSubAlerts(ctx, teamId, eventId, alerts, false);
         if (count !== undefined) return count;
       }
@@ -135,7 +135,7 @@ export async function scheduleIcpSubAlerts(
   }, writeOnce(teamId.startsWith('event-group-') ? { eventGroupId: teamId.slice('event-group-'.length) } : { teamId }));
 }
 
-type SubAlert = { key: string; dueMs: number; preview?: string };
+type SubAlert = { key: string; dueMs: number; preview?: string; players?: PitchSubPlayers[] };
 function placedSubKey(board: string, key: string) {
   return board.startsWith('event-group-') ? `pitch-${board.slice('event-group-'.length)}-${key}` : key;
 }
@@ -195,7 +195,8 @@ async function withNamedSubAlerts(
         () => isPersonalPitchKey(key) ? targets.then(devices => devices.filter(device => device.recipient === ctx.identity.getPrincipal().toText())) : targets,
         club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
       ) : [];
-      return { key, due_ms: BigInt(due), sealed };
+      const players: [] | [PitchSubPlayers[]] = alert.players?.length ? [alert.players] : [];
+      return { key, due_ms: BigInt(due), sealed, players };
     }));
     active();
     const result = await actor.pitch_sub_push(scope, immediate ? { Queue: rows[0] } : { Schedule: rows });
