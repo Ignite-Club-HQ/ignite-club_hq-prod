@@ -1705,9 +1705,10 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
     let mapKey = owner.toText() # "|" # scope.board;
-    let (alerts, queuedNow) = switch (request) {
-      case (#Schedule(rows)) (rows, false);
-      case (#Queue(row)) ([row], true);
+    let (alerts, queuedNow, previewOnly) = switch (request) {
+      case (#Schedule(rows)) (rows, false, false);
+      case (#Previews(rows)) (rows, false, true);
+      case (#Queue(row)) ([row], true, false);
       case (#Targets) return #Err("Invalid pitch alert request");
     };
     if (alerts.size() > 30) return #Err("Too many pitch alerts");
@@ -1719,6 +1720,17 @@ persistent actor class Main(governorInit : Principal) = this {
         case (?players) { if (not PitchSubPush.validPlayers(alert.key, players)) return #Err("Invalid substitution player references") };
         case null {};
       };
+    };
+    if (previewOnly) {
+      let pending = pitchSubAlerts.get(mapKey) ?? return #Ok(#Scheduled(0));
+      if (pending.club != scope.club or pending.related != related) return #Ok(#Scheduled(0));
+      var attached = 0;
+      for (alert in alerts.values()) {
+        if (alert.due_ms > now and pending.alerts.any(func row =
+          row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players) and
+          storePitchDevicePreview(owner, scope, users, alert, alert.due_ms)) attached += 1;
+      };
+      return #Ok(#Scheduled(attached));
     };
     if (not queuedNow) {
       let previous = pitchSubAlerts.get(mapKey);
@@ -1737,6 +1749,8 @@ persistent actor class Main(governorInit : Principal) = this {
           if (pitchSubAlerts.get(mapKey) != previous or clubDomainCanister != ?caller or
             removalReceiver.denied(owner) or isFenced(scope.club)) return #Err("Pitch Board schedule changed");
           for (alert in prior.alerts.values()) {
+            if (prior.related == related and prior.club == scope.club and alerts.any(func row =
+              row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players)) continue;
             let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
             switch (pitchSubPreviews.get(previewKey)) {
               case (?preview) {
@@ -1753,15 +1767,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     for (alert in alerts.values()) {
-      if (alert.key.size() <= 128 and pitchSubPreviews.size() < 512) {
-        let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
-        let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
-        let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
-        if (rows.size() > 0 and pitchSubPreviews.get(previewKey) == null) {
-          let expiry = (if (queuedNow) now else alert.due_ms) + 300_000;
-          pitchSubPreviews.add(previewKey, { owner; scope; expires = expiry; rows });
-        };
-      };
+      ignore storePitchDevicePreview(owner, scope, users, alert, if (queuedNow) now else alert.due_ms);
     };
     if (queuedNow) {
       let alert = alerts[0];
@@ -1783,6 +1789,16 @@ persistent actor class Main(governorInit : Principal) = this {
       });
       #Ok(#Scheduled(alerts.size()))
     }
+  };
+
+  func storePitchDevicePreview(owner : Principal, scope : PitchSubPush.Scope, users : [Text], alert : PitchSubPush.Alert, due : Nat64) : Bool {
+    if (alert.sealed.size() == 0 or alert.key.size() > 128 or pitchSubPreviews.size() >= 512) return false;
+    let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
+    let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
+    let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+    if (rows.size() == 0 or pitchSubPreviews.get(previewKey) != null) return false;
+    pitchSubPreviews.add(previewKey, { owner; scope; expires = due + 300_000; rows });
+    true
   };
 
   func queuePitchSubAlert(key : Text, user : Text, club : Text, related : Text, now : Nat64) : Bool {
@@ -2533,6 +2549,11 @@ persistent actor class Main(governorInit : Principal) = this {
     UpdateReminderAccess.matchesDevice(target, device.platform, version)
   };
 
+  func sameNativeSource(left : Types.Notification, right : Types.Notification) : Bool {
+    // Reading the inbox changes presentation state without changing delivery authority.
+    { left with read = right.read } == right
+  };
+
   public shared ({ caller }) func reserve_native_push() : async { #Ok : ?NativeReservation; #Err : Text } {
     if (nativePushWorker != ?caller or caller == Principal.anonymous()) return #Err("Native sender required");
     if (nativeSenderUrl() == null) return #Err("Native push queue only");
@@ -2577,15 +2598,17 @@ persistent actor class Main(governorInit : Principal) = this {
           // Authorization failed before a device reservation or provider send.
           // Release this claim so a transient authority failure can recover.
           let pendingIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-          if (items[pendingIndex] != processing) return #Err("Notification changed");
-          replace(pendingIndex, { processing with status = #Pending; next_attempt_ms = now + 30_000 });
+          let pending = items[pendingIndex];
+          if (not sameNativeSource(pending, processing)) return #Err("Notification changed");
+          replace(pendingIndex, { pending with status = #Pending; next_attempt_ms = now + 30_000 });
           clearLease(captured.id);
           return #Err("Delivery permission temporarily unavailable")
         };
         case (#Ok(false)) {
           let deniedIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-          if (items[deniedIndex] != processing) return #Err("Notification changed");
-          replace(deniedIndex, { processing with status = #Failed }); clearLease(captured.id); continue
+          let denied = items[deniedIndex];
+          if (not sameNativeSource(denied, processing)) return #Err("Notification changed");
+          replace(deniedIndex, { denied with status = #Failed }); clearLease(captured.id); continue
         };
         case (#Ok(true)) {};
       };
@@ -2618,11 +2641,19 @@ persistent actor class Main(governorInit : Principal) = this {
       if (nativePushWorker != ?caller or not ownsLease(captured.id, caller)) return #Err("Sender authority changed");
       // Re-check after all awaits, then reserve atomically without another await.
       let currentIndex = findIndex(captured.id) ?? return #Err("Notification removed");
-      if (nativePushWorker != ?caller or not ownsLease(captured.id, caller) or items[currentIndex] != processing or
-        isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user) or
-        device_tokens.filter(func d = d.user == captured.user) != devicesBefore) return #Err("Notification or device changed; source held");
+      let current = items[currentIndex];
+      if (nativePushWorker != ?caller or not ownsLease(captured.id, caller) or not sameNativeSource(current, processing))
+        return #Err("Notification changed; source held");
+      if (isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user) or
+        device_tokens.filter(func d = d.user == captured.user) != devicesBefore) {
+        // This attempt has never reserved a device or reached the provider.
+        replace(currentIndex, { current with status = #Pending });
+        clearLease(captured.id);
+        wakeNativeSender<system>();
+        continue;
+      };
       if (captured.kind == PitchSubPush.kind and not recipientAllowed(captured.user, captured.kind)) {
-        replace(currentIndex, { processing with status = #Failed }); clearLease(captured.id);
+        replace(currentIndex, { current with status = #Failed }); clearLease(captured.id);
         continue;
       };
       let eligible = device_tokens.filter(func d = nativeDeviceMatchesNotice(captured, d) and
@@ -2631,7 +2662,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (eligible.size() == 0) {
         let recorded = nativePushAttempts.filter(func a = a.notification_id == captured.id);
         let successful = recorded.size() > 0 and recorded.all(func a = a.status == "accepted" or a.status == "inactive");
-        replace(currentIndex, { processing with status = if (successful) #Delivered else #Failed }); clearLease(captured.id);
+        replace(currentIndex, { current with status = if (successful) #Delivered else #Failed }); clearLease(captured.id);
         continue;
       };
       let device = eligible[0];
@@ -2723,13 +2754,17 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         if (clubDomainCanister != ?authority) return #Err("Club authority changed");
       };
-      if (nativePushWorker != ?sender or not ownsLease(id, sender) or get(id) != ?captured or isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
+      if (nativePushWorker != ?sender or not ownsLease(id, sender) or
+        not sameNativeSource(get(id) ?? return #Err("Notification removed"), captured) or
+        isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
       if (not permitted) return #Ok(false);
       let allowed = if (openCloudProdNativeQueue) {
         try { (await usersWithPreferences([captured.user], captured.kind)).size() != 0 }
         catch (_) { return #Err("Notification preferences unavailable") }
       } else recipientAllowed(captured.user, captured.kind);
-      if (nativePushWorker != ?sender or not ownsLease(id, sender) or get(id) != ?captured or isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
+      if (nativePushWorker != ?sender or not ownsLease(id, sender) or
+        not sameNativeSource(get(id) ?? return #Err("Notification removed"), captured) or
+        isFenced(captured.club) or removalReceiver.denied(subject)) return #Err("Delivery changed");
       #Ok(allowed and recipientAllowed(captured.user, captured.kind))
     } finally { removalReceiver.leave(subject) }
   };

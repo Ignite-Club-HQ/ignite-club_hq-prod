@@ -57,7 +57,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
 import { describePitchSubWindow, isPersonalPitchWindow, isPitchMockPlayer, pitchSubPlayerReferences } from '@/lib/pitchSubPreview';
-import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, notifyMyMockSubstitution, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
+import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, notifyMyMockSubstitution, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
+import { syncIcpPitchSubSchedule } from "@/lib/icpPitchSubSchedule";
 import { usePitchSubAlertRun } from './hooks/usePitchSubAlertRun';
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -922,56 +923,30 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   // when the projected times change (pause, resume, half change, plan edit).
   // The queue applies the preference of each recipient, including the runner.
   const describeSubWindow = useCallback((moves: SubstitutionEvent[]) => describePitchSubWindow(moves, playersRef.current), []);
-  const autoSubPlanRef = useRef(autoSubPlan);
-  autoSubPlanRef.current = autoSubPlan;
-  const lastSubAlertSignature = useRef<string | undefined>(undefined);
-  const subAlertSchedule = useRef(Promise.resolve());
   useEffect(() => {
     if (!icp || authLoading || !user?.id || readOnly) return;
     const userId = user.id;
     const sync = () => {
-      const timer = gameTimerRef.current;
-      if (!timer && !mockMode) return;
-      const elapsed = timer?.getElapsedSeconds() ?? 0;
-      const half = timer?.getCurrentHalf();
-      const now = Date.now();
-      const windows = new Map<number, typeof autoSubPlan>();
-      if (autoSubActive && !autoSubPaused && timer?.isRunning()) {
-        for (const sub of autoSubPlanRef.current) {
-          if (sub.half !== half || sub.executed || sub.skipped || sub.time <= elapsed) continue;
-          const time = Math.round(sub.time);
-          const group = windows.get(time);
-          if (group) group.push(sub);
-          else windows.set(time, [sub]);
-        }
-      }
-      const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => {
-        const personal = isPersonalPitchWindow(window, mockMode);
-        return {
-          key: pitchSubAlertKey(subAlertRun.current.id, window[0], personal),
-          dueMs: now + (time - elapsed) * 1000,
-          preview: describeSubWindow(window),
-          players: pitchSubPlayerReferences(window, personal),
-        };
-      });
-      if (!alerts.length && lastSubAlertSignature.current === undefined) return;
-      // Clock ticks don't change the schedule. A changed lineup in a window does.
-      const signature = JSON.stringify([userId, teamId, linkedEventId,
-        alerts.map(a => [a.key, Math.round(a.dueMs / 10_000), a.players, a.preview])]);
-      if (signature === lastSubAlertSignature.current) return;
-      lastSubAlertSignature.current = signature;
-      subAlertSchedule.current = subAlertSchedule.current.then(async () => {
-        if (lastSubAlertSignature.current !== signature) return;
-        await scheduleIcpSubAlerts(teamId, linkedEventId, userId, alerts);
-      }).catch(() => {
-        if (lastSubAlertSignature.current === signature) lastSubAlertSignature.current = '';
-        console.warn('Pitch-board locked-phone sub alerts could not be scheduled');
-      });
+      if (document.visibilityState === 'hidden') return;
+      const timer = loadTimerStateForMinutes(teamId);
+      if (!timer || (timer.eventId && timer.eventId !== linkedEventId)) return;
+      void syncIcpPitchSubSchedule(userId, {
+        teamId, linkedEventId, players: playersRef.current, autoSubPlan, autoSubActive, autoSubPaused, mockMode,
+        subAlertRunId: subAlertRun.current.id,
+      }, timer, 'board');
     };
     sync();
     const interval = window.setInterval(sync, 5000);
-    return () => window.clearInterval(interval);
-  }, [icp, authLoading, user?.id, readOnly, mockMode, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, describeSubWindow, subAlertRun]);
+    document.addEventListener('visibilitychange', sync);
+    window.addEventListener('game-state-changed', sync);
+    window.addEventListener('online', sync);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', sync);
+      window.removeEventListener('game-state-changed', sync);
+      window.removeEventListener('online', sync);
+    };
+  }, [icp, authLoading, user?.id, readOnly, mockMode, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, subAlertRun]);
 
   // A window can be seen by the open board and the server timer. Both
   // use the same key. Only refresh the inbox after the queue acknowledges it.
@@ -989,7 +964,10 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
       : notifyMyMockSubstitution(user.id, key, describeSubWindow(moves));
     void delivery
       .then(() => invalidateNotificationSurfaces(queryClient))
-      .catch(() => console.warn('Pitch-board reminder could not be confirmed'));
+      .catch(() => {
+        notifiedSubSlots.current.delete(slot);
+        console.warn('Pitch Board substitution alert was not confirmed');
+      });
     return true;
   };
 

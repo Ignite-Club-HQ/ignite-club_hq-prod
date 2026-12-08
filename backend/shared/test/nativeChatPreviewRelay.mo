@@ -15,7 +15,18 @@ persistent actor NativeChatPreviewRelay {
     #Ok(users.filter(func user = user == subject.toText()))
   };
 
+  var membershipHeld = false;
+  var releaseMembership = true;
+  public shared func hold_membership() : async () { membershipHeld := false; releaseMembership := false };
+  public query func membership_held() : async Bool { membershipHeld and not releaseMembership };
+  public shared func release_membership() : async () { releaseMembership := true };
+  public shared func pulse() : async () {};
+
   public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
+    if (not releaseMembership) {
+      membershipHeld := true;
+      while (not releaseMembership) { await NativeChatPreviewRelay.pulse() };
+    };
     club == "preview-fixture" or fixturePitchMember(subject, club)
   };
 

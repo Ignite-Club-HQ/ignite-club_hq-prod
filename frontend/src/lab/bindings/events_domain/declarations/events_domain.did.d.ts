@@ -2006,7 +2006,8 @@ export interface Request {
 }
 export type Request__1 = { 'Targets' : null } |
   { 'Schedule' : Array<Alert> } |
-  { 'Queue' : Alert };
+  { 'Queue' : Alert } |
+  { 'Previews' : Array<Alert> };
 export interface Result { 'hasMore' : boolean, 'rows' : Array<Row> }
 export type Result__1 = { 'Ok' : Reply } |
   { 'Err' : string };

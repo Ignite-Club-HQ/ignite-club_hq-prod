@@ -174,35 +174,56 @@ async function withNamedSubAlerts(
   try {
     active();
     const unique = [...new Map(alerts.map(alert => [alert.key, alert])).values()];
-    const { prepareNativeChatPreviews } = await import('@/live/nativeChatPreview');
-    // The Pitch Board directory crosses the events, club and queue canisters.
-    // Allow that scoped lookup more time than the direct chat device lookup.
-    const needsTargets = unique.some(alert => !!alert.preview && placedSubKey(board, alert.key).length <= 128);
+    const schedule = unique.map(alert => {
+      const players: [] | [PitchSubPlayers[]] = alert.players?.length ? [alert.players] : [];
+      return { key: placedSubKey(board, alert.key), due_ms: BigInt(Math.max(0, Math.round(alert.dueMs))), players, sealed: [] };
+    });
+    const needsTargets = unique.some((alert, index) => !!alert.preview && schedule[index].key.length <= 128);
     const readTargets = () => {
       active();
       return actor.pitch_sub_push(scope, { Targets: null });
     };
-    // A transport rejection can be retried for this read-only request. The
-    // shared encryption deadline still bounds both reads and the alert write runs once.
-    const targets = needsTargets ? readTargets().catch(readTargets).then(result => {
-      if ('Err' in result || !('Targets' in result.Ok)) return [];
-      return result.Ok.Targets;
-    }).catch(() => []) : Promise.resolve([]);
-    const rows = await Promise.all(unique.map(async alert => {
-      const due = Math.max(0, Math.round(alert.dueMs));
-      const key = placedSubKey(board, alert.key);
-      const sealed = alert.preview ? await prepareNativeChatPreviews(
-        () => isPersonalPitchKey(key) ? targets.then(devices => devices.filter(device => device.recipient === ctx.identity.getPrincipal().toText())) : targets,
-        club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
-      ) : [];
-      const players: [] | [PitchSubPlayers[]] = alert.players?.length ? [alert.players] : [];
-      return { key, due_ms: BigInt(due), sealed, players };
-    }));
+    const prepare = async () => {
+      if (!needsTargets) return schedule;
+      const { prepareNativeChatPreviews } = await import('@/live/nativeChatPreview');
+      const targets = readTargets().catch(readTargets).then(result => {
+        if ('Err' in result || !('Targets' in result.Ok)) return [];
+        return result.Ok.Targets;
+      }).catch(() => []);
+      const account = ctx.identity.getPrincipal().toText();
+      return Promise.all(schedule.map(async (row, index) => {
+        const preview = unique[index].preview;
+        const sealed = preview ? await prepareNativeChatPreviews(
+          () => isPersonalPitchKey(row.key) ? targets.then(devices => devices.filter(device => device.recipient === account)) : targets,
+          club, row.key, preview, undefined, Number(row.due_ms) + 5 * 60_000, 15_000,
+        ) : [];
+        return { ...row, sealed };
+      }));
+    };
+
+    if (!immediate) {
+      // Register delivery first. A slow device directory or a WebView suspended
+      // on lock must not prevent the queue from receiving the actual schedule.
+      const result = await actor.pitch_sub_push(scope, { Schedule: schedule });
+      if ('Err' in result) throw new Error(result.Err);
+      if (!('Scheduled' in result.Ok)) throw new Error('Unexpected Pitch Board alert result');
+      if (needsTargets && result.Ok.Scheduled > 0n) {
+        void prepare().then(async rows => {
+          active();
+          const previews = rows.filter(row => row.sealed.length > 0);
+          if (previews.length) {
+            const attached = await actor.pitch_sub_push(scope, { Previews: previews });
+            if ('Err' in attached) throw new Error(attached.Err);
+          }
+        }).catch(() => console.warn('Pitch Board push previews were not confirmed'));
+      }
+      return Number(result.Ok.Scheduled);
+    }
+    const [row] = await prepare();
     active();
-    const result = await actor.pitch_sub_push(scope, immediate ? { Queue: rows[0] } : { Schedule: rows });
+    const result = await actor.pitch_sub_push(scope, { Queue: row });
     if ('Err' in result) throw new Error(result.Err);
     if ('Queued' in result.Ok) return Number(result.Ok.Queued);
-    if ('Scheduled' in result.Ok) return Number(result.Ok.Scheduled);
     throw new Error('Unexpected Pitch Board alert result');
   } catch (error) {
     const message = String(error);

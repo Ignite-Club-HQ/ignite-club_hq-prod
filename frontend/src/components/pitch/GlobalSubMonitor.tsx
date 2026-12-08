@@ -36,6 +36,7 @@ import {
 } from "./autoSubHelpers";
 import { acknowledgeHalftimePrompt, canShowHalftimePrompt, getHalftimePromptAckKey } from "./halftimePromptAck";
 import { notifyMyMockSubstitution, pitchSubAlertKey, shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
+import { syncIcpPitchSubSchedule } from "@/lib/icpPitchSubSchedule";
 import { describePitchSubWindow, isPersonalPitchWindow, pitchNotificationState } from '@/lib/pitchSubPreview';
 
 // Team ids are canister-generated as "team-<club_id>-<n>-<ns>" (see
@@ -135,6 +136,29 @@ const toServerAnchoredTimerState = (t: TimerState) => {
 
 export default function GlobalSubMonitor() {
   const user = useOptionalAuth()?.user ?? null;
+  useEffect(() => {
+    if (!user?.id || resolveAuthBackend() !== 'icp') return;
+    const sync = () => {
+      if (document.visibilityState === 'hidden' || (window as Window & { __pitchBoardMounted?: boolean }).__pitchBoardMounted) return;
+      const timer = loadTimerState();
+      if (!timer?.teamId) return;
+      const pitch = loadPitchState(timer.teamId);
+      if (pitch?.teamId !== timer.teamId || (timer.eventId && timer.eventId !== pitch.linkedEventId)) return;
+      void syncIcpPitchSubSchedule(user.id, pitch, timer, 'monitor');
+    };
+    sync();
+    const interval = window.setInterval(sync, 5000);
+    window.addEventListener('game-state-changed', sync);
+    window.addEventListener('online', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('game-state-changed', sync);
+      window.removeEventListener('online', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, [user?.id]);
+
   const { savePartialGameStats } = useGameStats();
   const { pitchBoardNotificationsEnabled } = usePitchBoardNotifications();
   const [pendingAutoSub, setPendingAutoSub] = useState<SubstitutionEvent | null>(null);

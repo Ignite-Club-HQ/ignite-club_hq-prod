@@ -177,11 +177,14 @@ try {
   const pitchAlert = IDL.Record({ key: IDL.Text, due_ms: IDL.Nat64, sealed: IDL.Vec(sealed),
     players: IDL.Opt(IDL.Vec(IDL.Record({ off: IDL.Text, on: IDL.Text }))) });
   const targetType = IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text });
-  const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Queue: pitchAlert });
+  const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Previews: IDL.Vec(pitchAlert), Queue: pitchAlert });
   const pitchReply = IDL.Variant({ Ok: IDL.Variant({ Targets: IDL.Vec(targetType), Scheduled: IDL.Nat, Queued: IDL.Nat }), Err: IDL.Text });
   const previewRelayIdl = () => IDL.Service({
     pitch_relay: IDL.Func([IDL.Principal, IDL.Principal, pitchScope, IDL.Vec(IDL.Text), pitchAction], [pitchReply], []),
     set_pitch_preview_access: IDL.Func([IDL.Bool], [], []),
+    hold_membership: IDL.Func([], [], []),
+    membership_held: IDL.Func([], [IDL.Bool], ['query']),
+    release_membership: IDL.Func([], [], []),
     targets: IDL.Func([IDL.Principal, IDL.Text], [IDL.Vec(IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text }))], []),
     send: IDL.Func([IDL.Principal, IDL.Text, IDL.Text, sealed], [IDL.Variant({ Ok: IDL.Nat16, Err: IDL.Text })], []),
   });
@@ -239,7 +242,13 @@ try {
   assert.ok('Err' in await relay({ Queue: { key: 'bad', due_ms: 0n, sealed: [attachment], players: [] } }));
   const pitchKey = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-300';
   const due = BigInt(await pic.getTime()) + 30_000n;
-  assert.deepEqual(ok(await relay({ Schedule: [{ key: pitchKey, due_ms: due, sealed: [attachment], players: pairs }] })), { Scheduled: 1n });
+  const scheduled = { key: pitchKey, due_ms: due, sealed: [], players: pairs };
+  const previewFor = { ...scheduled, sealed: [attachment] };
+  assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Previews: [{ ...previewFor, due_ms: due + 1000n }] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Previews: [previewFor] })), { Scheduled: 1n });
+  // Refreshing the schedule must keep the already attached preview.
+  assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
   l.setPrincipal(worker);
   empty(await l.reserve_native_push());
   await pic.advanceTime(41_000);
@@ -277,6 +286,31 @@ try {
   ok(await l.settle_native_push(personalPush.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('Personal substitution has the usual push kind and retains the owner preview without reserving for an additional recipient');
+
+  const raceKey = pitchKey.replace('-300', '-310-self');
+  const raceId = `${raceKey}-${member.toText()}`;
+  assert.deepEqual(ok(await relay({ Queue: { ...personal, key: raceKey } })), { Queued: 1n });
+  await previewRelay.actor.hold_membership();
+  const signature = idlFactory({ IDL })._fields.find(([name]) => name === 'reserve_native_push')[1];
+  const pending = await pic.client.submitCall({ canisterId: live.canisterId, sender: worker, method: 'reserve_native_push',
+    payload: new Uint8Array(IDL.encode(signature.argTypes, [])) });
+  for (let n = 0; n < 80 && !await previewRelay.actor.membership_held(); n++) await pic.tick();
+  assert.equal(await previewRelay.actor.membership_held(), true);
+  l.setPrincipal(member);
+  ok(await l.mark_read(raceId));
+  await pic.advanceTime(1000);
+  ok(await l.register_device_token('android', 'member-current-phone', [publicKey], [`native-preview-v2:${auth}`]));
+  await previewRelay.actor.release_membership();
+  empty(IDL.decode(signature.retTypes, (await pic.client.awaitCall(pending)).body)[0]);
+  const [readNotice] = await l.get_notification(raceId);
+  assert.equal(readNotice.read, true);
+  l.setPrincipal(worker);
+  const retried = ok(await l.reserve_native_push())[0];
+  assert.equal(retried?.notification_id, raceId);
+  assert.deepEqual(retried.private_preview, [{ binding: raceKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(retried.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('reading the inbox and refreshing a device during authorization preserve the read flag and deliver exactly once');
 
   const revokedKey = pitchKey.replace('-300', '-600');
   await previewRelay.actor.set_pitch_preview_access(false);
@@ -466,6 +500,29 @@ try {
       ok(await queue.settle_native_push(namedPush.receipt, 'accepted'));
       empty(await queue.reserve_native_push());
       report.checks.push('PROD named schedule replacement preserves one generic inbox row and an encrypted preview on the capable phone');
+      // The operator starts each half, then never calls into the app or board
+      // for either due window. The timer alone must enqueue both notices.
+      for (const half of [1, 2]) {
+        const start = BigInt(await policyReplica.getTime());
+        const windows = [15, 45].map(seconds => ({
+          key: `pitch-sub-23456789-1234-1234-1234-123456789abc-${half}-${seconds}-self`,
+          due_ms: start + BigInt(seconds * 1000), sealed: [], players: personalPairs,
+        }));
+        assert.deepEqual(ok(await productionRelay({ Schedule: windows })), { Scheduled: 2n });
+        assert.deepEqual(ok(await productionRelay({ Previews: windows.map(row => ({ ...row, sealed: [attachment] })) })),
+          { Scheduled: 2n });
+        for (const [index, window] of windows.entries()) {
+          await policyReplica.advanceTime(index === 0 ? 25_000 : 30_000);
+          for (let i = 0; i < 15; i++) await policyReplica.tick();
+          const push = ok(await queue.reserve_native_push())[0];
+          assert.equal(push?.notification_id, `${window.key}-${recipient}`, 'The server timer enqueues each closed-board window');
+          assert.deepEqual(push.private_preview, [{ binding: window.key, payload: attachment.payload }]);
+          ok(await queue.settle_native_push(push.receipt, 'accepted'));
+        }
+        empty(await queue.reserve_native_push());
+      }
+      report.checks.push('two mock windows in each half reach the inbox and native sender with no open-board producer');
+
 
       queue.setPrincipal(governor);
       ok(await queue.set_club_domain_canister(clubAuthority));

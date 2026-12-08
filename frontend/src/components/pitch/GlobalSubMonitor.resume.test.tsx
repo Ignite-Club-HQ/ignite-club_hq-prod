@@ -5,7 +5,10 @@ import { PITCH_STATE_KEY, TIMER_STORAGE_KEY, type PitchBoardState, type Player, 
 import { getSubTotalSeconds } from "./autoSubHelpers";
 
 vi.mock("./GameTimer", () => ({ playSubAlertBeep: vi.fn(), playTimerBeep: vi.fn() }));
-vi.mock("@/hooks/useAuth", () => ({ useOptionalAuth: () => null }));
+const alerts = vi.hoisted(() => ({ user: null as null | { id: string }, sync: vi.fn() }));
+vi.mock("@/hooks/useAuth", () => ({ useOptionalAuth: () => ({ user: alerts.user }) }));
+vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => alerts.user ? "icp" : "supabase" }));
+vi.mock("@/lib/icpPitchSubSchedule", () => ({ syncIcpPitchSubSchedule: alerts.sync }));
 vi.mock("@/hooks/useGameStats", () => ({ useGameStats: () => ({ savePartialGameStats: vi.fn() }) }));
 vi.mock("@/hooks/usePitchBoardNotifications", () => ({
   usePitchBoardNotifications: () => ({ pitchBoardNotificationsEnabled: false }),
@@ -53,6 +56,8 @@ const savedPitch = () => JSON.parse(localStorage.getItem(PITCH_STATE_KEY)!) as P
 describe("Auto Subs when the Pitch Board is closed", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    alerts.user = null;
+    alerts.sync.mockClear();
     vi.setSystemTime(baseTime);
     localStorage.clear();
   });
@@ -61,6 +66,17 @@ describe("Auto Subs when the Pitch Board is closed", () => {
     cleanup();
     vi.useRealTimers();
     localStorage.clear();
+  });
+
+  it("hands a second-half start from the floating timer to ICP scheduling", () => {
+    alerts.user = { id: "owner" };
+    seed([...schedule(), { ...schedule()[0], half: 2, time: 120 }]);
+    render(<GlobalSubMonitor />);
+    const timer = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY)!);
+    localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify({ ...timer, currentHalf: 2, elapsedSeconds: 0 }));
+    act(() => window.dispatchEvent(new CustomEvent("game-state-changed", { detail: { source: "timer-widget" } })));
+    expect(alerts.sync).toHaveBeenLastCalledWith("owner", expect.objectContaining({ teamId: "resume-team" }),
+      expect.objectContaining({ currentHalf: 2, elapsedSeconds: 0, isRunning: true }), "monitor");
   });
 
   it("replans on cold open without combining overdue windows or changing the live lineup", () => {
