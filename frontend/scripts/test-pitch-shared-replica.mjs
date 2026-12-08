@@ -91,18 +91,21 @@ try {
   const mockKey = groupWindow + '65-self';
   const normalKey = groupWindow + '66';
   const mockDue = BigInt(await pic.getTime()) + 5000n;
-  const mock = { key: mockKey, due_ms: mockDue, sealed: [] };
-  const normal = { key: normalKey, due_ms: mockDue, sealed: [] };
+  const mock = { key: mockKey, due_ms: mockDue, sealed: [], players: [[{ off: 'mock-1', on: 'mock-2' }]] };
+  const normal = { key: normalKey, due_ms: mockDue, sealed: [], players: [[{ off: 'out-id', on: 'in-id' }]] };
   assert.deepEqual(ok(await events.actor.pitch_sub_push(groupScope, { Schedule: [mock, normal] })), { Scheduled: 2n });
   await pic.advanceTime(11000);
   await pic.tick(20);
   assert.deepEqual(ok(await events.actor.pitch_sub_push(groupScope, { Queue: mock })), { Queued: 0n });
-  assert.equal(ok(await queue.actor.list_inbox(governor.toText(), ['club-a'], 20))
-    .filter(row => row.idempotency_key === mockKey && row.kind === 'pitch_board_substitution').length, 1);
+  const mockInbox = ok(await queue.actor.list_inbox(governor.toText(), ['club-a'], 20))
+    .filter(row => row.idempotency_key === mockKey && row.kind === 'pitch_board_substitution');
+  assert.equal(mockInbox.length, 1);
+  assert.equal(mockInbox[0].related_id[0], [groupScope.board, event.id, 'sub-v1', 'mock-1', 'mock-2'].join('\u001f'));
   queue.actor.setPrincipal(coach);
   const coachAlerts = ok(await queue.actor.list_inbox(coach.toText(), ['club-a'], 20));
   assert.equal(coachAlerts.some(row => row.idempotency_key === mockKey), false);
-  assert.equal(coachAlerts.some(row => row.idempotency_key === normalKey), true);
+  assert.equal(coachAlerts.find(row => row.idempotency_key === normalKey)?.related_id[0],
+    [groupScope.board, event.id, 'sub-v1', 'out-id', 'in-id'].join('\u001f'));
   assert.ok('Err' in await queue.actor.fan_out([coach.toText()], 'club-a', 'pitch_board_substitution', 'A mock pair', mockKey, [groupScope.board]));
   queue.actor.setPrincipal(governor);
 
@@ -110,13 +113,13 @@ try {
   const scope = { board: 'event-group-' + openGroup.id, club: 'club-a', event: [event.id] };
   const key = 'pitch-' + openGroup.id + '-pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-60';
   const due = BigInt(await pic.getTime()) + 5000n;
-  assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Schedule: [{ key, due_ms: due, sealed: [] }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Schedule: [{ key, due_ms: due, sealed: [], players: [] }] })), { Scheduled: 1n });
   await pic.advanceTime(11000);
   await pic.tick(20);
   const queued = () => queue.actor.list_inbox(governor.toText(), ['club-a'], 20);
   assert.equal(ok(await queued()).filter(row => row.idempotency_key === key).length, 1);
   events.actor.setPrincipal(governor);
-  assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Queue: { key, due_ms: due, sealed: [] } })), { Queued: 0n });
+  assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Queue: { key, due_ms: due, sealed: [], players: [] } })), { Queued: 0n });
   assert.equal(ok(await queued()).filter(row => row.idempotency_key === key).length, 1);
 
   ok(await events.actor.set_duty(match.id, spectator.toText(), 'Subs Manager'));

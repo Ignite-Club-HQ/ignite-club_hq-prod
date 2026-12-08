@@ -56,6 +56,7 @@ export interface Acl {
 export interface Alert {
   'key' : string,
   'sealed' : Array<Sealed>,
+  'players' : [] | [Array<Players>],
   'due_ms' : bigint,
 }
 export type Authority = { 'NoName' : null } |
@@ -2717,6 +2718,7 @@ export interface Plan {
   'recipients' : Array<Principal>,
   'current' : [] | [bigint],
 }
+export interface Players { 'on' : string, 'off' : string }
 export interface ProfileTeamHistoryEntry {
   'season_start_date' : string,
   'season_id' : string,

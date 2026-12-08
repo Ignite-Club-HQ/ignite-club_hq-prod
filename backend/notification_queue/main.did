@@ -226,6 +226,11 @@ type Preferences =
    updated_at_ms: nat64;
    user: text;
  };
+type Players =
+ record {
+   off: text;
+   on: text;
+ };
 type Notification =
  record {
    attempts: nat32;
@@ -663,6 +668,7 @@ type Alert =
  record {
    due_ms: nat64;
    key: text;
+   players: opt vec Players;
    sealed: vec Sealed;
  };
 service : (governorInit: principal) -> Main

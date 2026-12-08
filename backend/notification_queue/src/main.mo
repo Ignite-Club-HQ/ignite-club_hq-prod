@@ -1571,7 +1571,8 @@ persistent actor class Main(governorInit : Principal) = this {
   // Every save replaces the board's whole list; an empty list cancels. The
   // alert carries no child names. Ids match the open-board fan-out
   // (key # "-" # user) so whichever fires first wins and the other is a no-op.
-  type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [{ key : Text; due_ms : Nat64 }] };
+  type ScheduledPitchAlert = { key : Text; due_ms : Nat64; players : ?[PitchSubPush.Players] };
+  type PitchSubAlertBoard = { owner : Text; club : Text; users : [Text]; related : Text; alerts : [ScheduledPitchAlert] };
   let pitchSubAlerts : Map.Map<Text, PitchSubAlertBoard>;
 
   // Match the live board's missed-window grace. Old scheduled windows must
@@ -1579,7 +1580,7 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let pitchSubGraceMs : Nat64 = 60_000;
 
   // Keep the short-lived, device-encrypted attachment across upgrades with
-  // its schedule. The inbox row still contains only the generic notice.
+  // its schedule. The durable inbox uses opaque player IDs, never names.
   type PitchDevicePreview = {
     owner : Principal; scope : PitchSubPush.Scope; expires : Nat64; rows : [NativeChatPreview.Sealed]
   };
@@ -1635,6 +1636,10 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alert.key.size() > 200 or not PitchSubPush.keyMatches(scope.board, alert.key) or
         alert.due_ms > now + 3 * 60 * 60 * 1000 or alert.sealed.size() > NativeChatPreview.maxTargets or
         not alert.sealed.values().all(NativeChatPreview.valid)) return #Err("Invalid pitch alert");
+      switch (alert.players) {
+        case (?players) { if (not PitchSubPush.validPlayers(alert.key, players)) return #Err("Invalid substitution player references") };
+        case null {};
+      };
     };
     if (not queuedNow) {
       switch (pitchSubAlerts.get(mapKey)) {
@@ -1675,9 +1680,13 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (queuedNow) {
       let alert = alerts[0];
+      let inboxRelated = switch (alert.players) {
+        case (?players) PitchSubPush.inboxRelated(scope, players);
+        case null related;
+      };
       var created = 0;
       for (user in PitchSubPush.recipients(alert.key, owner.toText(), users).values()) {
-        if (queuePitchSubAlert(alert.key, user, scope.club, related, now)) created += 1;
+        if (queuePitchSubAlert(alert.key, user, scope.club, inboxRelated, now)) created += 1;
       };
       if (created > 0) wakeNativeSender<system>();
       #Ok(#Queued(created))
@@ -1685,7 +1694,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (alerts.size() == 0) ignore pitchSubAlerts.remove(mapKey)
       else pitchSubAlerts.add(mapKey, {
         owner = owner.toText(); club = scope.club; users; related;
-        alerts = alerts.map(func alert = { key = alert.key; due_ms = alert.due_ms })
+        alerts = alerts.map(func alert = { key = alert.key; due_ms = alert.due_ms; players = alert.players })
       });
       #Ok(#Scheduled(alerts.size()))
     }
@@ -1707,8 +1716,17 @@ persistent actor class Main(governorInit : Principal) = this {
     var created = false;
     for (alert in entry.alerts.values()) {
       if (alert.due_ms <= now and now - alert.due_ms <= pitchSubGraceMs) {
+        let related = switch (alert.players) {
+          case (?players) {
+            let destination = entry.related.split(#char '\u{1F}');
+            let board = destination.next() ?? "";
+            let event = destination.next();
+            PitchSubPush.inboxRelated({ board; club = entry.club; event }, players)
+          };
+          case null entry.related;
+        };
         for (user in PitchSubPush.recipients(alert.key, entry.owner, entry.users).values()) {
-          if (queuePitchSubAlert(alert.key, user, entry.club, entry.related, now)) created := true;
+          if (queuePitchSubAlert(alert.key, user, entry.club, related, now)) created := true;
         };
       };
     };
@@ -1748,7 +1766,8 @@ persistent actor class Main(governorInit : Principal) = this {
         for ((k, _) in pitchSubAlerts.entries()) { if (Text.startsWith(k, #text (owner # "|"))) mine += 1 };
         if (mine >= 5 or pitchSubAlerts.size() >= 2000) return #Err("Too many active boards");
       };
-      pitchSubAlerts.add(mapKey, { owner; club; users; related; alerts });
+      pitchSubAlerts.add(mapKey, { owner; club; users; related;
+        alerts = alerts.map(func alert = { alert with players = null }) });
       #Ok(alerts.size())
     } finally { removalReceiver.leave(caller) };
   };
@@ -2356,7 +2375,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let previewKey = PitchSubPush.previewKey(captured.idempotency_key, captured.user);
       let pitchPreview = if (captured.kind == PitchSubPush.kind) (do ? {
         let preview = pitchSubPreviews.get(previewKey)!;
-        let related = captured.related_id!;
+        let related = PitchSubPush.routeRelated(captured.related_id!);
         if (preview.scope.club != captured.club or
           (related != preview.scope.board and related != PitchSubPush.related(preview.scope)) or
           preview.expires <= now or not preview.rows.any(func row = row.recipient == captured.user)) null!;
@@ -2419,7 +2438,11 @@ persistent actor class Main(governorInit : Principal) = this {
       nativePushAttempts := nativePushAttempts.concat([{ receipt; notification_id = captured.id; user = device.user; token = device.token; platform = device.platform; device_stamp = device.updated_at_ms; worker = caller; status = "sending" }]);
       let related_id = switch (checkedPitchPreview) {
         case (?pitch) ?PitchSubPush.related(pitch.scope);
-        case null captured.related_id;
+        case null {
+          if (captured.kind == PitchSubPush.kind) {
+            switch (captured.related_id) { case (?value) ?PitchSubPush.routeRelated(value); case null null }
+          } else captured.related_id
+        };
       };
       return #Ok(?{ receipt; user = device.user; token = device.token; platform = device.platform; notification_id = captured.id; kind = captured.kind; related_id; scope = captured.club; key = captured.idempotency_key; body = captured.body; private_preview });
     };

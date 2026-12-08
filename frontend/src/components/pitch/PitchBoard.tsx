@@ -56,7 +56,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSwipeGesture } from "@/hooks/useSwipeGesture";
 import { invalidateNotificationSurfaces } from "@/features/notifications/cachePolicy";
-import { describePitchSubWindow, isPersonalPitchWindow, isPitchMockPlayer } from '@/lib/pitchSubPreview';
+import { describePitchSubWindow, isPersonalPitchWindow, isPitchMockPlayer, pitchSubPlayerReferences } from '@/lib/pitchSubPreview';
 import { pitchPlayerPositionsQuery, notifyIcpSubstitutionDue, notifyMyMockSubstitution, scheduleIcpSubAlerts, pitchSubAlertKey } from '@/lib/pitchBoardRepository';
 import { usePitchSubAlertRun } from './hooks/usePitchSubAlertRun';
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -945,14 +945,18 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
           else windows.set(time, [sub]);
         }
       }
-      const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => ({
-        key: pitchSubAlertKey(subAlertRun.current.id, window[0], isPersonalPitchWindow(window, mockMode)),
-        dueMs: now + (time - elapsed) * 1000,
-        preview: describeSubWindow(window),
-      }));
+      const alerts = [...windows].sort(([a], [b]) => a - b).slice(0, 30).map(([time, window]) => {
+        const personal = isPersonalPitchWindow(window, mockMode);
+        return {
+          key: pitchSubAlertKey(subAlertRun.current.id, window[0], personal),
+          dueMs: now + (time - elapsed) * 1000,
+          preview: describeSubWindow(window),
+          players: pitchSubPlayerReferences(window, personal),
+        };
+      });
       // Clock ticks don't change the schedule. A changed lineup in a window does.
       const signature = JSON.stringify([userId, teamId, linkedEventId,
-        alerts.map(a => [a.key, Math.round(a.dueMs / 10_000), a.preview])]);
+        alerts.map(a => [a.key, Math.round(a.dueMs / 10_000), a.players, a.preview])]);
       if (signature === lastSubAlertSignature.current) return;
       lastSubAlertSignature.current = signature;
       subAlertSchedule.current = subAlertSchedule.current.then(async () => {
@@ -980,7 +984,7 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
     if (notifiedSubSlots.current.has(slot)) return true;
     notifiedSubSlots.current.add(slot);
     const delivery = icp
-      ? notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves))
+      ? notifyIcpSubstitutionDue(teamId, linkedEventId, user.id, key, describeSubWindow(moves), pitchSubPlayerReferences(moves, personal))
       : notifyMyMockSubstitution(user.id, key, describeSubWindow(moves));
     void delivery
       .then(() => invalidateNotificationSurfaces(queryClient))

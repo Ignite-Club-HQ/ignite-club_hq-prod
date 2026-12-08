@@ -1506,7 +1506,7 @@ export function AppHeader() {
                       >
                         {renderNotificationIcon(notification.type, notification.message)}
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm line-clamp-2 font-medium text-foreground">
+                          <p className={`text-sm font-medium text-foreground ${notification.type === "pitch_board_substitution" ? "whitespace-normal break-words" : "line-clamp-2"}`}>
                             <NotificationMessageText message={notification.message}
                               substitution={"substitution" in notification ? notification.substitution : undefined} />
                           </p>
