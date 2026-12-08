@@ -8,8 +8,9 @@ import { showBrowserNotification, requestNotificationPermission } from "@/lib/no
 import { toast } from "@/hooks/use-toast";
 import { useWakeLock } from "@/hooks/useWakeLock";
 import { sendTimerEvent, readServerTimer, deriveElapsedSeconds, shouldAcceptServerSnapshot, isServerAnchoredTimer, isServerTimerEligibleTeamId, shouldPreferLocalOnFirstHydrate, type ServerTimer } from "@/lib/serverTimer";
-import { getPitchStateKey, PITCH_STATE_KEY } from "./types";
+import { getPitchStateKey, PITCH_STATE_KEY, type SubstitutionEvent } from "./types";
 import { resolveAuthBackend } from '@/live/authBackendMode';
+import { pitchNotificationState } from '@/lib/pitchSubPreview';
 
 /**
  * Read the current pitch board localStorage snapshot for this team so we can
@@ -30,14 +31,21 @@ const readLocalPitchPatch = (teamId: string | null | undefined): {
     if (!raw) return {};
     const parsed = JSON.parse(raw) as {
       teamId?: string;
-      autoSubPlan?: unknown[];
+      autoSubPlan?: SubstitutionEvent[];
       autoSubActive?: boolean;
+      mockMode?: boolean;
       players?: unknown[];
     };
     if (teamId && parsed.teamId && parsed.teamId !== teamId) return {};
     const patch: ReturnType<typeof readLocalPitchPatch> = {};
-    if (Array.isArray(parsed.autoSubPlan)) patch.autoSubPlan = parsed.autoSubPlan;
-    if (typeof parsed.autoSubActive === "boolean") patch.autoSubActive = parsed.autoSubActive;
+    const savedPlan = Array.isArray(parsed.autoSubPlan) ? parsed.autoSubPlan : undefined;
+    const plan = pitchNotificationState({
+      autoSubPlan: savedPlan ?? [],
+      autoSubActive: parsed.autoSubActive === true,
+      mockMode: parsed.mockMode === true,
+    });
+    if (savedPlan || parsed.mockMode === true) patch.autoSubPlan = plan.autoSubPlan;
+    if (typeof parsed.autoSubActive === "boolean" || parsed.mockMode === true) patch.autoSubActive = plan.autoSubActive;
     if (Array.isArray(parsed.players)) patch.players = parsed.players;
     return patch;
   } catch {

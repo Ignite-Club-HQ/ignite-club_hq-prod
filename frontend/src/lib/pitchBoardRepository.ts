@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { withFeatureBackend, type FeatureBackendContext } from '@/live/featureRouter';
 import { writeOnce } from '@/live/clubScope';
 import type { PitchPosition } from '@/components/pitch/PositionBadge';
+import { isPersonalPitchKey } from './pitchSubPreview';
 
 const positions: readonly string[] = ['GK', 'DEF', 'MID', 'FWD'];
 const canonicalPositions = (values: string[]) => values.filter(
@@ -67,6 +68,7 @@ export async function notifyIcpSubstitutionDue(
         const count = await withNamedSubAlerts(ctx, teamId, eventId, [{ key, dueMs: Date.now(), preview }], true);
         if (count !== undefined) return count;
       }
+      if (isPersonalPitchKey(key)) throw new Error('Personal Pitch Board alerts require the updated queue');
       if (teamId.startsWith('event-group-')) {
         const { notifyLiveGroupPitch } = await import('@/live/features/events');
         return notifyLiveGroupPitch(ctx, teamId.slice('event-group-'.length), 'substitution', '', key);
@@ -104,6 +106,7 @@ export async function scheduleIcpSubAlerts(
         const count = await withNamedSubAlerts(ctx, teamId, eventId, alerts, false);
         if (count !== undefined) return count;
       }
+      if (alerts.some(alert => isPersonalPitchKey(alert.key))) throw new Error('Personal Pitch Board alerts require the updated queue');
       const { connectLiveNotificationQueue } = await import('@/live/domains');
       const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
       let clubId = '';
@@ -146,21 +149,28 @@ async function withNamedSubAlerts(
   const { capturePrivateProfileSession } = await import('@/live/privateProfileSession');
   const active = capturePrivateProfileSession();
   let club = 'none';
-  if (alerts.length > 0) {
-    if (board.startsWith('event-group-')) {
-      if (!event) throw new Error('Link a match to send its substitution alerts');
-      const { livePitchEvent } = await import('@/components/pitch/hooks/livePitchNotifications');
-      const match = await livePitchEvent(ctx, board, event);
-      if (!match?.club_id) throw new Error('Linked match is outside this Pitch Board');
-      club = match.club_id;
-    } else {
-      const { getLiveTeam } = await import('@/live/features/club');
-      const [team] = await getLiveTeam(ctx, board);
-      if (!team?.club_id) throw new Error('Pitch Board has no club scope');
-      club = team.club_id;
+  let matchId = event;
+  if (board.startsWith('event-group-')) {
+    const id = board.slice('event-group-'.length);
+    const [{ getLiveEventGroup }, { unwrapCandid }] = await Promise.all([
+      import('@/live/features/events'), import('@/live/features/candid'),
+    ]);
+    const [group, owner] = await Promise.all([
+      getLiveEventGroup(ctx, id),
+      unwrapCandid(actor.read_account_read_event_group_club(id), 'Read Pitch Board club'),
+    ]);
+    if (!group || !owner[0] || (event && group.event_id !== event)) {
+      throw new Error('Match is outside this Pitch Board');
     }
+    club = owner[0];
+    matchId = group.event_id;
+  } else if (alerts.length > 0) {
+    const { getLiveTeam } = await import('@/live/features/club');
+    const [team] = await getLiveTeam(ctx, board);
+    if (!team?.club_id) throw new Error('Pitch Board has no club scope');
+    club = team.club_id;
   }
-  const scope = { board, club, event: event ? [event] as [string] : [] as [] };
+  const scope = { board, club, event: matchId ? [matchId] as [string] : [] as [] };
   try {
     active();
     const unique = [...new Map(alerts.map(alert => [alert.key, alert])).values()];
@@ -182,7 +192,8 @@ async function withNamedSubAlerts(
       const due = Math.max(0, Math.round(alert.dueMs));
       const key = placedSubKey(board, alert.key);
       const sealed = alert.preview ? await prepareNativeChatPreviews(
-        () => targets, club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
+        () => isPersonalPitchKey(key) ? targets.then(devices => devices.filter(device => device.recipient === ctx.identity.getPrincipal().toText())) : targets,
+        club, key, alert.preview, undefined, due + 5 * 60_000, 15_000,
       ) : [];
       return { key, due_ms: BigInt(due), sealed };
     }));
@@ -200,8 +211,22 @@ async function withNamedSubAlerts(
 }
 
 /** One alert per due window, even when multiple players change together. */
-export function pitchSubAlertKey(runId: string, sub: { half: number; time: number; playerOut: { id: string }; playerIn: { id: string } }) {
-  return `pitch-sub-${runId}-${sub.half}-${Math.round(sub.time)}`.slice(0, 128);
+export function pitchSubAlertKey(runId: string, sub: { half: number; time: number; playerOut: { id: string }; playerIn: { id: string } }, personal = false) {
+  const suffix = personal ? '-self' : '';
+  return `pitch-sub-${runId}-${sub.half}-${Math.round(sub.time)}`.slice(0, 128 - suffix.length) + suffix;
+}
+
+/** The authenticated email-mode handler infers the recipient. */
+export async function notifyMyMockSubstitution(userId: string, key: string, preview: string) {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session || session.user.id !== userId) throw new Error('Pitch-board account changed');
+  const { data, error } = await supabase.functions.invoke('test-push-notification', {
+    headers: { Authorization: `Bearer ${session.access_token}` },
+    body: { mockSubstitution: { key, preview } },
+  });
+  if (error || (!data?.duplicate && (!data?.notificationId || typeof data.pushSent !== 'boolean'))) {
+    throw new Error('Personal substitution delivery could not be confirmed');
+  }
 }
 
 /** ICP's registered server timer owns closed-board substitution delivery. */

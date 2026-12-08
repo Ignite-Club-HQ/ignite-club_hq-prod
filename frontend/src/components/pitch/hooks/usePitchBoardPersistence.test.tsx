@@ -155,6 +155,26 @@ describe("usePitchBoardPersistence", () => {
     expect(from).not.toHaveBeenCalled();
   });
 
+  it.runIf(!icpMode)("keeps mock moves local and clears the live plan when rehearsal begins", async () => {
+    const realMove = { half: 1, time: 300, playerOut: { id: "p1" }, playerIn: { id: "fillin-1" } };
+    const mockMove = { half: 1, time: 300, playerOut: { id: "mock-1" }, playerIn: { id: "p2" } };
+    const input = props({ autoSubActive: true, autoSubPlan: [realMove, mockMove] });
+    const { rerender } = renderHook(({ input }) => usePitchBoardPersistence(input), { initialProps: { input } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+      pitch_state: expect.objectContaining({ autoSubActive: true, autoSubPlan: [realMove] }),
+    }));
+
+    rerender({ input: { ...input, mockMode: true } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(800); });
+    expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
+      pitch_state: expect.objectContaining({ autoSubActive: false, autoSubPlan: [] }),
+    }));
+    expect(savePitchState).toHaveBeenLastCalledWith("team-1", expect.objectContaining({
+      autoSubPlan: [realMove, mockMove],
+    }));
+  });
+
   it.runIf(!icpMode)("does not repeat a backend write when rerendered with an equivalent plan", async () => {
     const plan = [{ half: 1, time: 300, playerOut: { id: "p1" }, playerIn: { id: "p2" }, executed: false }];
     const { rerender } = renderHook(

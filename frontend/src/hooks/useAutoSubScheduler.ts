@@ -28,6 +28,7 @@ import {
 import { creditPitchTime, getSubWindowsAtClock, rebuildAfterSkippedWindow } from "@/components/pitch/autoSub/missedWindows";
 import type { AutoSubPlanSettings } from "@/components/pitch/planner/advancedOverrides";
 import { triggerPitchCheck } from "@/lib/triggerPitchCheck";
+import { isPersonalPitchWindow } from "@/lib/pitchSubPreview";
 import { hasAcknowledgedHalftimePrompt } from "@/components/pitch/halftimePromptAck";
 
 export interface UseAutoSubSchedulerArgs {
@@ -44,7 +45,8 @@ export interface UseAutoSubSchedulerArgs {
   teamSize: number;
   settings?: AutoSubPlanSettings;
   rotateKeeper: boolean;
-  onDueWindow?: (moves: SubstitutionEvent[]) => void;
+  mockMode?: boolean;
+  onDueWindow?: (moves: SubstitutionEvent[]) => boolean | void;
   toast: (opts: { title: string; description?: string }) => void;
 }
 
@@ -62,6 +64,7 @@ export function useAutoSubScheduler({
   teamSize,
   settings,
   rotateKeeper,
+  mockMode,
   onDueWindow,
   toast,
 }: UseAutoSubSchedulerArgs) {
@@ -133,20 +136,24 @@ export function useAutoSubScheduler({
       // A coach may already have this dialog open from a manual preview.
       // Only an actual due check invokes the secure alert producer, which
       // deduplicates repeated clock ticks using the match window key.
-      onDueWindow?.(dueSubs);
+      const handled = onDueWindow != null && onDueWindow(dueSubs) !== false;
+      const alertable = isPersonalPitchWindow(dueSubs, mockMode) ? [] : dueSubs;
       if (pendingAutoSub && getSubKey(pendingAutoSub) === getSubKey(latestDueSub) &&
         pendingAutoSub.playerIn.id === latestDueSub.playerIn.id) return false;
       if (pendingAutoSub) clearPrompt();
 
       const [primarySub, ...additionalSubs] = dueSubs;
 
-      const playerOutName = primarySub.playerOut.name || `#${primarySub.playerOut.number}`;
-      const playerInName = primarySub.playerIn.name || `#${primarySub.playerIn.number}`;
-      const notificationBody =
-        dueSubs.length > 1
-          ? `Time for ${dueSubs.length} substitutions`
+      const [firstAlert] = alertable;
+      if (firstAlert) {
+        const playerOutName = firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`;
+        const playerInName = firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`;
+        const message = alertable.length > 1
+          ? `Time for ${alertable.length} substitutions`
           : `Time to sub: ${playerOutName} ➜ ${playerInName}`;
-      playSubAlertBeep(resolveAuthBackend() === "icp" ? "A planned substitution is due" : notificationBody);
+        playSubAlertBeep(resolveAuthBackend() === "icp" ? "A planned substitution is due" : message);
+        if (!handled) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(firstAlert));
+      }
 
       const dueIds = new Set<string>();
       dueSubs.forEach((s) => {
@@ -161,7 +168,6 @@ export function useAutoSubScheduler({
       setPendingBatchSubs(additionalSubs);
       setSubConfirmDialogOpen(true);
 
-      if (!onDueWindow) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(primarySub));
       return true;
     },
     [
@@ -169,6 +175,7 @@ export function useAutoSubScheduler({
       autoSubPlan,
       autoSubPaused,
       pendingAutoSub,
+      mockMode,
       onDueWindow,
       lockedPlayerIds,
       toast,
@@ -273,7 +280,7 @@ export function useAutoSubScheduler({
         // No halftime subs — still show the halftime popup
         setTimeout(() => {
           if (!stillAtHalftimeBoundary()) return;
-          playSubAlertBeep("Half time!");
+          if (!mockMode) playSubAlertBeep("Half time!");
           setPendingAutoSub(null);
           setPendingBatchSubs([]);
           setSubConfirmDialogOpen(true);
@@ -285,11 +292,14 @@ export function useAutoSubScheduler({
         if (!stillAtHalftimeBoundary()) return;
         const [primarySub, ...additionalSubs] = halftimeSubs;
         onDueWindow?.(halftimeSubs);
-        const notificationBody =
-          halftimeSubs.length > 1
-            ? `Halftime: ${halftimeSubs.length} substitutions`
-            : `Halftime sub: ${primarySub.playerOut.name || `#${primarySub.playerOut.number}`} ➜ ${primarySub.playerIn.name || `#${primarySub.playerIn.number}`}`;
-        playSubAlertBeep(resolveAuthBackend() === "icp" ? "A half-time substitution is due" : notificationBody);
+        const alertable = isPersonalPitchWindow(halftimeSubs, mockMode) ? [] : halftimeSubs;
+        const [firstAlert] = alertable;
+        if (firstAlert) {
+          const message = alertable.length > 1
+            ? `Halftime: ${alertable.length} substitutions`
+            : `Halftime sub: ${firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`} ➜ ${firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`}`;
+          playSubAlertBeep(resolveAuthBackend() === "icp" ? "A half-time substitution is due" : message);
+        }
         setPendingAutoSub(primarySub);
         setPendingBatchSubs(additionalSubs);
         setSubConfirmDialogOpen(true);
@@ -298,7 +308,7 @@ export function useAutoSubScheduler({
       return true;
     },
     [autoSubActive, autoSubPaused, autoSubPlan, setAutoSubPlan, halftimePromptAckKey,
-      gameTimerRef, playersRef, teamSize, settings, rotateKeeper, clearPrompt, onDueWindow]
+      gameTimerRef, playersRef, teamSize, settings, rotateKeeper, clearPrompt, mockMode, onDueWindow]
   );
 
   return {

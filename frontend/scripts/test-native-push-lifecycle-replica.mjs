@@ -248,6 +248,23 @@ try {
   ok(await l.settle_native_push(sub.receipt, 'accepted'));
   assert.deepEqual(ok(await relay({ Queue: { key: pitchKey, due_ms: due, sealed: [attachment] } })), { Queued: 0n });
 
+  const personalKey = pitchKey.replace('-300', '-309-self');
+  l.setPrincipal(stranger);
+  ok(await l.register_device_token('ios', 'different-account-phone', [], []));
+  const personal = { key: personalKey, due_ms: BigInt(await pic.getTime()),
+    sealed: [attachment, { ...attachment, recipient: stranger.toText() }] };
+  assert.deepEqual(ok(await previewRelay.actor.pitch_relay(live.canisterId, member, scope,
+    [member.toText(), stranger.toText()], { Queue: personal })), { Queued: 1n });
+  assert.deepEqual(await l.get_notification(`${personalKey}-${stranger.toText()}`), []);
+  l.setPrincipal(worker);
+  const personalPush = ok(await l.reserve_native_push())[0];
+  assert.equal(personalPush.user, member.toText());
+  assert.equal(personalPush.token, 'member-current-phone');
+  assert.deepEqual(personalPush.private_preview, [{ binding: personalKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(personalPush.receipt, 'accepted'));
+  empty(await l.reserve_native_push());
+  report.checks.push('Personal substitution has the usual push kind and retains the owner preview without reserving for an additional recipient');
+
   const revokedKey = pitchKey.replace('-300', '-600');
   await previewRelay.actor.set_pitch_preview_access(false);
   assert.deepEqual(ok(await relay({ Queue: { key: revokedKey, due_ms: due, sealed: [attachment] } })), { Queued: 1n });

@@ -642,6 +642,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (RewardEvents.privilegedKind(kind) or Text.startsWith(id, #text "reward:") or Text.startsWith(key, #text "reward:"))
       return #Err("Trusted reward receipt required");
+    if (kind == PitchSubPush.kind and PitchSubPush.isPersonal(key)) return #Err("Use the trusted Pitch Board relay");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(id, key, kind)) return #Err("Use the dedicated native alert relay");
     if (trustedClubNoticeKind(kind) or Text.startsWith(key, #text "trusted-membership:") or Text.startsWith(id, #text "trusted-membership:")) return #Err("Use the trusted club notice relay");
@@ -716,6 +717,7 @@ persistent actor class Main(governorInit : Principal) = this {
     try {
 
     if (RewardEvents.privilegedKind(kind) or Text.startsWith(key_prefix, #text "reward:")) return #Err("Trusted reward receipt required");
+    if (kind == PitchSubPush.kind and PitchSubPush.isPersonal(key_prefix)) return #Err("Use the trusted Pitch Board relay");
     let trustedService = clubDomainCanister == ?caller or messagingDomainCanister == ?caller;
     if (openCloudDevNativeQueue and restrictedDevPushFields(key_prefix, key_prefix, kind)) return #Err("Use the dedicated native alert relay");
     if ((trustedClubNoticeKind(kind) or Text.startsWith(key_prefix, #text "trusted-membership:")) and clubDomainCanister != ?caller) return #Err("Trusted club notice relay required");
@@ -1730,9 +1732,10 @@ persistent actor class Main(governorInit : Principal) = this {
           if (pitchSubAlerts.get(mapKey) != previous or clubDomainCanister != ?caller or
             removalReceiver.denied(owner) or isFenced(scope.club)) return #Err("Pitch Board schedule changed");
           for (alert in prior.alerts.values()) {
-            switch (pitchSubPreviews.get(alert.key)) {
+            let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+            switch (pitchSubPreviews.get(previewKey)) {
               case (?preview) {
-                if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(alert.key);
+                if (preview.owner == owner and alert.due_ms > now) ignore pitchSubPreviews.remove(previewKey);
               }; case null {};
             };
           };
@@ -1746,17 +1749,19 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     for (alert in alerts.values()) {
       if (alert.key.size() <= 128 and pitchSubPreviews.size() < 512) {
-        let rows = alert.sealed.filter(func row = users.any(func user = user == row.recipient));
-        if (rows.size() > 0 and pitchSubPreviews.get(alert.key) == null) {
+        let recipients = PitchSubPush.recipients(alert.key, owner.toText(), users);
+        let rows = alert.sealed.filter(func row = recipients.any(func user = user == row.recipient));
+        let previewKey = PitchSubPush.previewKey(alert.key, owner.toText());
+        if (rows.size() > 0 and pitchSubPreviews.get(previewKey) == null) {
           let expiry = (if (queuedNow) now else alert.due_ms) + 300_000;
-          pitchSubPreviews.add(alert.key, { owner; scope; expires = expiry; rows });
+          pitchSubPreviews.add(previewKey, { owner; scope; expires = expiry; rows });
         };
       };
     };
     if (queuedNow) {
       let alert = alerts[0];
       var created = 0;
-      for (user in users.values()) {
+      for (user in PitchSubPush.recipients(alert.key, owner.toText(), users).values()) {
         if (queuePitchSubAlert(alert.key, user, scope.club, related, now)) created += 1;
       };
       if (created > 0) wakeNativeSender<system>();
@@ -1817,7 +1822,7 @@ persistent actor class Main(governorInit : Principal) = this {
       let now = Nat64.fromIntWrap(Time.now() / 1_000_000);
       let horizon = now + 3 * 60 * 60 * 1000;
       for (a in alerts.values()) {
-        if (not valid(a.key) or a.key.size() > 200 or a.due_ms > horizon) return #Err("Invalid alert");
+        if (not valid(a.key) or PitchSubPush.isPersonal(a.key) or a.key.size() > 200 or a.due_ms > horizon) return #Err("Invalid alert");
       };
       var users : [Text] = [];
       for (raw in inputUsers.values()) {
@@ -1886,7 +1891,7 @@ persistent actor class Main(governorInit : Principal) = this {
       else ?entry.related;
     var created = false;
     for (alert in due.values()) {
-      for (user in recipients.values()) {
+      for (user in PitchSubPush.recipients(alert.key, entry.owner, recipients).values()) {
         let id = alert.key # "-" # user;
         if (not recipientFenced(user) and recipientAllowed(user, "pitch_board_substitution") and get(id) == null) {
           items := items.concat([{
@@ -2370,6 +2375,9 @@ persistent actor class Main(governorInit : Principal) = this {
       return prodNativeKind(item.kind);
     };
     if (not openCloudDevNativeQueue) return true;
+    if (item.kind == PitchSubPush.kind and PitchSubPush.isPersonal(item.idempotency_key)) {
+      return item.id == item.idempotency_key # "-" # item.user
+    };
     if (item.kind == "native_test") {
       return item.id == item.idempotency_key and Text.startsWith(item.id, #text ("native-test-" # item.user # "-"))
     };
@@ -2578,8 +2586,9 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         case (#Ok(true)) {};
       };
+      let previewKey = PitchSubPush.previewKey(captured.idempotency_key, captured.user);
       let pitchPreview = if (captured.kind == PitchSubPush.kind) (do ? {
-        let preview = pitchSubPreviews.get(captured.idempotency_key)!;
+        let preview = pitchSubPreviews.get(previewKey)!;
         let related = captured.related_id!;
         if (preview.scope.club != captured.club or
           (related != preview.scope.board and related != PitchSubPush.related(preview.scope)) or
@@ -2596,7 +2605,7 @@ persistent actor class Main(governorInit : Principal) = this {
                 await (with timeout = 12) clubs.read_pitch_sub_push_recipient(preview.owner, preview.scope, captured.user)
               } catch (_) { false };
               if (allowed and clubDomainCanister == ?authority and
-                pitchSubPreviews.get(captured.idempotency_key) == ?preview) ?preview else null
+                pitchSubPreviews.get(previewKey) == ?preview) ?preview else null
             };
             case null null;
           }
