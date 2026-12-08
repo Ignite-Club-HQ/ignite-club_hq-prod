@@ -6,7 +6,7 @@ vi.mock('@/live/strictIcpTransport', () => ({ strictIcpActive: () => true }));
 vi.mock('@/live/privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: () => true }));
 vi.mock('@/hooks/usePrivateChatProfiles', () => ({ usePrivateChatProfiles: (_chat: string, _viewer: string, ids: string[], _enabled: boolean, kind: string, message?: string) => { state.ids = ids; state.kind = kind; state.message = message; return () => state.profile; } }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: () => new Promise(() => {}) }));
-vi.mock('@/components/ui/sheet', () => ({ Sheet: ({ children }: any) => <div>{children}</div>, SheetContent: ({ children }: any) => <div>{children}</div>, SheetHeader: ({ children }: any) => <div>{children}</div>, SheetTitle: ({ children }: any) => <h2>{children}</h2> }));
+vi.mock('@/components/ui/sheet', () => ({ Sheet: ({ children }: any) => <div>{children}</div>, SheetContent: ({ children }: any) => <div>{children}</div>, SheetHeader: ({ children }: any) => <div>{children}</div>, SheetDescription: () => null, SheetTitle: ({ children }: any) => <h2>{children}</h2> }));
 import { ReadReceiptSheet } from './ReadReceiptSheet';
 beforeEach(() => { state.profile = undefined; state.ids = []; });
 describe('private read receipt names', () => {
