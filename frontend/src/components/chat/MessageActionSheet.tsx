@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Reply, Pencil, Trash2, Flag, ShieldAlert, MoreHorizontal, ChevronLeft, Copy, Link, ExternalLink, ImageIcon, Check, Pin, PinOff, ImagePlus, Loader2, Forward } from "lucide-react";
+import { Reply, Pencil, Trash2, Flag, ShieldAlert, MoreHorizontal, ChevronLeft, Copy, Link, ExternalLink, ImageIcon, Check, Pin, PinOff, ImagePlus, Loader2, Forward, Eye } from "lucide-react";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { stripMentionFormatting } from "@/lib/messagePreview";
 import {
@@ -57,6 +57,7 @@ interface MessageActionSheetProps {
   canForward?: boolean;
   onForward?: () => void;
   onEdit: () => void;
+  onReadReceipts?: () => void;
   onDelete: () => void;
   onReport?: () => void;
   onBlock: () => void;
@@ -93,6 +94,7 @@ export function MessageActionSheet({
   canForward = false,
   onForward,
   onEdit,
+  onReadReceipts,
   onDelete,
   onReport,
   onBlock,
@@ -143,9 +145,7 @@ export function MessageActionSheet({
   }, [open]);
 
   // ---------- Primary actions (kept intentionally short) ----------
-  // Only Reply lives in the top-level sheet — everything else (Copy, Forward,
-  // Pin, etc.) is one tap away behind "More…". This keeps the most common
-  // action visually dominant and reduces cognitive load on open.
+  // Keep common message actions in the first sheet and the rest in More.
   const primary: MessageAction[] = [];
 
   if (canReply) {
@@ -166,6 +166,14 @@ export function MessageActionSheet({
     });
   }
 
+  if (isOwn && !isSystemMessage && onReadReceipts) {
+    primary.push({
+      id: "read-receipts",
+      label: "Read by",
+      icon: <Eye className="h-[18px] w-[18px]" />,
+      onClick: onReadReceipts,
+    });
+  }
 
   // ---------- Secondary actions (everything else lives behind More…) ----------
   const secondary: MessageAction[] = [];
@@ -350,10 +358,8 @@ export function MessageActionSheet({
         hideCloseButton
         hideOverlay
         enableDragToClose
-        // Anchored to the bottom edge. The sheet sizes only to its content
-        // (Reply + More…) so there is no large empty gap between the selected
-        // message and the action panel. Reactions live in the floating pill
-        // above the bubble — see MessageReactionsPopover.
+        // Anchor the actions at the bottom and let the sheet fit its content.
+        // The reaction picker stays above the message bubble.
         className="px-0 pt-1 pb-[max(env(safe-area-inset-bottom,0px),8px)] rounded-t-[20px] bg-card dark:bg-[hsl(var(--card))] border-t border-border/40 shadow-[0_-12px_28px_-14px_rgba(0,0,0,0.45)] !duration-200 ease-out"
         style={{ zIndex: 100002 }}
       >

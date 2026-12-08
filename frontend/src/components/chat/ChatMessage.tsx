@@ -265,6 +265,8 @@ function ChatMessageInner({
   const outgoingDelivery = deliveryStatus ?? (isPendingMessage ? "sending" : undefined);
   const isUnconfirmed = outgoingDelivery !== undefined;
   const canReply = !!onReply && !isUnconfirmed && !actionsDisabled;
+  const canShowReadReceipts = isOwn && messageType !== "dm" && !isUnconfirmed && !actionsDisabled && !isClubAnnouncement;
+  const openReadReceipts = () => setShowReadReceipts(true);
 
   const updateReactionMessages = useCallback((updater: (messages: any[]) => any[]) => {
     queryClient.setQueryData(queryKey, (old: any) => {
@@ -1206,6 +1208,7 @@ function ChatMessageInner({
           messageText={text}
           onReply={handleReply}
           onEdit={handleStartEdit}
+          onReadReceipts={canShowReadReceipts ? openReadReceipts : undefined}
           onDelete={handleDelete}
           onReport={onEncryptedReaction ? undefined : () => setShowReportDialog(true)}
           onBlock={() => setShowBlockDialog(true)}
@@ -1290,23 +1293,20 @@ function ChatMessageInner({
                     ? <MessageReadIndicator readCount={0} isOwn={isOwn} readerName={readerName} isEdited={isEdited} />
                     : null)
                 : (readCount > 0
-                    ? (messageType === "dm"
+                    ? (!canShowReadReceipts
                         ? <MessageReadIndicator readCount={readCount} isOwn={isOwn} readerName={readerName} isEdited={isEdited} />
-                        : <span className="cursor-pointer underline" onClick={() => setShowReadReceipts(true)}>
+                        : <button type="button" aria-label="Message read by" className="rounded-sm underline" onClick={openReadReceipts}>
                             <MessageReadIndicator readCount={readCount} isOwn={isOwn} readerName={readerName} isEdited={isEdited} />
-                          </span>)
+                          </button>)
                     : <MessageReadIndicator readCount={0} isOwn={isOwn} readerName={readerName} isEdited={isEdited} />)
             )}
           </p>
         )}
         {!isUnconfirmed && isLastOwnMessage && isOwn && !isClubAnnouncement && readFrontierReaders.length > 0 && (
-          messageType === "dm"
-            ? <MessageReadAvatars readers={readFrontierReaders} isOwn={isOwn} />
-            : <div className="cursor-pointer" onClick={() => setShowReadReceipts(true)}>
-                <MessageReadAvatars readers={readFrontierReaders} isOwn={isOwn} />
-              </div>
+          <MessageReadAvatars readers={readFrontierReaders} isOwn={isOwn}
+            onOpen={canShowReadReceipts ? openReadReceipts : undefined} />
         )}
-        {isOwn && messageType !== "dm" && (
+        {canShowReadReceipts && (
           <ReadReceiptSheet
             open={showReadReceipts}
             onOpenChange={setShowReadReceipts}

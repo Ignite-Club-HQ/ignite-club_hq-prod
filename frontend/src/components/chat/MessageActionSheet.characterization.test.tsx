@@ -111,6 +111,20 @@ describe("MessageActionSheet characterization — permissions and safety actions
     await waitFor(() => expect(actionProps[callbackName as keyof typeof actionProps]).toHaveBeenCalledOnce());
   });
 
+  it("opens read receipts directly from the touch action sheet after closing it", async () => {
+    const actionProps = props();
+    const onReadReceipts = vi.fn();
+    render(<MessageActionSheet {...actionProps} onReadReceipts={onReadReceipts} />);
+    fireEvent.click(screen.getByRole("button", { name: "Read by" }));
+    expect(actionProps.onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
+    await waitFor(() => expect(onReadReceipts).toHaveBeenCalledOnce());
+  });
+
+  it("does not offer read receipts for someone else's message", () => {
+    render(<MessageActionSheet {...props({ isOwn: false, onReadReceipts: vi.fn() })} />);
+    expect(screen.queryByRole("button", { name: "Read by" })).not.toBeInTheDocument();
+  });
+
   it("gates forwarding on both permission and a callback", async () => {
     const onForward = vi.fn();
     const { rerender } = render(<MessageActionSheet {...props({ canForward: false, onForward })} />);
