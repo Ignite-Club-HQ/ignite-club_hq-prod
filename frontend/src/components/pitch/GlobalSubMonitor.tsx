@@ -35,7 +35,8 @@ import {
   calculateSubDelay,
 } from "./autoSubHelpers";
 import { acknowledgeHalftimePrompt, canShowHalftimePrompt, getHalftimePromptAckKey } from "./halftimePromptAck";
-import { shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
+import { notifyMyMockSubstitution, pitchSubAlertKey, shouldTriggerImmediatePitchCheck } from '@/lib/pitchBoardRepository';
+import { describePitchSubWindow, isPersonalPitchWindow, pitchNotificationState } from '@/lib/pitchSubPreview';
 
 // Team ids are canister-generated as "team-<club_id>-<n>-<ns>" (see
 // live/features/events.ts clubIdFromTeamId); recovering the club id here lets
@@ -442,7 +443,7 @@ export default function GlobalSubMonitor() {
               team_id: teamId,
               ...(isServerAnchoredTimer ? {} : { timer_state: syncedTimerState as unknown as Json }),
 
-              pitch_state: pitchState as unknown as Json,
+              pitch_state: pitchNotificationState(pitchState) as unknown as Json,
               is_active: true,
               updated_at: new Date().toISOString(),
             })
@@ -512,7 +513,7 @@ export default function GlobalSubMonitor() {
       user_id: user.id,
       team_id: teamId,
       ...(isServerAnchoredTimer ? {} : { timer_state: syncedTimerState as unknown as Json }),
-      pitch_state: pitchState as unknown as Json,
+      pitch_state: pitchNotificationState(pitchState) as unknown as Json,
       is_active: true,
       updated_at: new Date().toISOString(),
       ...(isAtHalftime ? { last_sub_check_time: halfDurationSecs } : {}),
@@ -915,6 +916,17 @@ export default function GlobalSubMonitor() {
     if (!timerState || !pitchState) return;
     if (pitchState.autoSubPaused) return;
 
+    const handlePersonalWindow = (state: PitchBoardState, moves: SubstitutionEvent[]) => {
+      if (!isPersonalPitchWindow(moves, state.mockMode)) return false;
+      // The ICP timer is still authoritative when the board is closed.
+      if (resolveAuthBackend() !== 'icp' && user?.id && state.subAlertRunId && moves.length) {
+        const key = pitchSubAlertKey(state.subAlertRunId, moves[0], true);
+        void notifyMyMockSubstitution(user.id, key, describePitchSubWindow(moves, state.players))
+          .catch(() => console.warn('Personal substitution reminder could not be confirmed'));
+      }
+      return true;
+    };
+
     // Guard against stale/finished games re-triggering the "Half Time" popup
     // every time the user opens the app. If the timer has been sitting idle
     // for hours, or the game was already marked finished, clear the persisted
@@ -967,10 +979,12 @@ export default function GlobalSubMonitor() {
             try { playSubAlertBeep(); } catch { /* Audio may fail */ }
           }
 
-          void (async () => {
-            await syncToDatabase();
-            await triggerImmediatePitchCheck('client-halftime-sync', subKey, { teamId: timerState.teamId || pitchState.teamId || null, message: `Half Time${timerState.teamName ? ` — ${timerState.teamName}` : ''}` });
-          })();
+          if (!handlePersonalWindow(nextPitchState, halftimeSubs)) {
+            void (async () => {
+              await syncToDatabase();
+              await triggerImmediatePitchCheck('client-halftime-sync', subKey, { teamId: timerState.teamId || pitchState.teamId || null, message: `Half Time${timerState.teamName ? ` — ${timerState.teamName}` : ''}` });
+            })();
+          }
 
           setCurrentPlayers(nextPitchState.players);
           setPendingAutoSub(primarySub);
@@ -1015,13 +1029,15 @@ export default function GlobalSubMonitor() {
       }
 
       // The server owns push delivery. Refresh its plan without replaying older windows.
-      void (async () => {
-        await syncToDatabase();
-        await triggerImmediatePitchCheck("client-pending-sub-sync", subKey, {
-          teamId: timerState.teamId || pitchState.teamId || null,
-          message: "A planned substitution is due",
-        });
-      })();
+      if (!handlePersonalWindow(result.state, result.due)) {
+        void (async () => {
+          await syncToDatabase();
+          await triggerImmediatePitchCheck("client-pending-sub-sync", subKey, {
+            teamId: timerState.teamId || pitchState.teamId || null,
+            message: "A planned substitution is due",
+          });
+        })();
+      }
     }
     if (isNewWindow || reopen) {
       setCurrentPlayers(result.state.players);
@@ -1030,7 +1046,7 @@ export default function GlobalSubMonitor() {
       setSubConfirmDialogOpen(true);
     }
     return true;
-  }, [recoverWindows, syncToDatabase, triggerImmediatePitchCheck]);
+  }, [recoverWindows, syncToDatabase, triggerImmediatePitchCheck, user?.id]);
 
   // Check if there's an active game that needs monitoring
   const hasActiveGame = useCallback(() => {

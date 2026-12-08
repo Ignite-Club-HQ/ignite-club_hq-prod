@@ -345,6 +345,8 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
   const displayName = resolvedName || "Member";
   const avatarUrl = profile?.avatar_url || (privateNames ? null : msg.author?.avatar_url) || undefined;
   const isSending = msg.id.startsWith("temp-") || msg.id.startsWith("queued-");
+  const canShowReadReceipts = isOwnMessage && !isSending;
+  const openReadReceipts = () => setShowReadReceipts(true);
   const frontierReaders = readFrontier[msg.id] || [];
   const fallbackReplyMessage = !msg.reply_to && msg.reply_to_id
     ? messagesById.get(msg.reply_to_id) ?? null
@@ -647,12 +649,10 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
             </p>
           ) : null}
           {isOwnMessage && !isSending && frontierReaders.length > 0 ? (
-            <div className="cursor-pointer self-end pr-0.5" onClick={() => setShowReadReceipts(true)}>
-              <MessageReadAvatars readers={frontierReaders} isOwn={true} />
-            </div>
+            <MessageReadAvatars readers={frontierReaders} isOwn={true} onOpen={openReadReceipts} />
           ) : null}
 
-          {isOwnMessage && (
+          {canShowReadReceipts && (
             <ReadReceiptSheet
               open={showReadReceipts}
               onOpenChange={setShowReadReceipts}
@@ -729,6 +729,7 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
         messageText={msg.text}
         onReply={() => { handleReply(msg); closeActionUi(); }}
         onEdit={() => { handleEdit(msg); closeActionUi(); }}
+        onReadReceipts={canShowReadReceipts ? openReadReceipts : undefined}
         onDelete={() => { setShowDeleteConfirm(true); closeActionUi(); }}
         onReport={() => { setShowReportDialog(true); closeActionUi(); }}
         onBlock={() => { setShowBlockDialog(true); closeActionUi(); }}

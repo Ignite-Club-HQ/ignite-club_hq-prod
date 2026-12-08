@@ -86,6 +86,26 @@ try {
   assert.equal(ok(await queue.actor.list_inbox(governor.toText(), ['club-a'], 20))
     .filter(row => row.kind === 'pitch_board_formation').length, 1, 'The operator sees the change even without a match duty');
 
+  const groupScope = { board: 'event-group-' + group.id, club: 'club-a', event: [event.id] };
+  const groupWindow = 'pitch-' + group.id + '-pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-';
+  const mockKey = groupWindow + '65-self';
+  const normalKey = groupWindow + '66';
+  const mockDue = BigInt(await pic.getTime()) + 5000n;
+  const mock = { key: mockKey, due_ms: mockDue, sealed: [] };
+  const normal = { key: normalKey, due_ms: mockDue, sealed: [] };
+  assert.deepEqual(ok(await events.actor.pitch_sub_push(groupScope, { Schedule: [mock, normal] })), { Scheduled: 2n });
+  await pic.advanceTime(11000);
+  await pic.tick(20);
+  assert.deepEqual(ok(await events.actor.pitch_sub_push(groupScope, { Queue: mock })), { Queued: 0n });
+  assert.equal(ok(await queue.actor.list_inbox(governor.toText(), ['club-a'], 20))
+    .filter(row => row.idempotency_key === mockKey && row.kind === 'pitch_board_substitution').length, 1);
+  queue.actor.setPrincipal(coach);
+  const coachAlerts = ok(await queue.actor.list_inbox(coach.toText(), ['club-a'], 20));
+  assert.equal(coachAlerts.some(row => row.idempotency_key === mockKey), false);
+  assert.equal(coachAlerts.some(row => row.idempotency_key === normalKey), true);
+  assert.ok('Err' in await queue.actor.fan_out([coach.toText()], 'club-a', 'pitch_board_substitution', 'A mock pair', mockKey, [groupScope.board]));
+  queue.actor.setPrincipal(governor);
+
   const openGroup = ok(await events.actor.create_event_group(event.id, 'No duties yet', [], [], [], []));
   const scope = { board: 'event-group-' + openGroup.id, club: 'club-a', event: [event.id] };
   const key = 'pitch-' + openGroup.id + '-pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-60';

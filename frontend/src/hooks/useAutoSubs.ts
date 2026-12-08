@@ -67,8 +67,9 @@ export interface UseAutoSubsOptions {
   halftimePromptAckKey?: string | null;
   /** Whether GK rotation at halftime is enabled */
   rotateGkAtHalftime: boolean;
+  mockMode?: boolean;
   /** Notify for an actual timer-driven window. */
-  onDueWindow?: (moves: SubstitutionEvent[]) => void;
+  onDueWindow?: (moves: SubstitutionEvent[]) => boolean | void;
   /** Push to undo history before making changes (ref to avoid hook ordering issues) */
   pushToUndoHistoryRef: React.MutableRefObject<((description: string, snapshot: Player[]) => void) | null>;
   /** Run the sub animation effect (ref to avoid hook ordering issues) */
@@ -87,6 +88,7 @@ export function useAutoSubs({
   teamSize,
   halftimePromptAckKey,
   rotateGkAtHalftime,
+  mockMode,
   onDueWindow,
   pushToUndoHistoryRef,
   runSubAnimationRef,
@@ -217,6 +219,7 @@ export function useAutoSubs({
     teamSize: parseInt(teamSize),
     settings: autoSubPlanSettings,
     rotateKeeper: rotateGkAtHalftime,
+    mockMode,
     onDueWindow,
     toast,
   });

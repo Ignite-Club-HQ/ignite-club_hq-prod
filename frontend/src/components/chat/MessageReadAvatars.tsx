@@ -6,6 +6,7 @@ import { getAvatarFallbackStyle, getAvatarInitial } from "@/lib/avatarColor";
 interface MessageReadAvatarsProps {
   readers: ReaderInfo[];
   isOwn: boolean;
+  onOpen?: () => void;
 }
 
 /**
@@ -18,6 +19,7 @@ interface MessageReadAvatarsProps {
 export const MessageReadAvatars = memo(function MessageReadAvatars({
   readers,
   isOwn,
+  onOpen,
 }: MessageReadAvatarsProps) {
   if (readers.length === 0) return null;
 
@@ -28,11 +30,15 @@ export const MessageReadAvatars = memo(function MessageReadAvatars({
     ? `Seen by ${(readers[0].display_name || "1 person").split(" ")[0]}`
     : `Seen by ${readers.length}`;
 
+  const Wrapper = onOpen ? "button" : "div";
   return (
-    <div
-      className={`flex items-center gap-1.5 mt-0.5 px-0.5 ${isOwn ? "justify-end" : ""}`}
+    <Wrapper
+      type={onOpen ? "button" : undefined}
+      aria-label={onOpen ? `Message read by · ${label}` : undefined}
+      onClick={onOpen}
+      className={`flex items-center gap-1.5 mt-0.5 px-0.5 ${isOwn ? "justify-end" : ""} ${onOpen ? "touch-manipulation rounded-sm [@media(pointer:coarse)]:min-h-8" : ""}`}
     >
-      <div className="flex items-center -space-x-1.5">
+      <span className="flex items-center -space-x-1.5">
         {visible.map((reader) => {
           const name = reader.display_name || "?";
           return (
@@ -56,11 +62,11 @@ export const MessageReadAvatars = memo(function MessageReadAvatars({
             +{overflow}
           </span>
         )}
-      </div>
+      </span>
       <span className="text-[11px] text-muted-foreground/80 tracking-tight tabular-nums">
         {label}
       </span>
 
-    </div>
+    </Wrapper>
   );
 });
