@@ -75,6 +75,7 @@ describe('pitch-board on-chain gaps', () => {
     const board = 'event-group-match-board';
     const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
     const namespaced = `pitch-match-board-${key}`;
+    const players = [{ off: 'out-id', on: 'in-id' }];
     const dueMs = 30000;
     mocks.seal.mockResolvedValue([]);
     mocks.named.mockImplementation(async (_scope, request) => {
@@ -84,13 +85,13 @@ describe('pitch-board on-chain gaps', () => {
     });
     const scope = { board, club: 'club-g2', event: ['evt-match'] };
 
-    await expect(scheduleIcpSubAlerts(board, null, 'caller', [{ key, dueMs, preview: 'Player change' }])).resolves.toBe(1);
-    await expect(notifyIcpSubstitutionDue(board, null, 'caller', key, 'Player change')).resolves.toBe(1);
+    await expect(scheduleIcpSubAlerts(board, null, 'caller', [{ key, dueMs, preview: 'Player change', players }])).resolves.toBe(1);
+    await expect(notifyIcpSubstitutionDue(board, null, 'caller', key, 'Player change', players)).resolves.toBe(1);
     await expect(scheduleIcpSubAlerts(board, null, 'caller', [])).resolves.toBe(0);
     expect(mocks.group).toHaveBeenCalledWith(expect.any(Object), 'match-board');
     expect(mocks.groupClub).toHaveBeenCalledWith('match-board');
-    expect(mocks.named).toHaveBeenCalledWith(scope, { Schedule: [{ key: namespaced, due_ms: BigInt(dueMs), sealed: [] }] });
-    expect(mocks.named).toHaveBeenCalledWith(scope, { Queue: { key: namespaced, due_ms: expect.any(BigInt), sealed: [] } });
+    expect(mocks.named).toHaveBeenCalledWith(scope, { Schedule: [{ key: namespaced, due_ms: BigInt(dueMs), sealed: [], players: [players] }] });
+    expect(mocks.named).toHaveBeenCalledWith(scope, { Queue: { key: namespaced, due_ms: expect.any(BigInt), sealed: [], players: [players] } });
     expect(mocks.named).toHaveBeenLastCalledWith(scope, { Schedule: [] });
   });
 
@@ -116,7 +117,7 @@ describe('pitch-board on-chain gaps', () => {
     const scope = { board: 'team-g2', club: 'club-g2', event: ['event'] };
     expect(mocks.seal).toHaveBeenCalledWith(expect.any(Function), 'club-g2', key, display, undefined, due + 300_000, 15_000);
     expect(mocks.named.mock.calls).toEqual([[scope, { Targets: null }],
-      [scope, { Schedule: [{ key, due_ms: BigInt(due), sealed }] }]]);
+      [scope, { Schedule: [{ key, due_ms: BigInt(due), sealed, players: [] }] }]]);
     expect(mocks.schedule).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();
   });
@@ -130,7 +131,7 @@ describe('pitch-board on-chain gaps', () => {
     mocks.seal.mockImplementation(async load => (await load()).length ? sealed : []);
     await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, 'Player off: Alex · Player on: Sam')).resolves.toBe(1);
     expect(mocks.named.mock.calls.map(([, request]) => request)).toEqual([
-      { Targets: null }, { Targets: null }, { Queue: { key, due_ms: expect.any(BigInt), sealed } },
+      { Targets: null }, { Targets: null }, { Queue: { key, due_ms: expect.any(BigInt), sealed, players: [] } },
     ]);
   });
 
@@ -142,7 +143,7 @@ describe('pitch-board on-chain gaps', () => {
     mocks.seal.mockImplementation(async load => await load());
     await expect(notifyIcpSubstitutionDue('team-g2', null, 'caller', key, 'Player off: Alex · Player on: Sam'))
       .rejects.toThrow('Pitch Board access required');
-    expect(mocks.named.mock.calls.at(-1)?.[1]).toEqual({ Queue: { key, due_ms: expect.any(BigInt), sealed: [] } });
+    expect(mocks.named.mock.calls.at(-1)?.[1]).toEqual({ Queue: { key, due_ms: expect.any(BigInt), sealed: [], players: [] } });
     expect(mocks.fanOut).not.toHaveBeenCalled();
   });
 

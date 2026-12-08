@@ -171,6 +171,11 @@ type PushReachability =
    updated_at_ms: nat64;
    user: principal;
  };
+type Players =
+ record {
+   off: text;
+   on: text;
+ };
 type PlayerStatRow =
  record {
    captain_count: nat32;
@@ -2057,6 +2062,7 @@ type Alert =
  record {
    due_ms: nat64;
    key: text;
+   players: opt vec Players;
    sealed: vec Sealed;
  };
 type ActiveGame =

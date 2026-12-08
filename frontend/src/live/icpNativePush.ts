@@ -169,9 +169,9 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
       }
       const kind = typeof data.kind === 'string' ? data.kind : '';
       const url = typeof data.url === 'string' ? data.url : '/notifications';
-      // PushNotifications already presents its own receive event. Only bridge
-      // Firebase-owned Android receipts, after the same account/session checks.
-      if (platform === 'android' && source === 'firebase') {
+      // The encrypted Android service already posted this alert. Its
+      // routing event can refresh the inbox without replacing the named alert.
+      if (platform === 'android' && source === 'firebase' && data.native_preview_presented !== '1') {
         void registerPlugin<{ present(options: { backend: string; recipient: string; account: string; id: string; url: string; kind?: string }): Promise<void> }>(
             'IcpForegroundPush',
           ).present({ backend: 'icp-dev', recipient: account, account, id, url, ...(kind && { kind }) }).catch(() => {

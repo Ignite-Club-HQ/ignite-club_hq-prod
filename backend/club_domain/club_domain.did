@@ -408,6 +408,11 @@ type ProfileTeamHistoryEntry =
    team_level_age: opt text;
    team_name: text;
  };
+type Players =
+ record {
+   off: text;
+   on: text;
+ };
 type Plan =
  record {
    current: opt nat64;
@@ -3137,6 +3142,7 @@ type Alert =
  record {
    due_ms: nat64;
    key: text;
+   players: opt vec Players;
    sealed: vec Sealed;
  };
 type Acl =

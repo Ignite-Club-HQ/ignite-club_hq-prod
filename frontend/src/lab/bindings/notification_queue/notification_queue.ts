@@ -58,6 +58,10 @@ export type PreferencesPageResult = {
     __kind__: "Err";
     Err: string;
 };
+export interface Players {
+    on: string;
+    off: string;
+}
 export type Reply = {
     __kind__: "Queued";
     Queued: bigint;
@@ -647,6 +651,7 @@ export type ChatNotifyBatchResult = {
 export interface Alert {
     key: string;
     sealed: Array<Sealed>;
+    players?: Array<Players>;
     due_ms: bigint;
 }
 export interface Target {
@@ -782,7 +787,7 @@ export enum Status {
 }
 export interface notification_queueInterface extends MainInterface {
 }
-import type { Alert as _Alert, ChatNotifyBatchResult as _ChatNotifyBatchResult, ChatType as _ChatType, Configuration as _Configuration, Delivery as _Delivery, DeviceToken as _DeviceToken, DeviceTokenCountResult as _DeviceTokenCountResult, DeviceTokensResult as _DeviceTokensResult, DigestClassification as _DigestClassification, DigestItem as _DigestItem, DigestResult as _DigestResult, DigestResults as _DigestResults, DigestSource as _DigestSource, NativeReservation as _NativeReservation, Notification as _Notification, Preferences as _Preferences, PreferencesPage as _PreferencesPage, PreferencesPageResult as _PreferencesPageResult, PreferencesResult as _PreferencesResult, PushAlertSettings as _PushAlertSettings, PushDeliveryHealth as _PushDeliveryHealth, PushDeliveryHealthResult as _PushDeliveryHealthResult, Receipt as _Receipt, Recurrence as _Recurrence, Reply as _Reply, Request__1 as _Request__1, Result as _Result, ResultNat16 as _ResultNat16, Result__1 as _Result__1, Results as _Results, Row as _Row, ScheduledChatNoticeInput as _ScheduledChatNoticeInput, ScheduledMessage as _ScheduledMessage, ScheduledResult as _ScheduledResult, ScheduledResults as _ScheduledResults, ScheduledStatus as _ScheduledStatus, Scope as _Scope, State as _State, Status as _Status, Target as _Target } from "./declarations/notification_queue.did";
+import type { Alert as _Alert, ChatNotifyBatchResult as _ChatNotifyBatchResult, ChatType as _ChatType, Configuration as _Configuration, Delivery as _Delivery, DeviceToken as _DeviceToken, DeviceTokenCountResult as _DeviceTokenCountResult, DeviceTokensResult as _DeviceTokensResult, DigestClassification as _DigestClassification, DigestItem as _DigestItem, DigestResult as _DigestResult, DigestResults as _DigestResults, DigestSource as _DigestSource, NativeReservation as _NativeReservation, Notification as _Notification, Players as _Players, Preferences as _Preferences, PreferencesPage as _PreferencesPage, PreferencesPageResult as _PreferencesPageResult, PreferencesResult as _PreferencesResult, PushAlertSettings as _PushAlertSettings, PushDeliveryHealth as _PushDeliveryHealth, PushDeliveryHealthResult as _PushDeliveryHealthResult, Receipt as _Receipt, Recurrence as _Recurrence, Reply as _Reply, Request__1 as _Request__1, Result as _Result, ResultNat16 as _ResultNat16, Result__1 as _Result__1, Results as _Results, Row as _Row, ScheduledChatNoticeInput as _ScheduledChatNoticeInput, ScheduledMessage as _ScheduledMessage, ScheduledResult as _ScheduledResult, ScheduledResults as _ScheduledResults, ScheduledStatus as _ScheduledStatus, Scope as _Scope, Sealed as _Sealed, State as _State, Status as _Status, Target as _Target } from "./declarations/notification_queue.did";
 export class Notification_queue implements notification_queueInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async acknowledge(arg0: string, arg1: string): Promise<Result__1> {
@@ -1261,7 +1266,7 @@ export class Notification_queue implements notification_queueInterface {
     }
     async relay_pitch_sub_push(arg0: Principal, arg1: Scope, arg2: Array<string>, arg3: Request__1): Promise<Result> {
         const result = await this.actor.relay_pitch_sub_push(arg0, to_candid_Scope_n86(arg1), arg2, to_candid_Request__1_n88(arg3));
-        return from_candid_Result_n90(result);
+        return from_candid_Result_n93(result);
     }
     async remove_device_tokens(arg0: string, arg1: Array<string>): Promise<DeviceTokenCountResult> {
         const result = await this.actor.remove_device_tokens(arg0, arg1);
@@ -1285,7 +1290,7 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.reserve_native_push();
-        return from_candid_variant_n94(result);
+        return from_candid_variant_n97(result);
     }
     async retire_competition_broadcast(arg0: string, arg1: string, arg2: Array<string>, arg3: number): Promise<{
         __kind__: "Ok";
@@ -1308,7 +1313,7 @@ export class Notification_queue implements notification_queueInterface {
         return from_candid_variant_n33(result);
     }
     async schedule_message(arg0: string, arg1: string, arg2: ChatType, arg3: string | null, arg4: string | null, arg5: string | null, arg6: string | null, arg7: string, arg8: string | null, arg9: string | null, arg10: bigint, arg11: Recurrence, arg12: bigint | null, arg13: ScheduledChatNoticeInput | null): Promise<ScheduledResult> {
-        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n99(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n101(arg11), to_candid_opt_n38(arg12), to_candid_opt_n103(arg13));
+        const result = await this.actor.schedule_message(arg0, arg1, to_candid_ChatType_n102(arg2), to_candid_opt_n30(arg3), to_candid_opt_n30(arg4), to_candid_opt_n30(arg5), to_candid_opt_n30(arg6), arg7, to_candid_opt_n30(arg8), to_candid_opt_n30(arg9), arg10, to_candid_Recurrence_n104(arg11), to_candid_opt_n38(arg12), to_candid_opt_n106(arg13));
         return from_candid_ScheduledResult_n9(result);
     }
     async schedule_pitch_sub_alerts(arg0: string, arg1: string, arg2: Array<string>, arg3: string, arg4: Array<{
@@ -1409,12 +1414,12 @@ export class Notification_queue implements notification_queueInterface {
         return from_candid_DeviceTokenCountResult_n28(result);
     }
     async update_scheduled_message(arg0: string, arg1: string, arg2: string | null, arg3: string | null, arg4: bigint | null, arg5: Recurrence | null, arg6: bigint | null, arg7: ScheduledChatNoticeInput | null): Promise<ScheduledResult> {
-        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n38(arg4), to_candid_opt_n104(arg5), to_candid_opt_n38(arg6), to_candid_opt_n103(arg7));
+        const result = await this.actor.update_scheduled_message(arg0, arg1, to_candid_opt_n30(arg2), to_candid_opt_n30(arg3), to_candid_opt_n38(arg4), to_candid_opt_n107(arg5), to_candid_opt_n38(arg6), to_candid_opt_n106(arg7));
         return from_candid_ScheduledResult_n9(result);
     }
     async upsert_preferences(arg0: string, arg1: PreferencesInput): Promise<PreferencesResult> {
         const result = await this.actor.upsert_preferences(arg0, arg1);
-        return from_candid_PreferencesResult_n105(result);
+        return from_candid_PreferencesResult_n108(result);
     }
     async upsert_push_alert_settings(arg0: PushAlertSettingsInput): Promise<PushAlertSettings> {
         const result = await this.actor.upsert_push_alert_settings(arg0);
@@ -1454,8 +1459,8 @@ function from_candid_DigestResults_n41(value: _DigestResults): DigestResults {
 function from_candid_DigestSource_n46(value: _DigestSource): DigestSource {
     return from_candid_variant_n47(value);
 }
-function from_candid_NativeReservation_n96(value: _NativeReservation): NativeReservation {
-    return from_candid_record_n97(value);
+function from_candid_NativeReservation_n99(value: _NativeReservation): NativeReservation {
+    return from_candid_record_n100(value);
 }
 function from_candid_Notification_n3(value: _Notification): Notification {
     return from_candid_record_n4(value);
@@ -1463,8 +1468,8 @@ function from_candid_Notification_n3(value: _Notification): Notification {
 function from_candid_PreferencesPageResult_n62(value: _PreferencesPageResult): PreferencesPageResult {
     return from_candid_variant_n63(value);
 }
-function from_candid_PreferencesResult_n105(value: _PreferencesResult): PreferencesResult {
-    return from_candid_variant_n106(value);
+function from_candid_PreferencesResult_n108(value: _PreferencesResult): PreferencesResult {
+    return from_candid_variant_n109(value);
 }
 function from_candid_PushAlertSettings_n52(value: _PushAlertSettings): PushAlertSettings {
     return from_candid_record_n53(value);
@@ -1475,8 +1480,8 @@ function from_candid_PushDeliveryHealthResult_n54(value: _PushDeliveryHealthResu
 function from_candid_Recurrence_n16(value: _Recurrence): Recurrence {
     return from_candid_variant_n17(value);
 }
-function from_candid_Reply_n92(value: _Reply): Reply {
-    return from_candid_variant_n93(value);
+function from_candid_Reply_n95(value: _Reply): Reply {
+    return from_candid_variant_n96(value);
 }
 function from_candid_ResultNat16_n31(value: _ResultNat16): ResultNat16 {
     return from_candid_variant_n29(value);
@@ -1484,8 +1489,8 @@ function from_candid_ResultNat16_n31(value: _ResultNat16): ResultNat16 {
 function from_candid_Result__1_n1(value: _Result__1): Result__1 {
     return from_candid_variant_n2(value);
 }
-function from_candid_Result_n90(value: _Result): Result {
-    return from_candid_variant_n91(value);
+function from_candid_Result_n93(value: _Result): Result {
+    return from_candid_variant_n94(value);
 }
 function from_candid_Results_n20(value: _Results): Results {
     return from_candid_variant_n21(value);
@@ -1507,6 +1512,9 @@ function from_candid_ScheduledStatus_n13(value: _ScheduledStatus): ScheduledStat
 }
 function from_candid_Status_n5(value: _Status): Status {
     return from_candid_variant_n6(value);
+}
+function from_candid_opt_n101(value: [] | [_Delivery]): Delivery | null {
+    return value.length === 0 ? null : value[0];
 }
 function from_candid_opt_n15(value: [] | [bigint]): bigint | null {
     return value.length === 0 ? null : value[0];
@@ -1552,11 +1560,47 @@ function from_candid_opt_n80(value: [] | [{
 } | null {
     return value.length === 0 ? null : value[0];
 }
-function from_candid_opt_n95(value: [] | [_NativeReservation]): NativeReservation | null {
-    return value.length === 0 ? null : from_candid_NativeReservation_n96(value[0]);
+function from_candid_opt_n98(value: [] | [_NativeReservation]): NativeReservation | null {
+    return value.length === 0 ? null : from_candid_NativeReservation_n99(value[0]);
 }
-function from_candid_opt_n98(value: [] | [_Delivery]): Delivery | null {
-    return value.length === 0 ? null : value[0];
+function from_candid_record_n100(value: {
+    key: string;
+    token: string;
+    receipt: string;
+    body: string;
+    kind: string;
+    user: string;
+    platform: string;
+    private_preview: [] | [_Delivery];
+    scope: string;
+    notification_id: string;
+    related_id: [] | [string];
+}): {
+    key: string;
+    token: string;
+    receipt: string;
+    body: string;
+    kind: string;
+    user: string;
+    platform: string;
+    private_preview?: Delivery;
+    scope: string;
+    notification_id: string;
+    related_id?: string;
+} {
+    return {
+        key: value.key,
+        token: value.token,
+        receipt: value.receipt,
+        body: value.body,
+        kind: value.kind,
+        user: value.user,
+        platform: value.platform,
+        private_preview: record_opt_to_undefined(from_candid_opt_n101(value.private_preview)),
+        scope: value.scope,
+        notification_id: value.notification_id,
+        related_id: record_opt_to_undefined(from_candid_opt_n7(value.related_id))
+    };
 }
 function from_candid_record_n12(value: {
     id: string;
@@ -1852,45 +1896,6 @@ function from_candid_record_n75(value: {
         rehearsal: value.rehearsal
     };
 }
-function from_candid_record_n97(value: {
-    key: string;
-    token: string;
-    receipt: string;
-    body: string;
-    kind: string;
-    user: string;
-    platform: string;
-    private_preview: [] | [_Delivery];
-    scope: string;
-    notification_id: string;
-    related_id: [] | [string];
-}): {
-    key: string;
-    token: string;
-    receipt: string;
-    body: string;
-    kind: string;
-    user: string;
-    platform: string;
-    private_preview?: Delivery;
-    scope: string;
-    notification_id: string;
-    related_id?: string;
-} {
-    return {
-        key: value.key,
-        token: value.token,
-        receipt: value.receipt,
-        body: value.body,
-        kind: value.kind,
-        user: value.user,
-        platform: value.platform,
-        private_preview: record_opt_to_undefined(from_candid_opt_n98(value.private_preview)),
-        scope: value.scope,
-        notification_id: value.notification_id,
-        related_id: record_opt_to_undefined(from_candid_opt_n7(value.related_id))
-    };
-}
 function from_candid_variant_n10(value: {
     Ok: _ScheduledMessage;
 } | {
@@ -1910,7 +1915,7 @@ function from_candid_variant_n10(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n106(value: {
+function from_candid_variant_n109(value: {
     Ok: _Preferences;
 } | {
     Err: string;
@@ -2476,7 +2481,7 @@ function from_candid_variant_n85(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n91(value: {
+function from_candid_variant_n94(value: {
     Ok: _Reply;
 } | {
     Err: string;
@@ -2489,13 +2494,13 @@ function from_candid_variant_n91(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_Reply_n92(value.Ok)
+        Ok: from_candid_Reply_n95(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n93(value: {
+function from_candid_variant_n96(value: {
     Queued: bigint;
 } | {
     Targets: Array<_Target>;
@@ -2522,7 +2527,7 @@ function from_candid_variant_n93(value: {
         Scheduled: value.Scheduled
     } : value;
 }
-function from_candid_variant_n94(value: {
+function from_candid_variant_n97(value: {
     Ok: [] | [_NativeReservation];
 } | {
     Err: string;
@@ -2535,7 +2540,7 @@ function from_candid_variant_n94(value: {
 } {
     return "Ok" in value ? {
         __kind__: "Ok",
-        Ok: from_candid_opt_n95(value.Ok)
+        Ok: from_candid_opt_n98(value.Ok)
     } : "Err" in value ? {
         __kind__: "Err",
         Err: value.Err
@@ -2577,8 +2582,11 @@ function from_candid_vec_n59(value: Array<{
 function from_candid_vec_n66(value: Array<_DeviceToken>): Array<DeviceToken> {
     return value.map((x)=>from_candid_DeviceToken_n67(x));
 }
-function to_candid_ChatType_n99(value: ChatType): _ChatType {
-    return to_candid_variant_n100(value);
+function to_candid_Alert_n90(value: Alert): _Alert {
+    return to_candid_record_n91(value);
+}
+function to_candid_ChatType_n102(value: ChatType): _ChatType {
+    return to_candid_variant_n103(value);
 }
 function to_candid_DigestClassification_n82(value: DigestClassification): _DigestClassification {
     return to_candid_variant_n83(value);
@@ -2586,8 +2594,8 @@ function to_candid_DigestClassification_n82(value: DigestClassification): _Diges
 function to_candid_DigestSource_n39(value: DigestSource): _DigestSource {
     return to_candid_variant_n40(value);
 }
-function to_candid_Recurrence_n101(value: Recurrence): _Recurrence {
-    return to_candid_variant_n102(value);
+function to_candid_Recurrence_n104(value: Recurrence): _Recurrence {
+    return to_candid_variant_n105(value);
 }
 function to_candid_Request__1_n88(value: Request__1): _Request__1 {
     return to_candid_variant_n89(value);
@@ -2595,11 +2603,11 @@ function to_candid_Request__1_n88(value: Request__1): _Request__1 {
 function to_candid_Scope_n86(value: Scope): _Scope {
     return to_candid_record_n87(value);
 }
-function to_candid_opt_n103(value: ScheduledChatNoticeInput | null): [] | [_ScheduledChatNoticeInput] {
+function to_candid_opt_n106(value: ScheduledChatNoticeInput | null): [] | [_ScheduledChatNoticeInput] {
     return value === null ? candid_none() : candid_some(value);
 }
-function to_candid_opt_n104(value: Recurrence | null): [] | [_Recurrence] {
-    return value === null ? candid_none() : candid_some(to_candid_Recurrence_n101(value));
+function to_candid_opt_n107(value: Recurrence | null): [] | [_Recurrence] {
+    return value === null ? candid_none() : candid_some(to_candid_Recurrence_n104(value));
 }
 function to_candid_opt_n30(value: string | null): [] | [string] {
     return value === null ? candid_none() : candid_some(value);
@@ -2622,7 +2630,25 @@ function to_candid_record_n87(value: {
         board: value.board
     };
 }
-function to_candid_variant_n100(value: ChatType): {
+function to_candid_record_n91(value: {
+    key: string;
+    sealed: Array<Sealed>;
+    players?: Array<Players>;
+    due_ms: bigint;
+}): {
+    key: string;
+    sealed: Array<_Sealed>;
+    players: [] | [Array<_Players>];
+    due_ms: bigint;
+} {
+    return {
+        key: value.key,
+        sealed: value.sealed,
+        players: value.players ? candid_some(value.players) : candid_none(),
+        due_ms: value.due_ms
+    };
+}
+function to_candid_variant_n103(value: ChatType): {
     Club: null;
 } | {
     Group: null;
@@ -2649,7 +2675,7 @@ function to_candid_variant_n100(value: ChatType): {
         Direct: null
     } : value;
 }
-function to_candid_variant_n102(value: Recurrence): {
+function to_candid_variant_n105(value: Recurrence): {
     Weekly: null;
 } | {
     None: null;
@@ -2725,10 +2751,13 @@ function to_candid_variant_n89(value: {
     return value.__kind__ === "Targets" ? {
         Targets: value.Targets
     } : value.__kind__ === "Schedule" ? {
-        Schedule: value.Schedule
+        Schedule: to_candid_vec_n92(value.Schedule)
     } : value.__kind__ === "Queue" ? {
-        Queue: value.Queue
+        Queue: to_candid_Alert_n90(value.Queue)
     } : value;
+}
+function to_candid_vec_n92(value: Array<Alert>): Array<_Alert> {
+    return value.map((x)=>to_candid_Alert_n90(x));
 }
 export interface CreateActorOptions {
     agent?: Agent;
