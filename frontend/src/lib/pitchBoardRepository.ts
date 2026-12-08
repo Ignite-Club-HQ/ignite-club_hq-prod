@@ -145,21 +145,28 @@ async function withNamedSubAlerts(
   const { capturePrivateProfileSession } = await import('@/live/privateProfileSession');
   const active = capturePrivateProfileSession();
   let club = 'none';
-  if (alerts.length > 0) {
-    if (board.startsWith('event-group-')) {
-      if (!event) throw new Error('Link a match to send its substitution alerts');
-      const { livePitchEvent } = await import('@/components/pitch/hooks/livePitchNotifications');
-      const match = await livePitchEvent(ctx, board, event);
-      if (!match?.club_id) throw new Error('Linked match is outside this Pitch Board');
-      club = match.club_id;
-    } else {
-      const { getLiveTeam } = await import('@/live/features/club');
-      const [team] = await getLiveTeam(ctx, board);
-      if (!team?.club_id) throw new Error('Pitch Board has no club scope');
-      club = team.club_id;
+  let matchId = event;
+  if (board.startsWith('event-group-')) {
+    const id = board.slice('event-group-'.length);
+    const [{ getLiveEventGroup }, { unwrapCandid }] = await Promise.all([
+      import('@/live/features/events'), import('@/live/features/candid'),
+    ]);
+    const [group, owner] = await Promise.all([
+      getLiveEventGroup(ctx, id),
+      unwrapCandid(actor.read_account_read_event_group_club(id), 'Read Pitch Board club'),
+    ]);
+    if (!group || !owner[0] || (event && group.event_id !== event)) {
+      throw new Error('Match is outside this Pitch Board');
     }
+    club = owner[0];
+    matchId = group.event_id;
+  } else if (alerts.length > 0) {
+    const { getLiveTeam } = await import('@/live/features/club');
+    const [team] = await getLiveTeam(ctx, board);
+    if (!team?.club_id) throw new Error('Pitch Board has no club scope');
+    club = team.club_id;
   }
-  const scope = { board, club, event: event ? [event] as [string] : [] as [] };
+  const scope = { board, club, event: matchId ? [matchId] as [string] : [] as [] };
   try {
     active();
     const unique = [...new Map(alerts.map(alert => [alert.key, alert])).values()];
