@@ -1140,7 +1140,7 @@ export async function recordLiveReminderSent(
 
 export async function listLiveReminders(ctx: FeatureBackendContext, eventId: string) {
   const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.list_reminders(eventId), "List reminders");
+  return unwrapCandid(actor.read_account_list_reminders(eventId), "List reminders");
 }
 
 /**

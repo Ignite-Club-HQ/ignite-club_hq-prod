@@ -73,14 +73,43 @@ describe("event reminder workflow", () => {
     const { client, inserts } = clientWith({
       "child_guardians:select": [{ data: [{ guardian_id: "parent-1" }, { guardian_id: "guardian-2" }], error: null }],
       "children:select": [{ data: { parent_id: "parent-1" }, error: null }],
-      "notifications:select": [{ data: [{ user_id: "guardian-2" }], error: null }],
+      "notifications:select": [{ data: [
+        { user_id: "guardian-2", dedupe_key: "rsvp-reminder:event-1:child:child-1:123:guardian-2" },
+        { user_id: "parent-1", dedupe_key: "rsvp-reminder:event-1:user:parent-1:123:parent-1" },
+      ], error: null }],
       "notifications:insert": [{ data: null, error: null }],
     });
     await expect(sendIndividualEventReminder(client, {
       eventId: "event-1", title: "Match", displayName: "Child One",
       cooldownSince: "now", userId: "parent-1", childId: "child-1",
-    })).resolves.toEqual({ displayName: "Child One", count: 1, isChild: true, recipientKey: "parent-1" });
+    })).resolves.toEqual({ displayName: "Child One", count: 1, isChild: true, recipientKey: "rsvp-reminder:event-1:child:child-1:" });
     expect(inserts[0].payload.map((row: any) => row.user_id)).toEqual(["parent-1"]);
+    expect(inserts[0].payload[0].message).toBe('Reminder: Please RSVP on behalf of Child One for "Match"');
+    expect(inserts[0].payload[0].dedupe_key).toMatch(/^rsvp-reminder:event-1:child:child-1:\d+:parent-1$/);
+  });
+
+  it("can remind the parent after a child reminder went to the same account", async () => {
+    const { client, inserts } = clientWith({
+      "notifications:select": [{ data: [
+        { user_id: "parent-1", dedupe_key: "rsvp-reminder:event-1:child:child-1:123:parent-1" },
+      ], error: null }],
+    });
+    await expect(sendIndividualEventReminder(client, {
+      eventId: "event-1", title: "Match", displayName: "Parent", cooldownSince: "now", userId: "parent-1",
+    })).resolves.toMatchObject({ count: 1, recipientKey: "rsvp-reminder:event-1:user:parent-1:" });
+    expect(inserts[0].payload[0]).toMatchObject({ user_id: "parent-1", message: 'Reminder: Please RSVP for "Match"' });
+  });
+
+  it("blocks another reminder for the same player while in cooldown", async () => {
+    const { client, inserts } = clientWith({
+      "notifications:select": [{ data: [
+        { user_id: "parent-1", dedupe_key: "rsvp-reminder:event-1:user:parent-1:123:parent-1" },
+      ], error: null }],
+    });
+    await expect(sendIndividualEventReminder(client, {
+      eventId: "event-1", title: "Match", displayName: "Parent", cooldownSince: "now", userId: "parent-1",
+    })).rejects.toThrow("has been reminded");
+    expect(inserts).toEqual([]);
   });
 
   it("creates no notification when either authoritative child lookup fails", async () => {
