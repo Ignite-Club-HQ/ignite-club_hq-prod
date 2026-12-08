@@ -409,10 +409,10 @@ try {
   empty(await l.reserve_native_push());
   report.checks.push('chat previews still expire after five minutes while the alert remains deliverable');
   l.setPrincipal(governor);
+  const backlogRecipient = p(6).toText(); // This account has no registered device.
   for (let n = 0; n < 210; n++) {
     const id = `inbox-only-history-${n}`;
-    // Keep the backlog in the queue while leaving it without a deliverable device.
-    ok(await l.enqueue(id, stranger.toText(), 'app', 'schedule_refresh', 'Old inbox refresh', id));
+    ok(await l.enqueue(id, backlogRecipient, 'app', 'schedule_refresh', 'Old inbox refresh', id));
   }
   const backlogKey = pitchKey.replace('-300', '-390-self');
   assert.deepEqual(ok(await relay({ Queue: { ...personal, key: backlogKey } })), { Queued: 1n });
@@ -432,8 +432,9 @@ try {
   await previewRelay.actor.set_membership_available(true);
   const authorizedRetry = ok(await l.reserve_native_push())[0];
   assert.equal(authorizedRetry?.notification_id, `${retryKey}-${member.toText()}`);
+  assert.deepEqual(authorizedRetry.private_preview, [{ binding: retryKey, payload: attachment.payload }]);
   ok(await l.settle_native_push(authorizedRetry.receipt, 'accepted'));
-  empty(await l.reserve_native_push());
+  assert.equal(ok(await l.reserve_native_push())[0]?.notification_id, undefined);
   report.checks.push('a temporary push permission lookup failure gets a fresh reservation after backoff despite inbox history');
   for (const half of [1, 2]) {
     const start = BigInt(await pic.getTime());
