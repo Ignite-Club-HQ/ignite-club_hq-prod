@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 
 const mocks = vi.hoisted(() => ({
-  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(), named: vi.fn(), seal: vi.fn(),
+  from: vi.fn(), positions: vi.fn(), preferences: vi.fn(), team: vi.fn(), fanOut: vi.fn(), route: vi.fn(), recipients: vi.fn(), schedule: vi.fn(), groupNotify: vi.fn(), group: vi.fn(), groupClub: vi.fn(), named: vi.fn(), seal: vi.fn(),
 }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { from: mocks.from } }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: mocks.route }));
@@ -11,11 +11,11 @@ vi.mock('@/components/pitch/hooks/livePitchNotifications', () => ({ livePitchRec
 vi.mock('@/live/features/notifications', () => ({ getLiveNotificationPreferences: mocks.preferences, fanOutLiveNotifications: mocks.fanOut }));
 vi.mock('@/live/domains', () => ({
   connectLiveNotificationQueue: async () => ({ actor: { schedule_pitch_sub_alerts: mocks.schedule } }),
-  connectLiveEventsDomain: async () => ({ actor: { pitch_sub_push: mocks.named } }),
+  connectLiveEventsDomain: async () => ({ actor: { pitch_sub_push: mocks.named, read_account_read_event_group_club: mocks.groupClub } }),
 }));
 vi.mock('@/live/privateProfileSession', () => ({ capturePrivateProfileSession: () => () => undefined }));
 vi.mock('@/live/nativeChatPreview', () => ({ prepareNativeChatPreviews: mocks.seal }));
-vi.mock('@/live/features/events', () => ({ notifyLiveGroupPitch: mocks.groupNotify }));
+vi.mock('@/live/features/events', () => ({ notifyLiveGroupPitch: mocks.groupNotify, getLiveEventGroup: mocks.group }));
 import { pitchPlayerPositionsQuery, readPitchNotificationPreference, notifyIcpSubstitutionDue, scheduleIcpSubAlerts, pitchSubAlertKey } from './pitchBoardRepository';
 
 beforeEach(() => {
@@ -27,6 +27,8 @@ beforeEach(() => {
   mocks.fanOut.mockResolvedValue(1);
   mocks.schedule.mockResolvedValue({ Ok: 1 });
   mocks.groupNotify.mockResolvedValue(1);
+  mocks.group.mockResolvedValue({ id: 'match-board', event_id: 'evt-match' });
+  mocks.groupClub.mockResolvedValue({ Ok: ['club-g2'] });
   mocks.recipients.mockResolvedValue({ userIds: ['caller'], clubId: 'club-g2', event: null });
 });
 
@@ -47,6 +49,36 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.groupNotify).toHaveBeenCalledWith(expect.any(Object), 'match', 'substitution', '', 'window');
     expect(mocks.from).not.toHaveBeenCalled();
   });
+  it('uses the owning match for an unlinked group board when scheduling, firing and cancelling', async () => {
+    const board = 'event-group-match-board';
+    const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
+    const namespaced = `pitch-match-board-${key}`;
+    const dueMs = 30000;
+    mocks.seal.mockResolvedValue([]);
+    mocks.named.mockImplementation(async (_scope, request) => {
+      if ('Targets' in request) return { Ok: { Targets: [] } };
+      if ('Queue' in request) return { Ok: { Queued: 1n } };
+      return { Ok: { Scheduled: BigInt(request.Schedule.length) } };
+    });
+    const scope = { board, club: 'club-g2', event: ['evt-match'] };
+
+    await expect(scheduleIcpSubAlerts(board, null, 'caller', [{ key, dueMs, preview: 'Player change' }])).resolves.toBe(1);
+    await expect(notifyIcpSubstitutionDue(board, null, 'caller', key, 'Player change')).resolves.toBe(1);
+    await expect(scheduleIcpSubAlerts(board, null, 'caller', [])).resolves.toBe(0);
+    expect(mocks.group).toHaveBeenCalledWith(expect.any(Object), 'match-board');
+    expect(mocks.groupClub).toHaveBeenCalledWith('match-board');
+    expect(mocks.named).toHaveBeenCalledWith(scope, { Schedule: [{ key: namespaced, due_ms: BigInt(dueMs), sealed: [] }] });
+    expect(mocks.named).toHaveBeenCalledWith(scope, { Queue: { key: namespaced, due_ms: expect.any(BigInt), sealed: [] } });
+    expect(mocks.named).toHaveBeenLastCalledWith(scope, { Schedule: [] });
+  });
+
+  it('refuses group alerts for a different match before contacting the device directory or queue', async () => {
+    await expect(notifyIcpSubstitutionDue('event-group-match-board', 'evt-other', 'caller', 'window', 'Player change'))
+      .rejects.toThrow('outside this Pitch Board');
+    expect(mocks.named).not.toHaveBeenCalled();
+    expect(mocks.groupNotify).not.toHaveBeenCalled();
+  });
+
   it('submits only sealed device previews, keeping the due-window key and expiry', async () => {
     const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
     const display = 'Player off: Alex · Player on: Sam';
