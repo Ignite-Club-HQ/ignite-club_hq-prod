@@ -408,6 +408,20 @@ try {
   ok(await l.settle_native_push(expiredChat.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('chat previews still expire after five minutes while the alert remains deliverable');
+  l.setPrincipal(governor);
+  for (let n = 0; n < 210; n++) {
+    const id = `inbox-only-history-${n}`;
+    ok(await l.enqueue(id, member.toText(), 'app', 'schedule_refresh', 'Old inbox refresh', id));
+  }
+  const backlogKey = pitchKey.replace('-300', '-390-self');
+  assert.deepEqual(ok(await relay({ Queue: { ...personal, key: backlogKey } })), { Queued: 1n });
+  l.setPrincipal(worker);
+  const aheadOfBacklog = ok(await l.reserve_native_push())[0];
+  assert.equal(aheadOfBacklog?.notification_id, `${backlogKey}-${member.toText()}`,
+    'The first wake finds the new substitution beyond a full scan of inbox history');
+  assert.deepEqual(aheadOfBacklog.private_preview, [{ binding: backlogKey, payload: attachment.payload }]);
+  ok(await l.settle_native_push(aheadOfBacklog.receipt, 'accepted'));
+  report.checks.push('a due substitution reaches the first push scan past more than 200 older inbox rows');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));

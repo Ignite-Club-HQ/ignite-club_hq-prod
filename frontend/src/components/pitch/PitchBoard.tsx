@@ -926,8 +926,8 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
   useEffect(() => {
     if (!icp || authLoading || !user?.id || readOnly) return;
     const userId = user.id;
-    const sync = () => {
-      if (document.visibilityState === 'hidden') return;
+    const sync = (clockJustSaved = false) => {
+      if (!clockJustSaved && document.visibilityState === 'hidden') return;
       const timer = loadTimerStateForMinutes(teamId);
       if (!timer || (timer.eventId && timer.eventId !== linkedEventId)) return;
       void syncIcpPitchSubSchedule(userId, {
@@ -935,16 +935,21 @@ function PitchBoardInner({ teamId, teamName, members, onClose, disableAutoSubs =
         subAlertRunId: subAlertRun.current.id,
       }, timer, 'board');
     };
-    sync();
-    const interval = window.setInterval(sync, 5000);
-    document.addEventListener('visibilitychange', sync);
-    window.addEventListener('game-state-changed', sync);
-    window.addEventListener('online', sync);
+    const syncWhenVisible = () => sync();
+    const onGameStateChange = (event: Event) => {
+      const source = (event as CustomEvent<{ source?: string }>).detail?.source;
+      sync(source === 'timer' || source === 'timer-widget');
+    };
+    syncWhenVisible();
+    const interval = window.setInterval(syncWhenVisible, 5000);
+    document.addEventListener('visibilitychange', syncWhenVisible);
+    window.addEventListener('game-state-changed', onGameStateChange);
+    window.addEventListener('online', syncWhenVisible);
     return () => {
       window.clearInterval(interval);
-      document.removeEventListener('visibilitychange', sync);
-      window.removeEventListener('game-state-changed', sync);
-      window.removeEventListener('online', sync);
+      document.removeEventListener('visibilitychange', syncWhenVisible);
+      window.removeEventListener('game-state-changed', onGameStateChange);
+      window.removeEventListener('online', syncWhenVisible);
     };
   }, [icp, authLoading, user?.id, readOnly, mockMode, autoSubActive, autoSubPaused, autoSubPlan, teamId, linkedEventId, subAlertRun]);
 

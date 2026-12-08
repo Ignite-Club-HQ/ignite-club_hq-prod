@@ -68,15 +68,20 @@ describe("Auto Subs when the Pitch Board is closed", () => {
     localStorage.clear();
   });
 
-  it("hands a second-half start from the floating timer to ICP scheduling", () => {
+  it("hands an acknowledged second-half start to ICP scheduling even if Android locks during the clock call", () => {
     alerts.user = { id: "owner" };
     seed([...schedule(), { ...schedule()[0], half: 2, time: 120 }]);
     render(<GlobalSubMonitor />);
     const timer = JSON.parse(localStorage.getItem(TIMER_STORAGE_KEY)!);
     localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify({ ...timer, currentHalf: 2, elapsedSeconds: 0 }));
-    act(() => window.dispatchEvent(new CustomEvent("game-state-changed", { detail: { source: "timer-widget" } })));
-    expect(alerts.sync).toHaveBeenLastCalledWith("owner", expect.objectContaining({ teamId: "resume-team" }),
-      expect.objectContaining({ currentHalf: 2, elapsedSeconds: 0, isRunning: true }), "monitor");
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      act(() => window.dispatchEvent(new CustomEvent("game-state-changed", { detail: { source: "timer-widget" } })));
+      expect(alerts.sync).toHaveBeenLastCalledWith("owner", expect.objectContaining({ teamId: "resume-team" }),
+        expect.objectContaining({ currentHalf: 2, elapsedSeconds: 0, isRunning: true }), "monitor");
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it("replans on cold open without combining overdue windows or changing the live lineup", () => {

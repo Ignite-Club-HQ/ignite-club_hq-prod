@@ -21,6 +21,7 @@ import Nat "mo:core/Nat";
 import Nat16 "mo:core/Nat16";
 import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
+import Queue "mo:core/Queue";
 import Principal "mo:core/Principal";
 import Runtime "mo:core/Runtime";
 import Text "mo:core/Text";
@@ -144,6 +145,10 @@ persistent actor class Main(governorInit : Principal) = this {
   var transferFences : [Text];
   // Local-only bounded polling experiment; resets on upgrade, never authority.
   transient var rehearsalClaimCursor : Nat = 0;
+  // The rotating scan still handles other alerts and survives missed wakes.
+  // Keep a bounded hint for newly due substitutions so a full inbox cannot
+  // delay their first reservation or expiry of the encrypted name preview.
+  transient let nativePitchPushHints = Queue.empty<{ index : Nat; id : Text }>();
 
   public shared ({ caller }) func set_messaging_domain_canister(id : Principal) : async { #Ok; #Err : Text } {
     governorOnly(caller);
@@ -1804,6 +1809,8 @@ persistent actor class Main(governorInit : Principal) = this {
   func queuePitchSubAlert(key : Text, user : Text, club : Text, related : Text, now : Nat64) : Bool {
     let id = key # "-" # user;
     if (recipientFenced(user) or not recipientAllowed(user, PitchSubPush.kind) or get(id) != null) return false;
+    if (nativePitchPushHints.size() >= 64) ignore nativePitchPushHints.popFront();
+    nativePitchPushHints.pushBack({ index = items.size(); id });
     items := items.concat([{
       id; user; club; kind = PitchSubPush.kind; body = PitchSubPush.summary; idempotency_key = key;
       status = #Pending; attempts = 0; next_attempt_ms = 0; read = false;
@@ -2567,11 +2574,23 @@ persistent actor class Main(governorInit : Principal) = this {
     }));
     if (nativePushAttempts.filter(NativePush.unresolved).size() >= 10000) return #Err("Unresolved delivery capacity reached");
     var scanned = 0;
-    let count = items.size();
-    while (scanned < Nat.min(count, 200)) {
-      let captured = items[rehearsalClaimCursor % count];
-      rehearsalClaimCursor := (rehearsalClaimCursor + 1) % count;
-      scanned += 1;
+    var hinted = 0;
+    label scan while (scanned < Nat.min(items.size(), NativeWakePolicy.scanLimit)) {
+      let count = items.size();
+      let candidate = if (hinted < 16) nativePitchPushHints.popFront() else null;
+      let captured = switch (candidate) {
+        case (?hint) {
+          hinted += 1;
+          if (hint.index < count and items[hint.index].id == hint.id) items[hint.index]
+          else get(hint.id) ?? continue scan
+        };
+        case null {
+          let item = items[rehearsalClaimCursor % count];
+          rehearsalClaimCursor := (rehearsalClaimCursor + 1) % count;
+          scanned += 1;
+          item
+        };
+      };
       if (captured.status != #Pending or isFenced(captured.club) or recipientFenced(captured.user) or not nativeRecipientAllowed(captured.user)) continue;
       if (not nativeNotificationKindAllowed(captured)) continue;
       let stamp = Nat64.fromIntWrap(Time.now() / 1_000_000);
@@ -2650,7 +2669,7 @@ persistent actor class Main(governorInit : Principal) = this {
         replace(currentIndex, { current with status = #Pending });
         clearLease(captured.id);
         wakeNativeSender<system>();
-        continue;
+        return #Ok(null);
       };
       if (captured.kind == PitchSubPush.kind and not recipientAllowed(captured.user, captured.kind)) {
         replace(currentIndex, { current with status = #Failed }); clearLease(captured.id);
