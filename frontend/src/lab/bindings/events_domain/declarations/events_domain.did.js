@@ -476,6 +476,7 @@ export const idlFactory = ({ IDL }) => {
     'Targets' : IDL.Null,
     'Schedule' : IDL.Vec(Alert),
     'Queue' : Alert,
+    'Previews' : IDL.Vec(Alert),
   });
   const Target = IDL.Record({
     'public_key' : IDL.Text,

@@ -102,12 +102,15 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.groupNotify).not.toHaveBeenCalled();
   });
 
-  it('submits only sealed device previews, keeping the due-window key and expiry', async () => {
+  it('registers the full schedule before a slow device lookup, then attaches only sealed previews', async () => {
     const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
     const display = 'Player off: Alex · Player on: Sam';
     const targets = [{ recipient: 'caller', public_key: 'device', auth_secret: 'auth' }];
     const sealed = [{ recipient: 'caller', public_key: 'device', payload: 'sealed-record' }];
-    mocks.named.mockResolvedValueOnce({ Ok: { Targets: targets } }).mockResolvedValueOnce({ Ok: { Scheduled: 1n } });
+    let resolveTargets!: (value: { Ok: { Targets: typeof targets } }) => void;
+    const directory = new Promise<{ Ok: { Targets: typeof targets } }>(resolve => { resolveTargets = resolve; });
+    mocks.named.mockResolvedValueOnce({ Ok: { Scheduled: 1n } }).mockReturnValueOnce(directory)
+      .mockResolvedValueOnce({ Ok: { Scheduled: 1n } });
     mocks.seal.mockImplementation(async load => {
       expect(await load()).toEqual(targets);
       return sealed;
@@ -115,9 +118,14 @@ describe('pitch-board on-chain gaps', () => {
     const due = Date.now() + 600_000;
     await expect(scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: due, preview: display }])).resolves.toBe(1);
     const scope = { board: 'team-g2', club: 'club-g2', event: ['event'] };
+    const alert = { key, due_ms: BigInt(due), players: [] };
+    expect(mocks.named.mock.calls[0]).toEqual([scope, { Schedule: [{ ...alert, sealed: [] }] }]);
+    resolveTargets({ Ok: { Targets: targets } });
+    await vi.waitFor(() => expect(mocks.named.mock.calls).toEqual([
+      [scope, { Schedule: [{ ...alert, sealed: [] }] }], [scope, { Targets: null }],
+      [scope, { Previews: [{ ...alert, sealed }] }],
+    ]));
     expect(mocks.seal).toHaveBeenCalledWith(expect.any(Function), 'club-g2', key, display, undefined, due + 300_000, 15_000);
-    expect(mocks.named.mock.calls).toEqual([[scope, { Targets: null }],
-      [scope, { Schedule: [{ key, due_ms: BigInt(due), sealed, players: [] }] }]]);
     expect(mocks.schedule).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();
   });

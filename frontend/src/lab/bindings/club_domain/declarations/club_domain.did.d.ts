@@ -2799,7 +2799,8 @@ export interface Request__1 {
 }
 export type Request__2 = { 'Targets' : null } |
   { 'Schedule' : Array<Alert> } |
-  { 'Queue' : Alert };
+  { 'Queue' : Alert } |
+  { 'Previews' : Array<Alert> };
 export interface Request__3 {
   'request_id' : string,
   'club' : string,
