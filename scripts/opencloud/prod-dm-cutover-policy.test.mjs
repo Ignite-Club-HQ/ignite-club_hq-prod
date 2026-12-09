@@ -31,11 +31,14 @@ test('both PROD messaging and PII pairs must use their own canisters and preserv
 
 test('the deployed PROD frontend, key services and notification queues use one release setting and exact group bindings', () => {
   assert.equal(frontendEnv(prod).IGNITE_LIVE_PROD_THREAD_VETKEYS, '1');
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_PROD_CHAT_KEY_REUSE, '1');
+  assert.equal(frontendEnv(prod).IGNITE_LIVE_DEV_CHAT_KEY_REUSE, undefined);
   assert.equal(frontendEnv(prod).IGNITE_LIVE_DEV_THREAD_VETKEYS, undefined);
   assert.equal(frontendEnv(dev).IGNITE_LIVE_PROD_THREAD_VETKEYS, undefined);
   assert.equal(frontendEnv(dev).IGNITE_LIVE_DEV_THREAD_VETKEYS, '1');
   const off = { ...prod, activation: { threadVetKeys: false } };
   assert.equal(frontendEnv(off).IGNITE_LIVE_PROD_THREAD_VETKEYS, undefined);
+  assert.equal(frontendEnv({ ...prod, activation: { ...prod.activation, chatKeyReuse: false } }).IGNITE_LIVE_PROD_CHAT_KEY_REUSE, undefined);
   for (const group of prod.groups) {
     const queue = rows.find(row => row.scope === group.id && row.service === 'notification_queue');
     assert.deepEqual(missingProdCutoverSettings(queue, prod, new Map()), { IGNITE_CHAT_VETKEYS_PROD: '1' });
