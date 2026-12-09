@@ -15,7 +15,7 @@ const sum = values => values.reduce((total, value) => total + value, 0);
 // copies survive restarts and delegation renewal, and expire after 30 days.
 // PII rates model one shared name and photo key and a fresh individual-name
 // fallback. They leave adult/child and multi-audience attribution unresolved.
-function replayLaunch(trace, keepChatKeys, teamContextOnly) {
+export function replayLaunch(trace, keepChatKeys, teamContextOnly) {
   const states = new Map();
   const paid = { directMessage: 0, teamMessage: 0, groupMessage: 0, clubMessage: 0,
     sharedNames: 0, individualNames: 0, photos: 0 };

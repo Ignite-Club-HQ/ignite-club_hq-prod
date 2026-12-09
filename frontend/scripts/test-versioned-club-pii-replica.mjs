@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { PocketIc } from '@dfinity/pic';
 import { IDL } from '@icp-sdk/core/candid';
 import { Principal } from '@icp-sdk/core/principal';
+import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed, TransportSecretKey } from '@icp-sdk/vetkeys';
 import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
 import { idlFactory as piiIdl } from '../src/lab/bindings/pii_access_control/declarations/pii_access_control.did.js';
 import { idlFactory as mediaIdl } from '../src/lab/bindings/media_blob_store/declarations/media_blob_store.did.js';
@@ -119,14 +120,20 @@ try {
     bytes.set(author.toUint8Array(), 17);
     return bytes;
   };
-  async function sendPhoto(bytes, leaf) {
-    const path = `clubs/${club}/gallery-v2/${leaf}`;
+  async function uploadPhoto(path, bytes) {
     const upload = ok(await as(store, alice).begin_upload(path, 'image/png', BigInt(bytes.length), 1));
     ok(await as(store, alice).put_chunk(upload, 0, bytes));
     const result = await as(store, alice).finalize_upload(upload);
     if ('Err' in result) ok(await as(store, alice).abort_upload(upload));
     return result;
   }
+  const sendPhoto = (bytes, leaf) => uploadPhoto(`clubs/${club}/gallery-v2/${leaf}`, bytes);
+  const verification = DerivedPublicKey.deserialize(Uint8Array.from(await pii.pii_vetkey_verification_key()));
+  const legacyInput = new TextEncoder().encode(`clubmedia:${club}\u001fblob`);
+  const legacyPhoto = new TextEncoder().encode('Synthetic legacy gallery photo');
+  const legacyCipher = IbeCiphertext.encrypt(verification, IbeIdentity.fromBytes(legacyInput), legacyPhoto, IbeSeed.random());
+  const legacyPath = `clubs/${club}/gallery/legacy.png`;
+  ok(await uploadPhoto(legacyPath, legacyCipher.serialize()));
   denied(await sendPhoto(photo(1n, bob), 'wrong-author.png'));
   ok(await sendPhoto(photo(1n, alice), 'first.png'));
   ok(await as(directory, governor).remove_member(club, bob));
@@ -141,11 +148,20 @@ try {
   assert.equal(ok(await as(directory, alice).publish_versioned_club_audience(photos, 1n, submission(rotation.recipients))).epoch, 2n);
   ok(await as(pii, alice).save_versioned_club_name(nameScope, 2n, original, name));
   ok(await sendPhoto(photo(2n, alice), 'rotated.png'));
+  assert.equal(ok(await as(directory, alice).read_versioned_club_audience(photos, 1n))[0].epoch, 1n);
+  const transport = TransportSecretKey.random();
+  denied(await as(pii, bob).get_club_media_vetkey(club, transport.publicKeyBytes()));
+  const encryptedLegacyKey = ok(await as(pii, alice).get_club_media_vetkey(club, transport.publicKeyBytes()));
+  const legacyKey = EncryptedVetKey.deserialize(Uint8Array.from(encryptedLegacyKey))
+    .decryptAndVerify(transport, verification, legacyInput);
+  const legacyRead = await store.http_request({ url: `/${legacyPath}`, method: 'GET', headers: [], body: new Uint8Array() });
+  assert.equal(legacyRead.status_code, 200);
+  assert.deepEqual(IbeCiphertext.deserialize(Uint8Array.from(legacyRead.body)).decrypt(legacyKey), legacyPhoto);
   assert.equal(ok(await as(pii, alice).read_versioned_club_names([alice.toText()], nameScope))[0].epoch, 2n);
   ok(await as(pii, alice).register_pii(alice.toText(), 'display_name', new Uint8Array([2, 3, 4]), alice));
   assert.deepEqual(ok(await as(pii, alice).read_versioned_club_names([alice.toText()], nameScope)), []);
   denied(await as(pii, alice).save_versioned_club_name(nameScope, 2n, original, name));
-  console.log('PASS: versioned name and gallery authorisation, role removal, independent epochs, stale-write denial, and owner name replacement');
+  console.log('PASS: versioned name and gallery authorisation, role removal, independent epochs, stale-write denial, owner name replacement, and legacy photo decryption after rotation');
 } catch (error) {
   primaryError = error;
 } finally {
