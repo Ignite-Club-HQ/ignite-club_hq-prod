@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureBackendContext } from './featureRouter';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), hydrate: vi.fn(), scope: vi.fn() }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), hydrate: vi.fn(), scope: vi.fn(), prefetch: vi.fn() }));
 vi.mock('./domains', () => ({ connectLiveNotificationQueue: async () => ({ actor: { list_inbox: mocks.list, get_notification: mocks.get } }) }));
 vi.mock('./notificationNames', () => ({ hydrateNotificationNames: mocks.hydrate }));
 vi.mock('./notificationInboxScope', () => ({ scopeNotificationInbox: mocks.scope }));
+vi.mock('./icpSubstitutionInboxPreview', () => ({ prefetchIcpSubstitutionInboxPreviews: mocks.prefetch }));
 vi.mock('@/lib/pushTokenHandover', () => ({ markSecurePushRegistered: vi.fn() }));
 import { getLiveNotification, listLiveInbox, listLiveInboxRows } from './features/notifications';
 
@@ -33,11 +34,14 @@ describe('ICP notice reads', () => {
     expect({ ...notice, body: row.body }).toEqual(row);
     expect(mocks.list).toHaveBeenCalledWith('recipient', [], 500);
     expect(mocks.hydrate).toHaveBeenCalledWith(ctx, [row]);
+    expect(mocks.prefetch).toHaveBeenCalledBefore(mocks.hydrate);
+    expect(mocks.prefetch).toHaveBeenCalledWith(ctx, [row]);
   });
   it('reads inbox metadata without unlocking private names for badge and delivery recovery callers', async () => {
     expect(await listLiveInboxRows(ctx, 'recipient', 'club-a')).toEqual([row]);
     expect(mocks.scope).toHaveBeenCalledWith(ctx, [row], 'club-a');
     expect(mocks.hydrate).not.toHaveBeenCalled();
+    expect(mocks.prefetch).not.toHaveBeenCalled();
   });
   it('uses the identical notice for single-row reads and the list', async () => {
     const single = await getLiveNotification(ctx, row.id);

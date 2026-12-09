@@ -1585,6 +1585,15 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let pitchSubAdmissionGraceMs : Nat64 = 60_000;
   transient let pitchSubDeliveryGraceMs : Nat64 = 180_000;
 
+  func samePitchWindow(left : ScheduledPitchAlert, right : ScheduledPitchAlert) : Bool {
+    if (left.key != right.key or left.players != right.players) return false;
+    if (left.due_ms == right.due_ms) return true;
+    // A clock acknowledgement can shift the same named window while its
+    // device keys are being fetched. Material changes still invalidate it.
+    let drift = if (left.due_ms > right.due_ms) left.due_ms - right.due_ms else right.due_ms - left.due_ms;
+    left.players != null and drift <= 5_000
+  };
+
   func allowPitchSchedule(due : Nat64, now : Nat64) : Bool {
     due >= now or now - due <= pitchSubAdmissionGraceMs
   };
@@ -1660,9 +1669,8 @@ persistent actor class Main(governorInit : Principal) = this {
       if (pending.club != scope.club or pending.related != related) return #Ok(#Scheduled(0));
       var attached = 0;
       for (alert in alerts.values()) {
-        if (alert.due_ms > now and pending.alerts.any(func row =
-          row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players) and
-          storePitchDevicePreview(owner, scope, users, alert, alert.due_ms)) attached += 1;
+        let window = pending.alerts.find(func row = samePitchWindow(row, alert)) ?? continue;
+        if (window.due_ms > now and storePitchDevicePreview(owner, scope, users, alert, window.due_ms)) attached += 1;
       };
       return #Ok(#Scheduled(attached));
     };
@@ -1677,8 +1685,7 @@ persistent actor class Main(governorInit : Principal) = this {
             if (queueDuePitchSubAlerts(prior, now)) wakeNativeSender<system>();
           };
           for (alert in prior.alerts.values()) {
-            if (prior.related == related and prior.club == scope.club and alerts.any(func row =
-              row.key == alert.key and row.due_ms == alert.due_ms and row.players == alert.players)) continue;
+            if (prior.related == related and prior.club == scope.club and alerts.any(func row = samePitchWindow(row, alert))) continue;
             removeFuturePitchPreview(owner, prior.club, alert, now);
           };
         };

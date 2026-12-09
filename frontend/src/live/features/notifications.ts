@@ -6,6 +6,8 @@ import { notificationRecipients } from '../notificationRecipients';
 import { hydrateNotificationNames } from '../notificationNames';
 import { icpNotificationNotice } from '../notificationText';
 import type { IcpSubstitutionNotice } from '../icpForegroundAlertPreview';
+import { prefetchIcpSubstitutionInboxPreviews } from '../icpSubstitutionInboxPreview';
+import { capturePrivateProfileSession } from '../privateProfileSession';
 
 /**
  * Notifications feature -> notification_queue canister.
@@ -124,7 +126,10 @@ export async function listLiveInboxRows(
 }
 
 export async function listLiveInbox(ctx: FeatureBackendContext, userId: string, clubId: string | null, limit = 500) {
+  const active = capturePrivateProfileSession();
   const rows = await listLiveInboxRows(ctx, userId, clubId, limit);
+  active();
+  prefetchIcpSubstitutionInboxPreviews(ctx, rows);
   return (await hydrateNotificationNames(ctx, rows)).map(readableNotification);
 }
 
