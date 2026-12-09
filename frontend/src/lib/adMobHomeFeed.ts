@@ -5,6 +5,17 @@ type AdMobSdk = typeof import("@capacitor-community/admob");
 let initialization: Promise<void> | undefined;
 let activeFeed = Promise.resolve();
 
+function visibleHomeArea(slot: HTMLElement) {
+  const layout = slot.closest("main")?.parentElement;
+  const header = layout?.querySelector(":scope > header");
+  const navigation = layout?.querySelector(':scope > nav[aria-label="Main navigation"]');
+  const top = Math.max(0, header?.getBoundingClientRect().bottom ?? 0);
+  const bottom = navigation?.getClientRects().length
+    ? Math.min(window.innerHeight, navigation.getBoundingClientRect().top)
+    : window.innerHeight;
+  return { x: 0, y: top, width: window.innerWidth, height: Math.max(0, bottom - top) };
+}
+
 export async function prepareAdMobPrivacy(sdk: AdMobSdk, isActive: () => boolean) {
   let privacy = await sdk.AdMob.requestConsentInfo({ tagForUnderAgeOfConsent: false });
   if (isActive() && privacy.status === sdk.AdmobConsentStatus.REQUIRED && privacy.isConsentFormAvailable) {
@@ -33,6 +44,7 @@ export function attachHomeAdMobFeed(sdk: AdMobSdk, config: AdMobBuild, slot: HTM
       adId: config.adUnitId,
       isTesting: config.mode === "test",
       npa: true,
+      visibleArea: () => visibleHomeArea(slot),
     });
     try {
       if (!current()) return;

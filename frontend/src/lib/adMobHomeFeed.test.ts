@@ -54,3 +54,27 @@ it("pauses under an overlay and resumes the same feed without another request", 
   }
   await vi.waitFor(() => expect(feed.destroy).toHaveBeenCalledOnce());
 });
+
+it("clips the native overlay between the sticky header and the bottom navigation", async () => {
+  const { sdk, create, feed } = fixture();
+  const lifetime = new AbortController();
+  const layout = document.createElement("div");
+  layout.innerHTML = '<header></header><main><div></div></main><nav aria-label="Main navigation"></nav>';
+  const header = layout.querySelector("header")!;
+  const slot = layout.querySelector<HTMLElement>("main > div")!;
+  const nav = layout.querySelector("nav")!;
+  vi.spyOn(header, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, 60));
+  const navigationRect = new DOMRect(0, 540, 360, 60);
+  vi.spyOn(nav, "getBoundingClientRect").mockReturnValue(navigationRect);
+  vi.spyOn(nav, "getClientRects").mockReturnValue([navigationRect] as unknown as DOMRectList);
+  attachHomeAdMobFeed(sdk, config, slot, lifetime.signal, () => true, () => true, vi.fn());
+  try {
+    await vi.waitFor(() => expect(feed.attach).toHaveBeenCalledOnce());
+    expect(create.mock.calls[0][0].visibleArea()).toEqual({
+      x: 0, y: 60, width: window.innerWidth, height: 480,
+    });
+  } finally {
+    lifetime.abort();
+  }
+  await vi.waitFor(() => expect(feed.destroy).toHaveBeenCalledOnce());
+});
