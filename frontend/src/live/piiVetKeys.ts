@@ -14,7 +14,7 @@ import { unwrapCandid } from "./features/candid";
 import { readSharedVetKeyMaterialsConcurrently } from "./sharedVetKeyReadParallel";
 import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from "./deviceMediaCache";
 import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
-import { devNativeVetKeyCacheEnabled, devNativeVetKeySlot, readVerifiedNativeVetKey } from './devNativeVetKeyCache';
+import { devNativeVetKeyCacheEnabled, devNativeVetKeySlot, readVerifiedNativeVetKey, type NativeVetKeySlot } from './devNativeVetKeyCache';
 import { devPiiRecovery } from './devPiiRecovery';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from './privateProfileSession';
 
@@ -465,7 +465,7 @@ export async function fetchPiiVetKeys(
   ctx: FeatureBackendContext,
   piiIds: string[],
   fieldId: string,
-  options: { fresh?: boolean; assertActive?: () => void; audience?: PrivateProfileAudience; retainOwnKey?: boolean } = {},
+  options: { fresh?: boolean; assertActive?: () => void; audience?: PrivateProfileAudience; retainOwnKey?: boolean; authorizedLegacyChildNames?: boolean } = {},
 ): Promise<Map<string, VetKey>> {
   const generation = piiKeyGeneration;
   const active = () => {
@@ -498,15 +498,37 @@ export async function fetchPiiVetKeys(
     piiIds.length > 0 && piiIds.every(id => id === principal)
     ? devNativeVetKeySlot(ctx.identity, ctx.target, cid, { kind: 'own-display-name' }) : undefined;
   const ownNameInput = piiIbeIdentity(principal, 'display_name');
-  const ownNameVerifier = async () => (await getPiiVerificationKey(ctx)).key;
-  const recovery = ownNameSlot ? devPiiRecovery(ctx, cid, actor, { own_display_name: null }, ownNameInput, ownNameVerifier) : undefined;
+  const verification = async () => (await getPiiVerificationKey(ctx)).key;
+  const recovery = ownNameSlot ? devPiiRecovery(ctx, cid, actor, { own_display_name: null }, ownNameInput, verification) : undefined;
+  // The vault text reader opts in only for rows returned by a fresh authorized
+  // ciphertext read. A retained key never authorizes fetching a child record.
+  const nativeChildSlots = new Map<string, NativeVetKeySlot>();
+  if (fieldId === 'name' && retain && !options.fresh && options.authorizedLegacyChildNames && devNativeVetKeyCacheEnabled()) {
+    for (const child of new Set(piiIds)) {
+      if (vetKeyCache.has(memoryKey(child))) continue;
+      const slot = devNativeVetKeySlot(ctx.identity, ctx.target, cid, { kind: 'legacy-child-name', child });
+      if (slot) nativeChildSlots.set(child, slot);
+    }
+  }
+  const childNameSession = nativeChildSlots.values().next().value;
+  if (childNameSession) {
+    await childNameSession.assertActive?.();
+    active();
+  }
   // Private profile reads re-read their ciphertext every time; a retained key
   // copy only skips the derivation step, never the authorized read.
-  if (preserve) await Promise.all([...new Set(piiIds)].map(async id => {
+  if (preserve || nativeChildSlots.size) await Promise.all([...new Set(piiIds)].map(async id => {
     const memKey = memoryKey(id);
     if (vetKeyCache.has(memKey)) return;
+    const childSlot = nativeChildSlots.get(id);
+    if (childSlot) {
+      const saved = await readVerifiedNativeVetKey(childSlot, verification, piiIbeIdentity(id, fieldId));
+      active();
+      if (saved) { vetKeyCache.set(memKey, saved); return; }
+    }
+    if (!preserve) return;
     if (ownNameSlot) {
-      const saved = await readVerifiedNativeVetKey(ownNameSlot, ownNameVerifier, ownNameInput);
+      const saved = await readVerifiedNativeVetKey(ownNameSlot, verification, ownNameInput);
       active();
       if (saved) { vetKeyCache.set(memKey, saved); return; }
     }
@@ -523,6 +545,10 @@ export async function fetchPiiVetKeys(
       void ownNameSlot?.save(restored);
     }
   }));
+  if (childNameSession) {
+    await childNameSession.assertActive?.();
+    active();
+  }
   const missing = [...new Set(piiIds)].filter((id) => (options.fresh && !retain) || !vetKeyCache.has(memoryKey(id)));
   if (missing.length === 0) {
     for (const id of piiIds) { const key = vetKeyCache.get(memoryKey(id)); if (key) out.set(id, key); }
@@ -552,11 +578,13 @@ export async function fetchPiiVetKeys(
       ),
     );
     await ownNameSlot?.assertActive?.();
+    if (childNameSession) await childNameSession.assertActive?.();
     active();
     if (keys.length !== chunk.length) throw new Error("Invalid PII key response length.");
     for (let i = 0; i < chunk.length; i++) {
       const entry = keys[i];
       if (!entry || entry.length === 0) continue; // no access / not registered
+      const childSlot = nativeChildSlots.get(chunk[i]);
       const vetKey = EncryptedVetKey.deserialize(Uint8Array.from(entry[0])).decryptAndVerify(
         transport,
         verificationKey,
@@ -568,6 +596,7 @@ export async function fetchPiiVetKeys(
         if (preserve) saveDeviceKey(cid, principal, storeKey(chunk[i]), vetKey);
         void ownNameSlot?.save(vetKey);
         void recovery?.save(vetKey);
+        void childSlot?.save(vetKey);
       }
     }
   }

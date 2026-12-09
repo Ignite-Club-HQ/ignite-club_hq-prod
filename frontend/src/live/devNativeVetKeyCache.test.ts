@@ -66,6 +66,21 @@ afterEach(async () => {
 });
 
 describe('DEV native vetKey cache', () => {
+  it('keeps a legacy child key in its own device vault and clears it on sign-out', async () => {
+    const { identity } = await login();
+    const child = { kind: 'legacy-child-name' as const, child: 'child-own-1-201' };
+    const bound = { ...target, canisterIds: { ...target.canisterIds, club_domain: names.authority } };
+    expect(devNativeVetKeySlot(identity, target, relay, child)).toBeUndefined();
+    expect(devNativeVetKeySlot(identity, bound, relay, { ...child, child: 'mvp:fixture' })).toBeUndefined();
+    await devNativeVetKeySlot(identity, bound, relay, child)!.save(syntheticKey);
+    const renewed = await login();
+    expect(await devNativeVetKeySlot(renewed.identity, bound, relay, child)!.read()).toEqual(syntheticKey.serialize());
+    expect(await devNativeVetKeySlot(renewed.identity, bound, relay, { ...child, child: 'child-own-2-201' })!.read()).toBeUndefined();
+    expect(await devNativeVetKeySlot(renewed.identity, bound, relay, names)!.read()).toBeUndefined();
+    await clearDevNativeVetKeyCache();
+    expect(await devNativeVetKeySlot(renewed.identity, bound, relay, child)!.read()).toBeUndefined();
+  });
+
   it.each(['ios', 'android'])('isolates the child-name key from adult club names on %s', async platform => {
     state.platform = platform;
     const { identity } = await login();

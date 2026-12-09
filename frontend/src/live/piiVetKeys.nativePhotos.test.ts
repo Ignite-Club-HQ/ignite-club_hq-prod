@@ -67,6 +67,21 @@ afterEach(() => vi.useRealTimers());
 
 const childNames = { kind: 'clubchildren' as const, scope: 'club-a', club: 'club-a' };
 
+it('reuses an authorized legacy child key by exact record and declines reuse on ordinary key reads', async () => {
+  const ctx = renewedContext();
+  const child = 'child-own-1-201';
+  await expect(fetchPiiVetKeys(ctx, [child], 'name', { authorizedLegacyChildNames: true }))
+    .resolves.toEqual(new Map([[child, { restored: true }]]));
+  expect(mocks.slot).toHaveBeenCalledWith(ctx.identity, ctx.target, principal.toText(), { kind: 'legacy-child-name', child });
+  expect(mocks.verify).toHaveBeenCalledWith('BLS-public-key', piiIbeIdentity(child, 'name'), expect.any(Uint8Array));
+  expect(mocks.deriveRecords).not.toHaveBeenCalled();
+
+  clearPiiVetKeyCache();
+  await fetchPiiVetKeys(ctx, [child], 'name', { fresh: true, authorizedLegacyChildNames: true });
+  expect(mocks.slot).toHaveBeenCalledOnce();
+  expect(mocks.deriveRecords).toHaveBeenCalledTimes(1);
+});
+
 it('restores a shared child-name key after renewal and checks live access at lease expiry', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const ctx = renewedContext();

@@ -17,6 +17,7 @@ const LEGACY_DM_STORE_KEY = 'ignite.opencloud-dev.session-vetkeys.v1';
 const DM_STORE_KEY = 'ignite.opencloud-dev.device-dm-recovery.v1';
 const PII_RECOVERY_STORE_KEY = 'ignite.opencloud-dev.device-pii-recovery.v1';
 const PII_STORE_KEY = 'ignite.opencloud-dev.device-pii-vetkeys.v1';
+const CHILD_NAME_STORE_KEY = 'ignite.opencloud-dev.device-child-name-vetkeys.v1';
 // Non-secret reset marker. Drop it synchronously on logout even if the OS
 // vault is unavailable or the WebView closes before deletion finishes.
 const RESET_MARKER = 'ignite.opencloud-dev.device-pii-reset.v1';
@@ -29,6 +30,7 @@ type Purpose = { kind: 'dm-sign-in' } |
   { kind: 'pii-recovery' } |
   { kind: 'club-name'; authority: string; club: string } |
   { kind: 'club-child-names'; club: string } |
+  { kind: 'legacy-child-name'; child: string } |
   { kind: 'club-photo'; club: string } |
   { kind: 'own-display-name' };
 type Target = { host: string; canisterIds: Record<string, string> };
@@ -54,6 +56,7 @@ export function activeDelegationId(identity?: Identity | null): string | undefin
 }
 
 let queued: Promise<unknown> = Promise.resolve();
+let identityModule: Promise<typeof import('./internetIdentityAuth')> | undefined;
 function serialize<T>(work: () => Promise<T>): Promise<T> {
   const next = queued.then(work);
   queued = next.catch(() => undefined);
@@ -72,7 +75,7 @@ export async function clearDevNativeVetKeyCache(): Promise<void> {
   try { localStorage.removeItem(RESET_MARKER); } catch { /* OS deletion remains queued. */ }
   await withinBudget(serialize(async () => {
     const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
-    await Promise.allSettled([LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY]
+    await Promise.allSettled([LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY, CHILD_NAME_STORE_KEY]
       .map(key => SecureStorage.remove(key, false)));
   }).catch(() => undefined));
 }
@@ -96,6 +99,8 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   if (recovery ? relay !== BASE_RELAY : target.canisterIds.pii_access_control !== relay) return undefined;
   if (purpose.kind === 'club-name' && DEV_CLUB_AUTHORITIES.get(relay) !== purpose.authority) return undefined;
   if (purpose.kind === 'club-child-names' && DEV_CLUB_AUTHORITIES.get(relay) !== target.canisterIds.club_domain) return undefined;
+  if (purpose.kind === 'legacy-child-name' && (DEV_CLUB_AUTHORITIES.get(relay) !== target.canisterIds.club_domain ||
+    !/^child-[a-zA-Z0-9_-]{1,120}$/.test(purpose.child))) return undefined;
   if ('club' in purpose &&
       (!purpose.club || purpose.club.length > 64 || purpose.club.includes('/') || purpose.club.includes('\u001f'))) return undefined;
 
@@ -105,11 +110,16 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   const active = capturePrivateProfileSession();
   const id = JSON.stringify([relay, purpose]);
   const store = purpose.kind === 'dm-sign-in' ? DM_STORE_KEY
-    : purpose.kind === 'pii-recovery' ? PII_RECOVERY_STORE_KEY : PII_STORE_KEY;
+    : purpose.kind === 'pii-recovery' ? PII_RECOVERY_STORE_KEY
+    : purpose.kind === 'legacy-child-name' ? CHILD_NAME_STORE_KEY : PII_STORE_KEY;
 
   async function assertActive(): Promise<void> {
     active();
-    const { getCurrentInternetIdentity } = await import('./internetIdentityAuth');
+    // Batch readers may check several child keys while the auth module loads.
+    const { getCurrentInternetIdentity } = await (identityModule ??= import('./internetIdentityAuth').catch(error => {
+      identityModule = undefined;
+      throw error;
+    }));
     if (activeDelegationId(await getCurrentInternetIdentity()) !== delegation) throw new Error('Encryption session retired');
     active();
   }
