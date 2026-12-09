@@ -1,13 +1,15 @@
 import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed, TransportSecretKey, VetKey, verifyBlsSignature } from "@icp-sdk/vetkeys";
 import type { Principal } from "@icp-sdk/core/principal";
 import { connectLiveMessagingDomain, connectLivePiiAccessControl } from "./domains";
+import { devNativeVetKeySlot } from "./devNativeVetKeyCache";
 import { getDevPiiWrappingKey } from "./devPiiRecovery";
 import type { FeatureBackendContext } from "./featureRouter";
 import { unwrapCandid } from "./features/candid";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./privateProfileSession";
 import { opencloudEnvironment } from "./opencloudEnvironment";
-import { isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
+import { baseDevPii, isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
 import { nativeChatKeyCache } from "./nativeChatKeyCache";
+import { withinChatVaultBudget } from "./nativeChatKeyVault";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
@@ -16,6 +18,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const keyLifetimeMs = 120_000;
 const sessionKeyLimit = 64;
+const portableWrapBytes = 84;
 type KeySlot = { key: VetKey; expiry?: ReturnType<typeof setTimeout> };
 export class InvalidThreadCiphertext extends Error {}
 let publicKeys = new Map<string, Promise<DerivedPublicKey>>();
@@ -121,9 +124,20 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   const active = capturePrivateProfileSession();
   const input = keyInput(authority, id, epoch);
   const device = nativeChatKeyCache(ctx);
-  const portableKey = !device && opencloudEnvironment() !== "opencloud-prod";
+  const environment = opencloudEnvironment();
+  const nativeRecovery = device && environment === "opencloud-dev" &&
+    import.meta.env.IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY === "1" && isAutomaticDevTarget(ctx.target)
+    ? devNativeVetKeySlot(ctx.identity, ctx.target, baseDevPii, { kind: "pii-recovery" }) : undefined;
+  const browserRecovery = !device && environment !== "opencloud-prod";
   const associated = JSON.stringify([ctx.target.host, ctx.target.canisterIds.pii_access_control, ctx.identity.getPrincipal().toText(), decoder.decode(input)]);
-  async function root() { return (await (await getDevPiiWrappingKey(ctx)).unlock()).asDerivedKeyMaterial(); }
+  async function assertRecoverySession() {
+    await nativeRecovery?.assertActive?.();
+    active();
+  }
+  async function root() {
+    await assertRecoverySession();
+    return (await (await getDevPiiWrappingKey(ctx)).unlock()).asDerivedKeyMaterial();
+  }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
     const retained = await device?.restore("thread", input, verification, async () => {
@@ -135,18 +149,28 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     });
     active();
     if (retained) return retained;
-    const [copy] = portableKey
-      ? await unwrapCandid(actor.read_thread_key_copy(authority, id, epoch), "Read portable chat key") : [];
+    let copyRead;
+    if (browserRecovery || nativeRecovery) {
+      const read = actor.read_thread_key_copy(authority, id, epoch);
+      // A native relay transport failure can fall back to the authorised key
+      // route. An explicit access refusal still propagates from unwrapCandid.
+      copyRead = nativeRecovery ? await withinChatVaultBudget(read.catch(() => undefined)) : await read;
+    }
+    const [copy] = copyRead ? await unwrapCandid(Promise.resolve(copyRead), "Read portable chat key") : [];
     active();
-    if (copy) {
+    if (copy?.length === portableWrapBytes) {
       try {
         const [material, publicKey] = await Promise.all([root(), verification()]);
         const clear = await material.decryptMessage(Uint8Array.from(copy), copyDomain, associated);
         try {
-          active();
-          if (clear.length === 48 && verifyBlsSignature(publicKey, input, clear)) return VetKey.deserialize(clear);
+          await assertRecoverySession();
+          if (clear.length === 48 && verifyBlsSignature(publicKey, input, clear)) {
+            const key = VetKey.deserialize(clear);
+            if (device) void device.save("thread", input, key);
+            return key;
+          }
         } finally { clear.fill(0); }
-      } catch { active(); }
+      } catch { await assertRecoverySession(); }
     }
     const transport = TransportSecretKey.random();
     const [publicKey, ciphertext] = await Promise.all([
@@ -155,13 +179,13 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(ciphertext)).decryptAndVerify(transport, publicKey, input);
     if (device) void device.save("thread", input, key);
-    if (portableKey) void (async () => {
+    if (copyRead) void (async () => {
       const material = await root();
       active();
       const clear = Uint8Array.from(key.serialize());
       try {
         const wrapped = await material.encryptMessage(clear, copyDomain, associated);
-        active();
+        await assertRecoverySession();
         await unwrapCandid(actor.save_thread_key_copy(authority, id, epoch, wrapped), "Save portable chat key");
       } finally { clear.fill(0); }
     })().catch(() => undefined);
@@ -175,7 +199,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   void work.then(key => {
     if (pendingDataKeys.get(slotId) !== work) return;
     discardPending();
-    if (!portableKey && dataKeys.size >= sessionKeyLimit) {
+    if (!browserRecovery && dataKeys.size >= sessionKeyLimit) {
       const oldest = dataKeys.keys().next().value;
       if (oldest !== undefined) {
         clearTimeout(dataKeys.get(oldest)?.expiry);
@@ -184,7 +208,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     }
     const slot: KeySlot = { key };
     dataKeys.set(slotId, slot);
-    if (portableKey) slot.expiry = setTimeout(() => {
+    if (browserRecovery) slot.expiry = setTimeout(() => {
       if (dataKeys.get(slotId) === slot) dataKeys.delete(slotId);
     }, keyLifetimeMs);
   }, discardPending);
