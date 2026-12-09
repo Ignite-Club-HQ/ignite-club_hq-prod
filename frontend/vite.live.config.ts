@@ -1,6 +1,7 @@
 import path from "node:path";
 import { defineConfig, loadEnv } from "vite";
 import { visualizer } from "rollup-plugin-visualizer";
+import { appAdsDeclaration, readAdMobBuild } from "./native/admob-config.cjs";
 import { testAssistantDiscoveryFiles } from "../scripts/test-assistant-discovery.mjs";
 // @ts-expect-error plain-JS Netlify function handlers have no type declarations
 import fetchLinkPreviewHandler from "./netlify/functions/fetch-link-preview.mjs";
@@ -16,6 +17,7 @@ const retiredIds: string[] = process.env.IGNITE_LIVE_OPENCLOUD_ENV
   ? JSON.parse(process.env.OPENCLOUD_BUILD_RETIRED_IDS_JSON || 'null') ?? (() => { throw new Error('OpenCloud builds require the existing-deployment ID list'); })()
   : [];
 const publicConnectorEnv = { ...loadEnv('live', path.resolve(root, '..'), 'VITE_LOVABLE_CONNECTOR_FIREBASE_MESSAGING_'), ...process.env };
+const appAds = appAdsDeclaration(process.env);
 const devFirebaseFields = ['WEB_API_KEY', 'PROJECT_ID', 'APP_ID', 'VAPID_KEY'];
 const devFirebaseDefines = Object.fromEntries(devFirebaseFields.map(field => [
   `import.meta.env.IGNITE_LIVE_DEV_FIREBASE_${field}`,
@@ -27,7 +29,11 @@ export default defineConfig({
   envPrefix: "IGNITE_LIVE_",
   esbuild: { jsx: "automatic" },
   // ic-websocket-js reads process.env.LOG_LEVEL; browsers have no `process`.
-  define: { "process.env.LOG_LEVEL": "undefined", ...devFirebaseDefines },
+  define: {
+    "process.env.LOG_LEVEL": "undefined",
+    __IGNITE_ADMOB_CONFIG__: JSON.stringify(readAdMobBuild(process.env, process.env.IGNITE_ADMOB_PLATFORM)),
+    ...devFirebaseDefines,
+  },
   // Scan only the real entry for dependencies up front. Without this, Vite
   // discovers deps late, re-optimizes, and force-reloads the open page
   // ("optimized dependencies changed. reloading") — a source of the preview
@@ -70,6 +76,13 @@ export default defineConfig({
     ],
   },
   plugins: [
+    {
+      name: "ignite-app-ads",
+      apply: "build",
+      generateBundle() {
+        if (appAds) this.emitFile({ type: "asset", fileName: "app-ads.txt", source: appAds });
+      },
+    },
     ...(process.env.IGNITE_LIVE_OPENCLOUD_ENV ? [{
       name: 'ignite-isolated-opencloud-defaults',
       transform(_code: string, id: string) {

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { ensureFrontendDeps } from '../ensure-frontend-deps.mjs';
 import { ROOT, frontendEnv, validateMappings, mainnetIds } from './deployment.mjs';
+import adMobConfig from '../../frontend/native/admob-config.cjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function inventoryFrontend(directory, forbidden = mainnetIds()) {
   const entries = [];
@@ -27,14 +28,28 @@ export function inventoryFrontend(directory, forbidden = mainnetIds()) {
   };
   visit(directory); return entries.sort((a, b) => a.path.localeCompare(b.path));
 }
-export function buildFrontend(workDirectory, peerConfig) {
+
+export function openCloudAdMobBuildEnv(env, nativePlatform) {
+  if (!nativePlatform) {
+    const publisher = env.IGNITE_ADMOB_APP_ADS_PUBLISHER_ID;
+    return publisher ? { IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: publisher } : {};
+  }
+  if (nativePlatform !== 'android' && nativePlatform !== 'ios') throw Error('Invalid AdMob build platform');
+  const result = { IGNITE_ADMOB_PLATFORM: nativePlatform };
+  for (const name of adMobConfig.nativeAdMobSettings(nativePlatform)) {
+    if (env[name]) result[name] = env[name];
+  }
+  return result;
+}
+
+export function buildFrontend(workDirectory, peerConfig, { nativeAdMobPlatform } = {}) {
   const work = path.resolve(workDirectory);
   if (!work.startsWith(path.join(ROOT, 'deploy/opencloud/work') + path.sep)) throw Error('Isolated work directory required');
   const config = JSON.parse(readFileSync(path.join(work, 'config.json'), 'utf8'));
   if (!['opencloud-dev', 'opencloud-prod'].includes(config.environment)) throw Error('Unknown OpenCloud environment');
   if (config.environment === 'opencloud-prod' && (peerConfig.environment !== 'opencloud-dev' || process.env.OPENCLOUD_PROD_OFFLINE_BUILD !== 'true')) throw Error('Explicit offline PROD build required');
-  // The website needs only the isolated inventory, engine host and the DEV
-  // publishable (never private) key; signer/controller fields are not inputs.
+  // Accept only the isolated inventory, engine host, publishable key and
+  // explicit advertisement configuration. Signer/controller fields stay out.
   validateMappings(config, peerConfig);
   const host = new URL(config.apiHost || 'invalid:');
   if (host.protocol !== 'https:' || ['icp-api.io', 'ic0.app', 'icp0.io'].includes(host.hostname)) throw Error('Explicit engine HTTPS API host required');
@@ -43,7 +58,7 @@ export function buildFrontend(workDirectory, peerConfig) {
   ensureFrontendDeps();
   const frontend = path.join(ROOT, 'frontend');
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(IGNITE_|VITE_|PUBLIC_CANISTER_ID)/.test(key)));
-  Object.assign(env, frontendEnv(config), {
+  Object.assign(env, frontendEnv(config), openCloudAdMobBuildEnv(process.env, nativeAdMobPlatform), {
     OPENCLOUD_BUILD_RETIRED_IDS_JSON: JSON.stringify([...mainnetIds()]),
     IGNITE_CANISTER_SOURCE_DIR: path.join(work, 'frontend-dist'),
     IGNITE_CANISTER_OUTPUT_DIR: path.join(work, 'frontend-assets'),

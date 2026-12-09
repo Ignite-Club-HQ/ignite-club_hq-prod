@@ -274,14 +274,12 @@ function SupabaseAdminPage() {
               description="Enable AI Chat Recap across Pro clubs (all or selected)"
               onClick={() => navigate("/admin/ai-catch-up")}
             />
-            {!isIcp && (<>
             <AdminMenuItem
               icon={Smartphone}
               label="AdMob Settings"
-              description="Configure Google AdMob for native apps"
+              description="View native advertising placements and configuration"
               onClick={() => navigate("/admin/admob")}
             />
-            </>)}
             <AdminMenuItem
               icon={Send}
               label="Send Update Reminder"

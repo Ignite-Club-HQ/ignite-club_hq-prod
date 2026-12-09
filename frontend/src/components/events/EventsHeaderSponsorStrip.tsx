@@ -1,3 +1,4 @@
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -77,8 +78,10 @@ interface AppAdLite {
  */
 export function EventsHeaderSponsorStrip({
   activeClubFilter,
+  detail = false,
 }: {
   activeClubFilter: string | null | undefined;
+  detail?: boolean;
 }) {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -259,11 +262,12 @@ export function EventsHeaderSponsorStrip({
   });
 
   const activeSponsor = useTieredSponsorSlot(sponsors, isProClub === true);
-  const adIndex = useRotatingSponsorSlotIndex(appAds.length, isProClub === false);
+  const showFreeAds = !!clubId && isProClub === false && freePlacementEnabled;
+  const adIndex = useRotatingSponsorSlotIndex(appAds.length, showFreeAds);
 
   const activeAd = useMemo(
-    () => (isProClub === false && appAds.length > 0 ? appAds[adIndex % appAds.length] : null),
-    [isProClub, appAds, adIndex],
+    () => (showFreeAds && appAds.length > 0 ? appAds[adIndex % appAds.length] : null),
+    [showFreeAds, appAds, adIndex],
   );
 
   useEffect(() => {
@@ -309,7 +313,10 @@ export function EventsHeaderSponsorStrip({
     reserveOnLoad ? <div className={RESERVED_CLASS} aria-hidden="true" /> : null;
 
   if (!decisionResolved) return renderReserved();
-  if (!hasContent) return null;
+  if (!hasContent) {
+    return showFreeAds
+      ? <AdMobPlacement placement={detail ? "event-detail" : "events"} clubId={clubId} /> : null;
+  }
   if (activeSponsor && dismissed) return null;
 
   if (activeSponsor) {

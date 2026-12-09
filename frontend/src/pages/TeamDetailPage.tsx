@@ -77,6 +77,7 @@ import { getSportEmoji } from "@/lib/sportEmojis";
 import { findNearbyGameEvent } from "@/hooks/useNearbyGameEvent";
 import MemberSubscriptionPaymentsManager from "@/components/MemberSubscriptionPaymentsManager";
 import { PrimarySponsorDisplay } from "@/components/PrimarySponsorDisplay";
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { TeamSponsorSelector } from "@/components/TeamSponsorSelector";
 import PendingInvitesList from "@/components/PendingInvitesList";
 
@@ -1957,9 +1958,9 @@ export default function TeamDetailPage() {
       )}
 
       {/* Team Sponsor Display */}
-      {team.sponsor_id && (
+      {team.sponsor_id ? (
         <PrimarySponsorDisplay sponsorId={team.sponsor_id} variant="full" context="team_page" />
-      )}
+      ) : isMember && team.club_id && !isClassMode ? <AdMobPlacement placement="team-page" clubId={team.club_id} /> : null}
 
       {/* Upgrade Banner - Show only for team/club admins without pro access, hidden in class mode */}
       {!isClassMode && (isAdmin || isClubAdmin) && !isTeamPro && !hasProFootball && (

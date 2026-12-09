@@ -2,16 +2,16 @@ import { useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { recordLiveAdEvent } from "@/live/features/insights";
+import type { AdAnalyticsContext } from "@/lib/adAnalyticsPlacements";
 
 type EventType = "view" | "click";
-type Context = "home_page" | "events_page" | "event_detail_page" | "messages_page" | "schedule_page";
 
 // Track which ads have been viewed to avoid duplicate tracking in a session
 const viewedAds = new Set<string>();
 
 // Routes to the insights_domain canister under the ICP backend; the Supabase
 // branch keeps the existing app_ad_analytics insert.
-async function recordAdEvent(adId: string, eventType: EventType, context: Context) {
+async function recordAdEvent(adId: string, eventType: EventType, context: AdAnalyticsContext) {
   await withFeatureBackend("analytics", {
     supabase: async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -34,7 +34,7 @@ export function useAdAnalytics() {
   const trackEvent = useCallback(async (
     adId: string,
     eventType: EventType,
-    context: Context
+    context: AdAnalyticsContext
   ) => {
     // For views, debounce and dedupe within the session
     if (eventType === "view") {
@@ -65,11 +65,11 @@ export function useAdAnalytics() {
     }
   }, []);
 
-  const trackView = useCallback((adId: string, context: Context) => {
+  const trackView = useCallback((adId: string, context: AdAnalyticsContext) => {
     trackEvent(adId, "view", context);
   }, [trackEvent]);
 
-  const trackClick = useCallback((adId: string, context: Context) => {
+  const trackClick = useCallback((adId: string, context: AdAnalyticsContext) => {
     trackEvent(adId, "click", context);
   }, [trackEvent]);
 
