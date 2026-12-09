@@ -413,13 +413,22 @@ workflows:
       - name: Build for simulator (no signing)
         working_directory: frontend/ios/App
         script: |
+          set -o pipefail
+          mkdir -p /tmp/xcodebuild_logs
+          build_log=/tmp/xcodebuild_logs/ios-debug.log
           xcodebuild build \
             -project App.xcodeproj \
             -scheme App \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee "$build_log" || {
+              build_status=$?
+              echo 'First Xcode errors:' >&2
+              grep -m 12 -E '(^|[[:space:]])error:' "$build_log" >&2 || true
+              exit "$build_status"
+            }
     artifacts:
       - $HOME/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug-iphonesimulator/**/*.app
       - /tmp/xcodebuild_logs/*.log
