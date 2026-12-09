@@ -72,7 +72,6 @@ vi.mock("@/components/PrimarySponsorDisplay", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/AdMobBannerZone", () => ({ AdMobBannerZone: () => <div>Native banner</div> }));
 vi.mock("@/components/AppAdCarousel", () => ({ AppAdCarousel: () => <div>App ads</div> }));
 
 import { ClubSponsorSection } from "./ClubSponsorSection";
@@ -136,12 +135,12 @@ describe("sponsor presentation characterization", () => {
 
     render(<MediaHeaderSponsorStrip clubId="club-1" />);
     fireEvent.click(screen.getByRole("button", { name: /acme sports/i }));
-    expect(mocks.sponsorTrackClick).toHaveBeenLastCalledWith("sponsor-1", "messages_page", "club-1");
+    expect(mocks.sponsorTrackClick).toHaveBeenLastCalledWith("sponsor-1", "media_header_page", "club-1");
     cleanup();
 
     const { container } = render(<ChatThreadSponsorStrip clubId="club-1" />);
     fireEvent.click(screen.getByRole("button", { name: /acme sports/i }));
-    expect(mocks.sponsorTrackClick).toHaveBeenLastCalledWith("sponsor-1", "messages_page", "club-1");
+    expect(mocks.sponsorTrackClick).toHaveBeenLastCalledWith("sponsor-1", "chat_thread_page", "club-1");
     expect(container.querySelector(".border-b")).toBeInTheDocument();
     expect(queryKeys()).toEqual(expect.arrayContaining([
       ["events-header-strip-resolve", "club-1", "user-1"],
@@ -164,7 +163,7 @@ describe("sponsor presentation characterization", () => {
     cleanup();
 
     const messages = render(<MessagesSponsorCarousel activeClubFilter="club-1" />);
-    expect(screen.getByTestId("primary-sponsor-messages_page")).toHaveTextContent("sponsor-1:Riverside");
+    expect(screen.getByTestId("primary-sponsor-messages_inbox_page")).toHaveTextContent("sponsor-1:Riverside");
     expect(messages.container.querySelector("section")).toHaveClass("mt-6");
     cleanup();
 
@@ -178,7 +177,7 @@ describe("sponsor presentation characterization", () => {
     ]));
   });
 
-  it("keeps tier routing and native-banner ownership in the separate sponsor-or-ad router", () => {
+  it("keeps Pro sponsor routing in the sponsor-or-ad router", () => {
     seed(
       ["user-pro-status-per-club", { isProFiltered: true, hasAnyPro: true, resolved: true }],
       ["user-has-active-sponsors", true],
@@ -187,11 +186,55 @@ describe("sponsor presentation characterization", () => {
 
     render(<SponsorOrAdCarousel location="messages" activeClubFilter="club-1" />);
 
-    expect(screen.getByTestId("primary-sponsor-messages_page")).toBeInTheDocument();
+    expect(screen.getByTestId("primary-sponsor-messages_inbox_page")).toBeInTheDocument();
     expect(queryKeys()).toEqual(expect.arrayContaining([
       ["user-pro-status-per-club", "user-1", "club-1"],
       ["user-has-active-sponsors", "club-1"],
       ["messages-all-sponsors", "user-1", "club-1"],
     ]));
+  });
+
+  it("renders existing house ads only for the resolved enabled Free tier", () => {
+    const { rerender, container } = render(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
+    expect(screen.queryByText("App ads")).not.toBeInTheDocument();
+    expect(container.firstChild).toHaveAttribute("aria-hidden", "true");
+
+    seed(["user-pro-status-per-club", { isProFiltered: false, hasAnyPro: false, resolved: true }],
+      ["app-ad-settings", { is_enabled: true }]);
+    rerender(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
+    expect(screen.getByText("App ads")).toBeInTheDocument();
+
+    seed(["user-pro-status-per-club", { isProFiltered: false, hasAnyPro: false, resolved: true }],
+      ["app-ad-settings", { is_enabled: false }]);
+    rerender(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("attributes displayed house ads to their own placement and ignores cached ads after a placement is disabled", () => {
+    const ad = { id: "ad-1", name: "Club equipment", headline: "Club equipment", ad_type: "logo_text", link_url: "https://example.invalid" };
+    const placements = (
+      <>
+        <ChatThreadSponsorStrip clubId="club-1" />
+        <MediaHeaderSponsorStrip clubId="club-1" />
+      </>
+    );
+    const queries: Array<[string, unknown]> = [
+      ["club-is-pro", false],
+      ["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
+      ["chat-thread-strip-app-ads", [ad]],
+      ["media-header-app-ads", [ad]],
+    ];
+
+    seed(...queries, ["app-ad-settings", { is_enabled: true }]);
+    const { rerender } = render(placements);
+    expect(mocks.adTrackView.mock.calls).toEqual([["ad-1", "chat_thread_page"], ["ad-1", "media_header_page"]]);
+    for (const item of screen.getAllByRole("button", { name: /club equipment/i })) fireEvent.click(item);
+    expect(mocks.adTrackClick.mock.calls).toEqual([["ad-1", "chat_thread_page"], ["ad-1", "media_header_page"]]);
+
+    vi.clearAllMocks();
+    seed(...queries, ["app-ad-settings", { is_enabled: false }]);
+    rerender(<><ChatThreadSponsorStrip clubId="club-1" /><MediaHeaderSponsorStrip clubId="club-1" /></>);
+    expect(screen.queryByText("Club equipment")).not.toBeInTheDocument();
+    expect(mocks.adTrackView).not.toHaveBeenCalled();
   });
 });

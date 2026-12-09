@@ -73,7 +73,7 @@ function SupabaseAdMobSettingsPage() {
         </Button>
         <div>
           <h1 className="text-2xl font-bold">AdMob Settings</h1>
-          <p className="text-sm text-muted-foreground">Configure Google AdMob for native apps</p>
+          <p className="text-sm text-muted-foreground">Save platform settings for a future native build. AdMob delivery is disabled.</p>
         </div>
       </div>
 

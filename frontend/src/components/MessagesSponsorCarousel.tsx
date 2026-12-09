@@ -249,7 +249,7 @@ export function MessagesSponsorCarousel({ activeClubFilter }: MessagesSponsorCar
   return (
     <SponsorCarouselPresentation
       sponsors={sponsors}
-      context="messages_page"
+      context="messages_inbox_page"
       placement={MESSAGES_SPONSOR_CAROUSEL_PLACEMENT}
     />
   );

@@ -5,12 +5,13 @@ import { withFeatureBackend } from "@/live/featureRouter";
 import { recordLiveSponsorMetric } from "@/live/features/insights";
 
 type EventType = "view" | "click";
-type Context = "club_page" | "team_page" | "club_card" | "event_page" | "event_card" | "home_page" | "messages_page";
+type SponsorAnalyticsContext = "club_page" | "team_page" | "club_card" | "event_page" | "event_card" | "home_page"
+  | "messages_inbox_page" | "chat_thread_page" | "media_header_page" | "media_feed_page";
 
 // Track which sponsors have been viewed to avoid duplicate tracking in a session
 const viewedSponsors = new Set<string>();
 
-async function recordSponsorEvent(sponsorId: string, eventType: EventType, context: Context, clubId?: string | null) {
+async function recordSponsorEvent(sponsorId: string, eventType: EventType, context: SponsorAnalyticsContext, clubId?: string | null) {
   await withFeatureBackend("analytics", {
     supabase: async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -38,7 +39,7 @@ export function useSponsorAnalytics() {
   const trackEvent = useCallback(async (
     sponsorId: string,
     eventType: EventType,
-    context: Context,
+    context: SponsorAnalyticsContext,
     clubId?: string | null,
   ) => {
     // For views, debounce and dedupe within the session
@@ -70,11 +71,11 @@ export function useSponsorAnalytics() {
     }
   }, []);
 
-  const trackView = useCallback((sponsorId: string, context: Context, clubId?: string | null) => {
+  const trackView = useCallback((sponsorId: string, context: SponsorAnalyticsContext, clubId?: string | null) => {
     trackEvent(sponsorId, "view", context, clubId);
   }, [trackEvent]);
 
-  const trackClick = useCallback((sponsorId: string, context: Context, clubId?: string | null) => {
+  const trackClick = useCallback((sponsorId: string, context: SponsorAnalyticsContext, clubId?: string | null) => {
     trackEvent(sponsorId, "click", context, clubId);
   }, [trackEvent]);
 

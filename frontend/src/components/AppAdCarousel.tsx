@@ -6,13 +6,14 @@ import { useAdAnalytics } from "@/hooks/useAdAnalytics";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "@/hooks/use-toast";
 import { openAdLink } from "@/lib/adLinkNavigation";
+import { carouselAdContexts, type CarouselAdLocation } from "@/lib/adAnalyticsPlacements";
 import { useUserHasAnyClubPro } from "@/hooks/useUserHasAnyClubPro";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
 import { myLiveRoleGrants } from "@/live/features/club";
 
 interface AppAdCarouselProps {
-  location: "home" | "events" | "messages" | "event-detail" | "schedule";
+  location: CarouselAdLocation;
   hasSponsorAds: boolean;
   /**
    * When true (default), upgrade-style ads are hidden from users who already have
@@ -40,6 +41,7 @@ interface AppAd {
 
 export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
   const { trackView, trackClick } = useAdAnalytics();
+  const context = carouselAdContexts[location];
   const { user } = useAuth();
   const navigate = useNavigate();
   const [currentIndex, setCurrentIndex] = useState(0);
@@ -176,12 +178,9 @@ export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForPr
   // Track view when ad is displayed
   useEffect(() => {
     if (shouldShowAds && visibleAds[currentIndex]) {
-      const context = (
-        location === "event-detail" ? "event_detail_page" : `${location}_page`
-      ) as "home_page" | "events_page" | "event_detail_page" | "messages_page" | "schedule_page";
       trackView(visibleAds[currentIndex].id, context);
     }
-  }, [shouldShowAds, visibleAds, currentIndex, location, trackView]);
+  }, [shouldShowAds, visibleAds, currentIndex, context, trackView]);
 
   // Reset index if out of bounds
   useEffect(() => {
@@ -195,9 +194,6 @@ export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForPr
   }
 
   const currentAd = visibleAds[currentIndex];
-  const context = (
-    location === "event-detail" ? "event_detail_page" : `${location}_page`
-  ) as "home_page" | "events_page" | "event_detail_page" | "messages_page" | "schedule_page";
 
   const isUpgradeAd = currentAd.link_url?.includes("upgrade") || 
                       currentAd.name.toLowerCase().includes("upgrade") ||

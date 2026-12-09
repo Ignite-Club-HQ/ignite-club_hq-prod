@@ -16,7 +16,6 @@ import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { SkipToContent } from "@/components/SkipToContent";
 import { NativeNotificationPrompt } from "@/components/NativeNotificationPrompt";
 const PendingInviteWelcomeDialog = lazyWithRetry(() => import("@/components/PendingInviteWelcomeDialog").then(m => ({ default: m.PendingInviteWelcomeDialog })));
-import { useAdMobInit } from "@/hooks/useAdMob";
 import { useActivityTracking } from "@/hooks/useActivityTracking";
 import { useClubDomainPresenceHeartbeat } from "@/hooks/useClubDomainPresenceHeartbeat";
 import igniteIcon from "@/assets/ignite-icon.png";
@@ -34,7 +33,6 @@ const LazyDeepLinkGate = lazyWithRetry(() => import("@/components/DeepLinkGate")
 
 export function AppLayout() {
   const { user, profile, loading, profileLoading, profileError, refreshProfile, signOut, initialized, profileResolved, sessionRestoration } = useAuth();
-  useAdMobInit();
   useActivityTracking();
   useTrackPresence(user?.id);
   useClubDomainPresenceHeartbeat(user?.id);

@@ -238,33 +238,31 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
       }, { shared: "app" }),
   });
 
-  const activeSponsor = useTieredSponsorSlot(sponsors, isProClub === true);
-  const adIndex = useRotatingSponsorSlotIndex(appAds.length, isProClub === false);
+  const stripEnabled = !!clubId && clubEnabled && placementEnabled;
+  const activeSponsor = useTieredSponsorSlot(sponsors, stripEnabled && isProClub === true && !dismissed);
+  const showFreeAds = stripEnabled && isProClub === false;
+  const adIndex = useRotatingSponsorSlotIndex(appAds.length, showFreeAds);
 
   const activeAd = useMemo(
-    () => (isProClub === false && appAds.length > 0 ? appAds[adIndex % appAds.length] : null),
-    [isProClub, appAds, adIndex],
+    () => (showFreeAds && appAds.length > 0 ? appAds[adIndex % appAds.length] : null),
+    [showFreeAds, appAds, adIndex],
   );
 
   // Track impressions
   useEffect(() => {
     if (activeSponsor && user?.id) {
-      trackSponsorView(activeSponsor.id, "messages_page", clubId);
+      trackSponsorView(activeSponsor.id, "chat_thread_page", clubId);
     }
-  }, [activeSponsor?.id, user?.id, trackSponsorView]);
+  }, [activeSponsor?.id, user?.id, clubId, trackSponsorView]);
 
   useEffect(() => {
     if (activeAd && user?.id) {
-      trackAdView(activeAd.id, "messages_page");
+      trackAdView(activeAd.id, "chat_thread_page");
     }
   }, [activeAd?.id, user?.id, trackAdView]);
 
   // Gate
-  if (!clubId || !clubEnabled || !placementEnabled) return null;
-  if (isProClub === undefined) return null; // still loading
   if (!activeSponsor && !activeAd) return null;
-  // Pro clubs can dismiss the strip; free clubs cannot (app ads always show).
-  if (isProClub && dismissed) return null;
 
   // Pro club: sponsor row
   if (activeSponsor) {
@@ -278,7 +276,7 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
           logoUrl: activeSponsor.logo_url,
           websiteUrl: activeSponsor.website_url,
           onActivate: () => {
-            trackSponsorClick(activeSponsor.id, "messages_page", clubId);
+            trackSponsorClick(activeSponsor.id, "chat_thread_page", clubId);
             safeOpenUrl(activeSponsor.website_url!);
           },
           onDismiss: handleDismiss,
@@ -300,7 +298,7 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
           linkUrl: activeAd.link_url,
           headline: activeAd.headline,
           onActivate: () => {
-            trackAdClick(activeAd.id, "messages_page");
+            trackAdClick(activeAd.id, "chat_thread_page");
             openAdLink(activeAd.link_url, navigate, { clubId });
           },
         }}
