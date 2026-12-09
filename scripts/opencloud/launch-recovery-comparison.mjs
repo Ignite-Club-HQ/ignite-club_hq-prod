@@ -3,8 +3,8 @@ import { parseArgs } from 'node:util';
 import { replayLaunch } from './launch-cost-scenarios.mjs';
 import { SCENARIOS, simulate, workload } from './simulate-vetkeys-cost.mjs';
 
-const targetRecovery = 1.25;
-const clubSizes = [1, 3, 5];
+export const targetRecovery = 1.25;
+export const clubSizes = [1, 3, 5];
 const localKeyDays = 30;
 const formats = {
   nativeCache: undefined,

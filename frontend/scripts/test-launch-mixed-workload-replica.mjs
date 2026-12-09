@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { PocketIc, PocketIcServer } from '@dfinity/pic';
+import { PocketIc } from '@dfinity/pic';
 import { IDL } from '@icp-sdk/core/candid';
 import { Principal } from '@icp-sdk/core/principal';
 import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
@@ -11,6 +11,7 @@ import { idlFactory as messagingIdl } from '../src/lab/bindings/messaging_domain
 import { idlFactory as queueIdl } from '../src/lab/bindings/notification_queue/declarations/notification_queue.did.js';
 import { idlFactory as blobIdl } from '../src/lab/bindings/media_blob_store/declarations/media_blob_store.did.js';
 import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
+import { startRemovalLocalServer } from './removal-local-supervisor.mjs';
 
 const definitions = {
   club: [clubIdl, 'CLUB_DOMAIN_WASM'], events: [eventsIdl, 'EVENTS_DOMAIN_WASM'],
@@ -24,12 +25,14 @@ const scenarios = configurations.filter(row => !requested.size || requested.has(
 assert.ok(scenarios.length && (!requested.size || scenarios.length === requested.size), 'Specify supported club:teams-per-club scenarios');
 const concurrency = Number(process.env.MIXED_WORKLOAD_CONCURRENCY ?? 4);
 assert.ok(Number.isInteger(concurrency) && concurrency > 0 && concurrency <= 32, 'Concurrency must be 1–32');
+const membersPerTeam = Number(process.env.MIXED_WORKLOAD_MEMBERS_PER_TEAM ?? 1);
+assert.ok(Number.isInteger(membersPerTeam) && membersPerTeam > 0 && membersPerTeam <= 32, 'Members per team must be 1–32');
 const sampleLimit = process.env.MIXED_WORKLOAD_SAMPLE_TEAMS === undefined ? null : Number(process.env.MIXED_WORKLOAD_SAMPLE_TEAMS);
 assert.ok(sampleLimit === null || (Number.isSafeInteger(sampleLimit) && sampleLimit > 0), 'Sample team limit must be positive');
 assert.ok(process.env.MIXED_WORKLOAD_REPORT, 'Set MIXED_WORKLOAD_REPORT to a local JSON path');
 const wasmSha256 = Object.fromEntries(Object.entries(definitions).map(([name, [, env]]) =>
   [name, createHash('sha256').update(readFileSync(process.env[env])).digest('hex')]));
-const report = { environment: 'isolated-pocketic', concurrency, sampleLimit, wasmSha256,
+const report = { environment: 'isolated-pocketic', concurrency, membersPerTeam, sampleLimit, wasmSha256,
   workloadSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex'), results: [] };
 const save = () => writeFileSync(process.env.MIXED_WORKLOAD_REPORT,
   JSON.stringify(report, (_, value) => typeof value === 'bigint' ? value.toString() : value, 2) + '\n');
@@ -51,7 +54,7 @@ function summarize(samples) {
 }
 
 async function scenario(server, clubs, teamsPerClub) {
-  const pic = await PocketIc.create(server.getUrl());
+  const pic = await PocketIc.create(server.url);
   try {
     const services = {};
     for (const [name, [idlFactory, env]] of Object.entries(definitions)) {
@@ -80,23 +83,25 @@ async function scenario(server, clubs, teamsPerClub) {
     const seededAt = performance.now();
     for (let c = 0; c < clubs; c++) {
       const clubId = `launch-club-${c}`;
-      const member = principal(c + 3);
       ok(await club.actor.create_club(clubId, clubId, clubId, [], []));
       if (teamsPerClub > 1) {
         // Only the disposable fixture receives an explicit team allowance.
         ok(await club.actor.save_club_subscription({ ...bronzeClubSubscription(clubId), plan: fixturePlan[teamsPerClub] }));
       }
-      const memberActors = { eventMember: actorFor('events', member),
-        chatMember: actorFor('messaging', member), blobMember: actorFor('blob', member) };
       for (let t = 0; t < teamsPerClub; t += concurrency) {
         const batch = Math.min(concurrency, teamsPerClub - t);
         const created = await Promise.allSettled(Array.from({ length: batch }, async (_, index) => {
           const teamId = `${clubId}-${t + index}`;
+          const firstMember = 3 + (c * teamsPerClub + t + index) * membersPerTeam;
+          const roster = membersPerTeam === 1 ? [principal(c + 3)] :
+            Array.from({ length: membersPerTeam }, (_, memberIndex) => principal(firstMember + memberIndex));
+          const [member] = roster;
           ok(await club.actor.save_team({ ...emptyTeamFields, id: teamId, name: teamId, club_id: clubId,
             is_active: true, is_shell: false, archived: false, playhq_auto_create_events: false }));
-          assert.equal(ok(await club.actor.bulk_add_team_members(clubId, teamId, 'player', [member])), 1n);
-          const row = ok(await messaging.actor.ensure_conversation(clubId, [teamId], [member, governor]));
-          return { clubId, teamId, member, conversation: row.id, ...memberActors };
+          assert.equal(ok(await club.actor.bulk_add_team_members(clubId, teamId, 'player', roster)), BigInt(roster.length));
+          const row = ok(await messaging.actor.ensure_conversation(clubId, [teamId], [...roster, governor]));
+          return { clubId, teamId, member, conversation: row.id, eventMember: actorFor('events', member),
+            chatMember: actorFor('messaging', member), blobMember: actorFor('blob', member) };
         }));
         for (const team of created) {
           if (team.status === 'rejected') throw team.reason;
@@ -144,9 +149,9 @@ async function scenario(server, clubs, teamsPerClub) {
       const errors = results.flatMap(row => row.status === 'rejected' ? [row.reason] : row.value
         .filter(call => call.status === 'rejected').map(call => call.reason));
       if (errors.length) throw new AggregateError(errors, `Mixed activity failed near team ${at + 1}: ${errors.map(String).join(' / ')}`);
-      // The legacy worker advances a bounded cursor through retained rows.
-      // A single empty claim can precede new notices farther in that history.
-      const scanBudget = 2 + Math.ceil((at + concurrency) * 4 / 100);
+      // The legacy cursor advances through retained rows even on empty claims.
+      // Bound a complete pass over the two roster fan-outs and direct notices.
+      const scanBudget = 2 + Math.ceil((at + concurrency) * (2 * membersPerTeam + 2) / 100);
       for (let scan = 0; notices.size && scan < scanBudget; scan++) {
         const now = BigInt(await pic.getTime()) + 1000n;
         const leased = await timed('queueClaim', async () => ok(await queueWorker.claim(now, 100)));
@@ -158,7 +163,7 @@ async function scenario(server, clubs, teamsPerClub) {
         const failures = settled.filter(result => result.status === 'rejected').map(result => result.reason);
         if (failures.length) throw new AggregateError(failures, failures.map(String).join(' / '));
       }
-      assert.equal(notices.size, 0, 'Each test notice must be claimed and settled locally');
+      assert.equal(notices.size, 0, `Unsettled fixture notices after team batch starting at ${at + 1}`);
     }
     const activeMs = Math.round(performance.now() - start);
     const eventCounts = await events.actor.usage_stats();
@@ -168,14 +173,15 @@ async function scenario(server, clubs, teamsPerClub) {
     assert.equal(mediaCounts.total_bytes, BigInt(sample.length * uploadBytes));
     const serviceMemory = Object.fromEntries(await Promise.all(Object.entries(services).map(async ([name, entry]) =>
       [name, await entry.actor.memory_stats()])));
-    return { clubs, teamsPerClub, teams: teams.length, exercisedTeams: sample.length, seedMs, activeMs, uploadBytes, eventCounts,
+    const distinctMembers = membersPerTeam === 1 ? clubs : teams.length * membersPerTeam;
+    return { clubs, teamsPerClub, teams: teams.length, distinctMembers, exercisedTeams: sample.length, seedMs, activeMs, uploadBytes, eventCounts,
       mediaCounts, serviceMemory, operations: Object.fromEntries(Object.entries(samples).map(([name, values]) => [name, summarize(values)])) };
   } finally {
     await pic.tearDown();
   }
 }
 
-const server = await PocketIcServer.start({ binPath: process.env.POCKET_IC_BIN, ttl: 420 });
+const server = await startRemovalLocalServer({ binary: process.env.POCKET_IC_BIN, hardTtlSeconds: 900 });
 try {
   for (const [clubs, teamsPerClub] of scenarios) {
     try {

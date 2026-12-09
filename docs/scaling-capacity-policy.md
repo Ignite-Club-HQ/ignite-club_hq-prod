@@ -40,6 +40,13 @@ Use the cost model with a rental amount explicitly chosen for each scenario. It 
 node scripts/opencloud/launch-cost-scenarios.mjs --engine-aud 250 --eligible-adults 15
 ```
 
+The [engine-cost sensitivity](../scripts/opencloud/free-plan-engine-sensitivity.mjs) compares 25, 50, 100, 250, 500 and 1,000 clubs, with one, three or five active teams each. Give it the monthly rental for the configuration being considered and an assumed test-limit equivalent in active teams. It calculates when to prepare capacity at 70%, how many full clubs fit at the 80% routing threshold, and the cost of any additional engines. It reports separate economics for the first and returning months. Use an optional `--other-per-team-aud` input to add an explicit storage, bandwidth and other running-cost allowance. Live routing still requires resource-specific tests and measured utilisation. [OpenCloud pricing guide](https://opencloud.org/pricing).
+
+```sh
+node scripts/opencloud/free-plan-engine-sensitivity.mjs \
+  --engine-aud 250 --key-aud 0.05 --tested-teams-per-engine 313
+```
+
 Run the [mixed-workload fixture](../frontend/scripts/test-launch-mixed-workload-replica.mjs) locally using the prepared source Wasm files. It creates disposable clubs and teams, exercises event creation and RSVP, team chat, uploads, and the notification queue, and records timings and memory by service. The local team allowance unlocks test inventory above the current Free limit. Push processing ends at the local queue, and the uploads use synthetic media bytes. Each successful scenario is saved before the next begins. The report includes the SHA-256 of the workload and each input Wasm.
 
 ```sh
@@ -50,4 +57,4 @@ MEDIA_BLOB_STORE_WASM=/path/to/blob.wasm MIXED_WORKLOAD_REPORT=/tmp/ignite-launc
 node frontend/scripts/test-launch-mixed-workload-replica.mjs 50:1 50:3 50:5
 ```
 
-Set `MIXED_WORKLOAD_SAMPLE_TEAMS` to run activity against a spread of teams after provisioning a larger cohort. Review provisioned and exercised counts together. The fixture uses one member per club to reproduce service calls. Safe live-engine limits still require representative rosters, encryption, larger media, real concurrency and topology evidence.
+Set `MIXED_WORKLOAD_SAMPLE_TEAMS` to run activity against a spread of teams after provisioning a larger cohort. `MIXED_WORKLOAD_MEMBERS_PER_TEAM=15` uses distinct synthetic players on every team. The default uses one player shared across each club's teams. A single player per exercised team sends the fixture's RSVP, message and upload. Review exercised teams and distinct provisioned players separately. Safe live-engine limits still require representative peak activity, encryption, larger media and topology evidence.
