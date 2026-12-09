@@ -1,41 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { IcpSubstitutionNotice } from "@/live/icpForegroundAlertPreview";
+import { cachedIcpSubstitutionInboxPreview, loadIcpSubstitutionInboxPreview } from "@/live/icpSubstitutionInboxPreview";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
 export function IcpSubstitutionMessage({ notice, fallback }: {
   notice: IcpSubstitutionNotice;
   fallback: string;
 }) {
+  // Polling and mark-as-read can recreate the same inbox row. Keep the name
+  // lookup bound to its contents so that doesn't blank a visible preview.
+  const { id, user, kind, club, idempotency_key, created_at_ms } = notice;
+  const related = notice.related_id[0];
+  const source = useMemo(() => ({
+    id, user, kind, club, idempotency_key, created_at_ms, related_id: related ? [related] : [],
+  }), [id, user, kind, club, idempotency_key, created_at_ms, related]);
   const element = useRef<HTMLSpanElement>(null);
-  const [preview, setPreview] = useState<{ notice: IcpSubstitutionNotice; text: string }>();
+  const [preview, setPreview] = useState(() => ({ source, text: cachedIcpSubstitutionInboxPreview(source) }));
 
   useEffect(() => {
     const privateSession = capturePrivateProfileSession();
     let generation = 0;
-    let inView = typeof IntersectionObserver === "undefined";
+    let inView = typeof IntersectionObserver === "undefined" ? true : undefined;
     let retired = false;
 
     const refresh = () => {
       const current = ++generation;
-      setPreview(undefined);
-      if (retired || !inView || document.visibilityState !== "visible") return;
-      const active = () => {
+      if (retired || inView === false || document.visibilityState !== "visible") {
+        setPreview({ source, text: undefined });
+        return;
+      }
+      const text = cachedIcpSubstitutionInboxPreview(source);
+      setPreview({ source, text });
+      if (text || !inView) return;
+      void loadIcpSubstitutionInboxPreview(source).then(text => {
+        if (current !== generation || document.visibilityState !== "visible") return;
         privateSession();
-        if (current !== generation || document.visibilityState !== "visible") {
-          throw new Error("Substitution preview is no longer visible");
-        }
-      };
-      void Promise.all([import("@/live/featureRouter"), import("@/live/icpForegroundAlertPreview")])
-        .then(async ([{ withFeatureBackend }, { readIcpSubstitutionNotice }]) => {
-          active();
-          const text = await withFeatureBackend("notifications", {
-            supabase: () => undefined,
-            icp: ctx => readIcpSubstitutionNotice(ctx, notice, active),
-          }, { shared: "person" });
-          active();
-          if (text) setPreview({ notice, text });
-        })
-        .catch(() => undefined);
+        setPreview({ source, text });
+      }).catch(() => undefined);
     };
     const observer = inView ? undefined : new IntersectionObserver(([entry]) => {
       if (entry && inView !== entry.isIntersecting) {
@@ -57,7 +58,7 @@ export function IcpSubstitutionMessage({ notice, fallback }: {
       stop();
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [notice]);
+  }, [source]);
 
-  return <span ref={element}>{preview?.notice === notice ? preview.text : fallback}</span>;
+  return <span ref={element}>{(preview.source === source ? preview.text : undefined) || fallback}</span>;
 }
