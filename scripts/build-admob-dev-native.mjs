@@ -13,6 +13,10 @@ if (process.env.CM_BRANCH !== 'main' || !['android', 'ios'].includes(platform)) 
 if (!['test', 'off'].includes(process.env[`IGNITE_ADMOB_${platform.toUpperCase()}_MODE`])) {
   throw new Error('DEV native builds use demo ads or ads off');
 }
+const nativeThreadRecovery = process.env.OPENCLOUD_DEV_NATIVE_THREAD_RECOVERY_REHEARSAL || '1';
+if (nativeThreadRecovery !== '0' && nativeThreadRecovery !== '1') {
+  throw new Error('OPENCLOUD_DEV_NATIVE_THREAD_RECOVERY_REHEARSAL must be 0 or 1');
+}
 
 const deploy = path.join(ROOT, 'deploy/opencloud');
 const dev = JSON.parse(readFileSync(path.join(deploy, 'dev.json'), 'utf8'));
@@ -30,7 +34,7 @@ try {
   writeFileSync(path.join(work, 'config.json'), JSON.stringify(dev));
   buildFrontend(work, prod, {
     nativeAdMobPlatform: platform,
-    nativeThreadRecoveryRehearsal: process.env.OPENCLOUD_DEV_NATIVE_THREAD_RECOVERY_REHEARSAL === '1',
+    nativeThreadRecoveryRehearsal: nativeThreadRecovery === '1',
   });
   const output = path.join(ROOT, 'frontend/dist-live');
   rmSync(output, { recursive: true, force: true });
