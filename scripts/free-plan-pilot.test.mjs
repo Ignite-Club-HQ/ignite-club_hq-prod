@@ -75,6 +75,9 @@ test('rejects duplicate delivery segments, impossible funnels and incomplete per
   const short = sample();
   short.endUtc = '2026-11-30';
   assert.throws(() => evaluateFreePlanPilot(short), /exact 30-day UTC window/);
+  const future = { ...sample(), startUtc: '2999-01-01', endUtc: '2999-01-31' };
+  assert.throws(() => evaluateFreePlanPilot(future), /completed UTC window/);
+  assert.equal(evaluateFreePlanPilot({ ...future, evidence: 'rehearsal' }).meetsMeasuredCostTarget, false);
 });
 
 test('reconciles infrastructure costs before ad usage is available', () => {
@@ -107,4 +110,26 @@ test('accepts larger stated team limits and current placement labels', () => {
   assert.equal(evaluateFreePlanPilot(input).meetsMeasuredCostTarget, true);
   assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 20 }), /exceed the stated team limit/);
   assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 99 }), /Unknown team limit/);
+});
+
+test('reports a partial infrastructure close without treating unknown costs or teams as zero', () => {
+  const input = { ...sample(), reportType: 'infrastructure-only', delivery: [] };
+  input.costAudCents.engine = null;
+  input.costAudCents.storage = 0;
+  input.cohort.activeTeams = null;
+  const report = evaluateFreePlanPilot(input);
+  assert.deepEqual(report.missingCosts, ['engine']);
+  assert.deepEqual(report.missingCohortCounts, ['activeTeams']);
+  assert.equal(report.costAudCents.storage, 0);
+  assert.equal(report.nonEngineRecurringAudCents, 351);
+  assert.equal(report.recurringAudCents, null);
+  assert.equal(report.nonEngineRecurringAudCentsPerActiveTeam, null);
+  assert.equal(report.recurringAudCentsPerActiveTeam, null);
+  assert.equal(report.targetAudCents, null);
+  assert.equal(report.meetsMeasuredCostTarget, false);
+  input.cohort.activeTeams = 24;
+  assert.equal(evaluateFreePlanPilot(input).nonEngineRecurringAudCentsPerActiveTeam, 351 / 24);
+  assert.throws(() => evaluateFreePlanPilot({
+    ...input, reportType: 'ad-performance', delivery: sample().delivery,
+  }), /costAudCents.engine/);
 });

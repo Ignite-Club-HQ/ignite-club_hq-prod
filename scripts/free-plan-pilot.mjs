@@ -9,6 +9,7 @@ const placements = Object.keys(adMobPlacements);
 const supportedTeamLimits = [1, 3, 5, 10, 20, 30];
 const optionalFields = ['reportType', 'teamLimitPerClub'];
 const recurringCosts = ['engine', 'vetKeys', 'storage', 'bandwidth', 'otherInfrastructure'];
+const nonEngineCosts = recurringCosts.filter(key => key !== 'engine');
 const counters = ['eligibleVisits', 'visibleSeconds', 'requests', 'matched', 'impressions', 'publisherRevenueAudCents'];
 
 function exactObject(value, keys, label) {
@@ -27,6 +28,10 @@ function total(values, label) {
   return nonnegativeInteger(values.reduce((sum, value) => sum + value, 0), label);
 }
 
+function costTotal(values, label) {
+  return values.includes(null) ? null : total(values, label);
+}
+
 function utcDay(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('Use UTC dates in YYYY-MM-DD format');
   const date = new Date(`${value}T00:00:00Z`);
@@ -35,7 +40,7 @@ function utcDay(value) {
 }
 
 function rate(numerator, denominator) {
-  return denominator === 0 ? null : numerator / denominator;
+  return numerator === null || denominator === null || denominator === 0 ? null : numerator / denominator;
 }
 
 /** Reconcile aggregate costs and, when available, advertising delivery. */
@@ -47,42 +52,56 @@ export function evaluateFreePlanPilot(input) {
   if (!['measured', 'rehearsal'].includes(evidence)) throw new Error('Evidence must be measured or rehearsal');
   if (!phases.includes(phase)) throw new Error('Unknown cohort phase');
   if (!['ad-performance', 'infrastructure-only'].includes(reportType)) throw new Error('Unknown report type');
+  const infrastructureOnly = reportType === 'infrastructure-only';
   if (!supportedTeamLimits.includes(teamLimitPerClub)) throw new Error('Unknown team limit per club');
-  if (utcDay(endUtc) - utcDay(startUtc) !== 30 * dayMs) throw new Error('Use an exact 30-day UTC window with an exclusive end');
+  const endDay = utcDay(endUtc);
+  if (endDay - utcDay(startUtc) !== 30 * dayMs) throw new Error('Use an exact 30-day UTC window with an exclusive end');
+  if (evidence === 'measured' && endDay > Date.now()) throw new Error('Measured reports require a completed UTC window');
 
   exactObject(cohort, ['clubs', 'activeTeams', 'uniqueEligibleAdults'], 'Cohort');
   for (const [key, value] of Object.entries(cohort)) {
-    if (key === 'uniqueEligibleAdults' && value === null && reportType === 'infrastructure-only') continue;
+    if (value === null && infrastructureOnly) continue;
     nonnegativeInteger(value, `cohort.${key}`);
   }
-  if (BigInt(cohort.activeTeams) > BigInt(cohort.clubs) * BigInt(teamLimitPerClub)) {
+  if (cohort.activeTeams !== null && cohort.clubs !== null &&
+      BigInt(cohort.activeTeams) > BigInt(cohort.clubs) * BigInt(teamLimitPerClub)) {
     throw new Error(teamLimitPerClub === 1
       ? 'The one-team cohort cannot have more active teams than clubs'
       : 'Aggregate active teams exceed the stated team limit per club');
   }
 
-  exactObject(costAudCents, [...recurringCosts, 'onboarding'], 'Infrastructure cost');
-  for (const [key, value] of Object.entries(costAudCents)) nonnegativeInteger(value, `costAudCents.${key}`);
-  const recurringAudCents = total(recurringCosts.map(key => costAudCents[key]), 'Total recurring cost');
-  const infrastructureAudCents = total([recurringAudCents, costAudCents.onboarding], 'Total infrastructure cost');
-  const targetAudCents = total([infrastructureAudCents, Math.ceil(infrastructureAudCents / 4)], 'Buffered infrastructure target');
+  const costFields = [...recurringCosts, 'onboarding'];
+  exactObject(costAudCents, costFields, 'Infrastructure cost');
+  for (const [key, value] of Object.entries(costAudCents)) {
+    if (value === null && infrastructureOnly) continue;
+    nonnegativeInteger(value, `costAudCents.${key}`);
+  }
+  const nonEngineRecurringAudCents = costTotal(nonEngineCosts.map(key => costAudCents[key]), 'Total non-engine recurring cost');
+  const recurringAudCents = costTotal([costAudCents.engine, nonEngineRecurringAudCents], 'Total recurring cost');
+  const infrastructureAudCents = costTotal([recurringAudCents, costAudCents.onboarding], 'Total infrastructure cost');
+  const targetAudCents = infrastructureAudCents === null ? null
+    : total([infrastructureAudCents, Math.ceil(infrastructureAudCents / 4)], 'Buffered infrastructure target');
   const common = {
     evidence, phase, startUtc, endUtc, cohort, delivery, reportType, teamLimitPerClub,
     recurringAudCents,
     engineAudCents: costAudCents.engine,
-    nonEngineRecurringAudCents: recurringAudCents - costAudCents.engine,
+    nonEngineRecurringAudCents,
     recurringAudCentsPerActiveTeam: rate(recurringAudCents, cohort.activeTeams),
-    nonEngineRecurringAudCentsPerActiveTeam: rate(recurringAudCents - costAudCents.engine, cohort.activeTeams),
+    nonEngineRecurringAudCentsPerActiveTeam: rate(nonEngineRecurringAudCents, cohort.activeTeams),
     onboardingAudCents: costAudCents.onboarding,
     targetAudCents,
   };
 
-  if (reportType === 'infrastructure-only') {
+  if (infrastructureOnly) {
     if (!Array.isArray(delivery) || delivery.length !== 0) {
       throw new Error('An infrastructure-only report requires an empty delivery array');
     }
     return {
-      ...common, totals: null, matchRate: null, showRate: null, impressionsPerEligibleAdult: null,
+      ...common,
+      costAudCents,
+      missingCosts: costFields.filter(key => costAudCents[key] === null),
+      missingCohortCounts: Object.keys(cohort).filter(key => cohort[key] === null),
+      totals: null, matchRate: null, showRate: null, impressionsPerEligibleAdult: null,
       publisherEcpmAud: null, surplusAfterBufferAudCents: null, meetsMeasuredCostTarget: false,
     };
   }
