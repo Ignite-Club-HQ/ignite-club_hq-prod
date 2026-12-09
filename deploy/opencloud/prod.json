@@ -4,7 +4,8 @@
   "applicationKey": "ignite_prod_v2",
   "branch": "prod",
   "activation": {
-    "threadVetKeys": true
+    "threadVetKeys": true,
+    "chatKeyReuse": true
   },
   "networkKind": "cloud_engine",
   "commissioningMode": "existing-accounts-admission-only",
