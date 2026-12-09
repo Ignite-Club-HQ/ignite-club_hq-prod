@@ -42,6 +42,8 @@ node scripts/opencloud/launch-cost-scenarios.mjs --engine-aud 250 --eligible-adu
 
 The [engine-cost sensitivity](../scripts/opencloud/free-plan-engine-sensitivity.mjs) compares 25, 50, 100, 250, 500 and 1,000 clubs, with one, three or five active teams each. Give it the monthly rental for the configuration being considered and an assumed test-limit equivalent in active teams. It calculates when to prepare capacity at 70%, how many full clubs fit at the 80% routing threshold, and the cost of any additional engines. It reports separate economics for the first and returning months. Use an optional `--other-per-team-aud` input to add an explicit storage, bandwidth and other running-cost allowance. Live routing still requires resource-specific tests and measured utilisation. [OpenCloud pricing guide](https://opencloud.org/pricing).
 
+The Internet Computer lists a management charge of 26,153,846,153 cycles per production `key_1` derivation. Ignite requests 30 billion cycles via the OpenCloud proxy. The agreed provider tariff and actual settlement require a matching usage statement. [Internet Computer cycle costs](https://docs.internetcomputer.org/references/cycle-costs/#vetkeys) · [Ignite proxy request](../backend/pii_access_control/src/EngineVetKd.mo).
+
 ```sh
 node scripts/opencloud/free-plan-engine-sensitivity.mjs \
   --engine-aud 250 --key-aud 0.05 --tested-teams-per-engine 313
