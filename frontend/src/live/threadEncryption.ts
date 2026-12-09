@@ -16,12 +16,14 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const keyLifetimeMs = 120_000;
 const sessionKeyLimit = 64;
-type KeySlot = { work: Promise<VetKey>; ready?: VetKey; expiry?: ReturnType<typeof setTimeout> };
+type KeySlot = { key: VetKey; expiry?: ReturnType<typeof setTimeout> };
 export class InvalidThreadCiphertext extends Error {}
 let publicKeys = new Map<string, Promise<DerivedPublicKey>>();
 const dataKeys = new Map<string, KeySlot>();
+const pendingDataKeys = new Map<string, Promise<VetKey>>();
 onPrivateProfileSessionRetired(() => {
   publicKeys = new Map();
+  pendingDataKeys.clear();
   for (const slot of dataKeys.values()) clearTimeout(slot.expiry);
   dataKeys.clear();
 });
@@ -114,8 +116,8 @@ function cachedKeySlot(slotId: string): KeySlot | undefined {
 }
 
 function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, epoch: bigint, slotId: string) {
-  const existing = cachedKeySlot(slotId);
-  if (existing) return existing.work;
+  const pending = pendingDataKeys.get(slotId);
+  if (pending) return pending;
   const active = capturePrivateProfileSession();
   const input = keyInput(authority, id, epoch);
   const device = nativeChatKeyCache(ctx);
@@ -165,21 +167,27 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     })().catch(() => undefined);
     return key;
   })();
-  const slot: KeySlot = { work };
-  if (!portableKey && dataKeys.size >= sessionKeyLimit) {
-    const oldest = dataKeys.keys().next().value;
-    if (oldest !== undefined) {
-      clearTimeout(dataKeys.get(oldest)?.expiry);
-      dataKeys.delete(oldest);
-    }
-  }
-  dataKeys.set(slotId, slot);
-  const retire = () => { if (dataKeys.get(slotId) === slot) dataKeys.delete(slotId); };
+  // Keep ongoing unlocks coalesced even when the settled key cache fills.
+  pendingDataKeys.set(slotId, work);
+  const discardPending = () => {
+    if (pendingDataKeys.get(slotId) === work) pendingDataKeys.delete(slotId);
+  };
   void work.then(key => {
-    if (dataKeys.get(slotId) !== slot) return;
-    slot.ready = key;
-    if (portableKey) slot.expiry = setTimeout(retire, keyLifetimeMs);
-  }, retire);
+    if (pendingDataKeys.get(slotId) !== work) return;
+    discardPending();
+    if (!portableKey && dataKeys.size >= sessionKeyLimit) {
+      const oldest = dataKeys.keys().next().value;
+      if (oldest !== undefined) {
+        clearTimeout(dataKeys.get(oldest)?.expiry);
+        dataKeys.delete(oldest);
+      }
+    }
+    const slot: KeySlot = { key };
+    dataKeys.set(slotId, slot);
+    if (portableKey) slot.expiry = setTimeout(() => {
+      if (dataKeys.get(slotId) === slot) dataKeys.delete(slotId);
+    }, keyLifetimeMs);
+  }, discardPending);
   return work;
 }
 
@@ -190,7 +198,7 @@ export async function decryptThreadText(ctx: FeatureBackendContext, authority: P
   const { epoch, bytes } = parse(body);
   const slot = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.pii_access_control,
     authority.toText(), binding.conversation, epoch.toString()]);
-  const cached = cachedKeySlot(slot)?.ready;
+  const cached = cachedKeySlot(slot)?.key;
   if (previewOnly && !cached) return "";
   const key = cached ?? await readKey(ctx, authority, binding.conversation, epoch, slot);
   active();

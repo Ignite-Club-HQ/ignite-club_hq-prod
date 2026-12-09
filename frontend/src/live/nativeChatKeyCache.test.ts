@@ -31,24 +31,27 @@ const scalar = 42n;
 const publicBytes = bls12_381.G2.Point.BASE.multiply(scalar).toBytes();
 const epoch = vi.fn();
 
-async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = account) {
+type TestSession = { signer: string; delegation: string };
+async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = account, restored?: TestSession) {
   const { DelegationChain, DelegationIdentity, Ed25519KeyIdentity } = await import('@icp-sdk/core/identity');
-  const signer = Ed25519KeyIdentity.generate();
-  const chain = await DelegationChain.create(appAccount, signer.getPublicKey(), new Date(Date.now() + 120_000));
+  const signer = restored ? Ed25519KeyIdentity.fromJSON(restored.signer) : Ed25519KeyIdentity.generate();
+  const chain = restored ? DelegationChain.fromJSON(restored.delegation) :
+    await DelegationChain.create(appAccount, signer.getPublicKey(), new Date(Date.now() + 120_000));
   mock.identity = DelegationIdentity.fromDelegation(signer, chain);
   vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', inventory.environment);
   const target = {
     provider: 'icp', alias: inventory.environment, networkKind: 'cloud_engine', deploymentClass: 'cloud_engine',
     status: 'active', host: inventory.apiHost, canisterIds: { ...inventory.shared, ...inventory.groups[0].canisterIds },
   } as const;
-  return { identity: mock.identity, target } satisfies FeatureBackendContext;
+  const ctx: FeatureBackendContext = { identity: mock.identity, target };
+  return { ...ctx, testSession: { signer: JSON.stringify(signer.toJSON()), delegation: JSON.stringify(chain.toJSON()) } };
 }
 
-async function installRelay(ctx: FeatureBackendContext, kind: 'thread' | 'dm') {
+async function installRelay(ctx: FeatureBackendContext, kind: 'thread' | 'dm', generation = 1n) {
   const { DerivedPublicKey, VetKey } = await import('@icp-sdk/vetkeys');
   const authority = Principal.fromText(ctx.target.canisterIds.messaging_domain);
   const relay = Principal.fromText(ctx.target.canisterIds.pii_access_control);
-  const input = encoder.encode([authority.toText(), scopeId, ...(kind === 'thread' ? ['1'] : [])].join('\u001f'));
+  const input = encoder.encode([authority.toText(), scopeId, ...(kind === 'thread' ? [generation.toString()] : [])].join('\u001f'));
   const hash = bls12_381.G1.hashToCurve(new Uint8Array([...publicBytes, ...input]),
     { DST: 'BLS_SIG_BLS12381G1_XMD:SHA-256_SSWU_RO_AUG_' }).multiply(scalar);
   const signature = bls12_381.G1.Point.fromAffine(hash.toAffine());
@@ -123,6 +126,66 @@ it.each(['ios', 'android'])('recovers a shared chat across cold sessions on %s w
   epoch.mockResolvedValue({ Err: 'Current membership required' });
   await expect(thread.decryptThreadText(await fixture(), authority, binding, body)).rejects.toThrow('Current membership required');
   expect(paid).toHaveBeenCalledOnce();
+});
+
+it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-chat unlocks on %s', async platform => {
+  mock.platform = platform;
+  vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  const initial = await fixture(prod);
+  const { authority, paid } = await installRelay(initial, 'thread');
+  const binding = { conversation: scopeId, author: initial.identity.getPrincipal(), key: 'fixture-message' };
+  let thread = await import('./threadEncryption');
+  const body = await thread.encryptThreadText(initial, authority, binding, 'Fixture thread history');
+  expect(paid).not.toHaveBeenCalled();
+
+  const row = {
+    conversation_id: scopeId, sender: binding.author, idempotency_key: binding.key, reply_to_id: [],
+    body, sequence: 1n,
+  };
+  mock.messaging.mockResolvedValue({ canisterId: authority, actor: {
+    read_thread_encryption_epoch: epoch,
+    open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
+  } });
+  const { readLiveInboxMessagePreview } = await import('./features/messaging');
+  const preview = await readLiveInboxMessagePreview(initial, scopeId);
+  expect(preview?.message.body).toBe('');
+  expect(paid).not.toHaveBeenCalled();
+  expect(preview?.unlock).toBeTypeOf('function');
+  await preview?.unlock?.();
+  const { readThreadPreview } = await import('./threadPreviewMemory');
+  expect(readThreadPreview(preview?.encrypted_thread_preview)).toBe('Fixture thread history');
+  expect(paid).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(pendingRows(prod.environment)).toBe(1));
+  expect(await thread.decryptThreadText(initial, authority, binding, body)).toBe('Fixture thread history');
+  expect(paid).toHaveBeenCalledOnce();
+
+  vi.resetModules();
+  thread = await import('./threadEncryption');
+  const restarted = await fixture(prod, account, initial.testSession);
+  expect(await thread.decryptThreadText(restarted, authority, binding, body)).toBe('Fixture thread history');
+  expect(paid).toHaveBeenCalledOnce();
+  vi.resetModules();
+  thread = await import('./threadEncryption');
+  const renewed = await fixture(prod);
+  expect(await thread.decryptThreadText(renewed, authority, binding, body)).toBe('Fixture thread history');
+  expect(paid).toHaveBeenCalledOnce();
+
+  const afterExpiry = Date.now() + 31 * 24 * 60 * 60 * 1000;
+  vi.spyOn(Date, 'now').mockReturnValue(afterExpiry);
+  vi.resetModules();
+  thread = await import('./threadEncryption');
+  const expired = await fixture(prod);
+  expect(await thread.decryptThreadText(expired, authority, binding, body)).toBe('Fixture thread history');
+  expect(paid).toHaveBeenCalledTimes(2);
+
+  const rotated = await installRelay(expired, 'thread', 2n);
+  epoch.mockResolvedValue({ Ok: 2n });
+  const newBinding = { ...binding, key: 'new-generation' };
+  const newBody = await thread.encryptThreadText(expired, authority, newBinding, 'New generation', 2n);
+  expect(rotated.paid).not.toHaveBeenCalled();
+  expect(await thread.decryptThreadText(expired, authority, newBinding, newBody)).toBe('New generation');
+  expect(rotated.paid).toHaveBeenCalledExactlyOnceWith(authority, scopeId, 2n, expect.any(Uint8Array));
 });
 
 it('reuses a legacy DM key after restart and denies a blocked DM without another derivation', async () => {
