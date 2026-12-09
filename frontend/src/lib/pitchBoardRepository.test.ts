@@ -102,25 +102,28 @@ describe('pitch-board on-chain gaps', () => {
     expect(mocks.groupNotify).not.toHaveBeenCalled();
   });
 
-  it('registers the full schedule before a slow device lookup, then attaches only sealed previews', async () => {
+  it('starts the device lookup while scheduling and attaches ciphertext only after the schedule is confirmed', async () => {
     const key = 'pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-600';
     const display = 'Player off: Alex · Player on: Sam';
     const targets = [{ recipient: 'caller', public_key: 'device', auth_secret: 'auth' }];
     const sealed = [{ recipient: 'caller', public_key: 'device', payload: 'sealed-record' }];
-    let resolveTargets!: (value: { Ok: { Targets: typeof targets } }) => void;
-    const directory = new Promise<{ Ok: { Targets: typeof targets } }>(resolve => { resolveTargets = resolve; });
-    mocks.named.mockResolvedValueOnce({ Ok: { Scheduled: 1n } }).mockReturnValueOnce(directory)
+    let confirmSchedule!: (value: { Ok: { Scheduled: bigint } }) => void;
+    const confirmation = new Promise<{ Ok: { Scheduled: bigint } }>(resolve => { confirmSchedule = resolve; });
+    mocks.named.mockReturnValueOnce(confirmation).mockResolvedValueOnce({ Ok: { Targets: targets } })
       .mockResolvedValueOnce({ Ok: { Scheduled: 1n } });
     mocks.seal.mockImplementation(async load => {
       expect(await load()).toEqual(targets);
       return sealed;
     });
     const due = Date.now() + 600_000;
-    await expect(scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: due, preview: display }])).resolves.toBe(1);
+    const pending = scheduleIcpSubAlerts('team-g2', 'event', 'caller', [{ key, dueMs: due, preview: display }]);
     const scope = { board: 'team-g2', club: 'club-g2', event: ['event'] };
     const alert = { key, due_ms: BigInt(due), players: [] };
-    expect(mocks.named.mock.calls[0]).toEqual([scope, { Schedule: [{ ...alert, sealed: [] }] }]);
-    resolveTargets({ Ok: { Targets: targets } });
+    await vi.waitFor(() => expect(mocks.named.mock.calls).toEqual([
+      [scope, { Schedule: [{ ...alert, sealed: [] }] }], [scope, { Targets: null }],
+    ]));
+    confirmSchedule({ Ok: { Scheduled: 1n } });
+    await expect(pending).resolves.toBe(1);
     await vi.waitFor(() => expect(mocks.named.mock.calls).toEqual([
       [scope, { Schedule: [{ ...alert, sealed: [] }] }], [scope, { Targets: null }],
       [scope, { Previews: [{ ...alert, sealed }] }],

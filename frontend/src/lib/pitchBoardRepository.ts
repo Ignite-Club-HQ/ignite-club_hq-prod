@@ -202,13 +202,15 @@ async function withNamedSubAlerts(
     };
 
     if (!immediate) {
-      // Register delivery first. A slow device directory or a WebView suspended
-      // on lock must not prevent the queue from receiving the actual schedule.
-      const result = await actor.pitch_sub_push(scope, { Schedule: schedule });
+      // Register delivery without waiting for encryption. Start the device
+      // read while the schedule is in flight so it has more time before lock.
+      const scheduled = actor.pitch_sub_push(scope, { Schedule: schedule });
+      const prepared = needsTargets ? prepare().catch(() => []) : undefined;
+      const result = await scheduled;
       if ('Err' in result) throw new Error(result.Err);
       if (!('Scheduled' in result.Ok)) throw new Error('Unexpected Pitch Board alert result');
-      if (needsTargets && result.Ok.Scheduled > 0n) {
-        void prepare().then(async rows => {
+      if (prepared && result.Ok.Scheduled > 0n) {
+        void prepared.then(async rows => {
           active();
           const previews = rows.filter(row => row.sealed.length > 0);
           if (previews.length) {

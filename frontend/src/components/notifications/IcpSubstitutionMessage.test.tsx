@@ -23,15 +23,30 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-it("replaces the generic body with the resolved names and clears them when hidden", async () => {
+it("shows a loading state while resolving names and clears them when hidden", async () => {
   preview.mockResolvedValue(names);
   render(<IcpSubstitutionMessage notice={notice} fallback={fallback} />);
-  expect(screen.getByText(fallback)).toBeInTheDocument();
+  expect(screen.getByText("Loading player names…")).toBeInTheDocument();
   expect(await screen.findByText(names)).toBeInTheDocument();
   vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   act(() => { document.dispatchEvent(new Event("visibilitychange")); });
   expect(screen.getByText(fallback)).toBeInTheDocument();
   expect(screen.queryByText(names)).toBeNull();
+});
+
+it("keeps resolved names through a refresh of the same notification row", async () => {
+  preview.mockResolvedValue(names);
+  const { rerender } = render(<IcpSubstitutionMessage notice={notice} fallback={fallback} />);
+  expect(await screen.findByText(names)).toBeInTheDocument();
+  rerender(<IcpSubstitutionMessage notice={{ ...notice, related_id: [...notice.related_id] }} fallback={fallback} />);
+  expect(screen.getByText(names)).toBeInTheDocument();
+  expect(preview).toHaveBeenCalledOnce();
+});
+
+it("keeps the generic body if authorized names are unavailable", async () => {
+  preview.mockResolvedValue(undefined);
+  render(<IcpSubstitutionMessage notice={notice} fallback={fallback} />);
+  expect(await screen.findByText(fallback)).toBeInTheDocument();
 });
 
 it("drops a pending preview when the private session is retired", async () => {
