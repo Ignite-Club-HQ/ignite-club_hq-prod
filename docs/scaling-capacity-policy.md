@@ -60,3 +60,9 @@ node frontend/scripts/test-launch-mixed-workload-replica.mjs 50:1 50:3 50:5
 ```
 
 Set `MIXED_WORKLOAD_SAMPLE_TEAMS` to run activity against a spread of teams after provisioning a larger cohort. `MIXED_WORKLOAD_MEMBERS_PER_TEAM=15` uses distinct synthetic players on every team. The default uses one player shared across each club's teams. A single player per exercised team sends the fixture's RSVP, message and upload. Review exercised teams and distinct provisioned players separately. Safe live-engine limits still require representative peak activity, encryption, larger media and topology evidence.
+
+### Synthetic encrypted chat and native push
+
+Run the [encrypted chat replica](../frontend/scripts/test-vetkeys-dm-replica.mjs) with `--prod --native-roster-burst` in a disposable checkout of the reviewed PROD source containing the native queue. Use that checkout's Candid bindings and the pinned local Motoko and PocketIC tools. If the fixture lives on a separate branch, copy it and its local supervisor into the reviewed checkout's `frontend/scripts` directory before running. The runner uses synthetic identities, a loopback replica and a reserved `.invalid` wake destination.
+
+The burst provisions eight teams with 15 recipients each, submits two waves of encrypted team messages and retries one message per team. It checks retained-recipient delivery, account removal between enqueue and reservation, and private message handling. iOS and Android are fixture registration types. This measures the local messaging and native queue path through simulated acceptance. Physical-device storage and provider delivery require separate tests. Local drain timings do not establish OpenCloud throughput.
