@@ -17,6 +17,7 @@ enum IgniteAppearance {
         return (UIColor.capacitor.color(fromHex: savedColor ?? fallback)
                 ?? .systemBackground, dark)
     }
+    @MainActor
     static func paint(_ controller: CAPBridgeViewController, color: UIColor, dark: Bool) {
         controller.view.backgroundColor = color
         controller.view.window?.backgroundColor = color
@@ -33,7 +34,7 @@ enum IgniteAppearance {
 public class IgniteAppearancePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "IgniteAppearancePlugin"
     public let jsName = "IgniteAppearance"
-    public let pluginMethods = [CAPPluginMethod(name: "setAppearance", returnType: CAPPluginReturnPromise)]
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "setAppearance", returnType: CAPPluginReturnPromise)]
     @objc func setAppearance(_ call: CAPPluginCall) {
         guard let value = call.getString("color"), let color = UIColor.capacitor.color(fromHex: value),
               let dark = call.getBool("dark") else { call.reject("Invalid appearance"); return }
