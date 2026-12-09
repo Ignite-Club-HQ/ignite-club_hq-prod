@@ -5,14 +5,13 @@ import { describe, expect, it } from "vitest";
 /**
  * Approved off-chain exceptions must hide cleanly in ICP mode: each page
  * shows a clear "unavailable" notice instead of a broken or half-working
- * feature. These are the features the coverage register marks "offchain"
- * (payments, passwords, ads) — the notice IS the correct behaviour.
+ * feature. These are off-chain controls whose configuration still requires
+ * the legacy backend.
  */
 const icpMode = process.env.IGNITE_TEST_BACKEND_MODE === "icp";
 
 // Club promo redemption is on-chain and covered by UpgradePages.characterization.test.ts.
 const offchainHides = [
-  ["AdMob settings", "pages/AdMobSettingsPage.tsx", "AdMob settings are unavailable in ICP lab mode"],
   ["temporary passwords", "pages/AdminTempPasswordPage.tsx", "Temporary passwords are unavailable in ICP lab mode"],
   ["application payment configuration", "pages/AppStripeSettingsPage.tsx", "Application payment configuration is unavailable in ICP lab mode"],
   ["subscription management", "pages/ClubUpgradePage.tsx", "Manage this subscription through the service where it was purchased."],

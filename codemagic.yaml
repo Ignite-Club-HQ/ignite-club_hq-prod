@@ -57,6 +57,9 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=android
+          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-off}"
+          case "$IGNITE_ADMOB_ANDROID_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -88,6 +91,8 @@ workflows:
       - name: Scaffold and sync Capacitor Android
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-off}"
+          case "$IGNITE_ADMOB_ANDROID_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           set -euo pipefail
           # Fail loudly here (not later in Gradle) if the web build is missing.
           # The live build emits live-index.html; Capacitor needs index.html.
@@ -98,6 +103,7 @@ workflows:
           # Capacitor writes capacitor.settings.gradle during update; regenerate if absent.
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
+          python3 ../scripts/configure-native-admob.py android
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -160,6 +166,7 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=android
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -201,6 +208,7 @@ workflows:
           # Capacitor writes capacitor.settings.gradle during update; regenerate if absent.
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
+          python3 ../scripts/configure-native-admob.py android
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -359,6 +367,9 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=ios
+          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-off}"
+          case "$IGNITE_ADMOB_IOS_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -390,10 +401,13 @@ workflows:
       - name: Scaffold and sync Capacitor iOS
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-off}"
+          case "$IGNITE_ADMOB_IOS_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           set -euo pipefail
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html
           [ -d ios/App ] || npx cap add ios
           npx cap sync ios
+          python3 ../scripts/configure-native-admob.py ios
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           # Capacitor 8 scaffolds iOS with Swift Package Manager (CapApp-SPM):
@@ -465,6 +479,7 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=ios
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -500,6 +515,7 @@ workflows:
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html
           npx cap add ios
           npx cap sync ios
+          python3 ../scripts/configure-native-admob.py ios
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           # Internet Identity sign-in returns via com.igniteclubhq.app://ii-callback

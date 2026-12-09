@@ -1,6 +1,39 @@
 # Ignite one-team Free pilot
 
-Start with Home on one approved native test build. Use the chat thread, media header and events schedule as separate measurement surfaces when each passes review. The app continues to show Ignite-managed advertising and sponsorship according to its existing settings. Historical `messages_page` counts contain mixed inbox, thread and media traffic. Use the new placement labels for later first-party reporting and keep those historical counts together.
+Start with Home on an approved native build. Use the chat thread, media header and events schedule as separate measurement surfaces when each passes review. The app continues to show Ignite-managed advertising and sponsorship according to its existing settings. Historical `messages_page` counts contain mixed inbox, thread and media traffic. Use the new placement labels for later first-party reporting and keep those historical counts together.
+
+## Configure AdMob
+
+In Google AdMob, register an Android app and an iOS app for `app.lovable.igniteteamhub`. Create a **Native advanced** unit named Home for each. The Home pilot uses a small native ad inside the page. Google handles ad attribution, taps and impression counting.
+
+Add the following public build settings to the Codemagic environment used by the app.
+
+| Setting | Value |
+| --- | --- |
+| `IGNITE_ADMOB_ANDROID_APP_ID`, `IGNITE_ADMOB_IOS_APP_ID` | The respective AdMob app ID containing `~` |
+| `IGNITE_ADMOB_ANDROID_HOME_AD_UNIT_ID`, `IGNITE_ADMOB_IOS_HOME_AD_UNIT_ID` | The respective Home Native advanced unit ID containing `/` |
+| `IGNITE_ADMOB_PILOT_SCOPES` | Comma-separated SHA-256 hashes for approved account, profile and club combinations |
+| `IGNITE_ADMOB_PILOT_EXPIRES_AT` | UTC timestamp with seconds, for example `2027-01-01T00:00:00Z` |
+| `IGNITE_ADMOB_ANDROID_MODE`, `IGNITE_ADMOB_IOS_MODE` | `off` by default. Set `live` only when intentionally building for the approved pilot with your publisher units. |
+| `IGNITE_ADMOB_ANDROID_DEBUG_MODE`, `IGNITE_ADMOB_IOS_DEBUG_MODE` | Optional `test` for the native debug workflows. They use Google's demo app and ad unit automatically. |
+
+Confirm adult eligibility out of band for each pilot participant before including their scope. For a participant's own Internet Identity profile, the account ID and profile ID are both the principal from their Ignite sign-in. The selected club ID is the ID used in its Ignite URL. Compute the hash locally and provide only the result to the build.
+
+```sh
+read -r -p 'Ignite Internet Identity principal: ' pilot_account
+read -r -p 'Ignite club ID: ' pilot_club
+printf '%s\n%s\n' "$pilot_account" "$pilot_club" | node -e '
+const { createHash } = require("node:crypto");
+const [account, club] = require("node:fs").readFileSync(0, "utf8").trimEnd().split("\n");
+if (!account || !club) process.exit(1);
+console.log(createHash("sha256").update(JSON.stringify(["icp", account, account, club])).digest("hex"));
+'
+unset pilot_account pilot_club
+```
+
+Use the build to sign in with the approved account, select its approved Free club, and choose **Show pilot ads** on Home. The app checks the current club, team and IAP entitlements and uses Google's User Messaging Platform for privacy choices before loading an ad. The app pauses a visible ad when an overlay covers Home, retires it on navigation or scope changes, and requests non-personalized ads. Legacy Supabase accounts and the web app are outside this pilot. Published terms, account-age rules, consent setup and production targeting need separate review before a broader rollout.
+
+Set `IGNITE_ADMOB_APP_ADS_PUBLISHER_ID` in the website build environment used for the developer website listed on both store listings. That build generates `/app-ads.txt` with your Google publisher ID. Verify the published file from AdMob and configure the applicable privacy messages in the AdMob console before using live units.
 
 ## Offline Home rehearsal
 
@@ -12,11 +45,11 @@ node --test scripts/free-plan-banner-rehearsal.test.mjs scripts/free-plan-pilot.
 
 The Android and iOS scenarios use synthetic eligibility decisions and an in-memory banner. The rehearsal checks that Home waits for a positive scoped decision, a late eligibility response cannot authorise a new visit, and a creative prepared for a previous visit cannot attach to the current one. It checks immediate removal after navigation, backgrounding, account changes or decision invalidation, removal at expiry, and one impression per banner. The adapter records the request, match and impression as separate events. Rehearsal sends no network requests and produces no earnings evidence.
 
-The rehearsal assumes preparation can complete without displaying a banner. The physical-device test must demonstrate that property with the selected native SDK, including requests in flight when consent or entitlement changes. It also needs to demonstrate immediate removal of a displayed banner and rejection of late callbacks. Treat each named install, platform and test unit as its own test result.
+The rehearsal assumes preparation can complete without displaying a banner. The inline native feed separately needs device verification for in-flight requests, removal of displayed ads and rejection of late callbacks. Treat each named install, platform and test unit as its own test result.
 
 ## Before requesting a test banner
 
-Use a signed build for the nominated test devices with Google test ad units. Restore an SDK compatible with the locked Capacitor version and verify the platform application IDs, SDK initialisation and app-ads.txt configuration. Show the banner in a measured slot with space for its actual size. Exercise the bottom navigation, keyboard, text scaling, rotation and accessibility on physical iOS and Android.
+Use a signed build for nominated physical test devices with Google test ad units. Verify the platform application IDs, SDK initialisation and app-ads.txt configuration. Show the ad in a measured slot with space for its actual size. Exercise the bottom navigation, keyboard, text scaling, rotation and accessibility on physical iOS and Android.
 
 The request path needs an authoritative, account-bound adult eligibility result, the current privacy and consent result, explicit permission for the platform and placement, and a fresh positive decision that the selected club is on the one-team Free plan. Paid teams, trials, unresolved entitlement, unknown age, child or supervised profiles and a missing consent result are ineligible. Re-evaluate the same account, club and placement immediately before a request and retire the slot on navigation, backgrounding or identity, profile or entitlement change. Drop callbacks from an old slot. Review the child, privacy and consent flows before the first eligible user is enrolled.
 

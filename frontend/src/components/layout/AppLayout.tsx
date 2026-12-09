@@ -28,8 +28,10 @@ import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { KeptTabsOutlet } from "./KeptTabsOutlet";
 import { isIcpProviderMounted } from "@/live/authBackendMode";
 import { TabPagePlaceholder } from "./TabPagePlaceholder";
+import { getNativeAdMobBuild } from "@/lib/adMobBuild";
 
 const LazyDeepLinkGate = lazyWithRetry(() => import("@/components/DeepLinkGate"));
+const HomeAdMobPlacement = lazyWithRetry(() => import("@/components/home/HomeAdMobPlacement"));
 
 export function AppLayout() {
   const { user, profile, loading, profileLoading, profileError, refreshProfile, signOut, initialized, profileResolved, sessionRestoration } = useAuth();
@@ -40,7 +42,7 @@ export function AppLayout() {
   useEffect(() => {
     sweepStaleDeletedTeams(user?.id);
   }, [user?.id]);
-  const { isThemeReady } = useClubTheme();
+  const { isThemeReady, activeClubFilter } = useClubTheme();
   // Bounce the user home if the open route belongs to a different club than the
   // active club filter (e.g. after switching club themes).
   useClubScopeGuard();
@@ -356,6 +358,13 @@ export function AppLayout() {
       <DesktopNavRail />
       <AppHeader />
       <main id="main-content" aria-label="Main content" className={mainClassName}>
+        {location.pathname === "/" && user && profileResolved && sessionRestoration === "authenticated"
+          && activeClubFilter && isIcpProviderMounted() && getNativeAdMobBuild() && (
+            <Suspense fallback={null}>
+              <HomeAdMobPlacement key={JSON.stringify([user.id, profile.id, activeClubFilter])}
+                account={user.id} profile={profile.id} club={activeClubFilter} />
+            </Suspense>
+        )}
         {/*
           Local Suspense boundary. Every routed page is `lazy()`. Without a
           boundary HERE, a still-pending chunk import suspends the commit and
