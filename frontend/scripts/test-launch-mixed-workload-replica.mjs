@@ -86,14 +86,22 @@ async function scenario(server, clubs, teamsPerClub) {
         // Only the disposable fixture receives an explicit team allowance.
         ok(await club.actor.save_club_subscription({ ...bronzeClubSubscription(clubId), plan: fixturePlan[teamsPerClub] }));
       }
-      for (let t = 0; t < teamsPerClub; t++) {
-        const teamId = `${clubId}-${t}`;
-        ok(await club.actor.save_team({ ...emptyTeamFields, id: teamId, name: teamId, club_id: clubId,
-          is_active: true, is_shell: false, archived: false, playhq_auto_create_events: false }));
-        assert.equal(ok(await club.actor.bulk_add_team_members(clubId, teamId, 'player', [member])), 1n);
-        const row = ok(await messaging.actor.ensure_conversation(clubId, [teamId], [member, governor]));
-        teams.push({ clubId, teamId, member, conversation: row.id, eventMember: actorFor('events', member),
-          chatMember: actorFor('messaging', member), blobMember: actorFor('blob', member) });
+      const memberActors = { eventMember: actorFor('events', member),
+        chatMember: actorFor('messaging', member), blobMember: actorFor('blob', member) };
+      for (let t = 0; t < teamsPerClub; t += concurrency) {
+        const batch = Math.min(concurrency, teamsPerClub - t);
+        const created = await Promise.allSettled(Array.from({ length: batch }, async (_, index) => {
+          const teamId = `${clubId}-${t + index}`;
+          ok(await club.actor.save_team({ ...emptyTeamFields, id: teamId, name: teamId, club_id: clubId,
+            is_active: true, is_shell: false, archived: false, playhq_auto_create_events: false }));
+          assert.equal(ok(await club.actor.bulk_add_team_members(clubId, teamId, 'player', [member])), 1n);
+          const row = ok(await messaging.actor.ensure_conversation(clubId, [teamId], [member, governor]));
+          return { clubId, teamId, member, conversation: row.id, ...memberActors };
+        }));
+        for (const team of created) {
+          if (team.status === 'rejected') throw team.reason;
+          teams.push(team.value);
+        }
       }
     }
     ok(await club.actor.set_messaging_domain_canister(messaging.canisterId));
@@ -167,7 +175,7 @@ async function scenario(server, clubs, teamsPerClub) {
   }
 }
 
-const server = await PocketIcServer.start({ binPath: process.env.POCKET_IC_BIN, ttl: 300 });
+const server = await PocketIcServer.start({ binPath: process.env.POCKET_IC_BIN, ttl: 420 });
 try {
   for (const [clubs, teamsPerClub] of scenarios) {
     try {
