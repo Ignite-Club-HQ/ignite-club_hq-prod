@@ -242,10 +242,12 @@ try {
   const scheduled = { key: pitchKey, due_ms: due, sealed: [], players: pairs };
   const previewFor = { ...scheduled, sealed: [attachment] };
   assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
-  assert.deepEqual(ok(await relay({ Previews: [{ ...previewFor, due_ms: due + 1000n }] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Schedule: [{ ...scheduled, due_ms: due + 2000n }] })), { Scheduled: 1n });
+  assert.deepEqual(ok(await relay({ Previews: [{ ...previewFor, due_ms: due + 8000n }] })), { Scheduled: 0n });
+  assert.deepEqual(ok(await relay({ Previews: [{ ...previewFor, players: [[{ off: 'roster-c', on: 'roster-b' }]] }] })), { Scheduled: 0n });
   assert.deepEqual(ok(await relay({ Previews: [previewFor] })), { Scheduled: 1n });
-  // Refreshing the schedule must keep the already attached preview.
-  assert.deepEqual(ok(await relay({ Schedule: [scheduled] })), { Scheduled: 1n });
+  // Another clock acknowledgement must keep the already attached preview.
+  assert.deepEqual(ok(await relay({ Schedule: [{ ...scheduled, due_ms: due + 4000n }] })), { Scheduled: 1n });
   l.setPrincipal(worker);
   empty(await l.reserve_native_push());
   await pic.advanceTime(41_000);
@@ -254,6 +256,7 @@ try {
   assert.equal(sub.notification_id, `${pitchKey}-${member.toText()}`);
   assert.equal(sub.body, 'A planned substitution is due');
   assert.deepEqual(sub.private_preview, [{ binding: pitchKey, payload: attachment.payload }]);
+  report.checks.push('a named push keeps its sealed preview when clock acknowledgements shift the same scheduled window');
   assert.deepEqual(sub.related_id, [`${scope.board}\u001f${scope.event[0]}`]);
   l.setPrincipal(member);
   const [savedSub] = await l.get_notification(sub.notification_id);
