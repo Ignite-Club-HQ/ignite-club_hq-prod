@@ -454,20 +454,22 @@ export async function scheduleLiveMessage(
   return { ...fromCandidScheduledMessage(result), body: input.body };
 }
 
-/**
- * Lists scheduled messages for `author`, optionally filtered to one target
- * thread (`target` mirrors `targetKey` in useScheduledMessages.ts, but the
- * canister itself only filters by author — thread filtering happens
- * client-side, same as the equivalent Supabase query shape).
- */
+/** Select authorized rows before opening any encrypted bodies. */
 export async function listLiveScheduledMessages(
   ctx: FeatureBackendContext,
   author: string,
+  options: {
+    include?: (row: LiveScheduledMessage) => boolean;
+    metadataOnly?: boolean;
+  } = {},
 ): Promise<LiveScheduledMessage[]> {
   const { actor } = await connectLiveNotificationQueue(ctx.target, ctx.identity);
   const { threadEncryptionBuild } = await import("../threadEncryptionMode");
   const rows = await unwrapCandid(threadEncryptionBuild() ? actor.read_account_list_scheduled(author, []) : actor.list_scheduled(author, []), "List scheduled messages");
-  return Promise.all(rows.map(row => openScheduledThread(ctx, fromCandidScheduledMessage(row))));
+  const messages = rows.map(fromCandidScheduledMessage);
+  const selected = options.include ? messages.filter(options.include) : messages;
+  if (options.metadataOnly) return selected.map(row => ({ ...row, body: "" }));
+  return Promise.all(selected.map(row => openScheduledThread(ctx, row)));
 }
 
 export async function cancelLiveScheduledMessage(

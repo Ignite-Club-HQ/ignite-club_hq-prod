@@ -416,9 +416,10 @@ try {
   empty(await l.reserve_native_push());
   report.checks.push('chat previews still expire after five minutes while the alert remains deliverable');
   l.setPrincipal(governor);
+  const backlogRecipient = p(6).toText(); // This account has no registered device.
   for (let n = 0; n < 210; n++) {
     const id = `inbox-only-history-${n}`;
-    ok(await l.enqueue(id, member.toText(), 'app', 'schedule_refresh', 'Old inbox refresh', id));
+    ok(await l.enqueue(id, backlogRecipient, 'app', 'schedule_refresh', 'Old inbox refresh', id));
   }
   const backlogKey = pitchKey.replace('-300', '-390-self');
   assert.deepEqual(ok(await relay({ Queue: { ...personal, key: backlogKey } })), { Queued: 1n });
@@ -438,9 +439,31 @@ try {
   await previewRelay.actor.set_membership_available(true);
   const authorizedRetry = ok(await l.reserve_native_push())[0];
   assert.equal(authorizedRetry?.notification_id, `${retryKey}-${member.toText()}`);
+  assert.deepEqual(authorizedRetry.private_preview, [{ binding: retryKey, payload: attachment.payload }]);
   ok(await l.settle_native_push(authorizedRetry.receipt, 'accepted'));
   empty(await l.reserve_native_push());
   report.checks.push('a temporary push permission lookup failure gets a fresh reservation after backoff despite inbox history');
+  for (const half of [1, 2]) {
+    const start = BigInt(await pic.getTime());
+    const windows = [15, 45].map(seconds => ({
+      key: `pitch-sub-23456789-1234-1234-1234-123456789abc-${half}-${seconds}-self`,
+      due_ms: start + BigInt(seconds * 1000), sealed: [], players: personalPairs,
+    }));
+    assert.deepEqual(ok(await relay({ Schedule: windows })), { Scheduled: 2n });
+    assert.deepEqual(ok(await relay({ Previews: windows.map(row => ({ ...row, sealed: [attachment] })) })),
+      { Scheduled: 2n });
+    // Simulate the server timer missing its first minute with the board closed.
+    await pic.advanceTime(111_000);
+    await pic.tick(15);
+    for (const window of windows) {
+      const delivery = ok(await l.reserve_native_push())[0];
+      assert.equal(delivery?.notification_id, `${window.key}-${member.toText()}`);
+      assert.deepEqual(delivery.private_preview, [{ binding: window.key, payload: attachment.payload }]);
+      ok(await l.settle_native_push(delivery.receipt, 'accepted'));
+    }
+    empty(await l.reserve_native_push());
+  }
+  report.checks.push('two closed-board windows per half retain encrypted previews through a delayed timer');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));

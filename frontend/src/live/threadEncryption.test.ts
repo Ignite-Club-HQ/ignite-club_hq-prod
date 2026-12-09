@@ -41,7 +41,8 @@ const signature = () => {
   return bls12_381.G1.Point.fromAffine(point.toAffine()).toBytes();
 };
 const saved = vi.fn(async () => ({ Ok: [new Uint8Array(84)] }));
-const derive = vi.fn(async () => ({ Err: "fixture access denied" }));
+const derive = vi.fn(async (_authority: Principal, _conversation: string, _epoch: bigint, _transport: Uint8Array) =>
+  ({ Err: "fixture access denied" }));
 
 beforeEach(() => {
   vi.stubGlobal("crypto", webcrypto);
@@ -72,6 +73,26 @@ it("uses one live authorized PROD derivation for concurrent opens and skips DEV 
   expect(mocked.unwrap).not.toHaveBeenCalled();
   mocked.prodTarget = false;
   await expect(encryptThreadText(context(alice), messaging, binding, "foreign target")).rejects.toThrow("target could not be verified");
+});
+
+it("joins an in-flight derivation when 64 other key requests are pending", async () => {
+  vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-prod");
+  const body = await encryptThreadText(context(alice), messaging, binding, "fixture message");
+  const reader = context(bob);
+  let finish: () => void = () => undefined;
+  const held = new Promise<{ Err: string }>(resolve => { finish = () => resolve({ Err: "fixture access denied" }); });
+  derive.mockImplementationOnce(() => held);
+
+  const first = decryptThreadText(reader, messaging, binding, body);
+  await vi.waitFor(() => expect(derive).toHaveBeenCalledOnce());
+  const competing = Array.from({ length: 64 }, (_, index) =>
+    decryptThreadText(reader, messaging, { ...binding, conversation: `other-${index}` }, body));
+  const repeated = decryptThreadText(reader, messaging, binding, body);
+  const outcomes = Promise.allSettled([first, ...competing, repeated]);
+  finish();
+
+  expect((await outcomes).every(result => result.status === "rejected")).toBe(true);
+  expect(derive.mock.calls.filter(([, conversation]) => conversation === binding.conversation)).toHaveLength(1);
 });
 
 it("verifies a portable key once across concurrent decryptions and authenticates the sender and reply", async () => {

@@ -16,7 +16,7 @@ import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKe
 import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
 import { devNativeVetKeyCacheEnabled, devNativeVetKeySlot, readVerifiedNativeVetKey } from './devNativeVetKeyCache';
 import { devPiiRecovery } from './devPiiRecovery';
-import { capturePrivateProfileSession, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from './privateProfileSession';
+import { capturePrivateProfileSession, onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from './privateProfileSession';
 
 /**
  * Client-side vetKeys (IBE) cryptography for pii_access_control.
@@ -625,7 +625,10 @@ export type SharedAudience = { kind: SharedAudienceKind; scope: string; club: st
 
 const SHARED_MAGIC = textEncoder.encode('IGSK1\n');
 const SHARED_FIELD = 'shared';
-const sharedKeyCache = new Map<string, Promise<VetKey>>();
+const sharedKeyCache = new Map<string, {
+  identity: FeatureBackendContext['identity']; expiresAt: number; pending: Promise<VetKey>;
+}>();
+onPrivateProfileSessionRetired(() => sharedKeyCache.clear());
 
 /** Canonical Vault role audience: "<club>|<team or empty>|<sorted roles>". */
 export function vaultRoleScope(club: string, team: string | null | undefined, roles: readonly string[]): string {
@@ -679,48 +682,83 @@ export async function encryptSharedValue(ctx: FeatureBackendContext, a: SharedAu
 /** One paid derivation per audience per 30 days on this device. */
 export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedAudience): Promise<VetKey> {
   if (!validAudience(a)) return Promise.reject(new Error('Invalid shared audience.'));
-  const principal = ctx.identity.getPrincipal().toText();
-  const cacheKey = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control ?? ''}|${principal}|${sharedKeySlot(a)}`;
-  let pending = sharedKeyCache.get(cacheKey);
-  if (!pending) {
-    const generation = piiKeyGeneration;
-    pending = (async () => {
-      const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
-      const cid = canisterId.toText();
-      const slot = sharedKeySlot(a);
-      const stored = await readDeviceKey(cid, principal, slot);
-      if (stored && usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access(a.kind, a.scope)) {
-        stored.fill(0);
-        throw new Error('Shared audience access changed');
-      }
-      if (generation !== piiKeyGeneration) throw new Error('Shared audience key session changed');
-      if (stored) {
-        try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
-      }
-      const transport = TransportSecretKey.random();
-      // These calls are independent: the encrypted vetKey is bound to the
-      // transport public key, while the PII canister's verification key is
-      // PUBLIC. Previously waiting for the latter before requesting the vetKey
-      // added a full remote round trip on a cold device.
-      const [{ key: verification }, bytes] = await readSharedVetKeyMaterialsConcurrently(
-        () => getPiiVerificationKey(ctx),
-        () => unwrapCandid((actor as unknown as {
-          get_shared_audience_vetkey: (k: string, s: string, t: Uint8Array) => Promise<{ Ok: Uint8Array | number[] } | { Err: string }>;
-        }).get_shared_audience_vetkey(a.kind, a.scope, transport.publicKeyBytes()), 'Unlock shared details'),
-      );
-      const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, piiIbeIdentity(sharedAudiencePiiId(a), SHARED_FIELD));
-      if (generation !== piiKeyGeneration) throw new Error('Shared audience key session changed');
-      saveDeviceKey(cid, principal, slot, key);
-      return key;
-    })();
-    if (sharedKeyCache.size >= 128) {
-      const oldest = sharedKeyCache.keys().next().value;
-      if (oldest !== undefined) sharedKeyCache.delete(oldest);
-    }
-    sharedKeyCache.set(cacheKey, pending);
-    void pending.catch(() => { if (sharedKeyCache.get(cacheKey) === pending) sharedKeyCache.delete(cacheKey); });
+  const identity = ctx.identity;
+  const principal = identity.getPrincipal().toText();
+  const relay = ctx.target.canisterIds.pii_access_control ?? '';
+  const slot = sharedKeySlot(a);
+  const nativeSlot = a.kind === 'clubchildren' && a.scope === a.club
+    ? devNativeVetKeySlot(identity, ctx.target, relay, { kind: 'club-child-names', club: a.club }) : undefined;
+  const cacheKey = JSON.stringify([ctx.target.host, relay, principal, slot, nativeSlot ? ctx.target.canisterIds.club_domain : null]);
+  const existing = sharedKeyCache.get(cacheKey);
+  if (existing && (!nativeSlot || (existing.identity === identity && existing.expiresAt > Date.now()))) return existing.pending;
+
+  const generation = piiKeyGeneration;
+  const assertSession = capturePrivateProfileSession();
+  function active() {
+    if (generation !== piiKeyGeneration) throw new Error('Shared audience key session changed');
+    if (nativeSlot) assertSession();
   }
-  return pending;
+
+  async function unlock() {
+    const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
+    const cid = canisterId.toText();
+    active();
+    const input = piiIbeIdentity(sharedAudiencePiiId(a), SHARED_FIELD);
+    const verification = async () => (await getPiiVerificationKey(ctx)).key;
+    if (nativeSlot) {
+      if (cid !== relay) throw new Error('Shared audience authority changed');
+      await nativeSlot.assertActive?.();
+      active();
+      const saved = existing?.identity === identity ? await existing.pending
+        : await readVerifiedNativeVetKey(nativeSlot, verification, input);
+      active();
+      if (saved) {
+        if (!await actor.read_dev_cached_pii_audience_access(a.kind, a.scope)) throw new Error('Shared audience access changed');
+        await nativeSlot.assertActive?.();
+        active();
+        return saved;
+      }
+    }
+    const stored = await readDeviceKey(cid, principal, slot);
+    if (stored) {
+      try {
+        if (usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access(a.kind, a.scope)) throw new Error('Shared audience access changed');
+        await nativeSlot?.assertActive?.();
+        active();
+        try { return VetKey.deserialize(stored); }
+        catch { forgetStoredClubKey(cid, principal, slot); }
+      } finally { stored.fill(0); }
+    }
+    await nativeSlot?.assertActive?.();
+    active();
+    const transport = TransportSecretKey.random();
+    // These calls are independent: the encrypted vetKey is bound to the
+    // transport public key, while the PII canister's verification key is
+    // PUBLIC. Previously waiting for the latter before requesting the vetKey
+    // added a full remote round trip on a cold device.
+    const [publicKey, bytes] = await readSharedVetKeyMaterialsConcurrently(
+      verification,
+      () => unwrapCandid((actor as unknown as {
+        get_shared_audience_vetkey: (k: string, s: string, t: Uint8Array) => Promise<{ Ok: Uint8Array | number[] } | { Err: string }>;
+      }).get_shared_audience_vetkey(a.kind, a.scope, transport.publicKeyBytes()), 'Unlock shared details'),
+    );
+    await nativeSlot?.assertActive?.();
+    active();
+    const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, publicKey, input);
+    saveDeviceKey(cid, principal, slot, key);
+    void nativeSlot?.save(key);
+    return key;
+  }
+  if (sharedKeyCache.size >= 128 && !existing) {
+    const oldest = sharedKeyCache.keys().next().value;
+    if (oldest !== undefined) sharedKeyCache.delete(oldest);
+  }
+  const request = { identity, expiresAt: Infinity, pending: unlock() };
+  sharedKeyCache.set(cacheKey, request);
+  void request.pending.then(() => {
+    if (nativeSlot) request.expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
+  }, () => { if (sharedKeyCache.get(cacheKey) === request) sharedKeyCache.delete(cacheKey); });
+  return request.pending;
 }
 
 /** Decrypts marker-wrapped ciphertext; null when not shared or not permitted. */

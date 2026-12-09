@@ -4,9 +4,8 @@ import { describe, expect, it } from "vitest";
 
 const icpMode = process.env.IGNITE_TEST_BACKEND_MODE === "icp";
 
-// Approved off-chain exceptions (payments, passwords, AdMob) are covered by
-// icpOffchainHides.test.ts, which asserts they hide cleanly — they are not
-// sentinels here.
+// Off-chain controls that require the legacy backend are covered by
+// icpOffchainHides.test.ts. AdMob is configured in the native build.
 const parityGaps = [
   ["AI catch-up administration", "pages/AdminAICatchUpPage.tsx", "AI catch-up administration is unavailable in ICP lab mode"],
   ["photo-reminder administration", "pages/AdminChatPhotoRemindersPage.tsx", "Photo-reminder administration is unavailable in ICP lab mode"],

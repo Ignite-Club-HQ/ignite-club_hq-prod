@@ -1,3 +1,4 @@
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { readDiscoveredRemovedClubs } from "@/live/accountDiscovery";
 import { invalidateTeamLists } from "@/lib/invalidateTeamLists";
 import { useState, useEffect } from "react";
@@ -570,7 +571,6 @@ function ClubCard({ club, subscription, sponsors = [], isMember = false }: {
   const { trackView, trackClick } = useSponsorAnalytics();
   const hasPro = subscription?.is_pro || subscription?.admin_pro_override;
   const hasProFootball = subscription?.is_pro_football || subscription?.admin_pro_football_override;
-  const hasAnyPro = hasPro || hasProFootball;
   
   // Only show primary sponsor
   const primarySponsor = sponsors.find(s => s.id === club.primary_sponsor_id && s.logo_url);
@@ -590,6 +590,7 @@ function ClubCard({ club, subscription, sponsors = [], isMember = false }: {
   };
   
   return (
+    <>
     <Link to={`/clubs/${club.id}`}>
       <Card className="hover:border-primary/50 transition-colors">
         <CardContent className="p-4 flex items-center gap-4">
@@ -647,5 +648,7 @@ function ClubCard({ club, subscription, sponsors = [], isMember = false }: {
         </CardContent>
       </Card>
     </Link>
+    {isMember && !primarySponsor && !hasPro && !hasProFootball && <AdMobPlacement placement="clubs-list" clubId={club.id} />}
+    </>
   );
 }

@@ -79,6 +79,7 @@ import { exportClubRosterCsv } from "@/lib/exportClubRoster";
 import { FOLDER_COLORS } from "@/components/TeamFoldersManager";
 import ClubRewardsManager from "@/components/ClubRewardsManager";
 import { PrimarySponsorDisplay } from "@/components/PrimarySponsorDisplay";
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { PendingTeamRequests } from "@/components/PendingTeamRequests";
 import { ClubDMSettings } from "@/components/ClubDMSettings";
 import { ClubMessagePrivacySettings } from "@/components/ClubMessagePrivacySettings";
@@ -1889,9 +1890,9 @@ export default function ClubDetailPage() {
       
 
       {/* Primary Sponsor Display — only shown while club is on Pro */}
-      {club?.primary_sponsor_id && (clubSubscription?.is_pro || clubSubscription?.is_pro_football || clubSubscription?.admin_pro_override || clubSubscription?.admin_pro_football_override) && (
+      {club?.primary_sponsor_id && (clubSubscription?.is_pro || clubSubscription?.is_pro_football || clubSubscription?.admin_pro_override || clubSubscription?.admin_pro_football_override) ? (
         <PrimarySponsorDisplay sponsorId={club.primary_sponsor_id} variant="full" context="club_page" />
-      )}
+      ) : isMember && id && !club?.class_mode_enabled ? <AdMobPlacement placement="club-page" clubId={id} /> : null}
 
       {isMember && id && (
         <ClubQuickActions

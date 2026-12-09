@@ -1,4 +1,11 @@
 import type { CapacitorConfig } from "@capacitor/cli";
+import manifest from "./package.json";
+import { readAdMobBuild } from "./native/admob-config.cjs";
+
+const androidAdMob = readAdMobBuild(process.env, "android");
+const iosAdMob = readAdMobBuild(process.env, "ios");
+const withoutAdMob = [...Object.keys(manifest.dependencies), ...Object.keys(manifest.devDependencies)]
+  .filter((name) => name !== "@capacitor-community/admob");
 
 // Native shell config for the Codemagic Android/iOS builds.
 // The app runs the BUNDLED live build (dist-live) so it works fully in-app.
@@ -12,12 +19,15 @@ const config: CapacitorConfig = {
   webDir: "dist-live",
   ios: {
     contentInset: "never", // CSS owns safe-area padding; no UIKit duplication.
+    includePlugins: iosAdMob ? undefined : withoutAdMob,
   },
   android: {
     // Mixed content off: all traffic is https (Supabase, ICP boundary nodes).
     allowMixedContent: false,
+    includePlugins: androidAdMob ? undefined : withoutAdMob,
   },
   plugins: {
+    IgniteAdMobBuild: { androidAppId: androidAdMob?.appId, iosAppId: iosAdMob?.appId },
     PushNotifications: {
       presentationOptions: ["badge", "sound", "alert"],
     },

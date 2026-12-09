@@ -702,6 +702,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'request_native_push_continuation' : IDL.Func(
+        [],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'reserve_native_push' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : IDL.Opt(NativeReservation), 'Err' : IDL.Text })],

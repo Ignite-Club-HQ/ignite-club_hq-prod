@@ -69,7 +69,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
         process.env.OPENCLOUD_PROD_OFFLINE_BUILD = 'true';
         process.env.SUPABASE_URL = env.IGNITE_LIVE_SUPABASE_URL;
         process.env.SUPABASE_PUBLISHABLE_KEY = env.IGNITE_LIVE_SUPABASE_ANON_KEY;
-        buildFrontend(work, JSON.parse(readFileSync(path.join(root, 'deploy/opencloud/dev.json'), 'utf8')));
+        buildFrontend(work, JSON.parse(readFileSync(path.join(root, 'deploy/opencloud/dev.json'), 'utf8')), {
+          nativeAdMobPlatform: env.CM_BUILD_ID ? env.IGNITE_ADMOB_PLATFORM : undefined,
+        });
         const output = path.join(root, 'frontend/dist-live');
         rmSync(output, { recursive: true, force: true });
         cpSync(path.join(work, 'frontend-assets'), output, { recursive: true });

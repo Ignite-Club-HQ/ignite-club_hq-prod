@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { adAnalyticsContextLabels } from "@/lib/adAnalyticsPlacements";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -1034,23 +1035,23 @@ function SupabaseManageAdsPage() {
             <CardContent>
               <div className="space-y-6">
                 <div>
-                  <h3 className="font-medium mb-3">By Page</h3>
+                  <h3 className="font-medium mb-3">By placement</h3>
                   <Table>
                     <TableHeader>
                       <TableRow>
-                        <TableHead>Page</TableHead>
+                        <TableHead>Placement</TableHead>
                         <TableHead className="text-right">Views</TableHead>
                         <TableHead className="text-right">Clicks</TableHead>
                         <TableHead className="text-right">CTR</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {["home_page", "events_page", "messages_page"].map((context) => {
+                      {Object.entries(adAnalyticsContextLabels).map(([context, label]) => {
                         const stats = getContextStats(context);
                         const ctr = stats.views > 0 ? ((stats.clicks / stats.views) * 100).toFixed(1) : "0.0";
                         return (
                           <TableRow key={context}>
-                            <TableCell className="capitalize">{context.replace("_page", "").replace("_", " ")}</TableCell>
+                            <TableCell>{label}</TableCell>
                             <TableCell className="text-right">{stats.views}</TableCell>
                             <TableCell className="text-right">{stats.clicks}</TableCell>
                             <TableCell className="text-right">{ctr}%</TableCell>
