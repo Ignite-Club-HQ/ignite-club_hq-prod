@@ -7,12 +7,14 @@ interface HomeSponsorSectionsProps {
   userId?: string;
   activeClubFilter: string | null;
   clubs: Array<{ id: string; class_mode_enabled: boolean }> | undefined;
+  nativeAdContainer: HTMLElement | null;
 }
 
 export function HomeSponsorSections({
   userId,
   activeClubFilter,
   clubs,
+  nativeAdContainer,
 }: HomeSponsorSectionsProps) {
   const sponsorHint = readHomeSponsorHint(userId, activeClubFilter);
   const inClassMode = !!(
@@ -30,10 +32,11 @@ export function HomeSponsorSections({
         )}
       </div>
       {!inClassMode && (
-        <div style={{ minHeight: 112 }}>
+        <div style={{ minHeight: nativeAdContainer ? undefined : 112 }} className={nativeAdContainer ? "empty:hidden" : undefined}>
           <SponsorOrAdCarousel
             location="home"
             activeClubFilter={activeClubFilter}
+            nativeAdContainer={nativeAdContainer}
           />
         </div>
       )}

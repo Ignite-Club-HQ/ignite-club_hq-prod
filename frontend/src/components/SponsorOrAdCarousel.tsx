@@ -15,6 +15,7 @@ import { readAdTierHint, writeAdTierHint, type AdTierHint } from "@/lib/adTierHi
 interface SponsorOrAdCarouselProps {
   location: "home" | "events" | "messages" | "event-detail" | "schedule";
   activeClubFilter?: string | null;
+  nativeAdContainer?: HTMLElement | null;
 }
 
 // Reserve vertical space matching the ad card height (h-28 = 112px) plus a
@@ -42,7 +43,7 @@ async function isEventsStripEnabledForClub(candidateClubId: string): Promise<boo
   }, { clubId: candidateClubId });
 }
 
-export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdCarouselProps) {
+export function SponsorOrAdCarousel({ location, activeClubFilter, nativeAdContainer }: SponsorOrAdCarouselProps) {
   const { user, initialized } = useAuth();
 
   // Read the persisted tier hint synchronously on first render so that on
@@ -324,7 +325,7 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
 
   if (effectiveTier === "none" || effectiveTier === "pro-none") {
     if (resolvedTier === "none" && settings === null && !isProFiltered && (!isEventsPlacement || eventsStripAllowed)) {
-      return <AdMobPlacement placement={location} clubId={effectiveClubFilter} />;
+      return <AdMobPlacement placement={location} clubId={effectiveClubFilter} container={nativeAdContainer} />;
     }
     return null;
   }
@@ -340,6 +341,7 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
       suppressUpgradeAdsForProUsers={false}
       nativeClubId={effectiveClubFilter}
       nativeEligible={resolvedTier === "free-ads"}
+      nativeAdContainer={nativeAdContainer}
     />
   );
 }

@@ -155,4 +155,13 @@ describe("HomeDashboardOverview", () => {
     expect(props.onNextUpReadyChange).toHaveBeenCalledWith(true);
     expect(props.onMyTeamsReadyChange).toHaveBeenCalledWith(true);
   });
+
+  it("places the native ad anchor between Next Up and My Teams after Home is ready", async () => {
+    const homeAdContainerRef = vi.fn();
+    renderOverview({ homeAdContainerRef });
+    const anchor = homeAdContainerRef.mock.calls[0][0];
+    expect(anchor.previousElementSibling).toBe(screen.getByText("Next Up"));
+    expect(anchor.nextElementSibling).toBe(await screen.findByText("My Teams"));
+    expect(anchor).toHaveClass("empty:hidden");
+  });
 });

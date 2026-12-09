@@ -194,6 +194,7 @@ export default function HomePage() {
   const isNativeApp = Capacitor.isNativePlatform();
   const { activeClubFilter, activeClubTeamIds, activeThemeData } = useClubTheme();
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [homeAdContainer, setHomeAdContainer] = useState<HTMLDivElement | null>(null);
   const lastHomeRefreshRef = useRef(0);
   
   // Use cached theme state to prevent gradient flash on initial render
@@ -2382,6 +2383,7 @@ export default function HomePage() {
           activeClubFilter ? !!rewardClubs[0]?.hasPro : !!hasProAccess
         }
         showContent={showContent}
+        homeAdContainerRef={isNativeApp ? setHomeAdContainer : undefined}
         events={events || []}
         eventsLoading={isLoading || waitingForNextUpResolution}
         onNextUpReadyChange={handleNextUpReadyChange}
@@ -2503,7 +2505,7 @@ export default function HomePage() {
               },
               onClaim: (input) => claimMutation.mutate(input),
             }}
-            sponsors={{ userId: user?.id, activeClubFilter, clubs }}
+            sponsors={{ userId: user?.id, activeClubFilter, clubs, nativeAdContainer: homeAdContainer }}
             pitchBoard={{
               loading: pitchBoardLoading,
               pitchBoardTeam,

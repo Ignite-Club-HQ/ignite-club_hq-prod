@@ -82,6 +82,24 @@ it('reuses an authorized legacy child key by exact record and declines reuse on 
   expect(mocks.deriveRecords).toHaveBeenCalledTimes(1);
 });
 
+it('counts two uncached roster unlocks versus one with DEV legacy-name reuse after renewal', async () => {
+  const child = 'child-own-1-201';
+  for (let visit = 0; visit < 2; visit++) {
+    clearPiiVetKeyCache();
+    await fetchPiiVetKeys(renewedContext(), [child], 'name');
+  }
+  expect(mocks.deriveRecords).toHaveBeenCalledTimes(2);
+
+  mocks.deriveRecords.mockClear();
+  mocks.restore.mockResolvedValueOnce(undefined);
+  for (let visit = 0; visit < 2; visit++) {
+    clearPiiVetKeyCache();
+    await fetchPiiVetKeys(renewedContext(), [child], 'name', { authorizedLegacyChildNames: true });
+  }
+  expect(mocks.deriveRecords).toHaveBeenCalledOnce();
+  expect(mocks.save).toHaveBeenCalledOnce();
+});
+
 it('restores a shared child-name key after renewal and checks live access at lease expiry', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const ctx = renewedContext();

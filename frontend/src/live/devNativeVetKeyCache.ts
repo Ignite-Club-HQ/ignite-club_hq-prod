@@ -55,11 +55,24 @@ export function activeDelegationId(identity?: Identity | null): string | undefin
   return JSON.stringify([principal.toText(), chain.toJSON()]);
 }
 
-let queued: Promise<unknown> = Promise.resolve();
+// Keep read/modify/write ordering for each vault. An unrelated roster batch
+// must not use up the read budget for the account's DM or PII recovery key.
+const queuedByStore = new Map<string, Promise<unknown>>();
+let clearGeneration = 0;
 let identityModule: Promise<typeof import('./internetIdentityAuth')> | undefined;
-function serialize<T>(work: () => Promise<T>): Promise<T> {
-  const next = queued.then(work);
-  queued = next.catch(() => undefined);
+let storageModule: Promise<typeof import('@aparajita/capacitor-secure-storage')> | undefined;
+function loadStorage() {
+  return storageModule ??= import('@aparajita/capacitor-secure-storage').catch(error => {
+    storageModule = undefined;
+    throw error;
+  });
+}
+
+function serialize<T>(store: string, work: () => Promise<T>): Promise<T> {
+  const next = (queuedByStore.get(store) ?? Promise.resolve()).then(work);
+  const tail = next.catch(() => undefined);
+  queuedByStore.set(store, tail);
+  void tail.then(() => { if (queuedByStore.get(store) === tail) queuedByStore.delete(store); });
   return next;
 }
 
@@ -72,12 +85,13 @@ async function withinBudget<T>(work: Promise<T>): Promise<T | undefined> {
 
 export async function clearDevNativeVetKeyCache(): Promise<void> {
   if (!devNativeVetKeyCacheEnabled()) return;
+  clearGeneration++;
   try { localStorage.removeItem(RESET_MARKER); } catch { /* OS deletion remains queued. */ }
-  await withinBudget(serialize(async () => {
-    const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
-    await Promise.allSettled([LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY, CHILD_NAME_STORE_KEY]
-      .map(key => SecureStorage.remove(key, false)));
-  }).catch(() => undefined));
+  const stores = [LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY, CHILD_NAME_STORE_KEY];
+  await withinBudget(Promise.allSettled(stores.map(store => serialize(store, async () => {
+    const { SecureStorage } = await loadStorage();
+    await SecureStorage.remove(store, false);
+  }))));
 }
 
 onPrivateProfileSessionRetired(() => { void clearDevNativeVetKeyCache(); });
@@ -140,37 +154,46 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
 
   return {
     assertActive,
-    read: () => withinBudget(serialize(async () => {
-      await assertActive();
-      const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
-      await assertActive();
-      const session = await sessionId(false);
-      if (!session) return undefined;
-      const entries = readEntries(await SecureStorage.get(store, false, false), session, Date.now());
-      await assertActive();
-      const row = entries.find(entry => entry.id === id);
-      return row && row.expiresAt > Date.now() ? Uint8Array.from(atob(row.key), byte => byte.charCodeAt(0)) : undefined;
-    }).catch(() => undefined)),
-    save: key => serialize(async () => {
-      await assertActive();
-      const { SecureStorage, KeychainAccess } = await import('@aparajita/capacitor-secure-storage');
-      await assertActive();
-      const session = await sessionId(true);
-      if (!session) return;
-      const now = Date.now();
-      const expiresAt = now + (recovery ? RECOVERY_AGE_MS : MAX_AGE_MS);
-      const existing = await SecureStorage.get(store, false, false).catch(() => null);
-      const entries = readEntries(existing, session, now).filter(entry => entry.id !== id);
-      await assertActive();
-      if (expiresAt <= Date.now()) return;
-      const bytes = Uint8Array.from(key.serialize());
-      let record: SessionVault;
-      try {
-        if (bytes.length !== 48) return;
-        record = { session, entries: [...entries.slice(-(MAX_ROWS - 1)), { id, key: btoa(String.fromCharCode(...bytes)), expiresAt }] };
-      } finally { bytes.fill(0); }
-      await SecureStorage.set(store, record, false, false, KeychainAccess.whenPasscodeSetThisDeviceOnly);
-    }).catch(() => undefined),
+    read: () => {
+      const generation = clearGeneration;
+      return withinBudget(serialize(store, async () => {
+        await assertActive();
+        const { SecureStorage } = await loadStorage();
+        await assertActive();
+        if (generation !== clearGeneration) return;
+        const session = await sessionId(false);
+        if (!session) return;
+        const entries = readEntries(await SecureStorage.get(store, false, false), session, Date.now());
+        await assertActive();
+        if (generation !== clearGeneration) return;
+        const row = entries.find(entry => entry.id === id);
+        return row && row.expiresAt > Date.now() ? Uint8Array.from(atob(row.key), byte => byte.charCodeAt(0)) : undefined;
+      }).catch(() => undefined));
+    },
+    save: key => {
+      const generation = clearGeneration;
+      return serialize(store, async () => {
+        await assertActive();
+        const { SecureStorage, KeychainAccess } = await loadStorage();
+        await assertActive();
+        if (generation !== clearGeneration) return;
+        const session = await sessionId(true);
+        if (!session) return;
+        const now = Date.now();
+        const expiresAt = now + (recovery ? RECOVERY_AGE_MS : MAX_AGE_MS);
+        const existing = await SecureStorage.get(store, false, false).catch(() => null);
+        const entries = readEntries(existing, session, now).filter(entry => entry.id !== id);
+        await assertActive();
+        if (generation !== clearGeneration || expiresAt <= Date.now()) return;
+        const bytes = Uint8Array.from(key.serialize());
+        let record: SessionVault;
+        try {
+          if (bytes.length !== 48) return;
+          record = { session, entries: [...entries.slice(-(MAX_ROWS - 1)), { id, key: btoa(String.fromCharCode(...bytes)), expiresAt }] };
+        } finally { bytes.fill(0); }
+        await SecureStorage.set(store, record, false, false, KeychainAccess.whenPasscodeSetThisDeviceOnly);
+      }).catch(() => undefined);
+    },
   };
 }
 

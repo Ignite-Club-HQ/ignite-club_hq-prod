@@ -1,4 +1,5 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -11,6 +12,7 @@ import { useAdAnalytics } from "@/hooks/useAdAnalytics";
 import { useSponsorAnalytics } from "@/hooks/useSponsorAnalytics";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { openAdLink } from "@/lib/adLinkNavigation";
+import { hasAdMobPlacement } from "@/lib/adMobBuild";
 import {
   CHAT_THREAD_SPONSOR_SLOT_PLACEMENT,
   SponsorSlotPresentation,
@@ -52,20 +54,15 @@ interface AppAdLite {
 /**
  * Slim sponsor/ad strip rendered at the top of a chat thread.
  *
- * - Renders nothing unless:
- *   1. A `clubId` is provided.
- *   2. The owning club has `chat_thread_ads_enabled = true`.
- *   3. The app-level `app_ad_settings` row for `chat-thread` is enabled.
- *   4. There's a sponsor (Pro club) or app ad (Free club) to show.
- *
- * Pro club  → shows one of the club's active sponsors (compact row).
- * Free club → shows the next active app ad (compact row).
+ * Club sponsors and Ignite-managed ads use the club and app display settings.
+ * Native AdMob can separately fill an empty slot in a verified Free club.
  *
  * Lives as a sibling ABOVE the Virtuoso scroller — never inside it, never sticky,
  * never blurred. Zero impact on chat virtualisation.
  */
 export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) {
   const { user } = useAuth();
+  const adMob = useAdMobPrivacy()?.config;
   const navigate = useNavigate();
   const { trackView: trackSponsorView, trackClick: trackSponsorClick } = useSponsorAnalytics();
   const { trackView: trackAdView, trackClick: trackAdClick } = useAdAnalytics();
@@ -262,9 +259,13 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
     }
   }, [activeAd?.id, user?.id, trackAdView]);
 
-  // Gate
+  // Wait for the house ad decision before offering the same space to AdMob.
   if (!activeSponsor && !activeAd) {
-    return showFreeAds && appAdsResolved ? <AdMobPlacement placement="chat-thread" clubId={clubId} /> : null;
+    const existingSlotEmpty = showFreeAds && appAdsResolved;
+    const existingSlotDisabled = !!clubFlag && (!clubEnabled || placementSettings?.is_enabled === false || placementSettings === null);
+    const independent = adMob?.chatThreadMode === "independent" && existingSlotDisabled;
+    return clubId && adMob && hasAdMobPlacement(adMob, "chat-thread") && (existingSlotEmpty || independent)
+      ? <AdMobPlacement placement="chat-thread" clubId={clubId} /> : null;
   }
 
   // Pro club: sponsor row

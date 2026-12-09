@@ -118,6 +118,14 @@ function cachedKeySlot(slotId: string): KeySlot | undefined {
   return existing;
 }
 
+async function verifyThreadAudience(ctx: FeatureBackendContext, authority: Principal, id: string, epoch: bigint, active: () => void) {
+  const { actor, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  active();
+  if (canisterId.toText() !== authority.toText()) throw new Error("Encrypted chat authority changed");
+  const current = await unwrapCandid(actor.read_thread_encryption_epoch(id), "Verify current chat audience");
+  if (epoch > current) throw new Error("Encrypted chat generation unavailable");
+}
+
 function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, epoch: bigint, slotId: string) {
   const pending = pendingDataKeys.get(slotId);
   if (pending) return pending;
@@ -140,13 +148,8 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
-    const retained = await device?.restore("thread", input, verification, async () => {
-      const { actor: messaging, canisterId } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
-      active();
-      if (canisterId.toText() !== authority.toText()) throw new Error("Encrypted chat authority changed");
-      const current = await unwrapCandid(messaging.read_thread_encryption_epoch(id), "Verify current chat audience");
-      if (epoch > current) throw new Error("Encrypted chat generation unavailable");
-    });
+    const retained = await device?.restore("thread", input, verification,
+      () => verifyThreadAudience(ctx, authority, id, epoch, active));
     active();
     if (retained) return retained;
     let copyRead: Awaited<ReturnType<typeof actor.read_thread_key_copy>> | undefined;
@@ -215,16 +218,25 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   return work;
 }
 
-export async function decryptThreadText(ctx: FeatureBackendContext, authority: Principal, binding: Binding, body: string, previewOnly = false): Promise<string> {
+export type ThreadReadMode = "open" | "memory-preview" | "device-preview";
+
+export async function decryptThreadText(ctx: FeatureBackendContext, authority: Principal, binding: Binding, body: string, mode: ThreadReadMode = "open"): Promise<string> {
   if (!isEncryptedThreadBody(body)) return body;
   if (!encryptsSharedThreads(ctx) || authority.toText() !== ctx.target.canisterIds.messaging_domain) throw new Error("Encrypted chat target unavailable");
   const active = capturePrivateProfileSession();
   const { epoch, bytes } = parse(body);
   const slot = JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.identity_access, ctx.target.canisterIds.pii_access_control,
     authority.toText(), binding.conversation, epoch.toString()]);
-  const cached = cachedKeySlot(slot)?.key;
-  if (previewOnly && !cached) return "";
-  const key = cached ?? await readKey(ctx, authority, binding.conversation, epoch, slot);
+  let key = cachedKeySlot(slot)?.key;
+  if (!key && mode === "device-preview") {
+    // Background reads may use a saved thread key after the same audience check
+    // as a normal open. Portable-copy recovery can itself cost a derivation.
+    key = await nativeChatKeyCache(ctx)?.restore("thread", keyInput(authority, binding.conversation, epoch),
+      async () => (await connectThreadRelay(ctx, active)).verification(),
+      () => verifyThreadAudience(ctx, authority, binding.conversation, epoch, active));
+  }
+  if (!key && mode !== "open") return "";
+  key ??= await readKey(ctx, authority, binding.conversation, epoch, slot);
   active();
   let clear: Uint8Array | undefined;
   try {
@@ -240,15 +252,16 @@ export async function decryptThreadText(ctx: FeatureBackendContext, authority: P
 
 export type ChatRecord = { conversation_id: string; sender: Principal; idempotency_key: string; reply_to_id: [] | [string]; body: string; sequence: bigint; edited_at_ms?: [] | [bigint] };
 
-export async function decryptThreadRecord<T extends ChatRecord>(ctx: FeatureBackendContext, authority: Principal, row: T, previewOnly = false): Promise<T> {
+export async function decryptThreadRecord<T extends ChatRecord>(ctx: FeatureBackendContext, authority: Principal, row: T, mode: ThreadReadMode = "open"): Promise<T> {
   if (!isEncryptedThreadBody(row.body)) return row;
   const active = capturePrivateProfileSession();
   const binding = {
     conversation: row.conversation_id, author: row.sender, key: row.idempotency_key, reply: row.reply_to_id[0],
   };
   const preview = () => readThreadPreview(threadPreviewRef(ctx, row));
+  const previewOnly = mode !== "open";
   try {
-    const body = await decryptThreadText(ctx, authority, binding, row.body, previewOnly);
+    const body = await decryptThreadText(ctx, authority, binding, row.body, mode);
     active();
     rememberThreadPreview(ctx, row, body);
     return { ...row, body: body || (previewOnly ? preview() ?? "" : "") };

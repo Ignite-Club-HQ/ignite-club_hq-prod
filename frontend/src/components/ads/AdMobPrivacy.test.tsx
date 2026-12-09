@@ -28,7 +28,7 @@ beforeEach(() => {
 
 function openEligiblePlacement() {
   render(
-    <AdMobPrivacyProvider config={{ platform: "android", mode: "test", adUnits: {} }} account="test" scope="test">
+    <AdMobPrivacyProvider config={{ platform: "android", mode: "test", chatThreadMode: "independent", adUnits: {} }} account="test" scope="test">
       <Fixture />
     </AdMobPrivacyProvider>,
   );
