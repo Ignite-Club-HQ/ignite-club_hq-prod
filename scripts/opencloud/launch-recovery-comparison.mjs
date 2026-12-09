@@ -95,11 +95,15 @@ function createWindows(settings, seed, days, recoveryDays) {
 
 export function compareRecoveryLaunch({
   engineAud, keyAud, clubs = 50, eligibleAdultsPerTeam = 15, impressionsPerAdult = 120, publisherEcpmAud = 2,
+  individualNameHitRate = 0,
 }) {
   const { teams, members, seed, days, recoveryDays, modeledCostPerKeyAud } = simulate();
   const tariff = keyAud ?? modeledCostPerKeyAud;
   if (![engineAud, tariff, eligibleAdultsPerTeam, impressionsPerAdult, publisherEcpmAud].every(value => Number.isFinite(value) && value >= 0)
     || !Number.isSafeInteger(clubs) || clubs < 1) throw Error('Supply nonnegative costs and ad inputs, and a positive club count');
+  if (!Number.isFinite(individualNameHitRate) || individualNameHitRate < 0 || individualNameHitRate > 1) {
+    throw Error('Individual-name hit rate must be between 0 and 1');
+  }
   const monthlyRevenuePerTeam = eligibleAdultsPerTeam * impressionsPerAdult * publisherEcpmAud / 1000;
   const scenarios = [];
   for (const [profile, settings] of Object.entries(SCENARIOS)) {
@@ -107,13 +111,18 @@ export function compareRecoveryLaunch({
     for (const [phase, trace] of Object.entries(windows)) {
       for (const [format, options] of Object.entries(formats)) {
         const derivations = options ? replayCombined(trace, recoveryDays, options) : replayLaunch(trace, true, false);
+        // Only the warmed DEV native estimates receive credit for the new roster paths.
+        if (phase === 'steady' && options?.portableThreads) derivations.individualNames *= 1 - individualNameHitRate;
         const derivationsPerTeam = Object.values(derivations).reduce((sum, count) => sum + count, 0) / teams;
         const vetKeysAudPerTeam = derivationsPerTeam * tariff;
         const plans = clubSizes.map(teamsPerClub => {
           const rentAndVetKeysAudPerClub = engineAud / clubs + vetKeysAudPerTeam * teamsPerClub;
           const neededPerTeam = rentAndVetKeysAudPerClub * targetRecovery / teamsPerClub;
           const yieldContribution = monthlyRevenuePerTeam - vetKeysAudPerTeam * targetRecovery;
+          const adRevenueAudPerClub = monthlyRevenuePerTeam * teamsPerClub;
           return { teamsPerClub, rentAndVetKeysAudPerClub, requiredAdRevenuePerTeamAud: neededPerTeam,
+            adRevenueAudPerClub, monthlyContributionAudPerClub: adRevenueAudPerClub - rentAndVetKeysAudPerClub,
+            costRecoveryRatio: rentAndVetKeysAudPerClub > 0 ? adRevenueAudPerClub / rentAndVetKeysAudPerClub : null,
             requiredPublisherEcpmAud: eligibleAdultsPerTeam && impressionsPerAdult ?
               neededPerTeam * 1000 / (eligibleAdultsPerTeam * impressionsPerAdult) : null,
             requiredImpressionsPerAdult: eligibleAdultsPerTeam && publisherEcpmAud ?
@@ -128,12 +137,13 @@ export function compareRecoveryLaunch({
   }
   return {
     evidence: 'synthetic-offline', inputs: { engineAud, keyAud: tariff, clubs, eligibleAdultsPerTeam,
-      impressionsPerAdult, publisherEcpmAud, monthlyRevenuePerTeam, recoveryDays, referenceTeams: teams, referenceAccounts: members },
+      impressionsPerAdult, publisherEcpmAud, monthlyRevenuePerTeam, individualNameHitRate, recoveryDays, referenceTeams: teams, referenceAccounts: members },
     scenarios,
     limitations: [
       'Each case assumes one engine and scales team activity linearly. Storage, bandwidth, proxy overhead and other unpriced infrastructure remain outside the estimates.',
       'Portable recovery models account-wrapped new DMs, native shared-thread keys and existing authenticated copies for legacy shared names and photos. Production rollout and existing DM mix require separate evidence.',
-      'Versioned cases assume shared club names have versioned records and specify the share of gallery reads on the new format. Individual-name fallbacks and unconverted gallery traffic retain their paid paths.',
+      'Versioned cases assume shared club names have versioned records and specify the share of gallery reads on the new format. Unconverted gallery traffic retains its paid paths.',
+      'The optional individual-name hit rate is a sensitivity for the warmed DEV native cases. The workload has no roster record identities, inbox-only visits or recovery-vault contention, so the baseline credits none of those savings.',
       'The native thread rehearsal uses account recovery for shared native threads. The chat-only estimate keeps legacy names and gallery. The full estimate also assumes versioned names and complete gallery coverage. Neither estimate establishes live savings.',
       'Existing copies are assumed available after a local device reset. Audience checks remain required. Real key rotations, historical DM key mix, roster overlap and partial copy coverage can raise costs.',
     ],
@@ -143,8 +153,12 @@ export function compareRecoveryLaunch({
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { values } = parseArgs({ options: {
     'engine-aud': { type: 'string' }, 'key-aud': { type: 'string' }, clubs: { type: 'string' },
+    'eligible-adults': { type: 'string' }, 'ads-per-adult': { type: 'string' }, 'ecpm-aud': { type: 'string' },
+    'individual-name-hit-rate': { type: 'string' },
   } });
-  console.log(JSON.stringify(compareRecoveryLaunch({ engineAud: Number(values['engine-aud']),
-    keyAud: values['key-aud'] === undefined ? undefined : Number(values['key-aud']),
-    clubs: values.clubs === undefined ? undefined : Number(values.clubs) }), null, 2));
+  const number = name => values[name] === undefined ? undefined : Number(values[name]);
+  console.log(JSON.stringify(compareRecoveryLaunch({ engineAud: number('engine-aud'),
+    keyAud: number('key-aud'), clubs: number('clubs'), eligibleAdultsPerTeam: number('eligible-adults'),
+    impressionsPerAdult: number('ads-per-adult'), publisherEcpmAud: number('ecpm-aud'),
+    individualNameHitRate: number('individual-name-hit-rate') }), null, 2));
 }

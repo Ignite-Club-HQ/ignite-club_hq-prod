@@ -42,3 +42,21 @@ test('calculates required ad yield for one-, three- and five-team clubs and reta
   assert.deepEqual(largerTariff.derivations, extension.derivations);
   assert.ok(largerTariff.plans[2].minimumClubsAtForecastYield > five.minimumClubsAtForecastYield);
 });
+
+test('shows a roster hit-rate sensitivity at 90 ads without changing unrelated or cold derivations', () => {
+  const adInputs = { ...inputs, engineAud: 150, eligibleAdultsPerTeam: 12, impressionsPerAdult: 90 };
+  const baseline = compareRecoveryLaunch(adInputs);
+  const sensitivity = compareRecoveryLaunch({ ...adInputs, individualNameHitRate: 0.5 });
+  const warmed = select(baseline, 'nativeThreadCopiesOnly', 'steady');
+  const improved = select(sensitivity, 'nativeThreadCopiesOnly', 'steady');
+  assert.equal(improved.derivationsPerTeam, 40);
+  assert.equal(improved.derivations.individualNames, warmed.derivations.individualNames / 2);
+  assert.equal(improved.derivations.teamMessage, warmed.derivations.teamMessage);
+  assert.equal(improved.derivations.piiRecoveryKey, warmed.derivations.piiRecoveryKey);
+  assert.deepEqual(select(sensitivity, 'nativeThreadCopiesOnly', 'onboarding'), select(baseline, 'nativeThreadCopiesOnly', 'onboarding'));
+  assert.deepEqual(select(sensitivity, 'nativeCache', 'steady'), select(baseline, 'nativeCache', 'steady'));
+  assert.equal(improved.plans[2].adRevenueAudPerClub, 10.8);
+  assert.equal(improved.plans[2].monthlyContributionAudPerClub,
+    improved.plans[2].adRevenueAudPerClub - improved.plans[2].rentAndVetKeysAudPerClub);
+  assert.throws(() => compareRecoveryLaunch({ ...adInputs, individualNameHitRate: 1.1 }), /hit rate/);
+});
