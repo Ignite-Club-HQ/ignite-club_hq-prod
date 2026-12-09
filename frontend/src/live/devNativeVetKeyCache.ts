@@ -28,6 +28,7 @@ const RECOVERY_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 type Purpose = { kind: 'dm-sign-in' } |
   { kind: 'pii-recovery' } |
   { kind: 'club-name'; authority: string; club: string } |
+  { kind: 'club-child-names'; club: string } |
   { kind: 'club-photo'; club: string } |
   { kind: 'own-display-name' };
 type Target = { host: string; canisterIds: Record<string, string> };
@@ -94,7 +95,8 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   const recovery = purpose.kind === 'dm-sign-in' || purpose.kind === 'pii-recovery';
   if (recovery ? relay !== BASE_RELAY : target.canisterIds.pii_access_control !== relay) return undefined;
   if (purpose.kind === 'club-name' && DEV_CLUB_AUTHORITIES.get(relay) !== purpose.authority) return undefined;
-  if ((purpose.kind === 'club-name' || purpose.kind === 'club-photo') &&
+  if (purpose.kind === 'club-child-names' && DEV_CLUB_AUTHORITIES.get(relay) !== target.canisterIds.club_domain) return undefined;
+  if ('club' in purpose &&
       (!purpose.club || purpose.club.length > 64 || purpose.club.includes('/') || purpose.club.includes('\u001f'))) return undefined;
 
   const principal = identity.getPrincipal();

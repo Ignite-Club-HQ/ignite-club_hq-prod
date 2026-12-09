@@ -1,6 +1,6 @@
 import { opencloudEnvironment } from './opencloudEnvironment';
 import { Principal } from "@icp-sdk/core/principal";
-import { IbeCiphertext } from "@icp-sdk/vetkeys";
+import { IbeCiphertext, type VetKey } from "@icp-sdk/vetkeys";
 import type { FeatureBackendContext } from "./featureRouter";
 import { connectLivePiiAccessControl } from "./domains";
 import { encryptPiiText, fetchPiiVetKeys, fetchClubNameVetKey, fetchAppAdminNameVetKey, prewarmPiiVerificationKey, clubNamePiiId, appAdminNamePiiId, appAdminNameGeneration, CLUB_NAME_SCHEME_PREFIX, APP_ADMIN_NAME_SCHEME_PREFIX } from "./piiVetKeys";
@@ -22,10 +22,15 @@ const FIELD = "display_name";
 export const NAME_NOT_SHARED_YET = 'Club name copy not saved yet.';
 const BATCH_SIZE = 100;
 const READ_TIMEOUT_MS = 6000;
+const SCOPED_NAME_READ_TIMEOUT_MS = 120_000;
 const CLUB_NAME_FALLBACK_TTL_MS = 5 * 60_000;
 const MAX_RECENT_CLUB_NAMES = 512;
 type RecentClubName = { name: string; ciphertext: Uint8Array; expiresAt: number };
-let recentClubNames = new WeakMap<FeatureBackendContext['identity'], Map<string, RecentClubName>>();
+type ClubNameReads = {
+  recent: Map<string, RecentClubName>;
+  pending: Map<string, Promise<Map<string, VetKey>>>;
+};
+let recentClubNames = new WeakMap<FeatureBackendContext['identity'], ClubNameReads>();
 onPrivateProfileSessionRetired(() => { recentClubNames = new WeakMap(); });
 
 /** Called only after the canister has authorised the exact audience and
@@ -36,14 +41,14 @@ function clubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileA
     || !devClubNameReleaseTarget(ctx.target)) return;
   let entries = recentClubNames.get(ctx.identity);
   if (!entries) {
-    entries = new Map();
+    entries = { recent: new Map(), pending: new Map() };
     recentClubNames.set(ctx.identity, entries);
   }
   const slot = JSON.stringify([
     ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.canisterIds.pii_access_control,
     audience.authority.toText(), audience.resource, audience.profile_revision.toString(),
   ]);
-  const names = entries;
+  const { recent: names, pending } = entries;
   return {
     read(subject: string, ciphertext: Uint8Array | number[]) {
       const key = JSON.stringify([slot, subject]);
@@ -65,6 +70,25 @@ function clubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileA
         if (oldest !== undefined) names.delete(oldest);
       }
       names.set(key, { name, ciphertext: Uint8Array.from(ciphertext), expiresAt: Date.now() + CLUB_NAME_FALLBACK_TTL_MS });
+    },
+    fetchKeys(subjects: string[], fetch: (guard: () => void) => Promise<Map<string, VetKey>>) {
+      // Each reader has already fetched its own authorised original ciphertext.
+      // Only the ongoing key request for the exact same audience and subjects is shared.
+      const key = JSON.stringify([slot, [...subjects].sort()]);
+      const existing = pending.get(key);
+      if (existing) return existing;
+      const assertSession = capturePrivateProfileSession();
+      let retired = false;
+      const guard = () => {
+        if (retired) throw new Error('Private name fallback retired.');
+        assertSession();
+      };
+      const work = boundedAuthorityCheck(() => fetch(guard), 'Private team-name vetkey timed out.', SCOPED_NAME_READ_TIMEOUT_MS)
+        .finally(() => { retired = true; });
+      pending.set(key, work);
+      const remove = () => { if (pending.get(key) === work) pending.delete(key); };
+      void work.then(remove, remove);
+      return work;
     },
   };
 }
@@ -509,10 +533,16 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   };
   // Independent shared and personal requests overlap; a refused fallback
   // never discards an already authorized shared copy in partial admin mode.
+  const individualIds = individualRows.map(row => row.pii_id);
+  const readIndividual = (guard: () => void) => fetchPiiVetKeys(ctx, individualIds, field, {
+    fresh: true, assertActive: guard,
+    ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}),
+  });
   const [individualKeys, clubKey, adminKey] = await Promise.all([
-    individualRows.length
-      ? keyRead(individualRows.map(row => row.pii_id), 'Personal-name fallback', guard => fetchPiiVetKeys(ctx, individualRows.map(row => row.pii_id), field, { fresh: true, assertActive: guard, ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}) }), 20_000)
-      : Promise.resolve(new Map<string, import('@icp-sdk/vetkeys').VetKey>()),
+    !individualIds.length ? undefined
+      : fallbackCache && individualRows.every(row => row.master_key_id === 'vetkey-ibe-v1')
+        ? fallbackCache.fetchKeys(individualIds, readIndividual)
+        : keyRead(individualIds, 'Personal-name fallback', readIndividual, 20_000),
     clubRows.length && audience
       ? fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)
       : undefined,
@@ -568,7 +598,7 @@ async function boundedRead(ctx: FeatureBackendContext, subjects: string[], activ
           retired = true;
           if (crossGroupDevName) reject(new Error(`Private team-name ${phase} timed out.`));
           else resolve(new Map());
-        }, crossGroupDevName ? 120_000 : READ_TIMEOUT_MS);
+        }, crossGroupDevName ? SCOPED_NAME_READ_TIMEOUT_MS : READ_TIMEOUT_MS);
       }),
     ]);
   } catch (error) {

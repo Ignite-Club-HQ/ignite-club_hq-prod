@@ -11,6 +11,7 @@ const formats = {
   portableRecovery: { versionedNames: false, versionedPhotoShare: 0 },
   versionedHalfGallery: { versionedNames: true, versionedPhotoShare: 0.5 },
   versionedFullGallery: { versionedNames: true, versionedPhotoShare: 1 },
+  nativeThreadCopiesOnly: { versionedNames: false, versionedPhotoShare: 0, portableThreads: true },
   hypotheticalNativeThreadCopies: { versionedNames: true, versionedPhotoShare: 1, portableThreads: true },
 };
 
@@ -133,7 +134,7 @@ export function compareRecoveryLaunch({
       'Each case assumes one engine and scales team activity linearly. Storage, bandwidth, proxy overhead and other unpriced infrastructure remain outside the estimates.',
       'Portable recovery models account-wrapped new DMs, native shared-thread keys and existing authenticated copies for legacy shared names and photos. Production rollout and existing DM mix require separate evidence.',
       'Versioned cases assume shared club names have versioned records and specify the share of gallery reads on the new format. Individual-name fallbacks and unconverted gallery traffic retain their paid paths.',
-      'Hypothetical native thread copies extend the existing DEV browser recovery path to native shared threads, with versioned names and full gallery coverage. This is a sensitivity case and requires implementation and validation.',
+      'The native thread rehearsal uses account recovery for shared native threads. The chat-only estimate keeps legacy names and gallery. The full estimate also assumes versioned names and complete gallery coverage. Neither estimate establishes live savings.',
       'Existing copies are assumed available after a local device reset. Audience checks remain required. Real key rotations, historical DM key mix, roster overlap and partial copy coverage can raise costs.',
     ],
   };
