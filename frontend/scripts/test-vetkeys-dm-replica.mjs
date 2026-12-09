@@ -14,13 +14,16 @@ import { idlFactory as queueIdl } from "../src/lab/bindings/notification_queue/d
 import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
 import { idlFactory as clubIdl } from "../src/lab/bindings/club_domain/declarations/club_domain.did.js";
 import { idlFactory as competitionIdl } from "../src/lab/bindings/competition_domain/declarations/competition_domain.did.js";
+import { idlFactory as eventsIdl } from "../src/lab/bindings/events_domain/declarations/events_domain.did.js";
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
 const prod = process.argv.includes("--prod");
 const prodNative = prod && readFileSync(join(root, 'backend/notification_queue/src/main.mo'), 'utf8')
   .includes('transient let openCloudProdNativeQueue');
-const nativeRosterBurst = process.argv.includes('--native-roster-burst');
+const mixedBurst = process.argv.includes('--native-mixed-burst');
+const nativeRosterBurst = mixedBurst || process.argv.includes('--native-roster-burst');
+const fixtureWakeUrl = 'https://native-push.fixture.invalid/push';
 assert.ok(!nativeRosterBurst || prodNative, 'The native roster burst requires --prod and the PROD native queue source');
 const work = mkdtempSync(join(tmpdir(), "ignite-vetkeys-dm-"));
 const person = n => Principal.fromUint8Array(Uint8Array.of(n, 1));
@@ -31,7 +34,7 @@ const legacyBody = "Synthetic pre-cutover history";
 const message = "Synthetic encrypted direct message";
 const as = (actor, caller) => { actor.setPrincipal(caller); return actor; };
 const ok = reply => {
-  assert.ok("Ok" in reply, "Expected an authorized response");
+  assert.ok("Ok" in reply, `Expected an authorized response${reply.Err ? `: ${reply.Err}` : ''}`);
   return reply.Ok;
 };
 const denied = reply => assert.ok("Err" in reply, "Expected access denial");
@@ -51,6 +54,7 @@ async function run() {
   const [clubAuthorityId, competitionAuthorityId] = prod ? await Promise.all([
     replica.createCanister(owner), replica.createCanister(owner),
   ]) : [];
+  const eventsId = mixedBurst ? await replica.createCanister(owner) : undefined;
 
   // The release code is compiled separately with the exact source pins. A
   // disposable PocketIC subnet cannot host OpenCloud IDs. Compile a test-only
@@ -219,8 +223,8 @@ async function run() {
       let source = readFileSync(file, "utf8");
       if (nativeRosterBurst) {
         source = source.replace(/https:\/\/[a-z0-9]+\.supabase\.co\/functions\/v1\/icp-dev-push-sender/g,
-          'https://native-push.fixture.invalid/push');
-        assert.ok(source.includes('https://native-push.fixture.invalid/push') && !source.includes('supabase.co/functions/v1/icp-dev-push-sender'));
+          fixtureWakeUrl);
+        assert.ok(source.includes(fixtureWakeUrl) && !source.includes('supabase.co/functions/v1/icp-dev-push-sender'));
       }
       writeFileSync(file, prodNative
         ? source.replaceAll("fyeax-jqaaa-aaac5-aaeaq-cai", identityId.toText())
@@ -234,6 +238,13 @@ async function run() {
       writeFileSync(file, readFileSync(file, "utf8")
         .replaceAll("him2v-zqaaa-aaac5-aadta-cai", identityId.toText())
         .replaceAll("ekzhk-jaaaa-aaac5-aadya-cai", piiId.toText()));
+    }
+    if (name === 'events_domain' && eventsId) {
+      const file = join(actor, 'main.mo');
+      const source = readFileSync(file, 'utf8');
+      assert.ok(source.includes('eanvu-hqaaa-aaac5-aaeeq-cai'), 'Expected the PROD event invitation authority');
+      writeFileSync(file, source.replaceAll('fyeax-jqaaa-aaac5-aaeaq-cai', identityId.toText())
+        .replaceAll('eanvu-hqaaa-aaac5-aaeeq-cai', eventsId.toText()));
     }
     const wasm = join(work, name + ".wasm");
     execFileSync(compiler, [...sourceArgs(name), "--enhanced-migration", join(actor, "backend/migrations"),
@@ -275,12 +286,14 @@ async function run() {
   if (prod) {
     // Exercise the real roster receivers as well as the synthetic membership
     // fixture below, so a DEV-only pin cannot make PROD team sends fail closed.
-    const club = replica.createActor(clubIdl, clubAuthorityId);
-    const competition = replica.createActor(competitionIdl, competitionAuthorityId);
     for (const [name, canisterId] of [["club_domain", clubAuthorityId], ["competition_domain", competitionAuthorityId]]) {
       await replica.updateCanisterSettings({ ...owner, canisterId, environmentVariables: common });
       await replica.installCode({ ...owner, canisterId, wasm: compile(name), arg: init });
     }
+  }
+  if (prod && !nativeRosterBurst) {
+    const club = replica.createActor(clubIdl, clubAuthorityId);
+    const competition = replica.createActor(competitionIdl, competitionAuthorityId);
     const clubId = ok(await as(club, governor).create_club("prod-thread-fixture", "Production thread fixture", "thread-fixture", [], [])).id;
     ok(await as(club, governor).set_messaging_domain_canister(messagingId));
     ok(await as(club, governor).add_role_grant(alice, clubId, "player", []));
@@ -352,9 +365,11 @@ async function run() {
   ok(await as(chat, governor).set_club_domain_canister(identityId));
   ok(await as(queue, governor).set_messaging_domain_canister(messagingId));
   if (prod) {
-    const due = BigInt(await replica.getTime()) + 300_000n;
-    ok(await as(queue, alice).schedule_message("pre-cutover", alice.toText(), { Group: null }, [], [], ["prior-chat"], [],
-      "Legacy schedule retained", [], [], due, { None: null }, [], []));
+    if (!nativeRosterBurst) {
+      const due = BigInt(await replica.getTime()) + 300_000n;
+      ok(await as(queue, alice).schedule_message("pre-cutover", alice.toText(), { Group: null }, [], [], ["prior-chat"], [],
+        "Legacy schedule retained", [], [], due, { None: null }, [], []));
+    }
     await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: [...common, chatFeature] });
     await replica.upgradeCanister({ canisterId: queueId, sender: governor, wasm: queueWasm, arg: init,
       upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
@@ -402,9 +417,20 @@ async function run() {
   };
   if (nativeRosterBurst) {
     const club = replica.createActor(clubIdl, clubAuthorityId);
+    ok(await as(club, governor).set_messaging_domain_canister(messagingId));
     ok(await as(chat, governor).set_club_domain_canister(clubAuthorityId));
     ok(await as(queue, governor).set_club_domain_canister(clubAuthorityId));
-    await exerciseNativeRosterBurst({ club, chat, queue, replica, threadKey, sealThread });
+    const canisters = { club: clubAuthorityId, chat: messagingId, queue: queueId, pii: piiId, admission: identityId };
+    let events;
+    if (eventsId) {
+      await replica.updateCanisterSettings({ ...owner, canisterId: eventsId, environmentVariables: common });
+      await replica.installCode({ ...owner, canisterId: eventsId, wasm: compile('events_domain'), arg: init });
+      events = replica.createActor(eventsIdl, eventsId);
+      ok(await as(events, governor).set_club_domain_canister(clubAuthorityId));
+      ok(await as(club, governor).set_events_domain_canister(eventsId));
+      canisters.events = eventsId;
+    }
+    await exerciseNativeRosterBurst({ club, chat, queue, events, canisters, replica, threadKey, sealThread });
     return;
   }
   const standardGroup = ok(await as(chat, governor).ensure_default_club_chat(groupClubId, "club_committee", [], [
@@ -962,7 +988,7 @@ async function run() {
   console.log("PASS: disposable canister DM vetKeys, encrypted replies and reactions, fresh-session inboxes, recipient-only alerts, delete and recreate, stale linked audience, and removal denial");
 }
 
-async function exerciseNativeRosterBurst({ club, chat, queue, replica, threadKey, sealThread }) {
+async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters, replica, threadKey, sealThread }) {
   const teamCount = 8;
   const playersPerTeam = 15;
   const privateBody = 'Synthetic encrypted roster message';
@@ -984,16 +1010,31 @@ async function exerciseNativeRosterBurst({ club, chat, queue, replica, threadKey
     });
     const roster = [alice, ...players.map(player => player.principal)];
     assert.equal(ok(await club.bulk_add_team_members(clubId, teamId, 'player', roster)), BigInt(roster.length));
+    if (events) ok(await club.add_role_grant(alice, clubId, 'coach', [teamId]));
     const { id } = ok(await as(chat, governor).ensure_conversation(clubId, [teamId], roster));
     for (const player of players) {
       ok(await as(queue, player.principal).register_device_token(player.platform, player.token, [], []));
     }
     const epoch = ok(await as(chat, alice).read_thread_encryption_epoch(id));
-    teams.push({ clubId, id, epoch, players });
+    teams.push({ clubId, teamId, id, epoch, players });
+  }
+  if (events) {
+    // Activate event delivery after fixture setup so roster grants do not
+    // add their own role-assigned pushes to the measured burst.
+    await replica.tick(8);
+    ok(await as(club, governor).set_notification_queue_canister(canisters.queue));
   }
 
   const expected = new Map();
-  const revoked = new Set();
+  const revoked = new Map();
+  const optedOut = new Map();
+  function expectNotice(noticeId, player, scope, kind, target = scope) {
+    const entry = { ...player, scope, kind, target };
+    if (player === teams[0].players[0]) revoked.set(noticeId, entry);
+    else if (events && player === teams[0].players[1] && kind !== 'message_chat') optedOut.set(noticeId, entry);
+    else expected.set(noticeId, entry);
+  }
+  const resourceStart = await readLocalBurstResources(replica, canisters);
   for (let message = 0; message < 2; message++) {
     const wave = await Promise.all(teams.map(async ({ id, epoch }, index) => {
       const key = `burst-${index}-${message}`;
@@ -1006,9 +1047,7 @@ async function exerciseNativeRosterBurst({ club, chat, queue, replica, threadKey
     for (const [index, { receipt, encrypted }] of wave.entries()) {
       const { id, epoch, players } = teams[index];
       for (const player of players) {
-        const noticeId = `chat-${receipt.id}-${player.principal.toText()}`;
-        if (index === 0 && player === players[0]) revoked.add(noticeId);
-        else expected.set(noticeId, { ...player, id });
+        expectNotice(`chat-${receipt.id}-${player.principal.toText()}`, player, id, 'message_chat');
       }
       if (index === 0 && message === 0) {
         const reader = players[1].principal;
@@ -1018,34 +1057,167 @@ async function exerciseNativeRosterBurst({ club, chat, queue, replica, threadKey
       }
     }
   }
+  if (events) {
+    const kickoff = BigInt(await replica.getTime()) + 172_800_000n;
+    const eventInput = ['Fixture kickoff', 'Synthetic announcement', 'game', [], [], [], [], kickoff,
+      kickoff + 3_600_000n, ['players_only'], false, [], []];
+    as(events, alice);
+    const eventRows = await Promise.all(teams.map(({ clubId, teamId }) =>
+      events.create_event(clubId, [teamId], ...eventInput).then(ok)));
+    for (const [index, event] of eventRows.entries()) {
+      const { clubId, players } = teams[index];
+      const updateInput = [...eventInput];
+      updateInput[0] = 'Fixture kickoff updated';
+      const updated = ok(await as(events, alice).update_event(event.id, ...updateInput));
+      assert.equal(ok(await events.notify_event_audience(event.id, 'event_updated')), players.length);
+      assert.equal(ok(await events.notify_event_audience(event.id, 'event_updated')), 0);
+      for (const player of players) {
+        const who = player.principal.toText();
+        expectNotice(`event_invite-${event.id}-invite-${who}`, player, clubId, 'event_invite', event.id);
+        expectNotice(`event_updated-${event.id}-${updated.revision}-${who}`, player, clubId, 'event_updated', event.id);
+      }
+    }
+  }
   await replica.tick(20);
   const removed = teams[0].players[0].principal;
-  for (const id of revoked) assert.equal((await as(queue, removed).get_notification(id)).length, 1);
+  for (const [id, { principal }] of [...revoked, ...optedOut]) {
+    assert.equal((await as(queue, principal).get_notification(id)).length, 1);
+  }
+  if (events) {
+    const player = teams[0].players[1].principal;
+    const preferences = await as(queue, player).read_account_get_preferences(player.toText());
+    ok(await queue.upsert_preferences(player.toText(), { ...preferences, events_enabled: false }));
+  }
   ok(await as(club, governor).remove_member(teams[0].clubId, removed));
   denied(await as(chat, removed).read_thread_encryption_epoch(teams[0].id));
 
+  await acknowledgeFixtureWakes(replica);
+  const resourceBeforeDrain = await readLocalBurstResources(replica, canisters);
   const started = performance.now();
   const totals = { android: 0, ios: 0 };
+  const kinds = {};
+  let removalAlertSeen = false;
   const intended = expected.size;
-  for (let poll = 0; poll < intended + teamCount * 4; poll++) {
-    const [notice] = ok(await as(queue, pushSender).reserve_native_push());
-    if (!notice && expected.size === 0) break;
-    if (!notice) { await replica.tick(4); continue; }
-    assert.ok(!revoked.has(notice.notification_id), 'Removed player must not receive a reservation');
-    const player = expected.get(notice.notification_id);
-    assert.ok(player, `Unexpected or duplicate notice ${notice.notification_id}`);
-    assert.deepEqual([notice.user, notice.token, notice.platform, notice.scope],
-      [player.principal.toText(), player.token, player.platform, player.id]);
-    assert.ok(!notice.body.includes(privateBody), 'Native reservation must omit plaintext');
-    ok(await as(queue, pushSender).settle_native_push(notice.receipt, 'accepted'));
-    expected.delete(notice.notification_id);
-    totals[notice.platform]++;
+  const senderRoot = '../../supabase/functions/icp-dev-push-sender/';
+  const [{ createNativeQueueAuthority }, { deliverReservedNativePush }, { drainNativePush }] = await Promise.all([
+    import(`${senderRoot}authority.ts`), import(`${senderRoot}delivery.ts`), import(`${senderRoot}drain.ts`),
+  ]);
+  const rawQueue = as(queue, pushSender);
+  const authority = createNativeQueueAuthority({
+    async reserve_native_push() {
+      const reply = await rawQueue.reserve_native_push();
+      if ('Err' in reply) return reply;
+      return { Ok: reply.Ok.map(row => ({ ...row, body: row.body ? [row.body] : [] })) };
+    },
+    settle_native_push: (receipt, outcome) => rawQueue.settle_native_push(receipt, outcome),
+  });
+
+  let providerAssertion;
+  async function acceptLocally(device, payload) {
+    try {
+      checkPayload(device, payload);
+      return { ok: true, status: 200, body: {} };
+    } catch (error) {
+      providerAssertion = error;
+      throw error;
+    }
   }
+  function checkPayload(device, payload) {
+    const id = payload.data.notification_id;
+    const kind = payload.data.kind;
+    const route = new URL(payload.data.url, 'https://native-push.fixture.invalid');
+    assert.ok(!revoked.has(id), 'Removed player must not receive any queued private club alerts');
+    assert.ok(!optedOut.has(id), 'A changed notification preference must apply at reservation');
+    if (events && kind === 'membership_removed') {
+      assert.equal(removalAlertSeen, false, 'Only one access-removal receipt is expected');
+      assert.equal(device.user, removed.toText());
+      assert.equal(route.pathname, '/roles');
+      removalAlertSeen = true;
+      return;
+    }
+    const player = expected.get(id);
+    assert.ok(player, `Unexpected or duplicate notice ${id}`);
+    assert.deepEqual([device.user, device.token, device.platform, kind],
+      [player.principal.toText(), player.token, player.platform, player.kind]);
+    if (kind === 'message_chat') {
+      assert.equal(route.pathname, '/messages');
+      assert.equal(route.searchParams.get('conversation'), player.scope);
+    } else {
+      assert.equal(route.pathname, `/events/${encodeURIComponent(player.target)}`);
+    }
+    assert.ok(!payload.notification.body.includes(privateBody), 'Native reservation must omit plaintext');
+    expected.delete(id);
+    totals[device.platform]++;
+    kinds[kind] = (kinds[kind] ?? 0) + 1;
+  }
+
+  const workerRuns = [];
+  const simulatedBackupWaitSeconds = [];
+  for (let wake = 0; wake < 10; wake++) {
+    const result = await drainNativePush(async () => {
+      const report = await deliverReservedNativePush(authority, acceptLocally);
+      if (providerAssertion) throw providerAssertion;
+      assert.equal(report.held + report.inactive + report.retry + report.stopped, 0);
+      return report;
+    }, () => false);
+    workerRuns.push({ ...result, remaining: expected.size });
+    if (result.complete && expected.size === 0) break;
+    if (expected.size > 0) {
+      await acknowledgeFixtureWakes(replica);
+      let timerWake = false;
+      // The backup timer scans 200 queue rows per pass. It can pass a
+      // delivered prefix before reaching the remaining pending notices.
+      for (let scan = 1; scan <= 4; scan++) {
+        await replica.advanceTime(60_000);
+        if (await acknowledgeFixtureWakes(replica) > 0) {
+          simulatedBackupWaitSeconds.push(60 * scan);
+          timerWake = true;
+          break;
+        }
+      }
+      assert.ok(timerWake, 'Pending alerts must trigger another wake through the backup timer');
+    }
+  }
+  assert.equal(removalAlertSeen, Boolean(events));
   assert.equal(expected.size, 0, 'All retained recipients must receive their expected reservations');
   assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), []);
-  console.log(JSON.stringify({ scenario: 'native-roster-burst', teams: teamCount, players: teamCount * playersPerTeam,
+  const localDrainMs = Math.round(performance.now() - started);
+  const resourcesAfter = await readLocalBurstResources(replica, canisters);
+  const resources = Object.fromEntries(Object.keys(canisters).map(name => [name, {
+    stagingCycles: resourceStart[name].cycles - resourceBeforeDrain[name].cycles,
+    drainCycles: resourceBeforeDrain[name].cycles - resourcesAfter[name].cycles,
+    memoryBytesAfter: resourcesAfter[name].memorySize,
+  }]));
+  console.log(JSON.stringify({ scenario: events ? 'native-mixed-burst' : 'native-roster-burst',
+    teams: teamCount, players: teamCount * playersPerTeam,
     simultaneousTeamSendsPerWave: teamCount, encryptedMessages: teamCount * 2, settled: intended, withheldAfterRemoval: revoked.size,
-    platforms: totals, localDrainMs: Math.round(performance.now() - started) }));
+    withheldAfterOptOut: optedOut.size, removalAlertSeen, platforms: totals, kinds, localDrainMs, workerRuns,
+    simulatedBackupWaitSeconds, resources },
+  (_, value) => typeof value === 'bigint' ? value.toString() : value));
+}
+
+async function acknowledgeFixtureWakes(replica) {
+  let acknowledged = 0;
+  for (let round = 0; round < 6; round++) {
+    await replica.tick(5);
+    const requests = (await replica.getPendingHttpsOutcalls()).filter(request => request.url === fixtureWakeUrl);
+    if (!requests.length) return acknowledged;
+    for (const request of requests) {
+      assert.equal(request.httpMethod, 'POST');
+      assert.equal(request.body.length, 0, 'Wake must be content-free');
+      await replica.mockPendingHttpsOutcall({ requestId: request.requestId, subnetId: request.subnetId,
+        response: { type: 'success', body: new Uint8Array(), statusCode: 202, headers: [] } });
+    }
+    acknowledged += requests.length;
+  }
+  throw Error('Fixture wake requests did not quiesce');
+}
+
+async function readLocalBurstResources(replica, canisters) {
+  return Object.fromEntries(await Promise.all(Object.entries(canisters).map(async ([name, canisterId]) => {
+    const { cycles, memorySize } = await replica.canisterStatus({ canisterId, sender: governor });
+    return [name, { cycles, memorySize }];
+  })));
 }
 
 try {
