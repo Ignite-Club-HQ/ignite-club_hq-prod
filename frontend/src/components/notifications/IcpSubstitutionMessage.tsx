@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { IcpSubstitutionNotice } from "@/live/icpForegroundAlertPreview";
+import { cachedIcpSubstitutionInboxPreview, loadIcpSubstitutionInboxPreview } from "@/live/icpSubstitutionInboxPreview";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
 export function IcpSubstitutionMessage({ notice, fallback }: {
@@ -14,41 +15,28 @@ export function IcpSubstitutionMessage({ notice, fallback }: {
     id, user, kind, club, idempotency_key, created_at_ms, related_id: related ? [related] : [],
   }), [id, user, kind, club, idempotency_key, created_at_ms, related]);
   const element = useRef<HTMLSpanElement>(null);
-  const [preview, setPreview] = useState<{ source: IcpSubstitutionNotice; text?: string | null }>();
+  const [preview, setPreview] = useState(() => ({ source, text: cachedIcpSubstitutionInboxPreview(source) }));
 
   useEffect(() => {
     const privateSession = capturePrivateProfileSession();
     let generation = 0;
-    let inView = typeof IntersectionObserver === "undefined";
+    let inView = typeof IntersectionObserver === "undefined" ? true : undefined;
     let retired = false;
 
     const refresh = () => {
       const current = ++generation;
-      const visible = () => !retired && inView && document.visibilityState === "visible";
-      if (!visible()) {
-        setPreview(undefined);
+      if (retired || inView === false || document.visibilityState !== "visible") {
+        setPreview({ source, text: undefined });
         return;
       }
-      setPreview({ source });
-      const active = () => {
+      const text = cachedIcpSubstitutionInboxPreview(source);
+      setPreview({ source, text });
+      if (text || !inView) return;
+      void loadIcpSubstitutionInboxPreview(source).then(text => {
+        if (current !== generation || document.visibilityState !== "visible") return;
         privateSession();
-        if (current !== generation || !visible()) {
-          throw new Error("Substitution preview is no longer visible");
-        }
-      };
-      void Promise.all([import("@/live/featureRouter"), import("@/live/icpForegroundAlertPreview")])
-        .then(async ([{ withFeatureBackend }, { readIcpSubstitutionNotice }]) => {
-          active();
-          const text = await withFeatureBackend("notifications", {
-            supabase: () => undefined,
-            icp: ctx => readIcpSubstitutionNotice(ctx, source, active),
-          }, { shared: "person" });
-          active();
-          setPreview({ source, text: text || null });
-        })
-        .catch(() => {
-          if (current === generation && visible()) setPreview({ source, text: null });
-        });
+        setPreview({ source, text });
+      }).catch(() => undefined);
     };
     const observer = inView ? undefined : new IntersectionObserver(([entry]) => {
       if (entry && inView !== entry.isIntersecting) {
@@ -72,7 +60,5 @@ export function IcpSubstitutionMessage({ notice, fallback }: {
     };
   }, [source]);
 
-  const current = preview?.source === source ? preview : undefined;
-  const loading = current !== undefined && current.text === undefined;
-  return <span ref={element} aria-busy={loading || undefined}>{loading ? "Loading player names…" : current?.text ?? fallback}</span>;
+  return <span ref={element}>{(preview.source === source ? preview.text : undefined) || fallback}</span>;
 }
