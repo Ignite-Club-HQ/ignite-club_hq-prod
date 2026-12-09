@@ -5,6 +5,7 @@ on:
     paths:
       - 'frontend/native/**'
       - 'scripts/configure-icp-foreground-push.py'
+      - 'scripts/configure-ios-appearance.py'
       - 'scripts/configure-ios-preview-extension.rb'
       - '.github/workflows/test-native-preview-build.yml'
 
@@ -57,6 +58,7 @@ jobs:
           npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-documents.py ios
+          python3 ../scripts/configure-ios-appearance.py
           ruby ../scripts/configure-ios-preview-extension.rb --simulator
           xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
