@@ -54,6 +54,7 @@ interface HomeDashboardOverviewProps {
   isAppAdmin: boolean;
   hasProContext: boolean;
   showContent: boolean;
+  homeAdContainerRef?: (element: HTMLDivElement | null) => void;
   events: ComponentProps<typeof NextUpCarousel>["events"];
   eventsLoading: boolean;
   onNextUpReadyChange: (ready: boolean) => void;
@@ -86,6 +87,7 @@ export function HomeDashboardOverview({
   isAppAdmin,
   hasProContext,
   showContent,
+  homeAdContainerRef,
   events,
   eventsLoading,
   onNextUpReadyChange,
@@ -191,6 +193,9 @@ export function HomeDashboardOverview({
             isLoading={eventsLoading}
             onReadyChange={onNextUpReadyChange}
           />
+          {showContent && !isNewUserEmptyState && homeAdContainerRef && (
+            <div ref={homeAdContainerRef} className="empty:hidden" />
+          )}
           <Suspense fallback={<HomeMyTeamsSkeleton />}>
             <MyTeamsPremiumCarousel
               onReadyChange={onMyTeamsReadyChange}

@@ -18,6 +18,7 @@ interface AppAdCarouselProps {
   hasSponsorAds: boolean;
   nativeClubId?: string | null;
   nativeEligible?: boolean;
+  nativeAdContainer?: HTMLElement | null;
   /**
    * When true (default), upgrade-style ads are hidden from users who already have
    * Pro on any club. Set to false in contexts where the surrounding UI is scoped
@@ -42,7 +43,7 @@ interface AppAd {
   text_color: string | null;
 }
 
-export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEligible, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
+export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEligible, nativeAdContainer, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
   const { trackView, trackClick } = useAdAnalytics();
   const context = carouselAdContexts[location];
   const { user } = useAuth();
@@ -194,7 +195,7 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEli
 
   if (!shouldShowAds || visibleAds.length === 0) {
     if (nativeEligible && settings?.is_enabled && adsResolved && !hasSponsorAds) {
-      return <AdMobPlacement placement={location} clubId={nativeClubId} />;
+      return <AdMobPlacement placement={location} clubId={nativeClubId} container={nativeAdContainer} />;
     }
     return null;
   }

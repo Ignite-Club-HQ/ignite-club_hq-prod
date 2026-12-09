@@ -1,11 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
 import { hasAdMobPlacement, type AdMobPlacementName } from "@/lib/adMobBuild";
 import { useAdMobPrivacy } from "./AdMobPrivacy";
 
-export function AdMobPlacement({ placement, clubId = null }: {
-  placement: AdMobPlacementName; clubId?: string | null;
+export function AdMobPlacement({ placement, clubId = null, container }: {
+  placement: AdMobPlacementName; clubId?: string | null; container?: HTMLElement | null;
+}) {
+  if (container === null) return null;
+  const slot = <AdMobPlacementContent placement={placement} clubId={clubId} />;
+  return container ? createPortal(slot, container) : slot;
+}
+
+function AdMobPlacementContent({ placement, clubId }: {
+  placement: AdMobPlacementName; clubId: string | null;
 }) {
   const privacy = useAdMobPrivacy();
   const keptActive = useKeptPageActive();

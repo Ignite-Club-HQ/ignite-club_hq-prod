@@ -3,7 +3,7 @@ import { attachAdMobSlot, updateAdMobOverlayVisibility } from "./adMobNativeFeed
 import type { AdMobBuild } from "./adMobBuild";
 
 type AdMobSdk = typeof import("@capacitor-community/admob");
-const config: AdMobBuild = { platform: "ios", mode: "test", adUnits: {} };
+const config: AdMobBuild = { platform: "ios", mode: "test", chatThreadMode: "independent", adUnits: {} };
 
 function fixture() {
   const makeFeed = () => ({

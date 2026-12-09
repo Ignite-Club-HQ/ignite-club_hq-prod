@@ -29,6 +29,11 @@ test('reconciles the funnel and buffer against one deduplicated cohort', () => {
   assert.equal(report.showRate, 0.75);
   assert.equal(report.impressionsPerEligibleAdult, 12);
   assert.equal(report.publisherEcpmAud, 2000 / 900 * 10);
+  assert.equal(report.eligibleAdultsPerActiveTeam, 75 / 24);
+  assert.equal(report.costRecoveryRatio, 2000 / 1001);
+  assert.equal(report.requiredPublisherEcpmAud, 1252 / 900 * 10);
+  assert.equal(report.additionalImpressionsAtCurrentEcpm, 0);
+  assert.equal(report.placementPerformance[0].publisherEcpmAud, 1400 / 600 * 10);
   assert.equal(report.meetsMeasuredCostTarget, true);
 });
 
@@ -98,7 +103,25 @@ test('reconciles infrastructure costs before ad usage is available', () => {
   assert.equal(report.surplusAfterBufferAudCents, null);
   assert.equal(report.meetsMeasuredCostTarget, false);
   assert.throws(() => evaluateFreePlanPilot({ ...input, delivery: sample().delivery }), /empty delivery array/);
-  assert.throws(() => evaluateFreePlanPilot({ ...input, reportType: 'ad-performance' }), /cohort.uniqueEligibleAdults/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, reportType: 'ad-performance' }), /aggregate delivery row/);
+});
+
+test('reports the revenue gap from delivery and settled costs with unknown audience or visibility', () => {
+  const input = sample();
+  input.cohort.uniqueEligibleAdults = null;
+  input.delivery[0].visibleSeconds = null;
+  input.delivery[0].eligibleVisits = null;
+  input.delivery[0].publisherRevenueAudCents = 300;
+  const report = evaluateFreePlanPilot(input);
+  assert.equal(report.totals.visibleSeconds, null);
+  assert.equal(report.totals.eligibleVisits, null);
+  assert.equal(report.eligibleAdultsPerActiveTeam, null);
+  assert.equal(report.impressionsPerEligibleAdult, null);
+  assert.equal(report.surplusAfterBufferAudCents, -352);
+  assert.equal(report.additionalImpressionsAtCurrentEcpm, 352);
+  assert.equal(report.meetsMeasuredCostTarget, false);
+  input.delivery[0].publisherRevenueAudCents = 1400;
+  assert.equal(evaluateFreePlanPilot(input).meetsMeasuredCostTarget, false);
 });
 
 test('accepts larger stated team limits and current placement labels', () => {

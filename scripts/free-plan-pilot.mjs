@@ -11,6 +11,7 @@ const optionalFields = ['reportType', 'teamLimitPerClub'];
 const recurringCosts = ['engine', 'vetKeys', 'storage', 'bandwidth', 'otherInfrastructure'];
 const nonEngineCosts = recurringCosts.filter(key => key !== 'engine');
 const counters = ['eligibleVisits', 'visibleSeconds', 'requests', 'matched', 'impressions', 'publisherRevenueAudCents'];
+const optionalCounters = ['eligibleVisits', 'visibleSeconds'];
 
 function exactObject(value, keys, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
@@ -60,7 +61,7 @@ export function evaluateFreePlanPilot(input) {
 
   exactObject(cohort, ['clubs', 'activeTeams', 'uniqueEligibleAdults'], 'Cohort');
   for (const [key, value] of Object.entries(cohort)) {
-    if (value === null && infrastructureOnly) continue;
+    if (value === null && (infrastructureOnly || key === 'uniqueEligibleAdults')) continue;
     nonnegativeInteger(value, `cohort.${key}`);
   }
   if (cohort.activeTeams !== null && cohort.clubs !== null &&
@@ -90,6 +91,7 @@ export function evaluateFreePlanPilot(input) {
     nonEngineRecurringAudCentsPerActiveTeam: rate(nonEngineRecurringAudCents, cohort.activeTeams),
     onboardingAudCents: costAudCents.onboarding,
     targetAudCents,
+    eligibleAdultsPerActiveTeam: rate(cohort.uniqueEligibleAdults, cohort.activeTeams),
   };
 
   if (infrastructureOnly) {
@@ -103,6 +105,8 @@ export function evaluateFreePlanPilot(input) {
       missingCohortCounts: Object.keys(cohort).filter(key => cohort[key] === null),
       totals: null, matchRate: null, showRate: null, impressionsPerEligibleAdult: null,
       publisherEcpmAud: null, surplusAfterBufferAudCents: null, meetsMeasuredCostTarget: false,
+      costRecoveryRatio: null, requiredPublisherEcpmAud: null, additionalImpressionsAtCurrentEcpm: null,
+      placementPerformance: [],
     };
   }
 
@@ -116,14 +120,18 @@ export function evaluateFreePlanPilot(input) {
     const key = `${row.platform}/${row.placement}`;
     if (seen.has(key)) throw new Error(`Duplicate delivery row for ${key}`);
     seen.add(key);
-    for (const field of counters) nonnegativeInteger(row[field], `delivery.${field}`);
+    for (const field of counters) {
+      if (row[field] === null && optionalCounters.includes(field)) continue;
+      nonnegativeInteger(row[field], `delivery.${field}`);
+    }
     if (row.matched > row.requests || row.impressions > row.matched) throw new Error(`Invalid request funnel for ${key}`);
     if (row.publisherRevenueAudCents > 0 && row.impressions === 0) throw new Error(`Revenue without impressions for ${key}`);
   }
 
-  const totals = Object.fromEntries(counters.map(key => [key, total(delivery.map(row => row[key]), `Total ${key}`)]));
+  const totals = Object.fromEntries(counters.map(key => [key, costTotal(delivery.map(row => row[key]), `Total ${key}`)]));
   const { requests, matched, impressions, publisherRevenueAudCents } = totals;
   if (cohort.uniqueEligibleAdults === 0 && requests > 0) throw new Error('Ad requests require an eligible adult cohort');
+  const surplusAfterBufferAudCents = publisherRevenueAudCents - targetAudCents;
 
   return {
     ...common,
@@ -132,9 +140,19 @@ export function evaluateFreePlanPilot(input) {
     showRate: rate(impressions, matched),
     impressionsPerEligibleAdult: rate(impressions, cohort.uniqueEligibleAdults),
     publisherEcpmAud: impressions === 0 ? null : (publisherRevenueAudCents / impressions) * 10,
-    surplusAfterBufferAudCents: publisherRevenueAudCents - targetAudCents,
+    costRecoveryRatio: rate(publisherRevenueAudCents, infrastructureAudCents),
+    requiredPublisherEcpmAud: impressions === 0 ? null : (targetAudCents / impressions) * 10,
+    additionalImpressionsAtCurrentEcpm: publisherRevenueAudCents === 0 ? null
+      : Math.ceil(Math.max(0, -surplusAfterBufferAudCents) / publisherRevenueAudCents * impressions),
+    placementPerformance: delivery.map(row => ({
+      ...row,
+      matchRate: rate(row.matched, row.requests),
+      showRate: rate(row.impressions, row.matched),
+      publisherEcpmAud: row.impressions === 0 ? null : (row.publisherRevenueAudCents / row.impressions) * 10,
+    })),
+    surplusAfterBufferAudCents,
     meetsMeasuredCostTarget: evidence === 'measured' && cohort.activeTeams > 0 &&
-      impressions > 0 && infrastructureAudCents > 0 && publisherRevenueAudCents >= targetAudCents,
+      cohort.uniqueEligibleAdults > 0 && impressions > 0 && infrastructureAudCents > 0 && surplusAfterBufferAudCents >= 0,
   };
 }
 
