@@ -16,7 +16,6 @@ import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { SkipToContent } from "@/components/SkipToContent";
 import { NativeNotificationPrompt } from "@/components/NativeNotificationPrompt";
 const PendingInviteWelcomeDialog = lazyWithRetry(() => import("@/components/PendingInviteWelcomeDialog").then(m => ({ default: m.PendingInviteWelcomeDialog })));
-import { useAdMobInit } from "@/hooks/useAdMob";
 import { useActivityTracking } from "@/hooks/useActivityTracking";
 import { useClubDomainPresenceHeartbeat } from "@/hooks/useClubDomainPresenceHeartbeat";
 import igniteIcon from "@/assets/ignite-icon.png";
@@ -29,12 +28,13 @@ import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { KeptTabsOutlet } from "./KeptTabsOutlet";
 import { isIcpProviderMounted } from "@/live/authBackendMode";
 import { TabPagePlaceholder } from "./TabPagePlaceholder";
+import { getNativeAdMobBuild } from "@/lib/adMobBuild";
+import { AdMobPrivacyProvider } from "@/components/ads/AdMobPrivacy";
 
 const LazyDeepLinkGate = lazyWithRetry(() => import("@/components/DeepLinkGate"));
 
 export function AppLayout() {
   const { user, profile, loading, profileLoading, profileError, refreshProfile, signOut, initialized, profileResolved, sessionRestoration } = useAuth();
-  useAdMobInit();
   useActivityTracking();
   useTrackPresence(user?.id);
   useClubDomainPresenceHeartbeat(user?.id);
@@ -352,7 +352,7 @@ export function AppLayout() {
     ? "flex-1 min-h-0 max-w-lg lg:max-w-3xl mx-auto w-full overflow-hidden px-0"
     : "flex-1 pb-28 lg:pb-10 px-4 lg:px-8 max-w-lg lg:max-w-4xl mx-auto w-full";
 
-  return (
+  const content = (
     <div className={`bg-background flex flex-col overscroll-none min-h-0 lg:pl-24 xl:pr-80`} style={appViewportStyle}>
       <SkipToContent />
       <DesktopNavRail />
@@ -383,4 +383,10 @@ export function AppLayout() {
       <Suspense fallback={null}><PendingInviteWelcomeDialog /></Suspense>
     </div>
   );
+  const adMob = getNativeAdMobBuild();
+  if (!adMob || !user || !profileResolved || sessionRestoration !== "authenticated" || user.id !== profile.id) {
+    return content;
+  }
+  const scope = JSON.stringify([isIcpProviderMounted() ? "icp" : "email", user.id, profile.id]);
+  return <AdMobPrivacyProvider key={scope} config={adMob} account={user.id} scope={scope}>{content}</AdMobPrivacyProvider>;
 }

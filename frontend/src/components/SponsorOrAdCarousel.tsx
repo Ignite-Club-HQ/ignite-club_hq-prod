@@ -8,7 +8,7 @@ import { getLiveClubSettings, isLiveClubPro, listAllLiveSponsors, myLiveRoleGran
 import { getLiveAdSetting } from "@/live/features/insights";
 import { MessagesSponsorCarousel } from "@/components/MessagesSponsorCarousel";
 import { AppAdCarousel } from "@/components/AppAdCarousel";
-import { AdMobBannerZone } from "@/components/AdMobBannerZone";
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAuth } from "@/hooks/useAuth";
 import { readAdTierHint, writeAdTierHint, type AdTierHint } from "@/lib/adTierHint";
 
@@ -207,7 +207,7 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
             .from("app_ad_settings")
             .select("is_enabled")
             .eq("location", location)
-            .single();
+            .maybeSingle();
           if (error) throw error;
           return data;
         },
@@ -291,7 +291,6 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
 
   const isProFiltered = proStatus?.isProFiltered ?? false;
   const proResolved = !!proStatus?.resolved;
-  const isNative = !!(window as any).Capacitor;
 
   // Decide the resolved tier once all inputs have settled.
   const resolvedTier: AdTierHint | null = (() => {
@@ -318,44 +317,29 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
   // the ad renders at the same time as the rest of the page.
   const effectiveTier: AdTierHint | null = resolvedTier ?? initialHint;
 
-  const renderReserved = () => (
-    <>
-      <div className={RESERVED_CLASS} aria-hidden="true" />
-      {isNative && <AdMobBannerZone show={true} />}
-    </>
-  );
-
   if (effectiveTier === null) {
     // Unknown tier and still resolving → reserve space so layout is stable.
-    return renderReserved();
+    return <div className={RESERVED_CLASS} aria-hidden="true" />;
   }
 
-  if (effectiveTier === "none") {
-    return isNative ? <AdMobBannerZone show={true} /> : null;
+  if (effectiveTier === "none" || effectiveTier === "pro-none") {
+    if (resolvedTier === "none" && settings === null && !isProFiltered && (!isEventsPlacement || eventsStripAllowed)) {
+      return <AdMobPlacement placement={location} clubId={effectiveClubFilter} />;
+    }
+    return null;
   }
 
   if (effectiveTier === "pro-sponsors") {
-    return (
-      <>
-        <MessagesSponsorCarousel activeClubFilter={effectiveClubFilter} />
-        {isNative && <AdMobBannerZone show={true} />}
-      </>
-    );
+    return <MessagesSponsorCarousel activeClubFilter={effectiveClubFilter} />;
   }
 
-  if (effectiveTier === "pro-none") {
-    return isNative ? <AdMobBannerZone show={true} /> : null;
-  }
-
-  // effectiveTier === "free-ads"
   return (
-    <>
-      <AppAdCarousel
-        location={location}
-        hasSponsorAds={false}
-        suppressUpgradeAdsForProUsers={false}
-      />
-      {isNative && <AdMobBannerZone show={true} />}
-    </>
+    <AppAdCarousel
+      location={location}
+      hasSponsorAds={false}
+      suppressUpgradeAdsForProUsers={false}
+      nativeClubId={effectiveClubFilter}
+      nativeEligible={resolvedTier === "free-ads"}
+    />
   );
 }

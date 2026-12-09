@@ -27,7 +27,7 @@ export type PrimarySponsorContext =
   | "event_page"
   | "event_card"
   | "home_page"
-  | "messages_page";
+  | "messages_inbox_page";
 
 interface PrimarySponsorDisplayProps {
   sponsorId: string | null;

@@ -63,6 +63,10 @@ jobs:
       - run: npm ci --ignore-scripts --no-fund --no-audit
       - name: Verify OpenCloud admission commissioning and isolated staged guards
         run: node --test ../scripts/opencloud/prod-commission.test.mjs ../scripts/opencloud/deployment.test.mjs
+      - name: Verify AdMob migration, native placements and privacy
+        run: |
+          node --test ../scripts/admob-native-config.test.mjs
+          IGNITE_TEST_BACKEND_MODE=icp npx vitest run --config vitest.legacy.config.mjs src/lib/adMobFreeClub.test.ts src/lib/adMobNativeFeed.test.ts src/components/ads/AdMobPrivacy.test.tsx
       - run: npm run check:step1
       - run: node --test scripts/generated-contract-syntax.test.mjs
       - run: npm run lint

@@ -172,9 +172,10 @@ export function useThreadScheduledMessages(target: ScheduleTarget | null) {
         },
         icp: async (ctx) => {
           const author = ctx.identity.getPrincipal().toText();
-          const rows = await listLiveScheduledMessages(ctx, author);
+          const rows = await listLiveScheduledMessages(ctx, author, {
+            include: (row) => row.status === "pending" && targetMatches(rowFromLiveScheduledMessage(row), target),
+          });
           return rows
-            .filter((row) => row.status === "pending" && targetMatches(rowFromLiveScheduledMessage(row), target))
             .sort((a, b) => a.scheduledForMs - b.scheduledForMs)
             .map(rowFromLiveScheduledMessage);
         },
@@ -226,9 +227,10 @@ export function useAllScheduledMessages(statuses: ScheduledMessageStatus[] = ["p
         },
         icp: async (ctx) => {
           const author = ctx.identity.getPrincipal().toText();
-          const rows = await listLiveScheduledMessages(ctx, author);
+          const rows = await listLiveScheduledMessages(ctx, author, {
+            include: (row) => statuses.includes(row.status),
+          });
           return rows
-            .filter((row) => statuses.includes(row.status))
             .sort((a, b) => a.scheduledForMs - b.scheduledForMs)
             .map(rowFromLiveScheduledMessage);
         },

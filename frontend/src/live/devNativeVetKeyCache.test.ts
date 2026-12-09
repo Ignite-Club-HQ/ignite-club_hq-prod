@@ -66,6 +66,19 @@ afterEach(async () => {
 });
 
 describe('DEV native vetKey cache', () => {
+  it.each(['ios', 'android'])('isolates the child-name key from adult club names on %s', async platform => {
+    state.platform = platform;
+    const { identity } = await login();
+    const children = { kind: 'club-child-names' as const, club: names.club };
+    const bound = { ...target, canisterIds: { ...target.canisterIds, club_domain: names.authority } };
+    expect(devNativeVetKeySlot(identity, target, relay, children)).toBeUndefined();
+    const slot = devNativeVetKeySlot(identity, bound, relay, children)!;
+    await slot.save(syntheticKey);
+    expect(await devNativeVetKeySlot(identity, bound, relay, names)!.read()).toBeUndefined();
+    const renewed = await login();
+    expect(await devNativeVetKeySlot(renewed.identity, bound, relay, children)!.read()).toEqual(syntheticKey.serialize());
+  });
+
   it('restores separate chat and club-name keys for the same restored delegation', async () => {
     const { identity, signer, chain } = await login();
     await devNativeVetKeySlot(identity, target, relay, dm)!.save(syntheticKey);

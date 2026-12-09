@@ -33,7 +33,6 @@ vi.mock("@/hooks/useChatRouteOverscrollLock", () => ({
   useChatRouteOverscrollLock: vi.fn(),
 }));
 vi.mock("@/hooks/useUserPresence", () => ({ useTrackPresence: vi.fn() }));
-vi.mock("@/hooks/useAdMob", () => ({ useAdMobInit: vi.fn() }));
 vi.mock("@/hooks/useActivityTracking", () => ({ useActivityTracking: vi.fn() }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => mocks.isNative },

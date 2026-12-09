@@ -1,9 +1,12 @@
-name: "[TEST] Build private native push preview receivers"
+name: "[TEST] Build native push previews and AdMob"
 
 on:
   pull_request:
     paths:
       - 'frontend/native/**'
+      - 'frontend/capacitor.config.ts'
+      - 'frontend/package-lock.json'
+      - 'scripts/configure-native-admob.py'
       - 'scripts/configure-icp-foreground-push.py'
       - 'scripts/configure-ios-appearance.py'
       - 'scripts/configure-ios-preview-extension.rb'
@@ -12,6 +15,7 @@ on:
 permissions:
   contents: read
 
+# The fixture uses demo app IDs with static HTML and makes no ad requests.
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -26,7 +30,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Compile unsigned Android receiver on a fresh Capacitor scaffold
+      - name: Compile unsigned Android receiver and AdMob on a fresh Capacitor scaffold
+        env:
+          IGNITE_ADMOB_ANDROID_MODE: test
         working-directory: frontend
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -34,11 +40,12 @@ jobs:
           printf '<!doctype html><title>Native preview compile fixture</title>\n' > dist-live/index.html
           npx cap add android
           npx cap sync android
+          python3 ../scripts/configure-native-admob.py android
           python3 ../scripts/configure-android-status-bar.py
           python3 ../scripts/configure-native-documents.py android
           python3 ../scripts/configure-icp-foreground-push.py
           cd android
-          ./gradlew :app:compileDebugJavaWithJavac --no-daemon
+          ./gradlew :app:compileDebugJavaWithJavac :app:processDebugMainManifest --no-daemon
   ios:
     runs-on: macos-latest
     steps:
@@ -48,7 +55,9 @@ jobs:
           node-version: '22.12.0'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Compile unsigned iOS app and notification service extension
+      - name: Compile unsigned iOS app with AdMob and notification service extension
+        env:
+          IGNITE_ADMOB_IOS_MODE: test
         working-directory: frontend
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
@@ -57,6 +66,7 @@ jobs:
           printf '<!doctype html><title>Native preview compile fixture</title>\n' > dist-live/index.html
           npx cap add ios
           npx cap sync ios
+          python3 ../scripts/configure-native-admob.py ios
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           ruby ../scripts/configure-ios-preview-extension.rb --simulator

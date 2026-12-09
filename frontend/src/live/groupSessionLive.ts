@@ -137,7 +137,10 @@ export async function lookupEntityClub(ctx: FeatureBackendContext, kind: EntityK
   }
   if (kind === 'scheduledMessage') {
     const { listLiveScheduledMessages } = await import('./features/notifications');
-    const row = (await listLiveScheduledMessages(ctx, ctx.identity.getPrincipal().toText())).find(r => r.id === id);
+    const [row] = await listLiveScheduledMessages(ctx, ctx.identity.getPrincipal().toText(), {
+      include: message => message.id === id,
+      metadataOnly: true,
+    });
     return row?.clubId || null;
   }
   if (kind === 'season') {
