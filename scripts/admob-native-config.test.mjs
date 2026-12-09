@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import config from '../frontend/native/admob-config.cjs';
+import { openCloudAdMobBuildEnv } from './opencloud/frontend-artifacts.mjs';
 
 const { readAdMobBuild, appAdsDeclaration } = config;
 const pilot = {
@@ -46,4 +47,22 @@ test('app-ads.txt is emitted only for a configured website build', () => {
   assert.equal(appAdsDeclaration(publisher), 'google.com, pub-1111111111111111, DIRECT, f08c47fec0942fa0\n');
   assert.equal(appAdsDeclaration({ ...publisher, IGNITE_ADMOB_PLATFORM: 'ios' }), null);
   assert.throws(() => appAdsDeclaration({ IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: 'wrong' }), /publisher ID/);
+});
+
+test('OpenCloud forwards only the selected platform configuration for native builds', () => {
+  const env = {
+    ...pilot,
+    IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: 'pub-1111111111111111',
+    IGNITE_ADMOB_PLATFORM: 'android',
+    IGNITE_ADMOB_ANDROID_MODE: 'test',
+    IGNITE_ADMOB_IOS_MODE: 'off',
+    IGNITE_OTHER_ENVIRONMENT_SETTING: 'fixture',
+  };
+  assert.deepEqual(openCloudAdMobBuildEnv(env), {
+    IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: env.IGNITE_ADMOB_APP_ADS_PUBLISHER_ID,
+  });
+  const android = openCloudAdMobBuildEnv(env, 'android');
+  assert.deepEqual(android, { ...pilot, IGNITE_ADMOB_PLATFORM: 'android', IGNITE_ADMOB_ANDROID_MODE: 'test' });
+  assert.equal(readAdMobBuild(android, android.IGNITE_ADMOB_PLATFORM).mode, 'test');
+  assert.throws(() => openCloudAdMobBuildEnv(env, 'unexpected'), /Invalid AdMob build platform/);
 });
