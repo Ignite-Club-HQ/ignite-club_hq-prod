@@ -44,8 +44,12 @@ Store workflows keep `IGNITE_ADMOB_ANDROID_MODE` and `IGNITE_ADMOB_IOS_MODE` off
 
 ## Measure advertising costs and earnings
 
-Keep Google impressions and earnings separate from Ignite-managed views and clicks. For an aggregate one-team Free cohort, use the same completed 30-day UTC window across infrastructure costs, eligible adults and delivery. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. In the export, omit personal information and use integer AUD cents. The cost calculator reports against a 25% recovery buffer.
+Keep Google impressions and earnings separate from Ignite-managed views and clicks. For a Free cohort, use the same completed 30-day UTC window across infrastructure costs, eligible adults and delivery. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. In the export, omit personal information and use integer AUD cents. The cost calculator reports against a 25% recovery buffer.
 
 ```sh
 node scripts/free-plan-pilot.mjs /path/to/aggregate-export.json
 ```
+
+For cost reporting before ad data arrives, set `reportType` to `infrastructure-only` and supply an empty `delivery` array. Use `cohort.uniqueEligibleAdults: null` if the distinct adult count is unavailable. Set `teamLimitPerClub` to 1, 3, 5, 10, 20 or 30 for the cohort being modelled. This checks the aggregate count and has no effect on club entitlements. Use separate windows with `phase` set to `onboarding`, `steady` or `quiet`.
+
+Allocate a shared engine bill once across the relevant environments and cohorts. Reconcile settled vetKeys charges with feature counts over the same window. Treat top-ups separately from consumption and keep unallocated amounts out of per-team calculations. Run the report when all required costs are available. It separates engine and other recurring costs per active team and leaves advertising rates and recovery status unverified until there is matched delivery and earnings data.

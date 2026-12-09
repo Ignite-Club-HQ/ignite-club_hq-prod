@@ -27,3 +27,7 @@ then `frontend/scripts/collect-group-capacity.ts` builds evidence against `deplo
 `{ deploymentId, groupId, subnetId, clubCount, storageLimitBytes: { <service>: bytes }, extra?: [...] }`.
 Limits must come from load tests or app admission budgets (e.g. photo storage ~1.6 GB), never ICP headline memory.
 Missing readings/limits write no evidence; low fuel blocks with "Top up". Processing limits go in `extra` once load-tested.
+
+## Media admission evidence
+
+Track payload bytes and allocator high-water as separate readings for each blob store. The [isolated mixed-size and small-file workloads](../frontend/scripts/test-media-realistic-capacity-replica.mjs) reached their allocation ceilings before the logical payload reached the 80% trigger. For capacity validation, include pending reservations where the authorised collector can read them, object-size mix and upload refusals. Use `extra` for an admission resource once its limit is tested and its live measurement is available. The local reservation rehearsal establishes behavior under its own flags and ceilings. Engine tier and team-count limits still require representative mixed-service load testing.

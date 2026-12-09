@@ -76,3 +76,35 @@ test('rejects duplicate delivery segments, impossible funnels and incomplete per
   short.endUtc = '2026-11-30';
   assert.throws(() => evaluateFreePlanPilot(short), /exact 30-day UTC window/);
 });
+
+test('reconciles infrastructure costs before ad usage is available', () => {
+  const input = sample();
+  input.reportType = 'infrastructure-only';
+  input.teamLimitPerClub = 5;
+  input.cohort.activeTeams = 100;
+  input.cohort.uniqueEligibleAdults = null;
+  input.delivery = [];
+  const report = evaluateFreePlanPilot(input);
+  assert.equal(report.recurringAudCents, 901);
+  assert.equal(report.engineAudCents, 500);
+  assert.equal(report.nonEngineRecurringAudCents, 401);
+  assert.equal(report.recurringAudCentsPerActiveTeam, 9.01);
+  assert.equal(report.nonEngineRecurringAudCentsPerActiveTeam, 4.01);
+  assert.equal(report.targetAudCents, 1252);
+  assert.equal(report.totals, null);
+  assert.equal(report.surplusAfterBufferAudCents, null);
+  assert.equal(report.meetsMeasuredCostTarget, false);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, delivery: sample().delivery }), /empty delivery array/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, reportType: 'ad-performance' }), /cohort.uniqueEligibleAdults/);
+});
+
+test('accepts larger stated team limits and current placement labels', () => {
+  const input = sample();
+  input.teamLimitPerClub = 30;
+  input.cohort.activeTeams = 750;
+  input.delivery[0].placement = 'media-feed';
+  input.delivery[1].placement = 'event-detail';
+  assert.equal(evaluateFreePlanPilot(input).meetsMeasuredCostTarget, true);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 20 }), /exceed the stated team limit/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 99 }), /Unknown team limit/);
+});
