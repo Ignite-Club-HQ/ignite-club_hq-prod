@@ -31,3 +31,23 @@ Missing readings/limits write no evidence; low fuel blocks with "Top up". Proces
 ## Media admission evidence
 
 Track payload bytes and allocator high-water as separate readings for each blob store. The [isolated mixed-size and small-file workloads](../frontend/scripts/test-media-realistic-capacity-replica.mjs) reached their allocation ceilings before the logical payload reached the 80% trigger. For capacity validation, include pending reservations where the authorised collector can read them, object-size mix and upload refusals. Use `extra` for an admission resource once its limit is tested and its live measurement is available. The local reservation rehearsal establishes behavior under its own flags and ceilings. Engine tier and team-count limits still require representative mixed-service load testing.
+
+## Offline launch scenarios
+
+Use the cost model with a rental amount explicitly chosen for each scenario. It runs locally and distinguishes onboarding from a month with an established device cache. It reports messaging by scope, names, photos and totals by club size through 30 teams. Use `--team-context-only` to model direct and team chat without shared club and group chat. Use `--key-price-aud` to vary the provisional derivation tariff and `--other-per-team-aud` to include a separate storage, bandwidth and other variable cost estimate. Omitting other variable costs leaves the results as an optimistic floor. The 125% threshold uses displayed impressions per distinct eligible adult and assumes each modelled team is active.
+
+```sh
+node scripts/opencloud/launch-cost-scenarios.mjs --engine-aud 250 --eligible-adults 15
+```
+
+Run the [mixed-workload fixture](../frontend/scripts/test-launch-mixed-workload-replica.mjs) locally using the prepared source Wasm files. It creates disposable clubs and teams, exercises event creation and RSVP, team chat, uploads, and the notification queue, and records timings and memory by service. The local team allowance unlocks test inventory above the current Free limit. Push processing ends at the local queue, and the uploads use synthetic media bytes. Each successful scenario is saved before the next begins. The report includes the SHA-256 of the workload and each input Wasm.
+
+```sh
+POCKET_IC_BIN=/path/to/pocket-ic \
+CLUB_DOMAIN_WASM=/path/to/club.wasm EVENTS_DOMAIN_WASM=/path/to/events.wasm \
+MESSAGING_DOMAIN_WASM=/path/to/messaging.wasm NOTIFICATION_QUEUE_WASM=/path/to/queue.wasm \
+MEDIA_BLOB_STORE_WASM=/path/to/blob.wasm MIXED_WORKLOAD_REPORT=/tmp/ignite-launch-replica.json \
+node frontend/scripts/test-launch-mixed-workload-replica.mjs 50:1 50:3 50:5
+```
+
+Set `MIXED_WORKLOAD_SAMPLE_TEAMS` to run activity against a spread of teams after provisioning a larger cohort. Review provisioned and exercised counts together. The fixture uses one member per club to reproduce service calls. Safe live-engine limits still require representative rosters, encryption, larger media, real concurrency and topology evidence.
