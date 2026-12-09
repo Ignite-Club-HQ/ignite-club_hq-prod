@@ -75,4 +75,61 @@ test('rejects duplicate delivery segments, impossible funnels and incomplete per
   const short = sample();
   short.endUtc = '2026-11-30';
   assert.throws(() => evaluateFreePlanPilot(short), /exact 30-day UTC window/);
+  const future = { ...sample(), startUtc: '2999-01-01', endUtc: '2999-01-31' };
+  assert.throws(() => evaluateFreePlanPilot(future), /completed UTC window/);
+  assert.equal(evaluateFreePlanPilot({ ...future, evidence: 'rehearsal' }).meetsMeasuredCostTarget, false);
+});
+
+test('reconciles infrastructure costs before ad usage is available', () => {
+  const input = sample();
+  input.reportType = 'infrastructure-only';
+  input.teamLimitPerClub = 5;
+  input.cohort.activeTeams = 100;
+  input.cohort.uniqueEligibleAdults = null;
+  input.delivery = [];
+  const report = evaluateFreePlanPilot(input);
+  assert.equal(report.recurringAudCents, 901);
+  assert.equal(report.engineAudCents, 500);
+  assert.equal(report.nonEngineRecurringAudCents, 401);
+  assert.equal(report.recurringAudCentsPerActiveTeam, 9.01);
+  assert.equal(report.nonEngineRecurringAudCentsPerActiveTeam, 4.01);
+  assert.equal(report.targetAudCents, 1252);
+  assert.equal(report.totals, null);
+  assert.equal(report.surplusAfterBufferAudCents, null);
+  assert.equal(report.meetsMeasuredCostTarget, false);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, delivery: sample().delivery }), /empty delivery array/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, reportType: 'ad-performance' }), /cohort.uniqueEligibleAdults/);
+});
+
+test('accepts larger stated team limits and current placement labels', () => {
+  const input = sample();
+  input.teamLimitPerClub = 30;
+  input.cohort.activeTeams = 750;
+  input.delivery[0].placement = 'media-feed';
+  input.delivery[1].placement = 'event-detail';
+  assert.equal(evaluateFreePlanPilot(input).meetsMeasuredCostTarget, true);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 20 }), /exceed the stated team limit/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, teamLimitPerClub: 99 }), /Unknown team limit/);
+});
+
+test('reports a partial infrastructure close without treating unknown costs or teams as zero', () => {
+  const input = { ...sample(), reportType: 'infrastructure-only', delivery: [] };
+  input.costAudCents.engine = null;
+  input.costAudCents.storage = 0;
+  input.cohort.activeTeams = null;
+  const report = evaluateFreePlanPilot(input);
+  assert.deepEqual(report.missingCosts, ['engine']);
+  assert.deepEqual(report.missingCohortCounts, ['activeTeams']);
+  assert.equal(report.costAudCents.storage, 0);
+  assert.equal(report.nonEngineRecurringAudCents, 351);
+  assert.equal(report.recurringAudCents, null);
+  assert.equal(report.nonEngineRecurringAudCentsPerActiveTeam, null);
+  assert.equal(report.recurringAudCentsPerActiveTeam, null);
+  assert.equal(report.targetAudCents, null);
+  assert.equal(report.meetsMeasuredCostTarget, false);
+  input.cohort.activeTeams = 24;
+  assert.equal(evaluateFreePlanPilot(input).nonEngineRecurringAudCentsPerActiveTeam, 351 / 24);
+  assert.throws(() => evaluateFreePlanPilot({
+    ...input, reportType: 'ad-performance', delivery: sample().delivery,
+  }), /costAudCents.engine/);
 });

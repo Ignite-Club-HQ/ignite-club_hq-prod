@@ -6,7 +6,7 @@ import { createNativeQueueAuthority, type NativeQueueActor } from './authority.t
 import { deliverReservedNativePush } from './delivery.ts';
 import { createNativeFcmTransport } from './fcm.ts';
 import { nativeSenderSigningSeed } from './signing.ts';
-import { drainNativePush } from './drain.ts';
+import { runNativePushQueues } from './drain.ts';
 
 // The project determines the exact queue/host pairs. Wake-ups carry no
 // notification data and a queue must commission this function's signer.
@@ -36,6 +36,7 @@ const factory = ({ IDL }: { IDL: typeof CandidIDL }) => {
     private_preview: IDL.Opt(IDL.Record({ binding: IDL.Text, payload: IDL.Text })) });
   return IDL.Service({
     native_push_configuration: IDL.Func([], [IDL.Record({ worker: IDL.Opt(IDL.Principal), queue: IDL.Principal, enabled: IDL.Bool })], ['query']),
+    request_native_push_continuation: IDL.Func([], [IDL.Variant({ Ok: IDL.Null, Err: IDL.Text })], []),
     reserve_native_push: IDL.Func([], [IDL.Variant({ Ok: IDL.Opt(row), Err: IDL.Text })], []),
     settle_native_push: IDL.Func([IDL.Text, IDL.Text], [IDL.Variant({ Ok: IDL.Null, Err: IDL.Text })], []),
   });
@@ -54,6 +55,7 @@ Deno.serve(async (req) => {
     const self = identity.getPrincipal();
     type Raw = {
       native_push_configuration(): Promise<{ worker: [] | [{ toText(): string }]; enabled: boolean }>;
+      request_native_push_continuation(): Promise<{ Ok: null } | { Err: string }>;
       reserve_native_push(): Promise<{ Ok: [] | [Record<string, unknown>] } | { Err: string }>;
       settle_native_push(r: string, o: string): Promise<{ Ok: null } | { Err: string }>;
     };
@@ -79,26 +81,20 @@ Deno.serve(async (req) => {
     // a wake-up during a run asks that run to scan again before it stops.
     if (running) { rerun = true; return reply(202, { busy: true, rescan: true }); }
     running = true;
-    const work = (async () => {
-      try {
-        rerun = false;
-        // Each queue drains separately; one queue's stop never blocks another.
-        for (const q of active) {
-        try {
-        const report = await drainNativePush(() => runDelivery(q.raw), () => {
-          const requested = rerun;
-          rerun = false;
-          return requested;
-        });
-        console.log('Native sender run:', q.canisterId, JSON.stringify(report));
-        } catch (error) {
-          console.error('Native sender queue stopped:', q.canisterId, error instanceof Error ? error.message.slice(0, 200) : 'unknown');
-        }
-        }
-      } catch (error) {
-        console.error('Native sender stopped:', error instanceof Error ? error.message.slice(0, 200) : 'unknown');
-      } finally { running = false; }
-    })();
+    rerun = false;
+    const work = runNativePushQueues(active.map(({ canisterId, raw }) => ({
+      runBatch: () => runDelivery(raw),
+      async requestContinuation() {
+        if ('Err' in await raw.request_native_push_continuation()) throw new Error('ICP continuation refused');
+      },
+      onDrain: report => console.log('Native sender run:', canisterId, JSON.stringify(report)),
+      onError: (phase, error) => console.error('Native sender queue:', canisterId, phase,
+        error instanceof Error ? error.message.slice(0, 200) : 'unknown'),
+    })), () => {
+      const requested = rerun;
+      rerun = false;
+      return requested;
+    }, () => { running = false; });
     const runtime = (globalThis as { EdgeRuntime?: { waitUntil(p: Promise<unknown>): void } }).EdgeRuntime;
     if (runtime) { runtime.waitUntil(work); return reply(202, { started: true }); }
     await work;

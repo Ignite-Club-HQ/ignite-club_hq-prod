@@ -2284,6 +2284,16 @@ persistent actor class Main(governorInit : Principal) = this {
     if (nativeWakePending) { nativeWakeRequested := true; return };
     scheduleNativeWake<system>(0)
   };
+
+  // A budget-limited worker can ask for a new run after releasing its lock.
+  // This uses the same content-free, coalesced wake as a newly queued alert.
+  public shared ({ caller }) func request_native_push_continuation() : async { #Ok; #Err : Text } {
+    if (caller.isAnonymous() or nativePushWorker != ?caller) return #Err("Native sender required");
+    if (nativeSenderUrl() == null) return #Err("Native push queue only");
+    wakeNativeSender<system>();
+    #Ok
+  };
+
   func scheduleNativeWake<system>(attempt : Nat) {
     let url = switch (nativeSenderUrl()) { case (?u) u; case null return };
     let expectedWorker = nativePushWorker;

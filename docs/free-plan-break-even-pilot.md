@@ -44,8 +44,17 @@ Store workflows keep `IGNITE_ADMOB_ANDROID_MODE` and `IGNITE_ADMOB_IOS_MODE` off
 
 ## Measure advertising costs and earnings
 
-Keep Google impressions and earnings separate from Ignite-managed views and clicks. For an aggregate one-team Free cohort, use the same completed 30-day UTC window across infrastructure costs, eligible adults and delivery. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. In the export, omit personal information and use integer AUD cents. The cost calculator reports against a 25% recovery buffer.
+Keep Google impressions and earnings separate from Ignite-managed views and clicks. For a Free cohort, use the same completed 30-day UTC window across infrastructure costs, eligible adults and delivery. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. In the export, omit personal information and use integer AUD cents. The cost calculator reports against a 25% recovery buffer.
 
 ```sh
 node scripts/free-plan-pilot.mjs /path/to/aggregate-export.json
 ```
+
+For cost reporting before ad data arrives, set `reportType` to `infrastructure-only` and supply an empty `delivery` array. Keep every cost and cohort field in the export. Use `null` for unavailable amounts or counts, and use zero only when the source confirms zero. The report lists missing fields and leaves any total or rate that depends on them unset. Set `teamLimitPerClub` to 1, 3, 5, 10, 20 or 30 for the cohort being modelled. This checks the aggregate count and has no effect on club entitlements. Use separate windows with `phase` set to `onboarding`, `steady` or `quiet`.
+
+## Close the infrastructure window
+
+1. Choose a completed 30-day UTC window with an exclusive end. If the provider bills on a different cutoff, use settled usage lines covering the reporting window. Leave the cost unknown when the available bill cannot support that allocation.
+2. Allocate a shared engine bill once across environments and cohorts. Separate top-ups and credits from consumption and one-time onboarding from recurring costs. Record the original amount, denomination, settlement reference and conversion basis in the private working records. Export only the aggregate AUD cents.
+3. Reconcile the isolated, settled vetKeys debit with feature counts for the same cohort and dates. The [DEV cost meter](encryption/dev-vetkeys-cost-baseline.md#run-a-baseline-on-dev) covers the configured cohort on both DEV relays. The [billing reconciler](../scripts/opencloud/vetkeys-profitability.mjs) reports unresolved counts and requires a matching settled debit. Keep shared and ambiguous counts separate from adult and child names.
+4. Count each team with qualifying activity once across the window. Define the qualifying activity in the working records so that onboarding, steady and quiet windows can be compared. Keep each backend and plan cohort identifiable in aggregate and exclude test traffic from customer figures. Stored team records alone cannot supply the activity count.

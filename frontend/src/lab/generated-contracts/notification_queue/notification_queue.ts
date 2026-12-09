@@ -470,6 +470,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    request_native_push_continuation(): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     reserve_native_push(): Promise<{
         __kind__: "Ok";
         Ok: NativeReservation | null;
@@ -1278,6 +1285,16 @@ export class Notification_queue implements notification_queueInterface {
         Err: string;
     }> {
         const result = await this.actor.request_browser_push_test(arg0);
+        return from_candid_variant_n33(result);
+    }
+    async request_native_push_continuation(): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.request_native_push_continuation();
         return from_candid_variant_n33(result);
     }
     async reserve_native_push(): Promise<{

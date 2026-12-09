@@ -31,6 +31,16 @@ try {
     for (const s of [club, queue, messaging]) s.actor.setPrincipal(governor);
     ok(await club.actor.create_club(id, id, id, [], []));
     for (const user of [removed, retained]) ok(await club.actor.add_role_grant(user, id, 'player', []));
+    const teamId = 'team-' + id;
+    ok(await club.actor.save_team({
+      id: teamId, name: teamId, club_id: id, is_active: true, is_shell: false,
+      archived: false, playhq_auto_create_events: false, division: [], gender: [],
+      age_group: [], description: [], logo_url: [], team_type: [], deleted_at_ms: [],
+      shell_claim_token: [], shell_claimed_at_ms: [], shell_claimed_by: [],
+      shell_contact_email: [], shell_contact_name: [], shell_invited_by: [],
+      playhq_team_id: [], playhq_competition_id: [], folder_id: [],
+    }));
+    assert.equal(ok(await club.actor.bulk_add_team_members(id, teamId, 'player', [removed, retained])), 2n);
     ok(await queue.actor.set_club_domain_canister(club.canisterId));
     ok(await queue.actor.set_messaging_domain_canister(messaging.canisterId));
     ok(await queue.actor.grant_worker(worker));
@@ -65,7 +75,8 @@ try {
     const control = await upload(removed, 'control'); ok(await blob.actor.finalize_upload(control));
     assert.equal(await read(removed), true); assert.equal(await read(retained), true);
     const pendingUpload = await upload(removed, 'interrupted');
-    const conversation = ok(await messaging.actor.ensure_conversation(id, ['team-' + id], [removed, retained]));
+    const conversation = ok(await messaging.actor.ensure_conversation(id, [teamId], [removed, retained]));
+    ok(await club.actor.set_messaging_domain_canister(messaging.canisterId));
     messaging.actor.setPrincipal(removed);
     const beforeMessage = ok(await messaging.actor.send_message(conversation.id, 'before removal', 'before-removal', [], []));
     const scheduled = ok(await messaging.actor.register_scheduled_message(conversation.id, 'scheduled before removal', 9999999999999n));

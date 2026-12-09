@@ -8,6 +8,51 @@ This candidate removes speculative DM page unlocks from the inbox and conversati
 
 Disposable DEV and PROD-configured replicas passed encrypted DM history, participant checks, revocation and shared-chat checks. The DEV rehearsal also passed versioned name and gallery authorization, independent epochs and stale-write rejection. These results use synthetic accounts and local replicas.
 
+## Follow-up on unnecessary reads
+
+Scheduled message lists now apply the requested thread and status filters before opening encrypted bodies. A lookup of a scheduled message's owning club uses metadata only. The notification queue remains the authority for which rows an author can read.
+
+The current shared-chat inbox can warm the newest encrypted preview per chat category. A cold preview can trigger a derivation when its key is absent from the device and session caches. Steady-state forecasts should account for these lookups as well as explicitly opened threads. [Inbox preview source](../../frontend/src/features/messaging/inbox/inboxPreviewSources.ts).
+
+The pinned SDK attaches 26,153,846,153 cycles to a direct derivation call. The staged OpenCloud proxy request specifies 30 billion cycles per derivation. Compare both as request assumptions and use settled provider usage to establish the charge. Neither request amount identifies how much of a funding top-up was consumed. [Proxy request](../../backend/pii_access_control/src/EngineVetKd.mo).
+
+## Offline cold and returning device replay
+
+The Production-mode shared-chat replay uses synthetic accounts, the vetKeys SDK and mocked iOS and Android vaults. It counts calls to the mocked derivation endpoint. [Replay and device isolation tests](../../frontend/src/live/nativeChatKeyCache.test.ts).
+
+| Action for one shared conversation and key generation | Additional derivations |
+| --- | ---: |
+| Read encrypted inbox metadata | 0 |
+| Open the first preview on a cold device | 1 |
+| Open that thread after its preview | 0 |
+| Restart with the stored delegation and saved key | 0 |
+| Renew the delegation and reopen with the saved key | 0 |
+| Open after the 30-day saved key expires | 1 |
+| Open a message under a new audience generation | 1 |
+
+The cache stress replay started one unlock, opened 64 other key scopes and requested the original key again. Before the change, cache eviction caused a second request for that scope. Shared chats and DMs now track pending unlocks separately from the completed key cache. Account retirement discards pending and completed keys, and DM access changes retire the affected conversation. The local replays verify request counts and preserve the existing authorisation checks. Measured cache misses and settled debits are still required to translate this into recurring savings. [Shared chat tests](../../frontend/src/live/threadEncryption.test.ts) · [DM cache tests](../../frontend/src/live/privateChat/vetkeysDmCache.test.ts).
+
+## Combined recovery launch comparison
+
+Run the offline comparison with a rental and derivation price assumption. It uses the same synthetic activity for each option and distinguishes the first month from a month following a full recovery-key warm-up. The one-, three- and five-team cases use 50 clubs by default and calculate the publisher eCPM or displayed impressions needed for 125% recovery of vetKeys and rental. Storage, bandwidth and other expenses require their own inputs in the wider business forecast.
+
+```sh
+node scripts/opencloud/launch-recovery-comparison.mjs --engine-aud 250 --key-aud 0.05 --clubs 50
+```
+
+- The native cache case uses separate keys for direct, team, group and club messages and simulates the current per-scope cache policy.
+- The DEV portable recovery case uses the account wrapping key for new DMs and restores authenticated copies of existing shared name and photo keys. Native team, group and club chat retain their current per-thread keys.
+- The versioned cases model shared names and either half or all gallery reads on the new format. Older gallery traffic and fresh individual name reads retain their original key costs. The half-coverage case represents a mixture of legacy files and new uploads.
+- The hypothetical native-thread case extends the existing browser recovery mechanism to native shared chat and assumes full versioned gallery coverage. Its savings depend on cold copy creation, later reuse and audience checks. Adoption, cache misses, key rotation and actual vetKeys charges still need measurement before release.
+
+The isolated rollout test checks a retained member's legacy photo after a new gallery epoch, checks earlier versioned access for the retained member and rejects a removed member's fresh access. It uses disposable replicas and synthetic data. [Replica fixture](../../frontend/scripts/test-versioned-club-pii-replica.mjs) · [Comparison implementation](../../scripts/opencloud/launch-recovery-comparison.mjs).
+
+### Offline native shared-thread recovery
+
+`IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY=1` enables the prototype only for a pinned OpenCloud DEV target with native chat key reuse and a valid delegated iOS or Android session. Published deployment settings omit this switch. The normal device vault is checked first. After a device-vault miss the existing relay authorises the account's encrypted copy for the exact thread and audience generation. The client verifies the recovered key with the same SDK and puts it back in the native vault. A refused copy remains a refusal. A missing or unverifiable copy uses the normal authorised derivation.
+
+The platform fixtures measured three thread derivations and one account derivation on first visit to three scopes, one account derivation and zero thread derivations on a fresh device, and zero derivations when the account recovery key was already stored. The disposable replica retested a stored message from before audience rotation, isolated copies by account, denied a removed member and confirmed zero metered derivations for reading and writing the existing encrypted copy. These checks measure synthetic client requests and local canister metering. The monthly scenario still depends on activity, copy retention, device availability and the settled per-request charge. [Native client tests](../../frontend/src/live/nativeChatKeyCache.test.ts) · [Disposable canister test](../../frontend/scripts/test-vetkeys-dm-replica.mjs).
+
 ## Monthly USD sensitivity by plan
 
 The typical synthetic trace models 150 active accounts across ten active teams. The table scales recurring derivations and egress with active teams and splits the model's US$160–180 monthly engine budget across 25 clubs. The upgrade column doubles the engine budget with the same occupancy. Those budgets are assumptions from the existing replay and the upgrade sensitivity, with no provider quote. Use the commands below with Node.js 24 to vary activity, engine budget and occupancy. Annual revenue is the upfront catalog price divided by 12. Infrastructure contribution subtracts the modeled costs for existing DM and PII paths from revenue. Figures exclude payment or store fees, taxes, labor and unmetered infrastructure. Treat the partial cost as a lower-scope estimate.

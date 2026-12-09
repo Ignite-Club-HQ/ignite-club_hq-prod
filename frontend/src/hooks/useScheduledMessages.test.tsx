@@ -342,7 +342,14 @@ describe.runIf(!supabaseMode)("useScheduledMessages ICP adapters", () => {
 
   beforeEach(() => {
     liveMocks.backend = "icp";
-    liveMocks.listLiveScheduledMessages.mockReset().mockResolvedValue([rawScheduledMessage]);
+    liveMocks.listLiveScheduledMessages.mockReset().mockImplementation(async (_ctx, _author, { include }) =>
+      [
+        rawScheduledMessage,
+        { ...rawScheduledMessage, id: "other-team", teamId: "team-2" },
+        { ...rawScheduledMessage, id: "other-club", clubId: "club-2" },
+        { ...rawScheduledMessage, id: "sent", status: "sent" },
+      ].filter(include),
+    );
     liveMocks.scheduleLiveMessage.mockReset().mockResolvedValue(rawScheduledMessage);
     liveMocks.updateLiveScheduledMessage.mockReset().mockResolvedValue(rawScheduledMessage);
     liveMocks.cancelLiveScheduledMessage.mockReset().mockResolvedValue(undefined);
@@ -363,22 +370,27 @@ describe.runIf(!supabaseMode)("useScheduledMessages ICP adapters", () => {
       text: "Practice moved",
       scheduled_for: new Date(rawScheduledMessage.scheduledForMs).toISOString(),
     }));
-    expect(liveMocks.listLiveScheduledMessages).toHaveBeenCalledWith(liveMocks.context, "principal-1");
+    expect(result.current.data?.map(row => row.id)).toEqual(["scheduled-1"]);
+    expect(liveMocks.listLiveScheduledMessages).toHaveBeenCalledWith(liveMocks.context, "principal-1", {
+      include: expect.any(Function),
+    });
     expect(invokeSpy).not.toHaveBeenCalled();
   });
 
   it("filters all canister messages by requested status and sorts by schedule time", async () => {
-    liveMocks.listLiveScheduledMessages.mockResolvedValue([
+    liveMocks.listLiveScheduledMessages.mockImplementation(async (_ctx, _author, { include }) => [
       rawScheduledMessage,
       { ...rawScheduledMessage, id: "sent-1", status: "sent", scheduledForMs: 1_700_000_000_000 },
       { ...rawScheduledMessage, id: "cancelled-1", status: "cancelled", scheduledForMs: 1_600_000_000_000 },
-    ]);
+    ].filter(include));
     const { result } = renderHook(() => useAllScheduledMessages(["pending", "sent"]), { wrapper });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
 
     expect(result.current.data?.map((row) => row.id)).toEqual(["sent-1", "scheduled-1"]);
-    expect(liveMocks.listLiveScheduledMessages).toHaveBeenCalledWith(liveMocks.context, "principal-1");
+    expect(liveMocks.listLiveScheduledMessages).toHaveBeenCalledWith(liveMocks.context, "principal-1", {
+      include: expect.any(Function),
+    });
     expect(invokeSpy).not.toHaveBeenCalled();
   });
 
