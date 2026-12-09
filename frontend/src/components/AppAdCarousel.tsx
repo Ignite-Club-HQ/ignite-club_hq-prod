@@ -7,6 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { toast } from "@/hooks/use-toast";
 import { openAdLink } from "@/lib/adLinkNavigation";
 import { carouselAdContexts, type CarouselAdLocation } from "@/lib/adAnalyticsPlacements";
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useUserHasAnyClubPro } from "@/hooks/useUserHasAnyClubPro";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
@@ -15,6 +16,8 @@ import { myLiveRoleGrants } from "@/live/features/club";
 interface AppAdCarouselProps {
   location: CarouselAdLocation;
   hasSponsorAds: boolean;
+  nativeClubId?: string | null;
+  nativeEligible?: boolean;
   /**
    * When true (default), upgrade-style ads are hidden from users who already have
    * Pro on any club. Set to false in contexts where the surrounding UI is scoped
@@ -39,7 +42,7 @@ interface AppAd {
   text_color: string | null;
 }
 
-export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
+export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEligible, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
   const { trackView, trackClick } = useAdAnalytics();
   const context = carouselAdContexts[location];
   const { user } = useAuth();
@@ -108,7 +111,7 @@ export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForPr
   });
 
   // Fetch active ads
-  const { data: ads } = useQuery({
+  const { data: ads, isSuccess: adsResolved } = useQuery({
     queryKey: ["app-ads-active"],
     queryFn: async (): Promise<AppAd[]> =>
       withFeatureBackend("analytics", {
@@ -190,6 +193,9 @@ export function AppAdCarousel({ location, hasSponsorAds, suppressUpgradeAdsForPr
   }, [visibleAds.length, currentIndex]);
 
   if (!shouldShowAds || visibleAds.length === 0) {
+    if (nativeEligible && settings?.is_enabled && adsResolved && !hasSponsorAds) {
+      return <AdMobPlacement placement={location} clubId={nativeClubId} />;
+    }
     return null;
   }
 

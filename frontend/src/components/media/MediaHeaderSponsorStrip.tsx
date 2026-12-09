@@ -1,3 +1,5 @@
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -59,6 +61,7 @@ interface AppAdLite {
  * If `clubId` is null/undefined (multi-club view), renders nothing.
  */
 export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | undefined }) {
+  const adMob = useAdMobPrivacy();
   const { user } = useAuth();
   const navigate = useNavigate();
   const { trackView: trackSponsorView, trackClick: trackSponsorClick } = useSponsorAnalytics();
@@ -170,7 +173,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
   // Free app-ad placement gate — controlled by app admin in /admin/ads
   const { data: placementSettings, isSuccess: placementOk } = useQuery({
     queryKey: ["app-ad-settings", "media-header"],
-    enabled: isProClub === false,
+    enabled: (!clubId && !!adMob) || isProClub === false,
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -267,9 +270,9 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
     reserveOnLoad ? <div className={RESERVED_CLASS} aria-hidden="true" /> : null;
 
   // Gates
-  if (!clubId) return null;
+  if (!clubId) return freePlacementEnabled ? <AdMobPlacement placement="media-header" /> : null;
   if (!decisionResolved) return renderReserved();
-  if (!hasContent) return null;
+  if (!hasContent) return showFreeAds ? <AdMobPlacement placement="media-header" clubId={clubId} /> : null;
   if (activeSponsor && dismissed) return null;
 
   // Pro Riverside: dismissible club-sponsor row

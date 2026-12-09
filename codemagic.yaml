@@ -33,7 +33,9 @@
 # All workflows build the live web app (frontend/scripts/build-live.mjs ->
 # frontend/dist-live), scaffold the Capacitor native project in CI (android/ and
 # ios/ are intentionally NOT committed), sync, then build natively.
-# All four import supabase_prod; set IGNITE_LIVE_SUPABASE_ANON_KEY there to
+# Debug builds on main target OpenCloud DEV. Set its public key in
+# IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY. Other native workflows use supabase_prod.
+# Set IGNITE_LIVE_SUPABASE_ANON_KEY there to
 # the PROD Supabase publishable/anon key (never a service-role or secret key).
 #
 # NOTE on the install step: scripts/ensure-frontend-deps.mjs lives at the repo
@@ -58,8 +60,14 @@ workflows:
         working_directory: frontend
         script: |
           export IGNITE_ADMOB_PLATFORM=android
-          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-off}"
+          admob_debug_default=off
+          if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
+          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-$admob_debug_default}"
           case "$IGNITE_ADMOB_ANDROID_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
+          if [ "${CM_BRANCH:-}" = "main" ]; then
+            node ../scripts/build-admob-dev-native.mjs
+            exit
+          fi
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -91,7 +99,9 @@ workflows:
       - name: Scaffold and sync Capacitor Android
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-off}"
+          admob_debug_default=off
+          if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
+          export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-$admob_debug_default}"
           case "$IGNITE_ADMOB_ANDROID_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           set -euo pipefail
           # Fail loudly here (not later in Gradle) if the web build is missing.
@@ -110,6 +120,7 @@ workflows:
           python3 ../scripts/configure-native-documents.py android
           test -f android/capacitor.settings.gradle || { echo "capacitor.settings.gradle was not generated"; exit 1; }
           # Optional: notifications in the test build when the Firebase file is set.
+          if [ "${CM_BRANCH:-}" = "main" ]; then export GOOGLE_SERVICES_JSON="${GOOGLE_SERVICES_DEV_JSON:-}"; fi
           if [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//' | head -c1 | grep -q '{' && printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json || printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d ' \r\n' | base64 --decode > android/app/google-services.json
           fi
@@ -368,8 +379,14 @@ workflows:
         working_directory: frontend
         script: |
           export IGNITE_ADMOB_PLATFORM=ios
-          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-off}"
+          admob_debug_default=off
+          if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
+          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-$admob_debug_default}"
           case "$IGNITE_ADMOB_IOS_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
+          if [ "${CM_BRANCH:-}" = "main" ]; then
+            node ../scripts/build-admob-dev-native.mjs
+            exit
+          fi
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -401,7 +418,9 @@ workflows:
       - name: Scaffold and sync Capacitor iOS
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-off}"
+          admob_debug_default=off
+          if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
+          export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-$admob_debug_default}"
           case "$IGNITE_ADMOB_IOS_MODE" in off|test) ;; *) echo "Debug AdMob mode must be off or test"; exit 1;; esac
           set -euo pipefail
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html

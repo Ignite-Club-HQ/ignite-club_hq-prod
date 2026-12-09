@@ -15,12 +15,7 @@ on:
 permissions:
   contents: read
 
-# Compile-only fixture. The native app uses Google's demo app ID and loads
-# static HTML with no ad SDK calls or Ignite account.
-env:
-  IGNITE_ADMOB_PILOT_SCOPES: '0000000000000000000000000000000000000000000000000000000000000000'
-  IGNITE_ADMOB_PILOT_EXPIRES_AT: '2027-01-01T00:00:00Z'
-
+# The fixture uses demo app IDs with static HTML and makes no ad requests.
 jobs:
   android:
     runs-on: ubuntu-latest

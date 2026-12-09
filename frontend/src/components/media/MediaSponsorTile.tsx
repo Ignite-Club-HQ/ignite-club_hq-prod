@@ -1,3 +1,4 @@
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
@@ -170,7 +171,10 @@ export function MediaSponsorTile({ seed, clubId }: { seed: number; clubId?: stri
     setViewed(sponsor.id);
   }, [sponsor, user?.id, viewed, trackView, resolvedClubId]);
 
-  if (!enabled || !sponsor) return null;
+  if (!enabled || !sponsor) {
+    return resolvedClubId && clubFlag?.isPro === false
+      ? <AdMobPlacement placement="media-feed" clubId={resolvedClubId} /> : null;
+  }
 
   const clickable = !!sponsor.website_url;
   const handleClick = () => {

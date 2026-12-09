@@ -1,11 +1,12 @@
 import { Capacitor } from "@capacitor/core";
+import placements from "../../native/admob-placements.json";
+
+export type AdMobPlacementName = keyof typeof placements;
 
 export interface AdMobBuild {
   platform: "android" | "ios";
   mode: "test" | "live";
-  adUnitId?: string;
-  scopes: string[];
-  expiresAt: number;
+  adUnits: Partial<Record<AdMobPlacementName, string>>;
 }
 
 declare const __IGNITE_ADMOB_CONFIG__: AdMobBuild | null;
@@ -16,8 +17,6 @@ export function getNativeAdMobBuild() {
     && Capacitor.isPluginAvailable("AdMob") ? config : null;
 }
 
-export async function adMobScopeHash(account: string, profile: string, club: string) {
-  const input = new TextEncoder().encode(JSON.stringify(["icp", account, profile, club]));
-  const hash = await crypto.subtle.digest("SHA-256", input);
-  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+export function hasAdMobPlacement(config: AdMobBuild, placement: AdMobPlacementName) {
+  return config.mode === "test" || !!config.adUnits[placement];
 }

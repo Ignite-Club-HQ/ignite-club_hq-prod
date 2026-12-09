@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { ensureFrontendDeps } from '../ensure-frontend-deps.mjs';
 import { ROOT, frontendEnv, validateMappings, mainnetIds } from './deployment.mjs';
+import adMobConfig from '../../frontend/native/admob-config.cjs';
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 export function inventoryFrontend(directory, forbidden = mainnetIds()) {
   const entries = [];
@@ -34,11 +35,8 @@ export function openCloudAdMobBuildEnv(env, nativePlatform) {
     return publisher ? { IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: publisher } : {};
   }
   if (nativePlatform !== 'android' && nativePlatform !== 'ios') throw Error('Invalid AdMob build platform');
-  const prefix = `IGNITE_ADMOB_${nativePlatform.toUpperCase()}_`;
-  const allowed = [`${prefix}MODE`, `${prefix}APP_ID`, `${prefix}HOME_AD_UNIT_ID`,
-    'IGNITE_ADMOB_PILOT_SCOPES', 'IGNITE_ADMOB_PILOT_EXPIRES_AT'];
   const result = { IGNITE_ADMOB_PLATFORM: nativePlatform };
-  for (const name of allowed) {
+  for (const name of adMobConfig.nativeAdMobSettings(nativePlatform)) {
     if (env[name]) result[name] = env[name];
   }
   return result;

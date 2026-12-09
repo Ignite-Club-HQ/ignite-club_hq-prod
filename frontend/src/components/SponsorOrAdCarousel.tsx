@@ -8,6 +8,7 @@ import { getLiveClubSettings, isLiveClubPro, listAllLiveSponsors, myLiveRoleGran
 import { getLiveAdSetting } from "@/live/features/insights";
 import { MessagesSponsorCarousel } from "@/components/MessagesSponsorCarousel";
 import { AppAdCarousel } from "@/components/AppAdCarousel";
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAuth } from "@/hooks/useAuth";
 import { readAdTierHint, writeAdTierHint, type AdTierHint } from "@/lib/adTierHint";
 
@@ -206,7 +207,7 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
             .from("app_ad_settings")
             .select("is_enabled")
             .eq("location", location)
-            .single();
+            .maybeSingle();
           if (error) throw error;
           return data;
         },
@@ -322,6 +323,9 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
   }
 
   if (effectiveTier === "none" || effectiveTier === "pro-none") {
+    if (resolvedTier === "none" && settings === null && !isProFiltered && (!isEventsPlacement || eventsStripAllowed)) {
+      return <AdMobPlacement placement={location} clubId={effectiveClubFilter} />;
+    }
     return null;
   }
 
@@ -334,6 +338,8 @@ export function SponsorOrAdCarousel({ location, activeClubFilter }: SponsorOrAdC
       location={location}
       hasSponsorAds={false}
       suppressUpgradeAdsForProUsers={false}
+      nativeClubId={effectiveClubFilter}
+      nativeEligible={resolvedTier === "free-ads"}
     />
   );
 }

@@ -1,3 +1,4 @@
+import { AdMobPrivacyPreferences } from "@/components/ads/AdMobPrivacy";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { DeviceStorageSettings } from '@/components/DeviceStorageSettings';
@@ -934,6 +935,8 @@ export default function SettingsPage() {
           <ChevronRight className="h-5 w-5 text-muted-foreground" />
         </CardContent>
       </Card>
+
+      <AdMobPrivacyPreferences />
 
       {/* Help and Support */}
       <Card 

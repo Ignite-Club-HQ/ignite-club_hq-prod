@@ -277,7 +277,7 @@ function SupabaseAdminPage() {
             <AdminMenuItem
               icon={Smartphone}
               label="AdMob Settings"
-              description="View configuration for native Home ads"
+              description="View native advertising placements and configuration"
               onClick={() => navigate("/admin/admob")}
             />
             <AdminMenuItem

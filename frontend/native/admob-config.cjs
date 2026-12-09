@@ -1,4 +1,5 @@
 const prefix = 'IGNITE_ADMOB_';
+const placements = require('./admob-placements.json');
 const appIdPattern = /^ca-app-pub-\d{16}~\d{10}$/;
 const adUnitPattern = /^ca-app-pub-\d{16}\/\d{10}$/;
 const demoAppIds = {
@@ -14,22 +15,31 @@ function readAdMobBuild(env, platform) {
   if (mode !== 'test' && mode !== 'live') throw new Error('AdMob mode must be off, test or live');
 
   const appId = mode === 'test' ? demoAppIds[platform] : setting('APP_ID');
-  const adUnitId = mode === 'test' ? undefined : setting('HOME_AD_UNIT_ID');
-  if (!appIdPattern.test(appId) || (mode === 'live' &&
-    (!adUnitPattern.test(adUnitId) || appId.split('~')[0] !== adUnitId.split('/')[0]
-      || appId.startsWith('ca-app-pub-3940256099942544~')))) {
-    throw new Error(`Invalid ${platform} AdMob app ID or Home ad unit ID`);
+  if (!appIdPattern.test(appId) || (mode === 'live' && appId.startsWith('ca-app-pub-3940256099942544~'))) {
+    throw new Error(`Invalid ${platform} AdMob app ID`);
   }
 
-  const scopes = (env.IGNITE_ADMOB_PILOT_SCOPES ?? '').split(',').map((scope) => scope.trim());
-  const expiry = env.IGNITE_ADMOB_PILOT_EXPIRES_AT ?? '';
-  const expiresAt = Date.parse(expiry);
-  if (scopes.some((scope) => !/^[0-9a-f]{64}$/.test(scope))
-    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(expiry)
-    || !Number.isFinite(expiresAt)) {
-    throw new Error('AdMob requires approved pilot scope hashes and a pilot expiry in UTC');
+  const adUnits = {};
+  if (mode === 'live') {
+    const fallback = setting('DEFAULT_AD_UNIT_ID');
+    for (const placement of Object.keys(placements)) {
+      const suffix = placement.replaceAll('-', '_').toUpperCase();
+      const unit = setting(`${suffix}_AD_UNIT_ID`) || fallback;
+      if (!unit) continue;
+      if (!adUnitPattern.test(unit) || appId.split('~')[0] !== unit.split('/')[0]) {
+        throw new Error(`Invalid ${platform} AdMob ad unit for ${placement}`);
+      }
+      adUnits[placement] = unit;
+    }
+    if (Object.keys(adUnits).length === 0) throw new Error(`No ${platform} AdMob ad units configured`);
   }
-  return { platform, mode, appId, adUnitId, scopes, expiresAt };
+  return { platform, mode, appId, adUnits };
+}
+
+function nativeAdMobSettings(platform) {
+  const field = `${prefix}${platform.toUpperCase()}_`;
+  return [`${field}MODE`, `${field}APP_ID`, `${field}DEFAULT_AD_UNIT_ID`, ...Object.keys(placements)
+    .map(placement => `${field}${placement.replaceAll('-', '_').toUpperCase()}_AD_UNIT_ID`)];
 }
 
 function appAdsDeclaration(env) {
@@ -39,4 +49,4 @@ function appAdsDeclaration(env) {
   return `google.com, ${publisher}, DIRECT, f08c47fec0942fa0\n`;
 }
 
-module.exports = { readAdMobBuild, appAdsDeclaration };
+module.exports = { readAdMobBuild, nativeAdMobSettings, appAdsDeclaration };

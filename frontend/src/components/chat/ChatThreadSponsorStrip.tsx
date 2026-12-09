@@ -1,3 +1,4 @@
+import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -207,7 +208,7 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
   });
 
   // 4b. Free path — fetch active app ads
-  const { data: appAds = [] } = useQuery({
+  const { data: appAds = [], isSuccess: appAdsResolved } = useQuery({
     queryKey: ["chat-thread-strip-app-ads"],
     enabled: clubEnabled && placementEnabled && isProClub === false,
     staleTime: 5 * 60_000,
@@ -262,7 +263,9 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
   }, [activeAd?.id, user?.id, trackAdView]);
 
   // Gate
-  if (!activeSponsor && !activeAd) return null;
+  if (!activeSponsor && !activeAd) {
+    return showFreeAds && appAdsResolved ? <AdMobPlacement placement="chat-thread" clubId={clubId} /> : null;
+  }
 
   // Pro club: sponsor row
   if (activeSponsor) {

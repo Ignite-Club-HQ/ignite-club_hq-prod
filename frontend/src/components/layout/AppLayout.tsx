@@ -29,9 +29,9 @@ import { KeptTabsOutlet } from "./KeptTabsOutlet";
 import { isIcpProviderMounted } from "@/live/authBackendMode";
 import { TabPagePlaceholder } from "./TabPagePlaceholder";
 import { getNativeAdMobBuild } from "@/lib/adMobBuild";
+import { AdMobPrivacyProvider } from "@/components/ads/AdMobPrivacy";
 
 const LazyDeepLinkGate = lazyWithRetry(() => import("@/components/DeepLinkGate"));
-const HomeAdMobPlacement = lazyWithRetry(() => import("@/components/home/HomeAdMobPlacement"));
 
 export function AppLayout() {
   const { user, profile, loading, profileLoading, profileError, refreshProfile, signOut, initialized, profileResolved, sessionRestoration } = useAuth();
@@ -42,7 +42,7 @@ export function AppLayout() {
   useEffect(() => {
     sweepStaleDeletedTeams(user?.id);
   }, [user?.id]);
-  const { isThemeReady, activeClubFilter } = useClubTheme();
+  const { isThemeReady } = useClubTheme();
   // Bounce the user home if the open route belongs to a different club than the
   // active club filter (e.g. after switching club themes).
   useClubScopeGuard();
@@ -352,19 +352,12 @@ export function AppLayout() {
     ? "flex-1 min-h-0 max-w-lg lg:max-w-3xl mx-auto w-full overflow-hidden px-0"
     : "flex-1 pb-28 lg:pb-10 px-4 lg:px-8 max-w-lg lg:max-w-4xl mx-auto w-full";
 
-  return (
+  const content = (
     <div className={`bg-background flex flex-col overscroll-none min-h-0 lg:pl-24 xl:pr-80`} style={appViewportStyle}>
       <SkipToContent />
       <DesktopNavRail />
       <AppHeader />
       <main id="main-content" aria-label="Main content" className={mainClassName}>
-        {location.pathname === "/" && user && profileResolved && sessionRestoration === "authenticated"
-          && activeClubFilter && isIcpProviderMounted() && getNativeAdMobBuild() && (
-            <Suspense fallback={null}>
-              <HomeAdMobPlacement key={JSON.stringify([user.id, profile.id, activeClubFilter])}
-                account={user.id} profile={profile.id} club={activeClubFilter} />
-            </Suspense>
-        )}
         {/*
           Local Suspense boundary. Every routed page is `lazy()`. Without a
           boundary HERE, a still-pending chunk import suspends the commit and
@@ -390,4 +383,10 @@ export function AppLayout() {
       <Suspense fallback={null}><PendingInviteWelcomeDialog /></Suspense>
     </div>
   );
+  const adMob = getNativeAdMobBuild();
+  if (!adMob || !user || !profileResolved || sessionRestoration !== "authenticated" || user.id !== profile.id) {
+    return content;
+  }
+  const scope = JSON.stringify([isIcpProviderMounted() ? "icp" : "email", user.id, profile.id]);
+  return <AdMobPrivacyProvider key={scope} config={adMob} account={user.id} scope={scope}>{content}</AdMobPrivacyProvider>;
 }
