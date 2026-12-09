@@ -42,12 +42,16 @@ export function openCloudAdMobBuildEnv(env, nativePlatform) {
   return result;
 }
 
-export function buildFrontend(workDirectory, peerConfig, { nativeAdMobPlatform } = {}) {
+export function buildFrontend(workDirectory, peerConfig, { nativeAdMobPlatform, nativeThreadRecoveryRehearsal } = {}) {
   const work = path.resolve(workDirectory);
   if (!work.startsWith(path.join(ROOT, 'deploy/opencloud/work') + path.sep)) throw Error('Isolated work directory required');
   const config = JSON.parse(readFileSync(path.join(work, 'config.json'), 'utf8'));
   if (!['opencloud-dev', 'opencloud-prod'].includes(config.environment)) throw Error('Unknown OpenCloud environment');
   if (config.environment === 'opencloud-prod' && (peerConfig.environment !== 'opencloud-dev' || process.env.OPENCLOUD_PROD_OFFLINE_BUILD !== 'true')) throw Error('Explicit offline PROD build required');
+  if (nativeThreadRecoveryRehearsal && (config.environment !== 'opencloud-dev' ||
+    !['android', 'ios'].includes(nativeAdMobPlatform) || !config.activation?.threadVetKeys || !config.activation?.chatKeyReuse)) {
+    throw Error('Native thread recovery rehearsal requires a DEV native build with chat key reuse');
+  }
   // Accept only the isolated inventory, engine host, publishable key and
   // explicit advertisement configuration. Signer/controller fields stay out.
   validateMappings(config, peerConfig);
@@ -63,6 +67,7 @@ export function buildFrontend(workDirectory, peerConfig, { nativeAdMobPlatform }
     IGNITE_CANISTER_SOURCE_DIR: path.join(work, 'frontend-dist'),
     IGNITE_CANISTER_OUTPUT_DIR: path.join(work, 'frontend-assets'),
   });
+  if (nativeThreadRecoveryRehearsal) env.IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY = '1';
   if (process.env.OPENCLOUD_DEV_VERSIONED_PII_REHEARSAL === '1') {
     if (config.environment !== 'opencloud-dev') throw Error('Versioned PII rehearsal requires the pinned DEV artifact');
     env.IGNITE_LIVE_DEV_VERSIONED_NAMES = '1';

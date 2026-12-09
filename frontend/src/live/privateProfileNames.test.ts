@@ -551,6 +551,24 @@ describe('recent OpenCloud club names', () => {
     expect(mocks.decrypt).toHaveBeenCalledOnce();
   });
 
+  it('shares a simultaneous fallback key request only after each club reader is authorised', async () => {
+    const { reader, profiles, audience, row } = setup();
+    let deliver!: (value: Map<string, string>) => void;
+    mocks.keys.mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }));
+    const first = hydratePrivateProfileNames(reader, profiles, { audience });
+    await vi.waitFor(() => expect(mocks.keys).toHaveBeenCalledOnce());
+    const second = hydratePrivateProfileNames(reader, profiles, { audience });
+    await vi.waitFor(() => expect(mocks.scopedRead).toHaveBeenCalledTimes(2));
+    expect(mocks.keys).toHaveBeenCalledOnce();
+
+    mocks.scopedRead.mockResolvedValueOnce({ Err: 'Club membership required' });
+    await expect(hydratePrivateProfileNames(reader, profiles, { audience })).rejects.toThrow('Club membership required');
+    expect(mocks.keys).toHaveBeenCalledOnce();
+    deliver(new Map([[row.pii_id, 'shared-in-flight-key']]));
+    for (const result of await Promise.all([first, second])) expect(result[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.keys).toHaveBeenCalledOnce();
+  });
+
   it('isolates the cached display by club, account, ciphertext revision and sign-in', async () => {
     const { reader, profiles, audience, row } = setup();
     await hydratePrivateProfileNames(reader, profiles, { audience });

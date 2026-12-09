@@ -28,7 +28,10 @@ mkdirSync(base, { recursive: true });
 const work = mkdtempSync(path.join(base, 'native-dev-'));
 try {
   writeFileSync(path.join(work, 'config.json'), JSON.stringify(dev));
-  buildFrontend(work, prod, { nativeAdMobPlatform: platform });
+  buildFrontend(work, prod, {
+    nativeAdMobPlatform: platform,
+    nativeThreadRecoveryRehearsal: process.env.OPENCLOUD_DEV_NATIVE_THREAD_RECOVERY_REHEARSAL === '1',
+  });
   const output = path.join(ROOT, 'frontend/dist-live');
   rmSync(output, { recursive: true, force: true });
   cpSync(path.join(work, 'frontend-assets'), output, { recursive: true });

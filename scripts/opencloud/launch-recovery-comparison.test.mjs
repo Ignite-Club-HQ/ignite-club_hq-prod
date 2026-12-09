@@ -11,6 +11,7 @@ test('uses the same activity window while preserving individual names and legacy
   const portable = select(report, 'portableRecovery', 'steady');
   const partial = select(report, 'versionedHalfGallery', 'steady');
   const complete = select(report, 'versionedFullGallery', 'steady');
+  const chatOnly = select(report, 'nativeThreadCopiesOnly', 'steady');
   const nativeExtension = select(report, 'hypotheticalNativeThreadCopies', 'steady');
   assert.ok(select(report, 'portableRecovery', 'onboarding').derivationsPerTeam > select(report, 'nativeCache', 'onboarding').derivationsPerTeam);
   assert.ok(portable.derivationsPerTeam < current.derivationsPerTeam);
@@ -18,6 +19,10 @@ test('uses the same activity window while preserving individual names and legacy
   assert.ok(partial.derivations.photos > 0);
   assert.equal(complete.derivations.photos, 0);
   assert.equal(complete.derivations.individualNames, current.derivations.individualNames);
+  assert.equal(chatOnly.derivations.teamMessage, nativeExtension.derivations.teamMessage);
+  assert.equal(chatOnly.derivations.sharedNames, portable.derivations.sharedNames);
+  assert.equal(chatOnly.derivations.photos, portable.derivations.photos);
+  assert.ok(nativeExtension.derivationsPerTeam < chatOnly.derivationsPerTeam);
   assert.ok(nativeExtension.derivations.teamMessage < complete.derivations.teamMessage);
 });
 
