@@ -4,7 +4,9 @@ import type { FeatureBackendContext } from "../featureRouter";
 import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
-import type { ChatRecord } from "../threadEncryption";
+import type { ChatRecord, ThreadReadMode } from "../threadEncryption";
+import { isAutomaticDevTarget } from "../chatAuthorities";
+import { opencloudEnvironment } from "../opencloudEnvironment";
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
@@ -17,7 +19,7 @@ type MessagingActor = Awaited<ReturnType<typeof connectLiveMessagingDomain>>["ac
 const msgConn = (ctx: FeatureBackendContext) => () => connectLiveMessagingDomain(ctx.target, ctx.identity);
 
 async function openThreadRows<T extends ChatRecord>(
-  ctx: FeatureBackendContext, rows: T[], previewOnly = false,
+  ctx: FeatureBackendContext, rows: T[], mode: ThreadReadMode = "open",
 ): Promise<T[]> {
   if (!threadEncryptionBuild() || !rows.some(row => isEncryptedThreadBody(row.body))) return rows;
   const active = capturePrivateProfileSession();
@@ -25,11 +27,11 @@ async function openThreadRows<T extends ChatRecord>(
     import("../threadEncryption"), connectLiveMessagingDomain(ctx.target, ctx.identity),
   ]);
   active();
-  return Promise.all(rows.map(row => decryptThreadRecord(ctx, canisterId, row, previewOnly)));
+  return Promise.all(rows.map(row => decryptThreadRecord(ctx, canisterId, row, mode)));
 }
 
-async function openThreadPage<T extends { messages: ChatRecord[] }>(ctx: FeatureBackendContext, page: T, previewOnly = false): Promise<T> {
-  return { ...page, messages: await openThreadRows(ctx, page.messages, previewOnly) };
+async function openThreadPage<T extends { messages: ChatRecord[] }>(ctx: FeatureBackendContext, page: T, mode: ThreadReadMode = "open"): Promise<T> {
+  return { ...page, messages: await openThreadRows(ctx, page.messages, mode) };
 }
 
 /**
@@ -127,7 +129,7 @@ export async function readLiveMessageAlertSender(ctx: FeatureBackendContext, con
 export async function readLiveMessageAlertPreview(ctx: FeatureBackendContext, conversationId: string, messageId: string) {
   const message = await readAlertMessage(ctx, conversationId, messageId);
   if (!message || (isEncryptedThreadBody(message.body) && !threadEncryptionBuild())) return undefined;
-  return (await openThreadRows(ctx, [message], true))[0];
+  return (await openThreadRows(ctx, [message], "memory-preview"))[0];
 }
 
 export async function listLiveConversationOnlineUsers(ctx: FeatureBackendContext, conversationId: string): Promise<string[]> {
@@ -151,7 +153,7 @@ export async function listLiveMessagesPage(
     ),
     "List messages",
   );
-  return openThreadPage(ctx, page, limit === 1);
+  return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
 }
 
 /**
@@ -281,12 +283,14 @@ export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, co
   if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
   const ref = threadPreviewRef(ctx, message);
+  const mode = opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target)
+    ? "device-preview" : "open";
   return {
     message: { ...message, body: "" },
-    encrypted_thread_preview: ref,
+    encrypted_thread_preview: mode === "device-preview" ? { ...ref, cacheOnly: true as const } : ref,
     unlock: async () => {
       active();
-      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message]);
+      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], mode);
     },
   };
 }
@@ -306,7 +310,7 @@ export async function listLiveLatestMessagesPage(
       const recent = [...page.messages].sort((a, b) => Number(b.sequence - a.sequence)).slice(0, INITIAL_CHAT_SENDER_ROWS);
       onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
     }
-    return openThreadPage(ctx, page, limit === 1);
+    return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
   };
   if (before === null) {
     const key = warmKey(ctx, conversationId, limit);

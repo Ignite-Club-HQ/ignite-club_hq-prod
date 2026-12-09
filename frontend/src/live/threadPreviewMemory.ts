@@ -1,7 +1,7 @@
 import type { FeatureBackendContext } from "./featureRouter";
 import { onPrivateProfileSessionRetired } from "./privateProfileSession";
 
-export type ThreadPreviewRef = Readonly<{ scope: string; sequence: string; revision: string }>;
+export type ThreadPreviewRef = Readonly<{ scope: string; sequence: string; revision: string; cacheOnly?: true }>;
 type MessageVersion = { conversation_id: string; sequence: bigint; edited_at_ms?: [] | [bigint] };
 
 const previews = new Map<string, string>();

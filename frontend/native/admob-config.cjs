@@ -14,6 +14,11 @@ function readAdMobBuild(env, platform) {
   if (mode === 'off') return null;
   if (mode !== 'test' && mode !== 'live') throw new Error('AdMob mode must be off, test or live');
 
+  const chatThreadMode = setting('CHAT_THREAD_MODE') || (mode === 'test' ? 'independent' : 'sponsor-fallback');
+  if (!['off', 'sponsor-fallback', 'independent'].includes(chatThreadMode)) {
+    throw new Error('AdMob chat thread mode must be off, sponsor-fallback or independent');
+  }
+
   const appId = mode === 'test' ? demoAppIds[platform] : setting('APP_ID');
   if (!appIdPattern.test(appId) || (mode === 'live' && appId.startsWith('ca-app-pub-3940256099942544~'))) {
     throw new Error(`Invalid ${platform} AdMob app ID`);
@@ -33,12 +38,12 @@ function readAdMobBuild(env, platform) {
     }
     if (Object.keys(adUnits).length === 0) throw new Error(`No ${platform} AdMob ad units configured`);
   }
-  return { platform, mode, appId, adUnits };
+  return { platform, mode, appId, adUnits, chatThreadMode };
 }
 
 function nativeAdMobSettings(platform) {
   const field = `${prefix}${platform.toUpperCase()}_`;
-  return [`${field}MODE`, `${field}APP_ID`, `${field}DEFAULT_AD_UNIT_ID`, ...Object.keys(placements)
+  return [`${field}MODE`, `${field}APP_ID`, `${field}DEFAULT_AD_UNIT_ID`, `${field}CHAT_THREAD_MODE`, ...Object.keys(placements)
     .map(placement => `${field}${placement.replaceAll('-', '_').toUpperCase()}_AD_UNIT_ID`)];
 }
 

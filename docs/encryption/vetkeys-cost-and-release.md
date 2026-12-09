@@ -12,7 +12,7 @@ Disposable DEV and PROD-configured replicas passed encrypted DM history, partici
 
 Scheduled message lists now apply the requested thread and status filters before opening encrypted bodies. A lookup of a scheduled message's owning club uses metadata only. The notification queue remains the authority for which rows an author can read.
 
-The current shared-chat inbox can warm the newest encrypted preview per chat category. A cold preview can trigger a derivation when its key is absent from the device and session caches. Steady-state forecasts should account for these lookups as well as explicitly opened threads. [Inbox preview source](../../frontend/src/features/messaging/inbox/inboxPreviewSources.ts).
+The shared-chat inbox can warm the newest encrypted preview per chat category. In a pinned OpenCloud DEV build, that preview can use a session key or a verified device key after a fresh audience check. A miss leaves the encrypted preview placeholder. Opening the conversation can still recover the portable copy or request an authorised key. This keeps paid derivations and paid recovery-root unlocks out of DEV inbox preview reads. [Inbox preview source](../../frontend/src/live/features/messaging.ts) · [Native preview and recovery tests](../../frontend/src/live/nativeChatKeyCache.test.ts).
 
 The pinned SDK attaches 26,153,846,153 cycles to a direct derivation call. The staged OpenCloud proxy request specifies 30 billion cycles per derivation. Compare both as request assumptions and use settled provider usage to establish the charge. Neither request amount identifies how much of a funding top-up was consumed. [Proxy request](../../backend/pii_access_control/src/EngineVetKd.mo).
 
@@ -62,6 +62,21 @@ The typical replay estimates **47.5 steady-state derivations per active team** w
 - Shared club child-name keys can use the pinned DEV native device vault after a new delegation. Restoring a key verifies the IBE identity and performs a fresh club audience check, with an in-memory access lease of at most 60 seconds. A denial ends the read. A missing or invalid saved key can still use the authorised derivation path.
 - Legacy child names can reuse an individual key on pinned DEV iOS and Android clients after the canister returns that exact record in a fresh authorised read. The device vault verifies the key against the original IBE identity, isolates these keys from shared keys, and clears them with the existing sign-out and clear-downloaded-content paths. A missing or invalid key uses ordinary authorised derivation. Keep the original format and grants for these records. One child may be visible through a team, guardian, or explicit reader grant while the club-wide key is available to a broader audience.
 - Keep the published `key_1` management charge and the OpenCloud proxy's requested cycle budget as two cost estimates until a same-window settled usage line is available. A funding top-up or node-rental line does not establish a per-key tariff. [ICP vetKeys pricing](https://docs.internetcomputer.org/references/cycle-costs/#vetkeys) · [Billing reconciliation](../free-plan-break-even-pilot.md#close-the-infrastructure-window).
+
+### Offline verification at 90 displayed ads
+
+Local fixtures count one requested key when two authorised adult roster readers need the same missing-copy name at the same time. For one legacy child name across two visits with the in-memory cache reset, the control requests two keys and the DEV vault path requests one. Each reader still needs an authorised ciphertext response. A denied read requests zero keys. [Adult roster fixtures](../../frontend/src/live/privateProfileNames.test.ts) · [Child roster fixtures](../../frontend/src/live/piiVetKeys.nativePhotos.test.ts) · [Ciphertext access checks](../../frontend/src/live/features/vaultLegacyChildNames.test.ts).
+
+The DEV wrapping-key vault previously queued all storage calls together under a 1.5-second read budget. A stalled roster operation could make a valid DM or private-data recovery key look unavailable. Separate vault queues retain ordering for each store. Clearing stored content invalidates pending results and prevents queued writes from recreating a cleared store. In a fixture with a blocked roster read, both saved account keys restore after renewal with zero paid requests. A new device, expired keys, storage failures and sign-out can still require a fresh authorised derivation. [Native vault implementation](../../frontend/src/live/devNativeVetKeyCache.ts) · [Recovery fixture](../../frontend/src/live/nativeChatKeyCache.test.ts).
+
+Rerun the typical warmed DEV case with 50 clubs, five active teams each, one A$150 Nano, 12 distinct eligible adults per team and A$2 publisher eCPM.
+
+```sh
+node scripts/opencloud/launch-recovery-comparison.mjs --engine-aud 150 --clubs 50 \
+  --eligible-adults 12 --ads-per-adult 90 --ecpm-aud 2
+```
+
+Select `typical`, `steady` and `nativeThreadCopiesOnly`. This gives A$540 monthly ad revenue and a loss of A$237–A$330 before storage, bandwidth and onboarding, using the two request-price assumptions. Running again with `--individual-name-hit-rate 0.5` changes the forecast from 47.5 to 40 paid derivations per active team and the loss to A$138–A$216. The 50% case represents one avoided paid read in every two modeled individual-name requests. The roster fixtures show how that can happen. Cohort-wide reuse, inbox-only cold reads and native storage contention are still unmeasured, so the baseline assigns them zero savings. The preview and recovery fixes remain outside both monthly estimates.
 
 ## Monthly USD sensitivity by plan
 

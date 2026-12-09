@@ -20,7 +20,9 @@ AdMob fills empty slots on Android and iOS. Existing club sponsors and Ignite-ma
 
 Register the Android app and iOS app under `app.lovable.igniteteamhub` in Google AdMob. Then create **Native advanced** units. In Codemagic, set `IGNITE_ADMOB_ANDROID_APP_ID` and `IGNITE_ADMOB_IOS_APP_ID` to the app IDs containing `~`. Prefix the desired suffix with `IGNITE_ADMOB_ANDROID_` or `IGNITE_ADMOB_IOS_`. Set `DEFAULT_AD_UNIT_ID` with the platform prefix to use a single unit wherever the placement has no dedicated unit. Keep Home-only configurations by supplying only the existing Home unit. AdMob reports by unit, so dedicated units give separate placement earnings.
 
-App-level and club-level placement switches continue to apply to existing house and sponsor slots. For the feed and member-directory/detail slots, supplying the corresponding native unit makes the empty slot available. A configured sponsor or Ignite-managed campaign retains its existing placement. Direct sponsorship logos in plan and reward attribution identify the actual sponsor.
+App-level and club-level placement switches continue to apply to existing house and sponsor slots. For the feed and member-directory/detail slots, supplying the corresponding native unit makes the empty slot available. The native Home ad appears just after Next Up. Home sponsors and Ignite-managed ads keep their existing positions. Direct sponsorship logos in plan and reward attribution identify the actual sponsor.
+
+Use `IGNITE_ADMOB_ANDROID_CHAT_THREAD_MODE` and `IGNITE_ADMOB_IOS_CHAT_THREAD_MODE` to control the native chat slot for each build. `independent` allows AdMob to fill an eligible Free chat slot when the club or app has turned off the sponsor and house ad strip. A sponsor or house ad still takes priority when the strip is in use. `sponsor-fallback` retains the existing strip requirement. `off` disables native chat ads even when `DEFAULT_AD_UNIT_ID` is set. Demo builds default to `independent`. Live ads default to `sponsor-fallback` until the build explicitly selects a different mode.
 
 ## Migrate existing settings
 
@@ -44,13 +46,17 @@ Store workflows keep `IGNITE_ADMOB_ANDROID_MODE` and `IGNITE_ADMOB_IOS_MODE` off
 
 ## Measure advertising costs and earnings
 
-Keep Google impressions and earnings separate from Ignite-managed views and clicks. For a Free cohort, use the same completed 30-day UTC window across infrastructure costs, eligible adults and delivery. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. In the export, omit personal information and use integer AUD cents. The cost calculator reports against a 25% recovery buffer.
+Use separate Native advanced units for Home, shared chat, Events header, event detail and Media header on each platform. Leave `DEFAULT_AD_UNIT_ID` unset where separate placement reporting is required. Google impressions and earnings come from the AdMob report by unit and platform. Ignite-managed views and clicks have their own reporting. Use only delivery and costs attributable to the same Free cohort and completed 30-day UTC window. Include fixed engine allocation, settled vetKeys, storage, bandwidth and one-time onboarding costs. Export aggregate counts and integer AUD cents.
 
 ```sh
 node scripts/free-plan-pilot.mjs /path/to/aggregate-export.json
 ```
 
 For cost reporting before ad data arrives, set `reportType` to `infrastructure-only` and supply an empty `delivery` array. Keep every cost and cohort field in the export. Use `null` for unavailable amounts or counts, and use zero only when the source confirms zero. The report lists missing fields and leaves any total or rate that depends on them unset. Set `teamLimitPerClub` to 1, 3, 5, 10, 20 or 30 for the cohort being modelled. This checks the aggregate count and has no effect on club entitlements. Use separate windows with `phase` set to `onboarding`, `steady` or `quiet`.
+
+The ad performance report gives match rate, show rate and publisher eCPM by placement and platform. It also reports total infrastructure recovery, revenue above or below the 125% target, and the impressions or eCPM needed to close the gap at current delivery. Use `null` for `eligibleVisits`, `visibleSeconds` or `uniqueEligibleAdults` until a measured aggregate is available. Deduplicate eligible adults across teams, clubs and platforms before using that count. The report leaves per-adult rates unavailable and does not mark the measured target met when the audience count is missing.
+
+Use A$1,170 in earnings and an A$936 infrastructure ceiling as the planning case for 50 Free clubs with 250 active teams. It requires 3,750 distinct eligible active adults, 450,000 displayed impressions and a blended A$2.60 publisher eCPM. Expansion depends on settled costs, verified engine capacity and three representative measured months at or above 125% recovery.
 
 ## Close the infrastructure window
 

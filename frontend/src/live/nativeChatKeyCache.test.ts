@@ -120,7 +120,7 @@ it.each(['ios', 'android'])('recovers a shared chat across cold sessions on %s w
     thread = await import('./threadEncryption');
     const fresh = await fixture();
     epoch.mockResolvedValue({ Ok: 2n });
-    expect(await thread.decryptThreadText(fresh, authority, binding, body, true)).toBe('');
+    expect(await thread.decryptThreadText(fresh, authority, binding, body, 'memory-preview')).toBe('');
     expect(await thread.decryptThreadText(fresh, authority, binding, body)).toBe('Fixture thread history');
   }
   expect(epoch).toHaveBeenCalledTimes(4);
@@ -193,6 +193,83 @@ it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-
   expect(await thread.decryptThreadText(expired, authority, newBinding, newBody)).toBe('New generation');
   expect(rotated.paid).toHaveBeenCalledExactlyOnceWith(authority, scopeId, 2n, expect.any(Uint8Array));
   expect(copy).not.toHaveBeenCalled();
+});
+
+it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbox previews on %s', async platform => {
+  mock.platform = platform;
+  vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
+  const ctx = await fixture();
+  const { authority, paid, copy } = await installRelay(ctx, 'thread');
+  const binding = { conversation: scopeId, author: ctx.identity.getPrincipal(), key: 'message' };
+  const thread = await import('./threadEncryption');
+  const body = await thread.encryptThreadText(ctx, authority, binding, 'Fixture message');
+  const row = { conversation_id: scopeId, sender: binding.author, idempotency_key: binding.key,
+    reply_to_id: [] as [], body, sequence: 1n };
+  mock.messaging.mockResolvedValue({ canisterId: authority, actor: {
+    read_thread_encryption_epoch: epoch,
+    open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
+  } });
+
+  const cold = await (await import('./features/messaging')).readLiveInboxMessagePreview(ctx, scopeId);
+  await cold?.unlock?.();
+  expect(paid).not.toHaveBeenCalled();
+  expect(copy).not.toHaveBeenCalled();
+  expect(cold?.encrypted_thread_preview?.cacheOnly).toBe(true);
+  expect((await import('./threadPreviewMemory')).readThreadPreview(cold?.encrypted_thread_preview)).toBeUndefined();
+
+  // Opening the actual conversation still unlocks history on demand.
+  await expect(thread.decryptThreadRecord(ctx, authority, row)).resolves.toMatchObject({ body: 'Fixture message' });
+  expect(paid).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(1));
+  copy.mockClear();
+
+  vi.resetModules();
+  const restarted = await fixture();
+  const messaging = await import('./features/messaging');
+  const warm = await messaging.readLiveInboxMessagePreview(restarted, scopeId);
+  await warm?.unlock?.();
+  expect((await import('./threadPreviewMemory')).readThreadPreview(warm?.encrypted_thread_preview)).toBe('Fixture message');
+  expect(epoch).toHaveBeenCalledTimes(2); // Send generation and fresh audience on device restore.
+  expect(paid).toHaveBeenCalledOnce();
+  expect(copy).not.toHaveBeenCalled();
+
+  vi.resetModules();
+  epoch.mockResolvedValue({ Err: 'Current membership required' });
+  const denied = await (await import('./features/messaging')).readLiveInboxMessagePreview(await fixture(), scopeId);
+  await expect(denied?.unlock?.()).rejects.toThrow('Current membership required');
+  expect((await import('./threadPreviewMemory')).readThreadPreview(denied?.encrypted_thread_preview)).toBeUndefined();
+  expect(paid).toHaveBeenCalledOnce();
+});
+
+it('restores both account keys while an unrelated roster vault read is blocked', async () => {
+  const ctx = await fixture();
+  const relayId = ctx.target.canisterIds.pii_access_control;
+  const { AccountWrappingKey } = await import('./accountWrappingKey');
+  const { devNativeVetKeySlot } = await import('./devNativeVetKeyCache');
+  const owner = ctx.identity.getPrincipal();
+  const derive = vi.fn(async (transport: Uint8Array) => ({
+    Ok: encryptedFixtureKey(encoder.encode(`${owner.toText()}\u001f1`), transport),
+  }));
+  const relay = { publicKey: async () => ({ Ok: publicBytes }), derive };
+  const purposes = [{ kind: 'dm-sign-in' }, { kind: 'pii-recovery' }] as const;
+  const createRoots = (session: FeatureBackendContext) => purposes.map(purpose => new AccountWrappingKey(relay, owner, purpose.kind,
+    devNativeVetKeySlot(session.identity, session.target, relayId, purpose)));
+  await Promise.all(createRoots(ctx).map(key => key.unlock()));
+  await vi.waitFor(() => expect(mock.set).toHaveBeenCalledTimes(2));
+  const renewed = await fixture();
+  let unblock!: () => void;
+  const rosterBlocked = new Promise<void>(resolve => { unblock = resolve; });
+  mock.get.mockImplementationOnce(async () => { await rosterBlocked; return null; });
+  const roster = devNativeVetKeySlot(renewed.identity, renewed.target, relayId, { kind: 'legacy-child-name', child: 'child-fixture' })!;
+  const rosterRead = roster.read();
+  try {
+    await vi.waitFor(() => expect(mock.get).toHaveBeenLastCalledWith(expect.stringContaining('device-child-name'), false, false));
+    await Promise.all(createRoots(renewed).map(key => key.unlock()));
+    expect(derive).toHaveBeenCalledTimes(2); // Cold only, one per purpose.
+  } finally {
+    unblock();
+    await rosterRead;
+  }
 });
 
 it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
