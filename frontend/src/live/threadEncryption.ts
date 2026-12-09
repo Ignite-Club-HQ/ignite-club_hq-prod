@@ -149,7 +149,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     });
     active();
     if (retained) return retained;
-    let copyRead;
+    let copyRead: Awaited<ReturnType<typeof actor.read_thread_key_copy>> | undefined;
     if (browserRecovery || nativeRecovery) {
       const read = actor.read_thread_key_copy(authority, id, epoch);
       // A native relay transport failure can fall back to the authorised key
