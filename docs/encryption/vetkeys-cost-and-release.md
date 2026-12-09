@@ -8,6 +8,14 @@ This candidate removes speculative DM page unlocks from the inbox and conversati
 
 Disposable DEV and PROD-configured replicas passed encrypted DM history, participant checks, revocation and shared-chat checks. The DEV rehearsal also passed versioned name and gallery authorization, independent epochs and stale-write rejection. These results use synthetic accounts and local replicas.
 
+## Follow-up on unnecessary reads
+
+Scheduled message lists now apply the requested thread and status filters before opening encrypted bodies. A lookup of a scheduled message's owning club uses metadata only. The notification queue remains the authority for which rows an author can read.
+
+The current shared-chat inbox can warm the newest encrypted preview per chat category. A cold preview can trigger a derivation when its key is absent from the device and session caches. Steady-state forecasts should account for these lookups as well as explicitly opened threads. [Inbox preview source](../../frontend/src/features/messaging/inbox/inboxPreviewSources.ts).
+
+The pinned SDK attaches 26,153,846,153 cycles to a direct derivation call. The staged OpenCloud proxy request specifies 30 billion cycles per derivation. Compare both as request assumptions and use settled provider usage to establish the charge. Neither request amount identifies how much of a funding top-up was consumed. [Proxy request](../../backend/pii_access_control/src/EngineVetKd.mo).
+
 ## Monthly USD sensitivity by plan
 
 The typical synthetic trace models 150 active accounts across ten active teams. The table scales recurring derivations and egress with active teams and splits the model's US$160–180 monthly engine budget across 25 clubs. The upgrade column doubles the engine budget with the same occupancy. Those budgets are assumptions from the existing replay and the upgrade sensitivity, with no provider quote. Use the commands below with Node.js 24 to vary activity, engine budget and occupancy. Annual revenue is the upfront catalog price divided by 12. Infrastructure contribution subtracts the modeled costs for existing DM and PII paths from revenue. Figures exclude payment or store fees, taxes, labor and unmetered infrastructure. Treat the partial cost as a lower-scope estimate.
