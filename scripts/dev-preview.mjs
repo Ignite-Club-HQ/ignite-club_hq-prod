@@ -2,6 +2,7 @@
 // frontend (frontend/vite.live.config.ts) on the port the preview expects,
 // mapping the platform-provided Supabase connection variables onto the
 // IGNITE_LIVE_* names the live target registry requires.
+import { FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_ANON_KEY } from "./dev-supabase-public.mjs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { readFileSync, existsSync, statSync, rmSync } from "node:fs";
@@ -66,9 +67,7 @@ if (existsSync(cacheMeta) && existsSync(lockfile)) {
 // Last-resort fallback: the connected project's public URL and anon key.
 // Both are browser-safe (the anon key ships in the client bundle anyway) and
 // are only used when neither the environment nor .env provides the values.
-const FALLBACK_SUPABASE_URL = "https://ecsdwrarzfexssxtrymj.supabase.co";
-const FALLBACK_SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVjc2R3cmFyemZleHNzeHRyeW1qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODM1NjA0MzEsImV4cCI6MjA5OTEzNjQzMX0.-BE-YufJeZCJvQt9QktMe1b6obskRkaWQDLchYjpEA0";
+
 
 const supabaseUrl =
   process.env.IGNITE_LIVE_SUPABASE_URL ||

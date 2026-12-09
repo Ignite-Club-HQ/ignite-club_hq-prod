@@ -34,7 +34,7 @@ The output carries forward valid platform app IDs and leaves delivery off. The o
 
 ## Build and verify in DEV
 
-Run Codemagic's Android debug or iOS debug workflow on `main`. They build against OpenCloud DEV and use Google's demo units by default. Set `IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY` to the matching DEV publishable key in the app's environment if it is not already in the engine configuration. Use `IGNITE_ADMOB_ANDROID_DEBUG_MODE=off` or `IGNITE_ADMOB_IOS_DEBUG_MODE=off` for an ad-free debug build. Debug workflows restrict the mode to off or test.
+Run Codemagic's Android debug or iOS debug workflow on `main`. They build against OpenCloud DEV and use Google's demo units by default. They reuse the DEV web preview's public key unless `IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY` supplies a replacement. Use `IGNITE_ADMOB_ANDROID_DEBUG_MODE=off` or `IGNITE_ADMOB_IOS_DEBUG_MODE=off` for an ad-free debug build. Debug workflows restrict the mode to off or test.
 
 Any signed-in user in an eligible Free context can encounter the advertising age prompt. Age groups are self-declared and saved for the account and profile on the current device. Without an adult answer, the app skips Google's consent and advertising calls. Adult users can pause ads and access Google privacy choices in Settings. AdMob requests use non-personalized ads only after Google UMP confirms requests are permitted. On an aggregate screen, the app checks all clubs in scope. Paid, trial, unresolved and unauthorized scopes receive no AdMob requests.
 

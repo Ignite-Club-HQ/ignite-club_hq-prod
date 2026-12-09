@@ -3,6 +3,8 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import path from 'node:path';
 import { buildFrontend } from './opencloud/frontend-artifacts.mjs';
 import { ROOT } from './opencloud/deployment.mjs';
+import { FALLBACK_SUPABASE_ANON_KEY } from './dev-supabase-public.mjs';
+import { resolveHostBuildEnv } from './host-build-env.mjs';
 
 const platform = process.env.IGNITE_ADMOB_PLATFORM;
 if (process.env.CM_BRANCH !== 'main' || !['android', 'ios'].includes(platform)) {
@@ -15,11 +17,12 @@ if (!['test', 'off'].includes(process.env[`IGNITE_ADMOB_${platform.toUpperCase()
 const deploy = path.join(ROOT, 'deploy/opencloud');
 const dev = JSON.parse(readFileSync(path.join(deploy, 'dev.json'), 'utf8'));
 const prod = JSON.parse(readFileSync(path.join(deploy, 'prod.json'), 'utf8'));
-const key = process.env.IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY || dev.supabase.publishableKey;
-if (!key || !key.startsWith('sb_publishable_') || key === process.env.IGNITE_LIVE_SUPABASE_ANON_KEY) {
-  throw new Error('Set IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY to the OpenCloud DEV public key');
-}
-dev.supabase.publishableKey = key;
+const key = process.env.IGNITE_DEV_SUPABASE_PUBLISHABLE_KEY || dev.supabase.publishableKey || FALLBACK_SUPABASE_ANON_KEY;
+dev.supabase.publishableKey = resolveHostBuildEnv({
+  BRANCH: 'main',
+  IGNITE_LIVE_SUPABASE_URL: dev.supabase.url,
+  IGNITE_LIVE_SUPABASE_ANON_KEY: key,
+}).IGNITE_LIVE_SUPABASE_ANON_KEY;
 const base = path.join(deploy, 'work');
 mkdirSync(base, { recursive: true });
 const work = mkdtempSync(path.join(base, 'native-dev-'));
