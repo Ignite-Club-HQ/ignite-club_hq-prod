@@ -21,7 +21,8 @@ const compiler = process.env.IGNITE_MOC ?? "moc";
 const prod = process.argv.includes("--prod");
 const prodNative = prod && readFileSync(join(root, 'backend/notification_queue/src/main.mo'), 'utf8')
   .includes('transient let openCloudProdNativeQueue');
-const mixedBurst = process.argv.includes('--native-mixed-burst');
+const continuationBurst = process.argv.includes('--native-continuation-burst');
+const mixedBurst = continuationBurst || process.argv.includes('--native-mixed-burst');
 const nativeRosterBurst = mixedBurst || process.argv.includes('--native-roster-burst');
 const fixtureWakeUrl = 'https://native-push.fixture.invalid/push';
 assert.ok(!nativeRosterBurst || prodNative, 'The native roster burst requires --prod and the PROD native queue source');
@@ -1092,6 +1093,10 @@ async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters,
   denied(await as(chat, removed).read_thread_encryption_epoch(teams[0].id));
 
   await acknowledgeFixtureWakes(replica);
+  const continuationQueue = continuationBurst ? replica.createActor(({ IDL: I }) => I.Service({
+    request_native_push_continuation: I.Func([], [I.Variant({ Ok: I.Null, Err: I.Text })], []),
+  }), canisters.queue) : undefined;
+  if (continuationQueue) denied(await as(continuationQueue, outsider).request_native_push_continuation());
   const resourceBeforeDrain = await readLocalBurstResources(replica, canisters);
   const started = performance.now();
   const totals = { android: 0, ios: 0 };
@@ -1099,7 +1104,7 @@ async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters,
   let removalAlertSeen = false;
   const intended = expected.size;
   const senderRoot = '../../supabase/functions/icp-dev-push-sender/';
-  const [{ createNativeQueueAuthority }, { deliverReservedNativePush }, { drainNativePush }] = await Promise.all([
+  const [{ createNativeQueueAuthority }, { deliverReservedNativePush }, { drainNativePush, runNativePushQueues }] = await Promise.all([
     import(`${senderRoot}authority.ts`), import(`${senderRoot}delivery.ts`), import(`${senderRoot}drain.ts`),
   ]);
   const rawQueue = as(queue, pushSender);
@@ -1153,16 +1158,42 @@ async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters,
 
   const workerRuns = [];
   const simulatedBackupWaitSeconds = [];
+  let immediateContinuations = 0;
+  let fixtureWorkerClock = 0;
+  async function runBatch() {
+    const report = await deliverReservedNativePush(authority, acceptLocally);
+    if (providerAssertion) throw providerAssertion;
+    assert.equal(report.held + report.inactive + report.retry + report.stopped, 0);
+    return report;
+  }
   for (let wake = 0; wake < 10; wake++) {
-    const result = await drainNativePush(async () => {
-      const report = await deliverReservedNativePush(authority, acceptLocally);
-      if (providerAssertion) throw providerAssertion;
-      assert.equal(report.held + report.inactive + report.retry + report.stopped, 0);
-      return report;
-    }, () => false);
-    workerRuns.push({ ...result, remaining: expected.size });
+    if (continuationQueue) {
+      let released = false;
+      let failure;
+      await runNativePushQueues([{
+        async runBatch() {
+          // Force repeatable budget boundaries independently of host speed.
+          fixtureWorkerClock += 1_000;
+          return runBatch();
+        },
+        async requestContinuation() {
+          assert.ok(released, 'Continuation must run after the sender releases its lock');
+          await acknowledgeFixtureWakes(replica);
+          ok(await as(continuationQueue, pushSender).request_native_push_continuation());
+          assert.ok(await acknowledgeFixtureWakes(replica) > 0, 'The queue must wake the worker without advancing the clock');
+          immediateContinuations++;
+        },
+        onDrain: report => workerRuns.push({ ...report, remaining: expected.size }),
+        onError: (_phase, error) => { failure = error; },
+      }], () => false, () => { released = true; }, () => fixtureWorkerClock);
+      if (failure) throw failure;
+    } else {
+      const result = await drainNativePush(runBatch, () => false);
+      workerRuns.push({ ...result, remaining: expected.size });
+    }
+    const result = workerRuns.at(-1);
     if (result.complete && expected.size === 0) break;
-    if (expected.size > 0) {
+    if (expected.size > 0 && !continuationBurst) {
       await acknowledgeFixtureWakes(replica);
       let timerWake = false;
       // The backup timer scans 200 queue rows per pass. It can pass a
@@ -1178,6 +1209,7 @@ async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters,
       assert.ok(timerWake, 'Pending alerts must trigger another wake through the backup timer');
     }
   }
+  if (continuationBurst) assert.ok(immediateContinuations > 0);
   assert.equal(removalAlertSeen, Boolean(events));
   assert.equal(expected.size, 0, 'All retained recipients must receive their expected reservations');
   assert.deepEqual(ok(await as(queue, pushSender).reserve_native_push()), []);
@@ -1188,11 +1220,11 @@ async function exerciseNativeRosterBurst({ club, chat, queue, events, canisters,
     drainCycles: resourceBeforeDrain[name].cycles - resourcesAfter[name].cycles,
     memoryBytesAfter: resourcesAfter[name].memorySize,
   }]));
-  console.log(JSON.stringify({ scenario: events ? 'native-mixed-burst' : 'native-roster-burst',
+  console.log(JSON.stringify({ scenario: continuationBurst ? 'native-continuation-burst' : events ? 'native-mixed-burst' : 'native-roster-burst',
     teams: teamCount, players: teamCount * playersPerTeam,
     simultaneousTeamSendsPerWave: teamCount, encryptedMessages: teamCount * 2, settled: intended, withheldAfterRemoval: revoked.size,
     withheldAfterOptOut: optedOut.size, removalAlertSeen, platforms: totals, kinds, localDrainMs, workerRuns,
-    simulatedBackupWaitSeconds, resources },
+    immediateContinuations, simulatedBackupWaitSeconds, resources },
   (_, value) => typeof value === 'bigint' ? value.toString() : value));
 }
 

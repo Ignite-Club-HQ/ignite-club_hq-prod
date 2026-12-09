@@ -357,6 +357,11 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'request_native_push_continuation' : ActorMethod<
+    [],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'reserve_native_push' : ActorMethod<
     [],
     { 'Ok' : [] | [NativeReservation] } |

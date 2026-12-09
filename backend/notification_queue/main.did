@@ -505,6 +505,10 @@ type Main =
                                                Err: text;
                                                Ok;
                                              });
+   request_native_push_continuation: () -> (variant {
+                                              Err: text;
+                                              Ok;
+                                            });
    reserve_native_push: () ->
     (variant {
        Err: text;
