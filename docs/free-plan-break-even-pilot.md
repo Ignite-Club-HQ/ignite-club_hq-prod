@@ -2,11 +2,37 @@
 
 Start with Home on one approved native test build. Use the chat thread, media header and events schedule as separate measurement surfaces when each passes review. The app continues to show Ignite-managed advertising and sponsorship according to its existing settings. Historical `messages_page` counts contain mixed inbox, thread and media traffic. Use the new placement labels for later first-party reporting and keep those historical counts together.
 
+## Offline Home rehearsal
+
+Run the eligibility and banner lifecycle rehearsal alongside the cost calculator checks.
+
+```sh
+node --test scripts/free-plan-banner-rehearsal.test.mjs scripts/free-plan-pilot.test.mjs
+```
+
+The Android and iOS scenarios use synthetic eligibility decisions and an in-memory banner. The rehearsal checks that Home waits for a positive scoped decision, a late eligibility response cannot authorise a new visit, and a creative prepared for a previous visit cannot attach to the current one. It checks immediate removal after navigation, backgrounding, account changes or decision invalidation, removal at expiry, and one impression per banner. The adapter records the request, match and impression as separate events. Rehearsal sends no network requests and produces no earnings evidence.
+
+The rehearsal assumes preparation can complete without displaying a banner. The physical-device test must demonstrate that property with the selected native SDK, including requests in flight when consent or entitlement changes. It also needs to demonstrate immediate removal of a displayed banner and rejection of late callbacks. Treat each named install, platform and test unit as its own test result.
+
 ## Before requesting a test banner
 
 Use a signed build for the nominated test devices with Google test ad units. Restore an SDK compatible with the locked Capacitor version and verify the platform application IDs, SDK initialisation and app-ads.txt configuration. Show the banner in a measured slot with space for its actual size. Exercise the bottom navigation, keyboard, text scaling, rotation and accessibility on physical iOS and Android.
 
 The request path needs an authoritative, account-bound adult eligibility result, the current privacy and consent result, explicit permission for the platform and placement, and a fresh positive decision that the selected club is on the one-team Free plan. Paid teams, trials, unresolved entitlement, unknown age, child or supervised profiles and a missing consent result are ineligible. Re-evaluate the same account, club and placement immediately before a request and retire the slot on navigation, backgrounding or identity, profile or entitlement change. Drop callbacks from an old slot. Review the child, privacy and consent flows before the first eligible user is enrolled.
+
+## Physical-device acceptance
+
+Run these checks on iOS and Android with approved test accounts, a test-only unit and the signed, isolated candidate build. Use synthetic profiles for blocked age cases and keep account identifiers out of the acceptance record.
+
+| Scenario | Required result |
+| --- | --- |
+| Eligible adult opens Home with confirmed consent and one-team Free | One test request while the banner slot is visible. An SDK impression is recorded once when it arrives. A no-fill response leaves the slot empty. |
+| Paid or trial club, unresolved entitlement, age unknown, child or supervised profile, no consent, or unenrolled account | Zero requests for each case. |
+| Leave Home, hide the slot, background the app, or switch profiles or clubs while a request is in flight | The previous creative never appears in the new context. Returning to Home requires a fresh scoped decision. |
+| Withdraw consent or recheck entitlement while Home remains visible | Remove the banner immediately. Require a new positive decision before another request and ignore late impressions from the retired creative. |
+| Rotate, change text size, use assistive navigation and open the keyboard | The banner stays inside its reserved slot and remains clear of app controls and the system navigation area. |
+
+Retain the build commit and version, platform and OS, scenario outcome, and aggregate request, match and impression counts or screenshots with personal information removed.
 
 The existing first-party view timer does not measure foreground slot visibility or SDK impressions. Keep house ads, sponsors, eligible visits, visible seconds, SDK requests, matches, displayed impressions and publisher earnings separate. Count only foreground slot visibility. Never add player names, messages, birthdays, account identifiers or ad identifiers to the pilot export.
 
