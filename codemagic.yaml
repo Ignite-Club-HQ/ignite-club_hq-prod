@@ -53,13 +53,14 @@ workflows:
       java: 21
       groups:
         - supabase_prod
+      vars:
+        IGNITE_ADMOB_PLATFORM: android
     scripts:
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
       - name: Build live web app
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_PLATFORM=android
           admob_debug_default=off
           if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
           export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-$admob_debug_default}"
@@ -169,6 +170,8 @@ workflows:
       groups:
         - android_signing
         - supabase_prod
+      vars:
+        IGNITE_ADMOB_PLATFORM: android
     scripts:
       - name: Require successful production promotions for this commit
         script: node scripts/prod-publication-gate.mjs
@@ -177,7 +180,6 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_PLATFORM=android
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -372,13 +374,14 @@ workflows:
       cocoapods: default
       groups:
         - supabase_prod
+      vars:
+        IGNITE_ADMOB_PLATFORM: ios
     scripts:
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
       - name: Build live web app
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_PLATFORM=ios
           admob_debug_default=off
           if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
           export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-$admob_debug_default}"
@@ -484,6 +487,7 @@ workflows:
       groups:
         - supabase_prod
       vars:
+        IGNITE_ADMOB_PLATFORM: ios
         # Capacitor 8 scaffolds iOS with Swift Package Manager — no workspace.
         XCODE_PROJECT: App.xcodeproj
         XCODE_SCHEME: App
@@ -498,7 +502,6 @@ workflows:
       - name: Build live web app
         working_directory: frontend
         script: |
-          export IGNITE_ADMOB_PLATFORM=ios
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
