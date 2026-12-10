@@ -4,6 +4,8 @@ The website sells the Home, Schedule and Messages inbox placements as a network-
 
 The website order service is the authority for approval and billing. Deploy the updated `insights_domain` to the DEV app groups, then use the website's existing server-side ICP publishing identity with the DEV group targets. Instantiate the actors with `websiteAdBookingIdl` from [the publisher module](paid-ad-booking-publisher.mjs). Use the website's existing publishing retry mechanism, or persist the latest unpublished revision alongside the order and retry that revision on failure.
 
+The website implementation uses the same Candid contract and persists delivery revisions on the order. Follow the [website DEV configuration and verification procedure](https://github.com/Ignite-Club-HQ/ignite-club-hq-website-prod/blob/work/dev-website-paid-ad-events/docs/dev-paid-ad-bookings.md) for deployment.
+
 Call `publishWebsiteAdBooking(actors, order)` from the website backend after approval and whenever a paid period or takedown is committed. Supply the following from the committed order and payment provider.
 
 | Field | Source |
