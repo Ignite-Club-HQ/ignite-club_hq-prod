@@ -1,10 +1,16 @@
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSubscription, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
+import { getLiveClubSubscription, getLiveTeam, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
 import { fetchLiveCallerIapPro, liveHasAnyPro } from "@/live/features/proAccess";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 
+export type AdPlacementAccess = "free" | "pro" | "blocked";
 const subscriptionFlags = "is_pro,is_pro_football,admin_pro_override,admin_pro_football_override,is_trial";
+type Subscription = NonNullable<Parameters<typeof liveHasAnyPro>[0]> & { is_trial?: boolean | null };
+
+function isProSubscription(subscription: Subscription | null | undefined) {
+  return !!subscription?.is_trial || liveHasAnyPro(subscription);
+}
 
 async function getLegacyMembership(account: string) {
   const roles = await supabase.from("user_roles").select("club_id,team_id").eq("user_id", account);
@@ -20,51 +26,60 @@ async function getLegacyMembership(account: string) {
   return [...clubIds];
 }
 
-async function confirmLegacyFreeClub(account: string, clubId: string) {
-  const [membership, club, teams] = await Promise.all([
-    getLegacyMembership(account),
+async function readLegacyClubAdAccess(account: string, clubId: string, teamId: string | null, clubIds?: string[]): Promise<AdPlacementAccess> {
+  if (!(clubIds ?? await getLegacyMembership(account)).includes(clubId)) return "blocked";
+  const activeTeams = supabase.from("teams").select("id,is_pro").eq("club_id", clubId)
+    .eq("lifecycle_status", "active").eq("is_archived", false).eq("is_shell", false).is("deleted_at", null);
+  const [club, teams] = await Promise.all([
     supabase.from("club_subscriptions").select(subscriptionFlags).eq("club_id", clubId).maybeSingle(),
-    supabase.from("teams").select("id,is_pro").eq("club_id", clubId)
-      .eq("lifecycle_status", "active").eq("is_archived", false).eq("is_shell", false).is("deleted_at", null),
+    teamId ? activeTeams.eq("id", teamId) : activeTeams,
   ]);
   if (club.error) throw club.error;
   if (teams.error) throw teams.error;
-  if (!membership.includes(clubId) || liveHasAnyPro(club.data) || club.data?.is_trial
-    || teams.data.some((team) => team.is_pro)) return false;
-  if (teams.data.length === 0) return true;
+  if (teamId && !teams.data.some(team => team.id === teamId)) return "blocked";
+  if (isProSubscription(club.data)) return "pro";
+  // A mixed club feed must stay ad-free without granting club-level sponsorship for Team Pro.
+  const paidTeamAccess = teamId ? "pro" : "blocked";
+  if (teams.data.some(team => team.is_pro)) return paidTeamAccess;
+  if (!teams.data.length) return "free";
   const subscriptions = await supabase.from("team_subscriptions").select(subscriptionFlags)
     .in("team_id", teams.data.map((team) => team.id));
   if (subscriptions.error) throw subscriptions.error;
-  return subscriptions.data.every((sub) => !sub.is_trial && !liveHasAnyPro(sub));
+  return subscriptions.data.some(isProSubscription) ? paidTeamAccess : "free";
 }
 
-async function confirmFreeClub(account: string, clubId: string) {
+async function readClubAdAccess(account: string, clubId: string, teamId: string | null, clubIds?: string[]): Promise<AdPlacementAccess> {
   return withFeatureBackend("membership", {
-    supabase: () => confirmLegacyFreeClub(account, clubId),
+    supabase: () => readLegacyClubAdAccess(account, clubId, teamId, clubIds),
     icp: async (ctx) => {
-      if (ctx.identity.getPrincipal().toText() !== account) return false;
+      if (ctx.identity.getPrincipal().toText() !== account) return "blocked";
       const [club, teams, roles] = await Promise.all([
         getLiveClubSubscription(ctx, clubId),
-        listLiveTeams(ctx, clubId),
+        teamId ? getLiveTeam(ctx, teamId) : listLiveTeams(ctx, clubId),
         getLiveMyRoleGrants(ctx),
       ]);
-      if (club && (club.plan !== "free" || club.is_trial || liveHasAnyPro(club))) return false;
-      const activeTeams = teams.filter((team) => team.is_active && !team.archived
-        && !team.is_shell && team.deleted_at_ms.length === 0);
-      if (!roles.some((role) => role.club[0] === clubId || activeTeams.some((team) => team.id === role.team[0]))) {
-        return false;
+      const activeTeams = teams.filter(team => team.club_id === clubId && team.is_active
+        && !team.archived && !team.is_shell && team.deleted_at_ms.length === 0);
+      if (teamId && !activeTeams.some(team => team.id === teamId)) return "blocked";
+      if (!roles.some(role => role.club[0] === clubId || activeTeams.some(team => team.id === role.team[0]))) {
+        return "blocked";
       }
+      if (isProSubscription(club) || (club && club.plan !== "free")) return "pro";
       const [iap, subscriptions] = await Promise.all([
         fetchLiveCallerIapPro(ctx),
         Promise.all(activeTeams.map((team) => getLiveTeamSubscription(ctx, team.id))),
       ]);
-      return !iap && subscriptions.every((sub) => !sub?.is_trial && !liveHasAnyPro(sub));
+      if (iap) return "pro";
+      if (subscriptions.some(isProSubscription)) return teamId ? "pro" : "blocked";
+      return "free";
     },
   }, { clubId });
 }
 
-export async function confirmAdMobFreeScope(account: string, clubId: string | null): Promise<boolean> {
-  if (clubId) return confirmFreeClub(account, clubId);
+/** Only known Free contexts can serve a commercial ad. Mixed club feeds must protect all represented clubs. */
+export async function readAdPlacementAccess(account: string, clubId: string | null, teamId: string | null = null): Promise<AdPlacementAccess> {
+  if (clubId) return readClubAdAccess(account, clubId, teamId);
+  if (teamId) return "blocked";
 
   const clubs = await withFeatureBackend("membership", {
     supabase: () => getLegacyMembership(account),
@@ -75,7 +90,8 @@ export async function confirmAdMobFreeScope(account: string, clubId: string | nu
       return [...new Set(roles.flatMap((role) => role.club))];
     },
   }, { shared: "person" });
-  if (!clubs.length) return false;
-  const results = await Promise.all(clubs.map((id) => confirmFreeClub(account, id)));
-  return results.every(Boolean);
+  if (!clubs.length) return "blocked";
+  const results = await Promise.all(clubs.map(id => readClubAdAccess(account, id, null, clubs)));
+  if (results.includes("pro")) return "pro";
+  return results.every(access => access === "free") ? "free" : "blocked";
 }

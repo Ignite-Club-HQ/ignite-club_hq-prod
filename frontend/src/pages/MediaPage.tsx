@@ -575,6 +575,7 @@ function SupabaseMediaPage() {
     setIsCacheStale(isStale);
   }, [isIcpMode, selectedClubFilter]);
   const selectedTeamFilter = selectedTeamId !== "all" ? selectedTeamId : null;
+  const adClubId = scopedClubFilterId ?? availableTeams?.find(team => team.id === selectedTeamFilter)?.club_id ?? null;
   const dateFromKey = dateRange.from ? startOfDay(dateRange.from).toISOString() : null;
   const dateToKey = dateRange.to ? endOfDay(dateRange.to).toISOString() : null;
   const cardPhotoIdsKey = cardPhotoIds?.join(",") ?? "";
@@ -1318,7 +1319,7 @@ function SupabaseMediaPage() {
             must occupy the same space here or the swap reflows the feed. */}
         <div className="max-w-lg mx-auto">
           <MediaHeaderSponsorStrip
-            clubId={activeClubFilter ?? (userRoles?.find(r => r.club_id)?.club_id as string | undefined) ?? null}
+            clubId={adClubId} teamId={selectedTeamFilter}
           />
         </div>
         <FreeMediaUsageMeter clubId={scopedClubFilterId ?? null} />
@@ -1418,7 +1419,7 @@ function SupabaseMediaPage() {
       {/* Header sponsor / ad strip — Pro: any club with media_header_sponsors_enabled (default off). Free: app ads only. */}
       <div className="max-w-lg mx-auto">
         <MediaHeaderSponsorStrip
-          clubId={activeClubFilter ?? (userRoles?.find(r => r.club_id)?.club_id as string | undefined) ?? null}
+          clubId={adClubId} teamId={selectedTeamFilter}
         />
       </div>
 
@@ -1750,7 +1751,7 @@ function SupabaseMediaPage() {
                 </div>
               </Card>
               {(index + 1) % 8 === 0 && (
-                <MediaSponsorTile seed={Math.floor(index / 8)} clubId={scopedClubFilterId} />
+                <MediaSponsorTile seed={Math.floor(index / 8)} clubId={adClubId} teamId={selectedTeamFilter} aggregate={!adClubId} />
               )}
               </Fragment>
             );

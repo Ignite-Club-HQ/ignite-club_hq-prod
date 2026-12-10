@@ -866,6 +866,9 @@ export function IcpMediaFeedPage() {
   }, [commentPost, feedQuery.data?.posts, commentsQuery.data, pendingComments, principal, profile?.display_name, profile?.avatar_url]);
 
   const options = feedQuery.data?.options;
+  const adTeamId = selectedTeamId !== "all" && !selectedTeamId.startsWith("ml:") ? selectedTeamId : null;
+  const adClubId = effectiveClubId !== "all" ? effectiveClubId
+    : options?.teams.find(team => team.id === adTeamId)?.club_id ?? null;
   const filterTeams = options?.teams.filter(team => options.memberTeamIds?.includes(team.id) &&
     (effectiveClubId === "all" || team.club_id === effectiveClubId)) ?? [];
   const filterMiniLeagues = options?.miniLeagues.filter(league => effectiveClubId === "all" || league.club_id === effectiveClubId) ?? [];
@@ -947,7 +950,7 @@ export function IcpMediaFeedPage() {
         </div>
       </div>
       <div className="max-w-lg mx-auto">
-        <MediaHeaderSponsorStrip clubId={selectedClubId !== "all" ? selectedClubId : undefined} />
+        <MediaHeaderSponsorStrip clubId={adClubId} teamId={adTeamId} />
       </div>
 
       <main className="mx-auto w-full max-w-lg flex-1">
@@ -1017,7 +1020,7 @@ export function IcpMediaFeedPage() {
                 onLongPress={startLongPress} onCancelPress={cancelLongPress} onPhoto={openPostLightbox} />
               {(index + 1) % 8 === 0 && (
                 <div className="mt-6">
-                  <MediaSponsorTile seed={index} clubId={post.clubId} />
+                  <MediaSponsorTile seed={index} clubId={post.clubId} teamId={adTeamId} aggregate={!adClubId} />
                 </div>
               )}
             </div>
