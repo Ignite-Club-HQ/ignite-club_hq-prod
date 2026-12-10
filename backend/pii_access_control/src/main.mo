@@ -1527,7 +1527,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // A trusted device may reuse a protected local key only after an
   // authoritative membership read. This path never derives or returns a key.
   public shared ({ caller }) func read_dev_cached_pii_audience_access(kind : Text, scope : Text) : async Bool {
-    if (not isDevCostPilotAuthority() or caller.isAnonymous() or scope == "" or scope.size() > 512) return false;
+    if (not piiRecoveryEnabled() or caller.isAnonymous() or scope == "" or scope.size() > 512) return false;
     if (not removalReceiver.enter(caller)) return false;
     try {
       await admitAccount(caller);
@@ -1598,7 +1598,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Opaque copies are account-owned and confer no access. A read and a write
   // both recheck the exact original audience on its owning PII authority.
   public shared ({ caller }) func read_dev_pii_recovery_wrap(scope : PiiRecoveryWraps.Scope, proof : ?PiiRecoveryNameProof) : async { #Ok : ?Blob; #Err : Text } {
-    if (not isDevCostPilotAuthority() or caller.isAnonymous() or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
+    if (not piiRecoveryEnabled() or caller.isAnonymous() or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
       return #Err("PII recovery unavailable");
     try {
       await admitAccount(caller);
@@ -1610,7 +1610,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func save_dev_pii_recovery_wrap(scope : PiiRecoveryWraps.Scope, proof : ?PiiRecoveryNameProof, ciphertext : Blob) : async { #Ok; #Err : Text } {
-    if (not isDevCostPilotAuthority() or caller.isAnonymous() or ciphertext.size() != PiiRecoveryWraps.ciphertextSize or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
+    if (not piiRecoveryEnabled() or caller.isAnonymous() or ciphertext.size() != PiiRecoveryWraps.ciphertextSize or not PiiRecoveryWraps.valid(scope) or not removalReceiver.enter(caller))
       return #Err("PII recovery unavailable");
     try {
       await admitAccount(caller);
@@ -1730,6 +1730,13 @@ persistent actor class Main(governorInit : Principal) = this {
   transient let threadVetKeysEnabled = dmMessagingAuthority != null and (if (prodDm)
     Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_PROD") == ?"1"
     else Runtime.envVar<system>("IGNITE_CHAT_VETKEYS_DEV") == ?"1");
+  transient let prodPiiRecoveryEnabled = prodDm and threadVetKeysEnabled and
+    Runtime.envVar<system>("IGNITE_PII_RECOVERY_PROD") == ?"1";
+  func piiRecoveryEnabled() : Bool { isDevCostPilotAuthority() or prodPiiRecoveryEnabled };
+  func piiRecoveryRootEnabled() : Bool {
+    isDevAccountUnlockAuthority() or
+      (prodPiiRecoveryEnabled and Principal.fromActor(this) == OpenCloudDmAuthorities.prodRecoveryRoot())
+  };
   var dev_thread_recovery_wraps : Map.Map<Principal, [(Text, Blob)]>;
 
   public shared ({ caller }) func get_thread_vetkey_public_key() : async { #Ok : Blob; #Err : Text } {
@@ -1762,7 +1769,8 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func read_thread_key_copy(authority : Principal, id : Text, epoch : Nat64) : async { #Ok : ?Blob; #Err : Text } {
-    if (prodDm or not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or not removalReceiver.enter(caller))
+    if (prodDm and not prodPiiRecoveryEnabled) return #Err("Thread key recovery disabled");
+    if (not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or not removalReceiver.enter(caller))
       return #Err("Thread key copy access denied");
     try {
       let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
@@ -1776,7 +1784,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func save_thread_key_copy(authority : Principal, id : Text, epoch : Nat64, ciphertext : Blob) : async { #Ok; #Err : Text } {
-    if (prodDm or not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or
+    if ((prodDm and not prodPiiRecoveryEnabled) or not threadVetKeysEnabled or dmMessagingAuthority != ?authority or caller.isAnonymous() or
         ciphertext.size() != 84 or not removalReceiver.enter(caller)) return #Err("Thread key copy access denied");
     try {
       let ?input = ThreadVetKeys.input(authority, id, epoch) else return #Err("Invalid encrypted thread scope");
@@ -1830,10 +1838,11 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func dmSignInContext() : Blob = "ignite-opencloud-dev-dm-sign-in-v1";
 
-  func piiRecoveryContext() : Blob = "ignite-opencloud-dev-pii-recovery-v1";
+  func piiRecoveryContext() : Blob =
+    if (prodDm) "ignite-opencloud-prod-pii-recovery-v1" else "ignite-opencloud-dev-pii-recovery-v1";
 
   public shared ({ caller }) func get_dev_pii_recovery_public_key() : async { #Ok : Blob; #Err : Text } {
-    if (not isDevAccountUnlockAuthority() or caller.isAnonymous()) return #Err("PII recovery unavailable");
+    if (not piiRecoveryRootEnabled() or caller.isAnonymous()) return #Err("PII recovery unavailable");
     try {
       await admitAccount(caller);
       let key = await encryptionPublicKey<system>(null, piiRecoveryContext(), vetkdKeyId<system>());
@@ -1845,7 +1854,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // The transport can request only the authenticated caller's PII recovery
   // key. Conversation wrapping keys use a separate derivation context.
   public shared ({ caller }) func get_dev_pii_recovery_vetkey(transport : Blob) : async { #Ok : Blob; #Err : Text } {
-    if (not isDevAccountUnlockAuthority() or caller.isAnonymous() or transport.size() != 48 or not removalReceiver.enter(caller))
+    if (not piiRecoveryRootEnabled() or caller.isAnonymous() or transport.size() != 48 or not removalReceiver.enter(caller))
       return #Err("PII recovery unavailable");
     try {
       await admitAccount(caller);

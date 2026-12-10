@@ -8,7 +8,8 @@ import { connectLivePiiAccessControl } from './domains';
 import type { FeatureBackendContext } from './featureRouter';
 import { candidOpt, unwrapCandid, type ActorCalls } from './features/candid';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
-import { opencloudEnvironment } from './opencloudEnvironment';
+import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from './opencloudEnvironment';
+import { baseProdPii, isAutomaticProdTarget } from './chatAuthorities';
 
 const recoveryRelay = 'ekzhk-jaaaa-aaac5-aadya-cai';
 const domain = 'ignite-opencloud-dev-pii-recovery-wrap-v1';
@@ -18,7 +19,7 @@ const wrapSize = 84; // The vetted SDK's versioned AES-GCM envelope for 48 key b
 
 type WrapActor = ActorCalls<_SERVICE, 'read_dev_pii_recovery_wrap' | 'save_dev_pii_recovery_wrap'>;
 type Identity = FeatureBackendContext['identity'];
-let roots = new WeakMap<Identity, Promise<AccountWrappingKey>>();
+let roots = new WeakMap<Identity, Map<string, Promise<AccountWrappingKey>>>();
 onPrivateProfileSessionRetired(() => { roots = new WeakMap(); });
 
 function withDeadline<T>(work: Promise<T>): Promise<T> {
@@ -32,26 +33,44 @@ function withDeadline<T>(work: Promise<T>): Promise<T> {
 }
 
 /** Shared PII root for native recovery and the DEV versioned format. */
-export function getDevPiiWrappingKey(ctx: FeatureBackendContext) {
+function devRecoveryAuthority(ctx: FeatureBackendContext): string | undefined {
   if (opencloudEnvironment() !== 'opencloud-dev' || ctx.target.host !== 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net' ||
       ctx.target.canisterIds.identity_access !== 'h5lly-yyaaa-aaac5-aadqq-cai' ||
       !knownRelays.has(ctx.target.canisterIds.pii_access_control) || ctx.identity.getPrincipal().isAnonymous()) {
-    throw new Error('PII recovery authority unavailable');
+    return undefined;
   }
-  const slot = devNativeVetKeySlot(ctx.identity, ctx.target, recoveryRelay, { kind: 'pii-recovery' });
-  const promise = roots.get(ctx.identity);
+  return recoveryRelay;
+}
+
+export function piiRecoveryAuthority(ctx: FeatureBackendContext) {
+  return prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target) && !ctx.identity.getPrincipal().isAnonymous()
+    ? baseProdPii : devRecoveryAuthority(ctx);
+}
+
+export function getDevPiiWrappingKey(ctx: FeatureBackendContext) {
+  if (!devRecoveryAuthority(ctx)) throw new Error('DEV PII recovery authority unavailable');
+  return getPiiWrappingKey(ctx);
+}
+
+export function getPiiWrappingKey(ctx: FeatureBackendContext) {
+  const rootRelay = piiRecoveryAuthority(ctx);
+  if (!rootRelay) throw new Error('PII recovery authority unavailable');
+  const slot = devNativeVetKeySlot(ctx.identity, ctx.target, rootRelay, { kind: 'pii-recovery' });
+  const activeRoots = roots.get(ctx.identity) ?? new Map<string, Promise<AccountWrappingKey>>();
+  roots.set(ctx.identity, activeRoots);
+  const promise = activeRoots.get(rootRelay);
   if (promise) return promise;
   const pending = connectLivePiiAccessControl({
-    ...ctx.target, canisterIds: { ...ctx.target.canisterIds, pii_access_control: recoveryRelay },
+    ...ctx.target, canisterIds: { ...ctx.target.canisterIds, pii_access_control: rootRelay },
   }, ctx.identity).then(({ actor, canisterId }) => {
-    if (canisterId.toText() !== recoveryRelay) throw new Error('PII recovery authority changed');
+    if (canisterId.toText() !== rootRelay) throw new Error('PII recovery authority changed');
     return new AccountWrappingKey({
       publicKey: () => actor.get_dev_pii_recovery_public_key(),
       derive: transport => actor.get_dev_pii_recovery_vetkey(transport),
     }, ctx.identity.getPrincipal(), 'PII recovery', slot);
   });
-  roots.set(ctx.identity, pending);
-  void pending.catch(() => { if (roots.get(ctx.identity) === pending) roots.delete(ctx.identity); });
+  activeRoots.set(rootRelay, pending);
+  void pending.catch(() => { if (activeRoots.get(rootRelay) === pending) activeRoots.delete(rootRelay); });
   return pending;
 }
 
@@ -61,18 +80,20 @@ export function devPiiRecovery(
   ctx: FeatureBackendContext, relay: string, actor: WrapActor, scope: Scope, input: Uint8Array,
   verification: () => Promise<DerivedPublicKey>, proof?: PiiRecoveryNameProof,
 ) {
-  if (!knownRelays.has(relay) || ctx.target.canisterIds.pii_access_control !== relay) return undefined;
-  const slot = devNativeVetKeySlot(ctx.identity, ctx.target, recoveryRelay, { kind: 'pii-recovery' });
+  const rootRelay = piiRecoveryAuthority(ctx);
+  if (!rootRelay || ctx.target.canisterIds.pii_access_control !== relay) return undefined;
+  const slot = devNativeVetKeySlot(ctx.identity, ctx.target, rootRelay, { kind: 'pii-recovery' });
   if (!slot) return undefined;
   const active = capturePrivateProfileSession();
   const owner = ctx.identity.getPrincipal().toText();
-  const data = JSON.stringify([ctx.target.host, recoveryRelay, relay, owner, Array.from(input)]);
+  const wrapDomain = rootRelay === baseProdPii ? 'ignite-opencloud-prod-pii-recovery-wrap-v1' : domain;
+  const data = JSON.stringify([ctx.target.host, rootRelay, relay, owner, Array.from(input)]);
   let available = false;
 
   async function keyMaterial() {
     await slot.assertActive?.();
     active();
-    const root = await getDevPiiWrappingKey(ctx);
+    const root = await getPiiWrappingKey(ctx);
     const material = await (await root.unlock()).asDerivedKeyMaterial();
     active();
     return material;
@@ -88,7 +109,7 @@ export function devPiiRecovery(
         const ciphertext = Uint8Array.from(rows[0]);
         if (ciphertext.length !== wrapSize) return undefined;
         const [material, verifier] = await Promise.all([keyMaterial(), verification()]);
-        const bytes = await material.decryptMessage(ciphertext, domain, data);
+        const bytes = await material.decryptMessage(ciphertext, wrapDomain, data);
         try {
           await slot.assertActive?.();
           active();
@@ -104,7 +125,7 @@ export function devPiiRecovery(
         const material = await keyMaterial();
         const bytes = Uint8Array.from(key.serialize());
         let ciphertext: Uint8Array;
-        try { ciphertext = await material.encryptMessage(bytes, domain, data); }
+        try { ciphertext = await material.encryptMessage(bytes, wrapDomain, data); }
         finally { bytes.fill(0); }
         await slot.assertActive?.();
         active();

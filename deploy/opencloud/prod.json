@@ -5,7 +5,8 @@
   "branch": "prod",
   "activation": {
     "threadVetKeys": true,
-    "chatKeyReuse": true
+    "chatKeyReuse": true,
+    "vetKeyRecovery": true
   },
   "networkKind": "cloud_engine",
   "commissioningMode": "existing-accounts-admission-only",

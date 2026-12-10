@@ -5,8 +5,8 @@ import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
 import type { ChatRecord, ThreadReadMode } from "../threadEncryption";
-import { isAutomaticDevTarget } from "../chatAuthorities";
-import { opencloudEnvironment } from "../opencloudEnvironment";
+import { isAutomaticDevTarget, isAutomaticProdTarget } from "../chatAuthorities";
+import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "../opencloudEnvironment";
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
@@ -283,7 +283,8 @@ export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, co
   if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
   const ref = threadPreviewRef(ctx, message);
-  const mode = opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target)
+  const mode = (opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target))
+    || (prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target))
     ? "device-preview" : "open";
   return {
     message: { ...message, body: "" },

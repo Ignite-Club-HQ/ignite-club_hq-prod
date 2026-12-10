@@ -19,6 +19,7 @@ import { idlFactory as eventsIdl } from "../src/lab/bindings/events_domain/decla
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
 const prod = process.argv.includes("--prod");
+const prodRecovery = prod && process.argv.includes("--prod-recovery");
 const prodNative = prod && readFileSync(join(root, 'backend/notification_queue/src/main.mo'), 'utf8')
   .includes('transient let openCloudProdNativeQueue');
 const continuationBurst = process.argv.includes('--native-continuation-burst');
@@ -264,6 +265,7 @@ async function run() {
   await replica.updateCanisterSettings({ ...owner, canisterId: unknownId, environmentVariables: chatEnv });
   await replica.updateCanisterSettings({ ...owner, canisterId: piiId, environmentVariables: [
     ...common, chatFeature, env("IGNITE_DM_MESSAGING_AUTHORITY", messagingId.toText()), env("VETKD_KEY_NAME", "key_1"),
+    ...(prodRecovery ? [env("IGNITE_PII_RECOVERY_PROD", "1")] : []),
   ] });
 
   await replica.updateCanisterSettings({ ...owner, canisterId: queueId, environmentVariables: prod ? common : [...common, chatFeature] });
@@ -321,6 +323,8 @@ async function run() {
     assert.equal(await fixture.fixture_retired_dm_rows(), 3n, "PROD leaves legacy ciphertext and backups untouched");
     denied(await as(chat, alice).send_message(conversation, "New DM rejects plaintext", "plain", [], []));
     denied(await as(pii, alice).get_dm_sign_in_public_key());
+    denied(await as(pii, Principal.anonymous()).get_dev_pii_recovery_public_key());
+    denied(await as(pii, alice).get_account_unlock_verification_key());
     const publicKey = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dm_vetkey_public_key())));
     async function keyFor(participant) {
       const transport = TransportSecretKey.random();
@@ -349,6 +353,32 @@ async function run() {
     assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), false);
     assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), false);
     ok(await as(chat, bob).unblock_user(alice));
+    if (prodRecovery) {
+      // Use the disposable membership receiver to exercise PROD photo access.
+      ok(await as(pii, governor).set_club_domain_canister(identityId));
+      const photoScope = { club_photo: "recovery-fixture" };
+      assert.equal(await as(pii, alice).read_dev_cached_pii_audience_access("club_media", photoScope.club_photo), true);
+      assert.equal(await as(pii, outsider).read_dev_cached_pii_audience_access("club_media", photoScope.club_photo), false);
+      const rootPublic = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_dev_pii_recovery_public_key())));
+      const rootTransport = TransportSecretKey.random();
+      const rootCipher = ok(await as(pii, alice).get_dev_pii_recovery_vetkey(rootTransport.publicKeyBytes()));
+      const rootKey = EncryptedVetKey.deserialize(Uint8Array.from(rootCipher)).decryptAndVerify(
+        rootTransport, rootPublic, encoder.encode(alice.toText() + "\u001f1"),
+      );
+      const photoTransport = TransportSecretKey.random();
+      const photoPublic = DerivedPublicKey.deserialize(Uint8Array.from(await as(pii, alice).pii_vetkey_verification_key()));
+      const photoCipher = ok(await as(pii, alice).get_club_media_vetkey(photoScope.club_photo, photoTransport.publicKeyBytes()));
+      const photoKey = EncryptedVetKey.deserialize(Uint8Array.from(photoCipher)).decryptAndVerify(
+        photoTransport, photoPublic, encoder.encode("clubmedia:recovery-fixture\u001fblob"),
+      );
+      const material = await rootKey.asDerivedKeyMaterial();
+      const domain = "ignite-opencloud-prod-pii-recovery-wrap-v1";
+      const copy = await material.encryptMessage(photoKey.serialize(), domain, photoScope.club_photo);
+      ok(await as(pii, alice).save_dev_pii_recovery_wrap(photoScope, [], copy));
+      denied(await as(pii, outsider).save_dev_pii_recovery_wrap(photoScope, [], copy));
+      const [storedPhotoCopy] = ok(await as(pii, alice).read_dev_pii_recovery_wrap(photoScope, []));
+      assert.deepEqual(await material.decryptMessage(Uint8Array.from(storedPhotoCopy), domain, photoScope.club_photo), photoKey.serialize());
+    }
     console.log("PASS: disposable PROD pins, encrypted participant round trip, plaintext and nonparticipant denial, and retained legacy history");
   }
   const today = BigInt(Math.floor((await replica.getTime()) / 86_400_000));
@@ -503,9 +533,18 @@ async function run() {
       denied(await as(pii, bob).get_thread_vetkey(unknownId, thread, epoch, TransportSecretKey.random().publicKeyBytes()));
       denied(await as(pii, bob).get_thread_vetkey(messagingId, thread, epoch + 1n, TransportSecretKey.random().publicKeyBytes()));
     }
-    const root = await bobKey.asDerivedKeyMaterial();
+    let root = await bobKey.asDerivedKeyMaterial();
+    if (prodRecovery) {
+      const publicKey = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, bob).get_dev_pii_recovery_public_key())));
+      const transport = TransportSecretKey.random();
+      const encrypted = ok(await as(pii, bob).get_dev_pii_recovery_vetkey(transport.publicKeyBytes()));
+      const rootKey = EncryptedVetKey.deserialize(Uint8Array.from(encrypted)).decryptAndVerify(
+        transport, publicKey, encoder.encode(bob.toText() + "\u001f1"),
+      );
+      root = await rootKey.asDerivedKeyMaterial();
+    }
     const wrap = await root.encryptMessage(bobKey.serialize(), "fixture-wrap", thread);
-    if (prod) {
+    if (prod && !prodRecovery) {
       denied(await as(pii, bob).save_thread_key_copy(messagingId, thread, epoch, wrap));
       denied(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
     } else {
@@ -513,6 +552,10 @@ async function run() {
       const [saved] = ok(await as(pii, bob).read_thread_key_copy(messagingId, thread, epoch));
       assert.deepEqual(await root.decryptMessage(Uint8Array.from(saved), "fixture-wrap", thread), bobKey.serialize());
       assert.deepEqual(ok(await as(pii, alice).read_thread_key_copy(messagingId, thread, epoch)), []);
+      if (prodRecovery) {
+        denied(await as(pii, bob).read_thread_key_copy(unknownId, thread, epoch));
+        if (thread !== broadcastThread) denied(await as(pii, outsider).save_thread_key_copy(messagingId, thread, epoch, wrap));
+      }
     }
   }
   const pollMarker = "sealed:fixture-poll";
@@ -570,7 +613,9 @@ async function run() {
   denied(await as(pii, alice).get_thread_vetkey(messagingId, groupThread, 1n, TransportSecretKey.random().publicKeyBytes()));
 
   if (prod) {
-    console.log("PASS: PROD shared chat encryption, scheduling, member-only keys, revocation and portable-key copy denial");
+    console.log(prodRecovery
+      ? "PASS: PROD shared-chat recovery, account root, group isolation and removal"
+      : "PASS: PROD shared chat encryption, scheduling, member-only keys, revocation and portable-key copy denial");
     return;
   }
 
