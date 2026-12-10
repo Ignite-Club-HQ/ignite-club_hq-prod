@@ -15,7 +15,8 @@ vi.mock("@/live/domains", () => ({
 vi.mock("@/live/targetRegistry", () => ({
   getActiveIcpTarget: () => ({ host: "https://dev.test", canisterIds: { insights_domain: "dev-ads" } }),
 }));
-vi.mock("@/lib/adMobFreeClub", () => ({ confirmAdMobFreeScope: mocks.confirm }));
+vi.mock("@/lib/adMobFreeClub", () => ({ readAdPlacementAccess: mocks.confirm }));
+vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => "icp" }));
 vi.mock("@/hooks/useAdAnalytics", () => ({
   useAdAnalytics: () => ({ trackView: vi.fn(), trackClick: vi.fn() }),
 }));
@@ -40,11 +41,13 @@ function creative(placements: string[], end = Date.now() + 60_000) {
   };
 }
 
-function renderSlot(placement: "home" | "schedule" | "messages", seed?: ReturnType<typeof creative>) {
+const accessKey = ["ad-placement-access", "member", "club", null, "icp"];
+
+function renderSlot(placement: "home" | "schedule" | "messages", seed?: ReturnType<typeof creative>, access = "free") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(accessKey, access);
   if (seed) {
     client.setQueryData(["website-ad-bookings", "https://dev.test", "dev-ads"], { enabled: true, ads: [seed] });
-    client.setQueryData(["admob-access", "member", "club"], Date.now() + 60_000);
   }
   render(
     <QueryClientProvider client={client}>
@@ -57,7 +60,7 @@ function renderSlot(placement: "home" | "schedule" | "messages", seed?: ReturnTy
 describe("website ad slots", () => {
   beforeEach(() => {
     mocks.list.mockReset();
-    mocks.confirm.mockResolvedValue(true);
+    mocks.confirm.mockResolvedValue("free");
     mocks.privacy.mockReturnValue({ config: { mode: "test" } });
   });
 
@@ -85,13 +88,25 @@ describe("website ad slots", () => {
     expect(screen.queryByText("House advert")).not.toBeInTheDocument();
   });
 
-  it("withholds the paid banner when Free membership is unconfirmed", async () => {
-    mocks.confirm.mockResolvedValue(false);
-    mocks.list.mockResolvedValue({ enabled: true, ads: [creative(["home"])] });
-    renderSlot("home");
-    // AdMob rechecks Free membership and consent in its own component.
-    expect(await screen.findByText("AdMob fallback")).toBeInTheDocument();
+  it.each(["pro", "blocked"])("withholds every commercial fallback in a %s context", access => {
+    renderSlot("home", creative(["home"]), access);
+    expect(mocks.list).not.toHaveBeenCalled();
     expect(screen.queryByText("Sports Store")).not.toBeInTheDocument();
+    expect(screen.queryByText("AdMob fallback")).not.toBeInTheDocument();
+    expect(screen.queryByText("House advert")).not.toBeInTheDocument();
+  });
+
+  it("hides an already displayed booking during an entitlement change", async () => {
+    vi.useFakeTimers();
+    mocks.confirm.mockReturnValue(new Promise(() => undefined));
+    const client = renderSlot("home", creative(["home"]));
+    expect(screen.getByText("Sports Store")).toBeInTheDocument();
+    await act(async () => {
+      void client.resetQueries({ queryKey: ["ad-placement-access"] });
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(screen.queryByText("Sports Store")).not.toBeInTheDocument();
+    expect(screen.queryByText("AdMob fallback")).not.toBeInTheDocument();
   });
 
   it("removes an open paid banner at its paid-through boundary", async () => {

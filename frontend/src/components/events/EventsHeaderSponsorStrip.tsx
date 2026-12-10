@@ -1,10 +1,11 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSettings, getLiveClubSubscription, listLiveSponsors } from "@/live/features/club";
+import { getLiveClubSettings, listLiveSponsors } from "@/live/features/club";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
 import { useAuth } from "@/hooks/useAuth";
@@ -78,9 +79,11 @@ interface AppAdLite {
  */
 export function EventsHeaderSponsorStrip({
   activeClubFilter,
+  teamId,
   detail = false,
 }: {
   activeClubFilter: string | null | undefined;
+  teamId?: string | null;
   detail?: boolean;
 }) {
   const { user } = useAuth();
@@ -154,33 +157,15 @@ export function EventsHeaderSponsorStrip({
     setDismissed(true);
   };
 
-  const { data: isProClub, isSuccess: isProClubOk } = useQuery({
-    queryKey: ["club-is-pro", clubId],
-    enabled: !!clubId,
-    staleTime: 5 * 60_000,
-    queryFn: async () => {
-      return withFeatureBackend("membership", {
-        supabase: async () => {
-          const { data } = await supabase
-            .from("club_subscriptions")
-            .select("is_pro")
-            .eq("club_id", clubId!)
-            .eq("is_pro", true)
-            .limit(1)
-            .maybeSingle();
-          return !!data?.is_pro;
-        },
-        icp: async (ctx) => {
-          const sub = await getLiveClubSubscription(ctx, clubId!);
-          return !!sub?.is_pro;
-        },
-      }, { clubId: clubId! });
-    },
-  });
+
+
+  const access = useAdPlacementAccess(user?.id, clubId, teamId, !!clubId);
+  const combinedAccess = useAdPlacementAccess(user?.id, null, null, !activeClubFilter && access === "free");
+  const commercialAllowed = access === "free" && (!!activeClubFilter || combinedAccess === "free");
 
   const { data: sponsors = [], isSuccess: sponsorsOk } = useQuery({
     queryKey: ["events-header-sponsors", clubId],
-    enabled: !!clubId && isProClub === true,
+    enabled: !!clubId && access === "pro",
     staleTime: 5 * 60_000,
     queryFn: async () => {
       return withFeatureBackend("membership", {
@@ -212,7 +197,7 @@ export function EventsHeaderSponsorStrip({
 
   const { data: placementSettings, isSuccess: placementOk } = useQuery({
     queryKey: ["app-ad-settings", "events"],
-    enabled: !!clubId && isProClub === false,
+    enabled: !!clubId && commercialAllowed,
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -234,7 +219,7 @@ export function EventsHeaderSponsorStrip({
 
   const { data: appAds = [], isSuccess: appAdsOk } = useQuery({
     queryKey: ["events-header-app-ads"],
-    enabled: !!clubId && isProClub === false && freePlacementEnabled,
+    enabled: !!clubId && commercialAllowed && freePlacementEnabled,
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -261,8 +246,8 @@ export function EventsHeaderSponsorStrip({
       }, { shared: "app" }),
   });
 
-  const activeSponsor = useTieredSponsorSlot(sponsors, isProClub === true);
-  const showFreeAds = !!clubId && isProClub === false && freePlacementEnabled;
+  const activeSponsor = useTieredSponsorSlot(sponsors, access === "pro");
+  const showFreeAds = !!clubId && commercialAllowed && freePlacementEnabled;
   const adIndex = useRotatingSponsorSlotIndex(appAds.length, showFreeAds);
 
   const activeAd = useMemo(
@@ -280,13 +265,11 @@ export function EventsHeaderSponsorStrip({
   // Determine whether the strip's async decision has fully resolved for this
   // user+club. Used to (a) persist the "has content" hint and (b) decide
   // whether to reserve vertical space while still loading (preventing CLS).
-  const decisionResolved =
-    resolvedOk &&
-    (!clubId ||
-      (isProClubOk &&
-        (isProClub === true
-          ? sponsorsOk
-          : placementOk && (!freePlacementEnabled || appAdsOk))));
+  const sponsorsReady = access === "pro" && sponsorsOk;
+  const adsReady = commercialAllowed && placementOk && (!freePlacementEnabled || appAdsOk);
+  const blocked = access === "blocked"
+    || (access === "free" && !activeClubFilter && combinedAccess !== undefined && combinedAccess !== "free");
+  const decisionResolved = resolvedOk && (!clubId || sponsorsReady || adsReady || blocked);
 
   const hasContent = !!activeSponsor || !!activeAd;
 
@@ -315,7 +298,7 @@ export function EventsHeaderSponsorStrip({
   if (!decisionResolved) return renderReserved();
   if (!hasContent) {
     return showFreeAds
-      ? <AdMobPlacement placement={detail ? "event-detail" : "events"} clubId={clubId} /> : null;
+      ? <AdMobPlacement placement={detail ? "event-detail" : "events"} clubId={activeClubFilter ?? null} teamId={teamId} /> : null;
   }
   if (activeSponsor && dismissed) return null;
 

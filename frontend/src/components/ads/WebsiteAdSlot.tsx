@@ -4,7 +4,7 @@ import { AnonymousIdentity } from "@icp-sdk/core/agent";
 import { Capacitor } from "@capacitor/core";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
-import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useAdAnalytics } from "@/hooks/useAdAnalytics";
 import { carouselAdContexts } from "@/lib/adAnalyticsPlacements";
 import { hasAdMobPlacement } from "@/lib/adMobBuild";
@@ -14,10 +14,6 @@ import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { isSignedInWithEmail } from "@/live/loadBackendRouting";
 
 export type WebsiteAdPlacement = "home" | "schedule" | "messages";
-
-export function isWebsiteAdPlacement(location: string): location is WebsiteAdPlacement {
-  return location === "home" || location === "schedule" || location === "messages";
-}
 
 const REFRESH_MS = 30_000;
 const MAX_CACHE_MS = 2 * REFRESH_MS;
@@ -43,19 +39,20 @@ async function readBookings(target: ReturnType<typeof getActiveIcpTarget>) {
   };
 }
 
-export function WebsiteAdSlot({ placement, account, clubId, nativeContainer, previousSlot }: {
+export function WebsiteAdSlot({ placement, account, clubId, teamId, nativeContainer, previousSlot }: {
   placement: WebsiteAdPlacement;
   account: string;
   clubId: string | null;
+  teamId?: string | null;
   nativeContainer?: HTMLElement | null;
   previousSlot: ReactNode;
 }) {
-  const routeActive = useKeptPageActive() !== false;
+  const access = useAdPlacementAccess(account, clubId, teamId);
   const privacy = useAdMobPrivacy();
   const target = getActiveIcpTarget();
   const bookings = useQuery({
     queryKey: ["website-ad-bookings", target.host, target.canisterIds.insights_domain],
-    enabled: routeActive && !!target.canisterIds.insights_domain,
+    enabled: access === "free" && !!target.canisterIds.insights_domain,
     queryFn: () => readBookings(target),
     retry: false,
     staleTime: REFRESH_MS,
@@ -69,19 +66,7 @@ export function WebsiteAdSlot({ placement, account, clubId, nativeContainer, pre
     && now < Number(creative.paid_until_ms),
   ) : [];
 
-  const scope = useQuery({
-    queryKey: ["admob-access", account, clubId],
-    enabled: routeActive && matching.length > 0,
-    queryFn: async () => {
-      const { confirmAdMobFreeScope } = await import("@/lib/adMobFreeClub");
-      return await confirmAdMobFreeScope(account, clubId) ? Date.now() + MAX_CACHE_MS : 0;
-    },
-    retry: false,
-    staleTime: REFRESH_MS,
-    refetchInterval: REFRESH_MS,
-  });
-  const scopeExpiresAt = scope.data ?? 0;
-  const nextChange = Math.min(cacheExpiresAt, scopeExpiresAt,
+  const nextChange = Math.min(cacheExpiresAt,
     ...matching.map(({ creative }) => Number(creative.paid_until_ms)));
   const [, refresh] = useState(0);
 
@@ -92,7 +77,7 @@ export function WebsiteAdSlot({ placement, account, clubId, nativeContainer, pre
     return () => window.clearTimeout(timer);
   }, [nextChange]);
 
-  const showPaid = routeActive && matching.length > 0 && scope.isSuccess && now < scopeExpiresAt;
+  const showPaid = access === "free" && matching.length > 0;
   const index = useRotatingSponsorSlotIndex(matching.length, showPaid);
   const booking = showPaid ? matching[index % matching.length] : undefined;
   const { trackView, trackClick } = useAdAnalytics();
@@ -113,7 +98,7 @@ export function WebsiteAdSlot({ placement, account, clubId, nativeContainer, pre
     return () => observer.disconnect();
   }, [bookingId, canTrack, context, trackView]);
 
-  if (!routeActive) return null;
+  if (access !== "free") return null;
   if (booking) {
     const { creative } = booking;
     return (
@@ -145,10 +130,10 @@ export function WebsiteAdSlot({ placement, account, clubId, nativeContainer, pre
       </a>
     );
   }
-  if (bookings.isLoading || (matching.length > 0 && scope.isPending)) return null;
+  if (bookings.isLoading) return null;
   if (!bookings.data?.enabled) return previousSlot;
   if (privacy && hasAdMobPlacement(privacy.config, placement)) {
-    return <AdMobPlacement placement={placement} clubId={clubId} container={nativeContainer} />;
+    return <AdMobPlacement placement={placement} clubId={clubId} teamId={teamId} container={nativeContainer} />;
   }
   return previousSlot;
 }

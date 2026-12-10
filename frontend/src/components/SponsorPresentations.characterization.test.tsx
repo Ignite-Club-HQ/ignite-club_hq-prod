@@ -52,9 +52,13 @@ vi.mock("@/lib/stripContentHint", () => ({
   writeStripHint: mocks.writeStripHint,
 }));
 vi.mock("@/lib/homeSponsorHint", () => ({ writeHomeSponsorHint: mocks.writeHomeSponsorHint }));
-vi.mock("@/lib/adTierHint", () => ({
-  readAdTierHint: () => null,
-  writeAdTierHint: vi.fn(),
+vi.mock("@/components/ads/useAdPlacementAccess", () => ({
+  useAdPlacementAccess: (account: string | undefined, clubId: string | null = null, teamId: string | null = null, enabled = true) => {
+    mocks.queryConfigs.push({ queryKey: ["ad-placement-access", account, clubId, teamId] });
+    if (!enabled) return undefined;
+    return clubId ? mocks.queryData.get("ad-placement-access")
+      : (mocks.queryData.get("combined-ad-placement-access") ?? mocks.queryData.get("ad-placement-access"));
+  },
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("embla-carousel-react", () => ({ default: () => [vi.fn(), undefined] }));
@@ -127,7 +131,7 @@ describe("sponsor presentation characterization", () => {
   it("keeps event, media, and chat compact strips independently gated while preserving tracking contexts and placement", () => {
     seed(
       ["events-header-strip-resolve", { clubId: "club-1" }],
-      ["club-is-pro", true],
+      ["ad-placement-access", "pro"],
       ["events-header-sponsors", [sponsor]],
       ["media-header-sponsors-enabled", { media_header_sponsors_enabled: true }],
       ["media-header-sponsors", [sponsor]],
@@ -189,8 +193,7 @@ describe("sponsor presentation characterization", () => {
 
   it("keeps Pro sponsor routing in the sponsor-or-ad router", () => {
     seed(
-      ["user-pro-status-per-club", { isProFiltered: true, hasAnyPro: true, resolved: true }],
-      ["user-has-active-sponsors", true],
+      ["ad-placement-access", "pro"],
       ["messages-all-sponsors", [carouselItem]],
     );
 
@@ -198,8 +201,7 @@ describe("sponsor presentation characterization", () => {
 
     expect(screen.getByTestId("primary-sponsor-messages_inbox_page")).toBeInTheDocument();
     expect(queryKeys()).toEqual(expect.arrayContaining([
-      ["user-pro-status-per-club", "user-1", "club-1"],
-      ["user-has-active-sponsors", "club-1"],
+      ["ad-placement-access", "user-1", "club-1", null],
       ["messages-all-sponsors", "user-1", "club-1"],
     ]));
   });
@@ -209,12 +211,12 @@ describe("sponsor presentation characterization", () => {
     expect(screen.queryByText("App ads")).not.toBeInTheDocument();
     expect(container.firstChild).toHaveAttribute("aria-hidden", "true");
 
-    seed(["user-pro-status-per-club", { isProFiltered: false, hasAnyPro: false, resolved: true }],
+    seed(["ad-placement-access", "free"],
       ["app-ad-settings", { is_enabled: true }]);
     rerender(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
     expect(screen.getByText("App ads")).toBeInTheDocument();
 
-    seed(["user-pro-status-per-club", { isProFiltered: false, hasAnyPro: false, resolved: true }],
+    seed(["ad-placement-access", "free"],
       ["app-ad-settings", { is_enabled: false }]);
     rerender(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
     expect(container).toBeEmptyDOMElement();
@@ -229,7 +231,7 @@ describe("sponsor presentation characterization", () => {
       </>
     );
     const queries: Array<[string, unknown]> = [
-      ["club-is-pro", false],
+      ["ad-placement-access", "free"],
       ["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
       ["chat-thread-strip-app-ads", [ad]],
       ["media-header-app-ads", [ad]],
@@ -257,6 +259,10 @@ describe("sponsor presentation characterization", () => {
 
     seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }]);
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
+
+    seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }], ["ad-placement-access", "free"]);
+    rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.getByText(slot)).toBeInTheDocument();
 
     rerender(<ChatThreadSponsorStrip clubId={null} />);
@@ -267,7 +273,7 @@ describe("sponsor presentation characterization", () => {
     expect(screen.queryByText(slot)).not.toBeInTheDocument();
 
     seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
-      ["app-ad-settings", { is_enabled: true }], ["club-is-pro", false]);
+      ["app-ad-settings", { is_enabled: true }], ["ad-placement-access", "free"]);
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.getByText(slot)).toBeInTheDocument();
 
@@ -277,10 +283,50 @@ describe("sponsor presentation characterization", () => {
 
     mocks.chatThreadMode = "independent";
     seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
-      ["app-ad-settings", { is_enabled: true }], ["club-is-pro", false],
+      ["app-ad-settings", { is_enabled: true }], ["ad-placement-access", "free"],
       ["chat-thread-strip-app-ads", [{ id: "ad-1", name: "Club equipment", headline: "Club equipment", ad_type: "logo_text", link_url: "https://example.invalid" }]]);
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.getByRole("button", { name: /club equipment/i })).toBeInTheDocument();
     expect(screen.queryByText(slot)).not.toBeInTheDocument();
+  });
+
+  it("keeps cached Ignite ads out of every sponsor strip in paid and unresolved scopes", () => {
+    const ad = { id: "cached-ad", name: "Cached advert", ad_type: "logo_text", link_url: "https://example.invalid" };
+    const adData: Array<[string, unknown]> = [
+      ["events-header-strip-resolve", { clubId: "club-1" }],
+      ["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
+      ["app-ad-settings", { is_enabled: true }],
+      ["events-header-app-ads", [ad]], ["media-header-app-ads", [ad]], ["chat-thread-strip-app-ads", [ad]],
+    ];
+    const strips = () => (
+      <>
+        <EventsHeaderSponsorStrip activeClubFilter="club-1" />
+        <EventsHeaderSponsorStrip activeClubFilter="club-1" detail teamId="team-pro" />
+        <MediaHeaderSponsorStrip clubId="club-1" teamId="team-pro" />
+        <ChatThreadSponsorStrip clubId="club-1" teamId="team-pro" />
+      </>
+    );
+    seed(...adData, ["ad-placement-access", "free"]);
+    const { rerender } = render(strips());
+    expect(screen.getAllByText("Cached advert")).toHaveLength(4);
+    for (const access of ["pro", "blocked", undefined]) {
+      seed(...adData, ["ad-placement-access", access]);
+      rerender(strips());
+      expect(screen.queryAllByText("Cached advert")).toHaveLength(0);
+      expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+    }
+    expect(queryKeys()).toContainEqual(["ad-placement-access", "user-1", "club-1", "team-pro"]);
+  });
+
+  it("does not use an opted-in Free club for commercial ads in a mixed Schedule", () => {
+    seed(
+      ["events-header-strip-resolve", { clubId: "club-1" }],
+      ["ad-placement-access", "free"], ["combined-ad-placement-access", "pro"],
+      ["app-ad-settings", { is_enabled: true }],
+      ["events-header-app-ads", [{ id: "ad", name: "Schedule ad", link_url: "https://example.invalid" }]],
+    );
+    render(<EventsHeaderSponsorStrip activeClubFilter={null} />);
+    expect(screen.queryByText("Schedule ad")).not.toBeInTheDocument();
+    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
   });
 });

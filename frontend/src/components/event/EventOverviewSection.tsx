@@ -301,7 +301,7 @@ export function EventOverviewSection({
 
       {/* Slim sponsor strip (matches Media header width/style; per-club opt-in) */}
       <div className="max-w-lg mx-auto w-full">
-        <EventsHeaderSponsorStrip activeClubFilter={event.club_id} detail />
+        <EventsHeaderSponsorStrip activeClubFilter={event.club_id} teamId={event.team_id} detail />
       </div>
 
 
