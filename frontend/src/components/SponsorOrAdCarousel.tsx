@@ -9,6 +9,7 @@ import { getLiveAdSetting } from "@/live/features/insights";
 import { MessagesSponsorCarousel } from "@/components/MessagesSponsorCarousel";
 import { AppAdCarousel } from "@/components/AppAdCarousel";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { isWebsiteAdPlacement, WebsiteAdSlot } from "@/components/ads/WebsiteAdSlot";
 import { useAuth } from "@/hooks/useAuth";
 import { readAdTierHint, writeAdTierHint, type AdTierHint } from "@/lib/adTierHint";
 
@@ -321,6 +322,32 @@ export function SponsorOrAdCarousel({ location, activeClubFilter, nativeAdContai
   if (effectiveTier === null) {
     // Unknown tier and still resolving → reserve space so layout is stable.
     return <div className={RESERVED_CLASS} aria-hidden="true" />;
+  }
+
+  if (isWebsiteAdPlacement(location) && resolvedTier === null) {
+    return <div className={RESERVED_CLASS} aria-hidden="true" />;
+  }
+
+  if (isWebsiteAdPlacement(location) && user?.id
+    && (resolvedTier === "free-ads" || (resolvedTier === "none" && settings === null && !isProFiltered))) {
+    return (
+      <WebsiteAdSlot
+        placement={location}
+        account={user.id}
+        clubId={effectiveClubFilter}
+        nativeContainer={nativeAdContainer}
+        previousSlot={resolvedTier === "free-ads" ? (
+          <AppAdCarousel
+            location={location}
+            hasSponsorAds={false}
+            suppressUpgradeAdsForProUsers={false}
+            nativeClubId={effectiveClubFilter}
+            nativeEligible
+            nativeAdContainer={nativeAdContainer}
+          />
+        ) : <AdMobPlacement placement={location} clubId={effectiveClubFilter} container={nativeAdContainer} />}
+      />
+    );
   }
 
   if (effectiveTier === "none" || effectiveTier === "pro-none") {

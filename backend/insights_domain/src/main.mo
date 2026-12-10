@@ -11,6 +11,7 @@ import Array "mo:core/Array";
 import Blob "mo:core/Blob";
 import Float "mo:core/Float";
 import Int "mo:core/Int";
+import Iter "mo:core/Iter";
 import Nat "mo:core/Nat";
 import Nat32 "mo:core/Nat32";
 import Nat64 "mo:core/Nat64";
@@ -82,6 +83,7 @@ persistent actor class Main(governorInit : Principal) = this {
   var sponsorReach : [Types.SponsorReachCounter];
   var adSettings : [Types.AppAdSetting];
   var ads : [Types.AppAd];
+  var websiteAdBookings : Map.Map<Text, Types.WebsiteAdBooking>;
   var adEvents : [Types.AdEvent];
   var photoUploads : [Types.PhotoUpload];
   var photoEngagementEvents : [Types.PhotoEngagementEvent];
@@ -951,6 +953,80 @@ persistent actor class Main(governorInit : Principal) = this {
     ads.filter(func(a) = a.is_active).sort(func(a, b) = Nat32.compare(a.display_order, b.display_order))
   };
 
+  func websiteAdPlacement(location : Text) : Bool {
+    location == "home" or location == "schedule" or location == "messages"
+  };
+
+  func websiteAdUrl(url : Text) : Bool {
+    url.size() <= 2048 and url.size() > 8 and Text.startsWith(url, #text "https://")
+  };
+
+  func validWebsiteBookingId(id : Text) : Bool {
+    let parts = Array.fromIter(Text.split(id, #char '-'));
+    if (parts.map(func(part : Text) : Nat = part.size()) != [8, 4, 4, 4, 12]) return false;
+    parts.all(func(part : Text) : Bool {
+      Array.fromIter(Text.toIter(part)).all(func(c) = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f'))
+    })
+  };
+
+  func validWebsiteAd(ad : Types.WebsiteAdCreative) : Bool {
+    valid(ad.name) and (switch (ad.headline) { case null true; case (?headline) valid(headline) })
+    and websiteAdUrl(ad.artwork_url) and websiteAdUrl(ad.link_url)
+    and ad.paid_from_ms > 0 and ad.paid_until_ms > ad.paid_from_ms
+    and ad.paid_until_ms - ad.paid_from_ms <= 31_968_000_000 // 370 days
+    and ad.placements.size() > 0 and ad.placements.size() <= 3
+    and ad.placements.all(websiteAdPlacement)
+  };
+
+  // The website's existing app publisher sends a complete order snapshot after
+  // verifying payment and approval. A higher revision with no creative revokes it.
+  public shared ({ caller }) func sync_website_ad_booking(
+    booking_id : Text,
+    booking : Types.WebsiteAdBookingInput,
+  ) : async { #Ok; #Err : Text } {
+    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await admitAccount(caller);
+      if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback");
+      auth(caller);
+      if (not isAppAdmin(caller)) return #Err("App admin required");
+      if (booking_id.size() != 36 or not validWebsiteBookingId(booking_id) or booking.revision == 0) return #Err("Invalid booking ID or revision");
+      switch (booking.creative) {
+        case (?ad) { if (not validWebsiteAd(ad)) return #Err("Invalid paid campaign"); };
+        case null {};
+      };
+      let id = switch (websiteAdBookings.get(booking_id)) {
+        case (?old) {
+          if (booking.revision < old.revision) return #Err("Stale booking revision");
+          if (booking.revision == old.revision) {
+            return if (booking.creative == old.creative) #Ok else #Err("Booking revision conflict");
+          };
+          old.id
+        };
+        case null freshId("website-ad");
+      };
+      websiteAdBookings.add(booking_id, { id; revision = booking.revision; creative = booking.creative });
+      #Ok
+    } finally { removalReceiver.leave(caller) }
+  };
+
+  func isPaidAdRunning(ad : Types.WebsiteAdCreative, now : Nat64) : Bool =
+    ad.paid_from_ms <= now and now < ad.paid_until_ms;
+
+  public query func get_website_ad_inventory() : async { enabled : Bool; ads : [Types.ActiveWebsiteAd] } {
+    let enabled = adSettings.any(func(s) = s.location == "website-paid-ad-bookings" and s.is_enabled);
+    if (not enabled) return { enabled; ads = [] };
+    let now = nowMs();
+    let bookings = Array.fromIter<Types.WebsiteAdBooking>(websiteAdBookings.values());
+    let eligible = bookings.filterMap<Types.WebsiteAdBooking, Types.ActiveWebsiteAd>(func(booking) {
+      switch (booking.creative) {
+        case (?ad) { if (isPaidAdRunning(ad, now)) ?{ id = booking.id; creative = ad } else null };
+        case null null;
+      }
+    });
+    { enabled; ads = eligible }
+  };
+
   public shared ({ caller }) func upsert_ad_setting(location : Text, is_enabled : Bool, override_sponsors : Bool, show_only_when_no_sponsors : Bool) : async { #Ok; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
@@ -1061,7 +1137,9 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (not valid(ad_id) or not valid(context)) return #Err("Invalid ad event");
     if (event_type != "view" and event_type != "click") return #Err("Invalid event type");
-    if (not ads.any(func(a) = a.id == ad_id)) return #Err("Ad not found");
+    if (not ads.any(func(a) = a.id == ad_id) and not websiteAdBookings.values().any(func(a) = a.id == ad_id)) {
+      return #Err("Ad not found");
+    };
     adEvents := adEvents.concat([{ id = freshId("ade"); ad_id; event_type; context; user = caller; created_at_ms = nowMs() }]);
     #Ok
   

@@ -113,6 +113,19 @@ export const idlFactory = ({ IDL }) => {
     'period' : IDL.Text,
     'sponsor_id' : IDL.Text,
   });
+  const WebsiteAdCreative = IDL.Record({
+    'link_url' : IDL.Text,
+    'artwork_url' : IDL.Text,
+    'placements' : IDL.Vec(IDL.Text),
+    'headline' : IDL.Opt(IDL.Text),
+    'name' : IDL.Text,
+    'paid_from_ms' : IDL.Nat64,
+    'paid_until_ms' : IDL.Nat64,
+  });
+  const ActiveWebsiteAd = IDL.Record({
+    'id' : IDL.Text,
+    'creative' : WebsiteAdCreative,
+  });
   const AuditLog = IDL.Record({
     'id' : IDL.Text,
     'target_user_name' : IDL.Opt(IDL.Text),
@@ -200,6 +213,10 @@ export const idlFactory = ({ IDL }) => {
     'View' : IDL.Null,
     'Comment' : IDL.Null,
     'Reaction' : IDL.Null,
+  });
+  const WebsiteAdBookingInput = IDL.Record({
+    'creative' : IDL.Opt(WebsiteAdCreative),
+    'revision' : IDL.Nat64,
   });
   const Main = IDL.Service({
     'ad_event_summary' : IDL.Func(
@@ -320,6 +337,16 @@ export const idlFactory = ({ IDL }) => {
     'get_sponsor_performance' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : SponsorPerformance, 'Err' : IDL.Text })],
+        ['query'],
+      ),
+    'get_website_ad_inventory' : IDL.Func(
+        [],
+        [
+          IDL.Record({
+            'ads' : IDL.Vec(ActiveWebsiteAd),
+            'enabled' : IDL.Bool,
+          }),
+        ],
         ['query'],
       ),
     'grant_app_admin' : IDL.Func(
@@ -751,6 +778,11 @@ export const idlFactory = ({ IDL }) => {
     'submit_feedback' : IDL.Func(
         [IDL.Text, IDL.Opt(IDL.Text), IDL.Text, IDL.Opt(IDL.Text)],
         [IDL.Variant({ 'Ok' : Feedback, 'Err' : IDL.Text })],
+        [],
+      ),
+    'sync_website_ad_booking' : IDL.Func(
+        [IDL.Text, WebsiteAdBookingInput],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'transfer_governorship' : IDL.Func(
