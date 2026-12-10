@@ -123,6 +123,31 @@ try {
   assert.equal(ok(await e.notify_event_audience(eventId,'event_invite')),0);
   q.setPrincipal(member);
   assert.equal(ok(await q.list_inbox(member.toText(),[clubId],25)).filter(n=>n.kind==='event_invite').length,1);
+
+  // A child and their parent may share the same destination but are two RSVPs.
+  c.setPrincipal(governor);
+  const child = ok(await c.create_child_for_parent_on_team(clubId, teamId, member)).id;
+  const sibling = ok(await c.create_child_for_parent_on_team(clubId, teamId, member)).id;
+  e.setPrincipal(coach);
+  const familyEvent = ok(await e.create_event_with_setup({
+    ...request, request_id: 'family-event', adults_only: false,
+  })).first_event_id;
+  assert.equal(ok(await e.send_individual_event_reminder(familyEvent, [], [child])), 1);
+  denied(await e.send_individual_event_reminder(familyEvent, [], [child]));
+  assert.equal(ok(await e.send_individual_event_reminder(familyEvent, [member.toText()], [])), 1);
+  assert.equal(ok(await e.send_individual_event_reminder(familyEvent, [], [sibling])), 1);
+  denied(await e.send_individual_event_reminder(familyEvent, [member.toText()], []));
+  denied(await e.send_individual_event_reminder(familyEvent, [], ['unrelated-child']));
+  const receipts = ok(await e.read_account_list_reminders(familyEvent));
+  assert.deepEqual(receipts.map(row => row.id.split(':').slice(2, 4).join(':')).sort(), [
+    'child:' + child, 'child:' + sibling, 'user:' + member.toText(),
+  ].sort());
+  q.setPrincipal(member);
+  const reminders = ok(await q.list_inbox(member.toText(), [clubId], 25))
+    .filter(row => row.kind === 'event_reminder' && row.related_id[0] === familyEvent);
+  assert.equal(reminders.length, 3);
+  assert.equal(reminders.filter(row => row.body.endsWith('Please RSVP on behalf of your child')).length, 2);
+  assert.equal(reminders.filter(row => row.body.endsWith('Please RSVP for the event')).length, 1);
   console.log('PASS: local PocketIC: event_invite label and reserved IDs/keys denied to untrusted callers on both methods; governor/messaging excluded, legacy kinds unchanged, trusted events->club->queue invite admitted once, no device notifications.');
 } finally {
   await pic?.tearDown();

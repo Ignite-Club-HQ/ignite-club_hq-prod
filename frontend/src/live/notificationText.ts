@@ -68,7 +68,10 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
       case 'event_updated': return `📅 ${title} updated: event details changed`;
       case 'event_note':
         return text === 'A note has been added to the event' ? `A note has been added to ${title}` : `${title}: ${text}`;
-      case 'event_reminder': return `Reminder: Please RSVP for "${title}" happening soon!`;
+      case 'event_reminder':
+        return text === 'Please RSVP on behalf of your child'
+          ? `Reminder: Please RSVP on behalf of your child for "${title}"`
+          : `Reminder: Please RSVP for "${title}" happening soon!`;
       case 'duty_assigned': return `You have been assigned to a duty for ${title}`;
       case 'duty_completed':
         return text === 'An event duty has been completed' ? `A duty has been completed for ${title}` : `${title}: ${text}`;
