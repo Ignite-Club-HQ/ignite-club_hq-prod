@@ -87,6 +87,25 @@ module {
     link_url : ?Text; description : ?Text; headline : ?Text; subtext : ?Text;
     cta_label : ?Text; bg_color : ?Text; text_color : ?Text;
   };
+  public type WebsiteAdCreative = {
+    name : Text;
+    headline : ?Text;
+    artwork_url : Text;
+    link_url : Text;
+    placements : [Text];
+    paid_from_ms : Nat64;
+    paid_until_ms : Nat64;
+  };
+  public type WebsiteAdBookingInput = {
+    revision : Nat64;
+    creative : ?WebsiteAdCreative;
+  };
+  public type WebsiteAdBooking = {
+    id : Text;
+    revision : Nat64;
+    creative : ?WebsiteAdCreative;
+  };
+  public type ActiveWebsiteAd = { id : Text; creative : WebsiteAdCreative };
   public type AdEvent = { id : Text; ad_id : Text; event_type : Text; context : Text; user : Principal; created_at_ms : Nat64 };
   public type AdEventSummary = { ad_id : Text; context : Text; views : Nat32; clicks : Nat32 };
 
