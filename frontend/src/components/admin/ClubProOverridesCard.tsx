@@ -94,6 +94,7 @@ export function ClubProOverridesCard() {
           });
         },
       }, writeOnce({ clubId: club?.id as string }));
+      void qc.resetQueries({ queryKey: ["ad-placement-access"] });
       qc.invalidateQueries();
       toast.success(`${club.name}: Pro ${pro ? "on" : "off"} — desktop unlocked`);
     } catch (e) {

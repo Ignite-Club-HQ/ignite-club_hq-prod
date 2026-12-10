@@ -550,6 +550,7 @@ export default function TeamDetailPage() {
         return;
       }
       queryClient.invalidateQueries({ queryKey: ["team-subscription", id] });
+      void queryClient.resetQueries({ queryKey: ["ad-placement-access"] });
       toast({
         title: "admin_pro_override" in change
           ? change.admin_pro_override ? "Free Pro access granted" : "Free Pro access removed"
@@ -574,6 +575,7 @@ export default function TeamDetailPage() {
       return;
     }
     queryClient.invalidateQueries({ queryKey: ["team-subscription", id] });
+    void queryClient.resetQueries({ queryKey: ["ad-placement-access"] });
     toast({
       title: "admin_pro_override" in change
         ? change.admin_pro_override ? "Free Pro access granted" : "Free Pro access removed"
@@ -1970,7 +1972,7 @@ export default function TeamDetailPage() {
       {/* Team Sponsor Display */}
       {team.sponsor_id ? (
         <PrimarySponsorDisplay sponsorId={team.sponsor_id} variant="full" context="team_page" />
-      ) : isMember && team.club_id && !isClassMode ? <AdMobPlacement placement="team-page" clubId={team.club_id} /> : null}
+      ) : isMember && team.club_id && !isClassMode ? <AdMobPlacement placement="team-page" clubId={team.club_id} teamId={team.id} /> : null}
 
       {/* Upgrade Banner - Show only for team/club admins without pro access, hidden in class mode */}
       {!isClassMode && (isAdmin || isClubAdmin) && !isTeamPro && !hasProFootball && (

@@ -1,5 +1,4 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { clearAdTierHints } from "@/lib/adTierHint";
 
 /**
  * Entitlement query keys that must be refreshed whenever a club/team gains or
@@ -7,8 +6,7 @@ import { clearAdTierHints } from "@/lib/adTierHint";
  *
  * Historically the upgrade pages only invalidated `club-subscription` /
  * `team-subscription`, so the HomePage Pro gates (`user-has-pro-access`,
- * `reward-clubs-home`), the ad/sponsor carousel gates
- * (`user-pro-status-per-club`, `user-has-active-sponsors`) and the shared hooks
+ * `reward-clubs-home`) and the shared hooks
  * (`club-pro-access`, `user-has-any-club-pro`) kept serving their cached "Free"
  * answer — the "Pro Only" rewards lock and "Upgrade to Pro" ad stayed on screen
  * for minutes after a successful promo upgrade (until each 60s–5min staleTime
@@ -33,8 +31,6 @@ export const PRO_ACCESS_QUERY_KEY_PREFIXES = [
   "team-subscription",
   // Ad / sponsor tier gates — these decide whether the "Upgrade to Pro" ad
   // renders on Home, Inbox and Events.
-  "user-pro-status-per-club",
-  "user-has-active-sponsors",
   "events-sponsor-strip-allowed",
   "app-ad-settings",
   // Vault + settings Pro gates.
@@ -44,10 +40,8 @@ export const PRO_ACCESS_QUERY_KEY_PREFIXES = [
 ] as const;
 
 export function invalidateProAccessQueries(queryClient: QueryClient) {
-  // Drop the persisted first-paint ad-tier hint so the next render can't
-  // re-show the free-tier upgrade ad from localStorage.
-  clearAdTierHints();
-
+  // Drop the previous Free decision immediately while the new plan is being read.
+  void queryClient.resetQueries({ queryKey: ["ad-placement-access"] });
   for (const prefix of PRO_ACCESS_QUERY_KEY_PREFIXES) {
     queryClient.invalidateQueries({ queryKey: [prefix], refetchType: "all" });
   }

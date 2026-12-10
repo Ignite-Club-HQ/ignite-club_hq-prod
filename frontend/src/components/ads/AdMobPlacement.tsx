@@ -1,11 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
 import { hasAdMobPlacement, type AdMobPlacementName } from "@/lib/adMobBuild";
 import { useAdMobPrivacy } from "./AdMobPrivacy";
+import { useAdPlacementAccess } from "./useAdPlacementAccess";
 
-export function AdMobPlacement({ placement, clubId = null }: {
-  placement: AdMobPlacementName; clubId?: string | null;
+export function AdMobPlacement({ placement, clubId = null, teamId = null }: {
+  placement: AdMobPlacementName; clubId?: string | null; teamId?: string | null;
 }) {
   const privacy = useAdMobPrivacy();
   const keptActive = useKeptPageActive();
@@ -21,30 +21,9 @@ export function AdMobPlacement({ placement, clubId = null }: {
     observer.observe(probe.current);
     return () => observer.disconnect();
   }, [canCheck, seen]);
-  const scope = useQuery({
-    queryKey: ["admob-access", privacy?.account, clubId],
-    enabled: canCheck && seen,
-    retry: false,
-    staleTime: 30_000,
-    refetchInterval: 30_000,
-    queryFn: async () => {
-      const { confirmAdMobFreeScope } = await import("@/lib/adMobFreeClub");
-      return await confirmAdMobFreeScope(privacy!.account, clubId) ? Date.now() + 60_000 : 0;
-    },
-  });
-  const [expired, setExpired] = useState(false);
-  const expiresAt = scope.data ?? 0;
-  const confirmed = canCheck && scope.isSuccess && expiresAt > Date.now() && !expired;
+  const access = useAdPlacementAccess(privacy?.account, clubId, teamId, canCheck && seen);
+  const confirmed = access === "free";
   const offer = privacy?.offer;
-
-  useEffect(() => {
-    const remaining = expiresAt - Date.now();
-    setExpired(remaining <= 0);
-    if (remaining > 0) {
-      const timer = window.setTimeout(() => setExpired(true), remaining);
-      return () => window.clearTimeout(timer);
-    }
-  }, [expiresAt]);
 
   useEffect(() => {
     if (confirmed) offer?.();
@@ -52,7 +31,7 @@ export function AdMobPlacement({ placement, clubId = null }: {
 
   if (!canCheck || !privacy) return null;
   if (!confirmed || !privacy.allowed) return seen ? null : <div ref={probe} className="h-px" aria-hidden="true" />;
-  return <NativeSlot key={JSON.stringify([privacy.account, placement, clubId])} placement={placement} config={privacy.config} />;
+  return <NativeSlot key={JSON.stringify([privacy.account, placement, clubId, teamId])} placement={placement} config={privacy.config} />;
 }
 
 function NativeSlot({ placement, config }: {

@@ -1,10 +1,11 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSettings, isLiveClubPro, listLiveSponsors } from "@/live/features/club";
+import { getLiveClubSettings, listLiveSponsors } from "@/live/features/club";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 import { icpGetTeam } from "@/lib/icpClubTeamLookup";
 import { useAuth } from "@/hooks/useAuth";
@@ -36,7 +37,9 @@ interface SponsorLite {
  *
  * Selection is tier-weighted (platinum 6 > gold 4 > silver 2 > bronze 1).
  */
-export function MediaSponsorTile({ seed, clubId }: { seed: number; clubId?: string | null }) {
+export function MediaSponsorTile({ seed, clubId, teamId, aggregate = false }: {
+  seed: number; clubId?: string | null; teamId?: string | null; aggregate?: boolean;
+}) {
   const { user } = useAuth();
   const { trackView, trackClick } = useSponsorAnalytics();
 
@@ -83,13 +86,16 @@ export function MediaSponsorTile({ seed, clubId }: { seed: number; clubId?: stri
     },
   });
 
-  // 1. Club-level opt-in toggle + Pro check
+  const access = useAdPlacementAccess(user?.id, resolvedClubId, teamId, !!resolvedClubId);
+  const combinedAccess = useAdPlacementAccess(user?.id, null, null, aggregate && access === "free");
+
+  // 1. Club-level opt-in toggle
   const { data: clubFlag } = useQuery({
     queryKey: ["club-media-sponsors-enabled", resolvedClubId],
-    enabled: !!resolvedClubId,
+    enabled: !!resolvedClubId && access === "pro",
     staleTime: 0,
     queryFn: async () => {
-      const enabled = await withFeatureBackend("membership", {
+      return withFeatureBackend("membership", {
         supabase: async () => {
           const { data, error } = await supabase
             .from("clubs")
@@ -105,23 +111,10 @@ export function MediaSponsorTile({ seed, clubId }: { seed: number; clubId?: stri
         },
       }, { clubId: resolvedClubId! });
 
-      const isPro = await withFeatureBackend("membership", {
-        supabase: async () => {
-          const { data: sub } = await supabase
-            .from("club_subscriptions")
-            .select("is_pro")
-            .eq("club_id", resolvedClubId!)
-            .maybeSingle();
-          return !!sub?.is_pro;
-        },
-        icp: (ctx) => isLiveClubPro(ctx, resolvedClubId!),
-      }, { clubId: resolvedClubId! });
-
-      return { enabled, isPro };
     },
   });
 
-  const enabled = !!clubFlag?.enabled && !!clubFlag?.isPro;
+  const enabled = clubFlag === true && access === "pro";
 
   // 2. Sponsors fetched only when toggle is on.
   const { data: sponsors = [] } = useQuery({
@@ -165,15 +158,15 @@ export function MediaSponsorTile({ seed, clubId }: { seed: number; clubId?: stri
 
   const [viewed, setViewed] = useState<string | null>(null);
   useEffect(() => {
-    if (!sponsor || !user?.id) return;
+    if (!enabled || !sponsor || !user?.id) return;
     if (viewed === sponsor.id) return;
     trackView(sponsor.id, "media_feed_page", resolvedClubId);
     setViewed(sponsor.id);
-  }, [sponsor, user?.id, viewed, trackView, resolvedClubId]);
+  }, [enabled, sponsor, user?.id, viewed, trackView, resolvedClubId]);
 
   if (!enabled || !sponsor) {
-    return resolvedClubId && clubFlag?.isPro === false
-      ? <AdMobPlacement placement="media-feed" clubId={resolvedClubId} /> : null;
+    return resolvedClubId && access === "free" && (!aggregate || combinedAccess === "free")
+      ? <AdMobPlacement placement="media-feed" clubId={resolvedClubId} teamId={teamId} /> : null;
   }
 
   const clickable = !!sponsor.website_url;

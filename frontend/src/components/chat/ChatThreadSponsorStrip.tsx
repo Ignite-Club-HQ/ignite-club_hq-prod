@@ -1,10 +1,11 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSettings, isLiveClubPro, listLiveSponsors } from "@/live/features/club";
+import { getLiveClubSettings, listLiveSponsors } from "@/live/features/club";
 import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdAnalytics } from "@/hooks/useAdAnalytics";
@@ -28,6 +29,7 @@ const dismissKey = (userId: string | undefined, clubId: string) =>
 interface ChatThreadSponsorStripProps {
   /** The club this chat thread belongs to. Pass `null` for DMs / unscoped chats — strip will hide. */
   clubId: string | null | undefined;
+  teamId?: string | null;
 }
 
 interface SponsorLite {
@@ -52,19 +54,13 @@ interface AppAdLite {
 /**
  * Slim sponsor/ad strip rendered at the top of a chat thread.
  *
- * - Renders nothing unless:
- *   1. A `clubId` is provided.
- *   2. The owning club has `chat_thread_ads_enabled = true`.
- *   3. The app-level `app_ad_settings` row for `chat-thread` is enabled.
- *   4. There's a sponsor (Pro club) or app ad (Free club) to show.
- *
- * Pro club  → shows one of the club's active sponsors (compact row).
- * Free club → shows the next active app ad (compact row).
+ * Club sponsors and Ignite-managed ads use the club and app display settings.
+ * Native AdMob can separately fill an empty slot in a verified Free club.
  *
  * Lives as a sibling ABOVE the Virtuoso scroller — never inside it, never sticky,
  * never blurred. Zero impact on chat virtualisation.
  */
-export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) {
+export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStripProps) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { trackView: trackSponsorView, trackClick: trackSponsorClick } = useSponsorAnalytics();
@@ -154,32 +150,13 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
 
   const placementEnabled = !!placementSettings?.is_enabled;
 
-  // 3. Is this club Pro?
-  const { data: isProClub } = useQuery({
-    queryKey: ["club-is-pro", clubId],
-    enabled: clubEnabled && placementEnabled && !!clubId,
-    staleTime: 5 * 60_000,
-    queryFn: async () =>
-      withFeatureBackend("membership", {
-        supabase: async () => {
-          const { data, error } = await supabase
-            .from("club_subscriptions")
-            .select("is_pro")
-            .eq("club_id", clubId!)
-            .eq("is_pro", true)
-            .limit(1)
-            .maybeSingle();
-          if (error) throw error;
-          return !!data?.is_pro;
-        },
-        icp: async (ctx) => isLiveClubPro(ctx, clubId!),
-      }, { clubId: clubId! }),
-  });
 
+
+  const access = useAdPlacementAccess(user?.id, clubId, teamId, !!clubId && clubEnabled && placementEnabled);
   // 4a. Pro path — fetch this club's active sponsors (with tier for weighted rotation)
   const { data: sponsors = [] } = useQuery({
     queryKey: ["chat-thread-strip-sponsors", clubId],
-    enabled: clubEnabled && placementEnabled && isProClub === true,
+    enabled: clubEnabled && placementEnabled && access === "pro",
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("membership", {
@@ -210,7 +187,7 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
   // 4b. Free path — fetch active app ads
   const { data: appAds = [], isSuccess: appAdsResolved } = useQuery({
     queryKey: ["chat-thread-strip-app-ads"],
-    enabled: clubEnabled && placementEnabled && isProClub === false,
+    enabled: clubEnabled && placementEnabled && access === "free",
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -240,8 +217,8 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
   });
 
   const stripEnabled = !!clubId && clubEnabled && placementEnabled;
-  const activeSponsor = useTieredSponsorSlot(sponsors, stripEnabled && isProClub === true && !dismissed);
-  const showFreeAds = stripEnabled && isProClub === false;
+  const activeSponsor = useTieredSponsorSlot(sponsors, stripEnabled && access === "pro" && !dismissed);
+  const showFreeAds = stripEnabled && access === "free";
   const adIndex = useRotatingSponsorSlotIndex(appAds.length, showFreeAds);
 
   const activeAd = useMemo(
@@ -262,9 +239,10 @@ export function ChatThreadSponsorStrip({ clubId }: ChatThreadSponsorStripProps) 
     }
   }, [activeAd?.id, user?.id, trackAdView]);
 
-  // Gate
+  // Wait for the house ad decision before offering the same space to AdMob.
   if (!activeSponsor && !activeAd) {
-    return showFreeAds && appAdsResolved ? <AdMobPlacement placement="chat-thread" clubId={clubId} /> : null;
+    return showFreeAds && appAdsResolved
+      ? <AdMobPlacement placement="chat-thread" clubId={clubId} teamId={teamId} /> : null;
   }
 
   // Pro club: sponsor row

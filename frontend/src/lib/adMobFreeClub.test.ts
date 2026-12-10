@@ -1,71 +1,107 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { confirmAdMobFreeScope } from "./adMobFreeClub";
+import { readAdPlacementAccess } from "./adMobFreeClub";
 
 const mocks = vi.hoisted(() => ({
-  getClub: vi.fn(), getTeam: vi.fn(), listTeams: vi.fn(), getRoles: vi.fn(), getIap: vi.fn(),
-  identity: vi.fn(),
+  getClub: vi.fn(), getTeam: vi.fn(), getTeamSubscription: vi.fn(), listTeams: vi.fn(),
+  getRoles: vi.fn(), getIap: vi.fn(), identity: vi.fn(),
+  backend: "icp" as "icp" | "supabase",
+  legacyRows: {} as Record<string, Record<string, unknown>[]>,
 }));
 
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: (table: string) => {
+      let rows = mocks.legacyRows[table] ?? [];
+      const result = () => ({ data: rows, error: null });
+      return {
+        select() { return this; },
+        eq(field: string, value: unknown) { rows = rows.filter(row => row[field] === value); return this; },
+        is(field: string, value: unknown) { return this.eq(field, value); },
+        in(field: string, values: unknown[]) { rows = rows.filter(row => values.includes(row[field])); return this; },
+        maybeSingle() { return { data: rows[0] ?? null, error: null }; },
+        then(resolve: (value: ReturnType<typeof result>) => void) { resolve(result()); },
+      };
+    },
+  },
+}));
 vi.mock("@/live/featureRouter", () => ({
-  withFeatureBackend: (_area: string, providers: { icp: (ctx: unknown) => unknown }) =>
-    providers.icp({ identity: { getPrincipal: () => ({ toText: mocks.identity }) } }),
+  withFeatureBackend: (_area: string, providers: { icp: (ctx: unknown) => unknown; supabase: () => unknown }) =>
+    mocks.backend === "icp" ? providers.icp({ identity: { getPrincipal: () => ({ toText: mocks.identity }) } }) : providers.supabase(),
 }));
 vi.mock("@/live/features/club", () => ({
   getLiveClubSubscription: mocks.getClub,
-  getLiveTeamSubscription: mocks.getTeam,
+  getLiveTeam: mocks.getTeam,
+  getLiveTeamSubscription: mocks.getTeamSubscription,
   listLiveTeams: mocks.listTeams,
 }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.getRoles }));
-vi.mock("@/live/features/proAccess", () => ({
+vi.mock("@/live/features/proAccess", async importOriginal => ({
+  ...await importOriginal<typeof import("@/live/features/proAccess")>(),
   fetchLiveCallerIapPro: mocks.getIap,
-  liveHasAnyPro: (subscription?: { is_pro?: boolean }) => subscription?.is_pro === true,
 }));
 
-const activeTeam = { id: "team", is_active: true, archived: false, is_shell: false, deleted_at_ms: [] };
+const activeTeam = { id: "team", club_id: "club", is_active: true, archived: false, is_shell: false, deleted_at_ms: [] };
+const siblingTeam = { ...activeTeam, id: "sibling" };
+const flags = ["is_pro", "is_pro_football", "admin_pro_override", "admin_pro_football_override", "is_trial"] as const;
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.backend = "icp";
   mocks.identity.mockReturnValue("account");
   mocks.getClub.mockResolvedValue(null);
-  mocks.getTeam.mockResolvedValue(null);
-  mocks.listTeams.mockResolvedValue([activeTeam]);
+  mocks.getTeamSubscription.mockResolvedValue(null);
+  mocks.getTeam.mockImplementation(async (_ctx, id) => [id === "sibling" ? siblingTeam : activeTeam]);
+  mocks.listTeams.mockResolvedValue([activeTeam, siblingTeam]);
   mocks.getRoles.mockResolvedValue([{ club: ["club"], team: [] }]);
   mocks.getIap.mockResolvedValue(false);
+  mocks.legacyRows = {
+    user_roles: [{ user_id: "account", club_id: "club", team_id: null }],
+    teams: [activeTeam, siblingTeam].map(({ id, club_id }) => ({ id, club_id, is_pro: false, lifecycle_status: "active", is_archived: false, is_shell: false, deleted_at: null })),
+  };
 });
 
-describe("AdMob subscription gate", () => {
-  it("allows confirmed Free memberships with multiple active teams", async () => {
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(true);
-    await expect(confirmAdMobFreeScope("other", "club")).resolves.toBe(false);
-    await expect(confirmAdMobFreeScope("account", "other-club")).resolves.toBe(false);
-    mocks.listTeams.mockResolvedValue([activeTeam, { ...activeTeam, id: "other" }]);
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(true);
-    expect(mocks.getTeam).toHaveBeenLastCalledWith(expect.anything(), "other");
+describe.each(["icp", "supabase"] as const)("%s ad eligibility", backend => {
+  beforeEach(() => { mocks.backend = backend; });
+
+  it.each(flags)("handles the %s club entitlement in both club and team placements", async flag => {
+    mocks.getClub.mockResolvedValue({ plan: "free", [flag]: true });
+    mocks.legacyRows.club_subscriptions = [{ club_id: "club", [flag]: true }];
+    await expect(readAdPlacementAccess("account", "club")).resolves.toBe("pro");
+    await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("pro");
   });
 
-  it("blocks paid clubs, team trials and account-level purchases", async () => {
-    mocks.getClub.mockResolvedValue({ plan: "standard" });
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(false);
-    mocks.getClub.mockResolvedValue({ plan: "free", is_trial: true });
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(false);
-    mocks.getClub.mockResolvedValue(null);
-    mocks.getTeam.mockResolvedValue({ is_trial: true });
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(false);
-    mocks.getTeam.mockResolvedValue(null);
-    mocks.getIap.mockResolvedValue(true);
-    await expect(confirmAdMobFreeScope("account", "club")).resolves.toBe(false);
+  it.each(flags)("handles the %s team entitlement without removing ads from a different Free team", async flag => {
+    mocks.getTeamSubscription.mockImplementation(async (_ctx, id) => id === "team" ? { [flag]: true } : null);
+    mocks.legacyRows.team_subscriptions = [{ team_id: "team", [flag]: true }];
+    await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("pro");
+    await expect(readAdPlacementAccess("account", "club", "sibling")).resolves.toBe("free");
+    await expect(readAdPlacementAccess("account", "club")).resolves.toBe("blocked");
+    await expect(readAdPlacementAccess("account", null)).resolves.toBe("blocked");
   });
 
-  it("allows aggregate scopes only when every member club is confirmed Free", async () => {
+  it("requires membership and a team belonging to the current club", async () => {
+    await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("free");
+    await expect(readAdPlacementAccess("other", "club")).resolves.toBe("blocked");
+    await expect(readAdPlacementAccess("account", "club", "stale-team")).resolves.toBe("blocked");
+    await expect(readAdPlacementAccess("account", null, "team")).resolves.toBe("blocked");
+  });
+
+  it("protects the combined feed while leaving an explicitly selected Free club eligible", async () => {
     mocks.getRoles.mockResolvedValue([{ club: ["club"], team: [] }, { club: ["another"], team: [] }]);
-    await expect(confirmAdMobFreeScope("account", null)).resolves.toBe(true);
-    mocks.getClub.mockImplementation(async (_ctx, club) => club === "another" ? { plan: "pro" } : null);
-    await expect(confirmAdMobFreeScope("account", null)).resolves.toBe(false);
+    mocks.getClub.mockImplementation(async (_ctx, id) => id === "another" ? { plan: "free", is_pro_football: true } : null);
+    mocks.legacyRows.user_roles.push({ user_id: "account", club_id: "another", team_id: null });
+    mocks.legacyRows.club_subscriptions = [{ club_id: "another", is_pro_football: true }];
+    await expect(readAdPlacementAccess("account", "club")).resolves.toBe("free");
+    await expect(readAdPlacementAccess("account", null)).resolves.toBe("pro");
   });
+});
 
-  it("propagates an unresolved entitlement so the placement stays closed", async () => {
-    mocks.getTeam.mockRejectedValue(new Error("unavailable"));
-    await expect(confirmAdMobFreeScope("account", "club")).rejects.toThrow("unavailable");
-  });
+it("handles the ICP paid plan and account-level purchase and propagates an unresolved lookup", async () => {
+  mocks.getClub.mockResolvedValue({ plan: "standard" });
+  await expect(readAdPlacementAccess("account", "club")).resolves.toBe("pro");
+  mocks.getClub.mockResolvedValue(null);
+  mocks.getIap.mockResolvedValue(true);
+  await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("pro");
+  mocks.getTeamSubscription.mockRejectedValue(new Error("unavailable"));
+  await expect(readAdPlacementAccess("account", "club")).rejects.toThrow("unavailable");
 });
