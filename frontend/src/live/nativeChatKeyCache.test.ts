@@ -88,6 +88,7 @@ beforeEach(() => {
   vi.stubEnv('IGNITE_LIVE_DEV_THREAD_VETKEYS', '1');
   vi.stubEnv('IGNITE_LIVE_DEV_CHAT_KEY_REUSE', '1');
   vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', undefined);
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', undefined);
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '0');
   mock.platform = 'ios';
   localStorage.clear();
@@ -209,10 +210,15 @@ it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-
   expect(copy).not.toHaveBeenCalled();
 });
 
-it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbox previews on %s', async platform => {
+it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as const)(
+  'uses only a verified stored thread key for inbox previews on %s', async (platform, inventory) => {
   mock.platform = platform;
-  vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
-  const ctx = await fixture();
+  if (inventory === prod) {
+    vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+    vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+    vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  }
+  const ctx = await fixture(inventory);
   const { authority, paid, copy } = await installRelay(ctx, 'thread');
   const binding = { conversation: scopeId, author: ctx.identity.getPrincipal(), key: 'message' };
   const thread = await import('./threadEncryption');
@@ -234,11 +240,11 @@ it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbo
   // Opening the actual conversation still unlocks history on demand.
   await expect(thread.decryptThreadRecord(ctx, authority, row)).resolves.toMatchObject({ body: 'Fixture message' });
   expect(paid).toHaveBeenCalledOnce();
-  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(1));
+  await vi.waitFor(() => expect(pendingRows(inventory.environment)).toBe(1));
   copy.mockClear();
 
   vi.resetModules();
-  const restarted = await fixture();
+  const restarted = await fixture(inventory);
   const messaging = await import('./features/messaging');
   const warm = await messaging.readLiveInboxMessagePreview(restarted, scopeId);
   await warm?.unlock?.();
@@ -249,7 +255,7 @@ it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbo
 
   vi.resetModules();
   epoch.mockResolvedValue({ Err: 'Current membership required' });
-  const denied = await (await import('./features/messaging')).readLiveInboxMessagePreview(await fixture(), scopeId);
+  const denied = await (await import('./features/messaging')).readLiveInboxMessagePreview(await fixture(inventory), scopeId);
   await expect(denied?.unlock?.()).rejects.toThrow('Current membership required');
   expect((await import('./threadPreviewMemory')).readThreadPreview(denied?.encrypted_thread_preview)).toBeUndefined();
   expect(paid).toHaveBeenCalledOnce();
@@ -286,10 +292,15 @@ it('restores both account keys while an unrelated roster vault read is blocked',
   }
 });
 
-it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
+it.each([['ios', dev, 0], ['android', dev, 0], ['ios', prod, 0], ['android', prod, 1]] as const)(
+  'recovers team, club and group history with one account derivation after device loss on %s', async (platform, inventory, group) => {
   mock.platform = platform;
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
-  const first = await fixture();
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  const connect = () => fixture(inventory, account, group);
+  const first = await connect();
   const authority = Principal.fromText(first.target.canisterIds.messaging_domain);
   const relay = Principal.fromText(first.target.canisterIds.pii_access_control);
   const owner = first.identity.getPrincipal().toText();
@@ -300,13 +311,14 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   const accountDerivation = vi.fn();
   const readCopy = vi.fn();
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: { read_thread_encryption_epoch: epoch } });
-  mock.pii.mockImplementation(async (_target, identity: FeatureBackendContext['identity']) => {
+  mock.pii.mockImplementation(async (target: FeatureBackendContext['target'], identity: FeatureBackendContext['identity']) => {
     const caller = identity.getPrincipal().toText();
     const member = () => allowed && caller === owner;
-    return { canisterId: relay, actor: {
+    return { canisterId: Principal.fromText(target.canisterIds.pii_access_control), actor: {
       get_thread_vetkey_public_key: () => ({ Ok: publicBytes }),
       get_dev_pii_recovery_public_key: () => ({ Ok: publicBytes }),
       get_dev_pii_recovery_vetkey: (transport: Uint8Array) => {
+        expect(target.canisterIds.pii_access_control).toBe(inventory.groups[0].canisterIds.pii_access_control);
         accountDerivation(caller);
         return { Ok: encryptedFixtureKey(encoder.encode(`${caller}\u001f1`), transport) };
       },
@@ -316,6 +328,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
         return { Ok: encryptedFixtureKey(encoder.encode([authority.toText(), id, String(generation)].join('\u001f')), transport) };
       },
       read_thread_key_copy: async (_authority: Principal, id: string, generation: bigint) => {
+        expect(target.canisterIds.pii_access_control).toBe(relay.toText());
         readCopy(caller, id, generation);
         const value = copies.get(copySlot(caller, id, generation));
         if (value && !member()) return { Err: 'Current membership required' };
@@ -350,22 +363,22 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   mock.values.clear();
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await readHistory(await fixture());
-  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(3));
+  await readHistory(await connect());
+  await vi.waitFor(() => expect(pendingRows(inventory.environment)).toBe(3));
   expect(threadDerivation).toHaveBeenCalledTimes(3);
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
   vi.resetModules();
   thread = await import('./threadEncryption');
   readCopy.mockClear();
-  await readHistory(await fixture());
+  await readHistory(await connect());
   expect(readCopy).not.toHaveBeenCalled();
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
   await (await import('./nativeChatKeyVault')).clearNativeChatKeyCache();
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await readHistory(await fixture());
+  await readHistory(await connect());
   expect(readCopy).toHaveBeenCalledTimes(3);
   expect(threadDerivation).toHaveBeenCalledTimes(3);
   expect(accountDerivation).toHaveBeenCalledTimes(2);
@@ -373,7 +386,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   const [historical] = messages;
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await expect(thread.decryptThreadText(await fixture(dev, Ed25519KeyIdentity.generate()), authority,
+  await expect(thread.decryptThreadText(await fixture(inventory, Ed25519KeyIdentity.generate(), group), authority,
     historical.binding, historical.ciphertext)).rejects.toThrow('Current membership required');
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
@@ -382,7 +395,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   allowed = false;
   vi.resetModules();
   thread = await import('./threadEncryption');
-  const retainedAccount = await fixture();
+  const retainedAccount = await connect();
   await expect(thread.decryptThreadText(retainedAccount, authority, historical.binding, historical.ciphertext))
     .rejects.toThrow('Read portable chat key failed: Current membership required');
   expect(threadDerivation).toHaveBeenCalledTimes(3);

@@ -96,6 +96,7 @@ jobs:
           export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
           node scripts/test-vetkeys-dm-replica.mjs
           node scripts/test-vetkeys-dm-replica.mjs --prod
+          node scripts/test-vetkeys-dm-replica.mjs --prod --prod-recovery
           node scripts/test-messaging-completion-replica.mjs
           npm run test:single -- src/live/devPiiRecovery.test.ts src/live/threadEncryption.test.ts src/live/nativeChatKeyCache.test.ts
           npm run test:single -- src/components/chat/ClubAdminInboxList.test.ts src/features/messaging/inbox/inboxConversationBuilders.test.ts src/features/messaging/inbox/inboxUnifiedComposition.test.ts src/features/messaging/thread/clubAdminMessageRow.test.ts

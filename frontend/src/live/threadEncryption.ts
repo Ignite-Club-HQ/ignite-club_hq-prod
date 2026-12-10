@@ -2,18 +2,19 @@ import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed,
 import type { Principal } from "@icp-sdk/core/principal";
 import { connectLiveMessagingDomain, connectLivePiiAccessControl } from "./domains";
 import { devNativeVetKeySlot } from "./devNativeVetKeyCache";
-import { getDevPiiWrappingKey } from "./devPiiRecovery";
+import { getDevPiiWrappingKey, getPiiWrappingKey } from "./devPiiRecovery";
 import type { FeatureBackendContext } from "./featureRouter";
 import { unwrapCandid } from "./features/candid";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./privateProfileSession";
-import { opencloudEnvironment } from "./opencloudEnvironment";
-import { baseDevPii, isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
+import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "./opencloudEnvironment";
+import { baseDevPii, baseProdPii, isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
 import { nativeChatKeyCache } from "./nativeChatKeyCache";
 import { withinChatVaultBudget } from "./nativeChatKeyVault";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
-const copyDomain = "ignite-opencloud-dev-thread-key-copy-v1";
+const devCopyDomain = "ignite-opencloud-dev-thread-key-copy-v1";
+const prodCopyDomain = "ignite-opencloud-prod-thread-key-copy-v1";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const keyLifetimeMs = 120_000;
@@ -133,9 +134,12 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   const input = keyInput(authority, id, epoch);
   const device = nativeChatKeyCache(ctx);
   const environment = opencloudEnvironment();
-  const nativeRecovery = device && environment === "opencloud-dev" &&
-    import.meta.env.IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY === "1" && isAutomaticDevTarget(ctx.target)
-    ? devNativeVetKeySlot(ctx.identity, ctx.target, baseDevPii, { kind: "pii-recovery" }) : undefined;
+  const prodRecovery = device && prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target);
+  const devRecovery = device && environment === "opencloud-dev" &&
+    import.meta.env.IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY === "1" && isAutomaticDevTarget(ctx.target);
+  const nativeRecovery = devRecovery || prodRecovery
+    ? devNativeVetKeySlot(ctx.identity, ctx.target, prodRecovery ? baseProdPii : baseDevPii, { kind: "pii-recovery" }) : undefined;
+  const copyDomain = prodRecovery ? prodCopyDomain : devCopyDomain;
   const browserRecovery = !device && environment !== "opencloud-prod";
   const associated = JSON.stringify([ctx.target.host, ctx.target.canisterIds.pii_access_control, ctx.identity.getPrincipal().toText(), decoder.decode(input)]);
   async function assertRecoverySession() {
@@ -144,7 +148,8 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   }
   async function root() {
     await assertRecoverySession();
-    return (await (await getDevPiiWrappingKey(ctx)).unlock()).asDerivedKeyMaterial();
+    const rootKey = await (prodRecovery ? getPiiWrappingKey(ctx) : getDevPiiWrappingKey(ctx));
+    return (await rootKey.unlock()).asDerivedKeyMaterial();
   }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
@@ -158,6 +163,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
       // A native relay transport failure can fall back to the authorised key
       // route. An explicit access refusal still propagates from unwrapCandid.
       copyRead = nativeRecovery ? await withinChatVaultBudget(read.catch(() => undefined)) : await read;
+      if (prodRecovery && copyRead && 'Err' in copyRead && copyRead.Err === 'Thread key recovery disabled') copyRead = undefined;
     }
     const [copy] = copyRead ? await unwrapCandid(Promise.resolve(copyRead), "Read portable chat key") : [];
     active();

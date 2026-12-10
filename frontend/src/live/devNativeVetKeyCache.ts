@@ -2,7 +2,8 @@ import { Capacitor } from '@capacitor/core';
 import type { Identity } from '@icp-sdk/core/agent';
 import { DelegationIdentity, isDelegationValid } from '@icp-sdk/core/identity';
 import { VetKey, verifyBlsSignature, type DerivedPublicKey } from '@icp-sdk/vetkeys';
-import { opencloudEnvironment } from './opencloudEnvironment';
+import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from './opencloudEnvironment';
+import { baseProdPii, isAutomaticProdTarget } from './chatAuthorities';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from './privateProfileSession';
 
 const DEV_HOST = 'https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net';
@@ -12,6 +13,10 @@ const DEV_RELAYS = new Set([BASE_RELAY, 'fjvom-5yaaa-aaac5-aad6q-cai']);
 const DEV_CLUB_AUTHORITIES = new Map([
   [BASE_RELAY, 'him2v-zqaaa-aaac5-aadta-cai'],
   ['fjvom-5yaaa-aaac5-aad6q-cai', 'ed2mw-7iaaa-aaac5-aadzq-cai'],
+]);
+const PROD_CLUB_AUTHORITIES = new Map([
+  [baseProdPii, 'fndr2-iyaaa-aaac5-aaeda-cai'],
+  ['hm2fd-mqaaa-aaac5-aaeoq-cai', 'ggvhz-oaaaa-aaac5-aaejq-cai'],
 ]);
 const LEGACY_DM_STORE_KEY = 'ignite.opencloud-dev.session-vetkeys.v1';
 const DM_STORE_KEY = 'ignite.opencloud-dev.device-dm-recovery.v1';
@@ -33,7 +38,7 @@ type Purpose = { kind: 'dm-sign-in' } |
   { kind: 'legacy-child-name'; child: string } |
   { kind: 'club-photo'; club: string } |
   { kind: 'own-display-name' };
-type Target = { host: string; canisterIds: Record<string, string> };
+type Target = Parameters<typeof isAutomaticProdTarget>[0];
 type Entry = { id: string; key: string; expiresAt: number };
 type SessionVault = { session: string; entries: Entry[] };
 export type NativeVetKeySlot = {
@@ -44,7 +49,7 @@ export type NativeVetKeySlot = {
 
 export function devNativeVetKeyCacheEnabled(): boolean {
   return Capacitor.isNativePlatform() && ['ios', 'android'].includes(Capacitor.getPlatform()) &&
-    opencloudEnvironment() === 'opencloud-dev';
+    (opencloudEnvironment() === 'opencloud-dev' || prodVetKeyRecoveryEnabled());
 }
 
 export function activeDelegationId(identity?: Identity | null): string | undefined {
@@ -86,8 +91,9 @@ async function withinBudget<T>(work: Promise<T>): Promise<T | undefined> {
 export async function clearDevNativeVetKeyCache(): Promise<void> {
   if (!devNativeVetKeyCacheEnabled()) return;
   clearGeneration++;
-  try { localStorage.removeItem(RESET_MARKER); } catch { /* OS deletion remains queued. */ }
-  const stores = [LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY, CHILD_NAME_STORE_KEY];
+  const scope = (key: string) => prodVetKeyRecoveryEnabled() ? key.replace('opencloud-dev', 'opencloud-prod') : key;
+  try { localStorage.removeItem(scope(RESET_MARKER)); } catch { /* OS deletion remains queued. */ }
+  const stores = [LEGACY_DM_STORE_KEY, DM_STORE_KEY, PII_RECOVERY_STORE_KEY, PII_STORE_KEY, CHILD_NAME_STORE_KEY].map(scope);
   await withinBudget(Promise.allSettled(stores.map(store => serialize(store, async () => {
     const { SecureStorage } = await loadStorage();
     await SecureStorage.remove(store, false);
@@ -104,16 +110,20 @@ function readEntries(value: unknown, session: string, now: number): Entry[] {
     Number.isSafeInteger(entry.expiresAt) && entry.expiresAt > now);
 }
 
-/** A prompt-free OS vault for narrowly scoped DEV keys. The same signed-in
+/** A prompt-free OS vault for narrowly scoped OpenCloud keys. The same signed-in
  * account can reuse a copy after renewal. Individual DM keys are never saved. */
 export function devNativeVetKeySlot(identity: Identity, target: Target, relay: string, purpose: Purpose): NativeVetKeySlot | undefined {
-  if (!devNativeVetKeyCacheEnabled() || target.host !== DEV_HOST || target.canisterIds.identity_access !== DEV_IDENTITY ||
-      !DEV_RELAYS.has(relay) || !(identity instanceof DelegationIdentity)) return undefined;
+  if (!devNativeVetKeyCacheEnabled() || !(identity instanceof DelegationIdentity)) return undefined;
+  const prod = prodVetKeyRecoveryEnabled();
+  if (prod) {
+    if (!isAutomaticProdTarget(target) || !PROD_CLUB_AUTHORITIES.has(relay) || purpose.kind === 'dm-sign-in') return undefined;
+  } else if (target.host !== DEV_HOST || target.canisterIds.identity_access !== DEV_IDENTITY || !DEV_RELAYS.has(relay)) return undefined;
+  const clubAuthorities = prod ? PROD_CLUB_AUTHORITIES : DEV_CLUB_AUTHORITIES;
   const recovery = purpose.kind === 'dm-sign-in' || purpose.kind === 'pii-recovery';
-  if (recovery ? relay !== BASE_RELAY : target.canisterIds.pii_access_control !== relay) return undefined;
-  if (purpose.kind === 'club-name' && DEV_CLUB_AUTHORITIES.get(relay) !== purpose.authority) return undefined;
-  if (purpose.kind === 'club-child-names' && DEV_CLUB_AUTHORITIES.get(relay) !== target.canisterIds.club_domain) return undefined;
-  if (purpose.kind === 'legacy-child-name' && (DEV_CLUB_AUTHORITIES.get(relay) !== target.canisterIds.club_domain ||
+  if (recovery ? relay !== (prod ? baseProdPii : BASE_RELAY) : target.canisterIds.pii_access_control !== relay) return undefined;
+  if (purpose.kind === 'club-name' && clubAuthorities.get(relay) !== purpose.authority) return undefined;
+  if (purpose.kind === 'club-child-names' && clubAuthorities.get(relay) !== target.canisterIds.club_domain) return undefined;
+  if (purpose.kind === 'legacy-child-name' && (clubAuthorities.get(relay) !== target.canisterIds.club_domain ||
     !/^child-[a-zA-Z0-9_-]{1,120}$/.test(purpose.child))) return undefined;
   if ('club' in purpose &&
       (!purpose.club || purpose.club.length > 64 || purpose.club.includes('/') || purpose.club.includes('\u001f'))) return undefined;
@@ -123,9 +133,11 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   if (!delegation) return undefined;
   const active = capturePrivateProfileSession();
   const id = JSON.stringify([relay, purpose]);
-  const store = purpose.kind === 'dm-sign-in' ? DM_STORE_KEY
+  const storeKey = purpose.kind === 'dm-sign-in' ? DM_STORE_KEY
     : purpose.kind === 'pii-recovery' ? PII_RECOVERY_STORE_KEY
     : purpose.kind === 'legacy-child-name' ? CHILD_NAME_STORE_KEY : PII_STORE_KEY;
+  const store = prod ? storeKey.replace('opencloud-dev', 'opencloud-prod') : storeKey;
+  const resetMarker = prod ? RESET_MARKER.replace('opencloud-dev', 'opencloud-prod') : RESET_MARKER;
 
   async function assertActive(): Promise<void> {
     active();
@@ -139,14 +151,14 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
   }
 
   function sessionId(write: boolean): Promise<string> | undefined {
-    let reset = localStorage.getItem(RESET_MARKER);
+    let reset = localStorage.getItem(resetMarker);
     if (!reset && write) {
       reset = crypto.randomUUID();
-      localStorage.setItem(RESET_MARKER, reset);
+      localStorage.setItem(resetMarker, reset);
     }
     if (!reset) return undefined;
     return (async () => {
-      const encoded = new TextEncoder().encode(JSON.stringify([DEV_HOST, DEV_IDENTITY, principal.toText(), reset]));
+      const encoded = new TextEncoder().encode(JSON.stringify([target.host, target.canisterIds.identity_access, principal.toText(), reset]));
       const hash = await crypto.subtle.digest('SHA-256', encoded);
       return btoa(String.fromCharCode(...new Uint8Array(hash)));
     })();

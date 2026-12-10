@@ -14,6 +14,7 @@ import { unwrapCandid } from "./features/candid";
 import { readSharedVetKeyMaterialsConcurrently } from "./sharedVetKeyReadParallel";
 import { clearDeviceCachedPhotos, forgetStoredClubKey, loadAuthorizedDevicePiiKey, loadStoredClubKey, storeAuthorizedDevicePiiKey, storeClubKey } from "./deviceMediaCache";
 import { usesProtectedPiiDeviceCache } from './protectedPiiDeviceCache';
+import { prodVetKeyRecoveryEnabled } from './opencloudEnvironment';
 import { devNativeVetKeyCacheEnabled, devNativeVetKeySlot, readVerifiedNativeVetKey, type NativeVetKeySlot } from './devNativeVetKeyCache';
 import { devPiiRecovery } from './devPiiRecovery';
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from './privateProfileSession';
@@ -140,14 +141,15 @@ export async function fetchClubNameVetKey(
   let pending = clubNameKeyCache.get(cacheId);
   if (!pending) {
     pending = (async () => {
-      const stored = await readDeviceKey(cid, principal, slot);
+      const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-name', authority: scope.authority.toText(), club: scope.resource });
+      const protectedNative = !!nativeSlot && prodVetKeyRecoveryEnabled();
+      const stored = protectedNative ? null : await readDeviceKey(cid, principal, slot);
       active();
       if (stored) {
         try { return VetKey.deserialize(stored); } catch { forgetStoredClubKey(cid, principal, slot); }
       }
       const input = piiIbeIdentity(piiId, 'display_name');
       const verificationKey = async () => (await getPiiVerificationKey(ctx)).key;
-      const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-name', authority: scope.authority.toText(), club: scope.resource });
       if (nativeSlot) {
         const saved = await readVerifiedNativeVetKey(nativeSlot, verificationKey, input);
         active();
@@ -171,7 +173,7 @@ export async function fetchClubNameVetKey(
       active();
       const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, verification, input);
       active();
-      saveDeviceKey(cid, principal, slot, key);
+      if (!protectedNative) saveDeviceKey(cid, principal, slot, key);
       void nativeSlot?.save(key);
       void recovery?.save(key);
       return key;
@@ -309,6 +311,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
     const input = piiIbeIdentity(clubMediaPiiId(clubId), CLUB_MEDIA_FIELD);
     const verification = async () => (await getPiiVerificationKey(ctx)).key;
     const nativeSlot = devNativeVetKeySlot(identity, ctx.target, cid, { kind: 'club-photo', club: clubId });
+    const protectedNative = !!nativeSlot && prodVetKeyRecoveryEnabled();
     if (nativeSlot) {
       // Reuse a verified in-memory key for the next access check. Only a
       // cold device needs to read and verify the OS-stored copy.
@@ -324,7 +327,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
       }
     }
     // Device-stored key (30 days) skips the slow, paid derivation.
-    const stored = await readDeviceKey(cid, principal, clubId);
+    const stored = protectedNative ? null : await readDeviceKey(cid, principal, clubId);
     if (stored) {
       try {
         if (usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access('club_media', clubId)) throw new Error('Club photo access changed');
@@ -346,7 +349,7 @@ export function fetchClubMediaVetKey(ctx: FeatureBackendContext, clubId: string)
     const key = EncryptedVetKey.deserialize(Uint8Array.from(encrypted)).decryptAndVerify(
       transport, verificationKey, input,
     );
-    saveDeviceKey(cid, principal, clubId, key);
+    if (!protectedNative) saveDeviceKey(cid, principal, clubId, key);
     void nativeSlot?.save(key);
     void recovery?.save(key);
     return key;
@@ -532,7 +535,8 @@ export async function fetchPiiVetKeys(
       active();
       if (saved) { vetKeyCache.set(memKey, saved); return; }
     }
-    const stored = await readDeviceKey(cid, principal, storeKey(id));
+    const stored = prodVetKeyRecoveryEnabled() && (ownNameSlot || childSlot)
+      ? null : await readDeviceKey(cid, principal, storeKey(id));
     active();
     if (stored) {
       try { vetKeyCache.set(memKey, VetKey.deserialize(stored)); return; }
@@ -593,7 +597,9 @@ export async function fetchPiiVetKeys(
       if (options.fresh && !retain) out.set(chunk[i], vetKey);
       else {
         vetKeyCache.set(memoryKey(chunk[i]), vetKey);
-        if (preserve) saveDeviceKey(cid, principal, storeKey(chunk[i]), vetKey);
+        if (preserve && !(prodVetKeyRecoveryEnabled() && (ownNameSlot || childSlot))) {
+          saveDeviceKey(cid, principal, storeKey(chunk[i]), vetKey);
+        }
         void ownNameSlot?.save(vetKey);
         void recovery?.save(vetKey);
         void childSlot?.save(vetKey);
@@ -717,6 +723,7 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
   const slot = sharedKeySlot(a);
   const nativeSlot = a.kind === 'clubchildren' && a.scope === a.club
     ? devNativeVetKeySlot(identity, ctx.target, relay, { kind: 'club-child-names', club: a.club }) : undefined;
+  const protectedNative = !!nativeSlot && prodVetKeyRecoveryEnabled();
   const cacheKey = JSON.stringify([ctx.target.host, relay, principal, slot, nativeSlot ? ctx.target.canisterIds.club_domain : null]);
   const existing = sharedKeyCache.get(cacheKey);
   if (existing && (!nativeSlot || (existing.identity === identity && existing.expiresAt > Date.now()))) return existing.pending;
@@ -748,7 +755,7 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
         return saved;
       }
     }
-    const stored = await readDeviceKey(cid, principal, slot);
+    const stored = protectedNative ? null : await readDeviceKey(cid, principal, slot);
     if (stored) {
       try {
         if (usesProtectedPiiDeviceCache(cid) && !await actor.read_dev_cached_pii_audience_access(a.kind, a.scope)) throw new Error('Shared audience access changed');
@@ -774,7 +781,7 @@ export function fetchSharedAudienceVetKey(ctx: FeatureBackendContext, a: SharedA
     await nativeSlot?.assertActive?.();
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(bytes)).decryptAndVerify(transport, publicKey, input);
-    saveDeviceKey(cid, principal, slot, key);
+    if (!protectedNative) saveDeviceKey(cid, principal, slot, key);
     void nativeSlot?.save(key);
     return key;
   }
