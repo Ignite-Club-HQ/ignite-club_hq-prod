@@ -2,8 +2,9 @@ import type { CapacitorConfig } from "@capacitor/cli";
 import manifest from "./package.json";
 import { readAdMobBuild } from "./native/admob-config.cjs";
 
-const androidAdMob = readAdMobBuild(process.env, "android");
-const iosAdMob = readAdMobBuild(process.env, "ios");
+const admobPlatform = process.env.IGNITE_ADMOB_PLATFORM;
+const androidAdMob = admobPlatform === "ios" ? null : readAdMobBuild(process.env, "android");
+const iosAdMob = admobPlatform === "android" ? null : readAdMobBuild(process.env, "ios");
 const withoutAdMob = [...Object.keys(manifest.dependencies), ...Object.keys(manifest.devDependencies)]
   .filter((name) => name !== "@capacitor-community/admob");
 
