@@ -13,7 +13,7 @@ test('defaults off and uses only Google demo app IDs in test mode', () => {
   assert.deepEqual(readAdMobBuild({
     IGNITE_ADMOB_ANDROID_MODE: 'test', IGNITE_ADMOB_ANDROID_APP_ID: 'unused',
   }, 'android'), {
-    platform: 'android', mode: 'test', appId: 'ca-app-pub-3940256099942544~3347511713', adUnits: {},
+    platform: 'android', mode: 'test', appId: 'ca-app-pub-3940256099942544~3347511713', adUnits: {}, chatThreadMode: 'independent',
   });
   assert.equal(readAdMobBuild({ IGNITE_ADMOB_IOS_MODE: 'test' }, 'ios').appId, 'ca-app-pub-3940256099942544~1458002511');
 });
@@ -25,6 +25,7 @@ test('a placement unit overrides a shared native unit without requiring an enrol
     IGNITE_ADMOB_IOS_CHAT_THREAD_AD_UNIT_ID: 'ca-app-pub-1111111111111111/4444444444',
   };
   const ios = readAdMobBuild(settings, 'ios');
+  assert.equal(ios.chatThreadMode, 'sponsor-fallback');
   assert.equal(Object.keys(ios.adUnits).length, 11);
   assert.equal(ios.adUnits['chat-thread'], settings.IGNITE_ADMOB_IOS_CHAT_THREAD_AD_UNIT_ID);
   assert.equal(ios.adUnits['media-feed'], settings.IGNITE_ADMOB_IOS_DEFAULT_AD_UNIT_ID);
@@ -55,6 +56,7 @@ test('OpenCloud forwards native fields only for the selected platform', () => {
   const env = {
     ...publisher, IGNITE_ADMOB_PLATFORM: 'android', IGNITE_ADMOB_ANDROID_MODE: 'test',
     IGNITE_ADMOB_ANDROID_MEDIA_FEED_AD_UNIT_ID: 'fixture', IGNITE_ADMOB_IOS_MODE: 'off',
+    IGNITE_ADMOB_ANDROID_CHAT_THREAD_MODE: 'off', IGNITE_ADMOB_IOS_CHAT_THREAD_MODE: 'independent',
     IGNITE_OTHER_ENVIRONMENT_SETTING: 'ignored',
   };
   assert.deepEqual(openCloudAdMobBuildEnv(env), publisher);
@@ -62,8 +64,11 @@ test('OpenCloud forwards native fields only for the selected platform', () => {
   assert.deepEqual(android, {
     IGNITE_ADMOB_PLATFORM: 'android', IGNITE_ADMOB_ANDROID_MODE: 'test',
     IGNITE_ADMOB_ANDROID_MEDIA_FEED_AD_UNIT_ID: 'fixture',
+    IGNITE_ADMOB_ANDROID_CHAT_THREAD_MODE: 'off',
   });
   assert.equal(readAdMobBuild(android, android.IGNITE_ADMOB_PLATFORM).mode, 'test');
+  assert.equal(readAdMobBuild(android, android.IGNITE_ADMOB_PLATFORM).chatThreadMode, 'off');
+  assert.throws(() => readAdMobBuild({ ...android, IGNITE_ADMOB_ANDROID_CHAT_THREAD_MODE: 'yes' }, 'android'), /chat thread mode/);
   assert.throws(() => openCloudAdMobBuildEnv(env, 'unexpected'), /Invalid AdMob build platform/);
 });
 

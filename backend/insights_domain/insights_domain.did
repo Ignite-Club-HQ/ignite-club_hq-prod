@@ -1,3 +1,18 @@
+type WebsiteAdCreative =
+ record {
+   artwork_url: text;
+   headline: opt text;
+   link_url: text;
+   name: text;
+   paid_from_ms: nat64;
+   paid_until_ms: nat64;
+   placements: vec text;
+ };
+type WebsiteAdBookingInput =
+ record {
+   creative: opt WebsiteAdCreative;
+   revision: nat64;
+ };
 type UserActivityEntry = 
  record {
    club_id: opt text;
@@ -183,6 +198,11 @@ type Main =
     (variant {
        Err: text;
        Ok: SponsorPerformance;
+     }) query;
+   get_website_ad_inventory: () ->
+    (record {
+       ads: vec ActiveWebsiteAd;
+       enabled: bool;
      }) query;
    grant_app_admin: ("principal": principal) -> (variant {
                                                    Err: text;
@@ -537,6 +557,11 @@ type Main =
                     Err: text;
                     Ok: Feedback;
                   });
+   sync_website_ad_booking: (booking_id: text, booking:
+    WebsiteAdBookingInput) -> (variant {
+                                 Err: text;
+                                 Ok;
+                               });
    transfer_governorship: (new_governor: principal) ->
     (variant {
        Err: text;
@@ -708,5 +733,10 @@ type AdEventSummary =
    clicks: nat32;
    context: text;
    views: nat32;
+ };
+type ActiveWebsiteAd =
+ record {
+   creative: WebsiteAdCreative;
+   id: text;
  };
 service : (governorInit: principal) -> Main

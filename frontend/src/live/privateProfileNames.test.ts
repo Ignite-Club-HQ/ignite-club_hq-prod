@@ -33,7 +33,7 @@ beforeEach(() => {
   mocks.register.mockResolvedValue({ Ok: {} });
   mocks.read.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: "display_name", ciphertext: [9, 8] }] });
   mocks.keys.mockResolvedValue(new Map([[subject, "authorized-key"]]));
-  mocks.decrypt.mockReturnValue(new TextEncoder().encode("Paul Cranwell"));
+  mocks.decrypt.mockImplementation(() => new TextEncoder().encode("Paul Cranwell"));
   mocks.rehearsal.mockReturnValue(false);
   mocks.refresh.mockResolvedValue({ Ok: null });
   mocks.adminKey.mockResolvedValue({ generation: 1n, key: 'admin-key' });
@@ -126,6 +126,29 @@ describe('essential own-name copy maintenance', () => {
     expect(mocks.keys).toHaveBeenCalledOnce();
     expect(mocks.encrypt).toHaveBeenCalledOnce();
     expect(mocks.lifecycleRead).toHaveBeenCalledTimes(4);
+  });
+  it('starts an independent club copy while another write waits and can reuse the unlocked owner key', async () => {
+    enable();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const saved = new Set<string>();
+    mocks.refresh.mockImplementation(async (_: unknown, club: string) => {
+      if (club === 'club-1') await held;
+      saved.add(club);
+      return { Ok: null };
+    });
+    mocks.lifecycleRead.mockImplementation(async (_, club) => ({ Ok: saved.has(club)
+      ? [{ pii_id: subject, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: [9, 8] }]
+      : [] }));
+    const run = refreshPrivateOwnClubNames(ctx, 'Paul Cranwell', discover);
+    try {
+      await vi.waitFor(() => expect(saved.has('club-2')).toBe(true));
+      expect(saved.has('club-1')).toBe(false);
+      expect(mocks.keys).toHaveBeenCalledWith(ctx, [subject], 'display_name', {
+        fresh: true, retainOwnKey: true, assertActive: expect.any(Function),
+      });
+    } finally { release(); await run; }
+    expect(saved.size).toBe(2);
   });
   it('fails closed on an existing club copy with wrong owner/scheme', async () => {
     enable();

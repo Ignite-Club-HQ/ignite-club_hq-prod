@@ -46,7 +46,9 @@ export const MessagePreview = ({
     ? stripMentionFormatting(previewText!, { eventTitles, vaultFolderNames, vaultFileNames })
     : null;
 
-  if (encryptedThreadPreview && !hasText && !imageUrl) return null;
+  if (encryptedThreadPreview && !hasText && !imageUrl) {
+    return encryptedThreadPreview.cacheOnly ? <span className="text-muted-foreground">Encrypted message</span> : null;
+  }
 
   if (!hasText && !imageUrl && !author) {
     return <span className="text-muted-foreground">{fallback || "No messages yet"}</span>;

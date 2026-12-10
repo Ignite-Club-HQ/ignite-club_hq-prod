@@ -66,7 +66,7 @@ jobs:
       - name: Verify AdMob migration, native placements and privacy
         run: |
           node --test ../scripts/admob-native-config.test.mjs
-          IGNITE_TEST_BACKEND_MODE=icp npx vitest run --config vitest.legacy.config.mjs src/lib/adMobFreeClub.test.ts src/lib/adMobNativeFeed.test.ts src/components/ads/AdMobPrivacy.test.tsx src/components/ads/AdMobPlacement.test.tsx src/components/SponsorPresentations.characterization.test.tsx
+          IGNITE_TEST_BACKEND_MODE=icp npx vitest run --config vitest.legacy.config.mjs src/lib/adMobFreeClub.test.ts src/lib/adMobNativeFeed.test.ts src/components/ads/AdMobPrivacy.test.tsx src/components/ads/AdMobPlacement.test.tsx src/components/ads/WebsiteAdSlot.test.tsx src/components/SponsorPresentations.characterization.test.tsx
       - run: npm run check:step1
       - run: node --test scripts/generated-contract-syntax.test.mjs
       - run: npm run lint

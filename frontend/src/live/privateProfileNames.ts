@@ -419,26 +419,33 @@ export async function refreshPrivateOwnClubNames(
   // plaintext or forge a personal key for someone else.
   const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, {
     fresh: true,
+    retainOwnKey: true,
     assertActive: active,
-    ...(opencloudEnvironment() === 'opencloud-dev' ? { retainOwnKey: true } : {}),
   });
   active();
   const key = keys.get(subject);
-  if (!key || new TextDecoder('utf-8', { fatal: true }).decode(IbeCiphertext.deserialize(Uint8Array.from(originalBytes)).decrypt(key)) !== value) throw new Error('Original private name changed.');
-  for (const club of missing) {
-    active();
-    await perClub(club, async () => {
-      const ciphertext = await encryptPiiText(ctx, clubNamePiiId(club), FIELD, value);
+  if (!key) throw new Error('Original private name changed.');
+  const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
+  try {
+    if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
+  } finally { clear.fill(0); }
+  let nextMissing = 0;
+  const fillCopy = async () => {
+    while (nextMissing < missing.length) {
+      const club = missing[nextMissing++];
       active();
-      // Create-only write with original bytes pinned in the canister's
-      // synchronous commit. Only these exact bytes are ever repeated (the
-      // canister answers Ok for an identical saved copy), so a lost reply is
-      // recovered in place without any chance of a conflicting copy.
-      await steady(() => unwrapCandid(actor.refresh_private_club_name_lifecycle(identity.getPrincipal(), club, originalBytes, ciphertext), 'Refresh private club name'));
-      active();
-      current.set(club, ciphertext);
-    });
-  }
+      await perClub(club, async () => {
+        const ciphertext = await encryptPiiText(ctx, clubNamePiiId(club), FIELD, value);
+        active();
+        // Create-only writes pin the same original bytes. A transient
+        // refusal in one club can retry without delaying the other copies.
+        await steady(() => unwrapCandid(actor.refresh_private_club_name_lifecycle(identity.getPrincipal(), club, originalBytes, ciphertext), 'Refresh private club name'));
+        active();
+        current.set(club, ciphertext);
+      });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, missing.length) }, () => fillCopy()));
   // Verify both pre-existing and newly written copies still match the
   // exact expected bytes. Do not expose private names or keys in errors.
   for (const club of clubs) {

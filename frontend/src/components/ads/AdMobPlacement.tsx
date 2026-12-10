@@ -1,11 +1,20 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
 import { hasAdMobPlacement, type AdMobPlacementName } from "@/lib/adMobBuild";
 import { useAdMobPrivacy } from "./AdMobPrivacy";
 import { useAdPlacementAccess } from "./useAdPlacementAccess";
 
-export function AdMobPlacement({ placement, clubId = null, teamId = null }: {
-  placement: AdMobPlacementName; clubId?: string | null; teamId?: string | null;
+export function AdMobPlacement({ placement, clubId = null, teamId = null, container }: {
+  placement: AdMobPlacementName; clubId?: string | null; teamId?: string | null; container?: HTMLElement | null;
+}) {
+  if (container === null) return null;
+  const slot = <AdMobPlacementContent placement={placement} clubId={clubId} teamId={teamId} />;
+  return container ? createPortal(slot, container) : slot;
+}
+
+function AdMobPlacementContent({ placement, clubId, teamId }: {
+  placement: AdMobPlacementName; clubId: string | null; teamId: string | null;
 }) {
   const privacy = useAdMobPrivacy();
   const keptActive = useKeptPageActive();

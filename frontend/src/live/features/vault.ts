@@ -7,6 +7,7 @@ import { candidOpt, toNat64, unwrapCandid } from "./candid";
 import { scheduleVaultUploadRecovery } from "../vaultUploadRecovery";
 import { reconcileVaultUploadIntent } from "../vaultUploadIntentRecovery";
 import { writeVaultBackupChunks, type VaultBackupSink } from "../vaultBackupWriter";
+import { capturePrivateProfileSession } from '../privateProfileSession';
 
 /**
  * Vault feature -> vault_domain canister (folder/file metadata) plus
@@ -236,19 +237,37 @@ export async function resolveLivePiiTextBatch(
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (piiIds.length === 0) return out;
+  const requested = new Set(piiIds);
+  const session = capturePrivateProfileSession();
+  const identity = ctx.identity;
+  const { host, canisterIds } = ctx.target;
+  const relay = canisterIds.pii_access_control;
+  const active = () => {
+    session();
+    if (ctx.identity !== identity || ctx.target.host !== host || ctx.target.canisterIds.pii_access_control !== relay) {
+      throw new Error('PII record authority changed.');
+    }
+  };
   try {
-    const rows = await getLiveEncryptedPiiBatch(ctx, piiIds, fieldId, operation, purpose);
+    const rows = await getLiveEncryptedPiiBatch(ctx, [...requested], fieldId, operation, purpose);
+    active();
     if (rows.length === 0) return out;
+    if (rows.some(row => row.field_id !== fieldId || !requested.has(row.pii_id))) throw new Error('Unexpected PII record in authorized read.');
     const decoder = new TextDecoder();
     const perRecord: typeof rows = [];
     await Promise.all(rows.map(async (row) => {
       const bytes = Uint8Array.from(row.ciphertext);
       if (!parseSharedCiphertext(bytes)) { perRecord.push(row); return; }
       const plain = await tryDecryptShared(ctx, bytes);
+      active();
       if (plain) out.set(row.pii_id, decoder.decode(plain));
     }));
+    active();
     if (perRecord.length === 0) return out;
-    const vetKeys = await fetchPiiVetKeys(ctx, perRecord.map((row) => row.pii_id), fieldId);
+    const vetKeys = await fetchPiiVetKeys(ctx, perRecord.map((row) => row.pii_id), fieldId, {
+      assertActive: active, authorizedLegacyChildNames: fieldId === 'name',
+    });
+    active();
     for (const row of perRecord) {
       const vetKey = vetKeys.get(row.pii_id);
       if (!vetKey) continue; // ciphertext readable but no key grant — treat as no access
@@ -262,6 +281,8 @@ export async function resolveLivePiiTextBatch(
       }
     }
   } catch (error) {
+    // Never return a partial result from a session retired during this read.
+    try { active(); } catch { return new Map(); }
     console.error("[vault] PII batch decrypt failed", {
       fieldId,
       count: piiIds.length,

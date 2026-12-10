@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   openAdLink: vi.fn(),
   writeStripHint: vi.fn(),
   writeHomeSponsorHint: vi.fn(),
+  chatThreadMode: null as null | "off" | "sponsor-fallback" | "independent",
 }));
 
 vi.mock("@tanstack/react-query", async importOriginal => {
@@ -77,6 +78,9 @@ vi.mock("@/components/PrimarySponsorDisplay", () => ({
   ),
 }));
 vi.mock("@/components/AppAdCarousel", () => ({ AppAdCarousel: () => <div>App ads</div> }));
+vi.mock("@/components/ads/AdMobPrivacy", () => ({
+  useAdMobPrivacy: () => mocks.chatThreadMode && { config: { mode: "test", chatThreadMode: mocks.chatThreadMode } },
+}));
 vi.mock("@/components/ads/AdMobPlacement", () => ({
   AdMobPlacement: ({ placement, clubId }: { placement: string; clubId: string }) => (
     <div>{placement} AdMob slot for {clubId}</div>
@@ -116,6 +120,7 @@ describe("sponsor presentation characterization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.queryConfigs = [];
+    mocks.chatThreadMode = null;
     seed();
   });
 
@@ -256,13 +261,25 @@ describe("sponsor presentation characterization", () => {
     expect(mocks.adTrackView).not.toHaveBeenCalled();
   });
 
-  it("offers AdMob only for an enabled, empty chat slot in a confirmed Free club", () => {
+  it("offers independent AdMob only for a club-scoped slot after the house ad decision", () => {
     const slot = "chat-thread AdMob slot for club-1";
-    const { rerender } = render(<ChatThreadSponsorStrip clubId="club-1" />);
+    const strip = <ChatThreadSponsorStrip clubId="club-1" />;
+    mocks.chatThreadMode = "independent";
+    const { rerender } = render(strip);
     expect(screen.queryByText(slot)).not.toBeInTheDocument();
 
-    seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }],
-      ["app-ad-settings", { is_enabled: true }], ["ad-placement-access", "free"]);
+    seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }]);
+    rerender(<ChatThreadSponsorStrip clubId="club-1" />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
+
+    seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }], ["ad-placement-access", "free"]);
+    rerender(<ChatThreadSponsorStrip clubId="club-1" />);
+    expect(screen.getByText(slot)).toBeInTheDocument();
+
+    rerender(<ChatThreadSponsorStrip clubId={null} />);
+    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+
+    mocks.chatThreadMode = "sponsor-fallback";
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.queryByText(slot)).not.toBeInTheDocument();
 
@@ -271,9 +288,11 @@ describe("sponsor presentation characterization", () => {
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.getByText(slot)).toBeInTheDocument();
 
-    rerender(<ChatThreadSponsorStrip clubId={null} />);
-    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+    mocks.chatThreadMode = "off";
+    rerender(<ChatThreadSponsorStrip clubId="club-1" />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
 
+    mocks.chatThreadMode = "independent";
     seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: true }],
       ["app-ad-settings", { is_enabled: true }], ["ad-placement-access", "free"],
       ["chat-thread-strip-app-ads", [{ id: "ad-1", name: "Club equipment", headline: "Club equipment", ad_type: "logo_text", link_url: "https://example.invalid" }]]);

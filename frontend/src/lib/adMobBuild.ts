@@ -6,6 +6,7 @@ export type AdMobPlacementName = keyof typeof placements;
 export interface AdMobBuild {
   platform: "android" | "ios";
   mode: "test" | "live";
+  chatThreadMode: "off" | "sponsor-fallback" | "independent";
   adUnits: Partial<Record<AdMobPlacementName, string>>;
 }
 
@@ -18,5 +19,6 @@ export function getNativeAdMobBuild() {
 }
 
 export function hasAdMobPlacement(config: AdMobBuild, placement: AdMobPlacementName) {
+  if (placement === "chat-thread" && config.chatThreadMode === "off") return false;
   return config.mode === "test" || !!config.adUnits[placement];
 }
