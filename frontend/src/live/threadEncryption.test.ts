@@ -101,7 +101,7 @@ it("verifies a portable key once across concurrent decryptions and authenticates
   const reader = context(bob);
   const row = { conversation_id: binding.conversation, sender: alice, reply_to_id: [binding.reply] as [string],
     idempotency_key: binding.key, body: sealed, sequence: 1n };
-  expect((await decryptThreadRecord(reader, messaging, row, true)).body).toBe("");
+  expect((await decryptThreadRecord(reader, messaging, row, "memory-preview")).body).toBe("");
   expect(saved).not.toHaveBeenCalled();
   const opened = await Promise.all([decryptThreadRecord(reader, messaging, row), decryptThreadRecord(reader, messaging, row)]);
   expect(opened.map(entry => entry.body)).toEqual(["hello team", "hello team"]);
@@ -111,7 +111,7 @@ it("verifies a portable key once across concurrent decryptions and authenticates
   await expect(decryptThreadText(reader, messaging, { ...binding, reply: null }, sealed)).rejects.toThrow("Invalid encrypted chat message");
   expect((await decryptThreadRecord(reader, messaging, { ...row, sender: bob })).body).toBe("Message unavailable");
   retirePrivateProfileSession();
-  expect((await decryptThreadRecord(context(alice), messaging, row, true)).body).toBe("");
+  expect((await decryptThreadRecord(context(alice), messaging, row, "memory-preview")).body).toBe("");
   expect(saved).toHaveBeenCalledOnce();
 });
 

@@ -518,6 +518,7 @@ function SupabaseManageAdsPage() {
     messages: "Messages Page",
     "chat-thread": "Chat Threads (inside conversations)",
     "media-header": "Media Page (top strip)",
+    "website-paid-ad-bookings": "Website Paid Bookings",
   };
 
   const newAdSaveDisabled =

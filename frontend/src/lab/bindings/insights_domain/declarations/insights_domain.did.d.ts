@@ -10,6 +10,10 @@ import type { ActorMethod } from '@icp-sdk/core/agent';
 import type { IDL } from '@icp-sdk/core/candid';
 import type { Principal } from '@icp-sdk/core/principal';
 
+export interface ActiveWebsiteAd {
+  'id' : string,
+  'creative' : WebsiteAdCreative,
+}
 export interface AdEventSummary {
   'clicks' : number,
   'context' : string,
@@ -249,6 +253,10 @@ export interface Main {
     [string, string],
     { 'Ok' : SponsorPerformance } |
       { 'Err' : string }
+  >,
+  'get_website_ad_inventory' : ActorMethod<
+    [],
+    { 'ads' : Array<ActiveWebsiteAd>, 'enabled' : boolean }
   >,
   'grant_app_admin' : ActorMethod<
     [Principal],
@@ -598,6 +606,11 @@ export interface Main {
     { 'Ok' : Feedback } |
       { 'Err' : string }
   >,
+  'sync_website_ad_booking' : ActorMethod<
+    [string, WebsiteAdBookingInput],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'transfer_governorship' : ActorMethod<
     [Principal],
     { 'Ok' : null } |
@@ -674,6 +687,19 @@ export interface UserActivityEntry {
   'user_id' : string,
   'club_id' : [] | [string],
   'page_label' : string,
+}
+export interface WebsiteAdBookingInput {
+  'creative' : [] | [WebsiteAdCreative],
+  'revision' : bigint,
+}
+export interface WebsiteAdCreative {
+  'link_url' : string,
+  'artwork_url' : string,
+  'placements' : Array<string>,
+  'headline' : [] | [string],
+  'name' : string,
+  'paid_from_ms' : bigint,
+  'paid_until_ms' : bigint,
 }
 export interface _SERVICE extends Main {}
 export declare const idlFactory: IDL.InterfaceFactory;

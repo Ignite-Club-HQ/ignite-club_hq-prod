@@ -20,6 +20,7 @@ interface AppAdCarouselProps {
   nativeClubId?: string | null;
   nativeTeamId?: string | null;
   nativeEligible?: boolean;
+  nativeAdContainer?: HTMLElement | null;
 }
 
 interface AppAd {
@@ -37,7 +38,7 @@ interface AppAd {
   text_color: string | null;
 }
 
-export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTeamId, nativeEligible }: AppAdCarouselProps) {
+export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTeamId, nativeEligible, nativeAdContainer }: AppAdCarouselProps) {
   const { trackView, trackClick } = useAdAnalytics();
   const context = carouselAdContexts[location];
   const { user } = useAuth();
@@ -149,7 +150,7 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTea
 
   if (!shouldShowAds || visibleAds.length === 0) {
     if (eligible && settingsResolved && nativeEligible && settings?.is_enabled && adsResolved && !hasSponsorAds) {
-      return <AdMobPlacement placement={location} clubId={nativeClubId} teamId={nativeTeamId} />;
+      return <AdMobPlacement placement={location} clubId={nativeClubId} teamId={nativeTeamId} container={nativeAdContainer} />;
     }
     return null;
   }

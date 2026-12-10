@@ -1,18 +1,19 @@
 import { AppAdCarousel } from "@/components/AppAdCarousel";
 import { MessagesSponsorCarousel } from "@/components/MessagesSponsorCarousel";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { WebsiteAdSlot, type WebsiteAdPlacement } from "@/components/ads/WebsiteAdSlot";
 import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useAppAdSettings } from "@/components/ads/useAppAdSettings";
 import { useAuth } from "@/hooks/useAuth";
-import type { CarouselAdLocation } from "@/lib/adAnalyticsPlacements";
 
 interface SponsorOrAdCarouselProps {
-  location: CarouselAdLocation;
+  location: WebsiteAdPlacement;
   activeClubFilter?: string | null;
   teamId?: string | null;
+  nativeAdContainer?: HTMLElement | null;
 }
 
-export function SponsorOrAdCarousel({ location, activeClubFilter, teamId }: SponsorOrAdCarouselProps) {
+export function SponsorOrAdCarousel({ location, activeClubFilter, teamId, nativeAdContainer }: SponsorOrAdCarouselProps) {
   const { user, initialized } = useAuth();
   const clubId = activeClubFilter ?? null;
   const access = useAdPlacementAccess(user?.id, clubId, teamId, initialized);
@@ -27,6 +28,23 @@ export function SponsorOrAdCarousel({ location, activeClubFilter, teamId }: Spon
   }
   if (!user?.id || access !== "free" || !settings.isSuccess || settings.data?.is_enabled === false) return null;
 
-  if (!settings.data) return <AdMobPlacement placement={location} clubId={clubId} teamId={teamId} />;
-  return <AppAdCarousel location={location} hasSponsorAds={false} nativeClubId={clubId} nativeTeamId={teamId} nativeEligible />;
+  return (
+    <WebsiteAdSlot
+      placement={location}
+      account={user.id}
+      clubId={clubId}
+      teamId={teamId}
+      nativeContainer={nativeAdContainer}
+      previousSlot={settings.data ? (
+        <AppAdCarousel
+          location={location}
+          hasSponsorAds={false}
+          nativeClubId={clubId}
+          nativeTeamId={teamId}
+          nativeEligible
+          nativeAdContainer={nativeAdContainer}
+        />
+      ) : <AdMobPlacement placement={location} clubId={clubId} teamId={teamId} container={nativeAdContainer} />}
+    />
+  );
 }

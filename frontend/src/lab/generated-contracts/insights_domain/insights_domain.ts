@@ -51,6 +51,23 @@ function candid_none<T>(): [] {
 function record_opt_to_undefined<T>(arg: T | null): T | undefined {
     return arg == null ? undefined : arg;
 }
+export interface WebsiteAdCreative {
+    link_url: string;
+    artwork_url: string;
+    placements: Array<string>;
+    paid_from_ms: bigint;
+    name: string;
+    headline?: string;
+    paid_until_ms: bigint;
+}
+export interface WebsiteAdBookingInput {
+    creative?: WebsiteAdCreative;
+    revision: bigint;
+}
+export interface ActiveWebsiteAd {
+    id: string;
+    creative: WebsiteAdCreative;
+}
 export interface MainInterface {
     ad_event_summary(since_ms: bigint): Promise<{
         __kind__: "Ok";
@@ -207,6 +224,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    get_website_ad_inventory(): Promise<{ ads: Array<ActiveWebsiteAd>; enabled: boolean }>;
     grant_app_admin(principal: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -672,6 +690,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    sync_website_ad_booking(booking_id: string, booking: WebsiteAdBookingInput): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     transfer_governorship(new_governor: Principal): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1122,6 +1147,16 @@ export class Insights_domain implements insights_domainInterface {
     }> {
         const result = await this.actor.get_sponsor_performance(arg0, arg1);
         return from_candid_variant_n33(result);
+    }
+    async get_website_ad_inventory(): Promise<{ ads: Array<ActiveWebsiteAd>; enabled: boolean }> {
+        const result = await this.actor.get_website_ad_inventory();
+        return {
+            enabled: result.enabled,
+            ads: result.ads.map(ad => ({
+                id: ad.id,
+                creative: { ...ad.creative, headline: ad.creative.headline[0] }
+            }))
+        };
     }
     async grant_app_admin(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1797,6 +1832,23 @@ export class Insights_domain implements insights_domainInterface {
     }> {
         const result = await this.actor.submit_feedback(arg0, to_candid_opt_n3(arg1), arg2, to_candid_opt_n3(arg3));
         return from_candid_variant_n74(result);
+    }
+    async sync_website_ad_booking(arg0: string, arg1: WebsiteAdBookingInput): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const creative = arg1.creative;
+        const result = await this.actor.sync_website_ad_booking(arg0, {
+            revision: arg1.revision,
+            creative: creative ? candid_some({
+                ...creative,
+                headline: creative.headline === undefined ? candid_none() : candid_some(creative.headline)
+            }) : candid_none()
+        });
+        return from_candid_variant_n2(result);
     }
     async transfer_governorship(arg0: Principal): Promise<{
         __kind__: "Ok";
