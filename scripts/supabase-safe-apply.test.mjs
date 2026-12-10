@@ -67,7 +67,6 @@ test('a review for the wrong target is rejected', () => {
 });
 
 const APPROVED_FILES = [
-  '20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261105000000_competition_fixture_visibility.sql',
   '20261105000100_competition_vault_access.sql',
   '20261105000200_competition_role_email_invites.sql',
@@ -81,6 +80,7 @@ const APPROVED_FILES = [
   PHOTO_COMMENT_NOTICE_FILE,
   STAFF_GAME_RSVP_POINTS_FILE,
   TEAM_ALLOWANCE_FILE,
+  '20261208010000_list_individual_rsvp_reminders.sql',
 ].sort();
 
 function realRelease() {

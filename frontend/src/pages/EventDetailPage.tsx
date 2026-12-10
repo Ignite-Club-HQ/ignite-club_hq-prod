@@ -14,6 +14,8 @@ import { useEventAttendanceViewModel } from "@/hooks/useEventAttendanceViewModel
 import { resolveEventCapabilities } from "@/features/events/eventCapabilities";
 import { fetchEventDetail, listedEventDetailPreview } from "@/features/events/eventDetailRepository";
 import { readEventDisplayNames } from "@/features/events/eventDisplayEnrichment";
+import { readIndividualEventReminders } from "@/features/events/eventReminderWorkflow";
+import { individualReminderKeyFromLog } from "@/features/events/reminderRecipients";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 
 import { Share } from "@capacitor/share";
@@ -174,8 +176,7 @@ export default function EventDetailPage() {
   const [showPostRsvpNudge, setShowPostRsvpNudge] = useState(false);
   const [recentlyReminded, setRecentlyReminded] = useState<Map<string, string>>(new Map());
 
-  // 24-hour reminder cooldown — fetch event_reminder notifications sent in the last 24h
-  // so the "Reminded {time ago}" state persists across sessions/devices and we can block re-reminding.
+  // Read per-player receipts so a parent account never stands in for their child.
   const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
   const { data: recentReminderMap } = useQuery({
     queryKey: eventKeys.recentReminders(id),
@@ -183,34 +184,27 @@ export default function EventDetailPage() {
     refetchOnWindowFocus: false,
     staleTime: 60_000,
     queryFn: async () => {
-      if (isIcpAuthBackend) {
-        const sinceMs = Date.now() - REMINDER_COOLDOWN_MS;
-        const log = await withFeatureBackend("events", {
-          supabase: async () => [] as any[],
-          icp: async (ctx) => (await import("@/live/features/events")).listLiveReminders(ctx, id!) as unknown as Promise<any[]>,
-        }, { eventId: id! }).catch(() => [] as any[]);
-        const map = new Map<string, string>();
-        for (const r of [...log].sort((a, b) => Number(b.sent_at_ms) - Number(a.sent_at_ms))) {
-          const t = Number(r.sent_at_ms);
-          if (t >= sinceMs && !map.has(String(r.recipient))) map.set(String(r.recipient), new Date(t).toISOString());
+      const sinceMs = Date.now() - REMINDER_COOLDOWN_MS;
+      const latest = new Map<string, string>();
+      const record = (key: string | null, timestamp: number) => {
+        const subject = individualReminderKeyFromLog(id!, key);
+        if (!subject || !Number.isFinite(timestamp) || timestamp < sinceMs) return;
+        if (!latest.has(subject) || timestamp > Date.parse(latest.get(subject)!)) {
+          latest.set(subject, new Date(timestamp).toISOString());
         }
-        return map;
+      };
+      if (isIcpAuthBackend) {
+        const log = await withFeatureBackend("events", {
+          supabase: async () => [],
+          icp: async (ctx) => (await import("@/live/features/events")).listLiveReminders(ctx, id!),
+        }, { eventId: id! }).catch(() => []);
+        for (const row of log) record(row.id, Number(row.sent_at_ms));
+        return latest;
       }
-      const since = new Date(Date.now() - REMINDER_COOLDOWN_MS).toISOString();
-      const { data, error } = await supabase
-        .from("notifications")
-        .select("user_id, created_at")
-        .eq("type", "event_reminder")
-        .eq("related_id", id!)
-        .gte("created_at", since)
-        .order("created_at", { ascending: false });
+      const { data, error } = await readIndividualEventReminders(supabase, id!, new Date(sinceMs).toISOString());
       if (error) throw error;
-      const map = new Map<string, string>();
-      for (const n of (data || []) as { user_id: string; created_at: string }[]) {
-        // first occurrence is latest due to DESC order
-        if (!map.has(n.user_id)) map.set(n.user_id, n.created_at);
-      }
-      return map;
+      for (const row of data ?? []) record(row.dedupe_key, Date.parse(row.created_at));
+      return latest;
     },
   });
   const notificationNudge = useNotificationNudge(user?.id, "event");

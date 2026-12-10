@@ -5144,7 +5144,9 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func sendEventNotice(event : Types.Event, kind : Text, selected : [Text], key : Text) : async { #Ok : Nat16; #Err : Text } {
+    let subjectScope = if (kind == "event_reminder") EventAudience.individualReminderScope(event.id, key) else null;
     let users = selected.filter(func(user) = not eventNoticeAttempts.any(func(a) = a.event_id == event.id and a.kind == kind and a.users.any(func(id) = id == user) and
+      (subjectScope == null or EventAudience.individualReminderScope(event.id, a.key) == subjectScope) and
       (a.status == "pending" or a.status == "unknown" or (a.status == "accepted" and
         (if (kind == "event_reminder" or kind == "event_view_reminder") nowMs() < a.created_at_ms + 86_400_000 else a.key == key)))));
     if (users.size() == 0) return #Ok(0);
@@ -5154,7 +5156,10 @@ persistent actor class Main(governorInit : Principal) = this {
     let service : actor { relay_event_notice : shared ([Text], Text, Text, Text, Text, Text) -> async { #Ok : Nat16; #Err : Text } } = actor(authority.toText());
     let timestamp = nowMs();
     eventNoticeAttempts := eventNoticeAttempts.concat([{ event_id = event.id; kind; users; key; created_at_ms = timestamp; status = "pending"; queued = (0 : Nat16) }]);
-    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "rsvp_update") "A member updated their RSVP" else if (kind == "pitch_board_half_time") "The match has reached half-time" else if (kind == "pitch_board_full_time") "The match has finished" else if (kind == "pitch_board_game_linked") "The Pitch Board was linked to this match" else if (kind == "event_view_reminder") "Please open the event to review its details" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") "Please RSVP for the event" else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
+    let text = if (kind == "event_updated") "Event details have changed" else if (kind == "rsvp_update") "A member updated their RSVP" else if (kind == "pitch_board_half_time") "The match has reached half-time" else if (kind == "pitch_board_full_time") "The match has finished" else if (kind == "pitch_board_game_linked") "The Pitch Board was linked to this match" else if (kind == "event_view_reminder") "Please open the event to review its details" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") {
+      if (Text.startsWith(subjectScope ?? "", #text ("rsvp-reminder:" # event.id # ":child:"))) "Please RSVP on behalf of your child"
+      else "Please RSVP for the event"
+    } else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
     // Event name leads as the alert title (U+001F), like email mode.
     var eventName = ""; var n = 0;
     label c for (ch in event.title.chars()) { if (n >= 80) break c; if (ch != '\u{1F}') { eventName #= Char.toText(ch); n += 1 } };
@@ -5196,9 +5201,11 @@ persistent actor class Main(governorInit : Principal) = this {
       if (not (await freshEventManager(caller, event))) return #Err("Event management forbidden");
       if (event.cancelled or event.deleted or event.starts_at_ms <= nowMs()) return #Err("Event is not awaiting RSVP");
       let all = switch (await eventSubjects(event)) { case (#Err(e)) return #Err(e); case (#Ok(rows)) rows };
-      let subjects = EventAudience.unanswered(event, all, rsvps).filter(func(s) = switch (child_id) { case (?id) s.child == ?id; case null s.child == null and account_id == ?s.user });
       if (removalReceiver.denied(caller) or not (await freshEventManager(caller, event))) return #Err("Account or permission changed");
-      let count = await sendEventNotice(event, "event_reminder", EventAudience.users(subjects), "individual-event-reminder-" # event.id # "-" # nowMs().toText());
+      let subjects = EventAudience.unanswered(event, all, rsvps).filter(func(s) = switch (child_id) { case (?id) s.child == ?id; case null s.child == null and account_id == ?s.user });
+      let subject = subjects.values().next() ?? return #Err("No eligible recipients");
+      let key = EventAudience.individualReminderPrefix(event.id, subject) # nowMs().toText();
+      let count = await sendEventNotice(event, "event_reminder", EventAudience.users(subjects), key);
       switch (count) { case (#Ok(0)) #Err("No eligible recipients or already reminded in the last 24 hours"); case _ count }
     } finally { removalReceiver.leave(caller) }
   };

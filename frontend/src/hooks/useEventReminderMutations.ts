@@ -5,7 +5,8 @@ import { getShareUrl } from "@/lib/shareUtils";
 import { useToast } from "@/hooks/use-toast";
 import { eventKeys } from "@/lab/eventQueryKeys";
 import { resolveEventRecipients, eventRecipientContext } from "@/features/events/eventRecipientPolicy";
-import { resolveReminderRecipients, applyReminderCooldown, normalizeRecipientIds } from "@/features/events/reminderRecipients";
+import { individualReminderKey } from "@/features/events/reminderRecipients";
+import { sendIndividualEventReminder } from "@/features/events/eventReminderWorkflow";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { fanOutLiveNotifications } from "@/live/features/notifications";
@@ -160,79 +161,20 @@ export function useEventReminderMutations(params: UseEventReminderMutationsArgs)
   // in that case we derive recipients entirely from the linked child (children.parent_id + child_guardians).
   const individualRemindMutation = useMutation({
     mutationFn: async ({ userId, displayName, childId }: { userId?: string; displayName: string; childId?: string }) => {
-      if (resolveAuthBackend() === "icp") {
-        if (!id) throw new Error('Missing event ID');
-        const count = await withFeatureBackend('events', {
-          supabase: async () => 0,
-          icp: async ctx => Number(await sendLiveIndividualEventReminder(ctx, id, userId, childId)),
-        }, writeOnce({ eventId: id }));
-        if (count === 0) throw new Error('No reminder was queued');
-        return { displayName, count, isChild: !!childId, recipientKey: userId || childId || displayName };
-      }
-      let recipientIds: string[] = normalizeRecipientIds([userId]);
-
-      if (childId) {
-        // Both reads are authoritative — a failure in either must fail closed.
-        // Guardians are club-scoped: only guardians who belong to this event's
-        // club are reminded (a parent linked at another club is not notified).
-        const [guardiansRes, childRes] = await Promise.all([
-          event?.club_id
-            ? supabase
-                .rpc("club_scoped_child_guardians", { p_child_ids: [childId], p_club_id: event.club_id })
-                .then((res) => ({
-                  data: (res.data as { guardian_id: string }[] | null) ?? null,
-                  error: res.error,
-                }))
-            : supabase.from("child_guardians").select("guardian_id").eq("child_id", childId),
-          supabase.from("children").select("parent_id").eq("id", childId).maybeSingle(),
-        ]);
-
-
-        const resolved = resolveReminderRecipients({
-          userId,
-          guardians: guardiansRes.data,
-          guardiansError: guardiansRes.error,
-          child: childRes.data,
-          childError: childRes.error,
-        });
-        if (resolved.status === "error") throw new Error(resolved.message);
-        recipientIds = resolved.recipientIds;
-      }
-
-      if (recipientIds.length === 0) {
-        throw new Error(`${displayName} has no linked parents to remind`);
-      }
-
-      // 24h cooldown — skip recipients who were reminded in the last 24 hours
-      const since = new Date(Date.now() - REMINDER_COOLDOWN_MS).toISOString();
-      const { data: existing, error: cooldownError } = await supabase
-        .from("notifications")
-        .select("user_id")
-        .eq("type", "event_reminder")
-        .eq("related_id", id!)
-        .in("user_id", recipientIds)
-        .gte("created_at", since);
-
-      const afterCooldown = applyReminderCooldown({
-        recipientIds,
-        recentlyRemindedRows: existing,
-        cooldownError,
-      });
-      if (afterCooldown.status === "error") throw new Error(afterCooldown.message);
-      const toRemind = afterCooldown.recipientIds;
-
-      if (toRemind.length === 0) {
-        throw new Error(`${displayName}${recipientIds.length > 1 ? "'s parents have" : " has"} been reminded in the last 24 hours`);
-      }
-
-      await notifyUsers(
-        toRemind,
-        "event_reminder",
-        `Reminder: Please RSVP for "${event?.title}"`,
-        `event-reminder-${id}-${crypto.randomUUID()}`,
-      );
-
-      return { displayName, count: toRemind.length, isChild: !!childId, recipientKey: userId || childId || displayName };
+      if (!id) throw new Error("Missing event ID");
+      const recipientKey = individualReminderKey(id, userId, childId);
+      if (!recipientKey) throw new Error("Choose a player to remind");
+      return withFeatureBackend("events", {
+        supabase: () => sendIndividualEventReminder(supabase, {
+          eventId: id, title: event?.title ?? "the event", displayName, userId, childId,
+          clubId: event?.club_id, cooldownSince: new Date(Date.now() - REMINDER_COOLDOWN_MS).toISOString(),
+        }),
+        icp: async (ctx) => {
+          const count = Number(await sendLiveIndividualEventReminder(ctx, id, childId ? undefined : userId, childId));
+          if (count === 0) throw new Error("No reminder was queued");
+          return { displayName, count, isChild: !!childId, recipientKey };
+        },
+      }, writeOnce({ eventId: id }));
     },
     onSuccess: ({ displayName, count, isChild, recipientKey }) => {
       const now = new Date().toISOString();

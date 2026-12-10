@@ -9,7 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { resolveAuthBackend } from "@/live/authBackendMode";
+import { individualReminderKey } from "@/features/events/reminderRecipients";
 import { formatRelativePast } from "@/lib/formatRelativeTime";
 
 type RsvpStatus = "going" | "maybe" | "not_going";
@@ -217,23 +217,19 @@ export function EventAttendanceRosterSection({
   const reminderButton = ({
     userId,
     childId,
-    recipientKey,
     displayName,
     title,
   }: {
     userId?: string;
     childId?: string;
-    recipientKey: string;
     displayName: string;
     title: string;
   }) => {
+    const subject = individualReminderKey(eventId, userId, childId);
+    if (!subject) return null;
     const isLoading = individualRemindMutation.isPending &&
-      individualRemindMutation.variables?.userId === userId &&
-      individualRemindMutation.variables?.childId === childId;
-    const lastRemindedAt =
-      recentlyReminded.get(recipientKey) ||
-      (userId ? recentReminderMap?.get(userId) : null) ||
-      null;
+      individualReminderKey(eventId, individualRemindMutation.variables?.userId, individualRemindMutation.variables?.childId) === subject;
+    const lastRemindedAt = recentlyReminded.get(subject) || recentReminderMap?.get(subject);
     const wasReminded = !!lastRemindedAt;
     const remindedLabel = lastRemindedAt
       ? `Reminded ${formatRelativePast(lastRemindedAt)}`
@@ -270,15 +266,13 @@ export function EventAttendanceRosterSection({
     const isPendingChild = isMiniLeagueEvent ? !!child.is_pending : false;
     const remindParentId = isMiniLeagueEvent ? child.parent_user_id : child.parent_id;
     const remindChildId = isMiniLeagueEvent ? child.child_id : (child.child_id || child.id);
-    const recipientKey = remindParentId || remindChildId || child.id;
-    const canRemind = !isPendingChild && !!(remindParentId || remindChildId);
-    const remind = canManageEvent && canRemind && resolveAuthBackend() !== "icp"
+    const canRemind = !isPendingChild && !!remindChildId;
+    const remind = canManageEvent && canRemind
       ? reminderButton({
           userId: remindParentId,
           childId: remindChildId,
-          recipientKey,
           displayName: child.name || "Unknown",
-          title: "Remind all parents",
+          title: "Remind this child's parents",
         })
       : null;
     const edit = canManageEvent ? (
@@ -320,10 +314,9 @@ export function EventAttendanceRosterSection({
   };
 
   const renderNotRespondedAdult = (member: any) => {
-    const remind = canManageEvent && resolveAuthBackend() !== "icp"
+    const remind = canManageEvent
       ? reminderButton({
           userId: member.id,
-          recipientKey: member.id,
           displayName: member.display_name || "Unknown",
           title: "Send reminder",
         })
