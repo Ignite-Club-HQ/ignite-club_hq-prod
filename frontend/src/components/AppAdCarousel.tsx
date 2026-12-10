@@ -8,23 +8,18 @@ import { toast } from "@/hooks/use-toast";
 import { openAdLink } from "@/lib/adLinkNavigation";
 import { carouselAdContexts, type CarouselAdLocation } from "@/lib/adAnalyticsPlacements";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
-import { useUserHasAnyClubPro } from "@/hooks/useUserHasAnyClubPro";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
+import { useAppAdSettings } from "@/components/ads/useAppAdSettings";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
+import { listLiveActiveAds } from "@/live/features/insights";
 import { myLiveRoleGrants } from "@/live/features/club";
 
 interface AppAdCarouselProps {
   location: CarouselAdLocation;
   hasSponsorAds: boolean;
   nativeClubId?: string | null;
+  nativeTeamId?: string | null;
   nativeEligible?: boolean;
-  /**
-   * When true (default), upgrade-style ads are hidden from users who already have
-   * Pro on any club. Set to false in contexts where the surrounding UI is scoped
-   * to a free club — the upgrade nudge is relevant there even if the user has
-   * Pro elsewhere.
-   */
-  suppressUpgradeAdsForProUsers?: boolean;
 }
 
 interface AppAd {
@@ -42,13 +37,13 @@ interface AppAd {
   text_color: string | null;
 }
 
-export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEligible, suppressUpgradeAdsForProUsers = true }: AppAdCarouselProps) {
+export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTeamId, nativeEligible }: AppAdCarouselProps) {
   const { trackView, trackClick } = useAdAnalytics();
   const context = carouselAdContexts[location];
   const { user } = useAuth();
+  const eligible = useAdPlacementAccess(user?.id, nativeClubId, nativeTeamId) === "free";
   const navigate = useNavigate();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const { hasAnyClubPro, isLoading: proLoading } = useUserHasAnyClubPro();
 
   // Fetch user's admin scopes so we can route upgrade ads to a real upgrade URL
   const { data: adminScopes } = useQuery({
@@ -76,39 +71,13 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEli
           return { clubId, teamId };
         },
       }),
-    enabled: !!user?.id,
+    enabled: eligible,
   });
 
   const isAdmin = !!(adminScopes?.clubId || adminScopes?.teamId);
 
 
-  // Fetch ad settings for this location
-  const { data: settings } = useQuery({
-    queryKey: ["app-ad-settings", location],
-    queryFn: (): Promise<{ is_enabled: boolean; override_sponsors: boolean; show_only_when_no_sponsors: boolean } | null> =>
-      withFeatureBackend("analytics", {
-        supabase: async () => {
-          const { data, error } = await supabase
-            .from("app_ad_settings")
-            .select("is_enabled, override_sponsors, show_only_when_no_sponsors")
-            .eq("location", location)
-            .single();
-
-          if (error) throw error;
-          return data;
-        },
-        icp: async (ctx) => {
-          const s = await getLiveAdSetting(ctx, location);
-          return s
-            ? {
-                is_enabled: s.is_enabled,
-                override_sponsors: s.override_sponsors,
-                show_only_when_no_sponsors: s.show_only_when_no_sponsors,
-              }
-            : null;
-        },
-      }, { shared: "app" }),
-  });
+  const { data: settings, isSuccess: settingsResolved } = useAppAdSettings(location, eligible);
 
   // Fetch active ads
   const { data: ads, isSuccess: adsResolved } = useQuery({
@@ -141,27 +110,13 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEli
             text_color: a.text_color[0] ?? null,
           })),
       }, { shared: "app" }),
-    enabled: !!settings?.is_enabled,
+    enabled: eligible && settingsResolved && !!settings?.is_enabled,
   });
 
-  // Detect upgrade-style ads (used both for filtering and click routing).
-  const isUpgradeAdRow = (ad: AppAd) =>
-    !!ad.link_url?.includes("upgrade") ||
-    ad.name.toLowerCase().includes("upgrade") ||
-    ad.name.toLowerCase().includes("pro");
-
-  // Filter out upgrade ads for users who already have Pro on any club.
-  // While the Pro check is still loading we suppress upgrade ads to avoid the
-  // "flash then disappear" behaviour after resuming from inactivity.
-  const visibleAds = (ads ?? []).filter((ad) => {
-    if (!isUpgradeAdRow(ad)) return true;
-    if (!suppressUpgradeAdsForProUsers) return true;
-    if (proLoading) return false;
-    return !hasAnyClubPro;
-  });
+  const visibleAds = ads ?? [];
 
   // Determine if we should show ads
-  const shouldShowAds = settings?.is_enabled && visibleAds.length > 0 && (
+  const shouldShowAds = eligible && settingsResolved && settings?.is_enabled && visibleAds.length > 0 && (
     settings.override_sponsors || 
     (settings.show_only_when_no_sponsors && !hasSponsorAds) ||
     (!settings.override_sponsors && !settings.show_only_when_no_sponsors)
@@ -193,8 +148,8 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeEli
   }, [visibleAds.length, currentIndex]);
 
   if (!shouldShowAds || visibleAds.length === 0) {
-    if (nativeEligible && settings?.is_enabled && adsResolved && !hasSponsorAds) {
-      return <AdMobPlacement placement={location} clubId={nativeClubId} />;
+    if (eligible && settingsResolved && nativeEligible && settings?.is_enabled && adsResolved && !hasSponsorAds) {
+      return <AdMobPlacement placement={location} clubId={nativeClubId} teamId={nativeTeamId} />;
     }
     return null;
   }

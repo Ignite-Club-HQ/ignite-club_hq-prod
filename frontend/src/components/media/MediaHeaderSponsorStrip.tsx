@@ -1,11 +1,12 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSettings, isLiveClubPro, listLiveSponsors } from "@/live/features/club";
+import { getLiveClubSettings, listLiveSponsors } from "@/live/features/club";
 import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdAnalytics } from "@/hooks/useAdAnalytics";
@@ -54,13 +55,13 @@ interface AppAdLite {
  * Slim sponsor / ad strip rendered above the Media feed.
  *
  * Render rules (triple-checked):
- *   Pro path  → ONLY when clubId === RIVERSIDE && clubs.media_header_sponsors_enabled === true.
+ *   Pro path  → A club or team with media_header_sponsors_enabled.
  *               Dismissible for 24h per user+club.
  *   Free path → Any free club, always on (mirrors messages strip). Not dismissible.
  *
- * If `clubId` is null/undefined (multi-club view), renders nothing.
+ * The combined feed can use native ads when every represented club is Free.
  */
-export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | undefined }) {
+export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | null; teamId?: string | null }) {
   const adMob = useAdMobPrivacy();
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -68,7 +69,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
   const { trackView: trackAdView, trackClick: trackAdClick } = useAdAnalytics();
   const [dismissed, setDismissed] = useState(false);
 
-  // Dismiss state (Pro Riverside only)
+  // Dismiss state for the club's sponsor strip.
   useEffect(() => {
     if (!clubId) return;
     try {
@@ -90,32 +91,14 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
     setDismissed(true);
   };
 
-  // Is club Pro? (drives Pro vs Free path)
-  const { data: isProClub, isSuccess: isProClubOk } = useQuery({
-    queryKey: ["club-is-pro", clubId],
-    enabled: !!clubId,
-    staleTime: 5 * 60_000,
-    queryFn: async () =>
-      withFeatureBackend("membership", {
-        supabase: async () => {
-          const { data, error } = await supabase
-            .from("club_subscriptions")
-            .select("is_pro")
-            .eq("club_id", clubId!)
-            .eq("is_pro", true)
-            .limit(1)
-            .maybeSingle();
-          if (error) throw error;
-          return !!data?.is_pro;
-        },
-        icp: async (ctx) => isLiveClubPro(ctx, clubId!),
-      }, { clubId: clubId! }),
-  });
+
+
+  const access = useAdPlacementAccess(user?.id, clubId, teamId, !!clubId || !!adMob);
 
   // Pro toggle — any Pro club that has opted in
   const { data: clubFlag, isSuccess: clubFlagOk } = useQuery({
     queryKey: ["media-header-sponsors-enabled", clubId],
-    enabled: !!clubId && isProClub === true,
+    enabled: !!clubId && access === "pro",
     staleTime: 0,
     queryFn: async () => {
       const enabled = await withFeatureBackend("membership", {
@@ -136,7 +119,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
       return { media_header_sponsors_enabled: enabled };
     },
   });
-  const proEnabled = isProClub === true && !!clubFlag?.media_header_sponsors_enabled;
+  const proEnabled = access === "pro" && !!clubFlag?.media_header_sponsors_enabled;
 
   // Pro sponsors
   const { data: sponsors = [], isSuccess: sponsorsOk } = useQuery({
@@ -173,7 +156,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
   // Free app-ad placement gate — controlled by app admin in /admin/ads
   const { data: placementSettings, isSuccess: placementOk } = useQuery({
     queryKey: ["app-ad-settings", "media-header"],
-    enabled: (!clubId && !!adMob) || isProClub === false,
+    enabled: access === "free",
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -197,7 +180,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
   // Free app ads
   const { data: appAds = [], isSuccess: appAdsOk } = useQuery({
     queryKey: ["media-header-app-ads"],
-    enabled: isProClub === false && freePlacementEnabled,
+    enabled: access === "free" && freePlacementEnabled,
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -227,7 +210,7 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
 
   // Tier-weighted Pro playlist
   const activeSponsor = useTieredSponsorSlot(sponsors, proEnabled);
-  const showFreeAds = !!clubId && isProClub === false && freePlacementEnabled;
+  const showFreeAds = !!clubId && access === "free" && freePlacementEnabled;
   const adIndex = useRotatingSponsorSlotIndex(appAds.length, showFreeAds);
 
   const activeAd = useMemo(
@@ -236,13 +219,9 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
   );
 
   // Resolution / hint bookkeeping — see events strip for rationale.
-  const decisionResolved =
-    !clubId
-      ? true
-      : isProClubOk &&
-        (isProClub === true
-          ? clubFlagOk && (!proEnabled || sponsorsOk)
-          : placementOk && (!freePlacementEnabled || appAdsOk));
+  const sponsorsReady = access === "pro" && clubFlagOk && (!proEnabled || sponsorsOk);
+  const adsReady = access === "free" && placementOk && (!freePlacementEnabled || appAdsOk);
+  const decisionResolved = !clubId || access === "blocked" || sponsorsReady || adsReady;
 
   const hasContent = !!activeSponsor || !!activeAd;
   const sponsorId = decisionResolved && clubId && !dismissed ? activeSponsor?.id : undefined;
@@ -270,12 +249,12 @@ export function MediaHeaderSponsorStrip({ clubId }: { clubId: string | null | un
     reserveOnLoad ? <div className={RESERVED_CLASS} aria-hidden="true" /> : null;
 
   // Gates
-  if (!clubId) return freePlacementEnabled ? <AdMobPlacement placement="media-header" /> : null;
+  if (!clubId) return access === "free" && freePlacementEnabled ? <AdMobPlacement placement="media-header" /> : null;
   if (!decisionResolved) return renderReserved();
-  if (!hasContent) return showFreeAds ? <AdMobPlacement placement="media-header" clubId={clubId} /> : null;
+  if (!hasContent) return showFreeAds ? <AdMobPlacement placement="media-header" clubId={clubId} teamId={teamId} /> : null;
   if (activeSponsor && dismissed) return null;
 
-  // Pro Riverside: dismissible club-sponsor row
+  // Pro scope: dismissible club-sponsor row.
   if (activeSponsor) {
     return (
       <SponsorSlotPresentation

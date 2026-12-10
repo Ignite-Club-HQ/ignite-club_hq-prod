@@ -1602,6 +1602,7 @@ export default function ClubDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["upgradable-clubs"] });
       queryClient.invalidateQueries({ queryKey: ["upgradable-teams"] });
       queryClient.invalidateQueries({ queryKey: ["team-subscriptions"] });
+      void queryClient.resetQueries({ queryKey: ["ad-placement-access"] });
       toast({ title: "Club subscription updated" });
     },
     onError: () => {

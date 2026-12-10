@@ -2112,7 +2112,7 @@ export default function TeamChatPage() {
       )}
 
       {/* Sponsor / Ad strip (per-club opt-in; never enters message stream) */}
-      <ChatThreadSponsorStrip clubId={team?.club_id ?? null} />
+      <ChatThreadSponsorStrip clubId={team?.club_id ?? null} teamId={teamId} />
 
       <ChatCatchUp
         scope_type="team"

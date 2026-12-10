@@ -1065,6 +1065,10 @@ export default function EventsPage() {
     : adminClubIds[0];
   // Broadcast targets a real team only — mini-league selections (`ml:` prefix) are ignored here.
   const broadcastTargetTeamId = teamFilter && !teamFilter.startsWith("ml:") ? teamFilter : null;
+  const adClubId = clubFilter
+    ?? userTeams?.find(team => team.id === broadcastTargetTeamId)?.club_id
+    ?? userMiniLeagues?.find(league => `ml:${league.id}` === teamFilter)?.club_id
+    ?? null;
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFiredRef = useRef(false);
 
@@ -1431,7 +1435,7 @@ export default function EventsPage() {
 
       {/* Slim sponsor strip (matches Media header width/style; per-club opt-in) */}
       <div className="max-w-lg mx-auto w-full">
-        <EventsHeaderSponsorStrip activeClubFilter={activeClubFilter} />
+        <EventsHeaderSponsorStrip activeClubFilter={adClubId} teamId={broadcastTargetTeamId} />
       </div>
 
       {viewMode === "calendar" ? (
@@ -1596,7 +1600,7 @@ export default function EventsPage() {
 
       {/* Bottom-of-page sponsor / app-ad strip */}
       <div className="max-w-lg mx-auto w-full pt-2">
-        <SponsorOrAdCarousel location="schedule" activeClubFilter={activeClubFilter} />
+        <SponsorOrAdCarousel location="schedule" activeClubFilter={adClubId} teamId={broadcastTargetTeamId} />
       </div>
 
     </div>
