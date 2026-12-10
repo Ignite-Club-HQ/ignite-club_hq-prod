@@ -3,7 +3,7 @@
   "projectRef": "yabcfiuntwqjwvschnji",
   "approvedBy": "Paul Cranwell",
   "approvedAt": "2026-11-05T00:08:00Z",
-  "scope": "Six structural batches only: email signup invitation check, competition fixture visibility, competition Vault manager access, official email invitations for competition officials, club invitation message defaults, and the one-time welcome direct message. No data rows, no score changes, no bucket or scheduler settings. Added 2026-11-30: DM deletion structures (per-member deletion cutoff table, delete_dm_for_me, app-admin delete_dm_for_everyone, cutoff-aware DM reads). No data rows written. Added 2026-12-03: missing Home banner settings and Pro-only assigned-club-admin settings/Storage fences, with internal permission helper moved off the public API. Structures only; no photos, club records, subscriptions, bucket settings or other data copied or changed. Added 2026-12-04: the photo-comment reaction trigger and the two existing email push functions, approved for the production Supabase project. Added 2026-12-04: staff game RSVP points and signed reversals, approved for the production Supabase project. No historical rows are changed by the migration. Added 2026-12-07: enforce club team allowances on the production Supabase project after DEV rollback rehearsal and PROD catalog verification. No existing club, subscription or team rows are rewritten.",
+  "scope": "Six structural batches only: email signup invitation check, competition fixture visibility, competition Vault manager access, official email invitations for competition officials, club invitation message defaults, and the one-time welcome direct message. No data rows, no score changes, no bucket or scheduler settings. Added 2026-11-30: DM deletion structures (per-member deletion cutoff table, delete_dm_for_me, app-admin delete_dm_for_everyone, cutoff-aware DM reads). No data rows written. Added 2026-12-03: missing Home banner settings and Pro-only assigned-club-admin settings/Storage fences, with internal permission helper moved off the public API. Structures only; no photos, club records, subscriptions, bucket settings or other data copied or changed. Added 2026-12-04: the photo-comment reaction trigger and the two existing email push functions, approved for the production Supabase project. Added 2026-12-04: staff game RSVP points and signed reversals, approved for the production Supabase project. No historical rows are changed by the migration. Added 2026-12-07: enforce club team allowances on the production Supabase project after DEV rollback rehearsal and PROD catalog verification. No existing club, subscription or team rows are rewritten. Added 2026-12-10 under the requested production promotion of #1862: event-scoped individual RSVP reminder metadata lookup. No inbox messages or other stored data are changed. An already-applied November club storage totals approval was retired from the executable batch to keep the existing 20-entry limit. Its source remains in the inventory and the previous approval is preserved in Git. Production database run 48464979786 completed the earlier batch.",
   "migrations": [
     {
       "file": "20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql",
@@ -36,10 +36,6 @@
     {
       "file": "20261111075407_ba34e1c2-bd8e-48f2-8993-461b53e500a9.sql",
       "sha256": "7f622900b4c53cb3f4dd94edd9b0fdd193ed834946bf977827bc723978496418"
-    },
-    {
-      "file": "20261111185226_616130d3-ba85-4aa1-8dfb-4d4c752869bf.sql",
-      "sha256": "fa6e638d38d96c390068c8580f64231c5158088525e117ff10b79bfc959af9d7"
     },
     {
       "file": "20261111190554_1ec9242a-4756-47e6-b5fd-257ad86a61a5.sql",
@@ -84,6 +80,10 @@
     {
       "file": "20261207030000_enforce_club_team_allowance.sql",
       "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3"
+    },
+    {
+      "file": "20261208010000_list_individual_rsvp_reminders.sql",
+      "sha256": "0bd0a1131dac61036d0e8a8637d4ad1f4c468f7111f48f85f648312746e176e2"
     }
   ],
   "emailPushRelease": {

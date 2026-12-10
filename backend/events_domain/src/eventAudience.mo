@@ -1,5 +1,6 @@
 import Array "mo:core/Array";
 import Principal "mo:core/Principal";
+import Text "mo:core/Text";
 import Types "types";
 
 module {
@@ -9,6 +10,21 @@ module {
     guardians : [{ child_id : Text; user : Principal }];
   };
   public type Subject = { user : Text; child : ?Text };
+
+  public func individualReminderPrefix(eventId : Text, subject : Subject) : Text {
+    let target = switch (subject.child) { case (?child) "child:" # child; case null "user:" # subject.user };
+    "rsvp-reminder:" # eventId # ":" # target # ":"
+  };
+
+  public func individualReminderScope(eventId : Text, key : Text) : ?Text {
+    let eventPrefix = "rsvp-reminder:" # eventId # ":";
+    let rest = Text.stripStart(key, #text eventPrefix) ?? return null;
+    let parts = rest.split(#char ':');
+    let kind = parts.next() ?? return null;
+    let subject = parts.next() ?? return null;
+    if ((kind != "child" and kind != "user") or subject == "") return null;
+    ?(eventPrefix # kind # ":" # subject # ":")
+  };
   public func teamInScope(event : Types.Event, team : ?Text) : Bool {
     switch (event.team_id) {
       case (?id) team == ?id;

@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import {
   resolveReminderRecipients,
   applyReminderCooldown,
+  individualReminderKey,
+  individualReminderKeyFromLog,
   normalizeRecipientIds,
   REMINDER_LOOKUP_ERROR_MESSAGE,
 } from "./reminderRecipients";
@@ -93,4 +95,14 @@ describe("normalizeRecipientIds", () => {
   it("removes nulls, blanks and duplicates preserving order", () => {
     expect(normalizeRecipientIds(["b", null, "a", "b", undefined, ""])).toEqual(["b", "a"]);
   });
+});
+
+it("reloads reminder status for the selected player and event only", () => {
+  const childKey = individualReminderKey("evt-1", "parent-1", "child-1");
+  const parentKey = individualReminderKey("evt-1", "principal:parent-1");
+  expect(childKey).not.toEqual(parentKey);
+  expect(individualReminderKeyFromLog("evt-1", `${childKey}123:parent-1`)).toBe(childKey);
+  expect(individualReminderKeyFromLog("evt-1", `${parentKey}123:parent-1`)).toBe(parentKey);
+  expect(individualReminderKeyFromLog("evt-2", `${childKey}123:parent-1`)).toBeUndefined();
+  expect(individualReminderKeyFromLog("evt-1", "event-reminder-evt-1-123")).toBeUndefined();
 });

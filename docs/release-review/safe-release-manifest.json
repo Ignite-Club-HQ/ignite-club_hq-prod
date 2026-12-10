@@ -429,6 +429,12 @@
       "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3",
       "disposition": "candidate",
       "reason": "Owner requested production release after testing. Exact DDL and authorization passed the hosted DEV rollback rehearsal; PROD catalog matched including legacy pricing compatibility. GitHub Actions run 47771810065."
+    },
+    {
+      "file": "20261208010000_list_individual_rsvp_reminders.sql",
+      "sha256": "0bd0a1131dac61036d0e8a8637d4ad1f4c468f7111f48f85f648312746e176e2",
+      "disposition": "candidate",
+      "reason": "Production promotion requested for the merged DEV individual RSVP reminder fix (#1862). The exact function passed the structural SQL check and isolated authorization and recipient-scope checks. It adds a read-only, event-scoped 24-hour lookup and does not change stored rows."
     }
   ]
 }

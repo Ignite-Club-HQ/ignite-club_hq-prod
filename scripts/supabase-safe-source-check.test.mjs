@@ -10,7 +10,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const APPROVED = ['20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261105000000_competition_fixture_visibility.sql', '20261105000100_competition_vault_access.sql',
   '20261105000200_competition_role_email_invites.sql', '20261105000300_club_invite_message_defaults.sql',
-  '20261105000400_send_welcome_dm.sql', '20261109232052_a578f787-ba4e-4669-8bf0-c6ce2e552389.sql', '20261111075407_ba34e1c2-bd8e-48f2-8993-461b53e500a9.sql', '20261111185226_616130d3-ba85-4aa1-8dfb-4d4c752869bf.sql', '20261111190554_1ec9242a-4756-47e6-b5fd-257ad86a61a5.sql', '20261111223212_c53a8549-4fa2-413a-b6fe-876d561d1d1e.sql',
+  '20261105000400_send_welcome_dm.sql', '20261109232052_a578f787-ba4e-4669-8bf0-c6ce2e552389.sql', '20261111075407_ba34e1c2-bd8e-48f2-8993-461b53e500a9.sql', '20261111190554_1ec9242a-4756-47e6-b5fd-257ad86a61a5.sql', '20261111223212_c53a8549-4fa2-413a-b6fe-876d561d1d1e.sql',
   '20261130112839_a3dcaa85-212d-4c84-9b80-b4ca75473e46.sql',
   '20261130112959_42498a7b-0603-46ca-a7c2-c0fee295098a.sql',
   '20261130113138_3886c60d-3a49-4344-b488-3e2ef46ebfc6.sql',
@@ -18,7 +18,8 @@ const APPROVED = ['20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261203211349_d3fdcfed-d661-4d3d-94a8-a6e6aee07192.sql',
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
   '20261204060000_notify_photo_comment_reactions.sql', '20261204074000_staff_game_rsvp_points.sql',
-  '20261207030000_enforce_club_team_allowance.sql'];
+  '20261207030000_enforce_club_team_allowance.sql',
+  '20261208010000_list_individual_rsvp_reminders.sql'];
 
 test('offline validation preserves all originals and the exact previously approved sources without granting deployment authority', () => {
   const r = validateSafeSources(root);

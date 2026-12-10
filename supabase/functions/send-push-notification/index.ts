@@ -781,6 +781,11 @@ Deno.serve(async (req) => {
     }
 
 
+    // Two RSVP requests can target different players on the same account and event.
+    const deliveryTag = notificationType === 'event_reminder' && notificationId
+      ? `event-reminder-${notificationId}`
+      : tag || `notification-${notificationId || Date.now()}`;
+
     // Send to native apps via FCM (parallel with web push)
     const fcmPromise = sendFCMNotifications(
       supabase,
@@ -789,7 +794,7 @@ Deno.serve(async (req) => {
       effectiveBody || 'You have a new notification',
       url,
       notificationId,
-      tag || `notification-${notificationId || Date.now()}`,
+      deliveryTag,
       notificationType,
       extraData
     );
@@ -866,7 +871,7 @@ Deno.serve(async (req) => {
       body: effectiveBody || 'You have a new notification',
       url: url || '/notifications',
       notificationId,
-      tag: tag || `notification-${notificationId || Date.now()}`,
+      tag: deliveryTag,
       notificationType,
       type: notificationType,
       ...(extraData || {})

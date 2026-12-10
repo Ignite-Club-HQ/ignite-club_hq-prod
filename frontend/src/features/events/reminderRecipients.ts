@@ -74,3 +74,15 @@ export function applyReminderCooldown(input: {
 }
 
 export const REMINDER_LOOKUP_ERROR_MESSAGE = GUARDIAN_LOOKUP_ERROR;
+
+export function individualReminderKey(eventId: string, userId?: string | null, childId?: string | null) {
+  const subject = childId ? `child:${childId}` : userId ? `user:${userId.replace(/^principal:/, "")}` : null;
+  return subject ? `rsvp-reminder:${eventId}:${subject}:` : undefined;
+}
+
+export function individualReminderKeyFromLog(eventId: string, key: string | null) {
+  const prefix = `rsvp-reminder:${eventId}:`;
+  if (!key?.startsWith(prefix)) return;
+  const subject = /^(child|user):([^:]+):\d+:/.exec(key.slice(prefix.length));
+  if (subject) return `${prefix}${subject[1]}:${subject[2]}:`;
+}
