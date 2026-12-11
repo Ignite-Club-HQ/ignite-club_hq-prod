@@ -194,8 +194,13 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     // Overlap the (public) verification-key load with the ciphertext read;
     // a first unlock on this device otherwise pays both one after another.
     try { (await import('./piiVetKeys')).prewarmPiiVerificationKey(ctx); } catch { /* optional warm-up */ }
+    let verified: VerifiedOwnName | undefined;
+    const captureOwnName = options.scheduleBackfill !== false && ref.subject === caller &&
+      opencloudEnvironment() !== null && ctx.target.networkKind === 'cloud_engine'
+      ? (value: VerifiedOwnName) => { verified = value; }
+      : undefined;
     const names = await Promise.race([
-      readNames(ctx, [ref.subject], FIELD, guard, undefined, ref.subject === caller),
+      readNames(ctx, [ref.subject], FIELD, guard, undefined, ref.subject === caller, undefined, undefined, captureOwnName),
       new Promise<never>((_, reject) => { timer = setTimeout(() => { retired = true; reject(new Error('Private display name unlock timed out.')); }, 30000); }),
     ]);
     guard();
@@ -206,7 +211,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
       guard();
       rememberOwnPrivateName(caller, name);
       if (options.scheduleBackfill !== false) {
-        schedulePrivateOwnClubNameBackfill(ctx, caller, name);
+        scheduleOwnClubNameCopyPass(ctx, caller, name, verified);
         scheduleOwnAdminNameBackfill(ctx, caller, name);
       }
     }
@@ -322,6 +327,18 @@ export async function refreshPrivateOwnClubNames(
   name: string,
   discoverClubs: () => Promise<readonly string[]>,
   assertSaveActive: () => void = () => {},
+): Promise<void> {
+  return refreshOwnClubNameCopies(ctx, name, discoverClubs, assertSaveActive);
+}
+
+type VerifiedOwnName = { name: string; ciphertext: Uint8Array };
+
+async function refreshOwnClubNameCopies(
+  ctx: FeatureBackendContext,
+  name: string,
+  discoverClubs: () => Promise<readonly string[]>,
+  assertSaveActive: () => void,
+  verified?: VerifiedOwnName,
 ): Promise<void> {
   // The universal release also prepares each current club copy when the
   // account owner saves their own name. A new club join without an existing
@@ -443,18 +460,25 @@ export async function refreshPrivateOwnClubNames(
   // The original must decrypt to the exact owner-supplied name BEFORE
   // creating any missing copies. A saved copy is never a reason to infer
   // plaintext or forge a personal key for someone else.
-  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, {
-    fresh: true,
-    retainOwnKey: true,
-    assertActive: active,
-  });
-  active();
-  const key = keys.get(subject);
-  if (!key) throw new Error('Original private name changed.');
-  const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
-  try {
-    if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
-  } finally { clear.fill(0); }
+  if (verified) {
+    if (verified.name !== value || originalBytes.length !== verified.ciphertext.length ||
+        !originalBytes.every((byte, index) => byte === verified.ciphertext[index])) {
+      throw new Error('Original private name changed.');
+    }
+  } else {
+    const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, {
+      fresh: true,
+      retainOwnKey: true,
+      assertActive: active,
+    });
+    active();
+    const key = keys.get(subject);
+    if (!key) throw new Error('Original private name changed.');
+    const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
+    try {
+      if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
+    } finally { clear.fill(0); }
+  }
   let nextMissing = 0;
   const fillCopy = async () => {
     while (nextMissing < missing.length) {
@@ -493,7 +517,7 @@ export async function refreshPrivateOwnClubNames(
   finish();
 }
 
-async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
+async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void, onOwnFallback?: (name: VerifiedOwnName) => void): Promise<Map<string, string>> {
   active();
   const v2Scope = audience?.kind === 'club' && field === FIELD ? versionedClubNameScope(ctx, audience.resource) : undefined;
   // The versioned reader independently authorizes the whole requested club
@@ -522,6 +546,9 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     if (row.master_key_id !== 'vetkey-ibe-v1') return true;
     const name = fallbackCache?.read(row.pii_id, row.ciphertext);
     if (!name) return true;
+    if (onOwnFallback && row.pii_id === ctx.identity.getPrincipal().toText()) {
+      onOwnFallback({ name, ciphertext: Uint8Array.from(row.ciphertext) });
+    }
     out.set(row.pii_id, name);
     return false;
   });
@@ -594,7 +621,12 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     try {
       const name = decoder.decode(IbeCiphertext.deserialize(Uint8Array.from(row.ciphertext)).decrypt(key));
       out.set(row.pii_id, name);
-      if (row.master_key_id === 'vetkey-ibe-v1') fallbackCache?.save(row.pii_id, row.ciphertext, name);
+      if (row.master_key_id === 'vetkey-ibe-v1') {
+        fallbackCache?.save(row.pii_id, row.ciphertext, name);
+        if (onOwnFallback && row.pii_id === ctx.identity.getPrincipal().toText()) {
+          onOwnFallback({ name, ciphertext: Uint8Array.from(row.ciphertext) });
+        }
+      }
     } catch {
       // A malformed/wrong-key record is never displayed as ciphertext or a ref.
     }
@@ -606,7 +638,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   return out;
 }
 
-async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void, onNameError?: (subject: string, error: unknown) => void): Promise<Map<string, string>> {
+async function boundedRead(ctx: FeatureBackendContext, subjects: string[], active: () => void, audience?: PrivateProfileAudience, onStep?: (step: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void, onNameError?: (subject: string, error: unknown) => void, onOwnFallback?: (name: VerifiedOwnName) => void): Promise<Map<string, string>> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retired = false;
   let phase: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm' = 'ciphertext';
@@ -616,7 +648,7 @@ async function boundedRead(ctx: FeatureBackendContext, subjects: string[], activ
   };
   try {
     return await Promise.race([
-      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }, onNameError),
+      readNames(ctx, subjects, FIELD, guard, audience, false, next => { if (!retired) { phase = next; onStep?.(next); } }, onNameError, onOwnFallback),
       new Promise<Map<string, string>>((resolve, reject) => {
         // Cross-group team names require PII -> Identity -> Club double
         // verification and a fresh vetKey. A timed-out *pinned DEV team*
@@ -653,8 +685,8 @@ async function boundedAuthorityCheck<T>(read: () => Promise<T>, timeoutLabel = '
   } finally { clearTimeout(timer); }
 }
 
-/** Purely display enrichment. No new persistent names/cache, no grants and no
- * guessed group searches. Legacy names take the zero-network path unchanged.
+/** Display enrichment and owner-only repair of a missing club copy. No grants
+ * or guessed group searches. Legacy names take the zero-network path unchanged.
  * Foreign authorities require the explicit rehearsal resolver; existing readers
  * never scan groups or use the reference itself as location authorization. */
 export async function hydratePrivateProfileNames<T extends { display_name: string | null; principal?: Principal }>(
@@ -715,6 +747,7 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
   // routes are checked again after all encryption/service awaits.
   const leases = new Map<string, Promise<Awaited<ReturnType<PrivateProfileAuthorityResolver>>>>();
   const routeGuards = new Map<string, () => void>();
+  const ownerFallbacks = new Map<string, { route: FeatureBackendContext; club: string; verified: VerifiedOwnName }>();
   const readJob = async ({ authority, subjects }: typeof jobs[number]) => {
     try {
       active();
@@ -743,12 +776,18 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
         routeGuards.get(authority)?.();
       };
       options.onStep?.('ciphertext');
+      const audience = options.audience;
+      const onOwnFallback = audience?.kind === 'club' && route.target.networkKind === 'cloud_engine' && opencloudEnvironment() !== null &&
+        devClubNameReleaseTarget(route.target) && audience.authority.toText() === route.target.canisterIds.club_domain &&
+        !versionedClubNameScope(route, audience.resource)
+        ? (verified: VerifiedOwnName) => ownerFallbacks.set(authority, { route, club: audience.resource, verified })
+        : undefined;
       let part: Map<string, string>;
       try {
         part = await boundedRead(route, subjects, routeActive, options.audience, options.onStep,
           partial && options.audience?.kind === 'app_admin'
             ? (subject, error) => { active(); subjectFailures.set(`${authority}\u0000${subject}`, error); }
-            : undefined);
+            : undefined, onOwnFallback);
       } catch (error) {
         // Partial mode: the server refuses a whole batch when any one subject
         // fails (e.g. a moved or unfinished account). Re-ask for each person
@@ -759,7 +798,7 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
         for (let start = 0; start < subjects.length; start += 4) {
           await Promise.all(subjects.slice(start, start + 4).map(async subject => {
             try {
-              const one = await boundedRead(route, [subject], routeActive, options.audience, options.onStep);
+              const one = await boundedRead(route, [subject], routeActive, options.audience, options.onStep, undefined, onOwnFallback);
               const name = one.get(subject);
               if (name) part.set(subject, name);
             } catch (single) {
@@ -803,6 +842,14 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
     throw error;
   }
   active();
+  if (!partial && options.audience && references.some(ref => ref === null || (ref && !names.get(ref.authority)?.has(ref.subject)))) {
+    throw new Error('Private-name authority is unverified or unavailable.');
+  }
+  for (const [authority, repair] of ownerFallbacks) {
+    if (names.get(authority)?.get(principal) === repair.verified.name) {
+      queueOwnRosterNameCopy(repair.route, repair.club, repair.verified);
+    }
+  }
   if (partial) {
     return profiles.map((profile, index) => {
       const ref = references[index];
@@ -816,7 +863,6 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
       return { ...profile, display_name: null, name_error };
     });
   }
-  if (options.audience && references.some(ref => ref === null || (ref && !names.get(ref.authority)?.has(ref.subject)))) throw new Error('Private-name authority is unverified or unavailable.');
   return profiles.map((profile, index) => {
     const ref = references[index];
     if (ref === undefined) return profile;
@@ -824,10 +870,44 @@ export async function hydratePrivateProfileNames<T extends { display_name: strin
     return { ...profile, display_name: name ?? null };
   });
 }
+// A roster read can repair only the signed-in member's own missing copy.
+// The repair uses the exact already-decrypted original, checks current
+// membership through the existing owner discovery path, and writes via
+// the original PII canister's create-only, original-byte-bound endpoint.
+let pendingRosterNameCopies = new WeakMap<FeatureBackendContext['identity'], Set<string>>();
+onPrivateProfileSessionRetired(() => { pendingRosterNameCopies = new WeakMap(); });
+
+function queueOwnRosterNameCopy(ctx: FeatureBackendContext, club: string, verified: VerifiedOwnName): void {
+  const session = capturePrivateProfileSession();
+  let pending = pendingRosterNameCopies.get(ctx.identity);
+  if (!pending) {
+    pending = new Set();
+    pendingRosterNameCopies.set(ctx.identity, pending);
+  }
+  const slot = JSON.stringify([ctx.target.host, ctx.target.canisterIds.pii_access_control, club]);
+  if (pending.has(slot)) return;
+  const copies = pending;
+  copies.add(slot);
+  void refreshOwnClubNameCopies(ctx, verified.name, async () => {
+    const clubs = await discoverOwnNameClubs(ctx);
+    return clubs.includes(club) ? [club] : [];
+  }, session, verified).catch(() => {
+    // Keep the displayed name and let the ordinary owner repair retry.
+  }).finally(() => { copies.delete(slot); });
+}
+
+async function discoverOwnNameClubs(ctx: FeatureBackendContext): Promise<string[]> {
+  const [{ getLiveMyRoleGrants }, { grantClubId }] = await Promise.all([
+    import('./features/membership'), import('./crossGroupClubs'),
+  ]);
+  const grants = (await getLiveMyRoleGrants(ctx)) as unknown as Parameters<typeof grantClubId>[0][];
+  return [...new Set(grants.map(grantClubId).filter((club): club is string => !!club))];
+}
+
 const ownAdminNameBackfills = new Set<string>();
 /** In-flight passes; `rerun` records a request (e.g. a club join) that arrived
  * after discovery began, so it is never dropped. */
-const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean; name: string }>();
+const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean; name: string; verified?: VerifiedOwnName }>();
 /** In-place repeats of one owner request when the network drops it. */
 export const OWN_CLUB_NAME_IN_PLACE_RETRY_MS = [750, 2500, 6000] as const;
 /** Server refusals that repeating the identical request cannot change. */
@@ -891,7 +971,7 @@ function bindOwnClubNameHooks(): void {
   }
 }
 
-function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string, attempt: number, delayMs: number): void {
+function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string, attempt: number, delayMs: number, verified?: VerifiedOwnName): void {
   // In-flight rather than permanent account suppression: a later sign-in may
   // include a newly joined club. Source-qualified identity prevents Group 1
   // and Group 2 sessions from suppressing one another.
@@ -900,24 +980,21 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
   const inFlight = ownClubNameBackfills.get(slot);
   if (inFlight) {
     if (inFlight.started) inFlight.rerun = true;
-    else inFlight.name = name;
+    else {
+      inFlight.verified = verified ?? (inFlight.name === name ? inFlight.verified : undefined);
+      inFlight.name = name;
+    }
     return;
   }
   const pendingRetry = ownClubRetryTimers.get(slot);
   if (pendingRetry) { clearTimeout(pendingRetry); ownClubRetryTimers.delete(slot); }
-  const pass = { started: false, rerun: false, name };
+  const pass = { started: false, rerun: false, name, verified };
   ownClubNameBackfills.set(slot, pass);
   const sessionActive = capturePrivateProfileSession();
   setTimeout(() => {
     if (ownClubNameBackfills.get(slot) !== pass) return;
     pass.started = true;
-    void refreshPrivateOwnClubNames(ctx, pass.name, async () => {
-      const [{ getLiveMyRoleGrants }, { grantClubId }] = await Promise.all([
-        import('./features/membership'), import('./crossGroupClubs'),
-      ]);
-      const grants = (await getLiveMyRoleGrants(ctx)) as unknown as Parameters<typeof grantClubId>[0][];
-      return [...new Set(grants.map(grantClubId).filter((club): club is string => !!club))];
-    }, sessionActive).catch(error => {
+    void refreshOwnClubNameCopies(ctx, pass.name, () => discoverOwnNameClubs(ctx), sessionActive, pass.verified).catch(error => {
       console.warn('[profile] club name backfill skipped', error);
       // A changed sign-in never retries; the new session schedules its own.
       try { sessionActive(); } catch { return; }
@@ -944,7 +1021,11 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
  * to, retrying failed passes, and again after joining a club or returning to
  * the app. Copies that already exist cost reads only. Never blocks or throws. */
 export function schedulePrivateOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
+  scheduleOwnClubNameCopyPass(ctx, caller, name);
+}
+
+function scheduleOwnClubNameCopyPass(ctx: FeatureBackendContext, caller: string, name: string, verified?: VerifiedOwnName): void {
   if (!ownClubNameBackfillEnabled(ctx)) return;
   bindOwnClubNameHooks();
-  runOwnClubNameBackfill(ctx, caller, name, 0, 500);
+  runOwnClubNameBackfill(ctx, caller, name, 0, 500, verified);
 }
