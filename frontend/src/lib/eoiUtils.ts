@@ -1,3 +1,4 @@
+import { getPublicAppUrl } from "./publicAppUrl";
 /**
  * Utilities for the Expression of Interest (EOI) system.
  */
@@ -29,8 +30,7 @@ export function slugifyClubName(name: string): string {
 }
 
 export function buildPublicEoiUrl(clubName: string, seasonSlug: string): string {
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
-  return `${origin}/eoi/${slugifyClubName(clubName)}/${seasonSlug}`;
+  return `${getPublicAppUrl()}/eoi/${slugifyClubName(clubName)}/${seasonSlug}`;
 }
 
 export function calculateAgeGroup(dob: string | null | undefined): string | null {

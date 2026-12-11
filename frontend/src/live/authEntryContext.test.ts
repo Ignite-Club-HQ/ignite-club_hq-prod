@@ -34,7 +34,7 @@ describe("verified authentication entry", () => {
     open("pinv-test");
     expect((await prepareAuthEntryContext()).method).toBe("icp");
     expect(state.rpc).not.toHaveBeenCalled();
-    expect(state.preview).toHaveBeenCalledWith("pinv-test", expect.anything(), { forceIcp: true });
+    expect(state.preview).toHaveBeenCalledWith("pinv-test", expect.anything());
   });
   it("does not trust a fabricated ICP token", async () => {
     open("pinv-missing"); state.preview.mockResolvedValue(null);

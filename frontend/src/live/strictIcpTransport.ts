@@ -41,6 +41,27 @@ async function externalException(url: URL, method: string, input: RequestInfo | 
   if ((method === "GET" || method === "HEAD") && /^\/storage\/v1\/render\/image\//.test(url.pathname)) return true;
   if (method !== "POST") return false;
   const endpoint = url.pathname;
+  // Public invitation previews: an invitation link does not say which sign-in
+  // system owns it, so the email-club lookup must be askable from secure
+  // sign-in too. Anonymous only (the public key, never a member session), one
+  // bearer token in, one invitation preview out. Not a data fallback.
+  const inviteRead = /^\/rest\/v1\/rpc\/(get_team_invite_by_token|get_pending_invite_by_token|resolve_invite_short_code)$/.exec(endpoint);
+  if (inviteRead) {
+    if (url.search !== "") return false;
+    let anonKey: string;
+    try { anonKey = getActiveSupabaseTarget().anonKey; } catch { return false; }
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (headers.get("authorization") !== `Bearer ${anonKey}`) return false;
+    const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : undefined);
+    if (typeof raw !== "string") return false;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const arg = inviteRead[1] === "resolve_invite_short_code" ? "_code" : "_token";
+      const value = (parsed as Record<string, unknown>)[arg];
+      return Object.keys(parsed).length === 1 && typeof value === "string" && value.length > 0 && value.length <= 256;
+    } catch { return false; }
+  }
    if (endpoint !== "/functions/v1/verify-iap-receipt-icp" && endpoint !== "/functions/v1/send-welcome-email-icp" && endpoint !== "/functions/v1/send-feedback-email") return false;
   let body: Record<string, unknown>;
   try {

@@ -10,6 +10,13 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { rpc: (...args: unknown[]) => rpcMock(...args) },
 }));
 vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => (icpMode ? "icp" : "supabase") }));
+vi.mock("@/live/publicEmailInviteRead", () => ({
+  publicEmailInviteRpc: async (name: string, value: string) => {
+    const result = await rpcMock(name, { [name === "resolve_invite_short_code" ? "_code" : "_token"]: value });
+    if (result?.error) throw result.error;
+    return result?.data ?? null;
+  },
+}));
 vi.mock("@/assets/ignite-icon.png", () => ({ default: "icon.png" }));
 vi.mock("@/live/features/club", () => ({
   resolveLiveInviteShortCode: (...args: unknown[]) => resolveShortCodeMock(...args),
@@ -97,12 +104,19 @@ describe.runIf(!icpMode)("ShortInviteRedirect Supabase RPC", () => {
 });
 
 describe.runIf(icpMode)("ShortInviteRedirect ICP boundary", () => {
-  it("rejects an unknown on-chain code without resolving a Supabase short code", async () => {
+  it("returns to sign-in when neither sign-in system knows the code", async () => {
     resolveShortCodeMock.mockRejectedValue(new Error("Invite not found"));
+    rpcMock.mockResolvedValue({ data: null, error: null });
     renderAt("/i/abc");
     expect(await screen.findByTestId("auth", {}, { timeout: 10000 })).toBeInTheDocument();
-    expect(rpcMock).not.toHaveBeenCalled();
+    expect(rpcMock).toHaveBeenCalledWith("resolve_invite_short_code", { _code: "abc" });
     expect(screen.queryByTestId("joined")).not.toBeInTheDocument();
+  });
+  it("opens an email-club short link on a device that defaults to secure sign-in", async () => {
+    resolveShortCodeMock.mockResolvedValue(null);
+    rpcMock.mockResolvedValue({ data: "email-share-token", error: null });
+    renderAt("/i/abc");
+    expect(await screen.findByTestId("joined")).toBeInTheDocument();
   });
   it("resolves an on-chain code anonymously and opens the invite without Supabase", async () => {
     resolveShortCodeMock.mockResolvedValue("invite-123");
@@ -116,8 +130,8 @@ describe.runIf(icpMode)("ShortInviteRedirect ICP boundary", () => {
   });
   it("returns to sign-in instead of spinning forever when no invite is returned", async () => {
     resolveShortCodeMock.mockResolvedValue(null);
+    rpcMock.mockResolvedValue({ data: null, error: null });
     renderAt("/i/missing");
     expect(await screen.findByTestId("auth")).toBeInTheDocument();
-    expect(rpcMock).not.toHaveBeenCalled();
   });
 });

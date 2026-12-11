@@ -1,3 +1,4 @@
+import { appStoreLink, getPublicAppUrl } from "@/lib/publicAppUrl";
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
@@ -5,10 +6,10 @@ import { setInviteFlowContext } from "@/components/InviteFlowProgress";
 import { Button } from "@/components/ui/button";
 import { Smartphone, Download } from "lucide-react";
 
-const DEEP_LINK_DOMAIN = "https://igniteclubhq.app";
+const DEEP_LINK_DOMAIN = getPublicAppUrl();
 const CUSTOM_SCHEME = "igniteclubhq://";
-const APP_STORE_URL = "https://igniteclubhq.app/get/ios";
-const PLAY_STORE_URL = "https://igniteclubhq.app/get/android";
+const APP_STORE_URL = appStoreLink("ios");
+const PLAY_STORE_URL = appStoreLink("android");
 
 function isIOS(): boolean {
   return /iPhone|iPad|iPod/i.test(navigator.userAgent);
