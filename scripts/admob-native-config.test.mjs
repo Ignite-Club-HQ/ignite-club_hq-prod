@@ -25,7 +25,8 @@ test('a placement unit overrides a shared native unit without requiring an enrol
     IGNITE_ADMOB_IOS_CHAT_THREAD_AD_UNIT_ID: 'ca-app-pub-1111111111111111/4444444444',
   };
   const ios = readAdMobBuild(settings, 'ios');
-  assert.equal(ios.chatThreadMode, 'sponsor-fallback');
+  assert.equal(ios.chatThreadMode, 'independent');
+  assert.equal(readAdMobBuild({ ...settings, IGNITE_ADMOB_IOS_CHAT_THREAD_MODE: 'sponsor-fallback' }, 'ios').chatThreadMode, 'sponsor-fallback');
   assert.equal(Object.keys(ios.adUnits).length, 11);
   assert.equal(ios.adUnits['chat-thread'], settings.IGNITE_ADMOB_IOS_CHAT_THREAD_AD_UNIT_ID);
   assert.equal(ios.adUnits['media-feed'], settings.IGNITE_ADMOB_IOS_DEFAULT_AD_UNIT_ID);
