@@ -48,9 +48,12 @@ jobs:
         run: node --test scripts/supabase-structural-release.test.mjs scripts/supabase-safe-staging.test.mjs scripts/supabase-safe-apply.test.mjs scripts/supabase-release-diagnostics.test.mjs scripts/supabase-release-error-categories.test.mjs
       - name: Rehearse approved database changes without hosted database access
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends postgresql
-          export PATH="$(pg_config --bindir):$PATH"
+          if ! pg_bin="$(pg_config --bindir 2>/dev/null)" || [ ! -x "$pg_bin/initdb" ] || [ ! -x "$pg_bin/pg_ctl" ] || [ ! -x "$pg_bin/psql" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql
+            pg_bin="$(pg_config --bindir)"
+          fi
+          export PATH="$pg_bin:$PATH"
           node --test scripts/signup-approved-rehearsal.test.mjs scripts/competition-upload-preflight.test.mjs scripts/staff-game-rsvp-points.test.mjs
       - name: Check complete safe-stage inventory offline
         run: |
