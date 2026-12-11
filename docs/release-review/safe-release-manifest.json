@@ -423,6 +423,18 @@
       "sha256": "9c9783f457708f58870f2904758f7268521f64c9c98789e425d3261976356b42",
       "disposition": "hold",
       "reason": "Club seat enforcement passed disposable PostgreSQL checks. Hold for live DEV verification, production catalog review and explicit release approval."
+    },
+    {
+      "file": "20261208010000_list_individual_rsvp_reminders.sql",
+      "sha256": "0bd0a1131dac61036d0e8a8637d4ad1f4c468f7111f48f85f648312746e176e2",
+      "disposition": "candidate",
+      "reason": "Production promotion requested for the merged DEV individual RSVP reminder fix (#1862). The exact function passed the structural SQL check and isolated authorization and recipient-scope checks. It adds a read-only, event-scoped 24-hour lookup and does not change stored rows."
+    },
+    {
+      "file": "20261211000000_increase_free_club_team_allowance.sql",
+      "sha256": "b3f46aba8ba327bc8762ff2735cfee94b5588ebd8c47c426b575f36a69ce9cd5",
+      "disposition": "candidate",
+      "reason": "Raises the Free cap to five through the existing allocation trigger. Retains the allocation lock and paid and trial allowances on both catalog versions."
     }
   ]
 }

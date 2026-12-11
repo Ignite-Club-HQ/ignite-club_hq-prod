@@ -865,7 +865,7 @@ export default function ClubUpgradePage() {
       <div className="space-y-3 mb-4">
         <Label className="text-sm font-medium">Select Plan</Label>
         <p className="text-sm text-muted-foreground">
-          Ignite Free includes {FREE_TEAM_LIMIT} team. A Team Pro subscription upgrades a single existing team.
+          Ignite Free includes up to {FREE_TEAM_LIMIT} teams per club. A Team Pro subscription upgrades one existing team.
         </p>
         <div className="grid gap-2">
           {CLUB_PLAN_ORDER.map((p) => {

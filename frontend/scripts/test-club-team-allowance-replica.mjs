@@ -32,31 +32,39 @@ try {
     arg: IDL.encode([IDL.Principal], [governor]),
   });
   actor.setPrincipal(governor);
+  const activeTeamCount = async () => ok(await actor.list_teams(club)).filter(team => team.deleted_at_ms.length === 0).length;
   ok(await actor.create_club(club, 'Allowance fixture', 'allowance-fixture', [], []));
   ok(await actor.replace_acl(0n, { clubs: [club], teams: [], children: [], guardians: [], exclusions: [], roles: [] }));
   ok(await actor.save_team(team('first')));
-  limit(await actor.save_team(team('second')));
   ok(await actor.save_season({
     id: 'original-season', club_id: club, name: 'Original', status: 'active',
     start_date: '', end_date: '', created_at_ms: 0n, updated_at_ms: 0n,
   }));
-  limit(await actor.duplicate_season_structure('new-teams', 'original-season', 'Copy', false));
+  ok(await actor.duplicate_season_structure('one-new-team', 'original-season', 'Copy', false));
   ok(await actor.rollover_season('original-season', 'Keep teams', '', ''));
-  assert.equal(ok(await actor.list_teams(club)).length, 1);
-  ok(await actor.soft_delete_team('first'));
-  ok(await actor.save_team(team('second')));
-  limit(await actor.restore_team('first'));
+  assert.equal(await activeTeamCount(), 2);
+  for (const id of ['third', 'fourth', 'fifth']) ok(await actor.save_team(team(id)));
+  assert.equal(await activeTeamCount(), 5);
+  limit(await actor.save_team(team('sixth')));
+  limit(await actor.duplicate_season_structure('overflow', 'original-season', 'Over limit', false));
+  assert.equal(await activeTeamCount(), 5);
 
-  ok(await actor.save_club_subscription(subscription));
+  ok(await actor.soft_delete_team('first'));
+  ok(await actor.save_team(team('replacement')));
+  limit(await actor.restore_team('first'));
+  ok(await actor.soft_delete_team('replacement'));
   ok(await actor.restore_team('first'));
-  ok(await actor.save_team(team('third')));
-  limit(await actor.save_team(team('fourth')));
+
+  for (const id of ['fourth', 'fifth']) ok(await actor.soft_delete_team(id));
+  ok(await actor.save_club_subscription(subscription));
+  limit(await actor.restore_team('fourth'));
   ok(await actor.save_club_subscription({ ...subscription, expires_at_ms: [0n] }));
   ok(await actor.save_team({ ...team('first'), name: 'Retained after expiry' }));
-  assert.equal(ok(await actor.list_teams(club)).length, 3);
-  limit(await actor.save_team(team('fourth')));
+  for (const id of ['fourth', 'fifth']) ok(await actor.restore_team(id));
+  assert.equal(await activeTeamCount(), 5);
+  limit(await actor.save_team(team('sixth')));
   ok(await actor.save_club_subscription({ ...subscription, plan: 'team_pro_football' }));
-  limit(await actor.save_team(team('fourth')));
+  limit(await actor.save_team(team('sixth')));
   console.log('PASS: ICP club capacity on direct create, restore, duplication, rollover, updates, expiry and team-only entitlement.');
 } finally {
   await pic?.tearDown();
