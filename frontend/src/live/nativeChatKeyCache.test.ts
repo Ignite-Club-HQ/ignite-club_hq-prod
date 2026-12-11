@@ -272,6 +272,55 @@ it('restores both account keys while an unrelated roster vault read is blocked',
   }
 });
 
+it.each(['ios', 'android'])('keeps a failed public verification read from spending a PII recovery derivation on %s', async platform => {
+  mock.platform = platform;
+  const { AccountWrappingKey } = await import('./accountWrappingKey');
+  const { devNativeVetKeySlot } = await import('./devNativeVetKeyCache');
+  const first = await fixture();
+  const relayId = first.target.canisterIds.pii_access_control;
+  const owner = first.identity.getPrincipal();
+  const input = encoder.encode(owner.toText() + '\u001f1');
+  const publicKey = vi.fn(async () => ({ Ok: publicBytes }));
+  const derive = vi.fn(async (transport: Uint8Array) => ({ Ok: encryptedFixtureKey(input, transport) }));
+  const open = (ctx: FeatureBackendContext) => new AccountWrappingKey(
+    { publicKey, derive }, owner, 'PII recovery',
+    devNativeVetKeySlot(ctx.identity, ctx.target, relayId, { kind: 'pii-recovery' }),
+  );
+
+  const original = await open(first).unlock();
+  await vi.waitFor(() => expect(mock.set).toHaveBeenCalledOnce());
+  expect(derive).toHaveBeenCalledOnce();
+
+  publicKey.mockClear().mockRejectedValueOnce(Error('Public verification read failed'));
+  const renewed = open(await fixture());
+  expect((await renewed.unlock()).serialize()).toEqual(original.serialize());
+  expect(publicKey).toHaveBeenCalledTimes(2);
+  expect(derive).toHaveBeenCalledOnce();
+
+  publicKey.mockClear().mockRejectedValueOnce(Error('Public verification read failed'))
+    .mockRejectedValueOnce(Error('Public verification retry failed'));
+  const offline = open(await fixture());
+  await expect(offline.unlock()).rejects.toThrow('Public verification retry failed');
+  expect(publicKey).toHaveBeenCalledTimes(2);
+  expect(derive).toHaveBeenCalledOnce();
+  expect((await offline.unlock()).serialize()).toEqual(original.serialize());
+  expect(derive).toHaveBeenCalledOnce();
+
+  const retired = open(await fixture());
+  publicKey.mockClear().mockImplementationOnce(async () => {
+    retired.close();
+    throw Error('Connection closed while checking the public key');
+  });
+  await expect(retired.unlock()).rejects.toThrow('PII recovery session ended');
+  expect(publicKey).toHaveBeenCalledOnce();
+  expect(derive).toHaveBeenCalledOnce();
+
+  localStorage.clear();
+  mock.values.clear();
+  expect((await open(await fixture()).unlock()).serialize()).toEqual(original.serialize());
+  expect(derive).toHaveBeenCalledTimes(2);
+});
+
 it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
   mock.platform = platform;
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');

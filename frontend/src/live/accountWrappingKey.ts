@@ -39,15 +39,31 @@ export class AccountWrappingKey {
     return this.publicRequest;
   }
 
+  private async verificationKeyForStoredCopy(): Promise<DerivedPublicKey> {
+    try {
+      return await this.publicKey();
+    } catch {
+      // A failed public read gives no evidence that the saved key is invalid.
+      // Retry the free read once while the same native session is active.
+      this.assertActive();
+      await this.nativeSlot?.assertActive?.();
+      return this.publicKey();
+    }
+  }
+
   unlock(): Promise<VetKey> {
     this.assertActive();
     if (!this.keyRequest) {
       const pending = (async () => {
         if (this.nativeSlot) {
           await this.nativeSlot.assertActive?.();
-          const stored = await readVerifiedNativeVetKey(this.nativeSlot, () => this.publicKey(), this.input);
+          const stored = await readVerifiedNativeVetKey(
+            this.nativeSlot, () => this.verificationKeyForStoredCopy(), this.input, { propagateVerificationReadError: true },
+          );
           this.assertActive();
           if (stored) return stored;
+          await this.nativeSlot.assertActive?.();
+          this.assertActive();
         }
         const transport = TransportSecretKey.random();
         const [verification, reply] = await Promise.all([
