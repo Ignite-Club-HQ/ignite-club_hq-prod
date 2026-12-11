@@ -22,7 +22,7 @@ module {
     // a new purchase from a legacy promo/entitlement.
     switch (sub) { case (?s) { if (s.plan == "unlimited" or s.plan == "starter" or s.plan == "standard") 5_368_709_120 else 3_221_225_472 }; case null 262_144_000 }
   };
-  public let freeTeamLimit : Nat = 1;
+  public let freeTeamLimit : Nat = 5;
 
   public func limit(sub : ?Types.ClubSubscription, now : Nat64) : Nat {
     switch (sub) {
