@@ -9,7 +9,7 @@ import { planSafeApply } from './supabase-safe-apply.mjs';
 import { planSafeStaging, readSafeInputs, SAFE_TARGET } from './supabase-safe-staging.mjs';
 import { approvedEmailPushSource, competitionUploadDependencies, PHOTO_COMMENT_NOTICE_FILE,
   publishEmailPushFunctions, STAFF_GAME_RSVP_POINTS_FILE } from './supabase-structural-release.mjs';
-import { assertTeamAllowanceCatalog, TEAM_ALLOWANCE_FILE } from './club-team-allowance-preflight.mjs';
+import { assertTeamAllowanceCatalog, FREE_TEAM_ALLOWANCE_FILE, TEAM_ALLOWANCE_FILE } from './club-team-allowance-preflight.mjs';
 
 const digest = t => createHash('sha256').update(t).digest('hex');
 const a = '20261104000000_safe.sql', b = '20261104000001_held.sql';
@@ -81,7 +81,7 @@ const APPROVED_FILES = [
   PHOTO_COMMENT_NOTICE_FILE,
   STAFF_GAME_RSVP_POINTS_FILE,
   TEAM_ALLOWANCE_FILE,
-  '20261208010000_list_individual_rsvp_reminders.sql',
+  '20261211000000_increase_free_club_team_allowance.sql',
 ].sort();
 
 function realRelease() {
@@ -189,6 +189,8 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
         `${file}: exactly one truthful ledger row`);
       assert.match(chunk, new RegExp(`VALUES \\('${version}', '${name}'\\)`));
     }
+    const freeAllowanceWrite = written.find(part => part.startsWith(input.files[FREE_TEAM_ALLOWANCE_FILE]));
+    assert.match(freeAllowanceWrite, /allowanceProtected[\s\S]+freeTeamAllowance'\) IS DISTINCT FROM '5'/);
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 

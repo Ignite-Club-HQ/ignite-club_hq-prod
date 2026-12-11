@@ -19,7 +19,7 @@ const APPROVED = ['20261104031935_1dee9461-4e42-4edf-a3cb-20110c767259.sql',
   '20261203211444_1eaa2cbf-67b8-4cdf-be4c-5144505bef07.sql',
   '20261204060000_notify_photo_comment_reactions.sql', '20261204074000_staff_game_rsvp_points.sql',
   '20261207030000_enforce_club_team_allowance.sql',
-  '20261208010000_list_individual_rsvp_reminders.sql'];
+  '20261211000000_increase_free_club_team_allowance.sql'];
 
 test('offline validation preserves all originals and the exact previously approved sources without granting deployment authority', () => {
   const r = validateSafeSources(root);

@@ -27,6 +27,7 @@ CREATE TABLE public.teams (
   deleted_at timestamptz
 );
 \ir ../migrations/20261207030000_enforce_club_team_allowance.sql
+\ir ../migrations/20261211000000_increase_free_club_team_allowance.sql
 
 CREATE FUNCTION pg_temp.assert_team_limit(write_sql text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
@@ -50,23 +51,28 @@ BEGIN
   INSERT INTO public.clubs VALUES (free_club), (overfull_club), (paid_club), (bulk_club);
   INSERT INTO public.teams (club_id) VALUES (free_club) RETURNING id INTO original;
   INSERT INTO public.team_subscriptions VALUES (original, 'team_pro_football');
+  INSERT INTO public.teams (club_id) SELECT free_club FROM generate_series(2, 5);
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', free_club));
 
   UPDATE public.teams SET deleted_at = now() WHERE id = original;
   INSERT INTO public.teams (club_id) VALUES (free_club) RETURNING id INTO retired;
   PERFORM pg_temp.assert_team_limit(format('UPDATE public.teams SET deleted_at = NULL WHERE id = %s', original));
-  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) SELECT %L FROM generate_series(1, 2)', bulk_club));
+  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) SELECT %L FROM generate_series(1, 6)', bulk_club));
   IF EXISTS (SELECT FROM public.teams WHERE club_id = bulk_club) THEN RAISE EXCEPTION 'Bulk write partially applied'; END IF;
+  INSERT INTO public.teams (club_id) SELECT bulk_club FROM generate_series(1, 5);
 
-  INSERT INTO public.club_subscriptions (club_id, is_pro, plan) VALUES (overfull_club, true, 'small');
-  INSERT INTO public.teams (club_id) SELECT overfull_club FROM generate_series(1, 3);
+  INSERT INTO public.club_subscriptions (club_id, is_pro, plan) VALUES (overfull_club, true, 'starter');
+  INSERT INTO public.teams (club_id) SELECT overfull_club FROM generate_series(1, 6);
   UPDATE public.club_subscriptions SET expires_at = now() - interval '1 day' WHERE club_id = overfull_club;
   UPDATE public.teams SET name = 'Edit retained team' WHERE club_id = overfull_club;
-  IF (SELECT count(*) FROM public.teams WHERE club_id = overfull_club AND deleted_at IS NULL) <> 3 THEN
+  IF (SELECT count(*) FROM public.teams WHERE club_id = overfull_club AND deleted_at IS NULL) <> 6 THEN
     RAISE EXCEPTION 'Expired club lost existing teams';
   END IF;
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', overfull_club));
   PERFORM pg_temp.assert_team_limit(format('UPDATE public.teams SET club_id = %L WHERE id = %s', overfull_club, retired));
+  UPDATE public.teams SET deleted_at = now() WHERE id = original;
+  UPDATE public.teams SET deleted_at = now() WHERE id = retired;
+  UPDATE public.teams SET deleted_at = NULL WHERE id = original;
 
   INSERT INTO public.club_subscriptions (club_id, is_pro, plan, team_limit) VALUES (paid_club, true, 'small', 500);
   FOR tier IN SELECT * FROM (VALUES ('small', 3), ('growing', 5), ('starter', 10), ('standard', 23)) AS limits(plan, seats) LOOP
@@ -88,20 +94,25 @@ BEGIN
 END;
 $$;
 
+-- The older production catalog has the same trigger and no pricing_version column.
 ALTER TABLE public.club_subscriptions DROP COLUMN pricing_version;
 DO $$
 DECLARE
+  free_club uuid := gen_random_uuid();
   legacy_club uuid := gen_random_uuid();
 BEGIN
-  INSERT INTO public.clubs VALUES (legacy_club);
-  INSERT INTO public.club_subscriptions (club_id, is_pro, plan, team_limit)
-    VALUES (legacy_club, true, 'starter', 2);
-  INSERT INTO public.teams (club_id) VALUES (legacy_club), (legacy_club);
+  INSERT INTO public.clubs VALUES (free_club), (legacy_club);
+  INSERT INTO public.club_subscriptions (club_id, plan, team_limit) VALUES (free_club, 'starter', 1);
+  INSERT INTO public.teams (club_id) SELECT free_club FROM generate_series(1, 5);
+  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', free_club));
+  INSERT INTO public.club_subscriptions (club_id, is_pro, plan, team_limit) VALUES (legacy_club, true, 'starter', 7);
+  INSERT INTO public.teams (club_id) SELECT legacy_club FROM generate_series(1, 7);
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
-  IF (SELECT count(*) FROM public.teams WHERE club_id = legacy_club) <> 2 THEN
-    RAISE EXCEPTION 'Legacy paid allowance changed without a pricing_version column';
-  END IF;
   UPDATE public.club_subscriptions SET expires_at = now() - interval '1 day' WHERE club_id = legacy_club;
+  UPDATE public.teams SET name = 'Retained legacy team' WHERE club_id = legacy_club;
+  IF (SELECT count(*) FROM public.teams WHERE club_id = legacy_club AND deleted_at IS NULL) <> 7 THEN
+    RAISE EXCEPTION 'Expired legacy club lost existing teams';
+  END IF;
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
 END;
 $$;
