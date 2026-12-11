@@ -26,7 +26,9 @@ test('DEV-only, member-released, original-owner-signed name copy; no new cryptog
   assert.match(owner,/uncertainWrites\.has\(key\) && !options\.explicitOwnerRetry/);
   assert.match(owner,/read_has_club_membership\(ctx\.identity\.getPrincipal\(\),club\)/);
   assert.match(source,/export function isExactDevG2NameTarget/);
-  assert.match(pii,/if \(ref\.subject === caller\) \{\s*const \{ rememberOwnPrivateName \} = await import\('\.\/ownPrivateName'\);\s*guard\(\);\s*rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*schedulePrivateOwnClubNameBackfill\(ctx, caller, name\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
+  assert.match(pii,/if \(ref\.subject === caller\) \{\s*const \{ rememberOwnPrivateName \} = await import\('\.\/ownPrivateName'\);\s*guard\(\);\s*rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*scheduleOwnClubNameCopyPass\(ctx, caller, name, verified\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}/);
+  assert.match(pii,/captureOwnName = options\.scheduleBackfill !== false && ref\.subject === caller/);
+  assert.match(pii,/originalBytes\.every\(\(byte, index\) => byte === verified\.ciphertext\[index\]\)/);
   assert.doesNotMatch(owner,/vetKdDeriveKey|register_pii\(|grantLivePiiRead|set_profile\(|register_conversion_name|supabase|sendNotification|localStorage/);
 });
 
