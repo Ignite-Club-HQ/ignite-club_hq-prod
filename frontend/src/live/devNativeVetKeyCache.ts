@@ -223,15 +223,24 @@ export async function readVerifiedNativeVetKey(
   slot: NativeVetKeySlot | undefined,
   verification: () => Promise<DerivedPublicKey>,
   input: Uint8Array,
+  { propagateVerificationReadError = false } = {},
 ): Promise<VetKey | undefined> {
   const bytes = await slot?.read();
   if (!bytes) return undefined;
   try {
-    if (verifyBlsSignature(await verification(), input, bytes)) {
-      await slot?.assertActive?.();
-      return VetKey.deserialize(bytes);
+    let publicKey: DerivedPublicKey;
+    try {
+      publicKey = await verification();
+    } catch (error) {
+      if (propagateVerificationReadError) throw error;
+      return undefined;
     }
-  } catch { /* A stale or invalid cache can be replaced by the normal relay. */ }
-  finally { bytes.fill(0); }
-  return undefined;
+    try {
+      if (verifyBlsSignature(publicKey, input, bytes)) {
+        await slot?.assertActive?.();
+        return VetKey.deserialize(bytes);
+      }
+    } catch { /* A stale or invalid cache can be replaced by the normal relay. */ }
+    return undefined;
+  } finally { bytes.fill(0); }
 }
