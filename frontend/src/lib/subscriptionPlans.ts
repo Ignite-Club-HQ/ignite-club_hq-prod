@@ -66,8 +66,8 @@ export function clubProductId(tier: PaidTier, plan: ClubPlan, annual: boolean, e
 export function teamProductId(tier: PaidTier, annual: boolean): string {
   return `ignite_v2_${tier === "pro" ? "pro" : "football"}_team_${annual ? "annual" : "monthly"}`;
 }
-/** Free permits one team; paid, trial and legacy entitlements retain their own limits. */
-export const FREE_TEAM_LIMIT = 1;
+/** Free permits up to five teams per club. */
+export const FREE_TEAM_LIMIT = 5;
 export function effectiveTeamLimit(sub: { team_limit?: number | null; is_pro?: boolean; is_pro_football?: boolean;
   admin_pro_override?: boolean; admin_pro_football_override?: boolean; expires_at?: string | null;
   is_trial?: boolean; trial_ends_at?: string | null; plan?: string | null; pricing_version?: string | null } | null | undefined, now = Date.now()): number {

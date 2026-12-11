@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { auditAuthMigrationPlan } from './auth-release-preflight.mjs';
 import { readSafeInputs, planSafeStaging } from './supabase-safe-staging.mjs';
 import { planSafeApply } from './supabase-safe-apply.mjs';
-import { assertTeamAllowanceCatalog, TEAM_ALLOWANCE_FILE, teamAllowanceCatalogSql } from './club-team-allowance-preflight.mjs';
+import { assertTeamAllowanceCatalog, FREE_TEAM_ALLOWANCE_FILE, TEAM_ALLOWANCE_FILE, teamAllowanceCatalogSql, teamAllowanceVerificationSql } from './club-team-allowance-preflight.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_REF = 'yabcfiuntwqjwvschnji';
@@ -319,12 +319,9 @@ async function main() {
       // One transaction per approved file: its exact SQL plus its own truthful ledger row.
       let sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
       if (item.file === TEAM_ALLOWANCE_FILE) {
-        sql += `DO $check_team_allowance$
-        BEGIN
-          IF ((${teamAllowanceCatalogSql})->'allowanceProtected') IS DISTINCT FROM 'true'::jsonb THEN
-            RAISE EXCEPTION 'Club team allowance permissions or trigger did not match';
-          END IF;
-        END $check_team_allowance$;\n`;
+        sql += teamAllowanceVerificationSql();
+      } else if (item.file === FREE_TEAM_ALLOWANCE_FILE) {
+        sql += teamAllowanceVerificationSql(5);
       }
       run('psql', [connection, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-q'], {
         releaseStage: `approved migration ${item.file}`,
@@ -335,6 +332,9 @@ async function main() {
         report.teamAllowanceReadback = readTeamAllowanceCatalog(connection, true);
         save();
         console.log('Club team allowance trigger, private locks and migration ledger verified.');
+      }
+      if (item.file === FREE_TEAM_ALLOWANCE_FILE) {
+        console.log('Five-team Free allowance and private allocation trigger verified in the migration transaction.');
       }
       if (item.file === STAFF_GAME_RSVP_POINTS_FILE) {
         report.staffAttendanceReadback = readStaffAttendanceCatalog(connection);

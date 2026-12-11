@@ -1,4 +1,5 @@
 export const TEAM_ALLOWANCE_FILE = '20261207030000_enforce_club_team_allowance.sql';
+export const FREE_TEAM_ALLOWANCE_FILE = '20261211000000_increase_free_club_team_allowance.sql';
 const triggerProtection = `SELECT t.tgtype = 21 AND t.tgenabled = 'O' AND f.prosecdef
   AND f.proconfig @> ARRAY['search_path=""'] AND c.relrowsecurity
   FROM pg_catalog.pg_trigger t
@@ -60,12 +61,28 @@ export const teamAllowanceCatalogSql = `/* club-team-allowance-catalog */ SELECT
     SELECT 1 FROM supabase_migrations.schema_migrations WHERE version = '20261207030000'
   ),
   'allowanceProtected', (${triggerProtection}) IS TRUE,
+  'freeTeamAllowance', (
+    SELECT pg_catalog.substring(f.prosrc, 'allowance integer := ([0-9]+);')
+    FROM pg_catalog.pg_proc f
+    WHERE f.oid = pg_catalog.to_regprocedure('public.enforce_club_team_allowance()')
+  ),
   'allowanceObjectsPresent',
     pg_catalog.to_regclass('public.club_team_allowance_locks') IS NOT NULL OR
     pg_catalog.to_regprocedure('public.enforce_club_team_allowance()') IS NOT NULL OR
     EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
       WHERE tgrelid = pg_catalog.to_regclass('public.teams') AND tgname = 'enforce_club_team_allowance')
 ) AS evidence`;
+
+export function teamAllowanceVerificationSql(expectedFreeLimit) {
+  const checkLimit = expectedFreeLimit === 5 ? " OR (evidence->>'freeTeamAllowance') IS DISTINCT FROM '5'" : '';
+  return `DO $check_team_allowance$
+  DECLARE evidence jsonb := (${teamAllowanceCatalogSql});
+  BEGIN
+    IF (evidence->'allowanceProtected') IS DISTINCT FROM 'true'::jsonb${checkLimit} THEN
+      RAISE EXCEPTION 'Club team allowance or trigger protections did not match';
+    END IF;
+  END $check_team_allowance$;\n`;
+}
 
 export function assertTeamAllowanceCatalog(evidence, installed = false) {
   if (!evidence?.clubIdIsKey || !evidence.subscriptionClubIsKey ||
