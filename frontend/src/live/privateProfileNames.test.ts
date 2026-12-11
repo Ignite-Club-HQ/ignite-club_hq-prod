@@ -561,6 +561,86 @@ describe('recent OpenCloud club names', () => {
 
   afterEach(() => retirePrivateProfileSession());
 
+  it.each([devInventory, prodInventory])('repairs a missing roster copy and reuses the shared key in $environment', async inventory => {
+    const { reader, profiles, audience, row } = setup(inventory);
+    const localCopy = { ...row, master_key_id: 'vetkey-club-names-v1:club-1', ciphertext: [9, 8] };
+    let saved = false;
+    mocks.read.mockResolvedValue({ Ok: [row] });
+    mocks.grants.mockResolvedValue([{ club: ['club-1'] }, { club: ['other-club'] }]);
+    mocks.lifecycleRead.mockImplementation(async () => ({ Ok: saved ? [localCopy] : [] }));
+    mocks.refresh.mockImplementation(async () => { saved = true; return { Ok: null }; });
+    mocks.scopedRead.mockImplementation(async () => ({ Ok: [saved ? localCopy : row] }));
+
+    await Promise.all([
+      hydratePrivateProfileNames(reader, profiles, { audience }),
+      hydratePrivateProfileNames(reader, profiles, { audience }),
+    ]);
+    await vi.waitFor(() => expect(mocks.lifecycleRead).toHaveBeenCalledTimes(2));
+    expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
+      Principal.fromText(subject), 'club-1', new Uint8Array([9]), new Uint8Array([9, 8]),
+    );
+    expect(mocks.keys).toHaveBeenCalledOnce();
+    expect(mocks.grants).toHaveBeenCalledOnce();
+
+    const peer = { ...reader, identity: { ...reader.identity, getPrincipal: () => Principal.fromText(authority) } };
+    mocks.clubKey.mockResolvedValue('shared-key');
+    expect((await hydratePrivateProfileNames(peer, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.clubKey).toHaveBeenCalledOnce();
+    expect(mocks.keys).toHaveBeenCalledOnce();
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('reuses the exact name already unlocked at sign-in to create club copies', async () => {
+    const { reader, profiles, row } = setup();
+    // An already-ready admin copy keeps this test focused on club writes.
+    mocks.adminRead.mockResolvedValue({ Ok: { generation: 1n, copy: [{
+      ...row, master_key_id: 'vetkey-app-admin-names-v1:1',
+    }] } });
+    mocks.read.mockResolvedValue({ Ok: [row] });
+    mocks.grants.mockResolvedValue([{ club: ['club-1'] }]);
+    expect(await readPrivateOwnProfileName(reader, profiles[0].display_name)).toBe('Paul Cranwell');
+    await vi.waitFor(() => expect(mocks.lifecycleRead).toHaveBeenCalledTimes(2), { timeout: 2000 });
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    expect(mocks.keys).toHaveBeenCalledOnce();
+  });
+
+  it('retires roster copy repair when the owner signs out during discovery', async () => {
+    const { reader, profiles, audience, row } = setup();
+    let reply!: (value: { club: string[] }[]) => void;
+    mocks.grants.mockImplementation(() => new Promise(resolve => { reply = resolve; }));
+    mocks.read.mockResolvedValue({ Ok: [row] });
+    await hydratePrivateProfileNames(reader, profiles, { audience });
+    await vi.waitFor(() => expect(mocks.grants).toHaveBeenCalledOnce());
+    retirePrivateProfileSession();
+    reply([{ club: ['club-1'] }]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.lifecycleRead).not.toHaveBeenCalled();
+    expect(mocks.refresh).not.toHaveBeenCalled();
+  });
+
+  it.each(['other member', 'removed membership', 'new original name', 'different club authority'] as const)(
+    'does not automatically write a roster copy for %s', async testCase => {
+      const { reader, profiles, audience, row } = setup();
+      const identity = testCase === 'other member'
+        ? { ...reader.identity, getPrincipal: () => Principal.fromText(authority) }
+        : reader.identity;
+      mocks.grants.mockResolvedValue(testCase === 'removed membership' ? [] : [{ club: ['club-1'] }]);
+      mocks.read.mockResolvedValue({ Ok: [{ ...row, ciphertext: [99] }] });
+      const scope = testCase === 'different club authority'
+        ? { ...audience, authority: Principal.fromText(devInventory.groups[1].canisterIds.club_domain) }
+        : audience;
+      await hydratePrivateProfileNames({ ...reader, identity }, profiles, { audience: scope });
+      if (testCase === 'removed membership' || testCase === 'new original name') {
+        await vi.waitFor(() => expect(mocks.grants).toHaveBeenCalledOnce());
+      }
+      if (testCase === 'new original name') {
+        await vi.waitFor(() => expect(mocks.lifecycleRead).toHaveBeenCalledOnce());
+      }
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(mocks.keys).toHaveBeenCalledOnce();
+    },
+  );
+
   it.each([devInventory, prodInventory])('reuses a missing-copy name in $environment only after re-reading its authorised ciphertext', async inventory => {
     const { reader, profiles, audience } = setup(inventory);
     for (let count = 0; count < 3; count++) {
