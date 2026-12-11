@@ -12,6 +12,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAdAnalytics } from "@/hooks/useAdAnalytics";
 import { useSponsorAnalytics } from "@/hooks/useSponsorAnalytics";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
+import { hasAdMobPlacement } from "@/lib/adMobBuild";
 import { openAdLink } from "@/lib/adLinkNavigation";
 import { readStripHint, writeStripHint } from "@/lib/stripContentHint";
 import {
@@ -176,6 +177,8 @@ export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | 
       }, { shared: "app" }),
   });
   const freePlacementEnabled = !!placementSettings?.is_enabled;
+  const showNativeAd = access === "free" && !!adMob && hasAdMobPlacement(adMob.config, "media-header")
+    && placementOk && (placementSettings === null || freePlacementEnabled);
 
   // Free app ads
   const { data: appAds = [], isSuccess: appAdsOk } = useQuery({
@@ -249,9 +252,9 @@ export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | 
     reserveOnLoad ? <div className={RESERVED_CLASS} aria-hidden="true" /> : null;
 
   // Gates
-  if (!clubId) return access === "free" && freePlacementEnabled ? <AdMobPlacement placement="media-header" /> : null;
+  if (!clubId) return showNativeAd ? <AdMobPlacement placement="media-header" /> : null;
   if (!decisionResolved) return renderReserved();
-  if (!hasContent) return showFreeAds ? <AdMobPlacement placement="media-header" clubId={clubId} teamId={teamId} /> : null;
+  if (!hasContent) return showNativeAd ? <AdMobPlacement placement="media-header" clubId={clubId} teamId={teamId} /> : null;
   if (activeSponsor && dismissed) return null;
 
   // Pro scope: dismissible club-sponsor row.

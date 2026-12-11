@@ -159,6 +159,39 @@ describe('DEV native vetKey cache', () => {
     await expect(slot.read()).resolves.toEqual(syntheticKey.serialize());
   });
 
+  it('reuses a stored recovery key after one transient vault failure', async () => {
+    const { identity } = await login();
+    const slot = devNativeVetKeySlot(identity, target, relay, piiRecovery)!;
+    await slot.save(syntheticKey);
+    state.get.mockClear().mockRejectedValueOnce(new Error('Vault temporarily unavailable'));
+
+    await expect(slot.read()).resolves.toEqual(syntheticKey.serialize());
+    expect(state.get).toHaveBeenCalledTimes(2);
+    state.get.mockClear().mockResolvedValueOnce(undefined);
+    await expect(slot.read()).resolves.toBeUndefined();
+    expect(state.get).toHaveBeenCalledOnce();
+  });
+
+  it('lets the same recovery read finish past the ordinary vault budget', async () => {
+    const { identity } = await login();
+    const slot = devNativeVetKeySlot(identity, target, relay, dm)!;
+    await slot.save(syntheticKey);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    state.get.mockClear();
+    const started = new Promise<void>(resolve => {
+      state.get.mockImplementationOnce((key: string) => new Promise(read => {
+        setTimeout(() => read(state.values.get(key)), 2000);
+        resolve();
+      }));
+    });
+    const read = slot.read();
+    await started;
+    await vi.advanceTimersByTimeAsync(2100);
+
+    await expect(read).resolves.toEqual(syntheticKey.serialize());
+    expect(state.get).toHaveBeenCalledOnce();
+  });
+
   it('expires a PII copy 30 days after derivation even with a valid new delegation', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const { identity } = await login();

@@ -592,6 +592,36 @@ describe('recent OpenCloud club names', () => {
     expect(mocks.keys).toHaveBeenCalledOnce();
   });
 
+  it.each([false, true])('shares overlapping roster derivations and isolates a failed batch (fails: %s)', async fails => {
+    const { reader, audience, row } = setup();
+    const ids = [row.pii_id, ...[61, 62].map(value => Principal.fromUint8Array(Uint8Array.of(value, 1)).toText())];
+    const profile = (id: string) => ({ display_name: privateProfileNameReference(reader.target.canisterIds.pii_access_control, id) });
+    mocks.scopedRead.mockImplementation(async (subjects: string[]) => ({ Ok: subjects.map(id => ({ ...row, pii_id: id })) }));
+    let deliver!: () => void;
+    mocks.keys.mockImplementationOnce((_ctx, subjects: string[]) => new Promise((resolve, reject) => {
+      deliver = () => {
+        if (fails) reject(new Error('Club name copy changed in the first roster'));
+        else resolve(new Map(subjects.map(id => [id, 'fixture-key'])));
+      };
+    })).mockImplementation(async (_ctx, subjects: string[]) => new Map(subjects.map(id => [id, 'fixture-key'])));
+
+    const first = hydratePrivateProfileNames(reader, ids.slice(0, 2).map(profile), { audience });
+    const firstResult = fails ? expect(first).rejects.toThrow('Club name copy changed') : first.then(result => {
+      expect(result.map(item => item.display_name)).toEqual(['Paul Cranwell', 'Paul Cranwell']);
+    });
+    await vi.waitFor(() => expect(mocks.keys).toHaveBeenCalledOnce());
+    const second = hydratePrivateProfileNames(reader, ids.slice(1).map(profile), { audience });
+    await vi.waitFor(() => expect(mocks.keys).toHaveBeenCalledTimes(2));
+    expect(mocks.scopedRead).toHaveBeenCalledTimes(2);
+    expect(mocks.keys.mock.calls.map(call => call[1])).toEqual([ids.slice(0, 2), ids.slice(2)]);
+    deliver();
+    await firstResult;
+    expect((await second).map(item => item.display_name)).toEqual(['Paul Cranwell', 'Paul Cranwell']);
+    expect(mocks.keys.mock.calls.map(call => call[1])).toEqual(fails
+      ? [ids.slice(0, 2), ids.slice(2), ids.slice(1, 2)]
+      : [ids.slice(0, 2), ids.slice(2)]);
+  });
+
   it('isolates the cached display by club, account, ciphertext revision and sign-in', async () => {
     const { reader, profiles, audience, row } = setup();
     await hydratePrivateProfileNames(reader, profiles, { audience });
