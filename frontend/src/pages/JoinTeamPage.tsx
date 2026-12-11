@@ -31,6 +31,8 @@ import { JoinTeamStatusCard } from "@/components/join-team/JoinTeamStatusCard";
 import type { Database } from "@/integrations/supabase/types";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { resolveAuthBackend, setAuthMethodChoice } from "@/live/authBackendMode";
+import { publicEmailInviteRpc } from "@/live/publicEmailInviteRead";
+import { inviteProblem, missingInviteProblem } from "@/lib/inviteStatusMessage";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { getLocalLabClaimableTeam } from "@/lab/fixtureDataLayer";
 import { membershipKeys } from "@/lab/membershipQueryKeys";
@@ -174,10 +176,6 @@ function SupabaseJoinTeamPage() {
 
   // Check if this is a pending invite token (name-restricted) or a regular team invite
   const isPendingInvite = location.pathname.startsWith("/join/p/");
-  // Only club_domain's shareable TeamInviteLink uses tok- + 32 lower-case
-  // hex characters. Unlike email invite tokens, these must be previewed on
-  // ICP even for a signed-out visitor whose device defaults to Supabase.
-  const isIcpShareableLink = !isPendingInvite && /^tok-[a-f0-9]{32}$/.test(token ?? "");
 
   // Fetch pending invite details using RPC function (for name-restricted invites)
   const { data: pendingInviteData, isLoading: pendingInviteLoading, error: pendingInviteError, isError: pendingInviteIsError } = useQuery({
@@ -187,15 +185,11 @@ function SupabaseJoinTeamPage() {
         supabase: async () => {
           console.log("[JoinTeam] Fetching pending invite for token:", token);
           try {
-            const { data, error } = await supabase
-              .rpc("get_pending_invite_by_token", { _token: token! });
-            console.log("[JoinTeam] RPC response:", { data, error });
-            if (error) {
-              console.error("[JoinTeam] RPC error:", error);
-              throw error;
-            }
+            // Anonymous public preview: works whichever sign-in system the
+            // visitor's device currently defaults to.
+            const data = await publicEmailInviteRpc<any[]>("get_pending_invite_by_token", token!);
             if (data && data.length > 0) {
-              return data[0];
+              return { ...data[0], backend: "supabase" as const };
             }
             console.log("[JoinTeam] No invite found for token");
             return null;
@@ -258,6 +252,7 @@ function SupabaseJoinTeamPage() {
               invited_email: pinv.email || null,
               invited_by_user_id: null,
               status: pinv.status,
+              backend: "icp" as const,
               metadata: {
                 kind: pinv.kind,
                 child_id: pinv.child_id[0] ?? null,
@@ -266,7 +261,7 @@ function SupabaseJoinTeamPage() {
             };
           }
           const named = await getLivePlayerInvitePreview(ctx, token ?? "");
-          if (named) return { id: named.token, club_id: named.club_id, team_id: null, team_name: named.league_name, team_logo_url: null, club_name: "", club_logo_url: null, role: "parent", invited_label: named.player_name[0] ?? null, invited_email: null, invited_by_user_id: null, status: named.status, metadata: { mini_league_id: named.mini_league_id, kind: "mini_league_named_player_invite" } };
+          if (named) return { id: named.token, club_id: named.club_id, team_id: null, team_name: named.league_name, team_logo_url: null, club_name: "", club_logo_url: null, role: "parent", invited_label: named.player_name[0] ?? null, invited_email: null, invited_by_user_id: null, status: named.status, backend: "icp" as const, metadata: { mini_league_id: named.mini_league_id, kind: "mini_league_named_player_invite" } };
           const link = await getLiveJoinLinkByToken(ctx, token ?? "");
           if (!link || link.revoked) return null;
           const league = await getLiveMiniLeague(ctx, link.mini_league_id);
@@ -284,6 +279,7 @@ function SupabaseJoinTeamPage() {
             invited_email: null,
             invited_by_user_id: null,
             status: "pending",
+            backend: "icp" as const,
             metadata: {
               mini_league_id: link.mini_league_id,
               kind: isAdmin ? "league_admin_join_link" : "mini_league_parent_join_link",
@@ -333,12 +329,13 @@ function SupabaseJoinTeamPage() {
     queryFn: async () => {
       return (await import("@/live/invitePreview")).readInvitePreview(token ?? "", {
         supabase: async () => {
-          const { data, error } = await supabase
-            .rpc("get_team_invite_by_token", { _token: token! });
-          if (error) throw error;
+          // Every /join/<token> token is asked here, whatever its shape and
+          // whichever sign-in system this device defaults to.
+          const data = await publicEmailInviteRpc<any[]>("get_team_invite_by_token", token!);
           if (data && data.length > 0) {
             const row = data[0];
             return {
+              backend: "supabase" as "supabase" | "icp",
               id: row.id,
               team_id: row.team_id,
               role: row.role,
@@ -407,6 +404,7 @@ function SupabaseJoinTeamPage() {
                 console.warn("[JoinTeam] Club invitation label unavailable");
               }
               return {
+                backend: "icp" as "supabase" | "icp",
                 id: link.id,
                 team_id: link.team_id,
                 role: link.role,
@@ -437,6 +435,7 @@ function SupabaseJoinTeamPage() {
           const raw = await getLiveTeamInvite(ctx, token ?? "");
           if (!raw) return null;
           return {
+            backend: "icp" as "supabase" | "icp",
             id: raw.id ?? token!,
             team_id: raw.team_id ?? null,
             role: raw.role ?? null,
@@ -462,13 +461,19 @@ function SupabaseJoinTeamPage() {
             },
           };
         },
-      }, { forceIcp: isIcpShareableLink });
+      });
     },
     enabled: !!token && !isPendingInvite,
     retry: 2,
     retryDelay: 1000,
     staleTime: 0,
   });
+  // Which sign-in system owns this invitation comes from the lookup that
+  // answered, never from the token's shape.
+  const isIcpShareableLink = !isPendingInvite && teamInvite?.backend === "icp";
+  const isEmailInvite = isPendingInvite
+    ? (pendingInviteData as { backend?: string } | null | undefined)?.backend === "supabase"
+    : teamInvite?.backend === "supabase";
 
   // Combine invite data based on type
   const invite = isPendingInvite 
@@ -1888,6 +1893,7 @@ function SupabaseJoinTeamPage() {
   const handleCreateAccountClick = () => {
     persistInviteAuthContext();
     if (token?.startsWith("pinv-") || isIcpShareableLink) setAuthMethodChoice("icp");
+    else if (isEmailInvite) setAuthMethodChoice("supabase");
     navigate(
       buildAuthPathWithIntent({
         next: location.pathname + location.search,
@@ -1900,6 +1906,7 @@ function SupabaseJoinTeamPage() {
   const handleSignInClick = () => {
     persistInviteAuthContext();
     if (token?.startsWith("pinv-") || isIcpShareableLink) setAuthMethodChoice("icp");
+    else if (isEmailInvite) setAuthMethodChoice("supabase");
     navigate(
       buildAuthPathWithIntent({
         next: location.pathname + location.search,
@@ -1982,8 +1989,7 @@ function SupabaseJoinTeamPage() {
     return (
       <JoinTeamStatusCard
         tone="error"
-        title="Invalid Invite Link"
-        description="This invite link is invalid or has been deleted."
+        {...missingInviteProblem()}
         actions={<Button onClick={() => navigate("/")}>Go to Home</Button>}
       />
     );
@@ -2003,6 +2009,24 @@ function SupabaseJoinTeamPage() {
             safeSessionRemove("autoJoinAfterAuth");
             handleSignInClick();
           }}>Continue with Internet Identity</Button>
+        }
+      />
+    );
+  }
+
+  // The mirror case: an email-club invitation must never be redeemed through
+  // the secure-sign-in membership writer.
+  if (isEmailInvite && isIcpAccount && user) {
+    return (
+      <JoinTeamStatusCard
+        tone="warning"
+        title="Email Sign-In Required"
+        description="This team invitation belongs to a club that signs in with email. Continue with email to choose whether to join. This will switch sign-in methods on this device."
+        actions={
+          <Button onClick={() => {
+            safeSessionRemove("autoJoinAfterAuth");
+            handleSignInClick();
+          }}>Continue with email</Button>
         }
       />
     );
@@ -2038,26 +2062,13 @@ function SupabaseJoinTeamPage() {
   }
 
   // Check if invite is expired or maxed out (for regular team invites)
-  const isExpired = !isPendingInvite && invite?.expires_at && new Date(invite.expires_at) < new Date();
-  const isMaxedOut = !isPendingInvite && invite?.max_uses && invite.uses_count >= invite.max_uses;
-
-  if (isExpired) {
+  // A link that exists but can no longer be used says why, with the date.
+  const linkProblem = !isPendingInvite && invite ? inviteProblem(invite) : null;
+  if (linkProblem) {
     return (
       <JoinTeamStatusCard
         tone="error"
-        title="Invite Expired"
-        description="This invite link has expired. Please ask your team admin for a new invite."
-        actions={<Button onClick={() => navigate("/")}>Go to Home</Button>}
-      />
-    );
-  }
-
-  if (isMaxedOut) {
-    return (
-      <JoinTeamStatusCard
-        tone="error"
-        title="Invite Link Used"
-        description="This invite link has reached its usage limit. Please ask your team admin for a new invite."
+        {...linkProblem}
         actions={<Button onClick={() => navigate("/")}>Go to Home</Button>}
       />
     );
@@ -2614,6 +2625,7 @@ function SupabaseJoinTeamPage() {
                 ? "Complete Profile to Join"
                 : `Join as ${roleLabels[invite.role as AppRole]}`
           }
+          appPromptPath={!(window as any).Capacitor?.isNativePlatform?.() ? location.pathname : null}
           onCreateAccountClick={handleCreateAccountClick}
           onSignInClick={handleSignInClick}
           onJoinClick={handleJoinClick}

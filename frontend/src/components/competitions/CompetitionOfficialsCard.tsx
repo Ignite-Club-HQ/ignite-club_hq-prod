@@ -1,3 +1,4 @@
+import { publicAppLink } from "@/lib/publicAppUrl";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Mail, Search, UserMinus, X } from "lucide-react";
@@ -20,7 +21,7 @@ function buildOfficialInviteHtml(p: { name: string; role: "referee" | "committee
 <p>Download Ignite and sign up <strong>using this email address</strong>. You'll be given the role and added to the ${p.role === "referee" ? "referees" : "committee"} chat automatically.</p>
 <p><a href="https://apps.apple.com/au/app/ignite-club-hq/id6758928691" style="color:#10b981">Download for iPhone</a> &nbsp;·&nbsp;
 <a href="https://play.google.com/store/apps/details?id=app.lovable.igniteteamhub" style="color:#10b981">Download for Android</a> &nbsp;·&nbsp;
-<a href="https://igniteclubhq.app/auth?mode=signup" style="color:#10b981">Sign up on the web</a></p>
+<a href="${publicAppLink("/auth?mode=signup")}" style="color:#10b981">Sign up on the web</a></p>
 <p>— ${comp}</p></div>`;
 }
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

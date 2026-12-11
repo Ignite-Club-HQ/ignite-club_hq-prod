@@ -1,77 +1,19 @@
 import { useEffect, useState } from "react";
 import { useParams, Navigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { Loader2 } from "lucide-react";
 import igniteIcon from "@/assets/ignite-icon.png";
-import { resolveAuthBackend } from "@/live/authBackendMode";
 import { Button } from "@/components/ui/button";
 
+/**
+ * A short link does not say which sign-in system minted it, and the visitor's
+ * device default says nothing about it either: ask secure sign-in first, then
+ * the email-club lookup, whoever is (or is not) signed in.
+ */
 export default function ShortInviteRedirect() {
-  const useIcpLab = resolveAuthBackend() === "icp";
-  return useIcpLab ? <IcpShortInviteRedirect /> : <SupabaseShortInviteRedirect />;
+  return <PublicShortInviteRedirect />;
 }
 
-function IcpShortInviteRedirect() {
-  const { code } = useParams<{ code: string }>();
-  const [inviteId, setInviteId] = useState<string | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    setInviteId(null);
-    setNotFound(false);
-    setFailed(false);
-
-    if (!code) {
-      setNotFound(true);
-      return;
-    }
-
-    const resolvingCode = code;
-    let cancelled = false;
-
-    const resolve = async () => {
-      try {
-        const [{ getActiveIcpTarget }, { resolvePublicInviteCode }] = await Promise.all([
-          import("@/live/targetRegistry"),
-          import("@/live/invitePublicRead"),
-        ]);
-        const id = await resolvePublicInviteCode(getActiveIcpTarget(), resolvingCode);
-        if (cancelled || resolvingCode !== code) return;
-        if (!id) {
-          setNotFound(true);
-          return;
-        }
-        setInviteId(id);
-      } catch (error) {
-        if (cancelled || resolvingCode !== code) return;
-        if (error instanceof Error && /Invite not found|Short code not found/.test(error.message)) setNotFound(true);
-        else setFailed(true);
-      }
-    };
-
-    resolve();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [code, attempt]);
-
-  if (failed) return <div className="min-h-screen flex flex-col items-center justify-center gap-4"><p>Couldn’t open this invitation.</p><Button onClick={() => setAttempt(a => a + 1)}>Try again</Button></div>;
-
-  if (notFound) {
-    return <Navigate to="/auth" replace />;
-  }
-
-  if (inviteId) {
-    return <Navigate to={`/join/p/${encodeURIComponent(inviteId)}`} replace />;
-  }
-
-  return <InviteLoadingScreen />;
-}
-
-function SupabaseShortInviteRedirect() {
+function PublicShortInviteRedirect() {
   const { code } = useParams<{ code: string }>();
   const [inviteToken, setInviteToken] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -102,21 +44,25 @@ function SupabaseShortInviteRedirect() {
         import("@/live/targetRegistry"), import("@/live/invitePublicRead"),
       ]);
       // Definitive absence permits legacy lookup; ICP transport loss does not.
-      const onChain = await resolvePublicInviteCode(getActiveIcpTarget(), resolvingCode);
-      if (cancelled) return;
+      let onChain: string | null = null;
+      try { onChain = await resolvePublicInviteCode(getActiveIcpTarget(), resolvingCode); }
+      catch (error) {
+        if (!(error instanceof Error) || !/Invite not found|Short code not found/.test(error.message)) throw error;
+      }
+      if (cancelled || resolvingCode !== code) return;
       if (onChain) { setInviteToken(onChain); return; }
-      const { data, error } = await supabase.rpc("resolve_invite_short_code", {
-        _code: resolvingCode,
-      });
+      const { publicEmailInviteRpc } = await import("@/live/publicEmailInviteRead");
+      // As before: an email lookup that cannot answer sends the visitor to sign-in.
+      const data = await publicEmailInviteRpc<string | null>("resolve_invite_short_code", resolvingCode).catch(() => null);
 
       if (cancelled || resolvingCode !== code) return;
 
-      if (error || !data) {
+      if (!data) {
         setNotFound(true);
         return;
       }
 
-      setInviteToken(data as string);
+      setInviteToken(data);
       } catch {
         if (!cancelled) setFailed(true);
       }

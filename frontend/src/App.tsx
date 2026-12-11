@@ -584,10 +584,10 @@ const App = () => {
                 <Route path="/verify-reset-code" element={<VerifyResetCodePage />} />
                 <Route path="/complete-profile" element={<CompleteProfilePage />} />
                 <Route path="/competitions/officials/join" element={<NativeOnlyGate><WithDeepLinkGate><CompetitionOfficialJoinPage /></WithDeepLinkGate></NativeOnlyGate>} />
-                <Route path="/join/:token" element={<WithDeepLinkGate><JoinTeamPage /></WithDeepLinkGate>} />
-                <Route path="/join/p/:token" element={<WithDeepLinkGate><JoinTeamPage /></WithDeepLinkGate>} />
-                <Route path="/j/:code" element={<WithDeepLinkGate><ShortInviteRedirect /></WithDeepLinkGate>} />
-                <Route path="/i/:code" element={<WithDeepLinkGate><ShortInviteRedirect /></WithDeepLinkGate>} />
+                <Route path="/join/:token" element={<JoinTeamPage />} />
+                <Route path="/join/p/:token" element={<JoinTeamPage />} />
+                <Route path="/j/:code" element={<ShortInviteRedirect />} />
+                <Route path="/i/:code" element={<ShortInviteRedirect />} />
                 <Route path="/join-club/:token" element={<WithDeepLinkGate><JoinClubPage /></WithDeepLinkGate>} />
                 <Route path="/signup-pro" element={<SignupProPage />} />
                 <Route path="/terms" element={<TermsOfServicePage />} />

@@ -1,3 +1,4 @@
+import { clubEnrolLink } from "@/lib/publicAppUrl";
 import { useState, useMemo, useRef, useEffect } from "react";
 import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -2323,7 +2324,7 @@ export default function ClubDetailPage() {
         <ClubEnrolmentsSection
           clubId={id!}
           onShareLink={async () => {
-            const url = `${window.location.origin}/clubs/${id}/enrol`;
+            const url = clubEnrolLink(id);
             if (navigator.share) {
               try {
                 await navigator.share({ title: `${club?.name} - Enrolment`, url });

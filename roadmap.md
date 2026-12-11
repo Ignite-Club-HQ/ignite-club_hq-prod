@@ -1,5 +1,16 @@
 # Roadmap
 
+## Team join links for people without the app — 11 December 2026
+- [x] Cause confirmed on the live site (read-only): signed-out visitors' /join/<token> lookups went only to secure sign-in, so email-club tokens were never checked. Every /join, /join/p and /j token now asks both sign-in systems anonymously; shape routing deleted. Email-club invitations opened under secure sign-in ask the person to continue with email instead of failing.
+- [x] Invite screen shows club, team and role before sign-in with "Open in Ignite" and "Don't have the app? Download it" (store chosen from the phone); join routes no longer swap to the generic in-app-browser screen.
+- [x] All shared addresses come from getPublicAppUrl(); source guard test blocks origin-built share links. Expired/used-up/removed links have dated plain messages; join-link card labels Expired and offers Create new link to admins.
+- [x] Android app-link list gains /j/ and /i/ in both Codemagic workflows (takes effect in the next store build).
+- [x] Checks: invite, link, guard and short-link tests pass in both backend modes; preview browser checks pass for mobile Chrome, WhatsApp, an expired DEV link and a DEV short link. Email sign-up already accepts a valid team join token (email_signup_invite_allowed + client check) — unchanged.
+- [ ] iPhone app links: igniteclubhq.app serves no apple-app-site-association (returns the app page) and the iOS build has no Associated Domains setting. Waiting on Paul's Apple Team ID; enabling the capability changes iOS signing and needs his go-ahead.
+- [ ] Inviter's name before sign-in: needs a small public lookup on the database; waiting on Paul's choice. Until then messages say "your team admin".
+- [ ] Carrying the invite through a fresh install: only browser storage exists today, which the installed app cannot read; after installing, the person taps the link again. A true carry-over needs a store-referrer addition in a new app build — not built.
+- [ ] Not released: needs merge to prod and new store builds (phones run their bundled copy, so localhost links from older builds persist until then). Real iPhone/Android checks, fresh-install sign-up at Basket Range and existing-user tap (tests e, f) are unverified here.
+
 ## iOS shared status-bar appearance — 4 December 2026
 - [x] Match native status-bar/WebView backgrounds to the resolved header token, including custom themes and viewer recovery; keep Android behaviour unchanged.
 - [x] Persist WebView startup appearance and wire native iOS preparation into both Codemagic builds; hide the iOS 26 top scroll-edge effect and keep CSS as the only top-inset owner. Preserve Firebase callbacks in AppDelegate's own class.

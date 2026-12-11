@@ -4,6 +4,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { InviteAppPrompt } from "./InviteAppPrompt";
 
 export function JoinTeamInviteCard({
   inviteEntityName,
@@ -21,6 +22,8 @@ export function JoinTeamInviteCard({
   otherMembershipClubName,
   addedClubName,
   roleLabel,
+  inviterName,
+  appPromptPath,
   joinButtonDisabled,
   joinButtonLoading,
   joinButtonLabel,
@@ -44,6 +47,10 @@ export function JoinTeamInviteCard({
   otherMembershipClubName?: string | null;
   addedClubName?: string | null;
   roleLabel: string;
+  /** Shown only when the invitation preview supplies it. */
+  inviterName?: string | null;
+  /** The invitation's own address; set when opened outside the Ignite app. */
+  appPromptPath?: string | null;
   joinButtonDisabled: boolean;
   joinButtonLoading: boolean;
   joinButtonLabel: string;
@@ -117,6 +124,14 @@ export function JoinTeamInviteCard({
           <span className="text-sm text-muted-foreground">You'll join as:</span>
           <Badge variant="secondary">{roleLabel}</Badge>
         </div>
+
+        {inviterName && (
+          <p className="text-center text-sm text-muted-foreground">
+            Invited by <span className="font-medium text-foreground">{inviterName}</span>
+          </p>
+        )}
+
+        {!isSignedIn && appPromptPath && <InviteAppPrompt path={appPromptPath} />}
 
         {!isSignedIn ? (
           <div className="space-y-3">

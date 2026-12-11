@@ -1,3 +1,4 @@
+import { eventLink } from "./publicAppUrl";
 /**
  * iCalendar (.ics) export utilities.
  * Generates RFC 5545 compatible files that work with Google Calendar,
@@ -42,7 +43,7 @@ export function mapEventToCalendar(event: CalendarSource): IcsEventInput {
 }
 
 function calendarEventUrl(id: string): string {
-  return `https://igniteclubhq.app/events/${encodeURIComponent(id)}`;
+  return eventLink(id);
 }
 
 export function calendarExportError(error: unknown): string {

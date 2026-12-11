@@ -26,6 +26,8 @@ import { getCachedRoles } from "@/lib/rolesCache";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { allowedInviteRole } from "@/features/membership/inviteFlowRules";
+import { formatInviteDate, isInviteExpired } from "@/lib/inviteStatusMessage";
+import { Badge } from "@/components/ui/badge";
 import { createLiveTeamInviteLink, listLiveTeamInviteLinks, listLivePendingInvitesByClub, rotateLiveTeamInviteLink, revokeLiveTeamInviteLink, getLiveTeam } from "@/live/features/club";
 
 const DEFAULT_EXPIRY_DAYS = 30;
@@ -218,6 +220,7 @@ export default function TeamJoinLinkCard({
   }
 
   const link = links?.[activeRole] ?? null;
+  const linkExpired = !!link && isInviteExpired(link);
 
   const createOrRotate = useMutation({
     mutationFn: async ({ rotate, role }: { rotate: boolean; role: RoleVariant }) =>
@@ -515,9 +518,34 @@ export default function TeamJoinLinkCard({
       ) : (
         <>
           <div className="space-y-1">
-            <p className="text-sm font-semibold">{activeRoleLabel} invite link</p>
-            <p className="text-xs text-muted-foreground">This link stays active until you revoke it.</p>
+            <p className="text-sm font-semibold flex items-center gap-2">
+              {activeRoleLabel} invite link
+              {linkExpired && <Badge variant="destructive">Expired</Badge>}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {linkExpired
+                ? `This link expired on ${formatInviteDate(link.expires_at!)}. People who open it can't join.`
+                : link.expires_at
+                  ? `This link works until ${formatInviteDate(link.expires_at)}, or until you revoke it.`
+                  : "This link stays active until you revoke it."}
+            </p>
           </div>
+
+          {linkExpired && (isAdmin ? (
+            <Button
+              type="button"
+              className="w-full h-11 text-sm font-semibold"
+              disabled={createOrRotate.isPending}
+              onClick={() => createOrRotate.mutate({ rotate: true, role: activeRole })}
+            >
+              {createOrRotate.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Link2 className="h-4 w-4 mr-2" />}
+              Create new link
+            </Button>
+          ) : (
+            <p className="text-xs text-muted-foreground">Ask a coach or admin to create a new link.</p>
+          ))}
+
+          {!linkExpired && (<>
 
           <div className="flex gap-2">
             <button
@@ -584,6 +612,7 @@ export default function TeamJoinLinkCard({
               </div>
             </CollapsibleContent>
           </Collapsible>
+          </>)}
 
           {(link.uses_count > 0 || (pendingCount ?? 0) > 0) && (
             <p className="text-xs text-muted-foreground/80">
