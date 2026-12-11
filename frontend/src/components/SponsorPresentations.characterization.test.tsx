@@ -22,8 +22,9 @@ vi.mock("@tanstack/react-query", async importOriginal => {
     keepPreviousData: actual.keepPreviousData,
     useQuery: (config: any) => {
       mocks.queryConfigs.push(config);
+      const key = config.queryKey?.join(":");
       return {
-        data: mocks.queryData.get(config.queryKey?.[0]),
+        data: mocks.queryData.get(mocks.queryData.has(key) ? key : config.queryKey?.[0]),
         isSuccess: true,
         isLoading: false,
         isFetching: false,
@@ -323,6 +324,30 @@ describe("sponsor presentation characterization", () => {
     expect(queryKeys()).toContainEqual(["ad-placement-access", "user-1", "club-1", "team-pro"]);
   });
 
+  it("offers native media and event detail inventory to Free clubs when no placement override exists", () => {
+    mocks.chatThreadMode = "independent";
+    const strips = () => (
+      <>
+        <EventsHeaderSponsorStrip activeClubFilter="club-1" detail />
+        <MediaHeaderSponsorStrip clubId="club-1" />
+      </>
+    );
+    const scope: [string, unknown] = ["events-header-strip-resolve", { clubId: null }];
+    seed(scope, ["ad-placement-access", "free"], ["app-ad-settings", null]);
+    const { rerender } = render(strips());
+    expect(queryKeys()).toContainEqual(["app-ad-settings", "event-detail"]);
+    expect(screen.getByText("event-detail AdMob slot for club-1")).toBeInTheDocument();
+    expect(screen.getByText("media-header AdMob slot for club-1")).toBeInTheDocument();
+
+    seed(scope, ["ad-placement-access", "free"], ["app-ad-settings", { is_enabled: false }]);
+    rerender(strips());
+    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+
+    seed(scope, ["ad-placement-access", "pro"], ["app-ad-settings", null]);
+    rerender(strips());
+    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+  });
+
   it("does not use an opted-in Free club for commercial ads in a mixed Schedule", () => {
     seed(
       ["events-header-strip-resolve", { clubId: "club-1" }],
@@ -340,6 +365,7 @@ describe("sponsor presentation characterization", () => {
     const settings: Array<[string, unknown]> = [
       ["events-header-strip-resolve", { clubId: null }],
       ["app-ad-settings", { is_enabled: true }],
+      ["app-ad-settings:event-detail", { is_enabled: false }],
     ];
     const slot = /events AdMob slot/;
     seed(...settings, ["ad-placement-access", "free"]);

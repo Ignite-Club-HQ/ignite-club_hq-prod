@@ -28,7 +28,7 @@ const MAX_RECENT_CLUB_NAMES = 512;
 type RecentClubName = { name: string; ciphertext: Uint8Array; expiresAt: number };
 type ClubNameReads = {
   recent: Map<string, RecentClubName>;
-  pending: Map<string, Promise<Map<string, VetKey>>>;
+  pending: Map<string, Promise<VetKey | undefined>>;
 };
 let recentClubNames = new WeakMap<FeatureBackendContext['identity'], ClubNameReads>();
 onPrivateProfileSessionRetired(() => { recentClubNames = new WeakMap(); });
@@ -71,24 +71,50 @@ function clubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileA
       }
       names.set(key, { name, ciphertext: Uint8Array.from(ciphertext), expiresAt: Date.now() + CLUB_NAME_FALLBACK_TTL_MS });
     },
-    fetchKeys(subjects: string[], fetch: (guard: () => void) => Promise<Map<string, VetKey>>) {
+    async fetchKeys(subjects: string[], fetch: (ids: string[], guard: () => void) => Promise<Map<string, VetKey>>) {
       // Each reader has already fetched its own authorised original ciphertext.
-      // Only the ongoing key request for the exact same audience and subjects is shared.
-      const key = JSON.stringify([slot, [...subjects].sort()]);
-      const existing = pending.get(key);
-      if (existing) return existing;
+      // Overlapping rosters share only pending requests for subjects in the same audience.
+      const requested = subjects.map(subject => ({ subject, key: JSON.stringify([slot, subject]) }));
+      const reused = new Set(requested.filter(({ key }) => pending.has(key)).map(({ key }) => key));
+      const missing = requested.filter(({ key }) => !reused.has(key));
       const assertSession = capturePrivateProfileSession();
-      let retired = false;
-      const guard = () => {
-        if (retired) throw new Error('Private name fallback retired.');
-        assertSession();
+      const fetchBatch = (ids: string[]) => {
+        let retired = false;
+        const guard = () => {
+          if (retired) throw new Error('Private name fallback retired.');
+          assertSession();
+        };
+        return boundedAuthorityCheck(() => {
+          guard();
+          return fetch(ids, guard);
+        }, 'Private team-name vetkey timed out.', SCOPED_NAME_READ_TIMEOUT_MS)
+          .finally(() => { retired = true; });
       };
-      const work = boundedAuthorityCheck(() => fetch(guard), 'Private team-name vetkey timed out.', SCOPED_NAME_READ_TIMEOUT_MS)
-        .finally(() => { retired = true; });
-      pending.set(key, work);
-      const remove = () => { if (pending.get(key) === work) pending.delete(key); };
-      void work.then(remove, remove);
-      return work;
+      if (missing.length) {
+        const work = fetchBatch(missing.map(({ subject }) => subject));
+        for (const { subject, key } of missing) {
+          const pendingKey = work.then(keys => keys.get(subject));
+          pending.set(key, pendingKey);
+          const remove = () => { if (pending.get(key) === pendingKey) pending.delete(key); };
+          void pendingKey.then(remove, remove);
+        }
+      }
+      const keys = new Map<string, VetKey>();
+      const retry: string[] = [];
+      await Promise.all(requested.map(async ({ subject, key }) => {
+        try {
+          const vetkey = await pending.get(key);
+          if (vetkey) keys.set(subject, vetkey);
+        } catch (error) {
+          // The other batch can fail because of a subject outside this roster.
+          if (!reused.has(key)) throw error;
+          retry.push(subject);
+        }
+      }));
+      if (retry.length) {
+        for (const [subject, vetkey] of await fetchBatch(retry)) keys.set(subject, vetkey);
+      }
+      return keys;
     },
   };
 }
@@ -541,7 +567,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
   // Independent shared and personal requests overlap; a refused fallback
   // never discards an already authorized shared copy in partial admin mode.
   const individualIds = individualRows.map(row => row.pii_id);
-  const readIndividual = (guard: () => void) => fetchPiiVetKeys(ctx, individualIds, field, {
+  const readIndividual = (ids: string[], guard: () => void) => fetchPiiVetKeys(ctx, ids, field, {
     fresh: true, assertActive: guard,
     ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}),
   });
@@ -549,7 +575,7 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     !individualIds.length ? undefined
       : fallbackCache && individualRows.every(row => row.master_key_id === 'vetkey-ibe-v1')
         ? fallbackCache.fetchKeys(individualIds, readIndividual)
-        : keyRead(individualIds, 'Personal-name fallback', readIndividual, 20_000),
+        : keyRead(individualIds, 'Personal-name fallback', guard => readIndividual(individualIds, guard), 20_000),
     clubRows.length && audience
       ? fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)
       : undefined,
