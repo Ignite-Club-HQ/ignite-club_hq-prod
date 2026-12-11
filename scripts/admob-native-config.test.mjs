@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { test } from 'node:test';
 import config from '../frontend/native/admob-config.cjs';
 import { openCloudAdMobBuildEnv } from './opencloud/frontend-artifacts.mjs';
@@ -43,6 +44,31 @@ test('the legacy Home input still works and only enables Home without a default'
   }, 'ios');
   assert.deepEqual(ios.adUnits, { home: 'ca-app-pub-1111111111111111/3333333333' });
 });
+
+for (const platform of ['android', 'ios']) {
+  test(`Capacitor only reads the ${platform} AdMob configuration during platform-specific sync`, () => {
+    const other = platform === 'android' ? 'ios' : 'android';
+    const prefix = `IGNITE_ADMOB_${platform.toUpperCase()}_`;
+    const otherPrefix = `IGNITE_ADMOB_${other.toUpperCase()}_`;
+    const appId = 'ca-app-pub-1111111111111111~2222222222';
+    const configuration = JSON.parse(execFileSync(process.execPath, ['-e',
+      "require('@capacitor/cli/dist/config.js').loadConfig().then(({app}) => console.log(JSON.stringify(app.extConfig)))",
+    ], {
+      cwd: new URL('../frontend/', import.meta.url), encoding: 'utf8',
+      env: {
+        IGNITE_ADMOB_PLATFORM: platform,
+        [`${prefix}MODE`]: 'live', [`${prefix}APP_ID`]: appId,
+        [`${prefix}HOME_AD_UNIT_ID`]: 'ca-app-pub-1111111111111111/3333333333',
+        [`${otherPrefix}MODE`]: 'live', [`${otherPrefix}APP_ID`]: appId,
+        [`${otherPrefix}HOME_AD_UNIT_ID`]: 'invalid-other-platform-unit',
+      },
+    }));
+    assert.equal(configuration.plugins.IgniteAdMobBuild[`${platform}AppId`], appId);
+    assert.equal(configuration.plugins.IgniteAdMobBuild[`${other}AppId`], undefined);
+    assert.equal(configuration[platform].includePlugins, undefined);
+    assert.equal(configuration[other].includePlugins.includes('@capacitor-community/admob'), false);
+  });
+}
 
 test('app-ads.txt is emitted only for configured website builds', () => {
   const publisher = { IGNITE_ADMOB_APP_ADS_PUBLISHER_ID: 'pub-1111111111111111' };

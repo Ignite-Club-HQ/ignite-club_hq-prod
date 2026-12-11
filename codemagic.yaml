@@ -99,6 +99,7 @@ workflows:
       - name: Scaffold and sync Capacitor Android
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=android
           admob_debug_default=off
           if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
           export IGNITE_ADMOB_ANDROID_MODE="${IGNITE_ADMOB_ANDROID_DEBUG_MODE:-$admob_debug_default}"
@@ -210,6 +211,7 @@ workflows:
         working_directory: frontend
         script: |
           set -euo pipefail
+          export IGNITE_ADMOB_PLATFORM=android
           # Fail loudly here (not later in Gradle) if the web build is missing.
           # The live build emits live-index.html; Capacitor needs index.html.
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html 2>/dev/null || true
@@ -418,6 +420,7 @@ workflows:
       - name: Scaffold and sync Capacitor iOS
         working_directory: frontend
         script: |
+          export IGNITE_ADMOB_PLATFORM=ios
           admob_debug_default=off
           if [ "${CM_BRANCH:-}" = "main" ]; then admob_debug_default=test; fi
           export IGNITE_ADMOB_IOS_MODE="${IGNITE_ADMOB_IOS_DEBUG_MODE:-$admob_debug_default}"
@@ -531,6 +534,7 @@ workflows:
         working_directory: frontend
         script: |
           set -euo pipefail
+          export IGNITE_ADMOB_PLATFORM=ios
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html
           npx cap add ios
           npx cap sync ios
