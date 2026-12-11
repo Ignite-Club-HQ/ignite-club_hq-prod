@@ -28,6 +28,7 @@ const CHILD_NAME_STORE_KEY = 'ignite.opencloud-dev.device-child-name-vetkeys.v1'
 const RESET_MARKER = 'ignite.opencloud-dev.device-pii-reset.v1';
 const MAX_ROWS = 16;
 const IO_TIMEOUT_MS = 1_500;
+const KEY_RESTORE_TIMEOUT_MS = 3_000;
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const RECOVERY_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
@@ -81,10 +82,10 @@ function serialize<T>(store: string, work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function withinBudget<T>(work: Promise<T>): Promise<T | undefined> {
+async function withinBudget<T>(work: Promise<T>, budgetMs = IO_TIMEOUT_MS): Promise<T | undefined> {
   let timeout: number | undefined;
   try {
-    return await Promise.race([work, new Promise<undefined>(resolve => { timeout = window.setTimeout(resolve, IO_TIMEOUT_MS); })]);
+    return await Promise.race([work, new Promise<undefined>(resolve => { timeout = window.setTimeout(resolve, budgetMs); })]);
   } finally { if (timeout !== undefined) window.clearTimeout(timeout); }
 }
 
@@ -168,6 +169,7 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
     assertActive,
     read: () => {
       const generation = clearGeneration;
+      const retryRestore = recovery || purpose.kind === 'legacy-child-name';
       return withinBudget(serialize(store, async () => {
         await assertActive();
         const { SecureStorage } = await loadStorage();
@@ -175,12 +177,19 @@ export function devNativeVetKeySlot(identity: Identity, target: Target, relay: s
         if (generation !== clearGeneration) return;
         const session = await sessionId(false);
         if (!session) return;
-        const entries = readEntries(await SecureStorage.get(store, false, false), session, Date.now());
+        const value = await SecureStorage.get(store, false, false).catch(async error => {
+          if (!retryRestore) throw error;
+          // A transient vault error is different from a completed read with no key.
+          await assertActive();
+          if (generation !== clearGeneration) return;
+          return SecureStorage.get(store, false, false);
+        });
+        const entries = readEntries(value, session, Date.now());
         await assertActive();
         if (generation !== clearGeneration) return;
         const row = entries.find(entry => entry.id === id);
         return row && row.expiresAt > Date.now() ? Uint8Array.from(atob(row.key), byte => byte.charCodeAt(0)) : undefined;
-      }).catch(() => undefined));
+      }).catch(() => undefined), retryRestore ? KEY_RESTORE_TIMEOUT_MS : IO_TIMEOUT_MS);
     },
     save: key => {
       const generation = clearGeneration;

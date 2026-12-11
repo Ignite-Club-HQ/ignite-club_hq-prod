@@ -59,6 +59,8 @@ export interface MessagesInboxSectionsProps {
   renderConversationCard: (item: InboxConversation) => ReactNode;
 }
 
+const CAROUSEL_AFTER_CONVERSATIONS = 3;
+
 function MessageSkeleton() {
   return (
     <Card>
@@ -104,6 +106,15 @@ export function MessagesInboxSections({
     setShowClubFilterDrawer,
     setShowAllOps,
   } = actions;
+  const moveCarouselIntoInbox = !showSkeletonLoading && !searchQuery.trim() && typeFilter === "all"
+    && unreadItems.length + visibleRecent.length > CAROUSEL_AFTER_CONVERSATIONS;
+  const carousel = <SponsorOrAdCarousel location="messages" activeClubFilter={activeClubFilter} />;
+  const renderInboxCards = (items: readonly InboxConversation[], preceding: number) => items.map((item, index) => (
+    <Fragment key={item.key}>
+      {renderConversationCard(item)}
+      {moveCarouselIntoInbox && preceding + index + 1 === CAROUSEL_AFTER_CONVERSATIONS && carousel}
+    </Fragment>
+  ));
 
   return (
     <>
@@ -373,7 +384,7 @@ export function MessagesInboxSections({
                   <div className="flex items-center gap-2 pb-1.5">
                     <span className="text-[13px] font-bold uppercase tracking-wide text-foreground">Unread</span>
                   </div>
-                  {unreadItems.map(renderConversationCard)}
+                  {renderInboxCards(unreadItems, 0)}
                 </>
               )}
 
@@ -396,7 +407,7 @@ export function MessagesInboxSections({
                       return "Custom Groups";
                     };
 
-                    if (!useGroupSections) return <>{visibleRecent.map(renderConversationCard)}</>;
+                    if (!useGroupSections) return <>{renderInboxCards(visibleRecent, unreadItems.length)}</>;
 
                     const buckets: Record<string, InboxConversation[]> = {};
                     visibleRecent.forEach((conversation) => {
@@ -487,7 +498,7 @@ export function MessagesInboxSections({
         {!showSkeletonLoading && (typeFilter === "all" || typeFilter === "groups") && (
           <DiscoverGroupsList activeClubFilter={effectiveClubFilter} />
         )}
-        <SponsorOrAdCarousel location="messages" activeClubFilter={activeClubFilter} />
+        {!moveCarouselIntoInbox && carousel}
       </div>
     </>
   );

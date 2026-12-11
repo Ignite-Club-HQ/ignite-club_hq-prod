@@ -28,6 +28,9 @@ test('reconciles the funnel and buffer against one deduplicated cohort', () => {
   assert.equal(report.matchRate, 0.8);
   assert.equal(report.showRate, 0.75);
   assert.equal(report.impressionsPerEligibleAdult, 12);
+  assert.equal(report.publisherRevenueAudCentsPerEligibleAdult, 2000 / 75);
+  assert.equal(report.recurringAudCentsPerEligibleAdult, 901 / 75);
+  assert.equal(report.surplusBeforeBufferAudCents, 999);
   assert.equal(report.publisherEcpmAud, 2000 / 900 * 10);
   assert.equal(report.eligibleAdultsPerActiveTeam, 75 / 24);
   assert.equal(report.costRecoveryRatio, 2000 / 1001);
@@ -155,4 +158,37 @@ test('reports a partial infrastructure close without treating unknown costs or t
   assert.throws(() => evaluateFreePlanPilot({
     ...input, reportType: 'ad-performance', delivery: sample().delivery,
   }), /costAudCents.engine/);
+});
+
+test('reconciles aggregate vetKeys requests and settled costs for the same Free cohort', () => {
+  const input = sample();
+  input.scope = 'opencloud-prod-free';
+  input.vetKeysUsage = {
+    scope: input.scope, evidence: input.evidence, startUtc: input.startUtc, endUtc: input.endUtc,
+    submitted: 40, confirmed: 40, attributionUnknown: 0,
+  };
+  const report = evaluateFreePlanPilot(input);
+  assert.equal(report.vetKeysUsage.settledAudCentsPerConfirmedDerivation, 5);
+  assert.equal(report.vetKeysUsage.settlementUnknown, 0);
+  assert.equal(report.costAudCents.vetKeys, 200);
+
+  input.vetKeysUsage.confirmed = 38;
+  input.vetKeysUsage.attributionUnknown = 1;
+  const partial = evaluateFreePlanPilot(input);
+  assert.equal(partial.vetKeysUsage.settlementUnknown, 2);
+  assert.equal(partial.vetKeysUsage.settledAudCentsPerConfirmedDerivation, null);
+  input.vetKeysUsage = null;
+  assert.equal(evaluateFreePlanPilot(input).vetKeysUsage, null);
+});
+
+test('rejects mismatched and impossible vetKeys usage exports', () => {
+  const input = { ...sample(), scope: 'opencloud-prod-free' };
+  const usage = { scope: input.scope, evidence: input.evidence, startUtc: input.startUtc, endUtc: input.endUtc,
+    submitted: 40, confirmed: 40, attributionUnknown: 0 };
+  for (const mismatch of [{ scope: 'opencloud-dev-free' }, { endUtc: '2026-12-02' }, { evidence: 'rehearsal' }]) {
+    assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, ...mismatch } }), /match the report scope/);
+  }
+  assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, confirmed: 41 } }), /Invalid vetKeys usage totals/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, submitted: 0, confirmed: 0 } }), /Positive settled vetKeys cost/);
+  assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, accountId: 'sample' } }), /must contain exactly/);
 });

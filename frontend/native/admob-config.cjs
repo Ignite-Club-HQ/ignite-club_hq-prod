@@ -14,7 +14,7 @@ function readAdMobBuild(env, platform) {
   if (mode === 'off') return null;
   if (mode !== 'test' && mode !== 'live') throw new Error('AdMob mode must be off, test or live');
 
-  const chatThreadMode = setting('CHAT_THREAD_MODE') || (mode === 'test' ? 'independent' : 'sponsor-fallback');
+  const chatThreadMode = setting('CHAT_THREAD_MODE') || 'independent';
   if (!['off', 'sponsor-fallback', 'independent'].includes(chatThreadMode)) {
     throw new Error('AdMob chat thread mode must be off, sponsor-fallback or independent');
   }

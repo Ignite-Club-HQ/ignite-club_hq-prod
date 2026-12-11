@@ -7,7 +7,8 @@ const phases = ['onboarding', 'steady', 'quiet'];
 const platforms = ['android', 'ios'];
 const placements = Object.keys(adMobPlacements);
 const supportedTeamLimits = [1, 3, 5, 10, 20, 30];
-const optionalFields = ['reportType', 'teamLimitPerClub'];
+const optionalFields = ['reportType', 'teamLimitPerClub', 'scope', 'vetKeysUsage'];
+const openCloudFreeScopes = ['opencloud-dev-free', 'opencloud-prod-free'];
 const recurringCosts = ['engine', 'vetKeys', 'storage', 'bandwidth', 'otherInfrastructure'];
 const nonEngineCosts = recurringCosts.filter(key => key !== 'engine');
 const counters = ['eligibleVisits', 'visibleSeconds', 'requests', 'matched', 'impressions', 'publisherRevenueAudCents'];
@@ -44,17 +45,38 @@ function rate(numerator, denominator) {
   return numerator === null || denominator === null || denominator === 0 ? null : numerator / denominator;
 }
 
+function reconcileVetKeysUsage(usage, { scope, evidence, startUtc, endUtc, settledAudCents }) {
+  if (usage === null) return null;
+  exactObject(usage, ['scope', 'evidence', 'startUtc', 'endUtc', 'submitted', 'confirmed', 'attributionUnknown'], 'vetKeys usage');
+  if (!scope || usage.scope !== scope || usage.evidence !== evidence || usage.startUtc !== startUtc || usage.endUtc !== endUtc) {
+    throw new Error('vetKeys usage must match the report scope, evidence and UTC window');
+  }
+  const { submitted, confirmed, attributionUnknown } = usage;
+  for (const field of ['submitted', 'confirmed', 'attributionUnknown']) {
+    nonnegativeInteger(usage[field], `vetKeysUsage.${field}`);
+  }
+  if (confirmed > submitted || attributionUnknown > submitted) throw new Error('Invalid vetKeys usage totals');
+  if (submitted === 0 && settledAudCents > 0) throw new Error('Positive settled vetKeys cost cannot match zero submitted requests');
+  return {
+    ...usage,
+    settlementUnknown: submitted - confirmed,
+    settledAudCentsPerConfirmedDerivation: confirmed === submitted && attributionUnknown === 0
+      ? rate(settledAudCents, confirmed) : null,
+  };
+}
+
 /** Reconcile aggregate costs and, when available, advertising delivery. */
 export function evaluateFreePlanPilot(input) {
   const optional = optionalFields.filter(key => input && Object.hasOwn(input, key));
   exactObject(input, ['evidence', 'phase', 'startUtc', 'endUtc', 'cohort', 'costAudCents', 'delivery', ...optional], 'Cohort export');
   const { evidence, phase, startUtc, endUtc, cohort, costAudCents, delivery,
-    reportType = 'ad-performance', teamLimitPerClub = 1 } = input;
+    reportType = 'ad-performance', teamLimitPerClub = 1, scope = null, vetKeysUsage = null } = input;
   if (!['measured', 'rehearsal'].includes(evidence)) throw new Error('Evidence must be measured or rehearsal');
   if (!phases.includes(phase)) throw new Error('Unknown cohort phase');
   if (!['ad-performance', 'infrastructure-only'].includes(reportType)) throw new Error('Unknown report type');
   const infrastructureOnly = reportType === 'infrastructure-only';
   if (!supportedTeamLimits.includes(teamLimitPerClub)) throw new Error('Unknown team limit per club');
+  if (scope !== null && !openCloudFreeScopes.includes(scope)) throw new Error('Unknown OpenCloud Free measurement scope');
   const endDay = utcDay(endUtc);
   if (endDay - utcDay(startUtc) !== 30 * dayMs) throw new Error('Use an exact 30-day UTC window with an exclusive end');
   if (evidence === 'measured' && endDay > Date.now()) throw new Error('Measured reports require a completed UTC window');
@@ -82,9 +104,10 @@ export function evaluateFreePlanPilot(input) {
   const infrastructureAudCents = costTotal([recurringAudCents, costAudCents.onboarding], 'Total infrastructure cost');
   const targetAudCents = infrastructureAudCents === null ? null
     : total([infrastructureAudCents, Math.ceil(infrastructureAudCents / 4)], 'Buffered infrastructure target');
+  const reconciledVetKeys = reconcileVetKeysUsage(vetKeysUsage, { scope, evidence, startUtc, endUtc, settledAudCents: costAudCents.vetKeys });
   const common = {
-    evidence, phase, startUtc, endUtc, cohort, delivery, reportType, teamLimitPerClub,
-    recurringAudCents,
+    evidence, phase, startUtc, endUtc, cohort, delivery, reportType, teamLimitPerClub, scope,
+    costAudCents, recurringAudCents, infrastructureAudCents,
     engineAudCents: costAudCents.engine,
     nonEngineRecurringAudCents,
     recurringAudCentsPerActiveTeam: rate(recurringAudCents, cohort.activeTeams),
@@ -92,6 +115,8 @@ export function evaluateFreePlanPilot(input) {
     onboardingAudCents: costAudCents.onboarding,
     targetAudCents,
     eligibleAdultsPerActiveTeam: rate(cohort.uniqueEligibleAdults, cohort.activeTeams),
+    recurringAudCentsPerEligibleAdult: rate(recurringAudCents, cohort.uniqueEligibleAdults),
+    vetKeysUsage: reconciledVetKeys,
   };
 
   if (infrastructureOnly) {
@@ -100,11 +125,11 @@ export function evaluateFreePlanPilot(input) {
     }
     return {
       ...common,
-      costAudCents,
       missingCosts: costFields.filter(key => costAudCents[key] === null),
       missingCohortCounts: Object.keys(cohort).filter(key => cohort[key] === null),
       totals: null, matchRate: null, showRate: null, impressionsPerEligibleAdult: null,
       publisherEcpmAud: null, surplusAfterBufferAudCents: null, meetsMeasuredCostTarget: false,
+      publisherRevenueAudCentsPerEligibleAdult: null, surplusBeforeBufferAudCents: null,
       costRecoveryRatio: null, requiredPublisherEcpmAud: null, additionalImpressionsAtCurrentEcpm: null,
       placementPerformance: [],
     };
@@ -139,6 +164,8 @@ export function evaluateFreePlanPilot(input) {
     matchRate: rate(matched, requests),
     showRate: rate(impressions, matched),
     impressionsPerEligibleAdult: rate(impressions, cohort.uniqueEligibleAdults),
+    publisherRevenueAudCentsPerEligibleAdult: rate(publisherRevenueAudCents, cohort.uniqueEligibleAdults),
+    surplusBeforeBufferAudCents: publisherRevenueAudCents - infrastructureAudCents,
     publisherEcpmAud: impressions === 0 ? null : (publisherRevenueAudCents / impressions) * 10,
     costRecoveryRatio: rate(publisherRevenueAudCents, infrastructureAudCents),
     requiredPublisherEcpmAud: impressions === 0 ? null : (targetAudCents / impressions) * 10,

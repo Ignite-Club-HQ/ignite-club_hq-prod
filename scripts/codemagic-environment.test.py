@@ -49,6 +49,18 @@ class CodemagicEnvironmentTests(unittest.TestCase):
         self.assertIn('--project "$XCODE_PROJECT"', store.group(1))
         self.assertNotIn("XCODE_WORKSPACE", store.group(1))
 
+    def test_native_scaffold_uses_the_same_admob_platform_as_the_web_bundle(self):
+        source = (ROOT / "codemagic.yaml").read_text()
+        for platform in ("android", "ios"):
+            for workflow in (f"{platform}-debug", f"{platform}-workflow"):
+                with self.subTest(workflow=workflow):
+                    section = re.search(rf"^  {workflow}:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.M | re.S)
+                    self.assertIsNotNone(section)
+                    for step in ("Build live web app", "Scaffold and sync Capacitor"):
+                        body = re.search(rf"^      - name: {step}[^\n]*\n(.*?)(?=^      - name:|\Z)", section.group(1), re.M | re.S)
+                        self.assertIsNotNone(body)
+                        self.assertIn(f"export IGNITE_ADMOB_PLATFORM={platform}", body.group(1))
+
 
 if __name__ == "__main__":
     unittest.main()

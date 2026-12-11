@@ -1,4 +1,5 @@
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
+import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
 import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -11,6 +12,7 @@ import { getLiveAdSetting, listLiveActiveAds } from "@/live/features/insights";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdAnalytics } from "@/hooks/useAdAnalytics";
 import { useSponsorAnalytics } from "@/hooks/useSponsorAnalytics";
+import { hasAdMobPlacement } from "@/lib/adMobBuild";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { openAdLink } from "@/lib/adLinkNavigation";
 import { readStripHint, readAnyStripHint, writeStripHint } from "@/lib/stripContentHint";
@@ -87,6 +89,7 @@ export function EventsHeaderSponsorStrip({
   detail?: boolean;
 }) {
   const { user } = useAuth();
+  const adMob = useAdMobPrivacy()?.config;
   const navigate = useNavigate();
   const { trackView: trackSponsorView, trackClick: trackSponsorClick } = useSponsorAnalytics();
   const { trackView: trackAdView, trackClick: trackAdClick } = useAdAnalytics();
@@ -162,6 +165,12 @@ export function EventsHeaderSponsorStrip({
   const access = useAdPlacementAccess(user?.id, clubId, teamId, !!clubId);
   const combinedAccess = useAdPlacementAccess(user?.id, null, null, !activeClubFilter && access === "free");
   const commercialAllowed = access === "free" && (!!activeClubFilter || combinedAccess === "free");
+  const location = detail ? "event-detail" : "events";
+  const nativeHeaderConfigured = !!adMob && hasAdMobPlacement(adMob, location);
+  const nativeHeaderAccess = useAdPlacementAccess(user?.id, activeClubFilter ?? null, teamId, nativeHeaderConfigured);
+  // This placement uses paid-tier access and the app ad switch. The club
+  // sponsor toggle continues to control the legacy strip.
+  const freeNativeHeader = nativeHeaderConfigured && nativeHeaderAccess === "free";
 
   const { data: sponsors = [], isSuccess: sponsorsOk } = useQuery({
     queryKey: ["events-header-sponsors", clubId],
@@ -196,26 +205,29 @@ export function EventsHeaderSponsorStrip({
   });
 
   const { data: placementSettings, isSuccess: placementOk } = useQuery({
-    queryKey: ["app-ad-settings", "events"],
-    enabled: !!clubId && commercialAllowed,
+    queryKey: ["app-ad-settings", location],
+    enabled: commercialAllowed || freeNativeHeader,
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
         supabase: async () => {
-          const { data } = await supabase
+          const { data, error } = await supabase
             .from("app_ad_settings")
             .select("is_enabled")
-            .eq("location", "events")
+            .eq("location", location)
             .maybeSingle();
+          if (error) throw error;
           return data;
         },
         icp: async (ctx) => {
-          const s = await getLiveAdSetting(ctx, "events");
+          const s = await getLiveAdSetting(ctx, location);
           return s ? { is_enabled: s.is_enabled } : null;
         },
       }, { shared: "app" }),
   });
   const freePlacementEnabled = !!placementSettings?.is_enabled;
+  const showDefaultNativeHeader = freeNativeHeader && placementOk
+    && (freePlacementEnabled || (detail && placementSettings === null));
 
   const { data: appAds = [], isSuccess: appAdsOk } = useQuery({
     queryKey: ["events-header-app-ads"],
@@ -259,8 +271,8 @@ export function EventsHeaderSponsorStrip({
     if (activeSponsor && user?.id) trackSponsorView(activeSponsor.id, "event_page", clubId);
   }, [activeSponsor?.id, user?.id, trackSponsorView]);
   useEffect(() => {
-    if (activeAd && user?.id) trackAdView(activeAd.id, "events_page");
-  }, [activeAd?.id, user?.id, trackAdView]);
+    if (activeAd && user?.id) trackAdView(activeAd.id, detail ? "event_detail_page" : "events_page");
+  }, [activeAd?.id, user?.id, trackAdView, detail]);
 
   // Determine whether the strip's async decision has fully resolved for this
   // user+club. Used to (a) persist the "has content" hint and (b) decide
@@ -297,8 +309,8 @@ export function EventsHeaderSponsorStrip({
 
   if (!decisionResolved) return renderReserved();
   if (!hasContent) {
-    return showFreeAds
-      ? <AdMobPlacement placement={detail ? "event-detail" : "events"} clubId={activeClubFilter ?? null} teamId={teamId} /> : null;
+    return showFreeAds || showDefaultNativeHeader
+      ? <AdMobPlacement placement={location} clubId={activeClubFilter ?? null} teamId={teamId} /> : null;
   }
   if (activeSponsor && dismissed) return null;
 
@@ -334,7 +346,7 @@ export function EventsHeaderSponsorStrip({
           linkUrl: activeAd.link_url,
           headline: activeAd.headline,
           onActivate: () => {
-            trackAdClick(activeAd.id, "events_page");
+            trackAdClick(activeAd.id, detail ? "event_detail_page" : "events_page");
             openAdLink(activeAd.link_url, navigate, { clubId });
           },
         }}
