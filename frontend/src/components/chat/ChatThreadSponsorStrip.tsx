@@ -65,6 +65,7 @@ interface AppAdLite {
 export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStripProps) {
   const { user } = useAuth();
   const adMob = useAdMobPrivacy()?.config;
+  const nativeIndependent = !!adMob && adMob.chatThreadMode === "independent" && hasAdMobPlacement(adMob, "chat-thread");
   const navigate = useNavigate();
   const { trackView: trackSponsorView, trackClick: trackSponsorClick } = useSponsorAnalytics();
   const { trackView: trackAdView, trackClick: trackAdClick } = useAdAnalytics();
@@ -129,9 +130,9 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
   const clubEnabled = !!clubFlag?.chat_thread_ads_enabled;
 
   // 2. App-level placement enabled?
-  const { data: placementSettings } = useQuery({
+  const { data: placementSettings, isSuccess: placementResolved } = useQuery({
     queryKey: ["app-ad-settings", "chat-thread"],
-    enabled: clubEnabled,
+    enabled: !!clubId && (clubEnabled || nativeIndependent),
     staleTime: 5 * 60_000,
     queryFn: async () =>
       withFeatureBackend("analytics", {
@@ -153,10 +154,8 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
 
   const placementEnabled = !!placementSettings?.is_enabled;
 
-
-
   const access = useAdPlacementAccess(user?.id, clubId, teamId,
-    !!clubId && ((clubEnabled && placementEnabled) || adMob?.chatThreadMode === "independent"));
+    !!clubId && ((clubEnabled && placementEnabled) || nativeIndependent));
   // 4a. Pro path — fetch this club's active sponsors (with tier for weighted rotation)
   const { data: sponsors = [] } = useQuery({
     queryKey: ["chat-thread-strip-sponsors", clubId],
@@ -246,8 +245,8 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
   // Wait for the house ad decision before offering the same space to AdMob.
   if (!activeSponsor && !activeAd) {
     const existingSlotEmpty = showFreeAds && appAdsResolved;
-    const existingSlotDisabled = !!clubFlag && (!clubEnabled || placementSettings?.is_enabled === false || placementSettings === null);
-    const independent = adMob?.chatThreadMode === "independent" && existingSlotDisabled;
+    const independent = nativeIndependent && !!clubFlag && placementResolved && placementSettings?.is_enabled !== false
+      && (!clubEnabled || placementSettings === null);
     return access === "free" && clubId && adMob && hasAdMobPlacement(adMob, "chat-thread") && (existingSlotEmpty || independent)
       ? <AdMobPlacement placement="chat-thread" clubId={clubId} teamId={teamId} /> : null;
   }

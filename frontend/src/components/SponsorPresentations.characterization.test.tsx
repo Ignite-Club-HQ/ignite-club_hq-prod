@@ -265,6 +265,11 @@ describe("sponsor presentation characterization", () => {
     rerender(<ChatThreadSponsorStrip clubId="club-1" />);
     expect(screen.getByText(slot)).toBeInTheDocument();
 
+    seed(["club-chat-thread-ads-enabled", { chat_thread_ads_enabled: false }], ["ad-placement-access", "free"],
+      ["app-ad-settings", { is_enabled: false }]);
+    rerender(<ChatThreadSponsorStrip clubId="club-1" />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
+
     rerender(<ChatThreadSponsorStrip clubId={null} />);
     expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
 
@@ -328,5 +333,30 @@ describe("sponsor presentation characterization", () => {
     render(<EventsHeaderSponsorStrip activeClubFilter={null} />);
     expect(screen.queryByText("Schedule ad")).not.toBeInTheDocument();
     expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+  });
+
+  it("fills the enabled Events header in Free contexts without requiring the club sponsor toggle", () => {
+    mocks.chatThreadMode = "independent";
+    const settings: Array<[string, unknown]> = [
+      ["events-header-strip-resolve", { clubId: null }],
+      ["app-ad-settings", { is_enabled: true }],
+    ];
+    const slot = /events AdMob slot/;
+    seed(...settings, ["ad-placement-access", "free"]);
+    const { rerender } = render(<EventsHeaderSponsorStrip activeClubFilter="club-1" teamId="team-1" />);
+    expect(screen.getByText(slot)).toBeInTheDocument();
+    expect(queryKeys()).toContainEqual(["ad-placement-access", "user-1", "club-1", "team-1"]);
+    rerender(<EventsHeaderSponsorStrip activeClubFilter={null} />);
+    expect(screen.getByText(slot)).toBeInTheDocument();
+    rerender(<EventsHeaderSponsorStrip activeClubFilter="club-1" detail />);
+    expect(screen.queryByText(/AdMob slot/)).not.toBeInTheDocument();
+
+    seed(...settings, ["ad-placement-access", "free"], ["combined-ad-placement-access", "pro"]);
+    rerender(<EventsHeaderSponsorStrip activeClubFilter={null} />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
+
+    seed(...settings, ["ad-placement-access", "free"], ["app-ad-settings", { is_enabled: false }]);
+    rerender(<EventsHeaderSponsorStrip activeClubFilter="club-1" />);
+    expect(screen.queryByText(slot)).not.toBeInTheDocument();
   });
 });
