@@ -278,6 +278,36 @@ async function run() {
   const unknown = replica.createActor(messagingIdl, unknownId);
   const pii = replica.createActor(piiIdl, piiId);
   const queue = replica.createActor(queueIdl, queueId);
+  const dayMs = 86_400_000;
+  const startDay = BigInt(Math.floor((await replica.getTime()) / dayMs)) + 1n;
+  denied(await as(pii, governor).read_vetkeys_usage(startDay - 1n, 1n));
+  denied(await as(pii, alice).enable_vetkeys_usage(startDay));
+  denied(await as(pii, governor).enable_vetkeys_usage(startDay - 1n));
+  ok(await as(pii, governor).enable_vetkeys_usage(startDay));
+  ok(await as(pii, governor).enable_vetkeys_usage(startDay));
+  denied(await as(pii, governor).enable_vetkeys_usage(startDay + 1n));
+  const meteringSubject = person(99);
+  const fixtureRecord = "vetkeys-meter-fixture";
+  const transport = TransportSecretKey.random().publicKeyBytes();
+  ok(await as(pii, meteringSubject).register_pii(fixtureRecord, "name", [1], meteringSubject));
+  assert.equal(ok(await as(pii, meteringSubject).get_encrypted_pii_vetkeys_batch([fixtureRecord], "name", transport))[0].length, 1);
+  await replica.setTime(Number(startDay) * dayMs + 60_000);
+  denied(await as(pii, governor).read_vetkeys_usage(startDay, 1n));
+  await as(pii, meteringSubject).pii_vetkey_verification_key();
+  assert.deepEqual(ok(await as(pii, alice).get_encrypted_pii_vetkeys_batch([fixtureRecord], "name", transport)), [[]]);
+  assert.equal(ok(await as(pii, meteringSubject).get_encrypted_pii_vetkeys_batch([fixtureRecord], "name", transport))[0].length, 1);
+  // The management canister rejects an invalid transport key after submission.
+  await assert.rejects(as(pii, meteringSubject).get_encrypted_pii_vetkeys_batch([fixtureRecord], "name", [1]));
+  await replica.upgradeCanister({ canisterId: piiId, sender: governor, wasm: piiWasm, arg: init,
+    upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
+  await replica.setTime(Number(startDay + 2n) * dayMs + 60_000);
+  denied(await as(pii, alice).read_vetkeys_usage(startDay, 2n));
+  denied(await as(pii, governor).read_vetkeys_usage(startDay - 1n, 3n));
+  assert.deepEqual(ok(await as(pii, governor).read_vetkeys_usage(startDay, 2n)), { daily: [
+    { day: startDay, counts: [{ attribution: { unresolved: null }, feature: { individual_names: null }, submitted: 2n, confirmed: 1n }] },
+    { day: startDay + 1n, counts: [] },
+  ] });
+  console.log("PASS: opt-in aggregate vetKeys usage, access controls, no inactive/denied/public-key usage, and measured zero days");
   const fixture = replica.createActor(({ IDL: I }) => I.Service({
     fixture_seed_retired_dm: I.Func([I.Text, I.Principal], [], []),
     fixture_retired_dm_rows: I.Func([], [I.Nat], ["query"]),

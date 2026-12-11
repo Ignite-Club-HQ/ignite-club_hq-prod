@@ -123,6 +123,11 @@ type Main =
                                 Err: text;
                                 Ok;
                               });
+   /// Opt in on each pinned shard before the first fully measured UTC day.
+   enable_vetkeys_usage: (first_day: nat) -> (variant {
+                                                Err: text;
+                                                Ok;
+                                              });
    export_club_snapshot: (club: text) ->
     (variant {
        Err: text;
@@ -399,6 +404,11 @@ type Main =
              daily: vec Day;
              pilot: opt Pilot;
            };
+     });
+   read_vetkeys_usage: (first_day: nat, days: nat) ->
+    (variant {
+       Err: text;
+       Ok: record {daily: vec Day;};
      });
    refresh_private_app_admin_name_lifecycle: (subject: principal,
     originalCiphertext: vec nat8, ciphertext: vec nat8) ->
