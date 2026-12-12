@@ -37,7 +37,7 @@ const getErrorMessage = (error: unknown) => error instanceof Error ? error.messa
 interface PhotoLightboxProps {
   isOpen: boolean;
   onClose: () => void;
-  photos: { id: string; file_url?: string | null; image_url?: string | null; title?: string | null; club_id?: string | null; team_id?: string | null }[];
+  photos: { id: string; file_url?: string | null; loading?: boolean; image_url?: string | null; title?: string | null; club_id?: string | null; team_id?: string | null }[];
   currentIndex: number;
   onNavigate: (index: number) => void;
   onDelete?: (photoId: string) => void;
@@ -457,7 +457,7 @@ export function PhotoLightbox({
                 data-lightbox-control
                 variant="ghost"
                 size="icon"
-                disabled={isDownloading}
+                disabled={isDownloading || !photoSrc || currentPhoto.loading}
                 className="text-white hover:bg-white/15 bg-white/10 backdrop-blur-md rounded-full h-10 w-10 disabled:opacity-60"
                 onClick={(e) => { e.preventDefault(); e.stopPropagation(); if (!isDownloading) handleDownload(); }}
                 aria-label="Download photo"
@@ -554,19 +554,23 @@ export function PhotoLightbox({
             </Button>
           )}
 
-          <LightboxImage
-            src={photoSrc}
-            poster={
-              isVideoUrl(photoSrc) && currentPhoto.image_url && !isVideoUrl(currentPhoto.image_url)
-                ? currentPhoto.image_url
-                : undefined
-            }
-            alt={currentPhoto.title || "Photo"}
-            scale={scale}
-            translateX={translateX}
-            translateY={translateY}
-            dismissOffset={dismissOffset}
-          />
+          {currentPhoto.loading ? (
+            <div role="status" aria-label="Loading photo" className="h-16 w-16 animate-spin rounded-full border-4 border-white/30 border-t-white" />
+          ) : photoSrc ? (
+            <LightboxImage
+              src={photoSrc}
+              poster={
+                isVideoUrl(photoSrc) && currentPhoto.image_url && !isVideoUrl(currentPhoto.image_url)
+                  ? currentPhoto.image_url
+                  : undefined
+              }
+              alt={currentPhoto.title || "Photo"}
+              scale={scale}
+              translateX={translateX}
+              translateY={translateY}
+              dismissOffset={dismissOffset}
+            />
+          ) : <p className="text-white">Photo could not be loaded</p>}
 
           {/* Bottom indicator — dots for small sets, counter for big */}
           {(showDots || showCounter) && (
