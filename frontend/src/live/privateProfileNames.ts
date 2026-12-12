@@ -233,7 +233,6 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     const name = names.get(ref.subject);
     if (!name) throw new Error('Private display name could not be unlocked yet.');
     if (ref.subject === caller) {
-      if (verified) rememberVerifiedOwnName(ctx, verified);
       const { rememberOwnPrivateName } = await import('./ownPrivateName');
       guard();
       const maintain = () => {
@@ -246,6 +245,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
       };
       if (options.deferMaintenance) options.deferMaintenance(maintain);
       else maintain();
+      if (verified) rememberVerifiedOwnName(ctx, verified);
     }
     return name;
   } finally { retired = true; clearTimeout(timer); }
