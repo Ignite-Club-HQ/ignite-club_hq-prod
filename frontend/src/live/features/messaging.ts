@@ -882,6 +882,11 @@ export async function canLiveDmUser(ctx: FeatureBackendContext, other: Principal
   return actor.can_dm_user(other);
 }
 
+export async function canSendLiveProDm(ctx: FeatureBackendContext, other: Principal) {
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  return actor.can_send_pro_dm(other);
+}
+
 /** App-admin-controlled per-user disable of the DM "+" attachment menu. */
 export async function setLiveDmAttachmentsDisabled(
   ctx: FeatureBackendContext,

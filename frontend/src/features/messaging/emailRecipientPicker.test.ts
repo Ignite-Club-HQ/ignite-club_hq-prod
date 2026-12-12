@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { readEmailPickerAccess, readEmailPickerMembers } from "./emailRecipientPicker";
+import { readEmailPickerAccess, readEmailPickerMembers, readEmailProDmAccess } from "./emailRecipientPicker";
 
 type RecordRow = Record<string, unknown>;
 type Client = Parameters<typeof readEmailPickerAccess>[0];
@@ -46,6 +46,21 @@ const profiles = [
   { id: "platform", display_name: "Platform admin" },
   { id: "unrelated", display_name: "Unrelated" },
 ];
+
+it("keeps the email picker working until the scope RPC is deployed", async () => {
+  const { client } = testClient({
+    teams, club_subscriptions,
+    user_roles: [role("caller", "team_admin", null, "basket-team")],
+  });
+  const withRpc = (code: string) => ({
+    ...client,
+    rpc: vi.fn(() => ({ abortSignal: async () => ({ data: null, error: { code } }) })),
+  }) as unknown as Parameters<typeof readEmailProDmAccess>[0];
+  await expect(readEmailProDmAccess(withRpc("PGRST202"), "caller", basket, signal))
+    .resolves.toEqual({ clubIds: [basket], canSend: true });
+  await expect(readEmailProDmAccess(withRpc("42501"), "caller", basket, signal))
+    .rejects.toEqual({ code: "42501" });
+});
 
 it("discovers the sender's Pro club from their team-only membership and checks the role in that club", async () => {
   const { client } = testClient({

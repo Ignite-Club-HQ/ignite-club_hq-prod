@@ -5,7 +5,7 @@ import {
   discardPendingInboxPreview,
   settlePendingInboxPreview,
 } from "@/features/messaging/inbox/pendingInboxPreview";
-import { dmBlockMessage, fetchDmBlockReason } from "@/lib/dmBlockReason";
+import { DM_BLOCK_FALLBACK } from "@/lib/dmBlockReason";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
 import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
@@ -42,7 +42,7 @@ import { encryptedReadableMessages } from "@/live/privateChat/readableMessages";
 import { dmJumpMessages, encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 import { welcomeMessageForDisplay } from "@/lib/welcomeMessage";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Crown, Lock, Search, UserRound } from "lucide-react";
+import { Search } from "lucide-react";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
 import { ChatThreadLoadingRows } from "@/components/chat/ChatThreadLoadingRows";
@@ -65,7 +65,6 @@ import { toast } from "sonner";
 import { DirectMessageComposerFooter } from "@/components/chat/DirectMessageComposerFooter";
 import type { ScheduleTarget } from "@/hooks/useScheduledMessages";
 import { useScheduleProAccess } from "@/hooks/useScheduleProAccess";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ChatEmptyState } from "@/components/chat/ChatEmptyState";
 import { ChatMessage } from "@/components/chat/ChatMessage";
 import { shouldGroupWithPrev } from "@/lib/chatGrouping";
@@ -85,7 +84,6 @@ import { fetchProfilesWithCache, selectCachedProfileById } from "@/lib/profileCa
 import { useProfiles } from "@/hooks/useProfiles";
 import { usePrivateChatProfiles } from "@/hooks/usePrivateChatProfiles";
 import { privateProfileSearchRehearsalEnabled } from "@/live/privateProfileSearchMode";
-import { Card, CardContent } from "@/components/ui/card";
 import { getCachedMessages, cacheMessages, CachedMessage, shouldRefetchMessages, isCachedThreadComplete } from "@/lib/messageCache";
 import { getChatThreadLabel, rememberChatThreadLabel } from "@/lib/chatThreadLabelCache";
 import { consumeFromNotificationFlag } from "@/lib/notificationPreload";
@@ -113,7 +111,7 @@ import { isChatEagerInvalidateEnabled, ensureSessionApplied } from "@/lib/chatEa
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { resolveAuthBackend } from "@/live/authBackendMode";
-import { sendLiveMessage, updateLiveMessage, canLiveDmUser, isLiveDmAttachmentsDisabled, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
+import { sendLiveMessage, updateLiveMessage, canSendLiveProDm, isLiveDmAttachmentsDisabled, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
 import { useIcpConversationPresence } from "@/hooks/useIcpConversationPresence";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { Principal } from "@icp-sdk/core/principal";
@@ -630,56 +628,25 @@ function DirectMessageThread() {
     enabled: !!user?.id && !isIgniteSupportConversation,
     staleTime: 5 * 60 * 1000,
   });
-  const { data: canDM, isLoading: checkingCanDM } = useQuery({
-    queryKey: ["can-dm", otherUserId, user?.id],
+  const { data: canDM, isError: dmAccessError, refetch: refetchDmAccess } = useQuery({
+    queryKey: ["can-send-pro-dm", otherUserId, user?.id],
     queryFn: async () => {
       if (!otherUserId) return false;
-      // Always allow DMs with Ignite Support
-      if (isIgniteSupportPeer(user?.id, otherUserId)) return true;
-
       return withFeatureBackend("messaging", {
         supabase: async () => {
           const { data, error } = await supabase.rpc("can_dm_user", { other_user_id: otherUserId });
-          if (error) {
-            console.error("can_dm_user error:", error);
-            // If RPC fails, don't block - they may have an existing conversation
-            return true;
-          }
-          return data as boolean;
+          if (error) throw error;
+          return data === true;
         },
-        icp: async (ctx) => {
-          try {
-            if (await canLiveDmUser(ctx, Principal.fromText(otherUserId))) return true;
-            // The messaging canister's club mirror can miss members added by
-            // an admin; club_domain is the membership authority.
-            const { findLiveSharedClubId } = await import("@/live/messagingCandidates");
-            const { liveListBlockedUsers } = await import("@/live/features/messaging");
-            const [shared, blocked] = await Promise.all([
-              findLiveSharedClubId(ctx, otherUserId),
-              liveListBlockedUsers(ctx).catch(() => [] as string[]),
-            ]);
-            return !!shared && !blocked.includes(otherUserId);
-          } catch (error) {
-            console.error("can_dm_user (icp) error:", error);
-            // Fail open — same behavior as the Supabase branch on rpc failure.
-            return true;
-          }
-        },
+        icp: (ctx) => canSendLiveProDm(ctx, Principal.fromText(otherUserId)),
       }, { shared: "person" });
     },
-    enabled: !!otherUserId && authReady,
-    staleTime: 30 * 1000, // Shorter stale time - 30 seconds
-    refetchOnMount: "always", // Force refetch on every mount (true is a no-op while staleTime is unmet)
+    enabled: !!otherUserId && authReady && !isIgniteSupportConversation,
+    staleTime: 30 * 1000,
+    refetchOnMount: "always",
   });
 
-  // Why DMs are blocked. Supabase uses the dm_block_reason RPC; ICP derives
-  // the reason from on-chain club DM settings (see dmBlockReason.ts).
-  const { data: dmBlockReason } = useQuery({
-    queryKey: ["dm-block-reason", otherUserId],
-    queryFn: () => fetchDmBlockReason(otherUserId!),
-    enabled: canDM === false && !!otherUserId && authReady,
-    staleTime: 30 * 1000,
-  });
+  const canSendDm = canDM === true && !dmAccessError;
 
   // Memoize query key to prevent ChatMessage memo breaks
   // Canister rows → the app's DM shape. Shared by the first page load and by
@@ -928,7 +895,7 @@ function DirectMessageThread() {
   // Android resume escape hatch: abort zombie GETs + re-issue the gating
   // queries while the page is stuck on a skeleton.
   useChatStuckWatchdog(
-    (!!conversationId && (conversationLoading || checkingCanDM || showLoading)),
+    (!!conversationId && (conversationLoading || showLoading)),
     [
       ["dm-conversation", conversationId],
       ["can-dm", otherUserId, user?.id],
@@ -1522,15 +1489,9 @@ function DirectMessageThread() {
       updateMessageMutation.mutate();
       return;
     }
-    // Allow sending if canDM is true OR if we're still checking (give benefit of doubt for existing conversations)
-    // The server-side RLS will still enforce the actual permission
-    if (canDM === false && !checkingCanDM) {
-      toast.error("DMs require both users to be members of a Pro club");
-      return;
-    }
+    if (!canSendDm) return;
     stopTyping();
     if (encryptedDm) {
-      if (checkingCanDM) return;
       if (!encSession || encSnapshot.phase !== "ready") { toast.message("Encrypted chat is unavailable. Try again."); return; }
       const submitted = message.trim();
       if (!submitted) return;
@@ -1561,7 +1522,7 @@ function DirectMessageThread() {
 
 
   const submitEncrypted = (item: OptimisticEncryptedMessage) => {
-    if (checkingCanDM || canDM === false || !encSession || !mailbox || !encUser?.id || !conversationId || !otherUserId || encSnapshot.phase !== "ready") return;
+    if (!canSendDm || !encSession || !mailbox || !encUser?.id || !conversationId || !otherUserId || encSnapshot.phase !== "ready") return;
     const owner = encUser.id;
     const chat = conversationId;
     addPendingEncryptedSend(mailbox, chat, {
@@ -1826,7 +1787,7 @@ function DirectMessageThread() {
 
   // The authenticated ciphertext read already authorizes an existing DM.
   // Its first page can paint while the independent send-entitlement check ends.
-  if (!authReady || conversationLoading || (checkingCanDM && !encryptedDm)) {
+  if (!authReady || conversationLoading) {
     return (
       <ChatPageSkeleton
         title={rememberedThreadLabel?.title}
@@ -1844,50 +1805,6 @@ function DirectMessageThread() {
         <p className="text-muted-foreground">{accessDenied ? "This conversation is unavailable to this account" : conversationError ? "Could not load this conversation" : "Conversation not found"}</p>
         {conversationError && !accessDenied && <Button variant="outline" onClick={() => void retryConversation()}>Try again</Button>}
         <Button onClick={() => navigate("/messages")}>Go to Messages</Button>
-      </div>
-    );
-  }
-
-  // Access denied for non-Pro users
-  if (canDM === false) {
-    return (
-      <div className="py-6 space-y-6">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/messages")}>
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-          <div className="flex items-center gap-3">
-            <Avatar className="h-10 w-10">
-              <AvatarImage src={otherUser?.avatar_url || undefined} />
-              <AvatarFallback>{otherUser?.display_name?.charAt(0).toUpperCase() || <UserRound className="h-4 w-4" aria-hidden="true" />}</AvatarFallback>
-            </Avatar>
-            <div>
-              <h1 className="font-semibold">{otherUser?.display_name || (otherUserLoading ? "…" : "Unknown User")}</h1>
-            </div>
-          </div>
-        </div>
-
-        <Card className="border-primary/20 bg-primary/5">
-          <CardContent className="flex flex-col items-center justify-center py-12 text-center gap-4">
-            <div className="p-4 rounded-full bg-primary/10">
-              <Lock className="h-8 w-8 text-primary" />
-            </div>
-            <div>
-              <h3 className="font-semibold text-lg flex items-center justify-center gap-2">
-                {(dmBlockReason === "no_shared_pro_club" || !dmBlockReason) && (
-                  <Crown className="h-5 w-5 text-primary" />
-                )}
-                {dmBlockReason === "no_shared_pro_club" || !dmBlockReason
-                  ? "Pro Feature"
-                  : "Can't start this chat"}
-              </h3>
-              <p className="text-muted-foreground mt-1 max-w-md">
-                {dmBlockMessage(dmBlockReason)}
-              </p>
-            </div>
-            <Button onClick={() => navigate("/messages")}>Back to Messages</Button>
-          </CardContent>
-        </Card>
       </div>
     );
   }
@@ -1918,7 +1835,7 @@ function DirectMessageThread() {
             <ChatHeaderMenu
               onRefresh={handleManualRefresh}
               isRefreshing={isAnyRefreshing}
-              onScheduleMessage={scheduleTarget || accountScheduleTarget ? () => setScheduleDialogOpen(true) : undefined}
+              onScheduleMessage={canSendDm && (scheduleTarget || accountScheduleTarget) ? () => setScheduleDialogOpen(true) : undefined}
               scheduleMessageLocked={!scheduleProLoading && !hasSchedulePro}
               onSummarizeMessages={(!encryptedDm && !scheduleProLoading && hasSchedulePro && !aiCatchUpDisabled) ? () => summarizeTriggerRef.current?.() : undefined}
               dmDeletion={conversationId ? {
@@ -2075,7 +1992,7 @@ function DirectMessageThread() {
                     />
                     {msg.encryptedDelivery === "failed" && (
                       <div className="flex justify-end gap-2 px-2">
-                        <Button variant="link" size="sm" disabled={checkingCanDM || encSnapshot.phase !== "ready"} onClick={() => {
+                        <Button variant="link" size="sm" disabled={!canSendDm || encSnapshot.phase !== "ready"} onClick={() => {
                           const item = encOptimistic.find(send => send.id === msg.id);
                           if (item?.status === "failed") submitEncrypted(item);
                         }}>Retry delivery</Button>
@@ -2092,54 +2009,62 @@ function DirectMessageThread() {
         )}
       </div>
 
-      {scheduleDialogOpen && accountScheduleTarget && encSession && hasSchedulePro && <React.Suspense fallback={null}>
+      {canSendDm && scheduleDialogOpen && accountScheduleTarget && encSession && hasSchedulePro && <React.Suspense fallback={null}>
         <EncryptedDmScheduleDialog key={conversationId} session={encSession} initialMessage={message} replyTo={replyTo?.id}
           onClose={() => setScheduleDialogOpen(false)} onScheduled={() => { setMessage(''); setReplyTo(null); }} />
       </React.Suspense>}
 
-      <DirectMessageComposerFooter
-        composerRef={composerRef}
-        searchOpen={searchOpen}
-        nativeKbHeight={nativeKbHeight}
-        isIgniteSupportConversation={isIgniteSupportConversation}
-        attachmentsDisabled={!!attachmentsDisabled || encryptedDm}
-        typingUsers={typingUsers}
-        replyTo={
-          replyTo
-            ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyAuthorName(replyTo.author_id, replyTo.author?.display_name) }
-            : null
-        }
-        onCancelReply={() => setReplyTo(null)}
-        editingMessage={editingMessage}
-        onCancelEdit={handleCancelEdit}
-        scheduleTarget={scheduleTarget}
-        scheduleDialogOpen={scheduleDialogOpen}
-        onScheduleDialogOpenChange={setScheduleDialogOpen}
-        onScheduled={() => {
-          setMessage("");
-          clearDraft?.();
-        }}
-        pendingNewsId={pendingNewsId}
-        onPendingNewsIdChange={setPendingNewsId}
-        isSending={sendMessageMutation.isPending}
-        sendDisabled={encryptedDm && (checkingCanDM || encSnapshot.phase !== "ready")}
-        imageUrl={dmImageUrl}
-        onImageUploaded={setDmImageUrl}
-        message={message}
-        onMessageChange={setMessage}
-        onStartTyping={startTyping}
-        onStopTyping={stopTyping}
-        onKeyPress={(e) => e.key === "Enter" && !e.shiftKey && handleSend()}
-        onSend={handleSend}
-        sharedClubId={sharedClubId}
-        otherUserId={otherUserId || undefined}
-        eventPickerOpen={eventPickerOpen}
-        onEventPickerOpenChange={setEventPickerOpen}
-        newsPickerOpen={newsPickerOpen}
-        onNewsPickerOpenChange={setNewsPickerOpen}
-        boardPickerOpen={boardPickerOpen}
-        onBoardPickerOpenChange={setBoardPickerOpen}
-      />
+      {!isIgniteSupportConversation && (dmAccessError || canDM === false) && (
+        <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-3 text-center text-sm text-muted-foreground">
+          <p role="status">{dmAccessError ? "Couldn’t verify access to send direct messages." : DM_BLOCK_FALLBACK}</p>
+          {dmAccessError && <Button size="sm" variant="outline" onClick={() => void refetchDmAccess()}>Try again</Button>}
+        </div>
+      )}
+      {(isIgniteSupportConversation || canSendDm) && (
+        <DirectMessageComposerFooter
+          composerRef={composerRef}
+          searchOpen={searchOpen}
+          nativeKbHeight={nativeKbHeight}
+          isIgniteSupportConversation={isIgniteSupportConversation}
+          attachmentsDisabled={!!attachmentsDisabled || encryptedDm}
+          typingUsers={typingUsers}
+          replyTo={
+            replyTo
+              ? { id: replyTo.id, text: replyTo.text, authorName: privateChatNames ? getProfile(replyTo.author_id)?.display_name ?? null : replyAuthorName(replyTo.author_id, replyTo.author?.display_name) }
+              : null
+          }
+          onCancelReply={() => setReplyTo(null)}
+          editingMessage={editingMessage}
+          onCancelEdit={handleCancelEdit}
+          scheduleTarget={scheduleTarget}
+          scheduleDialogOpen={scheduleDialogOpen}
+          onScheduleDialogOpenChange={setScheduleDialogOpen}
+          onScheduled={() => {
+            setMessage("");
+            clearDraft?.();
+          }}
+          pendingNewsId={pendingNewsId}
+          onPendingNewsIdChange={setPendingNewsId}
+          isSending={sendMessageMutation.isPending}
+          sendDisabled={encryptedDm && encSnapshot.phase !== "ready"}
+          imageUrl={dmImageUrl}
+          onImageUploaded={setDmImageUrl}
+          message={message}
+          onMessageChange={setMessage}
+          onStartTyping={startTyping}
+          onStopTyping={stopTyping}
+          onKeyPress={(e) => e.key === "Enter" && !e.shiftKey && handleSend()}
+          onSend={handleSend}
+          sharedClubId={sharedClubId}
+          otherUserId={otherUserId || undefined}
+          eventPickerOpen={eventPickerOpen}
+          onEventPickerOpenChange={setEventPickerOpen}
+          newsPickerOpen={newsPickerOpen}
+          onNewsPickerOpenChange={setNewsPickerOpen}
+          boardPickerOpen={boardPickerOpen}
+          onBoardPickerOpenChange={setBoardPickerOpen}
+        />
+      )}
     </div>
   );
 }

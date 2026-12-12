@@ -92,6 +92,7 @@ jobs:
         working-directory: frontend
         env:
           MESSAGING_DOMAIN_WASM: ${{ runner.temp }}/messaging_domain.wasm
+          CLUB_DOMAIN_WASM: ${{ runner.temp }}/club_domain.wasm
         run: |
           export IGNITE_MOC="$HOME/.cache/mops/moc/1.16.1/moc"
           node scripts/test-vetkeys-dm-replica.mjs
