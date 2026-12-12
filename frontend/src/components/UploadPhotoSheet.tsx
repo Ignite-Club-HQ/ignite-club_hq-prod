@@ -10,7 +10,9 @@ import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Progress } from "@/components/ui/progress";
 import { supabase } from "@/integrations/supabase/client";
-import { uploadWithinClubMediaAllowance } from "@/features/vault/clubMediaAllowance";
+import { readTeamMediaSubscription, uploadWithinClubMediaAllowance } from "@/features/vault/clubMediaAllowance";
+import { hasActiveMediaSubscription } from "@/lib/subscriptionPlans";
+import { teamGalleryPath } from "@/live/mediaPhotoAllowance";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -522,7 +524,7 @@ export function UploadPhotoSheet({
     // (register_asset fails with "Invalid asset"). The clubs/<clubId>/ prefix
     // is preserved so grantLiveClubPiiRead still derives the club grant.
     const blobStoragePath = clubId
-      ? `clubs/${clubId}/${timestamp}-${randomSuffix}.${fileExt}`
+      ? teamGalleryPath(clubId, teamId, `${timestamp}-${randomSuffix}.${fileExt}`)
       : storagePath;
 
     // ICP fast path: register the photo record IN PARALLEL with the byte
@@ -550,9 +552,6 @@ export function UploadPhotoSheet({
           });
           await setLiveAssetScope(ctx, registered.id, { competitionId: competitionId || null, teamId: teamId || null,
             miniLeagueId: miniLeagueId || null, eventId: eventId || null, caption: photoCaption || null, albumId });
-          const { copyGalleryAssetToVault } = await import('./media/galleryVaultCopy');
-          await copyGalleryAssetToVault(ctx, { assetId: registered.id, clubId, teamId: teamId || null, file, name: file.name })
-            .catch(() => toast.warning('Photo published; its Vault copy could not be saved.'));
           return { url: blobUpload.url, photoId: registered.id };
         },
       }, writeOnce({ clubId }));
@@ -652,7 +651,7 @@ export function UploadPhotoSheet({
     const acceptedFiles: File[] = [];
     for (const file of files) {
       if (isVideoFile(file)) {
-        const validation = await validateVideo(file);
+        const validation = await validateVideo(file, 10 * 1024 * 1024);
         if (!validation.ok) {
           toast.error(`${file.name}: ${validation.reason || "Video is not valid"}`);
           continue;
@@ -841,7 +840,10 @@ export function UploadPhotoSheet({
         _club_id: selectedClubId,
       });
       const usage = Array.isArray(usageRow) ? usageRow[0] : usageRow;
-      if (usage && !usage.is_pro) {
+      const teamPro = usage && !usage.is_pro && selectedTeamId
+        ? hasActiveMediaSubscription(await readTeamMediaSubscription(selectedTeamId))
+        : false;
+      if (usage && !usage.is_pro && !teamPro) {
         const FREE_PHOTOS = 10;
         const usedCount = Number(usage.photo_uploads_this_cycle ?? 0);
         if (usedCount + selectedPhotos.length > FREE_PHOTOS) {

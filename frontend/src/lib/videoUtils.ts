@@ -193,9 +193,9 @@ export function generateVideoThumbnail(
   });
 }
 
-export async function validateVideo(file: File): Promise<VideoValidationResult> {
-  if (file.size > MAX_VIDEO_SIZE_BYTES) {
-    return { ok: false, reason: `Video must be smaller than ${Math.round(MAX_VIDEO_SIZE_BYTES / (1024 * 1024))} MB` };
+export async function validateVideo(file: File, maxBytes = MAX_VIDEO_SIZE_BYTES): Promise<VideoValidationResult> {
+  if (file.size > maxBytes) {
+    return { ok: false, reason: `Video must be ${Math.round(maxBytes / (1024 * 1024))} MB or less` };
   }
   const meta = await probeVideo(file);
   if (!meta) {

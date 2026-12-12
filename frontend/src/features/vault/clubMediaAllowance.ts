@@ -8,6 +8,14 @@ export const CLUB_MEDIA_BASE_BYTES = CLUB_MEDIA_BYTES;
 type Client = SupabaseClient<Database>;
 export type StoredClubMedia = { path: string; bucket: string; size: number };
 
+export async function readTeamMediaSubscription(teamId: string, client: Client = supabase): Promise<MediaSubscription> {
+  const { data, error } = await client.from("team_subscriptions")
+    .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at, is_trial, trial_ends_at")
+    .eq("team_id", teamId).maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
 function assertSupabaseMediaAllowancePath(): void {
   if (isFeatureRoutedToIcp("vault")) {
     throw new Error("Club storage must be checked through its Internet Computer photo store.");
@@ -131,16 +139,13 @@ export async function uploadWithinClubMediaAllowance<T>(
     let teamSub: MediaSubscription = null;
     if (teamId) {
       // Team checks run together instead of one after another.
-      const [{ data: team, error: teamError }, { data, error: subscriptionError }] = await Promise.all([
+      const [{ data: team, error: teamError }, subscription] = await Promise.all([
         client.from("teams").select("club_id, deleted_at").eq("id", teamId).maybeSingle(),
-        client.from("team_subscriptions")
-          .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at, is_trial, trial_ends_at")
-          .eq("team_id", teamId).maybeSingle(),
+        readTeamMediaSubscription(teamId, client),
       ]);
       if (teamError) throw teamError;
       if (team?.club_id !== clubId || team.deleted_at) throw new Error("Team does not belong to this club.");
-      if (subscriptionError) throw subscriptionError;
-      teamSub = data;
+      teamSub = subscription;
     }
     const allowance = mediaAllowance(sub, teamSub);
     // One server-side sum of the club's stored files; folder-by-folder listing is

@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { compressImage } from "@/lib/imageCompression";
+import { validateVideo } from "@/lib/videoUtils";
 import { localUploadPreviews } from "./localUploadPreviews";
 import { cn } from "@/lib/utils";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -20,7 +21,7 @@ import { mimeToExtension } from "@/lib/binaryUtils";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { creationClubChoices } from "@/lib/creationClubChoices";
 import { recordTestingIssue } from '@/lib/testingIssues';
-import { checkLivePhotoUpload } from '@/live/mediaPhotoAllowance';
+import { checkLivePhotoUpload, teamGalleryPath } from '@/live/mediaPhotoAllowance';
 import { notifyClubFreeUsageChanged } from '@/hooks/useClubFreeUsage';
 
 export interface IcpUploadClubOption {
@@ -101,6 +102,7 @@ export function IcpUploadPhotoSheet({
   const [miniLeagueId, setMiniLeagueId] = useState<string>("");
   const [competitionId, setCompetitionId] = useState<string>("");
   const [uploading, setUploading] = useState(false);
+  const [saveVaultCopy, setSaveVaultCopy] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
 
   useEffect(() => {
@@ -125,6 +127,7 @@ export function IcpUploadPhotoSheet({
       setCompetitionId("");
       setUploading(false);
       setProgress({ done: 0, total: 0 });
+      setSaveVaultCopy(false);
     }
   }, [open]);
 
@@ -166,9 +169,18 @@ export function IcpUploadPhotoSheet({
       toast.error("Pick photos or videos");
       return;
     }
-    // Start shrinking photos now, not when Share is pressed.
-    for (const f of next) prepareFile(f);
-    setFiles((prev) => [...prev, ...next].slice(0, 10));
+    const validFiles = await Promise.all(next.slice(0, 10).map(async file => {
+      if (file.type.startsWith("video/")) {
+        const video = await validateVideo(file, 10 * 1024 * 1024);
+        if (!video.ok) {
+          toast.error(video.reason ?? "Pick a different video.");
+          return null;
+        }
+      }
+      void prepareFile(file);
+      return file;
+    }));
+    setFiles(prev => [...prev, ...validFiles.filter((file): file is File => file !== null)].slice(0, 10));
   };
 
   const removeFile = (index: number) => {
@@ -193,7 +205,7 @@ export function IcpUploadPhotoSheet({
     try {
       await withFeatureBackend('media', {
         supabase: async () => { throw new Error('Internet Identity required'); },
-        icp: ctx => checkLivePhotoUpload(ctx, `clubs/${clubId}/gallery/photo.jpg`, files.length),
+        icp: ctx => checkLivePhotoUpload(ctx, teamGalleryPath(clubId, teamId, "photo.jpg"), files.length),
       }, { clubId });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "We couldn't check your club's photo allowance. Please try again shortly.");
@@ -251,7 +263,7 @@ export function IcpUploadPhotoSheet({
             const leaf = `${Date.now()}-${Math.random()
               .toString(36)
               .slice(2, 10)}.${mimeToExtension(mime)}`;
-            let storagePath = `clubs/${clubId}/${leaf}`;
+            let storagePath = teamId ? teamGalleryPath(clubId, teamId, leaf) : `clubs/${clubId}/${leaf}`;
             if (import.meta.env.IGNITE_LIVE_DEV_VERSIONED_GALLERY === '1' &&
                 !isVideo && !teamId && !miniLeagueId && !competitionId && !defaultEventId) {
               const { galleryUploadPath } = await import("@/live/versionedGallery");
@@ -309,12 +321,14 @@ export function IcpUploadPhotoSheet({
                 albumId, miniLeagueId: miniLeagueId || null, eventId: defaultEventId ?? null,
                 caption: trimmedCaption, createdAtMs: Number(asset.created_at_ms),
               });
-              // The photo is published now; show it in the feed straight away
-              // and let the Vault copy finish behind the scenes.
               registeredAssetIds.push(asset.id);
-              vaultCopies.push(import('./galleryVaultCopy').then(({ copyGalleryAssetToVault }) =>
-                copyGalleryAssetToVault(ctx, { assetId: asset.id, clubId, teamId: teamId || null,
-                  file: prepared.file, name: raw.name || 'Gallery photo' })).catch(() => { vaultCopyFailed = true; }));
+              if (saveVaultCopy) {
+                vaultCopies.push(import('./galleryVaultCopy').then(({ copyGalleryAssetToVault }) =>
+                  copyGalleryAssetToVault(ctx, { assetId: asset.id, clubId, teamId: teamId || null,
+                    file: prepared.file, name: raw.name || 'Gallery photo' })).then(copy => {
+                  if (!copy) vaultCopyFailed = true;
+                }).catch(() => { vaultCopyFailed = true; }));
+              }
             }
             done += 1;
             setProgress({ done, total: files.length });
@@ -586,6 +600,15 @@ export function IcpUploadPhotoSheet({
               </div>
             </div>
           )}
+
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={saveVaultCopy} disabled={uploading}
+              onChange={event => setSaveVaultCopy(event.target.checked)} />
+            <span>
+              Save a separate private Vault copy (Pro)
+              <span className="block text-muted-foreground">The copy uses additional storage.</span>
+            </span>
+          </label>
 
           <Button
             className="w-full"

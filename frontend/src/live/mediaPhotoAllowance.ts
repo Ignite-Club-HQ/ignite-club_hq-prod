@@ -3,6 +3,10 @@ import type { ClubMediaUsage } from './blobStoreUpload';
 
 export const MEDIA_PHOTO_CYCLE_LIMIT = 10;
 type PhotoCategory = 'gallery_photo' | 'chat_photo';
+
+export function teamGalleryPath(clubId: string, teamId: string | null | undefined, leaf: string): string {
+  return teamId ? `clubs/${clubId}/teams/${teamId}/gallery/${leaf}` : `clubs/${clubId}/gallery/${leaf}`;
+}
 const UNAVAILABLE = "We couldn't check your club's photo allowance. Please try again shortly.";
 
 /** Match the store's category and team entitlement, never a viewer's personal Pro. */
