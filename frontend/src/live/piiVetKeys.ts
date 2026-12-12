@@ -65,6 +65,12 @@ const VETKEY_BATCH_SIZE = 25;
 
 let verificationKeyCache: { canisterId: string; key: DerivedPublicKey } | null = null;
 const vetKeyCache = new Map<string, VetKey>();
+type PendingPiiKeyBatch = Promise<{
+  verificationKey: DerivedPublicKey;
+  transport: TransportSecretKey;
+  keys: (Uint8Array | number[])[][];
+}>;
+let pendingRetainedPiiKeys = new WeakMap<FeatureBackendContext['identity'], Map<string, PendingPiiKeyBatch>>();
 let piiKeyGeneration = 0;
 
 /** Drops all in-session key material and cached photo bytes — call on
@@ -75,6 +81,7 @@ export function clearPiiVetKeyCache(): void {
   piiKeyGeneration++;
   verificationKeyCache = null;
   vetKeyCache.clear();
+  pendingRetainedPiiKeys = new WeakMap();
   clubNameKeyCache.clear();
   appAdminNameKeyCache.clear();
   clubMediaKeyCache.clear();
@@ -484,6 +491,7 @@ export async function fetchPiiVetKeys(
   // ciphertext itself is still re-read through an authorized read every time.
   // Audience-scoped reads of another person's name never reuse or store a copy.
   const retain = !options.audience && (options.retainOwnKey === true || !options.fresh);
+  const identity = ctx.identity;
   active();
   const out = new Map<string, VetKey>();
   const { actor, canisterId } = await connectLivePiiAccessControl(ctx.target, ctx.identity);
@@ -569,18 +577,42 @@ export async function fetchPiiVetKeys(
   for (let start = 0; start < missing.length; start += VETKEY_BATCH_SIZE) {
     active();
     const chunk = missing.slice(start, start + VETKEY_BATCH_SIZE);
-    // One fresh transport key per relay call; every derived key in the
-    // batch is encrypted under it.
-    const transport = TransportSecretKey.random();
-    const [{ key: verificationKey }, keys] = await readSharedVetKeyMaterialsConcurrently(
-      () => verificationRequest,
-      () => unwrapCandid(
-        options.audience
-          ? actor.get_private_profile_name_vetkeys_batch(chunk, options.audience, transport.publicKeyBytes())
-          : actor.get_encrypted_pii_vetkeys_batch(chunk, fieldId, transport.publicKeyBytes()),
-        "Fetch PII vetKeys",
-      ),
-    );
+    // A duplicate cold read of retained keys may share the pending relay.
+    // Every caller still checks its own session before any verified key is used.
+    // Fresh audience reads always use their own authorisation and transport.
+    const requestKeys = async () => {
+      const transport = TransportSecretKey.random();
+      const [{ key: verificationKey }, keys] = await readSharedVetKeyMaterialsConcurrently(
+        () => verificationRequest,
+        () => unwrapCandid(
+          options.audience
+            ? actor.get_private_profile_name_vetkeys_batch(chunk, options.audience, transport.publicKeyBytes())
+            : actor.get_encrypted_pii_vetkeys_batch(chunk, fieldId, transport.publicKeyBytes()),
+          "Fetch PII vetKeys",
+        ),
+      );
+      return { verificationKey, transport, keys };
+    };
+    let request: PendingPiiKeyBatch;
+    if (retain) {
+      let batches = pendingRetainedPiiKeys.get(identity);
+      if (!batches) {
+        batches = new Map();
+        pendingRetainedPiiKeys.set(identity, batches);
+      }
+      const pending = batches;
+      const batchId = JSON.stringify([ctx.target.host, cid, fieldId, chunk]);
+      const existing = pending.get(batchId);
+      if (existing) request = existing;
+      else {
+        const batch = requestKeys();
+        request = batch;
+        pending.set(batchId, batch);
+        const release = () => { if (pending.get(batchId) === batch) pending.delete(batchId); };
+        void batch.then(release, release);
+      }
+    } else request = requestKeys();
+    const { verificationKey, transport, keys } = await request;
     await ownNameSlot?.assertActive?.();
     if (childNameSession) await childNameSession.assertActive?.();
     active();
@@ -588,6 +620,7 @@ export async function fetchPiiVetKeys(
     for (let i = 0; i < chunk.length; i++) {
       const entry = keys[i];
       if (!entry || entry.length === 0) continue; // no access / not registered
+      if (retain && vetKeyCache.has(memoryKey(chunk[i]))) continue;
       const childSlot = nativeChildSlots.get(chunk[i]);
       const vetKey = EncryptedVetKey.deserialize(Uint8Array.from(entry[0])).decryptAndVerify(
         transport,
