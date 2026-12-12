@@ -2,6 +2,7 @@ import type { FeatureBackendContext } from './featureRouter';
 import { capturePrivateProfileSession } from './privateProfileSession';
 import { devClubNameReleaseTarget, isExactDevG2NameTarget, sharedClubNameEnforcementEnabled } from './devCrossGroupTeamNameRoute';
 import { opencloudEnvironment, opencloudPinnedTarget } from './opencloudEnvironment';
+import { unwrapCandid } from './features/candid';
 
 export type DevClubNameReadiness =
   | 'not-applicable' | 'pending-release' | 'pending-membership'
@@ -11,6 +12,7 @@ export type DevClubNameReadiness =
 type OwnerPreparation = {
   readMember: () => Promise<boolean>;
   readSavedReference: () => Promise<string | null>;
+  hasCurrentClubCopy?: (authority: string, active: () => void) => Promise<boolean>;
   unlockOriginal: (reference: string, original: string, active: () => void) => Promise<{ name: string; confirm: () => Promise<void>; source: FeatureBackendContext }>;
   prepareClubCopy: (source: FeatureBackendContext, name: string, club: string, active: () => void) => Promise<void>;
 };
@@ -68,7 +70,8 @@ export async function reconcileConfirmedDevOwnerClubName(
   const identity = ctx.identity, principal = identity.getPrincipal().toText();
   if (identity.getPrincipal().isAnonymous() || principal === 'aaaaa-aa') return 'session-changed';
   const key = fingerprint(ctx,clubId);
-  if (uncertainWrites.has(key) && !options.explicitOwnerRetry) return 'pending-owner-check';
+  const readbackOnly = uncertainWrites.has(key) && !options.explicitOwnerRetry;
+  if (readbackOnly && !(cloudDev || options.io?.hasCurrentClubCopy)) return 'pending-owner-check';
   const previous = inFlight.get(key);
   if (previous) return previous;
   const session = capturePrivateProfileSession();
@@ -89,6 +92,18 @@ export async function reconcileConfirmedDevOwnerClubName(
       active();
       const authority = parseExactOwnDevNameReference(reference,principal);
       if (!authority) return 'pending-original-name';
+      if (await io.hasCurrentClubCopy?.(authority, active)) {
+        active();
+        const stillMember = await io.readMember();
+        active();
+        if (!stillMember) return 'pending-membership';
+        uncertainWrites.delete(key);
+        return 'ready';
+      }
+      active();
+      // A receipt check can settle an ambiguous write. Absence alone never
+      // permits replaying a write after its response was lost.
+      if (readbackOnly) return 'pending-owner-check';
       // The original authority is selected only after it has been checked
       // against the signed, pinned registry. Never select it from an invite.
       let opened: Awaited<ReturnType<OwnerPreparation['unlockOriginal']>>;
@@ -102,7 +117,9 @@ export async function reconcileConfirmedDevOwnerClubName(
         active();
         await opened.confirm();
         active();
-        if (!await io.readMember()) return 'pending-membership';
+        const stillMember = await io.readMember();
+        active();
+        if (!stillMember) return 'pending-membership';
         uncertainWrites.delete(key);
         return 'ready';
       } catch {
@@ -145,7 +162,7 @@ export async function afterConfirmedDevMembershipNameReadiness(
 
 async function livePreparation(ctx: FeatureBackendContext, club: string): Promise<OwnerPreparation> {
   const pinned = openCloudDevOwnerNameTarget(ctx) ? opencloudPinnedTarget() : null;
-  const [{ connectLiveClubDomain }, { connectLiveIdentityAccessClientWithIdentity },
+  const [{ connectLiveClubDomain, connectLivePiiAccessControl }, { connectLiveIdentityAccessClientWithIdentity },
     { readPrivateOwnProfileName, refreshPrivateOwnClubNames }] =
     await Promise.all([
       import('./domains'), import('./identityAccess'),
@@ -168,6 +185,32 @@ async function livePreparation(ctx: FeatureBackendContext, club: string): Promis
       }
       finally { client.dispose(); }
     },
+    ...(pinned && {
+      hasCurrentClubCopy: async (authority: string, active: () => void) => {
+        if (authority !== pinned.canisterIds.pii_access_control) return false;
+        const owner = ctx.identity.getPrincipal();
+        const target = { ...ctx.target, canisterIds: pinned.canisterIds };
+        const { versionedClubNameScope } = await import('./versionedClubNames');
+        active();
+        if (versionedClubNameScope({ identity: ctx.identity, target }, club)) return false;
+        const { actor } = await connectLivePiiAccessControl(target, ctx.identity);
+        active();
+        const rows = await unwrapCandid(actor.get_encrypted_pii_batch(
+          [owner.toText()], 'display_name', 'profile_display', 'Confirm shared roster name',
+        ), 'Read current original name');
+        active();
+        const original = rows[0];
+        if (rows.length !== 1 || original.pii_id !== owner.toText() ||
+            original.field_id !== 'display_name' || original.master_key_id !== 'vetkey-ibe-v1' ||
+            original.ciphertext.length === 0 || original.ciphertext.length > 4096) return false;
+        const [copy] = await unwrapCandid(actor.read_private_club_name_lifecycle(
+          owner, club, [Uint8Array.from(original.ciphertext)],
+        ), 'Read confirmed shared roster name');
+        active();
+        return !!copy && copy.pii_id === owner.toText() && copy.field_id === 'display_name' &&
+          copy.master_key_id === `vetkey-club-names-v1:${club}` && copy.ciphertext.length > 0;
+      },
+    }),
     unlockOriginal: async (reference,authority,active) => {
       if (pinned) {
         // Membership belongs to the joined club's group. Profile writes
