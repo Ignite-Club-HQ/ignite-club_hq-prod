@@ -654,6 +654,33 @@ describe('recent OpenCloud club names', () => {
     expect(mocks.decrypt).toHaveBeenCalledOnce();
   });
 
+  it('reuses an authorised fallback during a short return visit and expires it after 15 minutes', async () => {
+    const { reader, profiles, audience, row } = setup();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+
+      clock.mockReturnValue(start + 6 * 60_000);
+      expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+      expect(mocks.scopedRead).toHaveBeenCalledTimes(2);
+      const requestsOnReturn = mocks.keys.mock.calls.length;
+
+      clock.mockReturnValue(start + 12 * 60_000);
+      mocks.scopedRead.mockResolvedValueOnce({ Err: 'Club membership required' });
+      await expect(hydratePrivateProfileNames(reader, profiles, { audience })).rejects.toThrow('Club membership required');
+      expect(mocks.keys).toHaveBeenCalledTimes(requestsOnReturn);
+
+      clock.mockReturnValue(start + 16 * 60_000);
+      mocks.scopedRead.mockResolvedValue({ Ok: [row] });
+      expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+      expect(mocks.keys.mock.calls.length - requestsOnReturn).toBe(1);
+      expect(requestsOnReturn).toBe(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('shares a simultaneous fallback key request only after each club reader is authorised', async () => {
     const { reader, profiles, audience, row } = setup();
     let deliver!: (value: Map<string, string>) => void;
