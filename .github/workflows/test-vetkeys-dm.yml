@@ -29,6 +29,7 @@ on:
       - 'frontend/src/components/chat/ClubAdminInboxList*'
       - 'frontend/scripts/test-vetkeys-dm-replica.mjs'
       - 'scripts/opencloud/dev-vetkeys-cost-readback*.mjs'
+      - 'scripts/opencloud/aggregate-vetkeys-usage*.mjs'
       - 'scripts/opencloud/dev-dm-cutover-policy*.mjs'
       - 'scripts/opencloud/prod-dm-cutover-policy*.mjs'
       - 'deploy/opencloud/dev.json'
@@ -74,7 +75,7 @@ jobs:
           (cd backend/notification_queue && "$IGNITE_MOC" $(mops sources) --enhanced-migration src/backend/migrations -o "$RUNNER_TEMP/notification_queue.wasm" src/main.mo)
           node frontend/scripts/check-candid-drift.mjs
           node --test scripts/opencloud/dev-dm-cutover-policy.test.mjs scripts/opencloud/prod-dm-cutover-policy.test.mjs scripts/opencloud/dev-auto.test.mjs
-          node --test scripts/opencloud/dev-vetkeys-cost-readback.test.mjs scripts/opencloud/simulate-vetkeys-cost.test.mjs
+          node --test scripts/opencloud/dev-vetkeys-cost-readback.test.mjs scripts/opencloud/simulate-vetkeys-cost.test.mjs scripts/opencloud/aggregate-vetkeys-usage.test.mjs
           node --test frontend/scripts/generated-contract-syntax.test.mjs
       - name: Run Motoko storage and authorization regressions
         working-directory: backend/messaging_domain
