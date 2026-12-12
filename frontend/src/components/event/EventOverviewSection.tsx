@@ -246,6 +246,12 @@ export function EventOverviewSection({
         </CardContent>
       </Card>
 
+      {!isMiniLeagueEvent && (
+        <div className="max-w-lg mx-auto w-full">
+          <EventsHeaderSponsorStrip activeClubFilter={event.club_id} teamId={event.team_id} detail />
+        </div>
+      )}
+
       {/* Match Score — viewable by team members; editable by team admins/coaches/club admins, app admins, and the Subs Manager assigned to the event */}
       {event.type === "game" && event.team_id && (isTeamMember || canManageEvent) && (() => {
         const canEditScore = canManagePitchBoard;
@@ -299,10 +305,11 @@ export function EventOverviewSection({
         </>
       )}
 
-      {/* Slim sponsor strip (matches Media header width/style; per-club opt-in) */}
-      <div className="max-w-lg mx-auto w-full">
-        <EventsHeaderSponsorStrip activeClubFilter={event.club_id} teamId={event.team_id} detail />
-      </div>
+      {isMiniLeagueEvent && (
+        <div className="max-w-lg mx-auto w-full">
+          <EventsHeaderSponsorStrip activeClubFilter={event.club_id} teamId={event.team_id} detail />
+        </div>
+      )}
 
 
       {/* Event Views are now surfaced inside the unified Attendance section below */}

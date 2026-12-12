@@ -12,15 +12,17 @@ vi.mock("@/components/SponsorOrAdCarousel", () => ({
 
 afterEach(cleanup);
 
-it.each([0, 2, 4])("shows one placement after the third conversation with %i unread", unreadCount => {
-  const conversations: InboxConversation[] = Array.from({ length: 5 }, (_, index) => ({
-    type: "team", id: String(index), key: `team-${index}`, name: `Conversation ${index + 1}`,
+it.each([
+  ["all", 0], ["all", 2], ["all", 4], ["groups", 0], ["groups", 2], ["teams", 1],
+] as const)("shows one placement after the third conversation in %s with %i unread", (typeFilter, unreadCount) => {
+  const conversations: InboxConversation[] = Array.from({ length: typeFilter === "groups" ? 7 : 5 }, (_, index) => ({
+    type: typeFilter === "groups" ? "group" : "team", id: String(index), key: `team-${index}`, name: `Conversation ${index + 1}`,
     link: `/messages/${index}`, lastActivity: "", unreadCount: Number(index < unreadCount), isMuted: false,
   }));
   const recent = conversations.slice(unreadCount);
   render(<MessagesInboxSections
     model={{
-      searchQuery: "", typeFilter: "all", isOnline: true, showSkeletonLoading: false,
+      searchQuery: "", typeFilter, isOnline: true, showSkeletonLoading: false,
       hasLocalFilter: false, localClubFilter: "all", showClubFilterDrawer: false,
       activeClubFilter: null, effectiveClubFilter: null, memberClubs: [], unreadItems: conversations.slice(0, unreadCount),
       recentItems: recent, visibleRecent: recent, hiddenOps: [], hasNoResults: false, hasNoMessages: false,
@@ -29,6 +31,6 @@ it.each([0, 2, 4])("shows one placement after the third conversation with %i unr
     renderConversationCard={item => <div data-testid="inbox-row">{item.name}</div>}
   />);
   expect(screen.getAllByTestId("inbox-row").map(row => row.textContent)).toEqual([
-    "Conversation 1", "Conversation 2", "Conversation 3", "Placement", "Conversation 4", "Conversation 5",
+    "Conversation 1", "Conversation 2", "Conversation 3", "Placement", ...conversations.slice(3).map(item => item.name),
   ]);
 });

@@ -2,7 +2,8 @@ import { readContentInScope } from "@/live/contentRouting";
 import { readClubsInOwnGroups } from "@/live/crossGroupClubs";
 import { writeOnce } from "@/live/clubScope";
 import { useSearchParams } from "react-router-dom";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isCancelledError, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Filter, Images, Loader2, MessageCircle, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -163,10 +164,10 @@ const sessionPhotoUrls = new Map<string, string>();
 
 /** Unlocks photos: on-device cache hits all at once first, then the rest a
  * few at a time (newest first), reporting each as it lands. */
-function useResolvedAssetUrls(posts: LiveMediaPost[] | undefined) {
+function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
   const initial = () => {
     const out: Record<string, string> = {};
-    for (const a of posts?.flatMap((p) => p.assets) ?? []) {
+    for (const a of assets) {
       const hit = a.sourceUrl ? sessionPhotoUrls.get(a.sourceUrl) : undefined;
       if (hit) out[a.id] = a.isVideo ? `${hit}#.mp4` : hit;
     }
@@ -191,11 +192,9 @@ function useResolvedAssetUrls(posts: LiveMediaPost[] | undefined) {
     return () => { document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("online", onVisible); };
   }, []);
   useEffect(() => {
-    if (!posts) return;
+    if (!active) return;
     let cancelled = false;
-    const pending = posts
-      .flatMap((p) => p.assets)
-      .filter((a) => a.sourceUrl && !doneRef.current.has(a.id));
+    const pending = assets.filter((a) => a.sourceUrl && !doneRef.current.has(a.id));
     pending.forEach((a) => doneRef.current.add(a.id));
     const show = (asset: LiveAssetView, raw: string, remember: boolean) => {
       if (remember && asset.sourceUrl) sessionPhotoUrls.set(asset.sourceUrl, raw);
@@ -246,7 +245,7 @@ function useResolvedAssetUrls(posts: LiveMediaPost[] | undefined) {
         if (!a.sourceUrl || !sessionPhotoUrls.has(a.sourceUrl)) doneRef.current.delete(a.id);
       });
     };
-  }, [posts, retryTick]);
+  }, [active, assets, retryTick]);
   return urls;
 }
 
@@ -484,6 +483,7 @@ export function PhotoSkeleton() {
 }
 
 export function IcpMediaFeedPage() {
+  const active = useKeptPageActive() !== false;
   const { user, profile } = useAuth();
   const principalQuery = useQuery({
     queryKey: ["icp-principal"],
@@ -540,7 +540,7 @@ export function IcpMediaFeedPage() {
 
   const feedQuery = useQuery({
     queryKey: ["icp-media-feed", principal],
-    enabled: !!principal,
+    enabled: !!principal && active,
     // Last visit's feed shows instantly; the fresh one replaces it when ready.
     initialData: () => readFeedSnapshot(principal),
     initialDataUpdatedAt: 0,
@@ -565,8 +565,8 @@ export function IcpMediaFeedPage() {
   });
   // A load interrupted by an instant on-screen update is not a failure: restart it quietly.
   useEffect(() => {
-    if (feedQuery.isError && isCancelledError(feedQuery.error) && !feedQuery.isFetching) void feedQuery.refetch();
-  }, [feedQuery.isError, feedQuery.error, feedQuery.isFetching]);
+    if (active && feedQuery.isError && isCancelledError(feedQuery.error) && !feedQuery.isFetching) void feedQuery.refetch();
+  }, [active, feedQuery.isError, feedQuery.error, feedQuery.isFetching]);
 
   const loadOlder = async () => {
     const continuation = continuationRef.current;
@@ -583,13 +583,13 @@ export function IcpMediaFeedPage() {
 
   useEffect(() => {
     const sentinel = olderSentinel.current;
-    if (!sentinel || !feedQuery.data?.hasMore || loadingOlder || feedQuery.isFetching) return;
+    if (!active || !sentinel || !feedQuery.data?.hasMore || loadingOlder || feedQuery.isFetching) return;
     const observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) void loadOlder();
     }, { rootMargin: '1000px', threshold: 0 });
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [principal, feedQuery.data?.hasMore, feedQuery.data?.posts.length, loadingOlder, feedQuery.isFetching]);
+  }, [active, principal, feedQuery.data?.hasMore, feedQuery.data?.posts.length, loadingOlder, feedQuery.isFetching]);
 
   const invalidate = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: ["icp-media-feed"] }),
@@ -600,7 +600,7 @@ export function IcpMediaFeedPage() {
   const commentQueryKey = ["icp-gallery-comments", principal, commentPost?.clubId, commentPost?.representativeAssetId];
   const commentsQuery = useQuery({
     queryKey: commentQueryKey,
-    enabled: !!principal && !!commentPost,
+    enabled: active && !!principal && !!commentPost,
     queryFn: async () => {
       if (!commentPost) return [];
       const post = commentPost;
@@ -807,51 +807,65 @@ export function IcpMediaFeedPage() {
     && (effectiveClubId === 'all' || row.clubId === effectiveClubId)
     && (selectedTeamId === 'all' || row.teamId === selectedTeamId)
     && (!competitionId || row.competitionId === competitionId));
-  const resolvedUrls = useResolvedAssetUrls(allFeedPosts);
-  // A feed row can be visible before its encrypted photo is readable. Keep the
-  // acknowledged local photo until the matching feed asset has a usable URL.
+  const [nearPostKeys, setNearPostKeys] = useState<Set<string>>(() => new Set());
+  const onPostNearViewport = useCallback((key: string, near: boolean) => {
+    setNearPostKeys(previous => {
+      if (previous.has(key) === near) return previous;
+      const next = new Set(previous);
+      if (near) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const filteredPosts = useMemo(() => allFeedPosts.filter((post) => {
+    if (isBlocked(post.ownerId)) return false;
+    if (link.cardId && !post.assets.some(a => galleryCardQuery.data?.photo_ids.includes(a.id))) return false;
+    if (link.eventId && post.eventId !== link.eventId) return false;
+    if (competitionId && post.competitionId !== competitionId) return false;
+    if (effectiveClubId !== 'all' && post.clubId !== effectiveClubId) return false;
+    if (selectedTeamId === 'all') return true;
+    if (selectedTeamId.startsWith('ml:')) return post.miniLeagueId === selectedTeamId.slice(3);
+    return post.teamId === selectedTeamId;
+  }), [allFeedPosts, isBlocked, link.cardId, link.eventId, galleryCardQuery.data, competitionId, effectiveClubId, selectedTeamId]);
+  const orderedPosts = useStableVisibleList(filteredPosts, {
+    enabled: true,
+    scope: JSON.stringify([principal, effectiveClubId, selectedTeamId, competitionId, link.photoId, link.eventId, link.cardId]),
+    key: post => `${post.clubId}:${post.id}`,
+  });
+  const firstKey = orderedPosts[0] && `${orderedPosts[0].clubId}:${orderedPosts[0].id}`;
+  const secondKey = orderedPosts[1] && `${orderedPosts[1].clubId}:${orderedPosts[1].id}`;
+  const lightboxAssetId = lightboxIndex === null ? undefined : orderedPosts.flatMap(post => post.assets)[lightboxIndex]?.id;
+  const assetsToLoad = useMemo(() => filteredPosts.flatMap(post => {
+    const key = `${post.clubId}:${post.id}`;
+    if (key === firstKey || key === secondKey || nearPostKeys.has(key)) return post.assets;
+    return post.assets.filter(asset => asset.id === lightboxAssetId || asset.id === link.photoId);
+  }), [filteredPosts, firstKey, secondKey, nearPostKeys, lightboxAssetId, link.photoId]);
+  const resolvedUrls = useResolvedAssetUrls(assetsToLoad, active);
+
+  // Keep local uploads until their canonical feed photos are readable.
   useEffect(() => {
     if (!principal || !pendingUploads.length) return;
     const readableIds = (feedQuery.data?.posts ?? []).flatMap(post => post.assets.filter(asset =>
       galleryDisplayUrl(asset, resolvedUrls[asset.id]) !== null).map(asset => asset.id));
     reconcileGalleryUploads(queryClient, principal, readableIds);
   }, [principal, queryClient, feedQuery.data?.posts, resolvedUrls, pendingUploads]);
-  const freshPosts = useMemo(() => {
-    const localImages = new Map(visibleUploads.flatMap(row => row.publication && row.assetId
-      ? [[`${row.clubId}:${row.assetId}`, row.src] as const] : []));
-    const all = allFeedPosts;
-    return all
-      .filter((post) => {
-        if (isBlocked(post.ownerId)) return false;
-        if (link.cardId && !post.assets.some(a => galleryCardQuery.data?.photo_ids.includes(a.id))) return false;
-        if (link.eventId && post.eventId !== link.eventId) return false;
-        if (competitionId && post.competitionId !== competitionId) return false;
-
-        if (effectiveClubId !== "all" && post.clubId !== effectiveClubId) return false;
-        if (selectedTeamId === "all") return true;
-        if (selectedTeamId.startsWith("ml:")) return post.miniLeagueId === selectedTeamId.slice(3);
-        return post.teamId === selectedTeamId;
-      })
-      .map((post) => ({
-        ...post,
-        ownerAvatarUrl: (post.ownerId === user?.id || post.ownerId === principal)
-          ? profile?.avatar_url ?? post.ownerAvatarUrl
-          : post.ownerAvatarUrl,
-        assets: post.assets.map(asset => {
-          const local = localImages.get(`${post.clubId}:${asset.id}`);
-          const url = galleryDisplayUrl(asset, resolvedUrls[asset.id]) ?? local ?? resolvedUrls[asset.id];
-          return url ? { ...asset, url, loading: false } : asset;
-        }),
-      }));
-  }, [allFeedPosts, visibleUploads, link.photoId, effectiveClubId, selectedTeamId, competitionId, resolvedUrls, user?.id, principal, profile?.avatar_url, isBlocked, link.eventId, link.cardId, galleryCardQuery.data]);
-  const posts = useStableVisibleList(freshPosts, {
-    enabled: true,
-    scope: JSON.stringify([principal, effectiveClubId, selectedTeamId, competitionId, link.photoId, link.eventId, link.cardId]),
-    key: post => `${post.clubId}:${post.id}`,
-  });
+  const localImages = useMemo(() => new Map(visibleUploads.flatMap(row => row.publication && row.assetId
+    ? [[`${row.clubId}:${row.assetId}`, row.src] as const] : [])), [visibleUploads]);
+  const posts = orderedPosts.map(post => ({
+    ...post,
+    ownerAvatarUrl: post.ownerId === user?.id || post.ownerId === principal
+      ? profile?.avatar_url ?? post.ownerAvatarUrl
+      : post.ownerAvatarUrl,
+    assets: post.assets.map(asset => {
+      const local = localImages.get(`${post.clubId}:${asset.id}`);
+      const url = galleryDisplayUrl(asset, resolvedUrls[asset.id]) ?? local ?? resolvedUrls[asset.id];
+      return url ? { ...asset, url, loading: false } : asset;
+    }),
+  }));
 
   // Read comments from the freshest feed copy, not the snapshot taken when
   // the sheet opened, and keep just-sent comments until the canister has them.
+  const currentCommentPost = commentPost && (posts.find(post => post.id === commentPost.id && post.clubId === commentPost.clubId) ?? commentPost);
   const activeComments = useMemo<LiveCommentView[]>(() => {
     if (!commentPost) return [];
     const live = feedQuery.data?.posts.find((p) => p.id === commentPost.id) ?? commentPost;
@@ -881,7 +895,8 @@ export function IcpMediaFeedPage() {
       posts.flatMap((post) =>
         post.assets.map((asset) => ({
           id: asset.id,
-          file_url: asset.url,
+          file_url: galleryDisplayUrl(asset),
+          loading: asset.loading,
           club_id: post.clubId,
           team_id: post.teamId,
           post,
@@ -1014,6 +1029,7 @@ export function IcpMediaFeedPage() {
           {posts.map((post, index) => (
             <div key={`${post.clubId}:${post.id}`} data-reading-row={`${post.clubId}:${post.id}`}>
               <MediaPostArticle post={post} principal={principal} userId={user?.id} profile={profile} index={index}
+                onNearViewport={onPostNearViewport}
                 onReact={(item, emoji) => reactionMutation.mutate({ post: item, emoji })}
                 onRemove={(item, emoji) => reactionMutation.mutate({ post: item, emoji, remove: true })}
                 onComments={item => { setCommentError(null); setCommentPost(item); }}
@@ -1078,7 +1094,7 @@ export function IcpMediaFeedPage() {
         onOpenChange={(open) => {
           if (!open) setCommentPost(null);
         }}
-        photoUrl={commentPost?.assets[0]?.url ?? ""}
+        photoUrl={currentCommentPost?.assets[0]?.url ?? ""}
         uploaderName={
           commentPost
             ? (commentPost.ownerId === principal || commentPost.ownerId === user?.id) && profile?.display_name
@@ -1164,30 +1180,42 @@ export function IcpMediaFeedPage() {
 }
 
 /** Each visible post owns its ancillary read; photos never wait for comments or profiles. */
-function MediaPostArticle({ post: base, principal, userId, profile, index, onReact, onRemove, onComments, onLongPress, onCancelPress, onPhoto }: {
+function MediaPostArticle({ post: base, principal, userId, profile, index, onNearViewport, onReact, onRemove, onComments, onLongPress, onCancelPress, onPhoto }: {
   post: LiveMediaPost; principal?: string; userId?: string;
   profile: { display_name?: string | null; avatar_url?: string | null } | null;
-  index: number; onReact: (post: LiveMediaPost, emoji: string) => void; onRemove: (post: LiveMediaPost, emoji: string) => void;
+  index: number; onNearViewport: (key: string, near: boolean) => void; onReact: (post: LiveMediaPost, emoji: string) => void; onRemove: (post: LiveMediaPost, emoji: string) => void;
   onComments: (post: LiveMediaPost) => void; onLongPress: (post: LiveMediaPost) => void; onCancelPress: () => void;
   onPhoto: (post: LiveMediaPost, index: number) => void;
 }) {
   const articleRef = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(index < 2);
+  const active = useKeptPageActive() !== false;
+  const [nearViewport, setNearViewport] = useState(false);
+  const visible = index < 2 || nearViewport;
+  const postKey = `${base.clubId}:${base.id}`;
   useEffect(() => {
-    if (visible) return;
     const element = articleRef.current;
     if (!element) return;
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return; }
+    const updateVisibility = (near: boolean) => {
+      setNearViewport(near);
+      onNearViewport(postKey, near);
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      updateVisibility(true);
+      return () => onNearViewport(postKey, false);
+    }
     const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { setVisible(true); observer.disconnect(); }
+      updateVisibility(entries.at(-1)?.isIntersecting ?? false);
     }, { rootMargin: '400px' });
     observer.observe(element);
-    return () => observer.disconnect();
-  }, [visible]);
+    return () => {
+      observer.disconnect();
+      onNearViewport(postKey, false);
+    };
+  }, [onNearViewport, postKey]);
   const details = useQuery({
     queryKey: ['icp-media-post-details', principal, base.clubId, base.representativeAssetId],
-    enabled: !!principal && visible,
-    refetchInterval: visible ? 30_000 : false,
+    enabled: !!principal && active && visible,
+    refetchInterval: nearViewport ? 30_000 : false,
     refetchIntervalInBackground: false,
     queryFn: () => withFeatureBackend('media', {
       supabase: async () => { throw new Error('unreachable'); },
@@ -1210,18 +1238,18 @@ function MediaPostArticle({ post: base, principal, userId, profile, index, onRea
   });
   const viewRecorded = useRef<string | null>(null);
   useEffect(() => {
-    if (!principal || !visible || viewRecorded.current === `${principal}:${base.representativeAssetId}`) return;
+    if (!principal || !active || !visible || viewRecorded.current === `${principal}:${base.representativeAssetId}`) return;
     viewRecorded.current = `${principal}:${base.representativeAssetId}`;
     void withFeatureBackend('media', { supabase: async () => undefined, icp: async ctx => {
       const { recordLiveGalleryView } = await import('@/live/features/media');
       return recordLiveGalleryView(ctx, base.representativeAssetId);
     } }, writeOnce({ clubId: base.clubId })).catch(() => undefined);
-  }, [visible, principal, base.clubId, base.representativeAssetId]);
-  const views = useQuery({ queryKey: ['icp-gallery-views', principal, base.clubId, base.representativeAssetId], enabled: !!principal && visible,
+  }, [active, visible, principal, base.clubId, base.representativeAssetId]);
+  const views = useQuery({ queryKey: ['icp-gallery-views', principal, base.clubId, base.representativeAssetId], enabled: !!principal && active && visible,
     queryFn: () => withFeatureBackend('media', { supabase: async () => [], icp: async ctx => {
       const { readLiveGalleryViewCounts } = await import('@/live/features/media');
       return readLiveGalleryViewCounts(ctx, [base.representativeAssetId]);
-    } }, { clubId: base.clubId }), refetchInterval: 30_000, refetchIntervalInBackground: false });
+    } }, { clubId: base.clubId }), refetchInterval: nearViewport ? 30_000 : false, refetchIntervalInBackground: false });
   const post = details.data ? { ...base, ...details.data, comments: mergeGalleryComments(details.data.comments, base.comments) } : base;
   return <div ref={articleRef}>
               <article className="overflow-hidden rounded-xl border border-border bg-card">
