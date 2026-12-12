@@ -11,6 +11,7 @@ import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarati
 import { idlFactory as eventsIdl } from '../src/lab/bindings/events_domain/declarations/events_domain.did.js';
 import { idlFactory as chatIdl } from '../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { idlFactory as identityIdl } from '../src/lab/bindings/identity_access/declarations/identity_access.did.js';
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 
 for (const key of ['POCKET_IC_BIN', 'IDENTITY_ACCESS_WASM', 'CLUB_DOMAIN_WASM', 'EVENTS_DOMAIN_WASM', 'MESSAGING_DOMAIN_WASM'])
   assert.ok(process.env[key], `${key} required; never silently skip this proof`);
@@ -44,6 +45,10 @@ try {
   ok(await as(club, governor).create_club('proof-club', 'Proof club', 'proof-club', [], []));
   ok(await as(club, governor).add_role_grant(person, 'proof-club', 'player', []));
   ok(await as(club, governor).add_role_grant(friend, 'proof-club', 'player', []));
+  ok(await as(club, governor).save_club_subscription(bronzeClubSubscription('proof-club')));
+  ok(await as(club, governor).set_messaging_domain_canister(chat.canisterId));
+  ok(await as(chat, governor).set_club_domain_canister(club.canisterId));
+  ok(await as(chat, governor).set_club_dm_allowed_roles('proof-club', ['player']));
   ok(await as(events, person).set_schedule_view('calendar'));
   const dm = ok(await as(chat, person).get_or_create_dm(friend));
   ok(await as(chat, person).send_message(dm.id, 'Throwaway message', 'proof-1', [], []));

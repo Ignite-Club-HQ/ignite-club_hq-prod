@@ -512,6 +512,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], ['query']),
+    'can_send_pro_dm' : IDL.Func([IDL.Principal], [IDL.Bool], []),
     'cancel_account_dm_schedule' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -1392,6 +1393,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Receipt__3, 'Err' : IDL.Text })],
         [],
       ),
+    'read_pro_dm_settings' : IDL.Func([IDL.Vec(IDL.Text)], [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Vec(IDL.Text)))], []),
     'read_profile_broadcast_batch' : IDL.Func(
         [IDL.Principal, IDL.Text, IDL.Vec(IDL.Principal), IDL.Opt(IDL.Nat)],
         [IDL.Variant({ 'Ok' : Batch, 'Err' : IDL.Text })],
