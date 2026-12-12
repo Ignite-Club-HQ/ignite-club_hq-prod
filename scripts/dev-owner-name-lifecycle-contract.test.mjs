@@ -26,10 +26,10 @@ test('DEV-only, member-released, original-owner-signed name copy; no new cryptog
   assert.match(owner,/uncertainWrites\.has\(key\) && !options\.explicitOwnerRetry/);
   assert.match(owner,/read_has_club_membership\(ctx\.identity\.getPrincipal\(\),club\)/);
   assert.match(source,/export function isExactDevG2NameTarget/);
-  assert.match(pii,/if \(ref\.subject === caller\) \{\s*const \{ rememberOwnPrivateName \} = await import\('\.\/ownPrivateName'\);\s*guard\(\);\s*const maintain = \(\) => \{\s*active\(\);\s*rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*scheduleOwnClubNameCopyPass\(ctx, caller, name, verified\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name\);\s*\}\s*\};\s*if \(options\.deferMaintenance\) options\.deferMaintenance\(maintain\);\s*else maintain\(\);/);
+  assert.match(pii,/if \(ref\.subject === caller\) \{\s*const \{ rememberOwnPrivateName \} = await import\('\.\/ownPrivateName'\);\s*guard\(\);\s*const maintain = \(\) => \{\s*active\(\);\s*rememberOwnPrivateName\(caller, name\);\s*if \(options\.scheduleBackfill !== false\) \{\s*scheduleOwnClubNameCopyPass\(ctx, caller, name, verified\);\s*scheduleOwnAdminNameBackfill\(ctx, caller, name, verified\);\s*\}\s*\};\s*if \(options\.deferMaintenance\) options\.deferMaintenance\(maintain\);\s*else maintain\(\);/);
   assert.match(pii,/captureOwnName = ref\.subject === caller &&\s*opencloudEnvironment\(\) !== null && ctx\.target\.networkKind === 'cloud_engine'/);
   assert.match(pii,/if \(verified\) rememberVerifiedOwnName\(ctx, verified\)/);
-  assert.match(pii,/if \(proof\.name !== value \|\| !matchingNameCiphertext\(originalBytes, proof\.ciphertext\)\)/);
+  assert.match(pii,/if \(proof\.name !== value \|\| !matchingNameCiphertext\(original, proof\.ciphertext\)\)/);
   assert.match(pii,/current\.length === saved\.length && current\.every\(\(byte, index\) => byte === saved\[index\]\)/);
   assert.doesNotMatch(owner,/vetKdDeriveKey|register_pii\(|grantLivePiiRead|set_profile\(|register_conversion_name|supabase|sendNotification|localStorage/);
 });

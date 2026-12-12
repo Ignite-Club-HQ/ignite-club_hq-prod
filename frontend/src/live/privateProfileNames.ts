@@ -160,12 +160,14 @@ async function prepareOwnField(ctx: FeatureBackendContext, value: string): Promi
   active();
   await unwrapCandid(actor.register_pii(subject, FIELD, ciphertext, ctx.identity.getPrincipal()), "Save private profile field");
   active();
-  const values = await readNames(ctx, [subject], FIELD, active, undefined, true);
+  let verified: VerifiedOwnName | undefined;
+  const values = await readNames(ctx, [subject], FIELD, active, undefined, true, undefined, undefined,
+    evidence => { verified = evidence; });
   active();
   if (values.get(subject) !== value) throw new Error("Private profile readback was not confirmed.");
   if (ctx.target.networkKind === 'cloud_engine') {
     active();
-    await refreshPrivateOwnAdminName(ctx, value, active);
+    await refreshPrivateOwnAdminName(ctx, value, active, verified);
     active();
   }
   return privateProfileNameReference(authority, subject);
@@ -240,7 +242,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
         rememberOwnPrivateName(caller, name);
         if (options.scheduleBackfill !== false) {
           scheduleOwnClubNameCopyPass(ctx, caller, name, verified);
-          scheduleOwnAdminNameBackfill(ctx, caller, name);
+          scheduleOwnAdminNameBackfill(ctx, caller, name, verified);
         }
       };
       if (options.deferMaintenance) options.deferMaintenance(maintain);
@@ -301,6 +303,7 @@ export async function refreshPrivateOwnAdminName(
   ctx: FeatureBackendContext,
   name: string,
   assertSaveActive: () => void = () => {},
+  verified?: VerifiedOwnName,
 ): Promise<void> {
   if (ctx.target.networkKind !== 'cloud_engine') return;
   const value = name.trim();
@@ -335,12 +338,8 @@ export async function refreshPrivateOwnAdminName(
     if (existing.pii_id !== subject || existing.field_id !== FIELD || !appAdminNameGeneration(existing.master_key_id)) throw new Error('Admin-name copy binding changed.');
     if (existing.master_key_id === expectedScheme) return;
   }
-  // Verify the owner-supplied plaintext against the original before making a
-  // missing or rotated shared copy. A stale reply can never attach a new name.
-  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
+  await confirmOwnName(ctx, subject, originalBytes, value, active, verified);
   active();
-  const key = keys.get(subject);
-  if (!key || new TextDecoder('utf-8', { fatal: true }).decode(IbeCiphertext.deserialize(originalBytes).decrypt(key)) !== value) throw new Error('Original private name changed.');
   const ciphertext = await encryptPiiText(ctx, appAdminNamePiiId(prepared.generation), FIELD, value);
   active();
   const saved = await unwrapCandid(api.refresh_private_app_admin_name_lifecycle(identity.getPrincipal(), originalBytes, ciphertext), 'Refresh app-admin name copy');
@@ -364,6 +363,27 @@ export async function refreshPrivateOwnClubNames(
 }
 
 type VerifiedOwnName = { name: string; ciphertext: Uint8Array };
+
+/** A verified plaintext is reusable only against the identical, freshly
+ * authorised original. Maintenance never treats a supplied name as proof. */
+async function confirmOwnName(ctx: FeatureBackendContext, subject: string, original: Uint8Array,
+  value: string, active: () => void, verified?: VerifiedOwnName): Promise<void> {
+  const proof = verified ?? findVerifiedOwnName(ctx, subject, original);
+  if (proof) {
+    if (proof.name !== value || !matchingNameCiphertext(original, proof.ciphertext)) {
+      throw new Error('Original private name changed.');
+    }
+    return;
+  }
+  const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
+  active();
+  const key = keys.get(subject);
+  if (!key) throw new Error('Original private name unavailable.');
+  const clear = IbeCiphertext.deserialize(original).decrypt(key);
+  try {
+    if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
+  } finally { clear.fill(0); }
+}
 
 async function refreshOwnClubNameCopies(
   ctx: FeatureBackendContext,
@@ -403,23 +423,7 @@ async function refreshOwnClubNameCopies(
   if (originals.length !== 1 || !original || original.pii_id !== subject || original.field_id !== FIELD || original.master_key_id !== 'vetkey-ibe-v1') throw new Error('Exact original private name required.');
   const originalBytes = Uint8Array.from(original.ciphertext);
   if (!originalBytes.length || originalBytes.length > 4096) throw new Error('Bounded original private name required.');
-  const confirmOriginal = async () => {
-    const proof = verified ?? findVerifiedOwnName(ctx, subject, originalBytes);
-    if (proof) {
-      if (proof.name !== value || !matchingNameCiphertext(originalBytes, proof.ciphertext)) {
-        throw new Error('Original private name changed.');
-      }
-      return;
-    }
-    const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
-    active();
-    const key = keys.get(subject);
-    if (!key) throw new Error('Original private name unavailable.');
-    const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
-    try {
-      if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
-    } finally { clear.fill(0); }
-  };
+  const confirmOriginal = () => confirmOwnName(ctx, subject, originalBytes, value, active, verified);
   if (versionedClubNameScope(ctx, clubs[0])) {
     await confirmOriginal();
     active();
@@ -946,7 +950,11 @@ async function discoverOwnNameClubs(ctx: FeatureBackendContext): Promise<string[
   return [...new Set(grants.map(grantClubId).filter((club): club is string => !!club))];
 }
 
-const ownAdminNameBackfills = new Set<string>();
+const ownAdminNameBackfills = new Map<string, ReturnType<typeof setTimeout>>();
+onPrivateProfileSessionRetired(() => {
+  for (const timer of ownAdminNameBackfills.values()) clearTimeout(timer);
+  ownAdminNameBackfills.clear();
+});
 /** In-flight passes; `rerun` records a request (e.g. a club join) that arrived
  * after discovery began, so it is never dropped. */
 const ownClubNameBackfills = new Map<string, { started: boolean; rerun: boolean; name: string; verified?: VerifiedOwnName }>();
@@ -957,16 +965,25 @@ const PERMANENT_CLUB_NAME_REFUSAL = /never overwrite|Original name changed|Name 
 
 /** Existing OpenCloud accounts need no manual name re-entry: after their own
  * original name unlocks, create the shared admin copy once in the background. */
-function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string, name: string): void {
+function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string, name: string, verified?: VerifiedOwnName): void {
   if (ctx.target.networkKind !== 'cloud_engine') return;
-  const slot = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control}|${caller}`;
-  if (ownAdminNameBackfills.has(slot)) return;
-  ownAdminNameBackfills.add(slot);
-  setTimeout(() => {
-    void refreshPrivateOwnAdminName(ctx, name).catch(error => {
+  const slot = ownNameRoute(ctx);
+  const active = capturePrivateProfileSession();
+  const prior = ownAdminNameBackfills.get(slot);
+  if (prior !== undefined) clearTimeout(prior);
+  const timer = setTimeout(() => {
+    if (ownAdminNameBackfills.get(slot) !== timer) return;
+    void Promise.resolve().then(() => {
+      active();
+      if (ctx.identity.getPrincipal().toText() !== caller || ownNameRoute(ctx) !== slot) return;
+      return refreshPrivateOwnAdminName(ctx, name, active, verified);
+    }).catch(error => {
       console.warn('[profile] app-admin name backfill skipped', error);
-    }).finally(() => ownAdminNameBackfills.delete(slot));
+    }).finally(() => {
+      if (ownAdminNameBackfills.get(slot) === timer) ownAdminNameBackfills.delete(slot);
+    });
   }, 1500);
+  ownAdminNameBackfills.set(slot, timer);
 }
 
 /** Last-resort schedule if a whole pass still fails after in-place repeats
@@ -1045,9 +1062,9 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
       if (wait === undefined) return;
       const timer = setTimeout(() => {
         ownClubRetryTimers.delete(slot);
-        // Reopen the original on a later retry if the verified bytes have
-        // since changed. The lifecycle write still requires the exact owner.
-        runOwnClubNameBackfill(ctx, caller, pass.name, attempt + 1, 0);
+        // A retry still compares the freshly authorised original to the
+        // verified bytes. A changed original waits for the next owner read.
+        runOwnClubNameBackfill(ctx, caller, pass.name, attempt + 1, 0, pass.verified);
       }, wait);
       ownClubRetryTimers.set(slot, timer);
     }).finally(() => {
