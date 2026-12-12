@@ -317,8 +317,10 @@ it.each(['ios', 'android'])('keeps a failed public verification read from spendi
 
   localStorage.clear();
   mock.values.clear();
+  publicKey.mockClear().mockRejectedValueOnce(Error('Cold public verification read failed'));
   expect((await open(await fixture()).unlock()).serialize()).toEqual(original.serialize());
-  expect(derive).toHaveBeenCalledTimes(2);
+  expect(publicKey).toHaveBeenCalledTimes(2);
+  expect(derive).toHaveBeenCalledTimes(2); // Only one additional paid key on the cold device.
 });
 
 it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
