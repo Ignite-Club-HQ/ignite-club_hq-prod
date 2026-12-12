@@ -942,6 +942,7 @@ export interface Main {
     { 'Ok' : Receipt__3 } |
       { 'Err' : string }
   >,
+  'read_pro_dm_settings' : ActorMethod<[Array<string>], Array<[string, Array<string>]>>,
   'read_profile_broadcast_batch' : ActorMethod<
     [Principal, string, Array<Principal>, [] | [bigint]],
     { 'Ok' : Batch } |

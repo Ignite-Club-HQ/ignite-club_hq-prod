@@ -82,6 +82,9 @@ try {
     const beforeMessage = ok(await messaging.actor.send_message(conversation.id, 'before removal', 'before-removal', [], []));
     const scheduled = ok(await messaging.actor.register_scheduled_message(conversation.id, 'scheduled before removal', 9999999999999n));
     ok(await club.actor.save_club_subscription(bronzeClubSubscription(id)));
+    messaging.actor.setPrincipal(governor);
+    ok(await messaging.actor.set_club_dm_allowed_roles(id, ['player']));
+    messaging.actor.setPrincipal(removed);
     const dm = ok(await messaging.actor.get_or_create_dm(retained));
     const dmMessage = ok(await messaging.actor.send_message(dm.id, 'DM before removal', 'dm-control', [], []));
     // Competition audience is not membership in its host club.

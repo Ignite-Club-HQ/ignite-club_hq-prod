@@ -1069,6 +1069,10 @@ type Main =
        Err: text;
        Ok: Receipt__3;
      });
+   read_pro_dm_settings: (clubs: vec text) -> (vec record {
+                                                     text;
+                                                     vec text;
+                                                   });
    read_profile_broadcast_batch: (requester: principal, message_id: text,
     subjects: vec principal, expected: opt nat) ->
     (variant {

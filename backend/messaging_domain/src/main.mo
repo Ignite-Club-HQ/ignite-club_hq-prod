@@ -2934,7 +2934,7 @@ persistent actor class Main(governorInit : Principal) = this {
     sharesClub(caller, other)
   };
 
-  transient let PRO_DM_REQUIRED = "Direct messages require a shared Pro club or Pro team";
+  transient let PRO_DM_REQUIRED = "Direct messages require a shared Pro club or Pro team and permission from the club";
   transient let PRO_DM_UNAVAILABLE = "Direct message plan access could not be verified";
 
   func proDmDenial(sender : Principal, peer : Principal) : async* ?Text {
@@ -4495,6 +4495,18 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   // ===================== Per-club DM settings =====================
+
+  // Serve only the paired membership authority. Each returned club has DMs
+  // enabled, with its currently configured sender roles.
+  public shared ({ caller }) func read_pro_dm_settings(clubs : [Text]) : async [(Text, [Text])] {
+    if (caller.isAnonymous() or clubDomainCanister != ?caller or clubs.size() > 75)
+      throw Error.reject("Trusted club authority required");
+    clubs.values().filterMap(func (club : Text) : ?(Text, [Text]) {
+      if (isFenced(club)) return null;
+      let setting = clubDmSettings.find(func row = row.club_id == club) ?? defaultClubDmSettings(club);
+      if (setting.dm_disabled) null else ?(club, setting.allowed_roles)
+    }).toArray()
+  };
 
   func defaultClubDmSettings(club_id : Text) : Types.ClubDmSettings {
     { club_id; dm_disabled = false; attachments_disabled = false; allowed_roles = ["app_admin", "club_admin", "team_admin"]; force_disable_previews = false; ai_catch_up_enabled = true }

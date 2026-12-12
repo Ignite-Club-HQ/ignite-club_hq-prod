@@ -106,6 +106,7 @@ export function ClubDMSettings({ clubId }: ClubDMSettingsProps) {
       queryClient.setQueryData(["club-dm-settings", clubId], saved);
       queryClient.invalidateQueries({ queryKey: ["club-dm-settings", clubId] });
       queryClient.invalidateQueries({ queryKey: ["can-send-dms"] });
+      queryClient.invalidateQueries({ queryKey: ["can-send-pro-dm"] });
       setRoleToAdd("");
       toast.success("DM settings updated");
     },
@@ -228,7 +229,7 @@ export function ClubDMSettings({ clubId }: ClubDMSettingsProps) {
                 Roles Allowed to Send DMs
               </Label>
               <p className="text-sm text-muted-foreground mb-4">
-                Only members with these roles can initiate direct messages. All members can receive DMs from admins and system messages.
+                Only members with these roles can send direct messages. All members can receive DMs from admins and system messages.
               </p>
               
               {/* Current roles */}
@@ -290,7 +291,7 @@ export function ClubDMSettings({ clubId }: ClubDMSettingsProps) {
             <div className="bg-muted/50 rounded-lg p-3 text-sm text-muted-foreground">
               <p className="font-medium text-foreground mb-1">Note:</p>
               <ul className="list-disc list-inside space-y-1">
-                <li>Admin roles (App Admin, Club Admin, Team Admin) always have DM permission</li>
+                <li>Admin roles can send when the club allows DMs and both people share an active Pro club or Pro team</li>
                 <li>All members can receive welcome messages from Ignite Support</li>
                 <li>Members cannot reply to system messages</li>
               </ul>

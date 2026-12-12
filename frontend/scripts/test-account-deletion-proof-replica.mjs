@@ -48,6 +48,7 @@ try {
   ok(await as(club, governor).save_club_subscription(bronzeClubSubscription('proof-club')));
   ok(await as(club, governor).set_messaging_domain_canister(chat.canisterId));
   ok(await as(chat, governor).set_club_domain_canister(club.canisterId));
+  ok(await as(chat, governor).set_club_dm_allowed_roles('proof-club', ['player']));
   ok(await as(events, person).set_schedule_view('calendar'));
   const dm = ok(await as(chat, person).get_or_create_dm(friend));
   ok(await as(chat, person).send_message(dm.id, 'Throwaway message', 'proof-1', [], []));

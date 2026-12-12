@@ -322,6 +322,8 @@ async function run() {
     ok(await as(club, governor).add_role_grant(bob, clubId, "player", []));
     assert.equal(await as(chat, alice).can_send_pro_dm(bob), false);
     denied(await as(chat, alice).get_or_create_dm(bob));
+    ok(await as(chat, governor).set_club_domain_canister(clubAuthorityId));
+    ok(await as(chat, governor).set_club_dm_allowed_roles(clubId, ["player"]));
     const subscription = bronzeClubSubscription(clubId);
     ok(await as(club, governor).save_club_subscription(subscription));
     const oldDm = ok(await as(chat, alice).get_or_create_dm(bob)).id;

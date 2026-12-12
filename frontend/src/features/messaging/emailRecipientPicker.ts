@@ -73,6 +73,21 @@ export async function readEmailPickerAccess(client: Client, userId: string, sele
   return { clubIds, canSend };
 }
 
+/** Single-DM picker scopes come from the same database policy as the send. */
+export async function readEmailProDmAccess(
+  client: Pick<SupabaseClient<Database>, "rpc">,
+  selectedClub: string | null,
+  signal: AbortSignal,
+) {
+  const scopes = await rows(client.rpc("read_my_pro_dm_scopes").abortSignal(signal));
+  const selected = scopes.filter(scope => !selectedClub || scope.club_id === selectedClub);
+  const sendable = selected.filter(scope => scope.can_send);
+  return {
+    clubIds: [...new Set((sendable.length ? sendable : selected).map(scope => scope.club_id))],
+    canSend: sendable.length > 0,
+  };
+}
+
 /** Supabase RLS still decides which role rows and profiles the caller can read. */
 export async function readEmailPickerMembers(client: Client, userId: string, clubIds: readonly string[], signal: AbortSignal) {
   const [clubs, teams, clubRoles, leagues, admins] = await Promise.all([

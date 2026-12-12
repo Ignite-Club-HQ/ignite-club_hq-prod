@@ -5,7 +5,7 @@ import {
   discardPendingInboxPreview,
   settlePendingInboxPreview,
 } from "@/features/messaging/inbox/pendingInboxPreview";
-import { dmBlockMessage, fetchDmBlockReason } from "@/lib/dmBlockReason";
+import { DM_BLOCK_FALLBACK } from "@/lib/dmBlockReason";
 import { resolveChatUploadUrl } from "@/lib/pendingChatUploads";
 import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect, useSyncExternalStore } from "react";
 import { consumePendingChatJump, getLastConsumedPendingChatJumpTs, subscribePendingChatJump, type PendingChatJumpPayload } from "@/lib/pendingChatJump";
@@ -646,16 +646,7 @@ function DirectMessageThread() {
     refetchOnMount: "always",
   });
 
-  const { data: dmBlockReason } = useQuery({
-    queryKey: ["dm-block-reason", otherUserId, user?.id],
-    queryFn: () => fetchDmBlockReason(otherUserId!),
-    enabled: canDM === false && !!otherUserId && authReady && !isIgniteSupportConversation && !useIcpLab,
-    staleTime: 30 * 1000,
-  });
   const canSendDm = canDM === true && !dmAccessError;
-  const dmSendAccessMessage = useIcpLab
-    ? "Direct messages require a shared Pro club or Pro team."
-    : dmBlockMessage(dmBlockReason);
 
   // Memoize query key to prevent ChatMessage memo breaks
   // Canister rows → the app's DM shape. Shared by the first page load and by
@@ -2025,7 +2016,7 @@ function DirectMessageThread() {
 
       {!isIgniteSupportConversation && (dmAccessError || canDM === false) && (
         <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-3 text-center text-sm text-muted-foreground">
-          <p role="status">{dmAccessError ? "Couldn’t verify access to send direct messages." : dmSendAccessMessage}</p>
+          <p role="status">{dmAccessError ? "Couldn’t verify access to send direct messages." : DM_BLOCK_FALLBACK}</p>
           {dmAccessError && <Button size="sm" variant="outline" onClick={() => void refetchDmAccess()}>Try again</Button>}
         </div>
       )}

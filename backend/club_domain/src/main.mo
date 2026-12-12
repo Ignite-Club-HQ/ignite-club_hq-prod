@@ -4218,25 +4218,59 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (nameCleanup.locked()) throw Error.reject("Club access temporarily unavailable");
     if (sender == peer or sender.isAnonymous() or peer.isAnonymous() or removalReceiver.denied(sender) or removalReceiver.denied(peer)) return false;
-    let sx = membershipAliases(sender);
-    let px = membershipAliases(peer);
-    let ix = currentMemberIndex();
     func shareClub(club : Text) : Bool {
+      let ix = currentMemberIndex();
+      let sx = membershipAliases(sender);
+      let px = membershipAliases(peer);
       not isTransferFenced(club) and not isExcluded(sender, club) and not isExcluded(peer, club) and
         sx.any(func p = MembershipIndex.has(ix, p.toText(), club)) and
         px.any(func p = MembershipIndex.has(ix, p.toText(), club)) and
         isMember(sender, club) and isMember(peer, club) and
         profiles.any(func p = p.id == club and p.deleted_at_ms == null)
     };
-    let now = nowMs();
-    if (clubSubscriptions.any(func s =
+    func clubPro(s : Types.ClubSubscription) : Bool {
       (not SubscriptionPolicy.teamOnlyPlan(s.plan) or s.admin_pro_override or s.admin_pro_football_override) and
-      SubscriptionPolicy.premium(?s, now) and shareClub(s.club_id))) return true;
-    teamSubscriptions.any(func raw {
-      if (not teamSubscriptionPremium(raw, now)) return false;
-      let ?club = liveTeamClub(raw.team_id) else return false;
-      shareClub(club) and isOnTeam(sender, raw.team_id) and isOnTeam(peer, raw.team_id)
-    })
+      SubscriptionPolicy.premium(?s, nowMs()) and shareClub(s.club_id)
+    };
+    func teamPro(s : Types.TeamSubscription, club : Text) : Bool {
+      teamSubscriptionPremium(s, nowMs()) and liveTeamClub(s.team_id) == ?club and
+        shareClub(club) and isOnTeam(sender, s.team_id) and isOnTeam(peer, s.team_id)
+    };
+    func allowed(club : Text, team : ?Text, roles : [Text]) : Bool {
+      (roles.any(func r = r == "app_admin") and isAppAdmin(sender)) or
+      acl.roles.any(func grant = grant.club == ?club and ownsMembershipPrincipal(sender, grant.user) and
+        roleEffective(grant.club, grant.team) and (team == null or grant.team == null or grant.team == team) and
+        roles.any(func r = r == grant.role)) or
+      (roles.any(func r = r == "parent") and acl.children.any(func child =
+        membershipAliases(sender).any(func p = isChildGuardian(p, child)) and
+        child.teams.any(func id = teamInClub(id, club) and (team == null or team == ?id))))
+    };
+    let candidates = Map.empty<Text, Bool>();
+    for (sub in clubSubscriptions.values()) if (clubPro(sub)) candidates.add(sub.club_id, true);
+    for (sub in teamSubscriptions.values()) switch (liveTeamClub(sub.team_id)) {
+      case (?club) { if (teamPro(sub, club)) candidates.add(club, true) };
+      case null {};
+    };
+    if (candidates.size() == 0) return false;
+    let ?settingsAuthority = messagingDomainCanister else throw Error.reject("Club DM settings unavailable");
+    let settings : actor {
+      read_pro_dm_settings : shared ([Text]) -> async [(Text, [Text])];
+    } = actor(settingsAuthority.toText());
+    let remaining = candidates.keys();
+    loop {
+      let batch = remaining.take(75).toArray();
+      if (batch.size() == 0) return false;
+      let enabled = await (with timeout = 10) settings.read_pro_dm_settings(batch);
+      if (messagingDomainCanister != ?settingsAuthority or nameCleanup.locked() or
+          removalReceiver.denied(sender) or removalReceiver.denied(peer)) return false;
+      // Membership and billing may have changed while the settings were read.
+      for ((club, roles) in enabled.values()) {
+        if (batch.any(func id = id == club) and (
+          clubSubscriptions.any(func s = s.club_id == club and clubPro(s) and allowed(club, null, roles)) or
+          teamSubscriptions.any(func s = teamPro(s, club) and allowed(club, ?s.team_id, roles))
+        )) return true;
+      };
+    }
   };
 
   // Only the paired messaging service can check a stored thread roster.

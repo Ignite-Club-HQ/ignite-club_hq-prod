@@ -1,5 +1,5 @@
 import { useState, useEffect, Suspense } from "react";
-import { dmBlockMessage, fetchDmBlockReason } from "@/lib/dmBlockReason";
+import { DM_BLOCK_FALLBACK } from "@/lib/dmBlockReason";
 import { useNavigate } from "react-router-dom";
 import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -94,7 +94,6 @@ export default function MemberDetailSheet({
   const navigate = useNavigate();
   const [startingDM, setStartingDM] = useState(false);
   const [canDM, setCanDM] = useState<boolean | null>(null);
-  const [dmReason, setDmReason] = useState<string | null>(null);
   const [manageRolesOpen, setManageRolesOpen] = useState(false);
   // When the parent provides full team context, the new unified dialog handles
   // both adding and removing roles (with confirmations). Otherwise we fall
@@ -123,14 +122,7 @@ export default function MemberDetailSheet({
               return canSendLiveProDm(ctx, Principal.fromText(userId));
             },
           }, { shared: "person" });
-          if (!cancelled) {
-            setCanDM(allowed !== false);
-            if (allowed === false) {
-              fetchDmBlockReason(userId).then((r) => {
-                if (!cancelled) setDmReason(r);
-              });
-            }
-          }
+          if (!cancelled) setCanDM(allowed === true);
         } catch {
           if (!cancelled) setCanDM(false);
         }
@@ -143,17 +135,7 @@ export default function MemberDetailSheet({
       .rpc("can_dm_user", { other_user_id: userId })
       .then(({ data, error }) => {
         if (cancelled) return;
-        if (error) {
-          // Fail open — let the RPC enforce on send
-          setCanDM(true);
-        } else {
-          setCanDM(data === true);
-          if (data !== true) {
-            fetchDmBlockReason(userId).then((r) => {
-              if (!cancelled) setDmReason(r);
-            });
-          }
-        }
+        setCanDM(!error && data === true);
       });
     return () => {
       cancelled = true;
@@ -308,7 +290,7 @@ export default function MemberDetailSheet({
                         </div>
                       </TooltipTrigger>
                       <TooltipContent side="top" className="max-w-[260px] text-xs">
-                        {dmBlockMessage(dmReason)}
+                        {DM_BLOCK_FALLBACK}
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
