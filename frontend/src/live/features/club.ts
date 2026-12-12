@@ -2033,14 +2033,16 @@ export async function requestLiveParentRoleWithChild(
   if ("id" in child) {
     childId = child.id;
   } else {
+    const me = ctx.identity.getPrincipal();
+    // Choose the child name audience before writing. A pending role does not
+    // make its owner eligible for the club key. Never retry an uncertain
+    // shared write as a personal one or submit an unnamed role request.
+    const canUseClubName = await actor.read_has_club_membership(me, clubId);
     const created = await unwrapCandid(actor.create_own_child(), "Add child");
     childId = created.id;
-    const vault = await import("./vault");
-    const me = ctx.identity.getPrincipal();
-    // Prefer the club's shared children key so staff can read the name;
-    // before approval that may be refused, so fall back to a personal key.
-    await vault.registerLiveChildNamePii(ctx, childId, child.name, me, clubId)
-      .catch(() => vault.registerLiveChildNamePii(ctx, childId, child.name, me));
+    const { grantLiveClubChildNameRead, registerLiveChildNamePiiOrThrow } = await import("./vault");
+    await registerLiveChildNamePiiOrThrow(ctx, childId, child.name, me, canUseClubName ? clubId : undefined);
+    if (!canUseClubName) await grantLiveClubChildNameRead(ctx, childId, clubId);
   }
   return unwrapCandid(
     actor.request_parent_role_with_child(clubId, teamId, childId),
