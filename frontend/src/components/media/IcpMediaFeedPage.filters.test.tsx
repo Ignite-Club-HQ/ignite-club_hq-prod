@@ -1,8 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   club: 'winter-cats' as string | null, reads: vi.fn(), pending: [] as any[], posts: [] as any[],
-  comments: vi.fn(), reconcile: vi.fn(), memberTeamIds: ['peanut', 'hawks'],
+  comments: vi.fn(), reconcile: vi.fn(), resolvePhoto: vi.fn(), lightbox: vi.fn(),
+  params: new URLSearchParams(), queryOptions: new Map<string, unknown>(), memberTeamIds: ['peanut', 'hawks'],
 }));
 vi.mock('./pendingGalleryUploads', () => ({ usePendingGalleryUploads: () => state.pending, reconcileGalleryUploads: state.reconcile }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: vi.fn(async () => []) }));
@@ -10,12 +11,17 @@ vi.mock('@/components/EmojiReactions', () => ({ EmojiReactions: () => <span>Reac
 vi.mock('@/components/AlbumCarousel', () => ({ AlbumCarousel: ({ photos }: { photos: { file_url: string }[] }) => <img src={photos[0]?.file_url} alt="Gallery photo" /> }));
 vi.mock('@/hooks/useClubTheme', () => ({ useClubTheme: () => ({ activeClubFilter: state.club }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member' }, profile: null }), useOptionalAuth: () => null }));
-vi.mock('react-router-dom', () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()], useLocation: () => ({ key: 'gallery-test' }) }));
-vi.mock('@/live/mediaDecrypt', () => ({ storedIcpPrincipal: () => 'member' }));
+vi.mock('react-router-dom', () => ({ useSearchParams: () => [state.params, vi.fn()], useLocation: () => ({ key: 'gallery-test' }) }));
+vi.mock('@/live/mediaDecrypt', () => ({
+  storedIcpPrincipal: () => 'member',
+  readCachedIcpBlobObjectUrl: async () => null,
+  resolveIcpBlobObjectUrl: state.resolvePhoto,
+}));
 vi.mock('@tanstack/react-query', async (importOriginal) => ({
   ...await importOriginal<typeof import('@tanstack/react-query')>(),
-  useQuery: (options: { queryKey: string[] }) => {
+  useQuery: (options: { queryKey: string[]; enabled?: boolean; refetchInterval?: number | false }) => {
     state.reads(options.queryKey);
+    state.queryOptions.set(options.queryKey.join(":"), options);
     if (options.queryKey[0] === 'icp-media-post-details') return { data: null, isLoading: true };
     if (options.queryKey[0] === 'icp-gallery-comments') return { data: [], isLoading: true };
     if (['icp-gallery-card', 'icp-gallery-card-assets', 'icp-gallery-linked-post', 'icp-gallery-views'].includes(options.queryKey[0])) return { data: null };
@@ -41,14 +47,63 @@ vi.mock('@/components/ui/drawer', () => ({
 }));
 vi.mock('@/components/media/IcpUploadPhotoSheet', () => ({ IcpUploadPhotoSheet: () => null }));
 vi.mock('@/components/media/MediaHeaderSponsorStrip', () => ({ MediaHeaderSponsorStrip: () => null }));
+vi.mock('@/components/media/MediaSponsorTile', () => ({ MediaSponsorTile: () => null }));
 vi.mock('@/components/MediaCommentSheet', () => ({ MediaCommentSheet: (props: any) => { state.comments(props); return null; } }));
-vi.mock('@/components/PhotoLightbox', () => ({ PhotoLightbox: () => null }));
+vi.mock('@/components/PhotoLightbox', () => ({ PhotoLightbox: (props: unknown) => { state.lightbox(props); return null; } }));
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 vi.mock('@/lib/miniLeaguesFeature', () => ({ MINI_LEAGUES_ENABLED: true }));
 import { IcpMediaFeedPage } from './IcpMediaFeedPage';
 import { acknowledgedGalleryPosts } from './acknowledgedGalleryPosts';
-afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.memberTeamIds = ['peanut', 'hawks']; state.comments.mockClear(); state.reconcile.mockClear(); });
+afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.memberTeamIds = ['peanut', 'hawks']; state.comments.mockClear(); state.reconcile.mockClear(); state.params = new URLSearchParams(); state.resolvePhoto.mockReset(); state.lightbox.mockClear(); state.queryOptions.clear(); vi.unstubAllGlobals(); });
 describe('gallery theme club scope', () => {
+  it('only unlocks the first two posts, a directly opened photo and posts approaching the viewport', async () => {
+    const observers = new Map<Element, IntersectionObserverCallback>();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      observe(element: Element) { observers.set(element, this.callback); }
+      disconnect() {}
+    });
+    const [base] = acknowledgedGalleryPosts([{
+      id: 'local', batchId: 'batch', src: 'blob:local', clubId: 'winter-cats', clubName: 'Winter Cats',
+      teamId: null, scopeName: null, competitionId: null, isVideo: false, assetId: 'photo-0', settled: true,
+      publication: { albumId: null, miniLeagueId: null, eventId: null, caption: null, createdAtMs: 1234 },
+    }], 'member');
+    state.posts = Array.from({ length: 12 }, (_, index) => ({
+      ...base,
+      id: `post-${index}`,
+      representativeAssetId: `photo-${index}`,
+      createdAtMs: 1234 - index,
+      clubId: index === 11 ? 'riverdogs' : 'winter-cats',
+      assets: [{ ...base.assets[0], id: `photo-${index}`, url: '', sourceUrl: `https://photos.example/lazy-${index}`, loading: true }],
+    }));
+    state.params = new URLSearchParams('photo=photo-8');
+    state.resolvePhoto.mockImplementation(async (url: string) => url.replace('https://photos.example/', 'blob:'));
+
+    render(<IcpMediaFeedPage />);
+
+    await waitFor(() => expect(state.resolvePhoto.mock.calls.flat().sort()).toEqual([
+      'https://photos.example/lazy-0', 'https://photos.example/lazy-1', 'https://photos.example/lazy-8',
+    ]));
+    expect(state.lightbox.mock.lastCall?.[0]).toMatchObject({ isOpen: true, currentIndex: 8 });
+    const row = document.querySelector('[data-reading-row="winter-cats:post-2"]')?.firstElementChild;
+    expect(row).toBeTruthy();
+    const setIntersection = (isIntersecting: boolean) => {
+      act(() => observers.get(row!)?.([{ isIntersecting }] as IntersectionObserverEntry[], {} as IntersectionObserver));
+    };
+    const detailsKey = 'icp-media-post-details:member:winter-cats:photo-2';
+    const viewsKey = 'icp-gallery-views:member:winter-cats:photo-2';
+    setIntersection(true);
+    await waitFor(() => expect(state.resolvePhoto).toHaveBeenCalledTimes(4));
+    expect(state.resolvePhoto).toHaveBeenLastCalledWith('https://photos.example/lazy-2');
+    for (const key of [detailsKey, viewsKey]) {
+      expect(state.queryOptions.get(key)).toMatchObject({ enabled: true, refetchInterval: 30_000 });
+    }
+    setIntersection(false);
+    for (const key of [detailsKey, viewsKey]) {
+      expect(state.queryOptions.get(key)).toMatchObject({ enabled: false, refetchInterval: false });
+    }
+  });
+
   it('opens comments on the actual acknowledged asset before canonical feed or details finish', () => {
     state.pending = [{ id:'local', batchId:'batch', src:'blob:local', clubId:'winter-cats', clubName:'Winter Cats', teamId:'peanut', scopeName:'Peanut', competitionId:null, isVideo:false,
       assetId:'published-asset', settled:true, publication:{albumId:null,miniLeagueId:null,eventId:null,caption:null,createdAtMs:1234} }];
