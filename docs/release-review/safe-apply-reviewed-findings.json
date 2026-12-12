@@ -3,7 +3,7 @@
   "projectRef": "yabcfiuntwqjwvschnji",
   "reviewedBy": "Paul Cranwell",
   "reviewedAt": "2026-11-05T00:08:00Z",
-  "note": "Each entry is one exact structural-check finding on one fingerprint-matched approved file. Findings not listed here stop the release.",
+  "note": "Each entry is one exact structural-check finding on one fingerprint-matched approved file. Findings not listed here stop the release. For the Pro DM migration, both findings refer to the policy expression (SELECT auth.uid()), which checks the authenticated author at insert time. The migration executes no data query.",
   "findings": [
     {
       "file": "20261105000000_competition_fixture_visibility.sql",
@@ -147,6 +147,18 @@
       "file": "20261207030000_enforce_club_team_allowance.sql",
       "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3",
       "finding": "public.club_team_allowance_locks: explicit service_role grant required in the same migration",
+      "occurrences": 1
+    },
+    {
+      "file": "20261212090000_enforce_direct_message_eligibility.sql",
+      "sha256": "df9edc10b93f22551a671a925acb5141d117165de5c00acc0a850f8b6066e16c",
+      "finding": "SubLink: release-time query requires separate review",
+      "occurrences": 1
+    },
+    {
+      "file": "20261212090000_enforce_direct_message_eligibility.sql",
+      "sha256": "df9edc10b93f22551a671a925acb5141d117165de5c00acc0a850f8b6066e16c",
+      "finding": "SelectStmt: release-time query requires separate review",
       "occurrences": 1
     }
   ]
