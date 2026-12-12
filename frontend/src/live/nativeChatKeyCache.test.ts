@@ -432,7 +432,58 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   expect(threadDerivation).toHaveBeenCalledTimes(4);
 });
 
-it('reuses a legacy DM key after restart and denies a blocked DM without another derivation', async () => {
+it.each(['ios', 'android'])('extends only the DEV DM cache and still checks access on %s', async platform => {
+  mock.platform = platform;
+  const dayMs = 24 * 60 * 60 * 1000;
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+  const initial = await fixture();
+  const { authority, input, publicKey, paid } = await installRelay(initial, 'dm');
+  const thread = await installRelay(initial, 'thread');
+  const authorize = vi.fn().mockResolvedValue(undefined);
+  const service: DmKeyService = {
+    get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: publicKey.publicKeyBytes() }),
+  };
+  const sender = initial.identity.getPrincipal().toText();
+  const open = async (ctx: FeatureBackendContext) => {
+    const { nativeChatKeyCache } = await import('./nativeChatKeyCache');
+    const { VetKeysDmSession } = await import('./privateChat/vetkeysDmSession');
+    const cache = nativeChatKeyCache(ctx)!;
+    return { cache, session: new VetKeysDmSession(authority, sender, service, { cache, authorize }) };
+  };
+  const { cache, session } = await open(initial);
+  await cache.save('thread', thread.input, thread.verified);
+  const body = await session.encrypt(scopeId, 'message', encoder.encode('DEV DM history'));
+  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(2));
+  expect(paid).toHaveBeenCalledOnce();
+
+  clock.mockReturnValue(start + 31 * dayMs);
+  vi.resetModules();
+  const returning = await open(await fixture());
+  const read = () => returning.session.decrypt(scopeId, 'message', sender, body);
+  expect(new TextDecoder().decode(await read())).toBe('DEV DM history');
+  expect(authorize).toHaveBeenCalledExactlyOnceWith(scopeId);
+  expect(await returning.cache.restore('thread', thread.input, async () => thread.publicKey, authorize)).toBeUndefined();
+  returning.session.invalidate(scopeId);
+  authorize.mockRejectedValueOnce(new Error('DM access denied'));
+  await expect(read()).rejects.toThrow('DM access denied');
+  expect(paid).toHaveBeenCalledOnce();
+
+  clock.mockReturnValue(start + 60 * dayMs);
+  const expired = await open(await fixture());
+  await expired.session.decrypt(scopeId, 'message', sender, body);
+  expect(paid).toHaveBeenCalledTimes(2);
+  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(1));
+  const { retirePrivateProfileSession } = await import('./privateProfileSession');
+  retirePrivateProfileSession();
+  expect(pendingRows(dev.environment)).toBeUndefined();
+  const signedInAgain = await open(await fixture());
+  await expect(signedInAgain.cache.restore('dm', input, async () => publicKey, authorize)).resolves.toBeUndefined();
+});
+
+it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy at 30 days', async () => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
   vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
   const initial = await fixture(prod);
   const { authority, publicKey, paid } = await installRelay(initial, 'dm');
@@ -459,6 +510,10 @@ it('reuses a legacy DM key after restart and denies a blocked DM without another
   authorize.mockRejectedValue(new Error('DM access denied'));
   await expect(session.decrypt(scopeId, 'message', sender, ciphertext)).rejects.toThrow('DM access denied');
   expect(paid).toHaveBeenCalledOnce();
+  clock.mockReturnValue(start + 30 * 24 * 60 * 60 * 1000);
+  const expired = nativeChatKeyCache(await fixture(prod))!;
+  const input = encoder.encode(`${authority.toText()}\u001f${scopeId}`);
+  await expect(expired.restore('dm', input, async () => publicKey, authorize)).resolves.toBeUndefined();
 });
 
 it('isolates saved keys by purpose, group, account, deployment and explicit sign-out', async () => {

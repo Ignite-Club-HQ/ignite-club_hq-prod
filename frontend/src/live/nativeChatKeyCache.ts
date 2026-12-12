@@ -7,7 +7,9 @@ import { nativeChatCacheGeneration, nativeChatVaultScope, serializeChatVault, wi
 
 const encoder = new TextEncoder();
 const capacity = 64;
-const lifetimeMs = 30 * 24 * 60 * 60 * 1000;
+const dayMs = 24 * 60 * 60 * 1000;
+const defaultLifetimeMs = 30 * dayMs;
+const devDmLifetimeMs = 60 * dayMs;
 const wrapBytes = 12 + 48 + 16;
 type Entry = { slot: string; expiresAt: number; wrap: string };
 type Vault = { reset: string; owner: string; rows: Entry[] };
@@ -139,6 +141,7 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         wrap.set(iv);
         wrap.set(new Uint8Array(ciphertext), iv.length);
         current.rows = current.rows.filter(row => row.slot !== slot).slice(-(capacity - 1));
+        const lifetimeMs = kind === 'dm' && store.environment === 'opencloud-dev' ? devDmLifetimeMs : defaultLifetimeMs;
         current.rows.push({ slot, wrap: encode(wrap), expiresAt: Date.now() + lifetimeMs });
         localStorage.setItem(store.wraps, JSON.stringify(current));
       } catch { /* The live key is already available to the current session. */ }
