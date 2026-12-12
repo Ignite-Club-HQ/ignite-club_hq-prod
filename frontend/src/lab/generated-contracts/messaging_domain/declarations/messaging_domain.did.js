@@ -512,6 +512,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'can_dm_user' : IDL.Func([IDL.Principal], [IDL.Bool], ['query']),
+    'can_send_pro_dm' : IDL.Func([IDL.Principal], [IDL.Bool], []),
     'cancel_account_dm_schedule' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],

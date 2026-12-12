@@ -681,7 +681,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
               ? groupStep === 1
                 ? "Choose who's in the group"
                 : `${selectedUsers.length} ${selectedUsers.length === 1 ? "member" : "members"} selected`
-              : "Select one person"}
+              : isIcpMessaging ? "Select someone from a shared Pro club or Pro team" : "Select one person"}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
 

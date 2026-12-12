@@ -15,6 +15,7 @@ import { idlFactory as piiIdl } from "../src/lab/bindings/pii_access_control/dec
 import { idlFactory as clubIdl } from "../src/lab/bindings/club_domain/declarations/club_domain.did.js";
 import { idlFactory as competitionIdl } from "../src/lab/bindings/competition_domain/declarations/competition_domain.did.js";
 import { idlFactory as eventsIdl } from "../src/lab/bindings/events_domain/declarations/events_domain.did.js";
+import { bronzeClubSubscription } from "./replica-club-subscriptions.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = process.env.IGNITE_MOC ?? "moc";
@@ -69,7 +70,12 @@ async function run() {
     source.replaceAll(originalPins[index], id.toText()), readFileSync(pins, "utf8"));
   writeFileSync(pins, prod ? substitute.replaceAll("eslcn-laaaa-aaac5-aaehq-cai", queueId.toText())
     .replaceAll("fndr2-iyaaa-aaac5-aaeda-cai", clubAuthorityId.toText())
+    .replaceAll("ggvhz-oaaaa-aaac5-aaejq-cai", identityId.toText())
     .replaceAll("ehmta-kiaaa-aaac5-aaeea-cai", competitionAuthorityId.toText()) : substitute);
+  if (!prod) {
+    const domains = join(work, "shared", "OpenCloudDmAuthorities.mo");
+    writeFileSync(domains, readFileSync(domains, "utf8").replaceAll("him2v-zqaaa-aaac5-aadta-cai", identityId.toText()));
+  }
 
   const mock = join(work, "admission.mo");
   writeFileSync(mock, `
@@ -164,6 +170,11 @@ async function run() {
         if (caller.toText() != "${messagingId.toText()}" or subjects.size() != 2 or subjects[0] == subjects[1]) return #Err("Invalid DM eligibility batch");
         eligibilityBatches += 1;
         #Ok(subjects.map(eligibility))
+      };
+      public shared ({ caller }) func read_pro_dm_entitlement(sender : Principal, peer : Principal) : async Bool {
+        let a = Principal.fromText("${alice.toText()}");
+        let b = Principal.fromText("${bob.toText()}");
+        not ${prod} and caller.toText() == "${messagingId.toText()}" and ((sender == a and peer == b) or (sender == b and peer == a))
       };
       public query func eligibility_batch_count() : async Nat { eligibilityBatches };
     };
@@ -308,6 +319,11 @@ async function run() {
     assert.deepEqual(allowedAdmins[0]?.map(id => id.toText()), [alice.toText()]);
     assert.deepEqual(await as(competition, unknownId).read_thread_encryption_admins(competitionId, bob), []);
 
+    ok(await as(club, governor).add_role_grant(bob, clubId, "player", []));
+    assert.equal(await as(chat, alice).can_send_pro_dm(bob), false);
+    denied(await as(chat, alice).get_or_create_dm(bob));
+    const subscription = bronzeClubSubscription(clubId);
+    ok(await as(club, governor).save_club_subscription(subscription));
     const oldDm = ok(await as(chat, alice).get_or_create_dm(bob)).id;
     await as(fixture, governor).fixture_seed_retired_dm(oldDm, alice);
     assert.equal(await fixture.fixture_retired_dm_rows(), 3n);
@@ -345,6 +361,13 @@ async function run() {
     assert.equal(stored.sequence, receipt.sequence);
     assert.equal(decoder.decode(await (await keyFor(bob)).decryptMessage(Uint8Array.from(stored.envelope.ciphertext), domain, aad)), message);
     assert.equal(ok(await as(chat, bob).read_my_vetkeys_dm_inbox(100))[0].conversation_id, conversation);
+    ok(await as(club, governor).save_club_subscription({ ...subscription, expires_at_ms: [0n] }));
+    const afterDowngrade = await as(chat, alice).send_dm_vetkeys(conversation, {
+      version: 1n, message_id: "after-downgrade", ciphertext,
+    });
+    assert.match(afterDowngrade.Err, /shared Pro/);
+    assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), true);
+    assert.equal(ok(await as(chat, bob).read_dm_vetkeys(conversation, { latest: null }, 32n)).records.length, 1);
     ok(await as(chat, bob).block_user(alice));
     assert.equal(await as(chat, alice).read_dm_vetkey_access(conversation), false);
     assert.equal(await as(chat, bob).read_dm_vetkey_access(conversation), false);

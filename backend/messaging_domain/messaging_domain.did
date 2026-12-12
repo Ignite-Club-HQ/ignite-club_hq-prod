@@ -342,6 +342,7 @@ type Main =
        Ok: BroadcastResult;
      });
    can_dm_user: (other: principal) -> (bool) query;
+   can_send_pro_dm: (other: principal) -> (bool);
    cancel_account_dm_schedule: (id: text, message: text) ->
     (variant {
        Err: text;

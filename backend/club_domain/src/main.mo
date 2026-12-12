@@ -4204,6 +4204,41 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  // Direct conversations are account-scoped, so either messaging group in
+  // this environment may ask its peers for a shared, current Pro entitlement.
+  public shared ({ caller }) func read_pro_dm_entitlement(sender : Principal, peer : Principal) : async Bool {
+    let here = Principal.fromActor(this);
+    let domains = OpenCloudDmAuthorities.dmClubDomains(caller);
+    if (domains.size() == 0) {
+      if (caller.isAnonymous() or messagingDomainCanister != ?caller) throw Error.reject("Trusted messaging authority required");
+    } else {
+      let identity = if (OpenCloudDmAuthorities.isProdMessaging(caller)) OpenCloudDmAuthorities.prodIdentity() else DevDmAuthorities.identity();
+      if (not domains.any(func domain = domain == here) or accountAdmissionAuthority != ?identity)
+        throw Error.reject("Trusted messaging authority required");
+    };
+    if (nameCleanup.locked()) throw Error.reject("Club access temporarily unavailable");
+    if (sender == peer or sender.isAnonymous() or peer.isAnonymous() or removalReceiver.denied(sender) or removalReceiver.denied(peer)) return false;
+    let sx = membershipAliases(sender);
+    let px = membershipAliases(peer);
+    let ix = currentMemberIndex();
+    func shareClub(club : Text) : Bool {
+      not isTransferFenced(club) and not isExcluded(sender, club) and not isExcluded(peer, club) and
+        sx.any(func p = MembershipIndex.has(ix, p.toText(), club)) and
+        px.any(func p = MembershipIndex.has(ix, p.toText(), club)) and
+        isMember(sender, club) and isMember(peer, club) and
+        profiles.any(func p = p.id == club and p.deleted_at_ms == null)
+    };
+    let now = nowMs();
+    if (clubSubscriptions.any(func s =
+      (not SubscriptionPolicy.teamOnlyPlan(s.plan) or s.admin_pro_override or s.admin_pro_football_override) and
+      SubscriptionPolicy.premium(?s, now) and shareClub(s.club_id))) return true;
+    teamSubscriptions.any(func raw {
+      if (not teamSubscriptionPremium(raw, now)) return false;
+      let ?club = liveTeamClub(raw.team_id) else return false;
+      shareClub(club) and isOnTeam(sender, raw.team_id) and isOnTeam(peer, raw.team_id)
+    })
+  };
+
   // Only the paired messaging service can check a stored thread roster.
   public shared ({ caller }) func read_thread_encryption_members(club : Text, team : ?Text, adminThreadOwner : ?Principal, candidates : [Principal]) : async ?[Principal] {
     let here = Principal.fromActor(this);
@@ -8298,7 +8333,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?id) {
         if (not teams.any(func(t) = t.id == id and t.club_id == club_id and t.deleted_at_ms == null)) return #Err("Team does not belong to club");
         switch (teamSubscriptions.find(func(s) = s.team_id == id)) {
-          case (?raw) { let s = effectiveTeamSub(raw); teamPro := s.is_pro or s.is_pro_football or s.admin_pro_override or s.admin_pro_football_override or (s.is_trial and (switch (s.trial_ends_at_ms) { case (?end) end > now; case null false })) };
+          case (?raw) { teamPro := teamSubscriptionPremium(raw, now) };
           case null {}
         }
       }; case null {}
@@ -8812,6 +8847,12 @@ persistent actor class Main(governorInit : Principal) = this {
       case (?exp) { if (exp < nowMs()) { { s with is_pro = false; is_pro_football = false } } else s };
       case null s;
     }
+  };
+
+  func teamSubscriptionPremium(raw : Types.TeamSubscription, now : Nat64) : Bool {
+    let s = effectiveTeamSub(raw);
+    s.is_pro or s.is_pro_football or s.admin_pro_override or s.admin_pro_football_override or
+      (s.is_trial and (switch (s.trial_ends_at_ms) { case (?end) end > now; case null false }))
   };
 
   // Club subscriptions carry their own expiry (paid or promo-granted); reads

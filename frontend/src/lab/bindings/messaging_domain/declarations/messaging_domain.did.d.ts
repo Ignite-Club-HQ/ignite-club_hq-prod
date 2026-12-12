@@ -221,6 +221,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
+  'can_send_pro_dm' : ActorMethod<[Principal], boolean>,
   'cancel_account_dm_schedule' : ActorMethod<
     [string, string],
     { 'Ok' : null } |

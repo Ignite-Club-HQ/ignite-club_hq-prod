@@ -2095,6 +2095,7 @@ type Main =
        Err: text;
        Ok: Receipt__1;
      });
+   read_pro_dm_entitlement: (sender: principal, peer: principal) -> (bool);
    read_profile_candidates: (club_id: text, cursor: opt Cursor) ->
     (variant {
        Err: text;

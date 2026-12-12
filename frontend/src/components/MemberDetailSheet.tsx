@@ -119,8 +119,8 @@ export default function MemberDetailSheet({
           const allowed = await withFeatureBackend("messaging", {
             supabase: async () => true,
             icp: async (ctx) => {
-              const { canLiveDmUser } = await import("@/live/features/messaging");
-              return canLiveDmUser(ctx, Principal.fromText(userId));
+              const { canSendLiveProDm } = await import("@/live/features/messaging");
+              return canSendLiveProDm(ctx, Principal.fromText(userId));
             },
           }, { shared: "person" });
           if (!cancelled) {
@@ -132,8 +132,7 @@ export default function MemberDetailSheet({
             }
           }
         } catch {
-          // Fail open — the canister enforces can_dm_user on send either way.
-          if (!cancelled) setCanDM(true);
+          if (!cancelled) setCanDM(false);
         }
       })();
       return () => {

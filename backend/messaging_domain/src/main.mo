@@ -224,6 +224,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Typed view of the club_domain queries this canister needs. Fail-closed
   // while the club_domain canister id is unset (set_club_domain_canister).
   type ClubDomainRef = actor {
+    read_pro_dm_entitlement : shared (Principal, Principal) -> async Bool;
     is_app_admin : shared query (Principal) -> async Bool;
     read_account_is_app_admin : shared (Principal) -> async Bool;
     list_club_admins : shared query (Text) -> async [Principal];
@@ -2070,7 +2071,16 @@ persistent actor class Main(governorInit : Principal) = this {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     await* requireChatAccess(caller, conversation_id);
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
-    if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and inferConversationKind(c) == "direct")) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
+    switch (conversations.find(func c = c.id == conversation_id and inferConversationKind(c) == "direct")) {
+      case (?conversation) {
+        if (dmPiiAuthority != null) return #Err("DM requires vetKeys ciphertext; plaintext was not stored");
+        switch (await* directWriteDenial(caller, conversation)) {
+          case (?reason) return #Err(reason);
+          case null {};
+        };
+      };
+      case null {};
+    };
     // The broadcast conversation is open-read, so the check above passes for
     // every signed-in member; only platform admins (club_domain's app_admin
     // grant) may post to it.
@@ -2922,6 +2932,64 @@ persistent actor class Main(governorInit : Principal) = this {
     if (caller.equal(other)) return false;
     if (isBlockedPair(caller, other)) return false;
     sharesClub(caller, other)
+  };
+
+  transient let PRO_DM_REQUIRED = "Direct messages require a shared Pro club or Pro team";
+  transient let PRO_DM_UNAVAILABLE = "Direct message plan access could not be verified";
+
+  func proDmDenial(sender : Principal, peer : Principal) : async* ?Text {
+    func allowedPair() : Bool {
+      sender != peer and not sender.isAnonymous() and not peer.isAnonymous() and
+        not removalReceiver.denied(sender) and not removalReceiver.denied(peer) and not isBlockedPair(sender, peer)
+    };
+    if (not allowedPair()) return ?"Direct message access denied";
+    let configured = clubDomainCanister;
+    let pinned = OpenCloudDmAuthorities.dmClubDomains(Principal.fromActor(this));
+    let authorities = switch (configured) {
+      case (?local) {
+        if (pinned.size() == 0 or pinned.any(func p = p == local)) {
+          [local].concat(pinned.filter(func p = p != local))
+        } else pinned
+      };
+      case null pinned;
+    };
+    var unavailable = authorities.size() == 0;
+    for (authority in authorities.values()) {
+      let club : ClubDomainRef = actor (authority.toText());
+      let eligible = try { await (with timeout = 10) club.read_pro_dm_entitlement(sender, peer) }
+        catch (_) { unavailable := true; false };
+      if (not allowedPair() or configured != clubDomainCanister) return ?"Direct message access changed";
+      if (eligible) return null;
+    };
+    if (unavailable) ?PRO_DM_UNAVAILABLE else ?PRO_DM_REQUIRED
+  };
+
+  func directWriteDenial(sender : Principal, opening : Types.Conversation) : async* ?Text {
+    let ?peer = opening.participants.find(func p = p != sender) else return ?"Direct message peer unavailable";
+    if (opening.participants.size() != 2 or not opening.participants.any(func p = p == sender))
+      return ?"Direct message access denied";
+    switch (await* proDmDenial(sender, peer)) {
+      case (?reason) return ?reason;
+      case null {};
+    };
+    let ?current = conversations.find(func c = c.id == opening.id) else return ?"Direct message access changed";
+    if (current.participants != opening.participants or inferConversationKind(current) != "direct" or convFenced(current.id))
+      return ?"Direct message access changed";
+    if (dmPiiAuthority != null and (retainedProdDm(current.id) or dmPair(sender, current.id) == null))
+      return ?"Direct message access changed";
+    null
+  };
+
+  public shared ({ caller }) func can_send_pro_dm(other : Principal) : async Bool {
+    if (caller.isAnonymous() or other.isAnonymous() or caller == other) return false;
+    await admitAccount(caller);
+    switch (await* proDmDenial(caller, other)) {
+      case null true;
+      case (?reason) {
+        if (reason == PRO_DM_UNAVAILABLE) throw Error.reject(reason);
+        false
+      };
+    }
   };
 
   public shared ({ caller }) func set_dm_attachments_disabled(user : Principal, disabled : Bool) : async { #Ok; #Err : Text } {
@@ -4091,6 +4159,10 @@ persistent actor class Main(governorInit : Principal) = this {
       if (removalReceiver.denied(caller) or removalReceiver.denied(other)) return #Err("Account access changed");
     };
     if (isBlockedPair(caller, other)) return #Err("Direct message blocked");
+    switch (await* proDmDenial(caller, other)) {
+      case (?reason) return #Err(reason);
+      case null {};
+    };
     let aText = Principal.toText(caller);
     let bText = Principal.toText(other);
     let (loP, hiP) = if (aText < bText) { (caller, other) } else { (other, caller) };
@@ -4185,6 +4257,15 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not canAccessConversation(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (dmPiiAuthority != null and conversations.any(func c = c.id == conversation_id and c.club_id == "dm" and c.team_id == null))
       return #Err("Encrypted DMs cannot be scheduled");
+    switch (conversations.find(func c = c.id == conversation_id and inferConversationKind(c) == "direct")) {
+      case (?conversation) {
+        switch (await* directWriteDenial(caller, conversation)) {
+          case (?reason) return #Err(reason);
+          case null {};
+        };
+      };
+      case null {};
+    };
     if (encryptedSharedThread(conversation_id)) return #Err("Use the encrypted schedule workflow");
     if (not validBody(body)) return #Err("Invalid message body");
     if (scheduledMessages.filter(func(r) = r.conversation_id == conversation_id).size() >= SCHEDULED_MESSAGE_LIMIT_PER_CONVERSATION) {
@@ -7626,14 +7707,28 @@ persistent actor class Main(governorInit : Principal) = this {
           };
           case null {};
         };
-        if (envelope.version >= 3) {
+        let audience = if (envelope.version >= 3) {
           if (not dmAccountEncryption) return #Err("DM account encryption is disabled");
           let signIn = envelope.version == 4;
           let ?recipients = await* dmAccountRecipients(caller, id, conversation, signIn) else return #Err("DM audience unavailable");
-          let ?state = dm_account_audiences.get(dmAudienceKey(id, signIn)) else return #Err("DM audience unavailable");
-          let plan = DmAccountAudience.plan(?state, recipients);
-          if (plan.current == null or VetKeysDmEnvelope.accountEpoch(envelope) != plan.current) return #Err("DM audience changed; encrypt again");
-        } else if (dmAccountEncryption) return #Err("Account-encrypted DM required");
+          ?(signIn, recipients)
+        } else {
+          if (dmAccountEncryption) return #Err("Account-encrypted DM required");
+          null
+        };
+        switch (await* directWriteDenial(caller, conversation)) {
+          case (?reason) return #Err(reason);
+          case null {};
+        };
+        switch (audience) {
+          case (?(signIn, recipients)) {
+            if (not dmAccountEncryption) return #Err("DM account encryption is disabled");
+            let ?state = dm_account_audiences.get(dmAudienceKey(id, signIn)) else return #Err("DM audience unavailable");
+            let plan = DmAccountAudience.plan(?state, recipients);
+            if (plan.current == null or VetKeysDmEnvelope.accountEpoch(envelope) != plan.current) return #Err("DM audience changed; encrypt again");
+          };
+          case null { if (dmAccountEncryption) return #Err("Account-encrypted DM required") };
+        };
         if (not mayCommit()) return #Err("Scheduled DM was cancelled");
         vetkeys_dm_audiences.add(id, conversation.participants);
         let thread = switch (vetkeys_dm_threads.get(id)) {
@@ -7740,6 +7835,10 @@ persistent actor class Main(governorInit : Principal) = this {
       let conversation = await* authorizeVetKeysDm(caller, id);
       let signIn = envelope.version == 4;
       let ?recipients = await* dmAccountRecipients(caller, id, conversation, signIn) else return #Err("DM audience unavailable");
+      switch (await* directWriteDenial(caller, conversation)) {
+        case (?reason) return #Err(reason);
+        case null {};
+      };
       let planned = DmAccountAudience.plan(dm_account_audiences.get(dmAudienceKey(id, signIn)), recipients);
       let thread = dm_account_jobs.get(id) ?? Map.empty<Text, DmAccountSchedule.Job>();
       let job_key = DmAccountSchedule.key(caller, envelope.message_id);

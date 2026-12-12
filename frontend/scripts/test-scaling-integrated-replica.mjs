@@ -12,6 +12,7 @@ import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarati
 import { idlFactory as queueIdl } from '../src/lab/bindings/notification_queue/declarations/notification_queue.did.js';
 import { idlFactory as messageIdl } from '../src/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { deliverPushItem } from '../../scripts/icp-push-batch.mjs';
+import { bronzeClubSubscription } from './replica-club-subscriptions.mjs';
 const p = n => Principal.fromUint8Array(new Uint8Array([n, 1]));
 const governor = p(1), removed = p(2), retained = p(3), worker = p(4), stranger = p(5);
 const ok = r => { assert.ok('Ok' in r, String(r.Err)); return r.Ok; };
@@ -80,7 +81,9 @@ try {
     messaging.actor.setPrincipal(removed);
     const beforeMessage = ok(await messaging.actor.send_message(conversation.id, 'before removal', 'before-removal', [], []));
     const scheduled = ok(await messaging.actor.register_scheduled_message(conversation.id, 'scheduled before removal', 9999999999999n));
+    ok(await club.actor.save_club_subscription(bronzeClubSubscription(id)));
     const dm = ok(await messaging.actor.get_or_create_dm(retained));
+    const dmMessage = ok(await messaging.actor.send_message(dm.id, 'DM before removal', 'dm-control', [], []));
     // Competition audience is not membership in its host club.
     messaging.actor.setPrincipal(governor);
     const competition = ok(await messaging.actor.create_group_with_roles(id, [], 'Competition officials', 'competition', [[governor, 'admin'], [removed, 'member']]));
@@ -100,7 +103,7 @@ try {
     queue.actor.setPrincipal(worker);
     const claimed = ok(await queue.actor.claim(100000n, 50)); assert.equal(claimed.length, 4);
     for (const row of claimed) assert.equal(ok(await queue.actor.authorize_delivery(row.id, row.idempotency_key)), true);
-    groups.push({ id, club, queue, messaging, pii, blob, read, upload, pendingUpload, claimed, conversation, beforeMessage, scheduled, dm, competition });
+    groups.push({ id, club, queue, messaging, pii, blob, read, upload, pendingUpload, claimed, conversation, beforeMessage, scheduled, dm, dmMessage, competition });
   }
   const [a, b] = groups;
   a.club.actor.setPrincipal(governor); ok(await a.club.actor.remove_member(a.id, removed));
@@ -120,14 +123,14 @@ try {
     await deniedMutation(() => actor.toggle_reaction(group.beforeMessage.id, 'x'));
     await deniedMutation(() => actor.update_message(group.beforeMessage.id, 'blocked edit'));
     await deniedMutation(() => actor.forward_message(group.beforeMessage.id, group.dm.id));
-    const dmMessage = ok(await actor.send_message(group.dm.id, 'DM still works', 'dm-control', [], []));
-    await deniedMutation(() => actor.forward_message(dmMessage.id, group.conversation.id));
+    await deniedMutation(() => actor.send_message(group.dm.id, 'DM after removal', 'dm-revoked', [], []));
+    await deniedMutation(() => actor.forward_message(group.dmMessage.id, group.conversation.id));
     await deniedMutation(() => actor.register_scheduled_message(group.conversation.id, 'blocked schedule', 9999999999999n));
     await deniedMutation(() => actor.replay_scheduled_message(group.scheduled.id));
     await deniedMutation(() => actor.ensure_club_admin_thread(group.id, removed));
     await deniedMutation(() => actor.create_conversation(group.id, [], [removed, retained]));
     assert.equal(ok(await actor.recent_conversations(removed, 100)).some(c => c.conversation_id === group.conversation.id), false);
-    assert.equal(ok(await actor.list_messages_page(group.dm.id, [], 10)).messages.some(m => m.id === dmMessage.id), true);
+    assert.equal(ok(await actor.list_messages_page(group.dm.id, [], 10)).messages.some(m => m.id === group.dmMessage.id), true);
     const competitionMessage = ok(await actor.send_message(group.competition.conversation_id, 'competition still works', 'competition-control', [], []));
     assert.equal(ok(await actor.list_messages_page(group.competition.conversation_id, [], 10)).messages.some(m => m.id === competitionMessage.id), true);
     actor.setPrincipal(group.queue.canisterId);
