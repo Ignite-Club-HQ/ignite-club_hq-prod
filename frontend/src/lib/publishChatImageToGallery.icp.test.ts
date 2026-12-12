@@ -81,13 +81,13 @@ describe("publishChatImageToGallery (ICP)", () => {
 
     expect(result.alreadyPublished).toBe(false);
     expect(result.photoId).toBe("asset-1");
-    expect(secure.copy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ assetId: "asset-1", clubId: "c1", teamId: "t1" }));
+    expect(secure.copy).not.toHaveBeenCalled();
 
     expect(state.registered).toHaveLength(1);
     expect(state.registered[0]).toMatchObject({
       clubId: "c1",
       kind: "photo",
-      storagePath: expect.stringMatching(/^clubs\/c1\/gallery\/chat-/),
+      storagePath: expect.stringMatching(/^clubs\/c1\/teams\/t1\/gallery\/chat-/),
       blobRef: { canister: "gallery-store", path: "gallery-copy", content_hash: "encrypted-hash" },
     });
     expect(secure.unlock).toHaveBeenCalledWith(BLOB_URL);

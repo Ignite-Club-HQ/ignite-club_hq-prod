@@ -2,13 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ allowance: vi.fn(), usage: vi.fn() }));
 vi.mock('./domains', () => ({ connectLiveClubDomain: async () => ({ actor: { get_media_allowance: mocks.allowance } }) }));
 vi.mock('./blobStoreUpload', () => ({ getLiveClubMediaUsage: mocks.usage }));
-import { assertPhotoAllowance, checkLivePhotoUpload, photoScopeForPath, readLivePhotoAllowance } from './mediaPhotoAllowance';
+import { assertPhotoAllowance, checkLivePhotoUpload, photoScopeForPath, teamGalleryPath, readLivePhotoAllowance } from './mediaPhotoAllowance';
 import type { FeatureBackendContext } from './featureRouter';
 const ctx = { target: { alias: 'owning-group' }, identity: {} } as FeatureBackendContext;
 const media = (gallery: number, chat: number) => Object.fromEntries([
   ['gallery_photo', gallery], ['chat_photo', chat],
 ].map(([category, count]) => [category, { category: String(category), count: Number(count), bytes: 0, countLimit: 10, bytesLimit: null }]));
 beforeEach(() => { vi.resetAllMocks(); mocks.allowance.mockResolvedValue({ Ok: { premium: false } }); mocks.usage.mockResolvedValue(media(9, 9)); });
+it('binds a team gallery upload to the selected team quota', () => {
+  expect(photoScopeForPath(teamGalleryPath('club', 'team', 'photo.jpg'))).toEqual({
+    clubId: 'club', teamId: 'team', category: 'gallery_photo',
+  });
+});
+
 describe('email-equivalent photo admission', () => {
   it.each(['gallery_photo', 'chat_photo'] as const)('allows the tenth %s and refuses the eleventh', category => {
     expect(() => assertPhotoAllowance(false, media(9, 9), category)).not.toThrow();

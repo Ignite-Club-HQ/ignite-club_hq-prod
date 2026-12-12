@@ -1,3 +1,4 @@
+import { hasActiveMediaSubscription } from "@/lib/subscriptionPlans";
 import { useState, useMemo, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -181,16 +182,23 @@ export default function CreateGroupDialog({
       if (!clubInfo?.clubId) return false;
       const lookup = await import("@/lib/icpClubTeamLookup");
       if (lookup.isIcpSession()) {
-        const ctx = await lookup.icpCtx();
-        const { isLiveClubPro } = await import("@/live/features/club");
-        return isLiveClubPro(ctx, clubInfo.clubId).catch(() => false);
+        const clubId = clubInfo.clubId;
+        return withFeatureBackend("membership", {
+          supabase: async () => false,
+          icp: async ctx => {
+            const { connectLiveClubDomain } = await import("@/live/domains");
+            const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+            const allowance = await actor.get_media_allowance(clubId, []);
+            return "Ok" in allowance && allowance.Ok.premium && !allowance.Ok.team_scoped;
+          },
+        }, { clubId });
       }
       const { data } = await supabase
         .from("club_subscriptions")
-        .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override")
+        .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at, is_trial, trial_ends_at")
         .eq("club_id", clubInfo.clubId)
         .maybeSingle();
-      return !!(data?.is_pro || data?.is_pro_football || data?.admin_pro_override || data?.admin_pro_football_override);
+      return hasActiveMediaSubscription(data);
     },
     enabled: isOpen && !!clubInfo?.clubId,
   });
@@ -467,6 +475,7 @@ export default function CreateGroupDialog({
         const icpTeamId = teamId || selectedTeamId || null;
         const icpClubId = clubId || clubInfo?.clubId || null;
         if (!icpClubId) throw new Error("Please pick a club or team");
+        if (!icpTeamId && !clubHasPro) throw new Error("Club-wide groups require an Ignite Pro subscription");
         await withFeatureBackend("messaging", {
           supabase: async () => {
             throw new Error("unreachable");

@@ -1316,7 +1316,7 @@ function ReviewStep({
           <div className="flex-1 min-w-0">
             <p className="text-sm font-semibold">Try Ignite Pro free for 30 days</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Unlock sponsors, branding, unlimited storage and more. Cancel anytime — no charge for 30 days.
+              Unlock sponsors, branding, 3 GB of shared media storage and more. Cancel anytime — no charge for 30 days.
             </p>
           </div>
           <ArrowRight className="h-4 w-4 text-primary shrink-0 mt-1" />

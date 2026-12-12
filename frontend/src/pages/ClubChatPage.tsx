@@ -1,5 +1,5 @@
 import { chatSendFailureReason } from "@/lib/chatSendFailure";
-import { isClubSubscriptionActive } from "@/lib/proEntitlement";
+import { hasActiveMediaSubscription } from "@/lib/subscriptionPlans";
 import { prefetchMessagePolls } from "@/lib/pollReadRepository";
 import { useRealtimeReactionSync } from "@/hooks/useRealtimeReactionSync";
 import { confirmPendingSend } from "@/lib/pendingSendKeeper";
@@ -477,6 +477,8 @@ export default function ClubChatPage() {
               admin_pro_override: row.admin_pro_override,
               admin_pro_football_override: row.admin_pro_football_override,
               expires_at: row.expires_at_ms.length ? new Date(Number(row.expires_at_ms[0])).toISOString() : null,
+              is_trial: row.is_trial,
+              trial_ends_at: row.trial_ends_at_ms.length ? new Date(Number(row.trial_ends_at_ms[0])).toISOString() : null,
             };
           },
         }, { clubId: clubId! });
@@ -484,7 +486,7 @@ export default function ClubChatPage() {
 
       const { data } = await supabase
         .from("club_subscriptions")
-        .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at")
+        .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override, expires_at, is_trial, trial_ends_at")
         .eq("club_id", clubId!)
         .maybeSingle();
       return data;
@@ -493,13 +495,7 @@ export default function ClubChatPage() {
     staleTime: 5 * 60 * 1000,
   });
 
-  // Club chat only accessible with club-level Pro subscription (not team-level Pro)
-  const hasClubProAccess = clubSubscription && 
-    isClubSubscriptionActive(clubSubscription);
-
-  // Pro feature check: club messaging requires club-level Pro (NOT team-level Pro)
-  // Note: app_admin and club_admin can still access for admin/support purposes, but the club must have Pro
-  const canAccessClubChat = hasClubProAccess || club?.is_pro;
+  const canAccessClubChat = hasActiveMediaSubscription(clubSubscription);
 
   // Force a fresh fetch whenever we land on this club chat. Push notifications
   // and inbox taps can land here while react-query still has stale data —

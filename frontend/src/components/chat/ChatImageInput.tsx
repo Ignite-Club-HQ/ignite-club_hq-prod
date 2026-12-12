@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
 import { useNavigate } from "react-router-dom";
 import { ImagePlus, X, Loader2, CalendarPlus, BarChart3, Plus, Play, Trophy, Paperclip, Upload, FolderOpen, Crown, Newspaper } from "lucide-react";
-import { useClubFreeUsage, notifyClubFreeUsageChanged, type ClubFreeUsage } from "@/hooks/useClubFreeUsage";
+import { useClubFreeUsage, notifyClubFreeUsageChanged, FREE_CHAT_FILE_STORAGE_BYTES, type ClubFreeUsage } from "@/hooks/useClubFreeUsage";
 import { useScheduleProAccess } from "@/hooks/useScheduleProAccess";
 import { VaultPickerSheet } from "./VaultPickerSheet";
 import { CompetitionVaultPickerSheet } from "./CompetitionVaultPickerSheet";
@@ -11,7 +11,8 @@ import { makeVaultFileToken, makeVaultFolderToken, makeVaultRootToken } from "@/
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { supabase } from "@/integrations/supabase/client";
-import { uploadWithinClubMediaAllowance } from "@/features/vault/clubMediaAllowance";
+import { readTeamMediaSubscription, uploadWithinClubMediaAllowance } from "@/features/vault/clubMediaAllowance";
+import { hasActiveMediaSubscription } from "@/lib/subscriptionPlans";
 import { useAuth } from "@/hooks/useAuth";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { tryUploadMediaToBlobStore } from "@/live/mediaUpload";
@@ -424,22 +425,24 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
       if (docInputRef.current) docInputRef.current.value = "";
       return;
     }
-    // Free-tier chat-file cap check (skipped automatically for Pro clubs).
+    // Check the Free chat-file cap only when neither this club nor its team has an active Pro allowance.
     if (clubId && !isIcp) {
       try {
         const { data: usageRow } = await withAttachDeadline("free-usage", 15_000,
           Promise.resolve(supabase.rpc("get_club_free_usage", { _club_id: clubId })));
         const usage: any = Array.isArray(usageRow) ? usageRow[0] : usageRow;
-        if (usage && !usage.is_pro) {
+        const teamPro = usage && !usage.is_pro && teamId
+          ? hasActiveMediaSubscription(await withAttachDeadline("team-plan", 15_000, readTeamMediaSubscription(teamId)))
+          : false;
+        if (usage && !usage.is_pro && !teamPro) {
           const FREE_FILES = 10;
-          const FREE_FILE_BYTES = 100 * 1024 * 1024;
           if (Number(usage.chat_file_uploads_this_cycle ?? 0) >= FREE_FILES) {
-            toast.error("You've used your 10 free chat file uploads this cycle. Upgrade to Pro for unlimited chat attachments.");
+            toast.error("You've used your 10 free chat file uploads this cycle. Upgrade to Pro for a larger shared storage allowance.");
             if (docInputRef.current) docInputRef.current.value = "";
             return;
           }
-          if (Number(usage.chat_file_storage_bytes ?? 0) + file.size > FREE_FILE_BYTES) {
-            toast.error("Your club has used its 25 MB free chat file storage this cycle. Upgrade to Pro for unlimited chat attachments.");
+          if (Number(usage.chat_file_storage_bytes ?? 0) + file.size > FREE_CHAT_FILE_STORAGE_BYTES) {
+            toast.error("Your club has used its 25 MB free chat file storage this cycle. Upgrade to Pro for a larger shared storage allowance.");
             if (docInputRef.current) docInputRef.current.value = "";
             return;
           }
@@ -694,7 +697,7 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
     }
 
     if (isVideo) {
-      const validation = await validateVideo(file);
+      const validation = await validateVideo(file, isIcp ? MAX_UPLOAD_SIZE_BYTES : undefined);
       if (!validation.ok) {
         toast.error(validation.reason || "Video is not valid");
         if (fileInputRef.current) fileInputRef.current.value = "";

@@ -3,12 +3,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ upload: vi.fn(), register: vi.fn(), scope: vi.fn(), copy: vi.fn(), allowance: vi.fn() }));
-vi.mock('@/live/mediaPhotoAllowance', () => ({ checkLivePhotoUpload: mocks.allowance, MEDIA_PHOTO_CYCLE_LIMIT: 10 }));
+vi.mock('@/live/mediaPhotoAllowance', async (original) => ({
+  ...await original<typeof import('@/live/mediaPhotoAllowance')>(),
+  checkLivePhotoUpload: mocks.allowance,
+}));
 vi.mock('@/hooks/useClubTheme', () => ({ useClubTheme: () => ({ activeClubFilter: null }) }));
 vi.mock('@/live/internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () => null }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: async (_: unknown, providers: any) => providers.icp({}) }));
 vi.mock('@/live/features/media', () => ({ registerLiveAsset: mocks.register, setLiveAssetScope: mocks.scope,
-  announceLiveGalleryAsset: async () => 'queued' }));
+  announceLiveGalleryAsset: async () => 'queued', publishLiveGalleryChatCard: async () => undefined }));
 vi.mock('@/live/mediaUpload', () => ({ tryUploadMediaToBlobStore: mocks.upload }));
 vi.mock('./galleryVaultCopy', () => ({ copyGalleryAssetToVault: mocks.copy }));
 vi.mock('@/lib/imageCompression', () => ({ compressImage: async (file: File) => ({ file }) }));
@@ -21,10 +24,10 @@ function Preview({ client }: { client: QueryClient }) {
   const rows = usePendingGalleryUploads(client, 'paul');
   return <output>{rows.map(row => `${row.id}:${row.assetId ?? 'pending'}`).join(',')}</output>;
 }
-function Upload() {
+function Upload({ withTeam = false }: { withTeam?: boolean }) {
   const [open, setOpen] = useState(true);
   return <IcpUploadPhotoSheet principal="paul" open={open} onOpenChange={setOpen} onUploaded={() => undefined}
-    clubs={[{ id: 'riverdogs', name: 'Riverdogs' }]} teams={[]} miniLeagues={[]} competitions={[]} />;
+    clubs={[{ id: 'riverdogs', name: 'Riverdogs' }]} teams={withTeam ? [{ id: 'first-team', name: 'First Team', club_id: 'riverdogs' }] : []} miniLeagues={[]} competitions={[]} />;
 }
 beforeEach(() => {
   vi.clearAllMocks();
@@ -48,6 +51,25 @@ describe('actual upload workflow across navigation', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /Share/ })).toBeEnabled());
     expect(mocks.upload).not.toHaveBeenCalled();
     expect(mocks.register).not.toHaveBeenCalled();
+  });
+  it('checks and uploads to the selected team scope and saves a private copy only when selected', async () => {
+    mocks.upload.mockResolvedValue({ url: 'https://store/photo', blobRef: { path: 'photo', content_hash: 'hash' } });
+    mocks.copy.mockResolvedValue({ id: 'private-copy' });
+    const client = new QueryClient();
+    const page = render(<QueryClientProvider client={client}><Upload withTeam /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'First Team' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /separate private Vault copy/i }));
+    const input = page.container.querySelector('input[type="file"]');
+    if (!input) throw new Error('File picker missing');
+    fireEvent.change(input, { target: { files: [new File(['photo'], 'one.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Share/ })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: /Share/ }));
+    await waitFor(() => expect(mocks.copy).toHaveBeenCalledOnce());
+    expect(mocks.allowance).toHaveBeenCalledWith({}, 'clubs/riverdogs/teams/first-team/gallery/photo.jpg', 1);
+    expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({
+      storagePath: expect.stringMatching(/^clubs\/riverdogs\/teams\/first-team\/gallery\//),
+    }));
+    expect(mocks.copy).toHaveBeenCalledWith({}, expect.objectContaining({ teamId: 'first-team' }));
   });
   it('continues after leaving, restores pending previews and refreshes the inactive feed on completion', async () => {
     let resolveUpload: (value: unknown) => void = () => {};
@@ -73,6 +95,7 @@ describe('actual upload workflow across navigation', () => {
     render(<Preview client={client} />, { wrapper });
     expect(screen.getByRole('status').textContent).toContain('saved-photo');
     expect(mocks.register).toHaveBeenCalledTimes(1);
+    expect(mocks.copy).not.toHaveBeenCalled();
     act(() => reconcileGalleryUploads(client, 'paul', ['saved-photo']));
     expect(screen.getByRole('status').textContent).toBe('');
   });

@@ -88,6 +88,8 @@ async function run() {
       var releasable : Bool = true;
       var photoMember : Bool = true;
       var bobChatMember : Bool = true;
+      var threadFixtureClubPro : Bool = true;
+      public shared func set_thread_fixture_club_pro(paid : Bool) : async () { threadFixtureClubPro := paid };
       var bobGeneration : Nat64 = 1;
       var eligibilityBatches : Nat = 0;
       type Proof = { revision : Nat64; generation : Nat64; device : Blob; counter : Nat64; expires_at : Nat64; signature : Blob };
@@ -118,6 +120,12 @@ async function run() {
       };
       public shared ({ caller }) func confirm_encryption_unlock(_ : Principal, _ : Lease) : async { #Ok; #Err : Text } {
         if (caller.toText() == "${piiId.toText()}" and releasable) #Ok else #Err("Fixture approval changed")
+      };
+      public query func get_media_allowance(club : Text, team : ?Text) : async {
+        #Ok : { limit_bytes : Nat; base_bytes : Nat; team_scoped : Bool; premium : Bool }; #Err : Text
+      } {
+        #Ok({ limit_bytes = 3221225472; base_bytes = 3221225472; team_scoped = false;
+          premium = team == null and ((club == "thread-fixture" and threadFixtureClubPro) or club == "${groupClubId}" or club == "recovery-fixture") })
       };
       public shared func read_has_club_membership(subject : Principal, club : Text) : async Bool {
         if (club == "thread-fixture") return chatMember(subject);
@@ -413,6 +421,7 @@ async function run() {
     remove_photo_membership: I.Func([], [], []),
     remove_bob_chat_membership: I.Func([], [], []),
     rotate_bob_device: I.Func([], [], []),
+    set_thread_fixture_club_pro: I.Func([I.Bool], [], []),
   }), identityId);
 
   const threadPublic = DerivedPublicKey.deserialize(Uint8Array.from(ok(await as(pii, alice).get_thread_vetkey_public_key())));
@@ -430,6 +439,13 @@ async function run() {
   assert.deepEqual([clubMeta.kind, clubMeta.club_id, clubMeta.team_id], ["club", ["thread-fixture"], []]);
   assert.deepEqual([teamMeta.kind, teamMeta.club_id, teamMeta.team_id], ["team", ["thread-fixture"], ["team-fixture"]]);
   assert.equal(groupMeta.name, "Fixture Group");
+  await admission.set_thread_fixture_club_pro(false);
+  await assert.rejects(as(chat, alice).create_group_with_roles("thread-fixture", [], "Another club group", "group", [[alice, "owner"]]), /Club Pro/);
+  await assert.rejects(as(chat, bob).read_account_get_group_metadata(clubThread), /Club Pro/);
+  await assert.rejects(as(chat, bob).read_account_get_group_metadata(groupThread), /Club Pro/);
+  assert.equal(ok(await as(chat, bob).read_account_get_group_metadata(teamThread)).kind, "team");
+  await admission.set_thread_fixture_club_pro(true);
+  assert.equal(ok(await as(chat, bob).read_account_get_group_metadata(clubThread)).kind, "club");
   for (const [id, metadata] of [[clubThread, clubMeta], [teamThread, teamMeta]]) {
     assert.deepEqual(ok(await as(chat, bob).read_account_get_group_metadata(id)), metadata);
     await assert.rejects(as(chat, outsider).read_account_get_group_metadata(id), /access forbidden|membership revoked/i);

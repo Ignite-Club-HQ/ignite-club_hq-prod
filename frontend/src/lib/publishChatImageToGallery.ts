@@ -183,11 +183,14 @@ async function publishChatImageToGalleryIcp(
   }
 
   const sourceHash = await sha256Hex(new TextEncoder().encode(imageUrl));
-  const storagePath = `clubs/${clubId}/gallery/chat-${sourceHash}.jpg`;
+  const { teamGalleryPath } = await import("@/live/mediaPhotoAllowance");
+  const legacyStoragePath = teamGalleryPath(clubId, null, `chat-${sourceHash}.jpg`);
+  const storagePath = teamGalleryPath(clubId, teamId, `chat-${sourceHash}.jpg`);
   const existing = await listLiveAssets(ctx, clubId);
   const already = existing.find((asset: { blob_ref?: unknown[]; storage_path?: string; id: string }) => {
     const ref = (asset.blob_ref as Array<{ path: string; canister: string }> | undefined)?.[0];
-    return asset.storage_path === storagePath || ref?.path === storagePath ||
+    return asset.storage_path === storagePath || asset.storage_path === legacyStoragePath ||
+      ref?.path === storagePath || ref?.path === legacyStoragePath ||
       (ref?.path === blobLocation.path && ref?.canister === blobLocation.canisterId);
   });
   if (already) {
@@ -235,9 +238,6 @@ async function publishChatImageToGalleryIcp(
     throw err;
   }
 
-  const { copyGalleryAssetToVault } = await import('@/components/media/galleryVaultCopy');
-  await copyGalleryAssetToVault(ctx, { assetId: asset.id, clubId, teamId: teamId || null, file: blob,
-    name: `Chat photo.${inferExtension(blob)}` }).catch(() => undefined);
   const { announceLiveGalleryAsset } = await import('@/live/features/media');
   await announceLiveGalleryAsset(ctx, asset.id).catch(() => undefined);
   return { photoId: asset.id, alreadyPublished: false };
