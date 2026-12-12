@@ -11464,6 +11464,10 @@ export type Database = {
         Args: { _competition_id: string; _user_id: string }
         Returns: boolean
       }
+      read_my_pro_dm_scopes: {
+        Args: never
+        Returns: { club_id: string; team_id: string | null; can_send: boolean }[]
+      }
       can_dm_user: { Args: { other_user_id: string }; Returns: boolean }
       can_edit_drill: {
         Args: { _drill_id: string; _user_id: string }

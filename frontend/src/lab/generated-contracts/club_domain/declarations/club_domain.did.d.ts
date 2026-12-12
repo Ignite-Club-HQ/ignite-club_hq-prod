@@ -1861,6 +1861,7 @@ export interface Main {
     { 'Ok' : Receipt__1 } |
       { 'Err' : string }
   >,
+  'read_pro_dm_entitlement' : ActorMethod<[Principal, Principal], boolean>,
   'read_profile_candidates' : ActorMethod<
     [string, [] | [Cursor]],
     { 'Ok' : Page } |

@@ -2729,6 +2729,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Receipt__1, 'Err' : IDL.Text })],
         [],
       ),
+    'read_pro_dm_entitlement' : IDL.Func([IDL.Principal, IDL.Principal], [IDL.Bool], []),
     'read_profile_candidates' : IDL.Func(
         [IDL.Text, IDL.Opt(Cursor)],
         [IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text })],

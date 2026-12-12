@@ -22,6 +22,14 @@ module {
     }
   };
 
+  public func dmClubDomains(messaging : Principal) : [Principal] {
+    if (isProdMessaging(messaging)) {
+      [Principal.fromText("fndr2-iyaaa-aaac5-aaeda-cai"), Principal.fromText("ggvhz-oaaaa-aaac5-aaejq-cai")]
+    } else if (DevDmAuthorities.piiFor(messaging) != null) {
+      [Principal.fromText("him2v-zqaaa-aaac5-aadta-cai"), Principal.fromText("ed2mw-7iaaa-aaac5-aadzq-cai")]
+    } else { [] }
+  };
+
   public func isProdPii(canister : Principal) : Bool {
     switch (canister.toText()) {
       case ("gpwmf-yiaaa-aaac5-aaeia-cai" or "hm2fd-mqaaa-aaac5-aaeoq-cai") true;

@@ -221,6 +221,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'can_dm_user' : ActorMethod<[Principal], boolean>,
+  'can_send_pro_dm' : ActorMethod<[Principal], boolean>,
   'cancel_account_dm_schedule' : ActorMethod<
     [string, string],
     { 'Ok' : null } |
@@ -941,6 +942,7 @@ export interface Main {
     { 'Ok' : Receipt__3 } |
       { 'Err' : string }
   >,
+  'read_pro_dm_settings' : ActorMethod<[Array<string>], Array<[string, Array<string>]>>,
   'read_profile_broadcast_batch' : ActorMethod<
     [Principal, string, Array<Principal>, [] | [bigint]],
     { 'Ok' : Batch } |

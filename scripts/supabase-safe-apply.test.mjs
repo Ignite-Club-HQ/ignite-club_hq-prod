@@ -9,7 +9,7 @@ import { planSafeApply } from './supabase-safe-apply.mjs';
 import { planSafeStaging, readSafeInputs, SAFE_TARGET } from './supabase-safe-staging.mjs';
 import { approvedEmailPushSource, competitionUploadDependencies, PHOTO_COMMENT_NOTICE_FILE,
   publishEmailPushFunctions, STAFF_GAME_RSVP_POINTS_FILE } from './supabase-structural-release.mjs';
-import { assertTeamAllowanceCatalog, FREE_TEAM_ALLOWANCE_FILE, TEAM_ALLOWANCE_FILE } from './club-team-allowance-preflight.mjs';
+import { assertTeamAllowanceCatalog, TEAM_ALLOWANCE_FILE } from './club-team-allowance-preflight.mjs';
 
 const digest = t => createHash('sha256').update(t).digest('hex');
 const a = '20261104000000_safe.sql', b = '20261104000001_held.sql';
@@ -81,7 +81,7 @@ const APPROVED_FILES = [
   PHOTO_COMMENT_NOTICE_FILE,
   STAFF_GAME_RSVP_POINTS_FILE,
   TEAM_ALLOWANCE_FILE,
-  '20261211000000_increase_free_club_team_allowance.sql',
+  '20261212090000_enforce_direct_message_eligibility.sql',
 ].sort();
 
 function realRelease() {
@@ -172,8 +172,6 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
     assert.deepEqual(report.apply, APPROVED_FILES);
     assert.deepEqual(report.applied, APPROVED_FILES);
     assert.deepEqual(report.alreadyApplied, []);
-    assert.deepEqual(report.teamAllowancePreflight, seats);
-    assert.deepEqual(report.teamAllowanceReadback, appliedSeats);
     assert.equal(report.dataCopy, false);
     const input = readSafeInputs(process.cwd());
     assert.deepEqual(report.held, input.manifest.sources
@@ -189,8 +187,9 @@ test('the safe-apply runner applies exactly the existing approved batches, one t
         `${file}: exactly one truthful ledger row`);
       assert.match(chunk, new RegExp(`VALUES \\('${version}', '${name}'\\)`));
     }
-    const freeAllowanceWrite = written.find(part => part.startsWith(input.files[FREE_TEAM_ALLOWANCE_FILE]));
-    assert.match(freeAllowanceWrite, /allowanceProtected[\s\S]+freeTeamAllowance'\) IS DISTINCT FROM '5'/);
+    const dmWrite = written.find(part => part.startsWith(input.files['20261212090000_enforce_direct_message_eligibility.sql']));
+    assert.match(dmWrite, /CREATE TRIGGER enforce_direct_message_eligibility/);
+    assert.ok(!written.some(part => part.startsWith(input.files['20261211000000_increase_free_club_team_allowance.sql'])));
   } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 

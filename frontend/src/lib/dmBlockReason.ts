@@ -10,7 +10,7 @@ export type DmBlockReason =
   | "role_not_allowed";
 
 export const DM_BLOCK_FALLBACK =
-  "Direct messages require both users to be members of a Pro club.";
+  "Direct messages require a shared Pro club or Pro team and permission from the club.";
 
 export function dmBlockMessage(reason: string | null | undefined): string {
   switch (reason) {

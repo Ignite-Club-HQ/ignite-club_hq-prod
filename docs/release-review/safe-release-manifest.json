@@ -441,6 +441,12 @@
       "sha256": "b3f46aba8ba327bc8762ff2735cfee94b5588ebd8c47c426b575f36a69ce9cd5",
       "disposition": "candidate",
       "reason": "Production promotion requested after DEV OpenCloud and frontend deployment succeeded. Updates the existing Free allowance trigger to five and preserves paid and trial limits on both catalogs."
+    },
+    {
+      "file": "20261212090000_enforce_direct_message_eligibility.sql",
+      "sha256": "df9edc10b93f22551a671a925acb5141d117165de5c00acc0a850f8b6066e16c",
+      "disposition": "candidate",
+      "reason": "Production promotion requested for DEV PR #1900. The exact SQL passed local PostgreSQL tests for Pro eligibility, roles, club settings, history, scheduled writes and system welcome messages. No existing rows are rewritten."
     }
   ]
 }

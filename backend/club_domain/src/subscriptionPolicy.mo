@@ -24,14 +24,16 @@ module {
   };
   public let freeTeamLimit : Nat = 5;
 
+  public func teamOnlyPlan(plan : Text) : Bool {
+    plan == "team" or plan == "usd_v2_team" or plan.startsWith(#text "team_") or plan.startsWith(#text "usd_v2_team_")
+  };
+
   public func limit(sub : ?Types.ClubSubscription, now : Nat64) : Nat {
     switch (sub) {
       case null freeTeamLimit;
       case (?s) {
         let trial = s.is_trial and (switch (s.trial_ends_at_ms) { case (?expires) expires > now; case null false });
-        if (not s.admin_pro_override and not s.admin_pro_football_override and
-          (s.plan == "team" or s.plan == "usd_v2_team" or s.plan.startsWith(#text "team_") or
-            s.plan.startsWith(#text "usd_v2_team_"))) return freeTeamLimit;
+        if (not s.admin_pro_override and not s.admin_pro_football_override and teamOnlyPlan(s.plan)) return freeTeamLimit;
         if (not paid(s, now) and not trial) return freeTeamLimit;
         if (versionedPlan(s.plan)) {
           let purchased = switch (s.team_limit) { case (?n) n.toNat(); case null 0 };

@@ -2291,9 +2291,7 @@ export default function ClubDetailPage() {
           </AccordionTrigger>
           <AccordionContent>
             <div className="pt-2 space-y-3">
-              {(clubSubscription?.is_pro || clubSubscription?.is_pro_football || clubSubscription?.admin_pro_override || clubSubscription?.admin_pro_football_override) && (
-                <ClubDMSettings clubId={id!} />
-              )}
+              <ClubDMSettings clubId={id!} />
               <ClubMessagePrivacySettings clubId={id!} />
               <ClubAICatchUpSettings clubId={id!} />
               <ClubInviteEmailSettings clubId={id!} />

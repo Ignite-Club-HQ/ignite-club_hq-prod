@@ -1,4 +1,5 @@
-import { readEmailPickerAccess, readEmailPickerMembers } from "@/features/messaging/emailRecipientPicker";
+import { readEmailPickerAccess, readEmailPickerMembers, readEmailProDmAccess } from "@/features/messaging/emailRecipientPicker";
+import { DM_BLOCK_FALLBACK } from "@/lib/dmBlockReason";
 import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -176,10 +177,12 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
 
   const isIcpMessaging = isFeatureRoutedToIcp("messaging");
   const { data: emailAccess, isLoading: checkingAccess, isError: accessError, refetch: refetchAccess } = useQuery({
-    queryKey: ["can-send-dms", user?.id, activeClubFilter, isIcpMessaging],
+    queryKey: ["can-send-dms", user?.id, activeClubFilter, isIcpMessaging, mode],
     queryFn: ({ signal }) => isFeatureRoutedToIcp("messaging")
       ? Promise.resolve({ clubIds: [], canSend: true })
-      : readEmailPickerAccess(supabase, user!.id, activeClubFilter ?? null, signal),
+      : mode === "custom-group"
+        ? readEmailPickerAccess(supabase, user!.id, activeClubFilter ?? null, signal)
+        : readEmailProDmAccess(supabase, user!.id, activeClubFilter ?? null, signal),
     enabled: isOpen && !!user && !isIcpMessaging,
     staleTime: 5 * 60 * 1000,
   });
@@ -382,6 +385,9 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
         }, { shared: "person" });
       }
 
+      const { data: eligible, error: eligibilityError } = await supabase.rpc("can_dm_user", { other_user_id: otherUserId });
+      if (eligibilityError) throw eligibilityError;
+      if (!eligible) throw new Error(DM_BLOCK_FALLBACK);
       const { data, error } = await supabase.rpc("get_or_create_dm_conversation", {
         other_user_id: otherUserId,
       });
@@ -681,7 +687,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
               ? groupStep === 1
                 ? "Choose who's in the group"
                 : `${selectedUsers.length} ${selectedUsers.length === 1 ? "member" : "members"} selected`
-              : "Select one person"}
+              : isIcpMessaging ? "Select someone from a shared Pro club or Pro team" : "Select one person"}
           </ResponsiveDialogDescription>
         </ResponsiveDialogHeader>
 
@@ -815,7 +821,7 @@ undefined
               <div>
                 <p className="font-medium">Pro Feature</p>
                 <p className="text-sm text-muted-foreground">
-                  Direct messages require you to be a member of a Pro club
+                  {isCustomGroup ? "Group messages require a Pro club" : "Direct messages require a shared Pro club or Pro team"}
                 </p>
               </div>
             </div>
@@ -825,9 +831,9 @@ undefined
                 <Lock className="h-6 w-6 text-muted-foreground" />
               </div>
               <div>
-                <p className="font-medium">Admin Feature</p>
+                <p className="font-medium">Club permission required</p>
                 <p className="text-sm text-muted-foreground">
-                  Direct messages are restricted to club administrators. Contact your club admin if you need this feature enabled.
+                  Your club’s settings don’t allow you to send direct messages. Ask a club admin to check them.
                 </p>
               </div>
             </div>
