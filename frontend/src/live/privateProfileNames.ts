@@ -23,8 +23,8 @@ export const NAME_NOT_SHARED_YET = 'Club name copy not saved yet.';
 const BATCH_SIZE = 100;
 const READ_TIMEOUT_MS = 6000;
 const SCOPED_NAME_READ_TIMEOUT_MS = 120_000;
-// Covers a brief return to a roster. Each hit still needs newly authorised, matching ciphertext.
-const CLUB_NAME_FALLBACK_TTL_MS = 15 * 60_000;
+// Covers a training session or match. Reuse still needs newly authorised, matching ciphertext.
+const CLUB_NAME_FALLBACK_TTL_MS = 60 * 60_000;
 const MAX_RECENT_CLUB_NAMES = 512;
 type RecentClubName = { name: string; ciphertext: Uint8Array; expiresAt: number };
 type ClubNameReads = {
@@ -32,7 +32,30 @@ type ClubNameReads = {
   pending: Map<string, Promise<VetKey | undefined>>;
 };
 let recentClubNames = new WeakMap<FeatureBackendContext['identity'], ClubNameReads>();
-onPrivateProfileSessionRetired(() => { recentClubNames = new WeakMap(); });
+let verifiedOwnNames = new WeakMap<FeatureBackendContext['identity'], { route: string; verified: VerifiedOwnName }>();
+onPrivateProfileSessionRetired(() => {
+  recentClubNames = new WeakMap();
+  verifiedOwnNames = new WeakMap();
+});
+
+function ownNameRoute(ctx: FeatureBackendContext): string {
+  return JSON.stringify([ctx.identity.getPrincipal().toText(), ctx.target.host, ctx.target.networkKind, ctx.target.canisterIds.pii_access_control]);
+}
+
+function matchingNameCiphertext(current: Uint8Array | number[], saved: Uint8Array): boolean {
+  return current.length === saved.length && current.every((byte, index) => byte === saved[index]);
+}
+
+function rememberVerifiedOwnName(ctx: FeatureBackendContext, verified: VerifiedOwnName): void {
+  if (!opencloudEnvironment() || !devClubNameReleaseTarget(ctx.target)) return;
+  verifiedOwnNames.set(ctx.identity, { route: ownNameRoute(ctx), verified });
+}
+
+function findVerifiedOwnName(ctx: FeatureBackendContext, subject: string, current: Uint8Array | number[]): VerifiedOwnName | undefined {
+  if (subject !== ctx.identity.getPrincipal().toText()) return;
+  const saved = verifiedOwnNames.get(ctx.identity);
+  if (saved?.route === ownNameRoute(ctx) && matchingNameCiphertext(current, saved.verified.ciphertext)) return saved.verified;
+}
 
 /** Called only after the canister has authorised the exact audience and
  * returned the current ciphertext. Reuse a display result, never a grant or
@@ -55,8 +78,7 @@ function clubFallbackCache(ctx: FeatureBackendContext, audience: PrivateProfileA
       const key = JSON.stringify([slot, subject]);
       const stored = names.get(key);
       if (!stored) return;
-      if (stored.expiresAt <= Date.now() || ciphertext.length !== stored.ciphertext.length ||
-          !ciphertext.every((byte, index) => byte === stored.ciphertext[index])) {
+      if (stored.expiresAt <= Date.now() || !matchingNameCiphertext(ciphertext, stored.ciphertext)) {
         names.delete(key);
         return;
       }
@@ -199,7 +221,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     // a first unlock on this device otherwise pays both one after another.
     try { (await import('./piiVetKeys')).prewarmPiiVerificationKey(ctx); } catch { /* optional warm-up */ }
     let verified: VerifiedOwnName | undefined;
-    const captureOwnName = options.scheduleBackfill !== false && ref.subject === caller &&
+    const captureOwnName = ref.subject === caller &&
       opencloudEnvironment() !== null && ctx.target.networkKind === 'cloud_engine'
       ? (value: VerifiedOwnName) => { verified = value; }
       : undefined;
@@ -223,6 +245,7 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
       };
       if (options.deferMaintenance) options.deferMaintenance(maintain);
       else maintain();
+      if (verified) rememberVerifiedOwnName(ctx, verified);
     }
     return name;
   } finally { retired = true; clearTimeout(timer); }
@@ -381,9 +404,9 @@ async function refreshOwnClubNameCopies(
   const originalBytes = Uint8Array.from(original.ciphertext);
   if (!originalBytes.length || originalBytes.length > 4096) throw new Error('Bounded original private name required.');
   const confirmOriginal = async () => {
-    if (verified) {
-      if (verified.name !== value || originalBytes.length !== verified.ciphertext.length ||
-          !originalBytes.every((byte, index) => byte === verified.ciphertext[index])) {
+    const proof = verified ?? findVerifiedOwnName(ctx, subject, originalBytes);
+    if (proof) {
+      if (proof.name !== value || !matchingNameCiphertext(originalBytes, proof.ciphertext)) {
         throw new Error('Original private name changed.');
       }
       return;
@@ -519,7 +542,7 @@ async function refreshOwnClubNameCopies(
   finish();
 }
 
-async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void, onOwnFallback?: (name: VerifiedOwnName) => void): Promise<Map<string, string>> {
+async function readNames(ctx: FeatureBackendContext, subjects: string[], field = FIELD, active: () => void = () => {}, audience?: PrivateProfileAudience, retainOwnKey = false, phase: (value: 'ciphertext' | 'vetkey' | 'decrypt' | 'confirm') => void = () => {}, onNameError?: (subject: string, error: unknown) => void, onOwnFallback?: (name: VerifiedOwnName) => void, retrySharedCopy = true): Promise<Map<string, string>> {
   active();
   const v2Scope = audience?.kind === 'club' && field === FIELD ? versionedClubNameScope(ctx, audience.resource) : undefined;
   // The versioned reader independently authorizes the whole requested club
@@ -546,7 +569,11 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     ? clubFallbackCache(ctx, audience, field) : undefined;
   const validRows = rows.filter(row => {
     if (row.master_key_id !== 'vetkey-ibe-v1') return true;
-    const name = fallbackCache?.read(row.pii_id, row.ciphertext);
+    // Own-name proof can serve a roster only after this exact club read has
+    // authorised and returned the same original ciphertext.
+    const own = field === FIELD && (fallbackCache || (!audience && retainOwnKey))
+      ? findVerifiedOwnName(ctx, row.pii_id, row.ciphertext) : undefined;
+    const name = own?.name ?? fallbackCache?.read(row.pii_id, row.ciphertext);
     if (!name) return true;
     if (onOwnFallback && row.pii_id === ctx.identity.getPrincipal().toText()) {
       onOwnFallback({ name, ciphertext: Uint8Array.from(row.ciphertext) });
@@ -600,11 +627,23 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
     fresh: true, assertActive: guard,
     ...(audience ? { audience } : {}), ...(retainOwnKey && !audience ? { retainOwnKey: true } : {}),
   });
+  const individualKeyRead = !individualIds.length ? undefined
+    : fallbackCache && individualRows.every(row => row.master_key_id === 'vetkey-ibe-v1')
+      ? fallbackCache.fetchKeys(individualIds, readIndividual)
+      : keyRead(individualIds, 'Personal-name fallback', guard => readIndividual(individualIds, guard), 20_000);
   const [individualKeys, clubKey, adminKey] = await Promise.all([
-    !individualIds.length ? undefined
-      : fallbackCache && individualRows.every(row => row.master_key_id === 'vetkey-ibe-v1')
-        ? fallbackCache.fetchKeys(individualIds, readIndividual)
-        : keyRead(individualIds, 'Personal-name fallback', guard => readIndividual(individualIds, guard), 20_000),
+    individualKeyRead?.catch(async error => {
+      // Owner repair can publish a shared copy while a roster is loading.
+      // Re-select these rows through fresh club authorisation before retrying
+      // a personal key. Preserve names resolved by the original shared batch.
+      if (!retrySharedCopy || audience?.kind !== 'club' ||
+          !String(error).includes('Existing club name copy requires shared-key relay')) throw error;
+      active();
+      const replaced = await readNames(ctx, individualIds, field, active, audience, retainOwnKey, phase, onNameError, onOwnFallback, false);
+      active();
+      for (const [id, name] of replaced) out.set(id, name);
+      return new Map<string, VetKey>();
+    }),
     clubRows.length && audience
       ? fetchClubNameVetKey(ctx, clubRows.map(row => row.pii_id), audience, active)
       : undefined,
@@ -613,7 +652,8 @@ async function readNames(ctx: FeatureBackendContext, subjects: string[], field =
       : undefined,
   ]);
   const keys = individualKeys ?? new Map();
-  if (!partialAdmin && audience && keys.size + (clubKey ? clubRows.length : 0) + (adminKey ? adminRows.length : 0) !== validRows.length) throw new Error('Private-name keys were not authorized.');
+  if (!partialAdmin && audience && !validRows.every(row => out.has(row.pii_id) || keys.has(row.pii_id) ||
+      (clubKey && clubRows.includes(row)) || (adminKey && adminRows.includes(row)))) throw new Error('Private-name keys were not authorized.');
   active();
   phase('decrypt');
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -1031,5 +1071,7 @@ export function schedulePrivateOwnClubNameBackfill(ctx: FeatureBackendContext, c
 function scheduleOwnClubNameCopyPass(ctx: FeatureBackendContext, caller: string, name: string, verified?: VerifiedOwnName): void {
   if (!ownClubNameBackfillEnabled(ctx)) return;
   bindOwnClubNameHooks();
-  runOwnClubNameBackfill(ctx, caller, name, 0, verified ? 0 : 500, verified);
+  const saved = verifiedOwnNames.get(ctx.identity);
+  const current = verified ?? (saved?.route === ownNameRoute(ctx) && saved.verified.name === name ? saved.verified : undefined);
+  runOwnClubNameBackfill(ctx, caller, name, 0, current ? 0 : 500, current);
 }

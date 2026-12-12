@@ -224,7 +224,8 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
         return withFeatureBackend("events", {
           supabase: async () => { throw new Error("unreachable"); },
           icp: async (ctx) => {
-            const live = (await getLiveTeam(ctx, teamId!)) as unknown as { id: string; name: string; club_id: string };
+            const [live] = await getLiveTeam(ctx, teamId!);
+            if (!live?.club_id) throw new Error("Team club could not be verified");
             const club = await getLiveClubProfile(ctx, live.club_id).catch(() => null);
             return {
               id: live.id,
@@ -326,10 +327,10 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
           icp: async (ctx) => {
             const grants = await listLiveTeamRoleGrants(ctx, teamId!);
             const wanted = grants.filter((g) => ["player", "parent", "coach", "team_admin"].includes(g.role));
-            const profiles = await listLiveProfilesByIds(ctx, wanted.map((g) => g.account_id), team?.club_id ? { clubId: team.club_id } : undefined).catch(() => []);
-            type LiveProfile = { id: string; display_name?: string | null; avatar_ref?: [] | [string] };
-            const byId = new Map<string, LiveProfile>();
-            (profiles as LiveProfile[]).forEach((p) => { byId.set(p.id, p); });
+            const clubId = team?.club_id ?? (await getLiveTeam(ctx, teamId!))[0]?.club_id;
+            if (!clubId) throw new Error("Team club could not be verified");
+            const profiles = await listLiveProfilesByIds(ctx, wanted.map((g) => g.account_id), { clubId }).catch(() => []);
+            const byId = new Map(profiles.map(profile => [profile.account_id, profile] as const));
             return wanted.map((g) => {
               const p = byId.get(g.account_id);
               return {
@@ -371,7 +372,8 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
         return withFeatureBackend("events", {
           supabase: async () => [],
           icp: async (ctx) => {
-            const live = (await getLiveTeam(ctx, teamId!)) as unknown as { club_id: string };
+            const [live] = await getLiveTeam(ctx, teamId!);
+            if (!live?.club_id) throw new Error("Team club could not be verified");
             const assignments = await listLiveChildTeamAssignments(ctx, live.club_id, teamId!);
             if (!assignments.length) return [];
             const childIds = [...new Set(assignments.map((a) => a.child_id))];

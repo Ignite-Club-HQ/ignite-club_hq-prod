@@ -1073,13 +1073,17 @@ persistent actor class Main(governorInit : Principal) = this {
       let costAttribution = await* pilotAttribution(caller);
       let epoch = mediaAuthEpoch;
       let first = await authorizePrivateNames(caller, ids, scope);
+      let selectShared = (scope.kind == "club" and sharedClubNameEnforcement) or (devG2SharedClubNames and devG2SharedClubScope(scope));
+      let sharedField = clubNameField(scope.resource);
+      func hasSharedCopy(id : Text) : Bool {
+        selectShared and pii_records.any(func row = row.pii_id == id and row.field_id == sharedField)
+      };
+      // A mixed batch cannot be returned by this relay. Check it before
+      // charging for earlier rows, then recheck each row after intervening awaits.
+      if (ids.size() > 1 and ids.any(hasSharedCopy)) return #Err("Existing club name copy requires shared-key relay");
       var out : [?Blob] = [];
       for (id in ids.values()) {
-        if ((scope.kind == "club" and sharedClubNameEnforcement) or (devG2SharedClubNames and devG2SharedClubScope(scope))) {
-          if (pii_records.any(func row = row.pii_id == id and row.field_id == clubNameField(scope.resource))) {
-            return #Err("Existing club name copy requires shared-key relay");
-          };
-        };
+        if (hasSharedCopy(id)) return #Err("Existing club name copy requires shared-key relay");
         let key = await encryptionDeriveKey<system>(ibeIdentity(id, "display_name"), vetkdContext(), vetkdKeyId<system>(), transport, costAttribution, #individual_names);
         if (epoch != mediaAuthEpoch or not canReleasePrivateName(releaseEpoch, scope)) return #Err("Private-name authorization changed");
         out := out.concat([?key]);
