@@ -701,6 +701,41 @@ persistent actor class Main(governorInit : Principal) = this {
     }
   };
 
+  // These are the pinned OpenCloud messaging authorities. Legacy runtimes
+  // keep their existing contract, and DMs and league/competition chats have
+  // separate policies.
+  func clubProRequired(c : Types.Conversation) : Bool {
+    if (dmPiiAuthority == null or c.team_id != null or not requiresClubMembership(c)) return false;
+    let kind = inferConversationKind(c);
+    if (kind == "club_admin" or kind.startsWith(#text "mini_league:")) return false;
+    if (kind == "club") return true;
+    if (DefaultChatPolicy.keys().any(func(key) {
+      defaultClubChats.get(DefaultChatPolicy.identity(c.club_id, key)) == ?c.id
+    })) return true;
+    joinPolicyOf(c.id).join_policy != "invite_only"
+  };
+
+  func requireClubChatPro(subject : Principal, club : Text) : async* () {
+    if (dmPiiAuthority == null or isGovernor(subject)) return;
+    auth(subject);
+    let ?cd = clubDomainCanister else throw Error.reject("Club subscription authority unavailable");
+    let authority : actor {
+      get_media_allowance : shared query (Text, ?Text) -> async {
+        #Ok : { limit_bytes : Nat; base_bytes : Nat; team_scoped : Bool; premium : Bool }; #Err : Text
+      }
+    } = actor(cd.toText());
+    let result = try {
+      await (with timeout = 10) authority.get_media_allowance(club, null)
+    } catch (_) { throw Error.reject("Club subscription authority unavailable") };
+    if (clubDomainCanister != ?cd or removalReceiver.denied(subject) or isFenced(club)) {
+      throw Error.reject("Club chat authorization changed");
+    };
+    switch (result) {
+      case (#Ok(ret)) { if (not ret.premium or ret.team_scoped) throw Error.reject("Club-wide chat requires Club Pro") };
+      case (#Err(_)) { throw Error.reject("Club subscription authority unavailable") };
+    };
+  };
+
   func requireChatClubMember(subject : Principal, club : Text) : async* () {
     if (isGovernor(subject)) return;
     auth(subject);
@@ -779,6 +814,8 @@ persistent actor class Main(governorInit : Principal) = this {
       case null {};
       case (?c) {
         if (requiresClubMembership(c)) {
+          let paidScope = clubProRequired(c);
+          if (paidScope) await* requireClubChatPro(subject, c.club_id);
           await* requireChatClubMember(subject, c.club_id);
           switch (c.team_id) {
             case (?team) { await* requireChatTeamMember(subject, c.club_id, team) };
@@ -787,7 +824,8 @@ persistent actor class Main(governorInit : Principal) = this {
           let fresh = conversations.find(func(item) = item.id == conversation_id);
           switch (fresh) {
             case (?current) {
-              if (current.club_id != c.club_id or current.team_id != c.team_id or not requiresClubMembership(current))
+              if (current.club_id != c.club_id or current.team_id != c.team_id or
+                  not requiresClubMembership(current) or clubProRequired(current) != paidScope)
                 throw Error.reject("Conversation authorization changed");
             };
             case null { throw Error.reject("Conversation no longer exists") };
@@ -2649,6 +2687,8 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (conversations.find(func(c) = c.id == conversation_id)) {
       case null {};
       case (?c) {
+        // The protected consensus path checks the paid entitlement as well.
+        if (clubProRequired(c) and not isGovernor(caller)) return #Err("Club chat requires protected read");
         if (requiresClubMembership(c) and not isGovernor(caller)) {
           let ?cd = clubDomainCanister else return #Err("Club chat authority unavailable");
           if (isFenced(c.club_id)) return #Err("Club chat authorization changed");
@@ -2904,6 +2944,7 @@ persistent actor class Main(governorInit : Principal) = this {
         case (?c) {
           if (club_id != ?c.club_id or team_id != c.team_id) return #Err("Conversation scope is immutable");
           if (requiresClubMembership(c) and (kind == "competition" or kind == "competition_admin")) return #Err("Conversation scope is immutable");
+          if (dmPiiAuthority != null and kind != inferConversationKind(c) and (kind == "club_admin" or kind == "club")) return #Err("Conversation scope is immutable");
         }; case null {};
       };
     };
@@ -3310,6 +3351,7 @@ persistent actor class Main(governorInit : Principal) = this {
       auth(caller);
       // Standard staff chats are created/repaired only by a live club admin;
       // ordinary members may not claim an uncreated identity as owner.
+      await* requireClubChatPro(caller, club_id);
       switch (await requireClubAdminLive(caller, club_id)) { case (?e) return #Err(e); case null {} };
       if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
       let ?standardName = DefaultChatPolicy.name(standard_key) else return #Err("Unknown standard chat");
@@ -3382,7 +3424,18 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
     await admitAccount(caller);
-    if (kind != "competition") { await* requireChatClubMember(caller, club_id) };
+    if (kind != "competition") {
+      if (dmPiiAuthority != null and kind != "group" and kind != "club" and kind != "team") return #Err("Invalid group kind");
+      if (team_id == null) await* requireClubChatPro(caller, club_id);
+      await* requireChatClubMember(caller, club_id);
+      if (dmPiiAuthority != null) switch (team_id) {
+        case (?team) {
+          try { await* requireChatTeamMember(caller, club_id, team) }
+          catch (_) { if (not (await* liveTeamCanManage(caller, club_id, team))) return #Err("Team access forbidden") };
+        };
+        case null {};
+      };
+    };
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not valid(club_id) or not valid(name) or not validKind(kind)) return #Err("Invalid group");
@@ -3815,6 +3868,18 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (category) { case (?c) { if (not valid(c)) return #Err("Invalid category") }; case null {} };
     if (findGroupMetadataIndex(conversation_id) == null) return #Err("Group metadata not found");
     if (not canManageGroupPolicy(caller, conversation_id)) return #Err("Group admin required");
+    if (dmPiiAuthority != null and join_policy != "invite_only") {
+      switch (conversations.find(func(c) = c.id == conversation_id)) {
+        case (?c) {
+          if (c.team_id == null and requiresClubMembership(c) and inferConversationKind(c) == "group") {
+            await* requireClubChatPro(caller, c.club_id);
+            await* requireChatAccess(caller, conversation_id);
+            if (convFenced(conversation_id) or not canManageGroupPolicy(caller, conversation_id)) return #Err("Group authorization changed");
+          };
+        };
+        case null {};
+      };
+    };
     groupJoinPolicies := groupJoinPolicies.filter(func(p) = p.conversation_id != conversation_id);
     groupJoinPolicies := groupJoinPolicies.concat([{ conversation_id; join_policy; category }]);
     #Ok
