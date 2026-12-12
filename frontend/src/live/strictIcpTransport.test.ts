@@ -7,7 +7,7 @@ vi.mock("./authBackendMode", () => ({
   readAuthChoice: () => mode.choice,
   resolveAuthBackend: () => mode.icp ? "icp" : "supabase",
 }));
-vi.mock("./targetRegistry", () => ({ getActiveSupabaseTarget: () => ({ url: "https://custom.example.org" }) }));
+vi.mock("./targetRegistry", () => ({ getActiveSupabaseTarget: () => ({ url: "https://custom.example.org", anonKey: "public-key" }) }));
 import { assertStrictIcpRequest, ICP_FALLBACK_BLOCKED_EVENT, installStrictIcpTransport } from "./strictIcpTransport";
 const host = "https://project.supabase.co";
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) });
@@ -40,6 +40,20 @@ describe("strict ICP fallback boundary", () => {
     for (const path of ["/functions/v1/send-email", "/functions/v1/unknown", "/auth/v1/token"]) {
       await expect(assertStrictIcpRequest(host + path, post({}))).rejects.toThrow("ICP testing blocked");
     }
+  });
+  it("lets anonymous public invitation previews through, and nothing wider", async () => {
+    const anon = (body: unknown, auth = "Bearer public-key") => ({ method: "POST", headers: { Authorization: auth, apikey: "public-key" }, body: JSON.stringify(body) });
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_team_invite_by_token", anon({ _token: "fdPnPKUArKAW36Xg" }))).resolves.toBeUndefined();
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_pending_invite_by_token", anon({ _token: "share-token" }))).resolves.toBeUndefined();
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/resolve_invite_short_code", anon({ _code: "Ab12Cd" }))).resolves.toBeUndefined();
+    // A member session, extra arguments, filters or any other function stay blocked.
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_team_invite_by_token", anon({ _token: "t" }, "Bearer member-session"))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_team_invite_by_token", post({ _token: "t" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_team_invite_by_token", anon({ _token: "t", extra: 1 }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/get_team_invite_by_token?select=*", anon({ _token: "t" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/resolve_invite_short_code", anon({ _token: "t" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/rpc/accept_pending_invite", anon({ _token: "t" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(host + "/rest/v1/team_invites", anon({ _token: "t" }))).rejects.toThrow("blocked");
   });
   it("preserves exact external IAP verification", async () => {
     await expect(assertStrictIcpRequest(host + "/functions/v1/verify-iap-receipt-icp", post({ principal: "p", product_id: "product", transaction_id: "tx", receipt_data: "receipt" }))).resolves.toBeUndefined();

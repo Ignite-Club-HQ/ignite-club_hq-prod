@@ -1,4 +1,6 @@
-const APP_URL = "https://igniteclubhq.app";
+import { getPublicAppUrl } from "./publicAppUrl";
+
+const APP_URL = getPublicAppUrl();
 
 /**
  * Generates a share URL that serves OG meta tags for rich previews,

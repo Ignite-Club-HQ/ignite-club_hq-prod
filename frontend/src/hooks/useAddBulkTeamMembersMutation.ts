@@ -1,3 +1,4 @@
+import { teamLink } from "@/lib/publicAppUrl";
 import { PUBLIC_INVITE_ORIGIN } from "@/lib/inviteLinks";
 import { inviteEmailOutcome } from "@/lib/inviteEmailOutcome";
 import { writeOnce } from "@/live/clubScope";
@@ -83,7 +84,7 @@ export function useAddBulkTeamMembersMutation({
         results.push({
           name: member.selectedUser.display_name || member.name.trim(),
           email: member.email.trim(),
-          link: `${window.location.origin}/teams/${teamId}`,
+          link: teamLink(teamId),
           sent: true,
           role: member.role,
           childrenCount: validChildren.length,
@@ -377,7 +378,7 @@ export function useAddBulkTeamMembersMutation({
           results.push({
             name: member.selectedUser.display_name || member.name.trim(),
             email: member.email.trim(),
-            link: `${window.location.origin}/teams/${teamId}`,
+            link: teamLink(teamId),
             sent: true,
             role: memberRole,
             childrenCount: validChildren.length,

@@ -1,3 +1,4 @@
+import { competitionClaimLink } from "@/lib/publicAppUrl";
 import { useState, useEffect } from "react";
 import { useParams, useSearchParams, Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1805,7 +1806,7 @@ function InviteTeamForm({ competitionId, organizerClubId, divisions, defaultOpen
             throw new Error(error?.message || "Unknown error");
           }
           const row: any = (data as any[])[0];
-          const claimLink = `${window.location.origin}/claim-team?token=${row.token}`;
+          const claimLink = competitionClaimLink(row.token);
           // Email delivery is Supabase-only — the club_domain canister has
           // no transactional email capability.
           try {
@@ -1847,7 +1848,7 @@ function InviteTeamForm({ competitionId, organizerClubId, divisions, defaultOpen
           );
           const token = team.shell_claim_token?.[0];
           if (!token) throw new Error("Shell team created but no claim token was returned.");
-          setIcpClaimLink(`${window.location.origin}/claim-team?token=${token}`);
+          setIcpClaimLink(competitionClaimLink(token));
           toast({ title: "Shell team created", description: "Copy the claim link below to share it with the contact." });
         },
       }, writeOnce({ clubId: organizerClubId ?? "" }));

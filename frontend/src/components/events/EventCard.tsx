@@ -1,3 +1,4 @@
+import { eventLink } from "@/lib/publicAppUrl";
 import { countCardAttendance } from "@/lib/cardAttendanceCounts";
 import { useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -660,7 +661,7 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
               cancelType: cancelType === "series" && (event.is_recurring || event.parent_event_id) ? "series" : "single",
               customMessage,
               sendPushNotification,
-              eventUrl: `${window.location.origin}/events/${event.id}`,
+              eventUrl: eventLink(event.id),
             });
             if (!result.chatPosted) {
               toast({ title: "Event cancelled", description: "The chat message could not be posted." });
@@ -704,7 +705,7 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
       }
 
       if (user) {
-        const eventUrl = `${window.location.origin}/events/${event.id}`;
+        const eventUrl = eventLink(event.id);
         const cancellationMessage = customMessage
           ? `📢 Event Cancelled: "${event.title}"\n\n${customMessage}\n\nView event: ${eventUrl}`
           : `📢 Event Cancelled: "${event.title}"\n\nView event: ${eventUrl}`;

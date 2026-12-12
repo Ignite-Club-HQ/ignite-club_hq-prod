@@ -1,3 +1,4 @@
+import { eventLink } from "@/lib/publicAppUrl";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { eventKeys } from "@/lab/eventQueryKeys";
@@ -60,7 +61,7 @@ export function useCancelEventMutation(params: UseCancelEventMutationArgs) {
             cancelType: isSeries ? "series" : "single",
             customMessage,
             sendPushNotification,
-            eventUrl: `${window.location.origin}/events/${id}`,
+            eventUrl: eventLink(id),
           }),
       }, writeOnce({ eventId: id! }));
       if (icpResult) return icpResult;

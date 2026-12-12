@@ -59,7 +59,7 @@ export async function prepareAuthEntryContext(): Promise<AuthEntryContext> {
           icp: ctx => token.startsWith("pinv-")
             ? club.getLivePendingInvite(ctx, token)
             : club.getLiveTeamInviteLinkByToken(ctx, token),
-        }, { forceIcp: true });
+        });
         if (!row) throw new Error("Unavailable invitation");
         return "icp" as const;
       })() : (async () => {

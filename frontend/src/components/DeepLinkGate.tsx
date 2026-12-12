@@ -1,13 +1,14 @@
+import { appStoreLink, getPublicAppUrl } from "@/lib/publicAppUrl";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { Capacitor } from "@capacitor/core";
 import { Button } from "@/components/ui/button";
 import { Smartphone, ExternalLink } from "lucide-react";
 
-const DEEP_LINK_DOMAIN = "https://igniteclubhq.app";
+const DEEP_LINK_DOMAIN = getPublicAppUrl();
 const CUSTOM_SCHEME = "igniteclubhq://";
-const APP_STORE_URL = "https://igniteclubhq.app/get/ios";
-const PLAY_STORE_URL = "https://igniteclubhq.app/get/android";
+const APP_STORE_URL = appStoreLink("ios");
+const PLAY_STORE_URL = appStoreLink("android");
 
 function isInAppBrowser(): boolean {
   const ua = navigator.userAgent || "";

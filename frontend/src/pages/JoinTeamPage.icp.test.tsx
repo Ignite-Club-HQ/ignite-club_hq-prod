@@ -38,10 +38,18 @@ vi.mock("@/live/features/miniLeagues", () => ({
 let membershipRoutedToIcp = false;
 let currentIcpPrincipal = "principal-abc";
 vi.mock("@/live/invitePreview", () => ({
-  readInvitePreview: async (_token: string, providers: any, options?: { forceIcp?: boolean }) =>
-    membershipRoutedToIcp || options?.forceIcp
-      ? providers.icp({ identity: { getPrincipal: () => ({ toText: () => currentIcpPrincipal }) }, target: {} })
-      : providers.supabase(),
+  // Mirrors the dispatcher: every token is asked in both places (pinv- ids
+  // only on secure sign-in) and whichever owns it answers.
+  readInvitePreview: async (token: string, providers: any) => {
+    const ctx = { identity: { getPrincipal: () => ({ toText: () => currentIcpPrincipal }) }, target: {} };
+    if (token.startsWith("pinv-")) return providers.icp(ctx);
+    const [email, icp] = await Promise.all([providers.supabase(), providers.icp(ctx)]);
+    return icp ?? email;
+  },
+}));
+const publicInviteMock = vi.fn();
+vi.mock("@/live/publicEmailInviteRead", () => ({
+  publicEmailInviteRpc: (...args: unknown[]) => publicInviteMock(...args),
 }));
 vi.mock("@/live/loadBackendRouting", () => ({
   isFeatureRoutedToIcp: (feature: string) => feature === "membership" && membershipRoutedToIcp,
@@ -160,6 +168,8 @@ beforeEach(() => {
   getLiveJoinLinkByTokenMock.mockReset();
   getLiveMiniLeagueMock.mockReset();
   claimLiveAdminJoinLinkMock.mockReset();
+  publicInviteMock.mockReset().mockImplementation(async (name: string) =>
+    name === "get_team_invite_by_token" && !membershipRoutedToIcp ? [regularInviteRow] : []);
   rpcMock.mockImplementation((name: string) => {
     if (name === "get_team_invite_by_token") {
       return Promise.resolve({ data: [regularInviteRow], error: null });
@@ -173,9 +183,11 @@ describe("JoinTeamPage team-invite acceptance routing", () => {
     membershipRoutedToIcp = false;
     renderAt("/join/tok-1");
 
-    await waitFor(() => expect(rpcMock).toHaveBeenCalledWith("get_team_invite_by_token", { _token: "tok-1" }));
-    expect(getLiveTeamInviteMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(publicInviteMock).toHaveBeenCalledWith("get_team_invite_by_token", "tok-1"));
+    // The read-only preview asks both places; nothing is accepted on secure sign-in.
+    expect(await screen.findByRole("heading", { name: /^Join/ })).toBeInTheDocument();
     expect(acceptLiveTeamInviteMock).not.toHaveBeenCalled();
+    expect(acceptLiveTeamInviteLinkMock).not.toHaveBeenCalled();
   });
 
   it("ICP branch: resolves via getLiveTeamInvite and accepts via acceptLiveTeamInvite", async () => {
