@@ -174,7 +174,10 @@ function parseReference(value: string): { authority: string; subject: string } |
  * Preserve the original owner/authority and give key derivation time to
  * finish on a device without a saved key copy; never turn a denied read into
  * an absent profile. */
-export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, reference: string, options: { scheduleBackfill?: boolean } = {}): Promise<string> {
+export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, reference: string, options: {
+  scheduleBackfill?: boolean;
+  deferMaintenance?: (run: () => void) => void;
+} = {}): Promise<string> {
   const ref = reference.startsWith(PREFIX) ? parseReference(reference) : null;
   if (!ref || ref.authority !== ctx.target.canisterIds.pii_access_control) throw new Error('Saved private-name authority does not match the configured original authority.');
   const activeSession = capturePrivateProfileSession();
@@ -209,11 +212,16 @@ export async function readPrivateOwnProfileName(ctx: FeatureBackendContext, refe
     if (ref.subject === caller) {
       const { rememberOwnPrivateName } = await import('./ownPrivateName');
       guard();
-      rememberOwnPrivateName(caller, name);
-      if (options.scheduleBackfill !== false) {
-        scheduleOwnClubNameCopyPass(ctx, caller, name, verified);
-        scheduleOwnAdminNameBackfill(ctx, caller, name);
-      }
+      const maintain = () => {
+        active();
+        rememberOwnPrivateName(caller, name);
+        if (options.scheduleBackfill !== false) {
+          scheduleOwnClubNameCopyPass(ctx, caller, name, verified);
+          scheduleOwnAdminNameBackfill(ctx, caller, name);
+        }
+      };
+      if (options.deferMaintenance) options.deferMaintenance(maintain);
+      else maintain();
     }
     return name;
   } finally { retired = true; clearTimeout(timer); }
@@ -371,7 +379,14 @@ async function refreshOwnClubNameCopies(
   if (originals.length !== 1 || !original || original.pii_id !== subject || original.field_id !== FIELD || original.master_key_id !== 'vetkey-ibe-v1') throw new Error('Exact original private name required.');
   const originalBytes = Uint8Array.from(original.ciphertext);
   if (!originalBytes.length || originalBytes.length > 4096) throw new Error('Bounded original private name required.');
-  if (versionedClubNameScope(ctx, clubs[0])) {
+  const confirmOriginal = async () => {
+    if (verified) {
+      if (verified.name !== value || originalBytes.length !== verified.ciphertext.length ||
+          !originalBytes.every((byte, index) => byte === verified.ciphertext[index])) {
+        throw new Error('Original private name changed.');
+      }
+      return;
+    }
     const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, { fresh: true, retainOwnKey: true, assertActive: active });
     active();
     const key = keys.get(subject);
@@ -380,6 +395,10 @@ async function refreshOwnClubNameCopies(
     try {
       if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
     } finally { clear.fill(0); }
+  };
+  if (versionedClubNameScope(ctx, clubs[0])) {
+    await confirmOriginal();
+    active();
     const results = await Promise.allSettled(clubs.map(async club => {
       const scope = versionedClubNameScope(ctx, club);
       if (!scope) throw new Error('Versioned club name scope changed.');
@@ -460,25 +479,7 @@ async function refreshOwnClubNameCopies(
   // The original must decrypt to the exact owner-supplied name BEFORE
   // creating any missing copies. A saved copy is never a reason to infer
   // plaintext or forge a personal key for someone else.
-  if (verified) {
-    if (verified.name !== value || originalBytes.length !== verified.ciphertext.length ||
-        !originalBytes.every((byte, index) => byte === verified.ciphertext[index])) {
-      throw new Error('Original private name changed.');
-    }
-  } else {
-    const keys = await fetchPiiVetKeys(ctx, [subject], FIELD, {
-      fresh: true,
-      retainOwnKey: true,
-      assertActive: active,
-    });
-    active();
-    const key = keys.get(subject);
-    if (!key) throw new Error('Original private name changed.');
-    const clear = IbeCiphertext.deserialize(originalBytes).decrypt(key);
-    try {
-      if (new TextDecoder('utf-8', { fatal: true }).decode(clear) !== value) throw new Error('Original private name changed.');
-    } finally { clear.fill(0); }
-  }
+  await confirmOriginal();
   let nextMissing = 0;
   const fillCopy = async () => {
     while (nextMissing < missing.length) {
@@ -932,7 +933,7 @@ function scheduleOwnAdminNameBackfill(ctx: FeatureBackendContext, caller: string
 export const OWN_CLUB_NAME_RETRY_MS = [30_000, 120_000, 600_000] as const;
 /** Returning to the app re-checks copies at most this often. */
 export const OWN_CLUB_NAME_RESUME_RECHECK_MS = 15 * 60_000;
-let lastOwnClubBackfill: { ctx: FeatureBackendContext; caller: string; name: string; at: number } | undefined;
+let lastOwnClubBackfill: { ctx: FeatureBackendContext; caller: string; name: string; at: number; verified?: VerifiedOwnName } | undefined;
 const ownClubRetryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 let ownClubHooksBound = false;
 
@@ -958,7 +959,7 @@ function bindOwnClubNameHooks(): void {
     onRoleGrantsChanged(() => {
       const last = lastOwnClubBackfill;
       if (!last) return;
-      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 250);
+      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, last.verified ? 0 : 250, last.verified);
     });
   }).catch(() => {});
   if (typeof document !== 'undefined') {
@@ -966,7 +967,7 @@ function bindOwnClubNameHooks(): void {
       const last = lastOwnClubBackfill;
       if (document.visibilityState !== 'visible' || !last) return;
       if (Date.now() - last.at < OWN_CLUB_NAME_RESUME_RECHECK_MS) return;
-      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 1500);
+      runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 1500, last.verified);
     });
   }
 }
@@ -976,7 +977,7 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
   // include a newly joined club. Source-qualified identity prevents Group 1
   // and Group 2 sessions from suppressing one another.
   const slot = `${ctx.target.host}|${ctx.target.canisterIds.pii_access_control}|${caller}`;
-  lastOwnClubBackfill = { ctx, caller, name, at: Date.now() };
+  lastOwnClubBackfill = { ctx, caller, name, verified, at: Date.now() };
   const inFlight = ownClubNameBackfills.get(slot);
   if (inFlight) {
     if (inFlight.started) inFlight.rerun = true;
@@ -1003,6 +1004,8 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
       if (wait === undefined) return;
       const timer = setTimeout(() => {
         ownClubRetryTimers.delete(slot);
+        // Reopen the original on a later retry if the verified bytes have
+        // since changed. The lifecycle write still requires the exact owner.
         runOwnClubNameBackfill(ctx, caller, pass.name, attempt + 1, 0);
       }, wait);
       ownClubRetryTimers.set(slot, timer);
@@ -1012,7 +1015,7 @@ function runOwnClubNameBackfill(ctx: FeatureBackendContext, caller: string, name
       if (!pass.rerun) return;
       try { sessionActive(); } catch { return; }
       const last = lastOwnClubBackfill;
-      if (last && last.caller === caller) runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 0);
+      if (last && last.caller === caller) runOwnClubNameBackfill(last.ctx, last.caller, last.name, 0, 0, last.verified);
     });
   }, delayMs);
 }
@@ -1027,5 +1030,5 @@ export function schedulePrivateOwnClubNameBackfill(ctx: FeatureBackendContext, c
 function scheduleOwnClubNameCopyPass(ctx: FeatureBackendContext, caller: string, name: string, verified?: VerifiedOwnName): void {
   if (!ownClubNameBackfillEnabled(ctx)) return;
   bindOwnClubNameHooks();
-  runOwnClubNameBackfill(ctx, caller, name, 0, 500, verified);
+  runOwnClubNameBackfill(ctx, caller, name, 0, verified ? 0 : 500, verified);
 }

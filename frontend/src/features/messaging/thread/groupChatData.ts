@@ -60,6 +60,8 @@ export interface ChatGroup {
   club_id: string | null;
   team_id: string | null;
   mini_league_id: string | null;
+  competition_id?: string | null;
+  icp_kind?: string;
   allowed_roles: string[];
   created_by: string;
   membership_mode: string | null;
