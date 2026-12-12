@@ -106,7 +106,7 @@ export function MessagesInboxSections({
     setShowClubFilterDrawer,
     setShowAllOps,
   } = actions;
-  const moveCarouselIntoInbox = !showSkeletonLoading && !searchQuery.trim() && typeFilter === "all"
+  const moveCarouselIntoInbox = !showSkeletonLoading && !searchQuery.trim()
     && unreadItems.length + visibleRecent.length > CAROUSEL_AFTER_CONVERSATIONS;
   const carousel = <SponsorOrAdCarousel location="messages" activeClubFilter={activeClubFilter} />;
   const renderInboxCards = (items: readonly InboxConversation[], preceding: number) => items.map((item, index) => (
@@ -319,13 +319,21 @@ export function MessagesInboxSections({
             | { kind: "unread-header"; key: string; count: number }
             | { kind: "recent-header"; key: string; withDivider: boolean }
             | { kind: "card"; key: string; item: InboxConversation }
+            | { kind: "placement"; key: string }
             | { kind: "show-more-ops"; key: string; count: number };
 
           if (shouldVirtualize) {
             const rows: FlatRow[] = [];
+            let cardCount = 0;
+            const addCard = (prefix: string, item: InboxConversation) => {
+              rows.push({ kind: "card", key: `${prefix}:${item.key}`, item });
+              if (++cardCount === CAROUSEL_AFTER_CONVERSATIONS && moveCarouselIntoInbox) {
+                rows.push({ kind: "placement", key: "__inbox_placement" });
+              }
+            };
             if (unreadItems.length > 0) {
               rows.push({ kind: "unread-header", key: "__unread_header", count: unreadItems.length });
-              unreadItems.forEach((item) => rows.push({ kind: "card", key: `u:${item.key}`, item }));
+              unreadItems.forEach((item) => addCard("u", item));
             }
             if (visibleRecent.length > 0) {
               rows.push({
@@ -333,7 +341,7 @@ export function MessagesInboxSections({
                 key: "__recent_header",
                 withDivider: unreadItems.length > 0,
               });
-              visibleRecent.forEach((item) => rows.push({ kind: "card", key: `r:${item.key}`, item }));
+              visibleRecent.forEach((item) => addCard("r", item));
             }
             if (hiddenOps.length > 0) {
               rows.push({ kind: "show-more-ops", key: "__more_ops", count: hiddenOps.length });
@@ -346,6 +354,7 @@ export function MessagesInboxSections({
                 computeItemKey={(_index, row) => row.key}
                 increaseViewportBy={{ top: 600, bottom: 800 }}
                 itemContent={(_index, row) => {
+                  if (row.kind === "placement") return <div className="mb-2">{carousel}</div>;
                   if (row.kind === "unread-header") {
                     return (
                       <div className="flex items-center gap-2 pb-1.5 mb-2">
@@ -428,21 +437,26 @@ export function MessagesInboxSections({
                       ...builtinOrder.filter((section) => buckets[section]?.length),
                       ...customSections,
                     ];
+                    let preceding = unreadItems.length;
 
                     return (
                       <>
-                        {orderedSections.map((section, index) => (
-                          <Fragment key={section}>
-                            <div className={index === 0 ? "" : "pt-3"}>
-                              <div className="flex items-center gap-2 pb-1.5">
-                                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
-                                  {section}
-                                </span>
+                        {orderedSections.map((section, index) => {
+                          const cards = renderInboxCards(buckets[section], preceding);
+                          preceding += buckets[section].length;
+                          return (
+                            <Fragment key={section}>
+                              <div className={index === 0 ? "" : "pt-3"}>
+                                <div className="flex items-center gap-2 pb-1.5">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+                                    {section}
+                                  </span>
+                                </div>
+                                {cards}
                               </div>
-                              {buckets[section].map(renderConversationCard)}
-                            </div>
-                          </Fragment>
-                        ))}
+                            </Fragment>
+                          );
+                        })}
                       </>
                     );
                   })()}

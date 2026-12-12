@@ -1211,6 +1211,33 @@ describe('automatic owner name sharing', () => {
     return saved;
   };
 
+  it('starts sharing a confirmed name on the first tick with no second paid key request', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    const saved = savedCopies();
+    mocks.grants.mockResolvedValue([{ club: ['club-1'] }]);
+    mocks.refresh.mockImplementation(async (_owner, club, _original, bytes) => {
+      saved.set(club, Array.from(bytes));
+      return { Ok: null };
+    });
+    const context = localCtx();
+    context.target.networkKind = 'cloud_engine';
+    let maintain: (() => void) | undefined;
+    try {
+      await readPrivateOwnProfileName(context, reference, { deferMaintenance: (run) => { maintain = run; } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(mocks.grants).not.toHaveBeenCalled();
+      expect(maintain).toBeTypeOf('function');
+      maintain?.();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(saved.has('club-1')).toBe(true);
+      expect(mocks.keys).toHaveBeenCalledOnce();
+    } finally {
+      retirePrivateProfileSession();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('retires a queued repair when the viewer signs out before it starts', async () => {
     vi.useFakeTimers();
     savedCopies();

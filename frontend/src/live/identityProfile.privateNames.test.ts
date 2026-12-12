@@ -41,6 +41,24 @@ it('sign-in converts an older plaintext own-name and shares it with the club wit
   expect(mocks.refresh).toHaveBeenCalledOnce();
 });
 
+it.each([true, false])('sign-in runs speculative name maintenance only when the saved reference matches (%s)', async matches => {
+  const hint = matches ? reference : `pii-display-name:v1:${sink}:stale-subject`;
+  const key = `ignite_icp_private_name_ref:${target.host}|${subject}`;
+  const maintain = vi.fn();
+  mocks.readOwn.mockImplementation(async (_context, _reference, options) => {
+    options?.deferMaintenance?.(maintain);
+    return 'Before';
+  });
+  localStorage.setItem(key, hint);
+  try {
+    await fetchIcpIdentityProfile(identity, subject, target);
+    expect(mocks.readOwn.mock.calls.map(call => call[1])).toEqual(matches ? [reference] : [hint, reference]);
+    expect(maintain).toHaveBeenCalledTimes(matches ? 1 : 0);
+  } finally {
+    localStorage.removeItem(key);
+  }
+});
+
 it('shared converted-name saves maintain copies and never replace the reference with plaintext', async () => {
   const result = await saveIcpIdentityProfile(identity, subject, { displayName: 'After' }, target);
   expect(mocks.prepare).toHaveBeenCalledOnce(); expect(mocks.refresh).toHaveBeenCalledOnce();

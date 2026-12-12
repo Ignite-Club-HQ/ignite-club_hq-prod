@@ -269,8 +269,11 @@ export async function fetchIcpIdentityProfile(
   let hintedRef: string | null = null;
   try { hintedRef = localStorage.getItem(refHintKey); } catch { /* ignore */ }
   const namesModule = hintedRef?.startsWith("pii-display-name:") ? import("./privateProfileNames") : null;
+  let maintainConfirmedName: (() => void) | undefined;
   const speculative = namesModule
-    ? namesModule.then(({ readPrivateOwnProfileName }) => readPrivateOwnProfileName({ identity, target }, hintedRef as string))
+    ? namesModule.then(({ readPrivateOwnProfileName }) => readPrivateOwnProfileName({ identity, target }, hintedRef as string, {
+      deferMaintenance: (run) => { maintainConfirmedName = run; },
+    }))
     : null;
   speculative?.catch(() => {});
   const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
@@ -294,9 +297,12 @@ export async function fetchIcpIdentityProfile(
     } catch { /* ignore */ }
     if (savedRef) {
       const { readPrivateOwnProfileName } = await (namesModule ?? import("./privateProfileNames"));
-      displayName = speculative && hintedRef === savedRef
-        ? await speculative
-        : await readPrivateOwnProfileName({ identity, target }, savedRef);
+      if (speculative && hintedRef === savedRef) {
+        displayName = await speculative;
+        maintainConfirmedName?.();
+      } else {
+        displayName = await readPrivateOwnProfileName({ identity, target }, savedRef);
+      }
     }
     const resolved: IcpIdentityProfile = {
       accountId: principal,

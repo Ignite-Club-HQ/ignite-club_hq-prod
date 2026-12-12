@@ -54,6 +54,7 @@ import { ArrowLeft, Search, UserPlus, ChevronRight, Lock } from "lucide-react";
 import { ChatBackButton } from "@/components/chat/ChatBackButton";
 import { useSwipeBack } from "@/hooks/useSwipeBack";
 import { ChatHeaderShell } from "@/components/chat/ChatHeaderShell";
+import { ChatThreadSponsorStrip } from "@/components/chat/ChatThreadSponsorStrip";
 import { ChatDetailsSheet } from "@/components/chat/ChatDetailsSheet";
 import { ChatHeaderMenu } from "@/components/chat/ChatHeaderMenu";
 import { ChatCatchUp } from "@/components/chat/ChatCatchUp";
@@ -408,6 +409,7 @@ export default function GroupChatPage() {
                 name: metadata.name,
                 club_id: metadata.clubId,
                 team_id: metadata.teamId,
+                icp_kind: metadata.kind,
                 mini_league_id: null,
                 allowed_roles: [],
                 created_by: "",
@@ -1826,6 +1828,10 @@ export default function GroupChatPage() {
           </>
         }
       />
+      {chatReady && !searchOpen && group.club_id && !group.mini_league_id && !group.competition_id &&
+        (isFeatureRoutedToIcp("messaging") ? group.icp_kind === "group" : canReadGroupMessages === true) && (
+          <ChatThreadSponsorStrip clubId={group.club_id} teamId={group.team_id} />
+        )}
       <ChatDetailsSheet
         open={membersOpen}
         onOpenChange={setMembersOpen}
