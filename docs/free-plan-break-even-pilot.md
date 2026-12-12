@@ -56,6 +56,14 @@ For cost reporting before ad data arrives, set `reportType` to `infrastructure-o
 
 The ad performance report gives match rate, show rate and publisher eCPM by placement and platform. It also gives earnings and recurring infrastructure cost per eligible adult, the surplus or loss before the buffer, and recovery against the 125% target. Use `null` for `eligibleVisits`, `visibleSeconds` or `uniqueEligibleAdults` until a measured aggregate is available. Deduplicate eligible adults across teams, clubs and platforms before using that count. The report leaves per-adult rates unavailable and does not mark the measured target met when the audience count is missing.
 
+To measure the placement changes against the 20% revenue target, compare two non-overlapping 30-day windows for the same environment, phase and Free team allowance. Use publisher earnings for the same eligible adult cohort definition and keep test traffic out of both exports.
+
+```sh
+node scripts/free-plan-pilot.mjs baseline-export.json current-export.json
+```
+
+The comparison shows total revenue, revenue per eligible adult, impressions per eligible adult and publisher eCPM changes. The measured target is a 20% increase in revenue per eligible adult. When the eligible adult count is unavailable, total revenue can still be compared and the yield target remains unverified.
+
 Use A$1,170 in earnings and an A$936 infrastructure ceiling as the planning case for 50 Free clubs with 250 active teams. It requires 3,750 distinct eligible active adults, 450,000 displayed impressions and a blended A$2.60 publisher eCPM. Expansion depends on settled costs, verified engine capacity and three representative measured months at or above 125% recovery.
 
 ## Close the infrastructure window

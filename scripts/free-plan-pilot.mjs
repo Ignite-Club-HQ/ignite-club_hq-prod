@@ -183,13 +183,48 @@ export function evaluateFreePlanPilot(input) {
   };
 }
 
+/** Compare matched reporting windows and distinguish yield from audience growth. */
+export function compareAdMobYield(baselineInput, currentInput) {
+  const baseline = evaluateFreePlanPilot(baselineInput);
+  const current = evaluateFreePlanPilot(currentInput);
+  if (!baseline.totals || !current.totals || !baseline.scope ||
+      baseline.scope !== current.scope || baseline.evidence !== current.evidence ||
+      baseline.phase !== current.phase || baseline.teamLimitPerClub !== current.teamLimitPerClub ||
+      baseline.endUtc > current.startUtc) {
+    throw new Error('Use non-overlapping ad performance windows with the same scope, evidence, phase and team allowance');
+  }
+  const uplift = (before, after) => before > 0 && after !== null ? after / before - 1 : null;
+  const revenuePerAdultChange = uplift(baseline.publisherRevenueAudCentsPerEligibleAdult, current.publisherRevenueAudCentsPerEligibleAdult);
+  const canCompare = revenuePerAdultChange !== null;
+  const beforeAdults = baseline.cohort.uniqueEligibleAdults;
+  const afterAdults = current.cohort.uniqueEligibleAdults;
+  const beforeRevenue = baseline.totals.publisherRevenueAudCents;
+  const afterRevenue = current.totals.publisherRevenueAudCents;
+  return {
+    scope: current.scope,
+    evidence: current.evidence,
+    target: 0.2,
+    totalRevenueChange: uplift(beforeRevenue, afterRevenue),
+    revenuePerAdultChange,
+    impressionsPerAdultChange: uplift(baseline.impressionsPerEligibleAdult, current.impressionsPerEligibleAdult),
+    publisherEcpmChange: uplift(baseline.publisherEcpmAud, current.publisherEcpmAud),
+    meetsMeasuredYieldTarget: current.evidence === 'measured' && canCompare &&
+      BigInt(afterRevenue) * BigInt(beforeAdults) * 5n >= BigInt(beforeRevenue) * BigInt(afterAdults) * 6n,
+    baseline,
+    current,
+  };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    if (process.argv.length !== 3) throw new Error('Usage: node scripts/free-plan-pilot.mjs <aggregate-export.json>');
-    const raw = readFileSync(process.argv[2], 'utf8');
-    let input;
-    try { input = JSON.parse(raw); } catch { throw new Error('Invalid JSON aggregate export'); }
-    console.log(JSON.stringify(evaluateFreePlanPilot(input), null, 2));
+    const [first, second, ...extra] = process.argv.slice(2);
+    if (!first || extra.length) throw new Error('Usage: node scripts/free-plan-pilot.mjs <aggregate-export.json> [current-export.json]');
+    const readExport = file => {
+      const raw = readFileSync(file, 'utf8');
+      try { return JSON.parse(raw); } catch { throw new Error('Invalid JSON aggregate export'); }
+    };
+    const report = second ? compareAdMobYield(readExport(first), readExport(second)) : evaluateFreePlanPilot(readExport(first));
+    console.log(JSON.stringify(report, null, 2));
   } catch (error) {
     console.error(error.code ? 'Could not read the aggregate export' : error.message);
     process.exitCode = 1;

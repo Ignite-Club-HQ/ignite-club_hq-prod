@@ -1,10 +1,12 @@
 import { FILTER_CHIP_ACTIVE, FILTER_CHIP_BASE, FILTER_CHIP_INACTIVE } from "@/lib/filterChip";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { Building2, Check, MessageCircle, Search, WifiOff } from "lucide-react";
 import { ContactClubButton } from "@/components/ContactClubButton";
 import { ContactCompetitionAdminsList } from "@/components/competitions/ContactCompetitionAdminsButton";
 import DiscoverGroupsList from "@/components/chat/DiscoverGroupsList";
+import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
+import { hasAdMobPlacement } from "@/lib/adMobBuild";
 import { SponsorOrAdCarousel } from "@/components/SponsorOrAdCarousel";
 import {
   conversationTypeActiveStyle,
@@ -60,6 +62,7 @@ export interface MessagesInboxSectionsProps {
 }
 
 const CAROUSEL_AFTER_CONVERSATIONS = 3;
+const NATIVE_CAROUSEL_AFTER_CONVERSATIONS = 2;
 
 function MessageSkeleton() {
   return (
@@ -106,12 +109,23 @@ export function MessagesInboxSections({
     setShowClubFilterDrawer,
     setShowAllOps,
   } = actions;
-  const moveCarouselIntoInbox = !showSkeletonLoading && !searchQuery.trim()
-    && unreadItems.length + visibleRecent.length > CAROUSEL_AFTER_CONVERSATIONS;
-  const carousel = <SponsorOrAdCarousel location="messages" activeClubFilter={activeClubFilter} />;
+  const privacy = useAdMobPrivacy();
+  const nativeAdsConfigured = !!privacy && hasAdMobPlacement(privacy.config, "messages");
+  const [nativeContainer, setNativeContainer] = useState<HTMLDivElement | null>(null);
+  const hasSearch = !!searchQuery.trim();
+  const ready = !showSkeletonLoading && !hasSearch;
+  const visibleConversations = unreadItems.length + visibleRecent.length;
+  const moveCarouselIntoInbox = ready && visibleConversations > CAROUSEL_AFTER_CONVERSATIONS;
+  const moveNativeIntoInbox = ready && nativeAdsConfigured && visibleConversations > NATIVE_CAROUSEL_AFTER_CONVERSATIONS;
+  const nativeAnchor = <div ref={setNativeContainer} className="empty:hidden" />;
+  const carousel = <SponsorOrAdCarousel location="messages"
+    activeClubFilter={nativeAdsConfigured ? effectiveClubFilter : activeClubFilter}
+    nativeAdContainer={nativeAdsConfigured ? (ready ? (moveNativeIntoInbox ? nativeContainer : undefined) : null) : undefined}
+  />;
   const renderInboxCards = (items: readonly InboxConversation[], preceding: number) => items.map((item, index) => (
     <Fragment key={item.key}>
       {renderConversationCard(item)}
+      {moveNativeIntoInbox && preceding + index + 1 === NATIVE_CAROUSEL_AFTER_CONVERSATIONS && nativeAnchor}
       {moveCarouselIntoInbox && preceding + index + 1 === CAROUSEL_AFTER_CONVERSATIONS && carousel}
     </Fragment>
   ));
@@ -320,6 +334,7 @@ export function MessagesInboxSections({
             | { kind: "recent-header"; key: string; withDivider: boolean }
             | { kind: "card"; key: string; item: InboxConversation }
             | { kind: "placement"; key: string }
+            | { kind: "native-placement"; key: string }
             | { kind: "show-more-ops"; key: string; count: number };
 
           if (shouldVirtualize) {
@@ -327,7 +342,11 @@ export function MessagesInboxSections({
             let cardCount = 0;
             const addCard = (prefix: string, item: InboxConversation) => {
               rows.push({ kind: "card", key: `${prefix}:${item.key}`, item });
-              if (++cardCount === CAROUSEL_AFTER_CONVERSATIONS && moveCarouselIntoInbox) {
+              cardCount += 1;
+              if (cardCount === NATIVE_CAROUSEL_AFTER_CONVERSATIONS && moveNativeIntoInbox) {
+                rows.push({ kind: "native-placement", key: "__inbox_native_placement" });
+              }
+              if (cardCount === CAROUSEL_AFTER_CONVERSATIONS && moveCarouselIntoInbox) {
                 rows.push({ kind: "placement", key: "__inbox_placement" });
               }
             };
@@ -354,6 +373,7 @@ export function MessagesInboxSections({
                 computeItemKey={(_index, row) => row.key}
                 increaseViewportBy={{ top: 600, bottom: 800 }}
                 itemContent={(_index, row) => {
+                  if (row.kind === "native-placement") return nativeAnchor;
                   if (row.kind === "placement") return <div className="mb-2">{carousel}</div>;
                   if (row.kind === "unread-header") {
                     return (
