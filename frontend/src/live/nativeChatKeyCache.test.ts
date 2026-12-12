@@ -340,8 +340,10 @@ it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as co
 
   localStorage.clear();
   mock.values.clear();
+  publicKey.mockClear().mockRejectedValueOnce(Error('Cold public verification read failed'));
   expect((await open(await connect()).unlock()).serialize()).toEqual(original.serialize());
-  expect(derive).toHaveBeenCalledTimes(2);
+  expect(publicKey).toHaveBeenCalledTimes(2);
+  expect(derive).toHaveBeenCalledTimes(2); // Only one additional paid key on the cold device.
 });
 
 it.each([['ios', dev, 0], ['android', dev, 0], ['ios', prod, 0], ['android', prod, 1]] as const)(

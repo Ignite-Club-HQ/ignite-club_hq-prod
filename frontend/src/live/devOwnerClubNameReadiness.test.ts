@@ -8,10 +8,13 @@ vi.mock('./devCrossGroupTeamNameRoute',()=>({
   devClubNameReleaseTarget:()=>flags.cloud,
 }));
 const calls = vi.hoisted(() => ({
-  member: vi.fn(), profile: vi.fn(), authority: vi.fn(), readOwn: vi.fn(), refresh: vi.fn(), dispose: vi.fn(),
+  member: vi.fn(), profile: vi.fn(), authority: vi.fn(), readOwn: vi.fn(), refresh: vi.fn(), dispose: vi.fn(), original: vi.fn(), copy: vi.fn(),
 }));
 vi.mock('./domains', () => ({
   connectLiveClubDomain: async () => ({ actor: { read_has_club_membership: calls.member } }),
+  connectLivePiiAccessControl: async () => ({
+    actor: { get_encrypted_pii_batch: calls.original, read_private_club_name_lifecycle: calls.copy },
+  }),
 }));
 vi.mock('./identityAccess', () => ({
   connectLiveIdentityAccessClientWithIdentity: async () => ({
@@ -157,6 +160,8 @@ describe('OpenCloud DEV joins', () => {
     calls.profile.mockResolvedValue({ display_name: cloudRef });
     calls.authority.mockResolvedValue({ toText: () => base });
     calls.readOwn.mockResolvedValue('DEV member');
+    calls.original.mockResolvedValue({ Ok: [{ pii_id: caller, field_id: 'display_name', master_key_id: 'vetkey-ibe-v1', ciphertext: [2, 9] }] });
+    calls.copy.mockResolvedValue({ Ok: [] });
     calls.refresh.mockImplementation(async (_source, _name, discover: () => Promise<string[]>) => {
       expect(await discover()).toEqual([club]);
     });
@@ -172,6 +177,37 @@ describe('OpenCloud DEV joins', () => {
       identity: scoped.identity, target: expect.objectContaining({ canisterIds: expect.objectContaining({ pii_access_control: base }) }),
     }), cloudRef, { scheduleBackfill: false });
     expect(calls.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('confirms a current shared copy without opening the original or attempting a write', async () => {
+    const scoped = cloudContext();
+    calls.copy.mockResolvedValue({ Ok: [{ pii_id: caller, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: [8] }] });
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('ready');
+    expect(calls.copy).toHaveBeenCalledOnce();
+    const [owner, checkedClub, [expectedOriginal]] = calls.copy.mock.calls[0];
+    expect([owner.toText(), checkedClub, [...expectedOriginal]]).toEqual([caller, club, [2, 9]]);
+    expect(calls.member).toHaveBeenCalledTimes(2);
+    expect(calls.readOwn).not.toHaveBeenCalled();
+    expect(calls.refresh).not.toHaveBeenCalled();
+  });
+
+  it('does not report the shared copy ready after club access ends', async () => {
+    const scoped = cloudContext();
+    calls.copy.mockResolvedValue({ Ok: [{ pii_id: caller, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: [8] }] });
+    calls.member.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('pending-membership');
+    expect(calls.readOwn).not.toHaveBeenCalled();
+    expect(calls.refresh).not.toHaveBeenCalled();
+  });
+
+  it('checks a lost write response by readback without replaying the write', async () => {
+    const scoped = cloudContext();
+    calls.refresh.mockRejectedValueOnce(new Error('Call deadline expired'));
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('pending-owner-check');
+    calls.copy.mockResolvedValue({ Ok: [{ pii_id: caller, field_id: 'display_name', master_key_id: `vetkey-club-names-v1:${club}`, ciphertext: [8] }] });
+    expect(await reconcileConfirmedDevOwnerClubName(scoped, club)).toBe('ready');
+    expect(calls.readOwn).toHaveBeenCalledTimes(1);
+    expect(calls.refresh).toHaveBeenCalledTimes(1);
   });
 
   it('requires a current member and refuses an original authority outside the pinned inventory', async () => {

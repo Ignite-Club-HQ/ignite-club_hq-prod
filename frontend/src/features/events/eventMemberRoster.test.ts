@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildEventMemberRoster,
+  eventAttendanceNameSubjects,
   filterEventMemberRoles,
   scopeEventAttendanceMembers,
   type EventMemberRoleRow,
@@ -13,6 +14,14 @@ const profile = (id: string) => ({
 });
 
 describe("event member roster", () => {
+  it("requests each adult once across role grants and RSVPs, and names children independently", () => {
+    const result = eventAttendanceNameSubjects(
+      [{ id: "principal:player" }, { id: "coach" }],
+      [{ user_id: "player" }, { user_id: "guest" }, { user_id: "guardian", child_id: "child" }],
+    );
+    expect(result).toEqual({ adults: ["coach", "guest", "player"], children: ["child"] });
+  });
+
   it("groups roles, preserves role-team pairs, and excludes the club bot", () => {
     const rows: EventMemberRoleRow[] = [
       { user_id: "member", role: "player", team_id: "team-a", profiles: profile("member") },

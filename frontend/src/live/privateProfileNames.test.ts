@@ -657,24 +657,24 @@ describe('recent OpenCloud club names', () => {
     expect(mocks.decrypt).toHaveBeenCalledOnce();
   });
 
-  it('reuses an authorised fallback during a short return visit and expires it after 15 minutes', async () => {
+  it('reuses an authorised fallback during a short return visit and expires it after one hour', async () => {
     const { reader, profiles, audience, row } = setup();
     const start = Date.now();
     const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     try {
       expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
 
-      clock.mockReturnValue(start + 6 * 60_000);
+      clock.mockReturnValue(start + 45 * 60_000);
       expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
       expect(mocks.scopedRead).toHaveBeenCalledTimes(2);
       const requestsOnReturn = mocks.keys.mock.calls.length;
 
-      clock.mockReturnValue(start + 12 * 60_000);
+      clock.mockReturnValue(start + 50 * 60_000);
       mocks.scopedRead.mockResolvedValueOnce({ Err: 'Club membership required' });
       await expect(hydratePrivateProfileNames(reader, profiles, { audience })).rejects.toThrow('Club membership required');
       expect(mocks.keys).toHaveBeenCalledTimes(requestsOnReturn);
 
-      clock.mockReturnValue(start + 16 * 60_000);
+      clock.mockReturnValue(start + 61 * 60_000);
       mocks.scopedRead.mockResolvedValue({ Ok: [row] });
       expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
       expect(mocks.keys.mock.calls.length - requestsOnReturn).toBe(1);
@@ -682,6 +682,40 @@ describe('recent OpenCloud club names', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('switches to a newly published shared copy without a second individual request', async () => {
+    const { reader, profiles, audience, row } = setup();
+    mocks.scopedRead.mockResolvedValueOnce({ Ok: [row] });
+    mocks.scopedRead.mockResolvedValueOnce({ Ok: [{ ...row, master_key_id: 'vetkey-club-names-v1:club-1' }] });
+    mocks.keys.mockRejectedValueOnce(new Error('Existing club name copy requires shared-key relay'));
+    mocks.clubKey.mockResolvedValueOnce('shared-key');
+
+    expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.scopedRead).toHaveBeenCalledTimes(2);
+    expect(mocks.keys).toHaveBeenCalledOnce();
+    expect(mocks.clubKey).toHaveBeenCalledOnce();
+  });
+
+  it('uses the verified own name for a missing club copy only after the exact authorised ciphertext is returned', async () => {
+    const { reader, profiles, audience, row } = setup();
+    mocks.read.mockResolvedValue({ Ok: [row] });
+    await readPrivateOwnProfileName(reader, profiles[0].display_name, { scheduleBackfill: false });
+    await readPrivateOwnProfileName(reader, profiles[0].display_name, { scheduleBackfill: false });
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+    expect(mocks.keys).toHaveBeenCalledOnce();
+
+    expect((await hydratePrivateProfileNames(reader, profiles, { audience }))[0].display_name).toBe('Paul Cranwell');
+    expect(mocks.scopedRead).toHaveBeenCalledOnce();
+    expect(mocks.keys).toHaveBeenCalledOnce();
+
+    mocks.scopedRead.mockResolvedValueOnce({ Err: 'Club membership required' });
+    await expect(hydratePrivateProfileNames(reader, profiles, { audience })).rejects.toThrow('Club membership required');
+    expect(mocks.keys).toHaveBeenCalledOnce();
+
+    mocks.scopedRead.mockResolvedValueOnce({ Ok: [{ ...row, ciphertext: [99] }] });
+    await hydratePrivateProfileNames(reader, profiles, { audience });
+    expect(mocks.keys).toHaveBeenCalledTimes(2);
   });
 
   it('shares a simultaneous fallback key request only after each club reader is authorised', async () => {
@@ -1210,6 +1244,7 @@ describe('shared app-admin encrypted name copies', () => {
     expect(await preparePrivateOwnProfileName(cloudCtx, 'Paul Cranwell')).toBe(reference);
     expect(mocks.register).toHaveBeenCalledOnce();
     expect(mocks.adminRefresh).toHaveBeenCalledOnce();
+    expect(mocks.keys).toHaveBeenCalledOnce();
   });
 
   it('does not decrypt with a cached admin key after the authorized ciphertext read is revoked', async () => {
@@ -1259,9 +1294,30 @@ describe('automatic owner name sharing', () => {
       expect(mocks.grants).not.toHaveBeenCalled();
       expect(maintain).toBeTypeOf('function');
       maintain?.();
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(1500);
       expect(saved.has('club-1')).toBe(true);
+      expect(mocks.adminRefresh).toHaveBeenCalledOnce();
       expect(mocks.keys).toHaveBeenCalledOnce();
+    } finally {
+      retirePrivateProfileSession();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('never spends another paid key or writes stale copies if the original changes before backfill', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    savedCopies();
+    mocks.grants.mockResolvedValue([{ club: ['club-1'] }]);
+    const context = localCtx();
+    context.target.networkKind = 'cloud_engine';
+    try {
+      await readPrivateOwnProfileName(context, reference);
+      mocks.read.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', ciphertext: [7], master_key_id: 'vetkey-ibe-v1' }] });
+      await vi.advanceTimersByTimeAsync(1501);
+      expect(mocks.keys).toHaveBeenCalledOnce();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(mocks.adminRefresh).not.toHaveBeenCalled();
     } finally {
       retirePrivateProfileSession();
       vi.unstubAllEnvs();
