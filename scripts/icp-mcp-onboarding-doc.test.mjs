@@ -65,6 +65,7 @@ test("canister discovery document keeps the connector response concise", () => {
 test("branded download links resolve to fixed verified store destinations", () => {
   const redirectConfig = fs.readFileSync(path.join(root, "netlify.toml"), "utf8");
   const downloadComponent = fs.readFileSync(path.join(root, "frontend/src/components/AppStoreDownloadGuide.tsx"), "utf8");
+  const publicAppUrl = fs.readFileSync(path.join(root, "frontend/src/lib/publicAppUrl.ts"), "utf8");
   const expected = [
     {from: "/get/ios", to: "https://apps.apple.com/au/app/ignite-club-hq/id6758928691"},
     {from: "/get/android", to: "https://play.google.com/store/apps/details?id=app.lovable.igniteteamhub"},
@@ -78,8 +79,12 @@ test("branded download links resolve to fixed verified store destinations", () =
   const wildcard = redirectConfig.indexOf('from = "/*"');
   assert.ok(wildcard > redirectConfig.indexOf('from = "/get/ios"'));
   assert.ok(wildcard > redirectConfig.indexOf('from = "/get/android"'));
-  assert.match(downloadComponent, /https:\/\/igniteclubhq\.app\/get\/ios/);
-  assert.match(downloadComponent, /https:\/\/igniteclubhq\.app\/get\/android/);
+  assert.match(downloadComponent, /import\s+\{\s*appStoreLink\s*\}\s+from\s+"@\/lib\/publicAppUrl"/);
+  assert.match(downloadComponent, /const APP_STORE_URL = appStoreLink\("ios"\)/);
+  assert.match(downloadComponent, /const PLAY_STORE_URL = appStoreLink\("android"\)/);
+  assert.match(publicAppUrl, /const PUBLIC_APP_URL = "https:\/\/igniteclubhq\.app"/);
+  assert.match(publicAppUrl, /return `\$\{PUBLIC_APP_URL\}\$\{path\.startsWith\("\/"\) \? path : `\/\$\{path\}`\}`/);
+  assert.match(publicAppUrl, /const appStoreLink = [^\n]+=> publicAppLink\(`\/get\/\$\{platform\}`\)/);
   assert.doesNotMatch(downloadComponent, /reference\.invalid/);
   assert.match(guide, /## Branded app links and paid plans/);
   for (const link of ["https://igniteclubhq.app/get/ios","https://igniteclubhq.app/get/android","https://igniteclubhq.app"]) {
