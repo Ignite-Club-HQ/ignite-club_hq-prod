@@ -13,34 +13,66 @@ export function AdMobPlacement({ placement, clubId = null, teamId = null, contai
   return container ? createPortal(slot, container) : slot;
 }
 
-function AdMobPlacementContent({ placement, clubId, teamId }: {
+function AdMobPlacementContent(props: {
   placement: AdMobPlacementName; clubId: string | null; teamId: string | null;
 }) {
   const privacy = useAdMobPrivacy();
   const keptActive = useKeptPageActive();
-  const canCheck = !!privacy && keptActive !== false && privacy.active && !privacy.paused
-    && (privacy.age === "unknown" || privacy.age === "adult") && hasAdMobPlacement(privacy.config, placement);
+  if (!privacy || keptActive === false || !privacy.active || privacy.paused ||
+    (privacy.age !== "unknown" && privacy.age !== "adult") || !hasAdMobPlacement(privacy.config, props.placement)) return null;
+  return <EligiblePlacement key={JSON.stringify([privacy.account, props.placement, props.clubId, props.teamId])}
+    {...props} privacy={privacy} />;
+}
+
+function EligiblePlacement({ placement, clubId, teamId, privacy }: {
+  placement: AdMobPlacementName; clubId: string | null; teamId: string | null;
+  privacy: NonNullable<ReturnType<typeof useAdMobPrivacy>>;
+}) {
   const probe = useRef<HTMLDivElement>(null);
-  const [seen, setSeen] = useState(false);
-  useEffect(() => {
-    if (!canCheck || seen || !probe.current || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry.isIntersecting) setSeen(true);
-    });
-    observer.observe(probe.current);
-    return () => observer.disconnect();
-  }, [canCheck, seen]);
-  const access = useAdPlacementAccess(privacy?.account, clubId, teamId, canCheck && seen);
+  const [visible, setVisible] = useState(false);
+  const [approached, setApproached] = useState(false);
+  const access = useAdPlacementAccess(privacy.account, clubId, teamId, approached);
   const confirmed = access === "free";
-  const offer = privacy?.offer;
+  const allowed = confirmed && privacy.allowed;
+  const [started, setStarted] = useState(false);
+  const { offer } = privacy;
 
   useEffect(() => {
-    if (confirmed) offer?.();
-  }, [confirmed, offer]);
+    const element = probe.current;
+    if (!element || typeof IntersectionObserver === "undefined") return;
+    // This margin starts the first-party entitlement read. Google consent
+    // is still offered at the actual slot, and the SDK owns native visibility.
+    const nearbyObserver = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setApproached(true);
+        nearbyObserver.disconnect();
+      }
+    }, { rootMargin: "240px 0px" });
+    const visibleObserver = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) setApproached(true);
+      setVisible(entry.isIntersecting);
+    });
+    nearbyObserver.observe(element);
+    visibleObserver.observe(element);
+    return () => {
+      nearbyObserver.disconnect();
+      visibleObserver.disconnect();
+    };
+  }, []);
 
-  if (!canCheck || !privacy) return null;
-  if (!confirmed || !privacy.allowed) return seen ? null : <div ref={probe} className="h-px" aria-hidden="true" />;
-  return <NativeSlot key={JSON.stringify([privacy.account, placement, clubId, teamId])} placement={placement} config={privacy.config} />;
+  useEffect(() => {
+    if (confirmed && visible) offer();
+  }, [confirmed, offer, visible]);
+
+  useEffect(() => {
+    if (!allowed || visible) setStarted(allowed);
+  }, [allowed, visible]);
+
+  return (
+    <div ref={probe} className="min-h-[1px] flow-root">
+      {allowed && (visible || started) && <NativeSlot placement={placement} config={privacy.config} />}
+    </div>
+  );
 }
 
 function NativeSlot({ placement, config }: {

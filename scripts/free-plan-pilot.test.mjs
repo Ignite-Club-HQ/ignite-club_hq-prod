@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluateFreePlanPilot } from './free-plan-pilot.mjs';
+import { compareAdMobYield, evaluateFreePlanPilot } from './free-plan-pilot.mjs';
 
 function sample() {
   return {
@@ -191,4 +191,26 @@ test('rejects mismatched and impossible vetKeys usage exports', () => {
   assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, confirmed: 41 } }), /Invalid vetKeys usage totals/);
   assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, submitted: 0, confirmed: 0 } }), /Positive settled vetKeys cost/);
   assert.throws(() => evaluateFreePlanPilot({ ...input, vetKeysUsage: { ...usage, accountId: 'sample' } }), /must contain exactly/);
+});
+
+test('compares the 20 percent yield target at equal ad value and audience', () => {
+  const baseline = { ...sample(), scope: 'opencloud-prod-free' };
+  const current = { ...sample(), scope: baseline.scope, startUtc: '2026-12-01', endUtc: '2026-12-31', evidence: 'rehearsal' };
+  const forecast = { ...baseline, evidence: 'rehearsal' };
+  current.delivery[0].impressions += 180;
+  current.delivery[0].publisherRevenueAudCents += 400;
+  const report = compareAdMobYield(forecast, current);
+  assert.ok(Math.abs(report.revenuePerAdultChange - 0.2) < 1e-10);
+  assert.ok(Math.abs(report.impressionsPerAdultChange - 0.2) < 1e-10);
+  assert.ok(Math.abs(report.publisherEcpmChange) < 1e-10);
+  assert.equal(report.meetsMeasuredYieldTarget, false);
+
+  const historical = { ...baseline, startUtc: '2026-10-01', endUtc: '2026-10-31' };
+  const measured = { ...current, startUtc: '2026-11-01', endUtc: '2026-12-01', evidence: 'measured' };
+  assert.equal(compareAdMobYield(historical, measured).meetsMeasuredYieldTarget, true);
+  measured.cohort.uniqueEligibleAdults = 90;
+  assert.equal(compareAdMobYield(historical, measured).meetsMeasuredYieldTarget, false);
+  measured.cohort.uniqueEligibleAdults = null;
+  assert.equal(compareAdMobYield(historical, measured).revenuePerAdultChange, null);
+  assert.throws(() => compareAdMobYield(historical, { ...measured, scope: 'opencloud-dev-free' }), /same scope/);
 });
