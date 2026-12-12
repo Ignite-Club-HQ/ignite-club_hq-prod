@@ -13,7 +13,7 @@ import { useParentLeaguePlayerRsvpMutation } from "@/hooks/useParentLeaguePlayer
 import { useEventAttendanceViewModel } from "@/hooks/useEventAttendanceViewModel";
 import { resolveEventCapabilities } from "@/features/events/eventCapabilities";
 import { fetchEventDetail, listedEventDetailPreview } from "@/features/events/eventDetailRepository";
-import { readEventDisplayNames } from "@/features/events/eventDisplayEnrichment";
+import { readEventDisplayNames, useEventAttendanceNameDemand } from "@/features/events/eventDisplayEnrichment";
 import { readIndividualEventReminders } from "@/features/events/eventReminderWorkflow";
 import { individualReminderKeyFromLog } from "@/features/events/reminderRecipients";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
@@ -121,6 +121,7 @@ import {
 } from "@/lab/hybridEventRsvpRepository";
 import {
   buildEventMemberRoster,
+  eventAttendanceNameSubjects,
   filterEventMemberRoles,
   scopeEventAttendanceMembers,
   type EventMemberRoleRow,
@@ -383,37 +384,122 @@ export default function EventDetailPage() {
     enabled: !!id,
   });
 
-  const rsvpDisplaySubjects = (baseRsvps ?? []).map(row => `${row.user_id}:${row.child_id ?? "self"}`).sort().join("|");
+  // Fetch team/club members for duty assignment and not responded list (with roles)
+  const { data: baseMembersWithRoles, isPending: memberRolesPending } = useQuery({
+    queryKey: ["event-members-with-roles", event?.club_id, event?.team_id, (event as any)?.competition_id, isIcpAuthBackend, isIcpAuthBackend ? user?.id : null],
+    queryFn: async () => withFeatureBackend("membership", {
+      supabase: async () => {
+        const query = supabase
+          .from("user_roles")
+          .select("user_id, role, team_id, profiles:user_id (id, display_name, avatar_url)");
+
+        const isCompetitionWide = !!(event as any)?.competition_id && !event?.team_id;
+        if (event?.team_id) {
+          query.eq("team_id", event.team_id);
+        } else if (isCompetitionWide) {
+          // Competition-wide events invite only people on the entered teams
+          // (plus their parents/guardians) — never the whole organising club.
+          const { data: audience, error: audErr } = await supabase.rpc(
+            "get_competition_event_recipients" as any,
+            { p_event_id: id! },
+          );
+          if (audErr) throw audErr;
+          const ids = ((audience as any[]) || []).map((r: any) => (typeof r === "string" ? r : r?.get_competition_event_recipients ?? r?.user_id)).filter(Boolean);
+          if (ids.length === 0) return [];
+          query.in("user_id", ids);
+        } else {
+          query.eq("club_id", event!.club_id);
+        }
+
+        // The club bot holds roles so it can post in chats, but it is not a
+        // real member — never surface it in attendance lists.
+        const [{ data, error }, { data: clubRow }] = await Promise.all([
+          query,
+          supabase.from("clubs").select("bot_user_id").eq("id", event!.club_id).maybeSingle(),
+        ]);
+        if (error) throw error;
+        const botUserId = clubRow?.bot_user_id ?? null;
+
+        return buildEventMemberRoster((data ?? []) as EventMemberRoleRow[], botUserId);
+      },
+      icp: async (ctx) => {
+        // No canister bot-account concept, so there is nothing to exclude
+        // here — every role grant maps straight to an EventMemberRoleRow.
+        const grants = (await listLiveRoleGrants(ctx, event!.club_id!)) as Array<{
+          account_id: string;
+          role: string;
+          team: [] | [string];
+        }>;
+        const scoped = event?.team_id
+          ? grants.filter((g) => Array.isArray(g.team) && g.team[0] === event.team_id)
+          : grants;
+        // Grant ids arrive as "principal:<text>" while RSVPs use the bare
+        // principal; normalize so a member's roles and RSVP join up.
+        const bare = (id: string) => id.replace(/^principal:/, "");
+        const rows: EventMemberRoleRow[] = scoped.map(grant => {
+          const id = bare(grant.account_id);
+          return {
+            user_id: id,
+            role: grant.role,
+            team_id: Array.isArray(grant.team) ? grant.team[0] ?? null : null,
+            profiles: { id, display_name: "Member", avatar_url: null },
+          };
+        });
+        return buildEventMemberRoster(rows, null);
+      },
+    }, { clubId: event?.club_id as string }),
+    enabled: !!event && !useIcpLab,
+  });
+
+  // Role and RSVP counts can render immediately. Start one adult-name read
+  // only as the viewer approaches attendance, awards or duty assignments.
+  const { attendanceRef, attendanceNamesNeeded } = useEventAttendanceNameDemand(
+    JSON.stringify([user?.id, id]), isIcpAuthBackend && !useIcpLab, reminderDialogOpen || assignDialogOpen,
+  );
+  const { adults: adultDisplayIds, children: childDisplayIds } = useMemo(
+    () => eventAttendanceNameSubjects(baseMembersWithRoles, baseRsvps),
+    [baseMembersWithRoles, baseRsvps],
+  );
   const { data: rsvpDisplayNames } = useQuery({
-    queryKey: ["event-rsvp-display-names", user?.id, isIcpAuthBackend, id, rsvpDisplaySubjects],
-    enabled: !!id && isIcpAuthBackend && !useIcpLab && !!baseRsvps?.length,
+    queryKey: ["event-rsvp-display-names", user?.id, isIcpAuthBackend, id, event?.club_id, adultDisplayIds, childDisplayIds],
+    enabled: !!id && !!event && attendanceNamesNeeded && !memberRolesPending && !rsvpsLoading &&
+      (adultDisplayIds.length > 0 || childDisplayIds.length > 0),
     staleTime: 60_000,
     queryFn: ({ signal }) => withFeatureBackend("events", {
       supabase: async () => ({ children: new Map<string, string>(), profiles: [] }),
       icp: async ctx => {
-        const children = [...new Set(((baseRsvps ?? []) as any[]).map(row => row.child_id).filter((value): value is string => !!value))];
-        const adults = [...new Set(((baseRsvps ?? []) as any[]).filter(row => !row.child_id).map(row => row.user_id))];
         const result = await readEventDisplayNames(
-          () => resolveLivePiiTextBatch(ctx, children, "name", "event_roster", "Event roster child names"),
-          () => event?.club_id ? readRelationshipProfiles(ctx, adults, { kind: 'club', resource: event.club_id }, signal) : listLiveProfilesByIds(ctx, adults),
+          () => childDisplayIds.length ? resolveLivePiiTextBatch(ctx, childDisplayIds, "name", "event_roster", "Event roster child names") : Promise.resolve(new Map<string, string>()),
+          () => !adultDisplayIds.length ? Promise.resolve([])
+            : event?.club_id ? readRelationshipProfiles(ctx, adultDisplayIds, { kind: 'club', resource: event.club_id }, signal)
+              : listLiveProfilesByIds(ctx, adultDisplayIds, { signal }),
         );
         if (signal.aborted) throw new DOMException("Read cancelled", "AbortError");
         return result;
       },
     }, event?.club_id ? { clubId: event.club_id } : { eventId: id ?? "" }),
   });
+  const attendanceAdultProfiles = useMemo(() => new Map((rsvpDisplayNames?.profiles ?? [])
+    .filter(person => person.display_name && !person.display_name.startsWith("pii-"))
+    .map(person => [person.account_id.replace(/^principal:/, ""), person])), [rsvpDisplayNames]);
+  const membersWithRoles = useMemo(() => {
+    if (!attendanceAdultProfiles.size) return baseMembersWithRoles;
+    return baseMembersWithRoles?.map(member => {
+      const person = attendanceAdultProfiles.get(member.id);
+      return person ? { ...member, display_name: person.display_name, avatar_url: person.avatar_ref?.[0] ?? null } : member;
+    });
+  }, [attendanceAdultProfiles, baseMembersWithRoles]);
   const rsvps = useMemo(() => {
     if (!baseRsvps || !rsvpDisplayNames) return baseRsvps;
-    const adultProfiles = new Map(rsvpDisplayNames.profiles.map(p => [p.account_id, p]));
     return baseRsvps.map(row => {
       const childName = row.child_id ? rsvpDisplayNames.children.get(row.child_id) : undefined;
-      const person = adultProfiles.get(row.user_id.replace(/^principal:/, "")) ?? adultProfiles.get(row.user_id);
+      const person = attendanceAdultProfiles.get(row.user_id.replace(/^principal:/, ""));
       return { ...row,
         children: childName && row.child_id ? { ...row.children, id: row.child_id, name: childName } : row.children,
         profiles: person ? { display_name: person.display_name, avatar_url: person.avatar_ref?.[0] ?? null } : row.profiles,
       };
     });
-  }, [baseRsvps, rsvpDisplayNames]);
+  }, [attendanceAdultProfiles, baseRsvps, rsvpDisplayNames]);
 
   // Attendance read health. A failed RSVP read must never be presented as a
   // valid empty roster: we surface an alert + retry and disable every
@@ -1062,82 +1148,6 @@ export default function EventDetailPage() {
       return data;
     },
     enabled: !!event?.team_id && !!(canAccessPitchBoard || canViewPitchBoardReadOnly) && !useIcpLab,
-  });
-
-  // Fetch team/club members for duty assignment and not responded list (with roles)
-  const { data: membersWithRoles } = useQuery({
-    queryKey: ["event-members-with-roles", event?.club_id, event?.team_id, (event as any)?.competition_id, isIcpAuthBackend],
-    queryFn: async () => withFeatureBackend("membership", {
-      supabase: async () => {
-        const query = supabase
-          .from("user_roles")
-          .select("user_id, role, team_id, profiles:user_id (id, display_name, avatar_url)");
-
-        const isCompetitionWide = !!(event as any)?.competition_id && !event?.team_id;
-        if (event?.team_id) {
-          query.eq("team_id", event.team_id);
-        } else if (isCompetitionWide) {
-          // Competition-wide events invite only people on the entered teams
-          // (plus their parents/guardians) — never the whole organising club.
-          const { data: audience, error: audErr } = await supabase.rpc(
-            "get_competition_event_recipients" as any,
-            { p_event_id: id! },
-          );
-          if (audErr) throw audErr;
-          const ids = ((audience as any[]) || []).map((r: any) => (typeof r === "string" ? r : r?.get_competition_event_recipients ?? r?.user_id)).filter(Boolean);
-          if (ids.length === 0) return [];
-          query.in("user_id", ids);
-        } else {
-          query.eq("club_id", event!.club_id);
-        }
-
-        // The club bot holds roles so it can post in chats, but it is not a
-        // real member — never surface it in attendance lists.
-        const [{ data, error }, { data: clubRow }] = await Promise.all([
-          query,
-          supabase.from("clubs").select("bot_user_id").eq("id", event!.club_id).maybeSingle(),
-        ]);
-        if (error) throw error;
-        const botUserId = clubRow?.bot_user_id ?? null;
-
-        return buildEventMemberRoster((data ?? []) as EventMemberRoleRow[], botUserId);
-      },
-      icp: async (ctx) => {
-        // No canister bot-account concept, so there is nothing to exclude
-        // here — every role grant maps straight to an EventMemberRoleRow.
-        const grants = (await listLiveRoleGrants(ctx, event!.club_id!)) as Array<{
-          account_id: string;
-          role: string;
-          team: [] | [string];
-        }>;
-        const scoped = event?.team_id
-          ? grants.filter((g) => Array.isArray(g.team) && g.team[0] === event.team_id)
-          : grants;
-        // Grant ids arrive as "principal:<text>" while RSVPs use the bare
-        // principal; normalize so a member's roles and RSVP join up.
-        const bare = (id: string) => id.replace(/^principal:/, "");
-        const profileIds = Array.from(new Set(scoped.map((g) => g.account_id)));
-        // Same club-scoped name reader as the member list; a missing name
-        // must never drop the member (that hid players unless "Show all roles").
-        const profiles: any[] = profileIds.length > 0
-          ? await listLiveProfilesByIds(ctx, profileIds, { clubId: event!.club_id! }).catch(() => [])
-          : [];
-        const profileMap = new Map(profiles.map((p: any) => [bare(p.account_id), p]));
-        const rows: EventMemberRoleRow[] = scoped.map((g) => {
-          const id = bare(g.account_id);
-          const p = profileMap.get(id);
-          const name = p?.display_name && !String(p.display_name).startsWith("pii-") ? p.display_name : "Member";
-          return {
-            user_id: id,
-            role: g.role,
-            team_id: Array.isArray(g.team) && g.team.length > 0 ? g.team[0] : null,
-            profiles: { id, display_name: name, avatar_url: p?.avatar_ref?.[0] ?? null },
-          } as EventMemberRoleRow;
-        });
-        return buildEventMemberRoster(rows, null);
-      },
-    }, { clubId: event?.club_id as string }),
-    enabled: !!event && !useIcpLab,
   });
 
   // Fetch mini-league players for mini-league events (for not responded list).
@@ -2082,60 +2092,61 @@ export default function EventDetailPage() {
       <Separator />
 
       {/* Unified Attendance section — replaces standalone Responses + Event Views */}
-      {attendanceContent}
+      <div ref={attendanceRef} className="space-y-6">
+        {attendanceContent}
 
+        <EventMatchAwardsSection
+          event={event}
+          eventId={id!}
+          rsvps={rsvps || []}
+          childrenOnTeam={allChildrenOnTeam || childrenOnTeam}
+          canManageEvent={canManageEvent}
+          canAwardDutyPoints={canAwardDutyPoints}
+          showProUpgrade={
+            isAdmin &&
+            !isAppAdmin &&
+            !isLoadingHasTeamPro &&
+            hasTeamPro !== true
+          }
+          onUpgrade={() => navigate(`/clubs/${event.club_id}/upgrade`)}
+        />
 
-      <EventMatchAwardsSection
-        event={event}
-        eventId={id!}
-        rsvps={rsvps || []}
-        childrenOnTeam={allChildrenOnTeam || childrenOnTeam}
-        canManageEvent={canManageEvent}
-        canAwardDutyPoints={canAwardDutyPoints}
-        showProUpgrade={
-          isAdmin &&
-          !isAppAdmin &&
-          !isLoadingHasTeamPro &&
-          hasTeamPro !== true
-        }
-        onUpgrade={() => navigate(`/clubs/${event.club_id}/upgrade`)}
-      />
+        <EventDutyTeamAssignment eventId={id ?? ""} clubId={event.club_id} teamId={event.team_id} targetTeamIds={(event as any).target_team_ids} canEdit={canManageEvent} />
 
-      <EventDutyTeamAssignment eventId={id ?? ""} clubId={event.club_id} teamId={event.team_id} targetTeamIds={(event as any).target_team_ids} canEdit={canManageEvent} />
-
-      <EventDutiesSection
-        event={event}
-        duties={duties}
-        userId={user?.id}
-        members={members}
-        miniLeagueDutyAssignees={miniLeagueDutyAssignees}
-        isMiniLeagueEvent={isMiniLeagueEvent}
-        isAdmin={isAdmin}
-        showProUpgrade={
-          event.type === "game" &&
-          !isMiniLeagueEvent &&
-          isAdmin &&
-          !isAppAdmin &&
-          !isLoadingHasTeamPro &&
-          hasTeamPro !== true
-        }
-        canAwardDutyPoints={canAwardDutyPoints}
-        onUpgrade={() => navigate(`/clubs/${event.club_id}/upgrade`)}
-        addDutyOpen={addDutyOpen}
-        setAddDutyOpen={setAddDutyOpen}
-        assignDialogOpen={assignDialogOpen}
-        setAssignDialogOpen={setAssignDialogOpen}
-        selectedDutyId={selectedDutyId}
-        setSelectedDutyId={setSelectedDutyId}
-        selectedUserId={selectedUserId}
-        setSelectedUserId={setSelectedUserId}
-        addDutyMutation={addDutyMutation}
-        claimDutyMutation={claimDutyMutation}
-        completeDutyMutation={completeDutyMutation}
-        uncompleteDutyMutation={uncompleteDutyMutation}
-        deleteDutyMutation={deleteDutyMutation}
-        assignDutyMutation={assignDutyMutation}
-      />
+        <EventDutiesSection
+          event={event}
+          duties={duties}
+          userId={user?.id}
+          members={members}
+          miniLeagueDutyAssignees={miniLeagueDutyAssignees}
+          isMiniLeagueEvent={isMiniLeagueEvent}
+          isAdmin={isAdmin}
+          showProUpgrade={
+            event.type === "game" &&
+            !isMiniLeagueEvent &&
+            isAdmin &&
+            !isAppAdmin &&
+            !isLoadingHasTeamPro &&
+            hasTeamPro !== true
+          }
+          canAwardDutyPoints={canAwardDutyPoints}
+          onUpgrade={() => navigate(`/clubs/${event.club_id}/upgrade`)}
+          addDutyOpen={addDutyOpen}
+          setAddDutyOpen={setAddDutyOpen}
+          assignDialogOpen={assignDialogOpen}
+          setAssignDialogOpen={setAssignDialogOpen}
+          selectedDutyId={selectedDutyId}
+          setSelectedDutyId={setSelectedDutyId}
+          selectedUserId={selectedUserId}
+          setSelectedUserId={setSelectedUserId}
+          addDutyMutation={addDutyMutation}
+          claimDutyMutation={claimDutyMutation}
+          completeDutyMutation={completeDutyMutation}
+          uncompleteDutyMutation={uncompleteDutyMutation}
+          deleteDutyMutation={deleteDutyMutation}
+          assignDutyMutation={assignDutyMutation}
+        />
+      </div>
 
       <EventPitchBoardPortal
         open={showPitchBoard}

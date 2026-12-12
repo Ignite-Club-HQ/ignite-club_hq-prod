@@ -1244,6 +1244,7 @@ describe('shared app-admin encrypted name copies', () => {
     expect(await preparePrivateOwnProfileName(cloudCtx, 'Paul Cranwell')).toBe(reference);
     expect(mocks.register).toHaveBeenCalledOnce();
     expect(mocks.adminRefresh).toHaveBeenCalledOnce();
+    expect(mocks.keys).toHaveBeenCalledOnce();
   });
 
   it('does not decrypt with a cached admin key after the authorized ciphertext read is revoked', async () => {
@@ -1293,9 +1294,30 @@ describe('automatic owner name sharing', () => {
       expect(mocks.grants).not.toHaveBeenCalled();
       expect(maintain).toBeTypeOf('function');
       maintain?.();
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(1500);
       expect(saved.has('club-1')).toBe(true);
+      expect(mocks.adminRefresh).toHaveBeenCalledOnce();
       expect(mocks.keys).toHaveBeenCalledOnce();
+    } finally {
+      retirePrivateProfileSession();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('never spends another paid key or writes stale copies if the original changes before backfill', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', 'opencloud-dev');
+    savedCopies();
+    mocks.grants.mockResolvedValue([{ club: ['club-1'] }]);
+    const context = localCtx();
+    context.target.networkKind = 'cloud_engine';
+    try {
+      await readPrivateOwnProfileName(context, reference);
+      mocks.read.mockResolvedValue({ Ok: [{ pii_id: subject, field_id: 'display_name', ciphertext: [7], master_key_id: 'vetkey-ibe-v1' }] });
+      await vi.advanceTimersByTimeAsync(1501);
+      expect(mocks.keys).toHaveBeenCalledOnce();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(mocks.adminRefresh).not.toHaveBeenCalled();
     } finally {
       retirePrivateProfileSession();
       vi.unstubAllEnvs();

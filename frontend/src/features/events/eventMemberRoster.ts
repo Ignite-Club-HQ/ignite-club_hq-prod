@@ -119,3 +119,19 @@ export function scopeEventAttendanceMembers(
     })
     .filter((member): member is EventMemberRosterEntry => member !== null);
 }
+
+
+/** RSVP and role rows can name the same adult using different ID spellings.
+ * Child responses name the child, even when the guardian submitted the RSVP. */
+export function eventAttendanceNameSubjects(
+  members: readonly { id: string }[] | undefined,
+  responses: readonly { user_id?: string | null; child_id?: string | null }[] | undefined,
+): { adults: string[]; children: string[] } {
+  const adults = new Set(members?.map(member => member.id.replace(/^principal:/, "")));
+  const children = new Set<string>();
+  for (const response of responses ?? []) {
+    if (response.child_id) children.add(response.child_id);
+    else if (response.user_id) adults.add(response.user_id.replace(/^principal:/, ""));
+  }
+  return { adults: [...adults].filter(Boolean).sort(), children: [...children].sort() };
+}
