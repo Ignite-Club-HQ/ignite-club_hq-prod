@@ -75,12 +75,16 @@ export async function readEmailPickerAccess(client: Client, userId: string, sele
 
 /** Single-DM picker scopes come from the same database policy as the send. */
 export async function readEmailProDmAccess(
-  client: Pick<SupabaseClient<Database>, "rpc">,
+  client: Pick<SupabaseClient<Database>, "from" | "rpc">,
+  userId: string,
   selectedClub: string | null,
   signal: AbortSignal,
 ) {
-  const scopes = await rows(client.rpc("read_my_pro_dm_scopes").abortSignal(signal));
-  const selected = scopes.filter(scope => !selectedClub || scope.club_id === selectedClub);
+  const { data: scopes, error } = await client.rpc("read_my_pro_dm_scopes").abortSignal(signal);
+  // The web build can roll out before the email database migration.
+  if (error?.code === "PGRST202") return readEmailPickerAccess(client, userId, selectedClub, signal);
+  if (error) throw error;
+  const selected = (scopes ?? []).filter(scope => !selectedClub || scope.club_id === selectedClub);
   const sendable = selected.filter(scope => scope.can_send);
   return {
     clubIds: [...new Set((sendable.length ? sendable : selected).map(scope => scope.club_id))],

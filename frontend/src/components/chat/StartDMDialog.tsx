@@ -182,7 +182,7 @@ export function StartDMDialog({ open: controlledOpen, onOpenChange, mode = "dm",
       ? Promise.resolve({ clubIds: [], canSend: true })
       : mode === "custom-group"
         ? readEmailPickerAccess(supabase, user!.id, activeClubFilter ?? null, signal)
-        : readEmailProDmAccess(supabase, activeClubFilter ?? null, signal),
+        : readEmailProDmAccess(supabase, user!.id, activeClubFilter ?? null, signal),
     enabled: isOpen && !!user && !isIcpMessaging,
     staleTime: 5 * 60 * 1000,
   });
