@@ -74,3 +74,70 @@ describe("fresh private profile keys", () => {
     expect(mocks.decrypt).not.toHaveBeenCalled();
   });
 });
+
+describe("concurrent retained PII key reads", () => {
+  const retainedKey = { serialize: () => new Uint8Array([1]) };
+  beforeEach(() => { mocks.decrypt.mockReturnValue(retainedKey); });
+
+  it.each(["display_name", "name", "blob"])("makes one paid relay request for two cold reads of the same %s key", async field => {
+    clearPiiVetKeyCache();
+    mocks.load.mockReturnValue(undefined);
+    let deliver!: (result: { Ok: number[][][] }) => void;
+    mocks.keys.mockImplementation(() => new Promise(resolve => { deliver = resolve; }));
+    const requests = [
+      fetchPiiVetKeys(ctx, ["same-record"], field),
+      fetchPiiVetKeys(ctx, ["same-record"], field),
+    ];
+    await vi.waitFor(() => expect(mocks.keys).toHaveBeenCalledTimes(1));
+    deliver({ Ok: [[[1]]] });
+    await expect(Promise.all(requests)).resolves.toEqual([
+      new Map([["same-record", retainedKey]]),
+      new Map([["same-record", retainedKey]]),
+    ]);
+    expect(mocks.keys).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the authorisation check for each reader and allows the remaining reader to finish", async () => {
+    clearPiiVetKeyCache();
+    mocks.load.mockReturnValue(undefined);
+    let retired = false;
+    mocks.keys.mockImplementation(async ids => {
+      retired = true;
+      return { Ok: ids.map(() => [[1]]) };
+    });
+    const requests = [
+      fetchPiiVetKeys(ctx, ["same-record"], "name", { assertActive: () => { if (retired) throw new Error("retired"); } }),
+      fetchPiiVetKeys(ctx, ["same-record"], "name"),
+    ];
+    const [first, second] = await Promise.allSettled(requests);
+    expect(first).toEqual({ status: "rejected", reason: new Error("retired") });
+    expect(second).toEqual({ status: "fulfilled", value: new Map([["same-record", retainedKey]]) });
+    expect(mocks.keys).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses distinct relays for fresh requests and different signing identities", async () => {
+    clearPiiVetKeyCache();
+    mocks.load.mockReturnValue(undefined);
+    const secondIdentity = Object.create(ctx.identity) as FeatureBackendContext["identity"];
+    await Promise.all([
+      fetchPiiVetKeys(ctx, ["same-record"], "name", { fresh: true }),
+      fetchPiiVetKeys(ctx, ["same-record"], "name", { fresh: true }),
+      fetchPiiVetKeys(ctx, ["same-record"], "name"),
+      fetchPiiVetKeys({ ...ctx, identity: secondIdentity }, ["same-record"], "name"),
+    ]);
+    expect(mocks.keys).toHaveBeenCalledTimes(4);
+  });
+
+  it("allows a retry after a failed shared batch", async () => {
+    clearPiiVetKeyCache();
+    mocks.load.mockReturnValue(undefined);
+    mocks.keys.mockRejectedValueOnce(new Error("relay unavailable"));
+    const failed = await Promise.allSettled([
+      fetchPiiVetKeys(ctx, ["same-record"], "name"),
+      fetchPiiVetKeys(ctx, ["same-record"], "name"),
+    ]);
+    expect(failed.map(result => result.status)).toEqual(["rejected", "rejected"]);
+    await expect(fetchPiiVetKeys(ctx, ["same-record"], "name")).resolves.toEqual(new Map([["same-record", retainedKey]]));
+    expect(mocks.keys).toHaveBeenCalledTimes(2);
+  });
+});
