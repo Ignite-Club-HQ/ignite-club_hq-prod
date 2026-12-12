@@ -417,7 +417,12 @@ describe("authorized name display", () => {
 
 
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  // Owner copy repairs are scheduled in the background. Retire them before
+  // the next test reuses the actor mocks.
+  retirePrivateProfileSession();
+  vi.unstubAllEnvs();
+});
 describe('shared-club names with original-name fallback for missing copies', () => {
   const g2Club = 'yfwyv-nyaaa-aaaal-qxpyq-cai';
   const g1Original = 'iui5p-aaaaa-aaaal-qxllq-cai';
@@ -558,8 +563,6 @@ describe('recent OpenCloud club names', () => {
     mocks.scopedRead.mockResolvedValue({ Ok: [row] });
     return { reader, profiles, audience, row };
   }
-
-  afterEach(() => retirePrivateProfileSession());
 
   it.each([devInventory, prodInventory])('repairs a missing roster copy and reuses the shared key in $environment', async inventory => {
     const { reader, profiles, audience, row } = setup(inventory);
