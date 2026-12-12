@@ -23,7 +23,8 @@ export const NAME_NOT_SHARED_YET = 'Club name copy not saved yet.';
 const BATCH_SIZE = 100;
 const READ_TIMEOUT_MS = 6000;
 const SCOPED_NAME_READ_TIMEOUT_MS = 120_000;
-const CLUB_NAME_FALLBACK_TTL_MS = 5 * 60_000;
+// Covers a brief return to a roster. Each hit still needs newly authorised, matching ciphertext.
+const CLUB_NAME_FALLBACK_TTL_MS = 15 * 60_000;
 const MAX_RECENT_CLUB_NAMES = 512;
 type RecentClubName = { name: string; ciphertext: Uint8Array; expiresAt: number };
 type ClubNameReads = {
