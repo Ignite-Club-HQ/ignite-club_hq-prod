@@ -92,8 +92,7 @@ import {
 } from "@/features/messaging/inbox/ownSendBump";
 import { mark as coldMark, snapshotStages } from "@/lib/coldStartMarks";
 import { resetInboxOpenLog } from "@/lib/inboxOpenLatency";
-import { shouldBlockDevInboxReveal, shouldBlockInboxReveal } from "@/lib/inboxRevealPolicy";
-import { opencloudEnvironment } from "@/live/opencloudEnvironment";
+import { shouldBlockIcpInboxReveal, shouldBlockInboxReveal } from "@/lib/inboxRevealPolicy";
 import { notificationKeys } from "@/lab/notificationQueryKeys";
 
 import { cacheProfiles, getProfileFromCache, selectCachedProfileById, selectCachedProfilesByIds } from "@/lib/profileCache";
@@ -1543,15 +1542,17 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   // `freshSortDataReady` describes *initial ordering readiness only*.
   const freshSortDataReady = !isOnline || sortSourcesSettled || sortGateExpired;
-  // The cold DEV inbox needs a result from every thread directory. A team or
-  // club card alone is only a partial list, and an empty successful result is
-  // still a result. Previously even one cached card bypassed the whole gate.
-  const coherentDevInbox = useIcpLab && opencloudEnvironment() === "opencloud-dev";
-  const devInboxBlocked = shouldBlockDevInboxReveal(isOnline, !!user?.id && initialized, [
-    teamsFetched || teamsError, memberClubsFetched || memberClubsError,
-    chatGroupsFetched || chatGroupsError,
-    (dmFetched && !dmPlaceholder) || dmError, clubAdminFetched || clubAdminError,
+  // A cold ICP inbox paints once with every directory and its latest messages.
+  const coherentIcpInbox = useIcpLab;
+  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized, [
+    teamsFetched && !teamsError,
+    memberClubsFetched && !memberClubsError,
+    chatGroupsFetched && !chatGroupsError,
+    dmFetched && !dmPlaceholder && !dmError,
+    clubAdminFetched && !clubAdminError,
   ]);
+  const inboxSourceError = teamsError || memberClubsError || chatGroupsError ||
+    (coherentIcpInbox && (dmError || clubAdminError));
 
   // FIRST-REVEAL LATCH.
   // `sortSourcesSettled` depends on `isFetching`, which flips true again for
@@ -1560,7 +1561,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // full-page skeleton after resume or when a new message arrived. The
   // ordering gate must therefore apply *only until* the first settled reveal;
   // afterwards refetching is non-blocking and rows are patched in place.
-  const hasRevealedThisSession = !coherentDevInbox && sessionRevealedInboxUserId === user?.id && !!user?.id;
+  const hasRevealedThisSession = !coherentIcpInbox && sessionRevealedInboxUserId === user?.id && !!user?.id;
   const hasRevealedStableInboxRef = useRef(hasRevealedThisSession);
   const [hasRevealedStableInbox, setHasRevealedStableInbox] = useState(hasRevealedStableInboxRef.current);
 
@@ -1577,12 +1578,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // the inbox queries use `refetchOnMount`, `isFetching` was true on that mount,
   // which held the full-page skeleton and ignored the cached rows we already
   // had. The latch is now session-scoped per user, so warm re-entry paints from
-  // cache immediately and patches in place. DEV still waits for its directories
+  // cache immediately and patches in place. ICP still waits for its directories
   // on a fresh mount, then uses the same latch during background refreshes.
   //
-  // ICP has slower remote reads: existing account-scoped rows reveal now,
-  // then refresh quietly. Supabase retains its first-order readiness gate.
-  const initialRevealBlocked = coherentDevInbox ? devInboxBlocked :
+  // Keep the previous complete inbox during background refreshes.
+  const initialRevealBlocked = coherentIcpInbox ? icpInboxBlocked :
     isOnline && shouldBlockInboxReveal({
       online: isOnline, icp: useIcpLab,
       hasRows: !!hasCachedData || hasAnyDisplayData || !!dmConversations?.length,
@@ -1592,11 +1592,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   useEffect(() => {
     if (hasRevealedStableInboxRef.current) return;
-    if (initialRevealBlocked || (coherentDevInbox && !isOnline)) return;
+    if (initialRevealBlocked || (coherentIcpInbox && !isOnline)) return;
     hasRevealedStableInboxRef.current = true;
     if (user?.id) sessionRevealedInboxUserId = user.id;
     setHasRevealedStableInbox(true);
-  }, [coherentDevInbox, initialRevealBlocked, isOnline, user?.id]);
+  }, [coherentIcpInbox, initialRevealBlocked, isOnline, user?.id]);
 
   useEffect(() => {
     if (hasRevealedStableInbox && !hasRevealedStableInboxRef.current) {
@@ -1605,6 +1605,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   }, [hasRevealedStableInbox, user?.id]);
 
   const showSkeletonLoading = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
+  const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
 
 
 
@@ -1939,7 +1940,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // are never retained indefinitely.
   const settledInbox = useStableInboxReadModel(freshUnifiedConversations, {
     authoritative: !isOnline || (
-      (!coherentDevInbox || !devInboxBlocked) &&
+      (!coherentIcpInbox || !icpInboxBlocked) &&
       sortSourcesSettled &&
       !isAppAdminFetching &&
       !isCommitteeMemberFetching &&
@@ -1972,7 +1973,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     hasCachedData: !!cachedData,
     hasRows: unifiedConversations.length > 0,
     sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
-      (coherentDevInbox ? clubAdminFetched : latestBroadcastFetched),
+      (coherentIcpInbox ? clubAdminFetched : latestBroadcastFetched),
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,
     inboxBootstrapReturnTs: inboxBootstrapReturnTsRef.current,
@@ -2157,8 +2158,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         // failed background refresh over a rendered (cached) inbox is not an
         // error the user needs to act on.
         hasError={
-          !!(teamsError || memberClubsError || chatGroupsError || (coherentDevInbox && (dmError || clubAdminError))) &&
-          unifiedConversations.length === 0
+          initialIcpInboxFailed || (!!inboxSourceError && unifiedConversations.length === 0)
         }
         onRetry={async () => {
           // No `stale` filter: errored queries that still hold cached data are
@@ -2221,12 +2221,12 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         groupDialogType={groupDialogType}
       />
 
-      <MessagesInboxSections
+      {!initialIcpInboxFailed && <MessagesInboxSections
         model={{
           searchQuery,
           typeFilter,
           isOnline,
-          showSkeletonLoading: coherentDevInbox
+          showSkeletonLoading: coherentIcpInbox
             ? showSkeletonLoading
             : (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
               (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
@@ -2251,7 +2251,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           setShowAllOps,
         }}
         renderConversationCard={renderConversationCard}
-      />
+      />}
     </div>
   );
 }
