@@ -30,6 +30,7 @@ type EventOverviewSectionProps = {
   eventGuests: unknown[] | undefined;
   playerMembers: Array<{ id: string }> | undefined;
   attendanceUnavailable: boolean;
+  onRetryAttendance: () => void;
   eventPrice: number | null;
   isPitchBoardAccessLoading: boolean;
   canAccessPitchBoard: boolean;
@@ -53,6 +54,7 @@ export function EventOverviewSection({
   eventGuests,
   playerMembers,
   attendanceUnavailable,
+  onRetryAttendance,
   eventPrice,
   isPitchBoardAccessLoading,
   canAccessPitchBoard,
@@ -172,8 +174,11 @@ export function EventOverviewSection({
               return <span>{count} {count === 1 ? "player" : "players"} attending</span>;
 
             })() : attendanceUnavailable ? (
-              <span className="text-destructive">Attendance unavailable</span>
-            ) : <span>Loading...</span>}
+              <span className="flex flex-wrap items-center gap-x-2">
+                <span className="text-destructive">Attendance unavailable</span>
+                <button type="button" className="text-primary underline" onClick={onRetryAttendance}>Retry</button>
+              </span>
+            ) : <span role="status">Loading attendance…</span>}
           </div>
 
           {/* Price for social events */}
