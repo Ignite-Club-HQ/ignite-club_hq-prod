@@ -91,7 +91,7 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
   return {
     async restore(kind: 'thread' | 'dm', input: Uint8Array, verification: () => Promise<DerivedPublicKey>, authorize: () => Promise<void>) {
       const generation = nativeChatCacheGeneration();
-      let cached: { key: VetKey; reset: string } | undefined;
+      let candidate: { clear: Uint8Array; reset: string };
       try {
         const vault = readVault(store.wraps, owner);
         if (!vault?.rows.length) return;
@@ -103,17 +103,23 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         const wrap = decode(row.wrap);
         if (wrap.length !== wrapBytes) return;
         const clear = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: wrap.subarray(0, 12), additionalData: aad }, rootKey, wrap.subarray(12)));
+        candidate = { clear, reset: vault.reset };
+      } catch { return; /* An unavailable vault uses the normal relay. */ }
+      try {
+        if (candidate.clear.length !== 48) return;
+        await active(generation);
+        // The verifier is public. Neither its result nor the device copy
+        // can substitute for fresh authorization of this exact chat.
+        const [publicKey] = await Promise.all([
+          Promise.resolve().then(verification).catch(() => undefined),
+          authorize(),
+        ]);
+        await active(generation);
+        if (!publicKey || readVault(store.wraps, owner)?.reset !== candidate.reset) return;
         try {
-          if (clear.length === 48 && verifyBlsSignature(await verification(), input, clear)) {
-            cached = { key: VetKey.deserialize(clear), reset: vault.reset };
-          }
-        } finally { clear.fill(0); }
-      } catch { /* An unavailable vault or an invalid copy uses the normal relay. */ }
-      if (!cached) return;
-      await active(generation);
-      await authorize();
-      await active(generation);
-      if (readVault(store.wraps, owner)?.reset === cached.reset) return cached.key;
+          if (verifyBlsSignature(publicKey, input, candidate.clear)) return VetKey.deserialize(candidate.clear);
+        } catch { /* An invalid copy uses the normal relay. */ }
+      } finally { candidate.clear.fill(0); }
     },
     async save(kind: 'thread' | 'dm', input: Uint8Array, verified: VetKey) {
       const generation = nativeChatCacheGeneration();

@@ -5159,7 +5159,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let text = if (kind == "event_updated") "Event details have changed" else if (kind == "rsvp_update") "A member updated their RSVP" else if (kind == "pitch_board_half_time") "The match has reached half-time" else if (kind == "pitch_board_full_time") "The match has finished" else if (kind == "pitch_board_game_linked") "The Pitch Board was linked to this match" else if (kind == "event_view_reminder") "Please open the event to review its details" else if (kind == "event_note") "A note has been added to the event" else if (kind == "duty_assigned") "You have been given an event duty" else if (kind == "event_reminder") {
       if (Text.startsWith(subjectScope ?? "", #text ("rsvp-reminder:" # event.id # ":child:"))) "Please RSVP on behalf of your child"
       else "Please RSVP for the event"
-    } else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the game to earn points";
+    } else if (kind == "event_invite") "You have been invited to an event" else if (kind == "event_cancelled") "An event has been cancelled" else if (kind == "duty_completed") "An event duty has been completed" else if (kind == "duty_reminder") "You have an event duty coming up" else if (kind == "photo_prompt_reminder") "Add your photos from the game to the team gallery" else "Please RSVP for the event";
     // Event name leads as the alert title (U+001F), like email mode.
     var eventName = ""; var n = 0;
     label c for (ch in event.title.chars()) { if (n >= 80) break c; if (ch != '\u{1F}') { eventName #= Char.toText(ch); n += 1 } };
@@ -5435,7 +5435,7 @@ persistent actor class Main(governorInit : Principal) = this {
         } else if (now >= dueAt and (await clubActive(event.club_id))) {
           let subjects = switch (await eventSubjects(event)) { case (#Err(_)) continue; case (#Ok(rows)) rows };
           let recipients = EventAudience.users(EventAudience.unanswered(event, subjects, rsvps));
-          switch (await fanOutScheduledNotice(event, recipients, "Please RSVP for \"" # event.title # "\" to earn your game points", "event-points-" # event.id)) {
+          switch (await fanOutScheduledNotice(event, recipients, "event-points-" # event.id)) {
             case (#Ok(_)) {
               if (not pointsReminderSent.any(func(id) = id == event.id)) pointsReminderSent := pointsReminderSent.concat([event.id]);
             };
@@ -5451,7 +5451,7 @@ persistent actor class Main(governorInit : Principal) = this {
           let recipients = duties
             .filter(func(d) = d.event_id == event.id and not d.completed and d.account_id != "")
             .map(func(d) = d.account_id);
-          switch (await fanOutScheduledNotice(event, recipients, "Reminder: you are assigned a duty for \"" # event.title # "\"", "event-duty-individual-" # event.id)) {
+          switch (await fanOutScheduledNotice(event, recipients, "event-duty-individual-" # event.id)) {
             case (#Ok(_)) {
               if (not individualDutyReminderSent.any(func(id) = id == event.id)) individualDutyReminderSent := individualDutyReminderSent.concat([event.id]);
             };
@@ -5462,7 +5462,7 @@ persistent actor class Main(governorInit : Principal) = this {
     };
   };
 
-  func fanOutScheduledNotice(event : Types.Event, recipients : [Text], _body : Text, keyPrefix : Text) : async { #Ok : Nat16; #Err : Text } {
+  func fanOutScheduledNotice(event : Types.Event, recipients : [Text], keyPrefix : Text) : async { #Ok : Nat16; #Err : Text } {
     if (not removalReceiver.enter(event.creator)) return #Err("Event author fenced");
     try {
       await admitAccount(event.creator);

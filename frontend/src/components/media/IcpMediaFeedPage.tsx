@@ -23,7 +23,7 @@ import {
   liveAssetSource,
   removeLiveReaction,
 } from "@/live/features/media";
-import { readCachedIcpBlobObjectUrl, resolveIcpBlobObjectUrl, storedIcpPrincipal } from "@/live/mediaDecrypt";
+import { icpPhotoResolutionScope, resolveIcpBlobObjectUrl, storedIcpPrincipal } from "@/live/mediaDecrypt";
 import { getLiveTeam, listLiveTeams } from "@/live/features/club";
 import { listLiveMiniLeaguesByClub } from "@/live/features/miniLeagues";
 import { listLiveCompetitions } from "@/live/features/competitions";
@@ -164,7 +164,7 @@ const sessionPhotoUrls = new Map<string, string>();
 
 /** Unlocks photos: on-device cache hits all at once first, then the rest a
  * few at a time (newest first), reporting each as it lands. */
-function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
+export function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
   const initial = () => {
     const out: Record<string, string> = {};
     for (const a of assets) {
@@ -175,6 +175,7 @@ function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
   };
   const [urls, setUrls] = useState<Record<string, string>>(initial);
   const doneRef = useRef(new Set<string>());
+  const resolving = useRef(new Map<string, Promise<string | null>>());
   // Photos that failed (often right after resuming, while the connection
   // wakes up) are retried a few times and again when the app is reopened,
   // instead of staying on "could not be loaded" until a restart.
@@ -196,37 +197,43 @@ function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
     let cancelled = false;
     const pending = assets.filter((a) => a.sourceUrl && !doneRef.current.has(a.id));
     pending.forEach((a) => doneRef.current.add(a.id));
+    const scope = icpPhotoResolutionScope();
+    const requests = resolving.current;
+    const resolvePhoto = (source: string) => {
+      const key = JSON.stringify([scope, source]);
+      const existing = requests.get(key);
+      if (existing) return existing;
+      const request = resolveIcpBlobObjectUrl(source);
+      requests.set(key, request);
+      const release = () => { if (requests.get(key) === request) requests.delete(key); };
+      void request.then(release, release);
+      return request;
+    };
     const show = (asset: LiveAssetView, raw: string, remember: boolean) => {
       if (remember && asset.sourceUrl) sessionPhotoUrls.set(asset.sourceUrl, raw);
       const url = asset.isVideo && raw !== UNAVAILABLE_PHOTO_URL ? `${raw}#.mp4` : raw;
       setUrls((prev) => (prev[asset.id] === url ? prev : { ...prev, [asset.id]: url }));
     };
     void (async () => {
-      const misses: LiveAssetView[] = [];
-      await Promise.all(
-        pending.map(async (asset) => {
-          const src = asset.sourceUrl;
-          if (!src) return;
-          const known = sessionPhotoUrls.get(src) ?? localUploadPreviews.get(src);
-          if (known) return show(asset, known, false);
-          const cached = await readCachedIcpBlobObjectUrl(src).catch(() => null);
-          if (cancelled) return;
-          if (cached) show(asset, cached, true);
-          else misses.push(asset);
-        }),
-      );
-      const order = new Map(pending.map((a, i) => [a.id, i]));
-      misses.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+      // The resolver already tries the device cache before fetching. Give
+      // each visible photo its own lane so a slow local lookup cannot hold
+      // every other photo behind a barrier.
+      const remaining = pending.filter(asset => {
+        const src = asset.sourceUrl;
+        const known = src && (sessionPhotoUrls.get(src) ?? localUploadPreviews.get(src));
+        if (known) show(asset, known, false);
+        return !known;
+      });
       const worker = async () => {
-        while (!cancelled && misses.length) {
-          const asset = misses.shift();
+        while (!cancelled && remaining.length) {
+          const asset = remaining.shift();
           if (!asset?.sourceUrl) continue;
           let resolved: string | null = null;
           let lastError: unknown = null;
           for (const delay of [0, 2_000, 6_000]) {
             if (delay) await new Promise((r) => setTimeout(r, delay));
             if (cancelled) return;
-            try { resolved = await resolveIcpBlobObjectUrl(asset.sourceUrl); lastError = null; break; }
+            try { resolved = await resolvePhoto(asset.sourceUrl); lastError = null; break; }
             catch (err) { lastError = err; }
           }
           if (cancelled) return;
@@ -236,7 +243,7 @@ function useResolvedAssetUrls(assets: LiveAssetView[], active: boolean) {
           show(asset, UNAVAILABLE_PHOTO_URL, false);
         }
       };
-      await Promise.all(Array.from({ length: 8 }, worker));
+      await Promise.all(Array.from({ length: Math.min(8, remaining.length) }, worker));
     })();
     return () => {
       cancelled = true;
@@ -286,7 +293,8 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
     const clubId = teams[0]?.club_id;
     if (clubId) grantClubIds.add(clubId);
   }));
-  const clubIds = [...new Set([...verifiedIds, ...grantClubIds])];
+  const verifiedClubIds = new Set(verifiedIds);
+  const clubIds = [...new Set([...verifiedClubIds, ...grantClubIds])];
 
   const options: LiveFilterOptions = {
     clubs: [], teams: [], memberTeamIds: [...grantTeamIds], miniLeagues: [], competitions: [],
@@ -311,29 +319,31 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
   let sources: MediaSourceStatus[] = clubIds.map(clubId => ({ clubId, state: "loading" }));
   const cursors = new Map<string, MediaPageCursor>();
   const publish = () => { if (!signal?.aborted) onUpdate?.(buildFeed()); };
-  const fetchPage = (clubId: string, cursor: MediaPageCursor | null) => {
+  const fetchPage = async (clubId: string, cursor: MediaPageCursor | null) => {
     if (signal?.aborted) throw new Error('Media request cancelled');
     return readContentInScope(ctx, 'media', { clubId }, scoped => listLiveAssetsPage(scoped, clubId, cursor));
   };
-  async function readPage(clubId: string, cursor: MediaPageCursor | null, prefetched?: ReturnType<typeof fetchPage>) {
-    const page = await (prefetched ?? fetchPage(clubId, cursor));
+  async function readPage(clubId: string, cursor: MediaPageCursor | null, pending?: ReturnType<typeof fetchPage>) {
+    const page = await (pending ?? fetchPage(clubId, cursor));
     if (signal?.aborted) throw new Error('Media request cancelled');
     for (const asset of page.assets as unknown as (typeof rawAssets)[number][]) {
-      if (!asset.deleted && (asset.kind === 'photo' || asset.kind === 'video')) rawAssets.push(asset);
+      if (asset.club_id === clubId && !asset.deleted && (asset.kind === 'photo' || asset.kind === 'video')) rawAssets.push(asset);
     }
     if (page.next) cursors.set(clubId, page.next); else cursors.delete(clubId);
     publish();
   }
   const sourceRead = readMediaSources(clubIds, async clubId => {
-      // Each profile gates only its own assets, never another club's source.
-      // Keep the authorized owning-group profile/tombstone check before media.
+      // The media canister performs its own admission and visibility checks.
+      // Start its metadata read early only for verified owning-group members.
+      // A missing, deleted or denied club profile still prevents publication.
+      const page = verifiedClubIds.has(clubId) ? fetchPage(clubId, null) : undefined;
+      void page?.catch(() => undefined);
       const profiles = await readClubsInOwnGroups(ctx, [clubId]);
+      if (signal?.aborted) throw new Error('Media request cancelled');
       const club = profiles.values[0];
-      if (!club) return;
-      // Soft-deleted clubs keep their canister records (and assets) — never
-      // surface them in the feed, the filter drawer, or the upload sheet.
-      if (club.deleted_at_ms.length > 0) return;
-      const directMember = verifiedIds.includes(club.id) || grantClubIds.has(club.id);
+      if (!club && profiles.failed > 0) throw new Error('Club gallery profile unavailable');
+      if (!club || club.id !== clubId || club.deleted_at_ms.length > 0) return;
+      const directMember = verifiedClubIds.has(club.id) || grantClubIds.has(club.id);
       if (!directMember && grantTeamIds.size === 0) return;
       if (!directMember) {
         const clubTeams = (await readContentInScope(ctx, "membership", { clubId: club.id }, scoped => listLiveTeams(scoped, club.id))) as unknown as { id: string }[];
@@ -351,7 +361,7 @@ export async function loadLiveMediaFeed(ctx: FeatureBackendContext, onUpdate?: (
         optional(readContentInScope(ctx, "mini_leagues", { clubId: club.id }, scoped => listLiveMiniLeaguesByClub(scoped, club.id))),
         optional(readContentInScope(ctx, "competitions", { clubId: club.id }, scoped => listLiveCompetitions(scoped, club.id))),
       ]);
-      await readPage(club.id, null);
+      await readPage(club.id, null, page);
       const [teams, miniLeagues, competitions] = await metadata;
       for (const team of teams as unknown as {
         id: string;

@@ -1,3 +1,4 @@
+import { rsvpReminderText } from "../../../../supabase/functions/_shared/rsvpReminderText";
 import { eventLink } from "@/lib/publicAppUrl";
 import { countCardAttendance } from "@/lib/cardAttendanceCounts";
 import { useState, useRef, useCallback } from "react";
@@ -447,7 +448,7 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
               isSocialEvent,
             );
           },
-        }, { eventId: event.id });
+        }, event.club_id ? { clubId: event.club_id } : { eventId: event.id });
       }
       const { data, error } = await supabase
         .from("rsvps")
@@ -764,7 +765,7 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
       const existingNotificationUserIds = existingNotifications?.map((n) => n.user_id) || [];
       const membersToNotify = nonRsvpMembers.filter((id) => !existingNotificationUserIds.includes(id));
       if (membersToNotify.length === 0) throw new Error("All members have already been reminded!");
-      const reminderMessage = `Reminder: Please RSVP for "${event.title}"`;
+      const reminderMessage = rsvpReminderText(event.title);
       await withFeatureBackend("notifications", {
         supabase: async () => {
           const notifications = membersToNotify.map((userId) => ({

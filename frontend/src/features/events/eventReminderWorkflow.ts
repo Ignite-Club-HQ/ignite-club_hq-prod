@@ -1,3 +1,4 @@
+import { rsvpReminderText } from "../../../../supabase/functions/_shared/rsvpReminderText";
 import {
   applyReminderCooldown,
   individualReminderKey,
@@ -10,7 +11,7 @@ const reminderRows = (eventId: string, title: string, recipientIds: string[]) =>
   recipientIds.map((userId) => ({
     user_id: userId,
     type: "event_reminder",
-    message: `Reminder: Please RSVP for "${title}"`,
+    message: rsvpReminderText(title),
     related_id: eventId,
   }));
 
@@ -118,7 +119,7 @@ export async function sendIndividualEventReminder(
   }
 
   const day = Math.floor(Date.now() / 86_400_000);
-  const childMessage = `Reminder: Please RSVP on behalf of ${input.displayName} for "${input.title}"`;
+  const childMessage = rsvpReminderText(input.title, input.displayName);
   const rows = reminderRows(input.eventId, input.title, afterCooldown.recipientIds).map(row => ({
     ...row,
     message: input.childId ? childMessage : row.message,

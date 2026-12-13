@@ -276,12 +276,28 @@ export function clearWarmLiveLatestPages(): void { warmLatestPages.clear(); late
 /** Read one authorized inbox row. Cleartext stays in the session's preview cache. */
 export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, conversationId: string) {
   const active = capturePrivateProfileSession();
-  const page: MessagePage = await readLatestMessagesPage(ctx, conversationId, null, 1);
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  const protectedRead = ctx.target.networkKind === "cloud_engine" &&
+    (isAutomaticProdTarget(ctx.target) || isAutomaticDevTarget(ctx.target));
+  // A row needs the latest message only. The thread-open bundle also scans
+  // reaction, pin and poll state, which belongs on the actual thread route.
+  const page: MessagePage = await Promise.resolve().then(() => unwrapCandid(
+    protectedRead
+      ? actor.read_account_list_latest_messages_page(conversationId, [], 1)
+      : actor.list_latest_messages_page(conversationId, [], 1),
+    "Read inbox message preview",
+  )).catch(error => {
+    // Some older canisters only provide the bundled endpoint.
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) throw error;
+    return readLatestMessagesPage(ctx, conversationId, null, 1);
+  });
   active();
+  noteSeenLatest(conversationId, page.latest_sequence, ctx);
   const message = page.messages[0];
   if (!message) return null;
-  if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
+  if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   const ref = threadPreviewRef(ctx, message);
   const mode = (opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target))
     || (prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target))
@@ -345,11 +361,15 @@ async function readLatestMessagesPage(
   if (traced) traceReadStart(conversationId);
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   if (traced) traceConnected(conversationId);
-  if (before === null && !unsupportedOpenServices.has(chatStateKey(ctx, ""))) {
+  // The pinned OpenCloud groups enforce account admission. Both legacy
+  // methods reject there, even when the SDK can map one to a protected twin.
+  const protectedOpen = ctx.target.networkKind === "cloud_engine" &&
+    (isAutomaticProdTarget(ctx.target) || isAutomaticDevTarget(ctx.target));
+  if (before === null && (protectedOpen || !unsupportedOpenServices.has(chatStateKey(ctx, "")))) {
     try {
       let bundle: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- untyped candid actor
       let path: ChatReadPath = "update";
-      if (shouldTryQueryOpen(conversationId, Date.now(), ctx)) {
+      if (!protectedOpen && shouldTryQueryOpen(conversationId, Date.now(), ctx)) {
         try {
           bundle = await unwrapCandid(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
@@ -375,8 +395,8 @@ async function readLatestMessagesPage(
       }
       if (!bundle) {
         bundle = await unwrapCandid(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
-          (actor as any).open_conversation(conversationId, limit),
+          protectedOpen ? actor.read_account_open_conversation(conversationId, limit)
+            : actor.open_conversation(conversationId, limit),
           "Open conversation",
         );
       }
@@ -401,7 +421,7 @@ async function readLatestMessagesPage(
       return bundle.page;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (/has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) {
+      if (!protectedOpen && /has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) {
         unsupportedOpenServices.add(chatStateKey(ctx, ""));
       } else {
         throw err;

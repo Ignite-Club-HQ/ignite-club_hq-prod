@@ -1,3 +1,4 @@
+import { normalizeRsvpReminderText, structuredRsvpReminderText } from '../_shared/rsvpReminderText.ts';
 import type { IcpNativeDeliveryAuthority, Reservation } from './delivery.ts';
 
 type Result<T> = { Ok: T } | { Err: string };
@@ -11,7 +12,7 @@ export interface NativeQueueActor {
 const TITLES: Record<string, string> = {
   message_chat: 'New message', message_mention: 'You were mentioned', message_reply: 'New reply to you', event_invite: 'New event', event_updated: 'Event updated', event_note: 'Event note', duty_assigned: 'Duty assigned', role_assigned: 'New role', reward_redeemed: 'Reward redeemed', event_reminder: 'Event reminder',
   event_cancelled: 'Event cancelled', duty_reminder: 'Duty reminder', duty_completed: 'Duty completed',
-  photo_prompt_reminder: 'Add your photos', event_points_reminder: 'Event points', photo_uploaded: 'New photos',
+  photo_prompt_reminder: 'Add your photos', event_points_reminder: 'Event reminder', photo_uploaded: 'New photos',
   photo_comment: 'New comment', photo_reaction: 'New reaction', comment_reaction: 'New comment reaction', comment_reply: 'New reply', club_news: 'Club news',
   payment_reminder: 'Payment reminder', competition_broadcast: 'Competition update',
   club_invite: 'Club invitation', team_invite: 'Team invitation', membership_removed: 'Membership update',
@@ -27,11 +28,12 @@ const TITLES: Record<string, string> = {
   player_of_match: 'Player of the match', update_reminder: 'App update available',
 };
 
-/** Same wording as the in-app notification: per-kind title plus the stored ICP body. */
+/** Format the public text carried by the native push payload. */
 export function pushText(kind: string, body: string | undefined) {
   // ICP stores "Title<U+001F>text" when it knows the sender/chat name.
   const [named, rest] = (body ?? '').includes('\u001f') ? (body ?? '').split('\u001f') : ['', body ?? ''];
-  const clean = rest.replace(/\s+/g, ' ').trim().slice(0, 240);
+  const reminder = structuredRsvpReminderText(kind, named.trim(), rest);
+  const clean = (reminder ?? normalizeRsvpReminderText(kind, rest)).replace(/\s+/g, ' ').trim().slice(0, 240);
   // Only the signed-in recipient can unlock a private name. Never display its
   // internal reference on the lock screen or send it as a Firebase title.
   const safeName = named.startsWith('pii-display-name:') ? (named.split(' · ')[1] ?? '') : named;

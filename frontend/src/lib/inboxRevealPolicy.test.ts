@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shouldBlockDevInboxReveal, shouldBlockInboxReveal } from "./inboxRevealPolicy";
+import { shouldBlockIcpInboxReveal, shouldBlockInboxReveal } from "./inboxRevealPolicy";
 
 describe("quiet cached inbox reveal", () => {
   it("shows existing ICP rows while fresh ordering is pending", () => {
@@ -15,14 +15,14 @@ describe("quiet cached inbox reveal", () => {
     expect(shouldBlockInboxReveal({ online: false, icp: true, hasRows: true, loading: true, orderReady: false })).toBe(false);
   });
 });
-describe("DEV inbox directories", () => {
+describe("ICP inbox directories and previews", () => {
   it("holds the first list when only club and team threads have arrived", () => {
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, false, false, false])).toBe(true);
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, false])).toBe(true);
-    expect(shouldBlockDevInboxReveal(true, true, [true, true, true, true, true])).toBe(false);
+    expect(shouldBlockIcpInboxReveal(true, true, [true, true, false, false, false])).toBe(true);
+    expect(shouldBlockIcpInboxReveal(true, true, [true, true, true, true, false])).toBe(true);
+    expect(shouldBlockIcpInboxReveal(true, true, [true, true, true, true, true])).toBe(false);
   });
   it("waits for account initialization and allows offline cached rows", () => {
-    expect(shouldBlockDevInboxReveal(true, false, [true, true])).toBe(true);
-    expect(shouldBlockDevInboxReveal(false, true, [true, false])).toBe(false);
+    expect(shouldBlockIcpInboxReveal(true, false, [true, true])).toBe(true);
+    expect(shouldBlockIcpInboxReveal(false, true, [true, false])).toBe(false);
   });
 });
