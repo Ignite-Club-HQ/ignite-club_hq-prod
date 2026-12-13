@@ -8,6 +8,7 @@ import {
 } from "../mediaStorage";
 import { candidOpt, toNat64, unwrapCandid } from "./candid";
 import { readCompatibleMediaPage, type MediaPageCursor } from '../mediaPaging';
+import { assertOpenCloudGroupCanister, opencloudPinnedTarget } from '../opencloudEnvironment';
 
 /**
  * Media feature -> media_metadata canister.
@@ -143,6 +144,19 @@ export async function listLiveAssets(ctx: FeatureBackendContext, clubId: string)
 /** One genuinely bounded owning-canister page; never silently drain a gallery. */
 export async function listLiveAssetsPage(ctx: FeatureBackendContext, clubId: string, cursor: MediaPageCursor | null = null) {
   const { actor } = await connectLiveMediaMetadata(ctx.target, ctx.identity);
+  const pinned = ctx.target.networkKind === 'cloud_engine' ? opencloudPinnedTarget() : null;
+  const protectedRead = pinned && pinned.host === ctx.target.host
+    && pinned.canisterIds.identity_access === ctx.target.canisterIds.identity_access;
+  if (protectedRead) {
+    const target = ctx.target.canisterIds.media_metadata;
+    const group = target === pinned.canisterIds.media_metadata ? 'base' : 'g2';
+    assertOpenCloudGroupCanister(group, 'media_metadata', target);
+    return readCompatibleMediaPage(
+      () => actor.read_account_list_assets_page(clubId, cursor ? [cursor] : [], 60n),
+      () => actor.read_account_list_assets(clubId),
+      cursor === null,
+    );
+  }
   if (typeof actor.list_assets_page !== 'function') {
     if (cursor) throw new Error('Media paging method unavailable during continuation');
     return { assets: await actor.list_assets(clubId), next: null, bounded: false };
