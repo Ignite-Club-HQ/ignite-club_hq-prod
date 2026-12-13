@@ -166,7 +166,7 @@ it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-
   };
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: {
     read_thread_encryption_epoch: epoch,
-    open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
+    read_account_open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
   } });
   const { readLiveInboxMessagePreview } = await import('./features/messaging');
   const preview = await readLiveInboxMessagePreview(initial, scopeId);
@@ -227,7 +227,7 @@ it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as co
     reply_to_id: [] as [], body, sequence: 1n };
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: {
     read_thread_encryption_epoch: epoch,
-    open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
+    read_account_open_conversation: async () => ({ Ok: { page: { messages: [row], latest_sequence: [1n] } } }),
   } });
 
   const cold = await (await import('./features/messaging')).readLiveInboxMessagePreview(ctx, scopeId);
@@ -290,6 +290,38 @@ it('restores both account keys while an unrelated roster vault read is blocked',
     unblock();
     await rosterRead;
   }
+});
+
+it('authorizes a saved thread key while its public verifier is still loading', async () => {
+  const ctx = await fixture();
+  const { input, publicKey, verified, paid } = await installRelay(ctx, 'thread');
+  const { nativeChatKeyCache } = await import('./nativeChatKeyCache');
+  const cache = nativeChatKeyCache(ctx)!;
+  await cache.save('thread', input, verified);
+
+  let verify!: (key: typeof publicKey) => void;
+  let admit!: () => void;
+  const verification = vi.fn(() => new Promise<typeof publicKey>(resolve => { verify = resolve; }));
+  const authorization = vi.fn(() => new Promise<void>(resolve => { admit = resolve; }));
+  let unlocked = false;
+  const opening = cache.restore('thread', input, verification, authorization).then(key => {
+    unlocked = true;
+    return key;
+  });
+  await vi.waitFor(() => {
+    expect(verification).toHaveBeenCalledOnce();
+    expect(authorization).toHaveBeenCalledOnce();
+  });
+  verify(publicKey);
+  expect(unlocked).toBe(false);
+  admit();
+  expect((await opening)?.serialize()).toEqual(verified.serialize());
+  expect(paid).not.toHaveBeenCalled();
+
+  await expect(cache.restore('thread', input, async () => publicKey, async () => {
+    throw new Error('Current membership required');
+  })).rejects.toThrow('Current membership required');
+  expect(paid).not.toHaveBeenCalled();
 });
 
 it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as const)(
