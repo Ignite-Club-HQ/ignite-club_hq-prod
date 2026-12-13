@@ -1,3 +1,4 @@
+import { rsvpReminderText } from "../_shared/rsvpReminderText.ts";
 import { serve } from "https://deno.land/std@0.190.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.39.3";
 import { isAuthorizedCronCaller } from "../_shared/cron-auth.ts";
@@ -137,7 +138,7 @@ serve(async (req) => {
           const notifications = nonRsvpMembers.map(userId => ({
             user_id: userId,
             type: "event_reminder",
-            message: `Reminder: Please RSVP for "${event.title}" happening soon!`,
+            message: rsvpReminderText(event.title),
             related_id: event.id,
           }));
 
@@ -265,8 +266,7 @@ serve(async (req) => {
         teams (
           name,
           clubs!events_club_id_fkey (
-            name,
-            points_display_name
+            name
           )
         )
       `)
@@ -300,7 +300,6 @@ serve(async (req) => {
         }
 
         const club = joinedRelation(joinedRelation(event.teams)?.clubs);
-        const pointsName = club?.points_display_name || 'reward points';
         const clubName = club?.name || "Your Club";
 
         // Get users who haven't RSVP'd "going"
@@ -316,13 +315,10 @@ serve(async (req) => {
           .filter((id, i, arr) => arr.indexOf(id) === i);
 
         if (nonGoingUsers.length > 0) {
-          const hoursLeft = Math.round((new Date(event.event_date).getTime() - now.getTime() - 3 * 24 * 60 * 60 * 1000) / (1000 * 60 * 60));
-          const timeText = hoursLeft > 1 ? `${hoursLeft} hours` : "1 hour";
-
           const notifications = nonGoingUsers.map(userId => ({
             user_id: userId,
             type: "early_rsvp_points" as const,
-            message: `🎯 RSVP to "${event.title}" within the next ${timeText} to earn 3 ${pointsName}!`,
+            message: rsvpReminderText(event.title),
             related_id: event.id,
             // Keep the notification aligned with the active-club filter. The
             // related id remains the event id so taps can still resolve the

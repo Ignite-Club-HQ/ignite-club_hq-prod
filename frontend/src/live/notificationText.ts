@@ -1,4 +1,6 @@
-/** ICP-only presentation. Stored records and email/Supabase wording are untouched. */
+import { normalizeRsvpReminderText, structuredRsvpReminderText } from '../../../supabase/functions/_shared/rsvpReminderText';
+
+/** In-app presentation for ICP's structured notification records. */
 export type NotificationCategory = 'message' | 'event' | 'membership' | 'media' | 'reward' | 'payment' | 'news' | 'system';
 
 const categories: Record<string, NotificationCategory> = {
@@ -60,6 +62,9 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
     return title ? `${title}: RSVP updated` : 'RSVP updated';
   }
 
+  const reminder = structuredRsvpReminderText(kind, title, text);
+  if (reminder) return reminder;
+
   if (title && category === 'event') {
     switch (kind) {
       case 'event_invite': return `📅 New event: ${title}`;
@@ -68,15 +73,10 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
       case 'event_updated': return `📅 ${title} updated: event details changed`;
       case 'event_note':
         return text === 'A note has been added to the event' ? `A note has been added to ${title}` : `${title}: ${text}`;
-      case 'event_reminder':
-        return text === 'Please RSVP on behalf of your child'
-          ? `Reminder: Please RSVP on behalf of your child for "${title}"`
-          : `Reminder: Please RSVP for "${title}" happening soon!`;
       case 'duty_assigned': return `You have been assigned to a duty for ${title}`;
       case 'duty_completed':
         return text === 'An event duty has been completed' ? `A duty has been completed for ${title}` : `${title}: ${text}`;
       case 'duty_reminder': return `Reminder: You have a duty for "${title}" coming up`;
-      case 'event_points_reminder': return `RSVP to "${title}" to earn points`;
     }
   }
 
@@ -89,5 +89,5 @@ export function icpNotificationNotice(row: { kind?: string; body: string; club?:
   // user-written payment reminders). Preserve its facts rather than guessing
   // missing uploader names, reaction emojis, duty labels, dates or amounts.
   const notice = title ? `${title}: ${text}` : text;
-  return !notice.trim() || notice.includes('pii-display-name:') ? fallbacks[category] : notice;
+  return !notice.trim() || notice.includes('pii-display-name:') ? fallbacks[category] : normalizeRsvpReminderText(kind, notice);
 }

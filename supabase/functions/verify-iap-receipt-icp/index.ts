@@ -26,6 +26,7 @@
 //                                   App Store Server API credentials, used
 //                                   instead of verifyReceipt when present
 import { corsHeaders } from "../_shared/cors.ts";
+import { normalizeRsvpReminderText, structuredRsvpReminderText } from "../_shared/rsvpReminderText.ts";
 import { checkAppleReceipt, DEFAULT_APPLE_BUNDLE_ID, iapAccountToken, type AppleReceiptResult } from "./receiptChecks.ts";
 
 const APPLE_VERIFY_RECEIPT_PROD = "https://buy.itunes.apple.com/verifyReceipt";
@@ -260,6 +261,7 @@ function pushTitle(n: any) {
   const related = n.related_id?.length ? n.related_id[0] : undefined;
   const actor = n.actor?.length ? n.actor[0] : undefined;
   switch (n.kind) {
+    case "event_points_reminder":
     case "event_reminder": return "Event reminder";
     case "event_cancelled": return "Event cancelled";
     case "duty_assigned": return "New duty assigned";
@@ -282,6 +284,18 @@ function pushTitle(n: any) {
     case "scheduled_message": return "Scheduled message";
     default: return related ? "Ignite update" : "Ignite notification";
   }
+}
+
+function pushBody(kind: string, body: string): string {
+  if (kind === "event_reminder" || kind === "event_points_reminder") {
+    const separator = body.indexOf("\u001f");
+    if (separator >= 0) {
+      const text = body.slice(separator + 1);
+      return structuredRsvpReminderText(kind, body.slice(0, separator).trim(), text)
+        ?? normalizeRsvpReminderText(kind, text);
+    }
+  }
+  return normalizeRsvpReminderText(kind, body);
 }
 
 function pushUrl(n: any) {
@@ -364,7 +378,7 @@ async function pushDeliver(queue: any, sa: any, items: any[]) {
           body: JSON.stringify({
             message: {
               token: t.token,
-              notification: { title: pushTitle(n), body: n.body },
+              notification: { title: pushTitle(n), body: pushBody(n.kind, n.body) },
               data: { kind: n.kind, url: pushUrl(n), notification_id: n.id },
               android: { priority: "HIGH" },
               apns: { headers: { "apns-priority": "10" } },
