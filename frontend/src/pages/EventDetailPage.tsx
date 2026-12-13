@@ -12,7 +12,6 @@ import { useLocalAttendanceMutation } from "@/hooks/useLocalAttendanceMutation";
 import { useParentLeaguePlayerRsvpMutation } from "@/hooks/useParentLeaguePlayerRsvpMutation";
 import { useEventAttendanceViewModel } from "@/hooks/useEventAttendanceViewModel";
 import { resolveEventCapabilities } from "@/features/events/eventCapabilities";
-import { withReadDeadline } from "@/live/readDeadline";
 import { hydrateRsvpDisplayProfiles } from "@/features/events/rsvpDisplayProfiles";
 import { fetchEventDetail, listedEventDetailPreview } from "@/features/events/eventDetailRepository";
 import { readEventDisplayNames, useEventAttendanceNameDemand } from "@/features/events/eventDisplayEnrichment";

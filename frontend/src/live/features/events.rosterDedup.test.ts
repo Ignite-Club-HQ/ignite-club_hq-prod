@@ -10,8 +10,8 @@ vi.mock('./vault', () => ({
   resolveLivePiiTextBatch: vi.fn(),
 }));
 
-const identity = {};
-const ctx = { identity, target: { host: 'https://dev.invalid', canisterIds: { events_domain: 'events' } } } as FeatureBackendContext;
+const identity = { getPrincipal: () => ({ toText: () => 'caller' }) };
+const ctx = { identity, target: { host: 'https://dev.invalid', canisterIds: { events_domain: 'events' } } } as unknown as FeatureBackendContext;
 const roster = { rsvps: [], guests: [] };
 
 beforeEach(() => {
