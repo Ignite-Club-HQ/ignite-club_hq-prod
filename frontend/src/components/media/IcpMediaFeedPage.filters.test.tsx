@@ -14,6 +14,7 @@ vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member' }, pr
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [state.params, vi.fn()], useLocation: () => ({ key: 'gallery-test' }) }));
 vi.mock('@/live/mediaDecrypt', () => ({
   storedIcpPrincipal: () => 'member',
+  icpPhotoResolutionScope: () => 'test-gallery',
   readCachedIcpBlobObjectUrl: async () => null,
   resolveIcpBlobObjectUrl: state.resolvePhoto,
 }));

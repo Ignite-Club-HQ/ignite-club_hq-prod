@@ -1,6 +1,13 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FeatureBackendContext } from '@/live/featureRouter';
-const mocks = vi.hoisted(() => ({ assets: vi.fn(), teams: vi.fn(), grants: vi.fn(), comments: vi.fn(), reactions: vi.fn(), profiles: vi.fn(), memberIds: vi.fn() }));
+const mocks = vi.hoisted(() => ({ assets: vi.fn(), teams: vi.fn(), grants: vi.fn(), comments: vi.fn(), reactions: vi.fn(), profiles: vi.fn(), memberIds: vi.fn(), resolvePhoto: vi.fn(), readPhotoCache: vi.fn() }));
+vi.mock('@/live/mediaDecrypt', async importOriginal => ({
+  ...await importOriginal<typeof import('@/live/mediaDecrypt')>(),
+  icpPhotoResolutionScope: () => "test-gallery",
+  resolveIcpBlobObjectUrl: mocks.resolvePhoto,
+  readCachedIcpBlobObjectUrl: mocks.readPhotoCache,
+}));
 vi.mock('@/live/contentRouting', () => ({ readContentInScope: async (ctx: unknown, _feature: unknown, _scope: unknown, read: (ctx: unknown) => Promise<unknown>) => read(ctx) }));
 vi.mock('@/live/crossGroupClubs', () => ({ readClubsInOwnGroups: (...args: unknown[]) => mocks.profiles(...args) }));
 vi.mock('@/live/groupDispatch', () => ({ clubDispatch: { memberClubIds: () => mocks.memberIds() } }));
@@ -17,7 +24,7 @@ vi.mock('@/live/features/media', () => ({
   liveAssetSource: () => ({ kind: 'icp-blob', url: 'https://photos.example/file' }),
   addLiveComment: vi.fn(), addLiveReaction: vi.fn(), deleteLiveAsset: vi.fn(), removeLiveReaction: vi.fn(),
 }));
-import { loadLiveMediaFeed, type MediaFeedContinuation } from './IcpMediaFeedPage';
+import { loadLiveMediaFeed, useResolvedAssetUrls, type MediaFeedContinuation } from './IcpMediaFeedPage';
 import { retainMediaFeed } from './retainMediaFeed';
 const ctx = {} as FeatureBackendContext;
 const photo = { id: 'photo-1', club_id: 'club-1', owner: { toText: () => 'uploader' }, kind: 'photo', mime: 'image/jpeg',
@@ -133,7 +140,7 @@ describe('media loading stages', () => {
     expect(feed.posts[0].assets[0].id).toBe('photo-1');
     expect(feed.sources?.every(s => s.state === 'ready')).toBe(true);
   });
-  it('starts a ready club gallery while the other owning-group profile is still pending', async () => {
+  it('starts both verified metadata reads but publishes each club only after its profile check', async () => {
     mocks.memberIds.mockResolvedValue(['club-1', 'club-2']);
     let finish: ((value: unknown) => void) | undefined;
     mocks.profiles.mockImplementation((_ctx, ids: string[]) => ids[0] === 'club-1'
@@ -146,13 +153,14 @@ describe('media loading stages', () => {
     await vi.waitFor(() => expect(updates.some(value => value.posts.length === 1)).toBe(true));
     expect(done).toBe(false);
     expect(mocks.assets).toHaveBeenCalledWith(ctx, 'club-1');
-    expect(mocks.assets).not.toHaveBeenCalledWith(ctx, 'club-2');
+    expect(mocks.assets).toHaveBeenCalledWith(ctx, 'club-2');
+    expect(updates.every(value => value.posts.every(post => post.clubId !== 'club-2'))).toBe(true);
     expect(updates.at(-1)?.incomplete).toBe(true);
     finish?.({ values: [{ ...club, id: 'club-2' }], failed: 0 });
     expect((await pending).incomplete).toBe(false);
   });
-  it('never reads a denied club gallery and retains another club without claiming completeness', async () => {
-    mocks.memberIds.mockResolvedValue(['club-1', 'club-2']);
+  it('never starts an early read for a club known only from a stale grant', async () => {
+    mocks.grants.mockResolvedValue([{ club: ['club-1'], team: [] }, { club: ['club-2'], team: [] }]);
     mocks.profiles.mockImplementation(async (_ctx, ids: string[]) => {
       if (ids[0] === 'club-2') throw new Error('Club access denied');
       return { values: [club], failed: 0 };
@@ -167,6 +175,48 @@ describe('media loading stages', () => {
     mocks.profiles.mockResolvedValue({ values: [], failed: 0 });
     const feed = await loadLiveMediaFeed(ctx);
     expect(feed.posts).toEqual([]); expect(feed.options.clubs).toEqual([]);
-    expect(feed.incomplete).toBe(false); expect(mocks.assets).not.toHaveBeenCalled();
+    expect(feed.incomplete).toBe(false);
+  });
+
+  it('discards prefetched metadata when the verified club profile is denied', async () => {
+    mocks.memberIds.mockResolvedValue(['club-1', 'club-2']);
+    mocks.profiles.mockImplementation(async (_ctx, ids: string[]) => {
+      if (ids[0] === 'club-2') throw new Error('Club access denied');
+      return { values: [club], failed: 0 };
+    });
+    mocks.assets.mockImplementation(async (_ctx, id) => [id === 'club-1' ? photo : { ...photo, id: 'hidden', club_id: id }]);
+    const updates: Awaited<ReturnType<typeof loadLiveMediaFeed>>[] = [];
+    const feed = await loadLiveMediaFeed(ctx, value => updates.push(value));
+    expect(mocks.assets).toHaveBeenCalledWith(ctx, 'club-2');
+    expect(feed.sources).toContainEqual({ clubId: 'club-2', state: 'denied' });
+    expect(updates.every(value => value.posts.every(post => post.clubId !== 'club-2'))).toBe(true);
+    expect(feed.posts.map(post => post.representativeAssetId)).toEqual(['photo-1']);
+  });
+
+  it('shows a failed scope when its profile lookup fails instead of declaring an empty gallery', async () => {
+    mocks.profiles.mockResolvedValue({ values: [], failed: 1 });
+    await expect(loadLiveMediaFeed(ctx)).rejects.toThrow('Club gallery profile unavailable');
+  });
+});
+
+describe('visible photo resolution', () => {
+  afterEach(() => mocks.resolvePhoto.mockReset());
+
+  it('displays an available visible photo without waiting for another photo', async () => {
+    let finish!: (url: string) => void;
+    mocks.readPhotoCache.mockReturnValue(new Promise<never>(() => {}));
+    mocks.resolvePhoto.mockImplementation((url: string) => url.endsWith('/slow')
+      ? new Promise(resolve => { finish = resolve; }) : Promise.resolve('blob:fast'));
+    const photos = [
+      { id: 'slow', url: '', loading: true, isVideo: false, sourceUrl: 'https://photos.example/slow' },
+      { id: 'fast', url: '', loading: true, isVideo: false, sourceUrl: 'https://photos.example/fast' },
+    ];
+    const { result } = renderHook(() => useResolvedAssetUrls(photos, true));
+    await vi.waitFor(() => expect(result.current.fast).toBe('blob:fast'));
+    expect(result.current.slow).toBeUndefined();
+    expect(mocks.resolvePhoto).toHaveBeenCalledTimes(2);
+    expect(mocks.readPhotoCache).not.toHaveBeenCalled();
+    await act(async () => finish('blob:slow'));
+    expect(result.current.slow).toBe('blob:slow');
   });
 });
