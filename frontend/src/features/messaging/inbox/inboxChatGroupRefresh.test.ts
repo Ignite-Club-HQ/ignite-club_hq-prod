@@ -39,6 +39,26 @@ beforeEach(() => {
 });
 
 describe("ICP inbox directory refresh", () => {
+  it("publishes authorized club and group rows before a slow message preview completes", async () => {
+    let finishPreview: (value: null) => void = () => {};
+    const preview = new Promise<null>(resolve => { finishPreview = resolve; });
+    mocks.latest.mockReturnValue(preview);
+    mocks.list.mockResolvedValue([chat, { ...chat, conversationId: "hidden", isMember: false }]);
+    const clubsReady = vi.fn();
+    const groupsReady = vi.fn();
+    const clubs = fetchMemberClubsWithMessages(client, "paul", true, clubsReady);
+    const groups = fetchChatGroupsWithMessages(client, "paul", groupsReady);
+    try {
+      await vi.waitFor(() => {
+        expect(clubsReady).toHaveBeenCalledWith([expect.objectContaining({ id: "riverdogs" })]);
+        expect(groupsReady).toHaveBeenCalledWith([expect.objectContaining({ id: "chat-1" })]);
+      });
+    } finally {
+      finishPreview(null);
+      await Promise.all([clubs, groups]);
+    }
+  });
+
   it("excludes the canonical club conversation from group links without hiding real same-name groups", async () => {
     mocks.list.mockResolvedValue([
       { ...chat, conversationId: "riverdogs", clubId: "riverdogs", name: "Club chat" },
@@ -48,7 +68,7 @@ describe("ICP inbox directory refresh", () => {
     const result = await fetchChatGroupsWithMessages(client, "paul");
     expect(result.groups.map(g => g.id)).toEqual(["private-chat", "chat-1"]);
     expect(mocks.latest.mock.calls.map(call => call[1])).toEqual(["private-chat", "chat-1"]);
-    expect(mocks.remember).toHaveBeenCalledWith("conversation", [["private-chat", "riverdogs"], ["chat-1", "riverdogs"]]);
+    await vi.waitFor(() => expect(mocks.remember).toHaveBeenCalledWith("conversation", [["private-chat", "riverdogs"], ["chat-1", "riverdogs"]]));
   });
 
   it("retains the last successful chats when a refresh fails and replaces them on a successful retry", async () => {
@@ -79,7 +99,7 @@ describe("ICP inbox directory refresh", () => {
     try {
       const result = await fetchChatGroupsWithMessages(client, "paul");
       expect(result.groups.map(g => g.id)).toEqual(["chat-1"]);
-      expect(mocks.upkeep).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(mocks.upkeep).toHaveBeenCalledOnce());
       expect(mocks.list).toHaveBeenCalledOnce();
       expect(client.from).not.toHaveBeenCalled();
     } finally { finishUpkeep?.([]); }
