@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { outboundBlockedResponse } from "../_shared/outboundGuard.ts";
+import { normalizeRsvpReminderText } from "../_shared/rsvpReminderText.ts";
 
 // Module-scope env + client: created once per isolate, reused across warm invocations.
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -703,7 +704,7 @@ Deno.serve(async (req) => {
       'club_admin_message',
     ]);
     let effectiveTitle = title;
-    let effectiveBody = body;
+    let effectiveBody = normalizeRsvpReminderText(notificationType, body);
     if (notificationType && MESSAGE_TYPES.has(notificationType)) {
       // Per-user opt-out: hide message text on lock screen (sender name stays).
       // Default is SHOW (matches the Settings UI default). Only an explicit

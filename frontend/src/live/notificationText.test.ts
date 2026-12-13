@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { pushText } from '../../../supabase/functions/icp-dev-push-sender/authority';
+import { normalizeRsvpReminderText } from '../../../supabase/functions/_shared/rsvpReminderText';
+import { supabaseNotificationMessage } from '../features/notifications/notificationMessage';
 import { icpNotificationNotice, notificationCategory } from './notificationText';
 
 describe('ICP notification presentation boundaries', () => {
@@ -58,5 +61,55 @@ describe('ICP notification presentation boundaries', () => {
     const body = 'Please pay $25 by 2026-12-10';
     expect(icpNotificationNotice({ kind: 'payment_reminder', body })).toBe(body);
     expect(icpNotificationNotice({ kind: 'future_kind', body })).toBe(body);
+  });
+});
+
+describe('RSVP reminder wording across backend modes', () => {
+  const title = 'Game vs "Opponent 5"';
+  const expected = `Reminder: Please RSVP for "${title}"`;
+
+  it.each([
+    ['event_reminder', `${title}\u001fPlease RSVP for the event`],
+    ['event_points_reminder', `${title}\u001fPlease RSVP for the game to earn points`],
+    ['event_points_reminder', `${title}\u001fPlease RSVP for the event`],
+    ['event_points_reminder', `RSVP to "${title}" to earn points`],
+  ])('uses the email-mode sentence for %s in the inbox and native push', (kind, body) => {
+    expect(icpNotificationNotice({ kind, body })).toBe(expected);
+    expect(pushText(kind, body).body).toBe(expected);
+  });
+
+  it.each([
+    ['event_reminder', `Please RSVP for "${title}" to earn your game points`],
+    ['event_reminder', `Reminder: Please RSVP for "${title}" happening soon!`],
+    ['event_reminder', expected],
+    ['early_rsvp_points', `🎯 RSVP to "${title}" within the next 3 hours to earn 3 reward points!`],
+  ])('uses the same sentence for email-mode %s in the inbox and push', (type, message) => {
+    expect(supabaseNotificationMessage({ type, message, dedupe_key: null })).toBe(expected);
+    expect(normalizeRsvpReminderText(type, message)).toBe(expected);
+  });
+
+  it('preserves who a parent is being asked to RSVP for', () => {
+    const icpBody = `${title}\u001fPlease RSVP on behalf of your child`;
+    const emailBody = `Reminder: Please RSVP on behalf of Alex Smith for "${title}"`;
+    expect(icpNotificationNotice({ kind: 'event_reminder', body: icpBody }))
+      .toBe(`Reminder: Please RSVP on behalf of your child for "${title}"`);
+    expect(pushText('event_reminder', icpBody).body)
+      .toBe(`Reminder: Please RSVP on behalf of your child for "${title}"`);
+    expect(supabaseNotificationMessage({ type: 'event_reminder', message: emailBody, dedupe_key: null }))
+      .toBe(emailBody);
+  });
+
+  it('preserves earned-point notices, other kinds, and RSVP copy with additional details', () => {
+    const award = '🎯 Early bird bonus! You earned +5 Reward Points for RSVPing.';
+    const sameWordsInNews = `RSVP to "${title}" to earn points`;
+    const duty = 'Reminder: Duty team for Saturday — 9:00 am.';
+    expect(normalizeRsvpReminderText('early_rsvp_points', award)).toBe(award);
+    expect(normalizeRsvpReminderText('club_news', sameWordsInNews)).toBe(sameWordsInNews);
+    expect(normalizeRsvpReminderText('event_reminder', duty)).toBe(duty);
+  });
+
+  it('does not expose a private title reference in the push body', () => {
+    const notice = pushText('event_reminder', 'pii-display-name:subject\u001fPlease RSVP for the event');
+    expect(notice).toEqual({ title: 'Event reminder', body: 'Reminder: Please RSVP for the event' });
   });
 });
