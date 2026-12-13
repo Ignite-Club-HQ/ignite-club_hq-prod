@@ -6,13 +6,6 @@ export function shouldBlockInboxReveal({
   return loading || !orderReady;
 }
 
-export function inboxDirectoriesPending(accountReady: boolean, directories: readonly boolean[]) {
-  return !accountReady || directories.some(ready => !ready);
-}
-
-/** Authorised threads can appear before the rest of the inbox settles. */
-export function shouldShowIcpInboxSkeleton({
-  online, accountReady, hasVisibleThreads, directoriesPending, hasError,
-}: { online: boolean; accountReady: boolean; hasVisibleThreads: boolean; directoriesPending: boolean; hasError: boolean }) {
-  return online && (!accountReady || (!hasVisibleThreads && directoriesPending && !hasError));
+export function shouldBlockIcpInboxReveal(online: boolean, accountReady: boolean, directories: readonly boolean[]) {
+  return online && (!accountReady || directories.some(ready => !ready));
 }

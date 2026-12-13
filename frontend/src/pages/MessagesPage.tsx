@@ -92,7 +92,7 @@ import {
 } from "@/features/messaging/inbox/ownSendBump";
 import { mark as coldMark, snapshotStages } from "@/lib/coldStartMarks";
 import { resetInboxOpenLog } from "@/lib/inboxOpenLatency";
-import { inboxDirectoriesPending, shouldBlockInboxReveal, shouldShowIcpInboxSkeleton } from "@/lib/inboxRevealPolicy";
+import { shouldBlockIcpInboxReveal, shouldBlockInboxReveal } from "@/lib/inboxRevealPolicy";
 import { notificationKeys } from "@/lab/notificationQueryKeys";
 
 import { cacheProfiles, getProfileFromCache, selectCachedProfileById, selectCachedProfilesByIds } from "@/lib/profileCache";
@@ -101,7 +101,6 @@ import {
   fetchDirectMessageConversations,
   fetchMemberClubsWithMessages,
   fetchTeamsWithMessages,
-  type IcpInboxGroup,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -156,7 +155,6 @@ type Team = InboxTeam;
 type Club = InboxClub;
 
 type UnifiedConversation = InboxConversation;
-type EarlyDirectories = { teams: InboxTeam[]; clubs: InboxClub[]; groups: IcpInboxGroup[] };
 
 function inboxAuthorizationSnapshot(refs: {
   status: { current: "loading" | "ready" | "failed" };
@@ -416,22 +414,6 @@ export default function MessagesPage() {
   // STARTED before a Realtime event can never regress to older/empty preview
   // data (the "preview appears then disappears" defect). Cleared on user
   // change / sign-out below.
-  // Only use these directory rows for display while their combined query is
-  // awaiting previews. They must not count as successful fetches or be persisted.
-  const [earlyInbox, setEarlyInbox] = useState<{ userId: string; directories: Partial<EarlyDirectories> }>();
-  const earlyDirectories = useIcpLab && initialized && earlyInbox?.userId === user?.id
-    ? earlyInbox?.directories
-    : undefined;
-  function receiveDirectory<K extends keyof EarlyDirectories>(userId: string, signal: AbortSignal, key: K) {
-    return (rows: EarlyDirectories[K]) => {
-      if (signal.aborted) return;
-      setEarlyInbox(previous => ({
-        userId,
-        directories: { ...(previous?.userId === userId ? previous.directories : {}), [key]: rows },
-      }));
-    };
-  }
-
   const previewWatermarksRef = useRef(createInboxPreviewWatermarks());
   const previewWatermarks = previewWatermarksRef.current;
 
@@ -441,8 +423,7 @@ export default function MessagesPage() {
     queryKey: ["member-clubs-with-messages", user?.id],
     retry: 3,
     refetchOnReconnect: "always",
-    queryFn: (context) => fetchMemberClubsWithMessages(supabase, user!.id, useIcpLab,
-      useIcpLab ? receiveDirectory(user!.id, context.signal, "clubs") : undefined),
+    queryFn: () => fetchMemberClubsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
     // Warm revisits render instantly from cache; realtime + 30s poll keep
     // previews fresh. Forcing refetch on every mount/focus caused 10-25s
@@ -512,8 +493,7 @@ export default function MessagesPage() {
     queryKey: ["my-teams-with-messages", user?.id],
     retry: 3,
     refetchOnReconnect: "always",
-    queryFn: (context) => fetchTeamsWithMessages(supabase, user!.id, useIcpLab,
-      useIcpLab ? receiveDirectory(user!.id, context.signal, "teams") : undefined),
+    queryFn: () => fetchTeamsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
     staleTime: 30_000,
     initialDataUpdatedAt: 0,
@@ -581,8 +561,7 @@ export default function MessagesPage() {
   const { data: chatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
     queryKey: ["my-chat-groups-with-messages", user?.id],
     refetchOnReconnect: "always",
-    queryFn: (context) => fetchChatGroupsWithMessages(supabase, user!.id,
-      useIcpLab ? receiveDirectory(user!.id, context.signal, "groups") : undefined),
+    queryFn: () => fetchChatGroupsWithMessages(supabase, user!.id),
     enabled: !!user && initialized,
     // Matches the sibling inbox queries. The 25s REST GET timeout in
     // `supabaseAuthRetry.ts` otherwise surfaces transient RLS-heavy timeouts
@@ -1563,12 +1542,17 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   // `freshSortDataReady` describes *initial ordering readiness only*.
   const freshSortDataReady = !isOnline || sortSourcesSettled || sortGateExpired;
-  const directoriesPending = inboxDirectoriesPending(!!user?.id && initialized, [
-    teamsFetched || teamsError, memberClubsFetched || memberClubsError,
-    chatGroupsFetched || chatGroupsError,
-    (dmFetched && !dmPlaceholder) || dmError, clubAdminFetched || clubAdminError,
+  // A cold ICP inbox paints once with every directory and its latest messages.
+  const coherentIcpInbox = useIcpLab;
+  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized, [
+    teamsFetched && !teamsError,
+    memberClubsFetched && !memberClubsError,
+    chatGroupsFetched && !chatGroupsError,
+    dmFetched && !dmPlaceholder && !dmError,
+    clubAdminFetched && !clubAdminError,
   ]);
-  const icpInboxError = useIcpLab && (teamsError || memberClubsError || chatGroupsError || dmError || clubAdminError);
+  const inboxSourceError = teamsError || memberClubsError || chatGroupsError ||
+    (coherentIcpInbox && (dmError || clubAdminError));
 
   // FIRST-REVEAL LATCH.
   // `sortSourcesSettled` depends on `isFetching`, which flips true again for
@@ -1577,7 +1561,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // full-page skeleton after resume or when a new message arrived. The
   // ordering gate must therefore apply *only until* the first settled reveal;
   // afterwards refetching is non-blocking and rows are patched in place.
-  const hasRevealedThisSession = sessionRevealedInboxUserId === user?.id && !!user?.id;
+  const hasRevealedThisSession = !coherentIcpInbox && sessionRevealedInboxUserId === user?.id && !!user?.id;
   const hasRevealedStableInboxRef = useRef(hasRevealedThisSession);
   const [hasRevealedStableInbox, setHasRevealedStableInbox] = useState(hasRevealedStableInboxRef.current);
 
@@ -1594,11 +1578,12 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // the inbox queries use `refetchOnMount`, `isFetching` was true on that mount,
   // which held the full-page skeleton and ignored the cached rows we already
   // had. The latch is now session-scoped per user, so warm re-entry paints from
-  // cache immediately and patches in place.
+  // cache immediately and patches in place. ICP still waits for its directories
+  // on a fresh mount, then uses the same latch during background refreshes.
   //
-  // ICP has slower remote reads: existing account-scoped rows reveal now,
-  // then refresh quietly. Supabase retains its first-order readiness gate.
-  const initialRevealBlocked = isOnline && shouldBlockInboxReveal({
+  // Keep the previous complete inbox during background refreshes.
+  const initialRevealBlocked = coherentIcpInbox ? icpInboxBlocked :
+    isOnline && shouldBlockInboxReveal({
       online: isOnline, icp: useIcpLab,
       hasRows: !!hasCachedData || hasAnyDisplayData || !!dmConversations?.length,
       loading: isLoadingFreshData, orderReady: freshSortDataReady,
@@ -1607,11 +1592,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   useEffect(() => {
     if (hasRevealedStableInboxRef.current) return;
-    if (initialRevealBlocked) return;
+    if (initialRevealBlocked || (coherentIcpInbox && !isOnline)) return;
     hasRevealedStableInboxRef.current = true;
     if (user?.id) sessionRevealedInboxUserId = user.id;
     setHasRevealedStableInbox(true);
-  }, [initialRevealBlocked, user?.id]);
+  }, [coherentIcpInbox, initialRevealBlocked, isOnline, user?.id]);
 
   useEffect(() => {
     if (hasRevealedStableInbox && !hasRevealedStableInboxRef.current) {
@@ -1620,6 +1605,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   }, [hasRevealedStableInbox, user?.id]);
 
   const showSkeletonLoading = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
+  const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
 
 
 
@@ -1661,30 +1647,18 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // first fetch for this mount (`!isFetched`) — that's what makes a warm inbox
   // open paint instantly instead of showing an empty list. A *settled* empty
   // online result stays authoritative.
-  const settledDisplayTeams = (stickyTeams?.length ? stickyTeams : ((!isOnline || !teamsFetched) ? (cachedData?.teams as any) : null)) || stickyTeams || cachedData?.teams || [];
-  const settledDisplayMemberClubs = (stickyMemberClubs?.length ? stickyMemberClubs : ((!isOnline || !memberClubsFetched) ? (cachedData?.memberClubs as any) : null)) || stickyMemberClubs || cachedData?.memberClubs || [];
-  const earlyTeams = useMemo(() => earlyDirectories?.teams ? filterDeletedTeams(earlyDirectories.teams) : undefined,
-    [earlyDirectories?.teams]);
-  const displayTeams = !settledDisplayTeams.length && (!teamsFetched || teamsError)
-    ? earlyTeams ?? settledDisplayTeams
-    : settledDisplayTeams;
-  const displayMemberClubs = !settledDisplayMemberClubs.length && (!memberClubsFetched || memberClubsError)
-    ? earlyDirectories?.clubs ?? settledDisplayMemberClubs
-    : settledDisplayMemberClubs;
+  const displayTeams = (stickyTeams?.length ? stickyTeams : ((!isOnline || !teamsFetched) ? (cachedData?.teams as any) : null)) || stickyTeams || cachedData?.teams || [];
+  const displayMemberClubs = (stickyMemberClubs?.length ? stickyMemberClubs : ((!isOnline || !memberClubsFetched) ? (cachedData?.memberClubs as any) : null)) || stickyMemberClubs || cachedData?.memberClubs || [];
   const displayAdminClubs = adminClubs || cachedData?.adminClubs || [];
   // Important: an empty fresh chat-group result is authoritative *while
   // online*. Falling back to cached groups when `chatGroups.length === 0`
   // kept soft-deleted/purged club chats visible forever after the server
   // correctly returned no rows. Offline, an empty/failed result carries no
   // authority, so cached rows stay visible.
-  const settledDisplayGroups = (stickyChatGroups?.length ? stickyChatGroups : ((!isOnline || !chatGroupsFetched) ? (cachedData?.chatGroups as any) : null)) ?? stickyChatGroups ?? (cachedData?.chatGroups as any) ?? [];
+  const allChatGroups = (stickyChatGroups?.length ? stickyChatGroups : ((!isOnline || !chatGroupsFetched) ? (cachedData?.chatGroups as any) : null)) ?? stickyChatGroups ?? (cachedData?.chatGroups as any) ?? [];
 
 
   
-  const allChatGroups = !settledDisplayGroups.length && (!chatGroupsFetched || chatGroupsError)
-    ? earlyDirectories?.groups ?? settledDisplayGroups
-    : settledDisplayGroups;
-
   // Filter chat groups by user's roles
   const displayChatGroups = useMemo(() => {
     if (isAppAdmin || isCommitteeMember) return allChatGroups;
@@ -1966,7 +1940,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // are never retained indefinitely.
   const settledInbox = useStableInboxReadModel(freshUnifiedConversations, {
     authoritative: !isOnline || (
-      (!useIcpLab || !directoriesPending) &&
+      (!coherentIcpInbox || !icpInboxBlocked) &&
       sortSourcesSettled &&
       !isAppAdminFetching &&
       !isCommitteeMemberFetching &&
@@ -1994,6 +1968,26 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
   }, [mailbox, outgoingDms, settledInbox]);
 
+  useInboxOpenLatency({
+    userId: user?.id,
+    hasCachedData: !!cachedData,
+    hasRows: unifiedConversations.length > 0,
+    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
+      (coherentIcpInbox ? clubAdminFetched : latestBroadcastFetched),
+    inboxOpenStartTs: inboxOpenStartRef.current,
+    inboxMountTs: inboxMountTsRef.current,
+    inboxBootstrapReturnTs: inboxBootstrapReturnTsRef.current,
+    inboxFirstPaintTsRef,
+    primaryClubId: (memberClubs?.[0] as any)?.id ?? null,
+    sectionCounts: {
+      teams: filteredTeams.length,
+      clubs: filteredClubs.length,
+      groups: filteredChatGroups.length + filteredLeagueChats.length,
+      dms: filteredDMs.length,
+      total: unifiedConversations.length,
+    },
+  });
+
   // The inbox already knows every thread's display name, so keep a small
   // account-scoped copy of those labels: opening a thread then paints its real
   // name in the header immediately instead of skeleton bars for the whole read.
@@ -2013,38 +2007,6 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     () => filterInboxConversations(unifiedConversations, typeFilter),
     [unifiedConversations, typeFilter],
   );
-
-  const hasVisibleThreads = typeFilteredConversations.some(row => row.type !== "broadcast" && row.type !== "support");
-  const showInboxSkeleton = useIcpLab
-    ? shouldShowIcpInboxSkeleton({
-        online: isOnline,
-        accountReady: !!user?.id && initialized,
-        hasVisibleThreads,
-        directoriesPending,
-        hasError: !!icpInboxError,
-      })
-    : (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
-      (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms"));
-
-  useInboxOpenLatency({
-    userId: user?.id,
-    hasCachedData: !!cachedData,
-    hasRows: useIcpLab ? hasVisibleThreads && !showInboxSkeleton : unifiedConversations.length > 0,
-    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
-      (useIcpLab ? clubAdminFetched : latestBroadcastFetched),
-    inboxOpenStartTs: inboxOpenStartRef.current,
-    inboxMountTs: inboxMountTsRef.current,
-    inboxBootstrapReturnTs: inboxBootstrapReturnTsRef.current,
-    inboxFirstPaintTsRef,
-    primaryClubId: (memberClubs?.[0] as any)?.id ?? null,
-    sectionCounts: {
-      teams: filteredTeams.length,
-      clubs: filteredClubs.length,
-      groups: filteredChatGroups.length + filteredLeagueChats.length,
-      dms: filteredDMs.length,
-      total: unifiedConversations.length,
-    },
-  });
 
   const freshSections = useMemo(
     () => partitionInboxByReadState(typeFilteredConversations),
@@ -2196,8 +2158,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         // failed background refresh over a rendered (cached) inbox is not an
         // error the user needs to act on.
         hasError={
-          !!(teamsError || memberClubsError || chatGroupsError || (useIcpLab && (dmError || clubAdminError))) &&
-          unifiedConversations.length === 0
+          initialIcpInboxFailed || (!!inboxSourceError && unifiedConversations.length === 0)
         }
         onRetry={async () => {
           // No `stale` filter: errored queries that still hold cached data are
@@ -2260,12 +2221,15 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
         groupDialogType={groupDialogType}
       />
 
-      <MessagesInboxSections
+      {!initialIcpInboxFailed && <MessagesInboxSections
         model={{
           searchQuery,
           typeFilter,
           isOnline,
-          showSkeletonLoading: showInboxSkeleton,
+          showSkeletonLoading: coherentIcpInbox
+            ? showSkeletonLoading
+            : (showSkeletonLoading && !(outgoingDms.length > 0 && typeFilteredConversations.some(row => row.type === "dm"))) ||
+              (loadingEncryptedInbox && typeFilteredConversations.length === 0 && (typeFilter === "all" || typeFilter === "dms")),
           hasLocalFilter,
           localClubFilter,
           showClubFilterDrawer,
@@ -2276,8 +2240,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           recentItems,
           visibleRecent,
           hiddenOps,
-          hasNoResults: Boolean(hasNoResults) && !(useIcpLab && isOnline && (directoriesPending || icpInboxError)),
-          hasNoMessages: hasNoMessages && !(useIcpLab && isOnline && (directoriesPending || icpInboxError)),
+          hasNoResults: Boolean(hasNoResults),
+          hasNoMessages,
         }}
         actions={{
           setSearchQuery,
@@ -2287,7 +2251,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           setShowAllOps,
         }}
         renderConversationCard={renderConversationCard}
-      />
+      />}
     </div>
   );
 }

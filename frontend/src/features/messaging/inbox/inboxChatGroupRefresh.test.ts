@@ -39,24 +39,24 @@ beforeEach(() => {
 });
 
 describe("ICP inbox directory refresh", () => {
-  it("publishes authorized club and group rows before a slow message preview completes", async () => {
-    let finishPreview: (value: null) => void = () => {};
-    const preview = new Promise<null>(resolve => { finishPreview = resolve; });
-    mocks.latest.mockReturnValue(preview);
-    mocks.list.mockResolvedValue([chat, { ...chat, conversationId: "hidden", isMember: false }]);
-    const clubsReady = vi.fn();
-    const groupsReady = vi.fn();
-    const clubs = fetchMemberClubsWithMessages(client, "paul", true, clubsReady);
-    const groups = fetchChatGroupsWithMessages(client, "paul", groupsReady);
+  it("shares club profiles between directory reads and waits for the latest messages", async () => {
+    let finishPreview: (message: null) => void = () => {};
+    const slowPreview = new Promise<null>(resolve => { finishPreview = resolve; });
+    mocks.latest.mockReturnValue(slowPreview);
+    const complete = vi.fn();
+    const inbox = Promise.all([
+      fetchMemberClubsWithMessages(client, "paul", true),
+      fetchChatGroupsWithMessages(client, "paul"),
+    ]).then(complete);
     try {
-      await vi.waitFor(() => {
-        expect(clubsReady).toHaveBeenCalledWith([expect.objectContaining({ id: "riverdogs" })]);
-        expect(groupsReady).toHaveBeenCalledWith([expect.objectContaining({ id: "chat-1" })]);
-      });
+      await vi.waitFor(() => expect(mocks.latest).toHaveBeenCalledTimes(2));
+      expect(mocks.clubs).toHaveBeenCalledOnce();
+      expect(complete).not.toHaveBeenCalled();
     } finally {
       finishPreview(null);
-      await Promise.all([clubs, groups]);
+      await inbox;
     }
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it("excludes the canonical club conversation from group links without hiding real same-name groups", async () => {

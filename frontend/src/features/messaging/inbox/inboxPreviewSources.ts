@@ -40,6 +40,25 @@ async function getIcpFeatureBackendContext(): Promise<FeatureBackendContext> {
   return { identity, target: getActiveIcpTarget() };
 }
 
+// Club, team and group directories often need the same club profiles at
+// the same time. Share only the in-flight, account-scoped directory read.
+type InboxClubRows = Awaited<ReturnType<typeof readClubsInOwnGroups>>["values"];
+const inboxClubReads = new WeakMap<FeatureBackendContext["identity"], Map<string, Promise<InboxClubRows>>>();
+
+function readInboxClubs(ctx: FeatureBackendContext, clubIds: string[]) {
+  const key = JSON.stringify([ctx.target, [...clubIds].sort()]);
+  let pending = inboxClubReads.get(ctx.identity);
+  if (!pending) {
+    pending = new Map();
+    inboxClubReads.set(ctx.identity, pending);
+  }
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const read = readClubsInOwnGroups(ctx, clubIds).then(completeValues).finally(() => pending.delete(key));
+  pending.set(key, read);
+  return read;
+}
+
 type LivePreview = NonNullable<Awaited<ReturnType<typeof readLiveInboxMessagePreview>>>;
 
 /** Reuse the ciphertext just read for the latest inbox row. Warm one key per
@@ -142,7 +161,6 @@ export async function fetchMemberClubsWithMessages(
   client: InboxDataClient,
   userId: string,
   useIcpLab: boolean,
-  onDirectory?: (clubs: InboxClub[]) => void,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
@@ -160,10 +178,7 @@ export async function fetchMemberClubsWithMessages(
         logo_url: club.logo_url?.[0] ?? null,
         sport: null,
       }));
-    const clubs = toInboxClubs(completeValues(await readClubsInOwnGroups(ctx, clubIds,
-      onDirectory ? (loaded) => onDirectory(toInboxClubs(loaded)) : undefined,
-    )));
-    onDirectory?.(clubs);
+    const clubs = toInboxClubs(await readInboxClubs(ctx, clubIds));
     const latestMessages = await fetchIcpLatestMessagesByScope(ctx, clubs.map(club => [club.id, club.id]));
     return { clubs, latestMessages };
   }
@@ -235,7 +250,6 @@ export async function fetchTeamsWithMessages(
   client: InboxDataClient,
   userId: string,
   useIcpLab: boolean,
-  onDirectory?: (teams: InboxTeam[]) => void,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
@@ -250,7 +264,7 @@ export async function fetchTeamsWithMessages(
     const clubIds = [...new Set(roleGrants.flatMap(grant => grant.team?.length ? grant.club : []))];
     if (teamIds.length === 0 || clubIds.length === 0) return { teams: [] as InboxTeam[], latestMessages: {} };
     const [allClubs, teamLists] = await Promise.all([
-      readClubsInOwnGroups(ctx, clubIds).then(completeValues),
+      readInboxClubs(ctx, clubIds),
       settleAll(clubIds.map((clubId) => readMembershipInScope(ctx, { clubId }, (scoped) => listLiveMembershipTeams(scoped, clubId)))).then(completeValues),
     ]);
     const clubById = new Map((allClubs as any[]).map((club) => [club.id, club]));
@@ -274,7 +288,6 @@ export async function fetchTeamsWithMessages(
         });
       }
     }
-    onDirectory?.(teams);
     const latestMessages = await fetchIcpLatestMessagesByScope(ctx, teams.map(team => [team.id, team.clubs.id]));
     return { teams, latestMessages };
   }
@@ -355,26 +368,18 @@ export async function fetchTeamsWithMessages(
   }
 }
 
-export type IcpInboxGroup = {
-  id: string;
-  name: string;
-  club_id: string;
-  avatar_url: string | null;
-  clubs: { name: string; logo_url: string | null; deleted_at: null; purged_at: null };
-};
-
 /**
  * Secure-sign-in counterpart of the chat_groups read: club groups live on
  * messaging_domain. Also self-heals the default Coaches / Team Admins / Club
  * Committee chats for clubs the user administers (idempotent, once per session).
  */
-async function fetchIcpChatGroupsWithMessages(onDirectory?: (groups: IcpInboxGroup[]) => void) {
+async function fetchIcpChatGroupsWithMessages() {
   const ctx = await getIcpFeatureBackendContext();
   const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
   const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
   const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   if (clubIds.length === 0) return { groups: [] as any[], latestMessages: {} as Record<string, InboxPreview> };
-  const liveClubs = completeValues(await readClubsInOwnGroups(ctx, clubIds)) as any[];
+  const liveClubs = await readInboxClubs(ctx, clubIds) as any[];
   const adminClubIds = new Set(roleGrants.filter((g) => g.role === "club_admin").map(clubOf));
   const managedClubs = liveClubs.filter((club) => adminClubIds.has(club.id));
   if (managedClubs.length > 0) {
@@ -416,9 +421,6 @@ async function fetchIcpChatGroupsWithMessages(onDirectory?: (groups: IcpInboxGro
   // polls/photos) goes straight to the right group without asking every group.
   void import("@/live/groupDispatch").then(({ clubDispatch }) =>
     clubDispatch.remember("conversation", groups.map((g) => [g.id, g.club_id] as const))).catch(() => undefined);
-  // Wait for previews only where they help distinguish duplicate default chats.
-  const provisionalGroups = hideEmptyDefaultCopies(groups, () => false);
-  onDirectory?.(provisionalGroups);
   const latestMessages: Record<string, InboxPreview> = {};
   const protectedPreviews: LivePreview[] = [];
   await Promise.all(groups.map(async (group) => {
@@ -441,12 +443,8 @@ async function fetchIcpChatGroupsWithMessages(onDirectory?: (groups: IcpInboxGro
   return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
 }
 
-export async function fetchChatGroupsWithMessages(
-  client: InboxDataClient,
-  userId: string,
-  onDirectory?: (groups: IcpInboxGroup[]) => void,
-) {
-  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(onDirectory);
+export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string) {
+  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages();
   let accessibleIds: string[] | null = null;
   try {
     if (typeof window === "undefined" || window.localStorage.getItem("msg_accessible_ids_rpc") !== "0") {
