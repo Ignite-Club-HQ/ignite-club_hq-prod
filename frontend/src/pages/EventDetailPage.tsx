@@ -12,6 +12,7 @@ import { useLocalAttendanceMutation } from "@/hooks/useLocalAttendanceMutation";
 import { useParentLeaguePlayerRsvpMutation } from "@/hooks/useParentLeaguePlayerRsvpMutation";
 import { useEventAttendanceViewModel } from "@/hooks/useEventAttendanceViewModel";
 import { resolveEventCapabilities } from "@/features/events/eventCapabilities";
+import { hydrateRsvpDisplayProfiles } from "@/features/events/rsvpDisplayProfiles";
 import { fetchEventDetail, listedEventDetailPreview } from "@/features/events/eventDetailRepository";
 import { readEventDisplayNames, useEventAttendanceNameDemand } from "@/features/events/eventDisplayEnrichment";
 import { readIndividualEventReminders } from "@/features/events/eventReminderWorkflow";
@@ -84,6 +85,8 @@ import { withReadDeadline } from "@/live/readDeadline";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import {
   getLiveEventRoster,
+  EVENT_ROSTER_READ_DEADLINE_MS,
+  getListedLiveEvent,
   getLiveEventRosterDetailed,
   listLiveDuties,
   listLiveOpenDuties,
@@ -277,10 +280,8 @@ export default function EventDetailPage() {
       }, { eventId: id! }),
   });
 
-
-
-
-
+  const attendanceClubId = event?.club_id ?? (id ? getListedLiveEvent(id)?.club_id : undefined);
+  const attendanceScope = attendanceClubId ? { clubId: attendanceClubId } : { eventId: id ?? "" };
 
   const {
     data: baseRsvps,
@@ -290,38 +291,20 @@ export default function EventDetailPage() {
     refetch: refetchRsvps,
   } = useQuery({
     queryKey: eventKeys.rsvps(id),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (useIcpLab) {
         if (!id) throw new Error("Missing event ID");
         return listLocalEventRsvps(localIcpPersona, id);
       }
 
-      // Production ICP routing: events_domain has no per-event RSVP table
-      // shaped like Supabase `rsvps`, so the roster (account RSVPs + linked
-      // children) and the caller's own child RSVPs are read via the
-      // upgraded event_roster / my_child_rsvps queries and mapped into the
-      // Supabase-shaped row the rest of this page expects. Adult profiles
-      // hydrate from shared identity records; child names retain PII grants.
-      const icpRsvps = await withFeatureBackend("events", {
+      const attendanceRead = withFeatureBackend("events", {
         supabase: async () => null,
         icp: async (ctx) => {
           if (!id) throw new Error("Missing event ID");
-          const roster = (await getLiveEventRosterDetailed(ctx, id)) as {
-            rsvps?: Array<{
-              rsvp: { account_id: string; child_id: [] | [string]; state: string; notes: string };
-              child: [] | [{ id: string }];
-            }>;
-          };
-          // Child names are PII: they live only on pii_access_control and
-          // are decrypted here (club-scoped read grants let club members
-          // read them). Best effort — a name the caller cannot read falls
-          // back to the no-enrichment rendering, never an error state.
-          // Publish the authorized RSVP rows first; private names load independently below.
-          const childNames = new Map<string, string>();
-          const rows = (roster.rsvps ?? []).map(({ rsvp, child }) => {
-            const childId = Array.isArray(rsvp.child_id) && rsvp.child_id.length > 0 ? rsvp.child_id[0] : null;
-            const childRow = Array.isArray(child) && child.length > 0 ? child[0] : null;
-            const childName = childId ? childNames.get(childId) : undefined;
+          const roster = await getLiveEventRosterDetailed(ctx, id);
+          // Publish the authorized rows immediately. Names are enriched independently.
+          const rows = roster.rsvps.map(({ rsvp }) => {
+            const childId = rsvp.child_id[0] ?? null;
             return {
               id: `${id}:${rsvp.account_id}:${childId ?? "self"}`,
               event_id: id,
@@ -331,14 +314,16 @@ export default function EventDetailPage() {
               notes: rsvp.notes || null,
               source: "user",
               profiles: null,
-              children: childRow && childName ? { id: childRow.id, name: childName } : null,
+              children: null,
               mini_league_players: null,
             };
           });
-          const { hydrateRsvpDisplayProfiles } = await import("@/features/events/rsvpDisplayProfiles");
           return hydrateRsvpDisplayProfiles(rows, [], user?.id ? { id: user.id, profile } : undefined);
         },
-      }, event?.club_id ? { clubId: event.club_id } : { eventId: id ?? "" });
+      }, attendanceScope);
+      const icpRsvps = isIcpAuthBackend
+        ? await withReadDeadline(attendanceRead, "Attendance", EVENT_ROSTER_READ_DEADLINE_MS, signal)
+        : await attendanceRead;
       if (icpRsvps) return icpRsvps;
 
       const provider: EventRsvpProvider = {
@@ -382,6 +367,7 @@ export default function EventDetailPage() {
       return result.rows;
     },
     enabled: !!id,
+    ...(isIcpAuthBackend ? { retry: false } : {}),
   });
 
   // Fetch team/club members for duty assignment and not responded list (with roles)
@@ -509,6 +495,8 @@ export default function EventDetailPage() {
   const attendanceInitialLoading = (rsvpsLoading || (rsvpsFetching && !rsvps)) && !rsvpsError;
   const attendanceActionsDisabled = attendanceUnavailable || attendanceInitialLoading;
 
+  const retryAttendance = () => { void refetchRsvps(); };
+
   const attendanceAlert = (
     <div
       role="alert"
@@ -519,7 +507,7 @@ export default function EventDetailPage() {
         variant="outline"
         size="sm"
         className="h-7"
-        onClick={() => { void refetchRsvps(); }}
+        onClick={retryAttendance}
       >
         Try again
       </Button>
@@ -558,7 +546,7 @@ export default function EventDetailPage() {
             added_by_name: "A member",
           }));
         },
-      }, { eventId: id! });
+      }, attendanceScope);
       if (icpGuests) return icpGuests;
 
       const provider: EventSupportingReadsProvider = {
@@ -2023,6 +2011,7 @@ export default function EventDetailPage() {
         eventGuests={eventGuests}
         playerMembers={playerMembers}
         attendanceUnavailable={attendanceUnavailable}
+        onRetryAttendance={retryAttendance}
         eventPrice={eventPrice}
         isPitchBoardAccessLoading={isPitchBoardAccessLoading}
         canAccessPitchBoard={canAccessPitchBoard}

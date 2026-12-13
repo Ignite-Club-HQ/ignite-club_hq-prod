@@ -1,4 +1,5 @@
 import { connectLiveEventsDomain } from "../domains";
+import { withReadDeadline } from "../readDeadline";
 import type { FeatureBackendContext } from "../featureRouter";
 import { candidOpt, toNat64, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
@@ -448,6 +449,11 @@ export async function setLiveEventTimer(
   );
 }
 
+type DetailedEventRoster = Extract<Awaited<ReturnType<EventsActor["event_roster"]>>, { Ok: unknown }>["Ok"];
+const rosterReads = new WeakMap<FeatureBackendContext["identity"], Map<string, Promise<DetailedEventRoster>>>();
+export const EVENT_ROSTER_READ_DEADLINE_MS = 8_000;
+
+
 /**
  * Canonical per-event roster read (accounts + linked children) used for
  * guardian/attendance rosters. Counterpart of the Supabase
@@ -856,9 +862,28 @@ export async function getMyLiveAttendance(ctx: FeatureBackendContext, eventId?: 
  * `get_targeted_event_attendance_roster` / event_guests / rsvps reads, which
  * return empty for II-authenticated (principal, not UUID) callers.
  */
-export async function getLiveEventRosterDetailed(ctx: FeatureBackendContext, eventId: string) {
-  const { actor } = await connectLiveEventsDomain(ctx.target, ctx.identity);
-  return unwrapCandid(actor.event_roster(eventId), "Get event roster");
+export function getLiveEventRosterDetailed(ctx: FeatureBackendContext, eventId: string): Promise<DetailedEventRoster> {
+  const key = JSON.stringify([ctx.target.host, ctx.target.canisterIds.events_domain, eventId]);
+  let reads = rosterReads.get(ctx.identity);
+  if (!reads) {
+    reads = new Map();
+    rosterReads.set(ctx.identity, reads);
+  }
+  const existing = reads.get(key);
+  if (existing) return existing;
+
+  // RSVP, guests and Schedule can all ask for the same authorized roster.
+  // Share only the active read. Completed results must not survive a mutation
+  // or become a substitute for the canister's current membership checks.
+  const pending = withReadDeadline(
+    connectLiveEventsDomain(ctx.target, ctx.identity).then(({ actor }) =>
+      unwrapCandid(actor.event_roster(eventId), "Get event roster"),
+    ),
+    "Attendance",
+    EVENT_ROSTER_READ_DEADLINE_MS,
+  ).finally(() => reads.delete(key));
+  reads.set(key, pending);
+  return pending;
 }
 
 /**

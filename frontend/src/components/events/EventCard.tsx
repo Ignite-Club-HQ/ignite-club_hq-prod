@@ -448,7 +448,7 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
               isSocialEvent,
             );
           },
-        }, { eventId: event.id });
+        }, event.club_id ? { clubId: event.club_id } : { eventId: event.id });
       }
       const { data, error } = await supabase
         .from("rsvps")
