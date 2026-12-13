@@ -26,6 +26,19 @@ describe('mounted private chat name lifetime', () => {
     expect(hook.result.current('last')).toEqual(last);
   });
 
+  it('uses a known club to route the exact chat lookup and retries an unresolved name', async () => {
+    const profile = { id: 'person', display_name: 'Verified sender', avatar_url: null };
+    mocks.read.mockResolvedValueOnce(new Map()).mockResolvedValueOnce(new Map([['person', profile]]));
+    const hook = renderHook(() => usePrivateChatProfiles('chat', 'viewer', ['person'], true, 'group', undefined, undefined, 'club'));
+    await waitFor(() => expect(hook.result.current.isResolved('person')).toBe(true));
+    expect(hook.result.current('person')).toBeNull();
+    expect(mocks.routing).toHaveBeenLastCalledWith({ clubId: 'club' });
+    expect(mocks.read.mock.calls[0]?.slice(1, 3)).toEqual(['chat', ['person']]);
+    act(() => hook.result.current.retry());
+    await waitFor(() => expect(hook.result.current('person')).toEqual(profile));
+    expect(mocks.read).toHaveBeenCalledTimes(2);
+  });
+
   it('settles absent names only after the current relationship lookup finishes', async () => {
     let finish!: (profiles: Map<string, never>) => void;
     mocks.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

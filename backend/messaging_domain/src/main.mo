@@ -33,6 +33,7 @@ import IcWebSocketCdk "mo:ic-websocket-cdk";
 import IcWebSocketCdkState "mo:ic-websocket-cdk/State";
 import IcWebSocketCdkTypes "mo:ic-websocket-cdk/Types";
 import Types "types";
+import InboxLatestIndex "InboxLatestIndex";
 import Timer "mo:core/Timer";
 import PhotoReminderPolicy "photoReminderPolicy";
 import DefaultChatPolicy "defaultChatPolicy";
@@ -158,6 +159,8 @@ persistent actor class Main(governorInit : Principal) = this {
   // Persistent across upgrades and deletions; distinct from legacy numeric DM IDs.
   var nextDirectConversationId : Nat;
   var messages : [Types.Message];
+  // Derived only. Upgrade/import never depends on a persisted preview index.
+  transient var inboxLatestIndex : ?InboxLatestIndex.Index = null;
   var receipts : [Types.Receipt];
   var unread : [Types.Unread];
   var bulkAccessPrincipals : [Principal];
@@ -464,7 +467,7 @@ persistent actor class Main(governorInit : Principal) = this {
     conversations := staged;
     // Idempotent per message id: re-importing a page never duplicates.
     mediaEvidenceRevision += 1;
-    messages := messages.filter(func(m) = not page.messages.any(func(y) = y.id == m.id)).concat(page.messages);
+    replaceMessages(messages.filter(func(m) = not page.messages.any(func(y) = y.id == m.id)).concat(page.messages));
     polls := polls.filter(func(p) = not incomingPolls.any(func(y) = y.id == p.id)).concat(incomingPolls);
     pollVotes := pollVotes.filter(func(v) = not incomingPolls.any(func(p) = p.id == v.poll_id)).concat(incomingVotes);
     #Ok(page.messages.size())
@@ -481,7 +484,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let convs = conversations.filter(func(c) = c.club_id == club);
     let before = messages.size();
     mediaEvidenceRevision += 1;
-    messages := messages.filter(func(m) = not convs.any(func(c) = c.id == m.conversation_id));
+    replaceMessages(messages.filter(func(m) = not convs.any(func(c) = c.id == m.conversation_id)));
     mediaEvidenceRevision += 1;
     conversations := conversations.filter(func(c) = c.club_id != club);
     #Ok(before - messages.size())
@@ -623,6 +626,22 @@ persistent actor class Main(governorInit : Principal) = this {
       };
     };
     false
+  };
+
+  func replaceMessages(rows : [Types.Message]) {
+    messages := rows;
+    inboxLatestIndex := null;
+  };
+
+  func latestInboxIndex() : InboxLatestIndex.Index {
+    switch (inboxLatestIndex) {
+      case (?index) index;
+      case null {
+        let index = InboxLatestIndex.build(messages);
+        inboxLatestIndex := ?index;
+        index
+      };
+    }
   };
 
   func messageVisible(caller : Principal, message : Types.Message) : Bool {
@@ -1481,6 +1500,10 @@ persistent actor class Main(governorInit : Principal) = this {
     });
     mediaEvidenceRevision += 1;
     messages := messages.concat([msg]);
+    switch (inboxLatestIndex) {
+      case (?index) InboxLatestIndex.remember(index, messages.size() - 1, msg);
+      case null {};
+    };
     for (participant in conv.participants.values()) {
       if (not participant.equal(sender)) {
         let current_u = unreadFor(participant, conv.id);
@@ -1569,7 +1592,7 @@ persistent actor class Main(governorInit : Principal) = this {
     direct_conversation_deletions := direct_conversation_deletions.filter(func(d) = not inDoomed(d.conversation_id));
     privateAdminThreads := privateAdminThreads.filter(func t = not inDoomed(t.conversation));
     mediaEvidenceRevision += 1;
-    messages := messages.filter(func(m) = not inDoomed(m.conversation_id));
+    replaceMessages(messages.filter(func(m) = not inDoomed(m.conversation_id)));
     receipts := receipts.filter(func(r) = not inDoomed(r.conversation_id));
     unread := unread.filter(func(u) = not inDoomed(u.conversation_id));
     groupMetadata := groupMetadata.filter(func(g) = not inDoomed(g.conversation_id) and (switch (g.club_id) { case (?c) { not inClub(c) }; case null { true } }));
@@ -2358,9 +2381,9 @@ persistent actor class Main(governorInit : Principal) = this {
         if (not is_team_message and not encryptedEdit) return #Err("Team message required");
         let updated : Types.Message = { current with body; edited_at_ms = ?nowMs() };
         mediaEvidenceRevision += 1;
-        messages := Array.tabulate<Types.Message>(messages.size(), func(position) {
+        replaceMessages(Array.tabulate<Types.Message>(messages.size(), func(position) {
           if (position == i) updated else messages[position]
-        });
+        }));
         if (encryptedEdit) ignore fanOutWsPokeForMessage(updated);
         #Ok(updated)
       };
@@ -2803,9 +2826,9 @@ persistent actor class Main(governorInit : Principal) = this {
         let msg = messages[i];
         if (not msg.sender.equal(caller) and not canModerateTeamMessage(caller, msg)) return #Err("Message deletion forbidden");
         mediaEvidenceRevision += 1;
-        messages := Array.tabulate<Types.Message>(messages.size() - 1, func(pos) {
+        replaceMessages(Array.tabulate<Types.Message>(messages.size() - 1, func(pos) {
           if (pos < i) messages[pos] else messages[pos + 1]
-        });
+        }));
         #Ok(msg)
       };
     }
@@ -2874,7 +2897,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let keepMessages = messages.filter(func(m) = not m.sender.equal(caller));
     removeChatNoticeParticipants(func subject = subject == caller);
     mediaEvidenceRevision += 1;
-    removed += messages.size() - keepMessages.size(); messages := keepMessages;
+    removed += messages.size() - keepMessages.size(); replaceMessages(keepMessages);
     let keepReceipts = receipts.filter(func(r) = not r.user.equal(caller));
     removed += receipts.size() - keepReceipts.size(); receipts := keepReceipts;
     let keepUnread = unread.filter(func(u) = not u.user.equal(caller));
@@ -3738,7 +3761,7 @@ persistent actor class Main(governorInit : Principal) = this {
         conversations := conversations.filter(func(c) = c.id != conversation_id);
         privateAdminThreads := privateAdminThreads.filter(func t = t.conversation != conversation_id);
         mediaEvidenceRevision += 1;
-        messages := messages.filter(func(m) = m.conversation_id != conversation_id);
+        replaceMessages(messages.filter(func(m) = m.conversation_id != conversation_id));
         receipts := receipts.filter(func(r) = r.conversation_id != conversation_id);
         unread := unread.filter(func(u) = u.conversation_id != conversation_id);
         groupRoles := groupRoles.filter(func(r) = r.conversation_id != conversation_id);
@@ -6209,7 +6232,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (convOld > 0) conversations := conversations.map(func(c) = if (c.participants.any(func(p) = p.equal(old))) ({ c with participants = Array.filterMap<Principal, Principal>(c.participants, func(p) = if (p.equal(old)) null else ?p).concat(if (c.participants.any(func(p) = p.equal(new))) [] else [new]) }) else c);
       privateAdminThreads := privateAdminThreads.map(func t = if (t.member == old) ({ t with member = new }) else t);
       mediaEvidenceRevision += 1;
-      if (msgOld > 0) messages := messages.map(func(m) = if (m.sender.equal(old)) ({ m with sender = new }) else m);
+      if (msgOld > 0) replaceMessages(messages.map(func(m) = if (m.sender.equal(old)) ({ m with sender = new }) else m));
       if (receiptOld > 0) receipts := receipts.map(func(r) = if (r.user.equal(old)) ({ r with user = new }) else r);
       if (unreadOld > 0) unread := unread.map(func(u) = if (u.user.equal(old)) ({ u with user = new }) else u);
       if (bulkOld) bulkAccessPrincipals := bulkAccessPrincipals.filter(func(p) = not p.equal(old)).concat([new]);
@@ -6349,6 +6372,87 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  func authorizeInboxPreview(subject : Principal, thread : Types.Conversation) : async Bool {
+    try {
+      await* requireBatchedReadChatAccess(subject, thread.id);
+      canReadTeamMessages(subject, thread.id)
+    } catch (_) { false }
+  };
+
+  public shared ({ caller }) func read_account_latest_inbox_messages(conversation_ids : [Text]) : async {
+    #Ok : [(Text, ?Types.Message)]; #Err : Text
+  } {
+    if (conversation_ids.size() > 20) return #Err("Inbox preview batch exceeds 20");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) return #Err(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        let authority = clubDomainCanister;
+        let encryption = threadEncryptionEnabled;
+        let requested = Map.empty<Text, Bool>();
+        let checks = List.empty<(Types.Conversation, Text, async Bool)>();
+        for (id in conversation_ids.values()) {
+          if (not requested.containsKey(id)) {
+            requested.add(id, true);
+            switch (conversations.find(func(c) = c.id == id)) {
+              case (?thread) {
+                let kind = inferConversationKind(thread);
+                if (kind == "club" or kind == "team" or kind == "group" or kind == "club_admin") {
+                  List.add(checks, (thread, kind, authorizeInboxPreview(caller, thread)))
+                }
+              };
+              case null {};
+            }
+          }
+        };
+        let approved = List.empty<(Types.Conversation, Text)>();
+        for ((thread, kind, result) in List.values(checks)) {
+          if (try { await result } catch (_) { false }) List.add(approved, (thread, kind))
+        };
+        if (removalReceiver.denied(caller) or authority != clubDomainCanister or encryption != threadEncryptionEnabled)
+          return #Err("Inbox preview authorization changed");
+        let rows = List.empty<(Text, ?Types.Message)>();
+        if (List.isEmpty(approved)) return #Ok([]);
+        let index = latestInboxIndex();
+        for ((captured, kind) in List.values(approved)) {
+          // The preceding checks can await remote authority. Recheck the exact
+          // local scope and participant snapshot before reading any payload.
+          switch (conversations.find(func(c) = c.id == captured.id)) {
+            case (?current) {
+              if (current.club_id == captured.club_id and current.team_id == captured.team_id and
+                  current.participants == captured.participants and inferConversationKind(current) == kind and
+                  not convFenced(current.id) and not isGroupDeleted(current.id) and canReadTeamMessages(caller, current.id)) {
+                let latest = switch (index.get(current.id)) {
+                  case (?thread) {
+                    let message = thread.latest;
+                    if (messageVisible(caller, message)) ?message
+                    else {
+                      // Visibility cutoffs normally apply only to DMs. Preserve
+                      // existing behavior if a migrated shared thread has one.
+                      var best : ?Types.Message = null;
+                      for (candidate in messages.values()) {
+                        if (candidate.conversation_id == current.id and messageVisible(caller, candidate)) switch (best) {
+                          case (?previous) { if (candidate.sequence >= previous.sequence) best := ?candidate };
+                          case null { best := ?candidate };
+                        }
+                      };
+                      best
+                    }
+                  };
+                  case null null;
+                };
+                List.add(rows, (current.id, latest))
+              }
+            };
+            case null {};
+          }
+        };
+        #Ok(List.toArray(rows))
+      } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
   public shared ({ caller }) func read_account_list_latest_messages_page(conversation_id : Text, before : ?Nat64, limit : Nat16) : async { #Ok : Types.MessagePage; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -6452,44 +6556,63 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireBatchedReadChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = latestVisibleSequence(caller, conversation_id);
-    var matching : Nat = 0;
-    for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and messageVisible(caller, m)) { matching += 1 };
+    let cutoff = dmCutoff(caller, conversation_id);
+    func visible(message : Types.Message) : Bool {
+      switch (cutoff) { case (?at) message.created_at_ms > at; case null true }
     };
+    let thread = latestInboxIndex().get(conversation_id);
+    let newest = List.empty<Types.Message>();
+    var latest : Nat64 = 0;
     let limit_n = Nat16.toNat(limit);
-    let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
-    var page_messages : [Types.Message] = [];
-    var seen : Nat = 0;
-    var oldest_in_page : Nat64 = 0;
-    var oldest_set = false;
-    for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
-        if (seen >= skip) {
-          page_messages := page_messages.concat([m]);
-          if (not oldest_set or m.sequence < oldest_in_page) {
-            oldest_in_page := m.sequence;
-            oldest_set := true;
-          };
-        };
-        seen += 1;
+    switch (thread) {
+      case (?entry) {
+        if (cutoff == null) latest := entry.latest.sequence;
+        var offset = List.size(entry.positions);
+        // Retain storage order and the existing oldest-sequence cursor.
+        // A legacy deletion cutoff needs a complete scan of this conversation
+        // to find its highest visible sequence, never the service's whole log.
+        while (offset > 0 and (cutoff != null or List.size(newest) <= limit_n)) {
+          offset -= 1;
+          let message = messages[List.at(entry.positions, offset)];
+          if (visible(message)) {
+            if (cutoff != null and message.sequence > latest) latest := message.sequence;
+            if (List.size(newest) <= limit_n) List.add(newest, message);
+          }
+        }
       };
+      case null {};
     };
-    var page_reactions : [Types.Reaction] = [];
-    for (r in reactions.values()) {
-      if (page_messages.find(func(m : Types.Message) : Bool { m.id == r.message_id }) != null) {
-        page_reactions := page_reactions.concat([r]);
-      };
+    if (vetkeys_dm_threads.containsKey(conversation_id)) {
+      latest := latestVisibleSequence(caller, conversation_id);
+    };
+    let pageSize = Nat.min(limit_n, List.size(newest));
+    let page_messages = Array.tabulate<Types.Message>(pageSize, func(i) = List.at(newest, pageSize - 1 - i));
+    let pageIds = Map.empty<Text, Bool>();
+    var oldest : ?Nat64 = null;
+    for (m in page_messages.values()) {
+      pageIds.add(m.id, true);
+      oldest := switch (oldest) { case (?previous) ?Nat64.min(previous, m.sequence); case null ?m.sequence };
+    };
+    let page_reactions = List.empty<Types.Reaction>();
+    if (pageSize > 0) for (r in reactions.values()) {
+      if (pageIds.containsKey(r.message_id)) List.add(page_reactions, r)
     };
     let pins : ?[Types.PinnedMessage] = if (caller.equal(Principal.anonymous()) or not canAccessConversation(caller, conversation_id)) {
       null
     } else {
-      ?visiblePins(caller, conversation_id)
+      ?pinnedMessages.filter(func(p) {
+        if (p.conversation_id != conversation_id) return false;
+        let ?entry = thread else return false;
+        entry.positions.values().any(func(position) {
+          let message = messages[position];
+          message.id == p.message_id and visible(message)
+        })
+      })
     };
-    let next_seq : ?Nat64 = if (skip > 0 and oldest_set) ?oldest_in_page else null;
+    let next_seq = if (List.size(newest) > limit_n) oldest else null;
     #Ok({
       page = { messages = page_messages; next_sequence = next_seq; latest_sequence = latest };
-      reactions = page_reactions;
+      reactions = List.toArray(page_reactions);
       pins;
       polls = conversationPagePolls(conversation_id, page_messages);
     })

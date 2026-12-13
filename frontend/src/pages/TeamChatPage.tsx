@@ -839,40 +839,23 @@ export default function TeamChatPage() {
   // Cold-start stage marks (chat_mount + chat_query_return).
   useChatPerfMarks(messagesData);
 
-  // Log notification-tap → first-message-render latency once per mount.
-  useEffect(() => {
-    if (perfLoggedRef.current) return;
-    if (!teamId || !user?.id) return;
-    if (showLoading) return;
-    if (!localMessages || localMessages.length === 0) return;
-    perfLoggedRef.current = true;
-    const tapTs = openedFromNotificationRef.current;
-    void logChatOpenLatency({
-      kind: "team",
-      targetId: teamId,
-      source: tapTs ? "notification" : "cold_open",
-      startTs: tapTs ?? mountTsRef.current,
-      messageCount: localMessages.length,
-      fromCache: !messagesData,
-      userId: user.id,
-    });
-  }, [teamId, user?.id, showLoading, localMessages, messagesData]);
-  
   // Use fresh profile data that refreshes on visibility change (fixes names vanishing after phone lock)
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
   const privateWorkset = useChatProfileWorkset(localMessages ?? [], teamId, user?.id, undefined, targetMessageId, openingSenderIds);
-  const getPrivateProfile = usePrivateChatProfiles(teamId, user?.id, privateWorkset.ids, privateChatNames);
+  const getPrivateProfile = usePrivateChatProfiles(teamId, user?.id, privateWorkset.ids, privateChatNames, 'group', undefined, undefined, team?.club_id ?? (teamId ? getCachedTeam(teamId)?.club_id : undefined));
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
-  const waitingForSenderNames = useInitialChatNames({
+  const { waiting: waitingForSenderNames, timedOut: senderNamesTimedOut, retry: retrySenderNames } = useInitialChatNames({
     enabled: privateChatNames,
     scope: JSON.stringify([user?.id, teamId]),
     hasMessages: !!localMessages?.length,
     senderIds: privateWorkset.initialSenderIds,
-    isResolved: getPrivateProfile.isResolved,
+    isResolved: id => !!getPrivateProfile(id)?.display_name?.trim(),
+    onRetry: getPrivateProfile.retry,
   });
+
   
   // Reset per-thread scroll/message state when teamId changes so the initial
   // bottom-pin runs against the new chat, not stale messages from the last team.
@@ -2007,6 +1990,24 @@ export default function TeamChatPage() {
     isOnline: typeof navigator === "undefined" ? true : navigator.onLine !== false,
   });
 
+  useEffect(() => {
+    if (perfLoggedRef.current || teamMetadataState !== "ready" || !team) return;
+    if (!teamId || !user?.id) return;
+    if (showLoading || waitingForSenderNames) return;
+    if (!localMessages || localMessages.length === 0) return;
+    perfLoggedRef.current = true;
+    const tapTs = openedFromNotificationRef.current;
+    void logChatOpenLatency({
+      kind: "team",
+      targetId: teamId,
+      source: tapTs ? "notification" : "cold_open",
+      startTs: tapTs ?? mountTsRef.current,
+      messageCount: localMessages.length,
+      fromCache: !messagesData,
+      userId: user.id,
+    });
+  }, [teamId, user?.id, showLoading, waitingForSenderNames, localMessages, messagesData, teamMetadataState, team]);
+
   if (teamMetadataState === "loading") {
     // Show the saved team name while the live metadata fetch resolves; if even the
     // device cache is cold, render a neutral skeleton block instead of a generic label.
@@ -2126,7 +2127,7 @@ export default function TeamChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />

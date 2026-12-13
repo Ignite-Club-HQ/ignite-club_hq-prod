@@ -10,6 +10,7 @@ const actor = {
   open_conversation: vi.fn(),
   read_account_open_conversation: vi.fn(),
   list_latest_messages_page: vi.fn(),
+  read_account_latest_inbox_messages: vi.fn(),
   send_message: vi.fn(),
   list_reactions: vi.fn(),
 };
@@ -19,7 +20,7 @@ vi.mock("../domains", () => ({
 }));
 
 import {
-  clearWarmLiveLatestPages, listLiveLatestMessagesPage, listLiveReactions, takeBundledPollResult, noteLiveConversationWrite, QUERY_OPEN_WRITE_FENCE_MS,
+  clearWarmLiveLatestPages, listLiveLatestMessagesPage, readLiveInboxMessagePreviews, listLiveReactions, takeBundledPollResult, noteLiveConversationWrite, QUERY_OPEN_WRITE_FENCE_MS,
 } from "./messaging";
 import { __resetChatOpenTrace, takeChatOpenBreakdown } from "@/lib/chatOpenTrace";
 
@@ -95,7 +96,7 @@ describe("first-page quick read", () => {
       return result;
     });
     await vi.waitFor(() => expect(onOpeningSenders).toHaveBeenCalledOnce());
-    expect(onOpeningSenders).toHaveBeenCalledWith(Array.from({ length: 24 }, (_, i) => `author-${28 - i}`));
+    expect(onOpeningSenders).toHaveBeenCalledWith(Array.from({ length: 29 }, (_, i) => `author-${28 - i}`));
     expect(pageReady).toBe(false);
     finish();
     expect((await page).messages[0].body).toBe("Readable");
@@ -222,5 +223,36 @@ describe("first-page quick read", () => {
     await listLiveLatestMessagesPage(ctx, "c1", null, 50);
     await listLiveLatestMessagesPage(ctx, "c2", null, 50);
     expect(actor.open_conversation_query).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("latest inbox previews", () => {
+  const row = (conversation_id: string) => ({ conversation_id, sequence: 1n, body: "Hello" });
+
+  it("deduplicates thread IDs, limits batch size, and leaves omitted threads hidden", async () => {
+    const ids = Array.from({ length: 22 }, (_, i) => `thread-${i}`);
+    actor.read_account_latest_inbox_messages.mockImplementation(async (chunk: string[]) => ({
+      Ok: chunk.filter(id => id !== "thread-4").map(id => [id, [row(id)]]),
+    }));
+    const previews = await readLiveInboxMessagePreviews(ctx, [...ids, ids[0]]);
+    expect(actor.read_account_latest_inbox_messages.mock.calls).toEqual([[ids.slice(0, 20)], [ids.slice(20)]]);
+    expect(previews.size).toBe(21);
+    expect(previews.has("thread-4")).toBe(false);
+    expect(actor.list_latest_messages_page).not.toHaveBeenCalled();
+    expect(actor.open_conversation).not.toHaveBeenCalled();
+  });
+
+  it("falls back only when the deployed canister lacks the batch endpoint", async () => {
+    actor.read_account_latest_inbox_messages.mockRejectedValueOnce(new Error("Canister has no update method"));
+    actor.list_latest_messages_page.mockResolvedValue({
+      Ok: { messages: [row("legacy")], latest_sequence: 1n, next_sequence: [] },
+    });
+    expect((await readLiveInboxMessagePreviews(ctx, ["legacy"])).get("legacy")?.message.body).toBe("Hello");
+    expect(actor.list_latest_messages_page).toHaveBeenCalledExactlyOnceWith("legacy", [], 1);
+    actor.list_latest_messages_page.mockClear();
+
+    actor.read_account_latest_inbox_messages.mockResolvedValue({ Err: "Inbox preview authorization changed" });
+    await expect(readLiveInboxMessagePreviews(ctx, ["legacy"])).rejects.toThrow("authorization changed");
+    expect(actor.list_latest_messages_page).not.toHaveBeenCalled();
   });
 });

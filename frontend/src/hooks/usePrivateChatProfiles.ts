@@ -20,11 +20,13 @@ type Scope = {
 
 /** Decrypted names stay in the mounted chat's authorized audience. A changing
  * viewport controls what to fetch without retiring other valid display leases. */
-export function usePrivateChatProfiles(conversationId: string | undefined, viewerId: string | undefined, ids: readonly string[], enabled: boolean, kind: 'group' | 'direct' = 'group', broadcastMessageId?: string, directClubId?: string) {
+export function usePrivateChatProfiles(conversationId: string | undefined, viewerId: string | undefined, ids: readonly string[], enabled: boolean, kind: 'group' | 'direct' = 'group', broadcastMessageId?: string, directClubId?: string, owningClubId?: string) {
   const idsKey = JSON.stringify([...new Set(ids)].slice(0, MAX_SENDERS).sort());
   const scopeKey = JSON.stringify([conversationId, viewerId, enabled, kind, broadcastMessageId, directClubId]);
   const clubAdminHeaderMember = kind === 'group' ? conversationId?.match(/^club-admin-.{36}-(.+)$/)?.[1] : undefined;
   const scope = useRef<Scope>();
+  const clubRouteHint = useRef(owningClubId);
+  clubRouteHint.current = owningClubId;
   const [foregroundRevision, resume] = useState(0);
   const [snapshot, setSnapshot] = useState<{ key: string; scope: Scope }>();
 
@@ -116,7 +118,8 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
           icp: owner => kind === 'direct'
             ? readDirectChatProfiles(owner, conversation, due, controller.signal, directClubId)
             : readChatRelationshipProfiles(owner, conversation, due, controller.signal, broadcastMessageId),
-        }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' } : { conversationId: conversation }));
+        }, kind === 'direct' ? { shared: 'person' } : conversation === 'broadcast' ? { shared: 'app' }
+          : clubRouteHint.current ? { clubId: clubRouteHint.current } : { conversationId: conversation }));
         if (!active()) return;
         if (clubAdminHeaderMember && due.includes(clubAdminHeaderMember)) retireHeaderHandoff();
         current.unavailable.clear();
@@ -168,6 +171,15 @@ export function usePrivateChatProfiles(conversationId: string | undefined, viewe
         ? readClubAdminInboxProfile(viewerId, conversationId, id)?.profile ?? null : null;
     };
     return Object.assign(getProfile, {
+      retry: () => {
+        const current = scope.current;
+        if (!current?.foreground || current.retired) return;
+        for (const [id, entry] of current.entries) {
+          if (!entry.profile?.display_name?.trim()) current.entries.delete(id);
+        }
+        current.unavailable.clear();
+        resume(previous => previous + 1);
+      },
       isResolved: (id: string) => !!getProfile(id)?.display_name || !!entry(id) || !!currentScope()?.unavailable.has(id),
     });
   }, [snapshot, scopeKey, enabled, viewerId, conversationId, clubAdminHeaderMember]);

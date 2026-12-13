@@ -110,18 +110,42 @@ try{
   // A live U12 chat ensures unread batching preserves a second independent
   // team when the U10 authority is subsequently revoked.
   ok(await as(chat,owner).ensure_conversation(clubId,[liveId],[owner,twoTeams,admin]));
-  ok(await as(chat,owner).send_message(liveId,'Disposable private U12 message','test-u12-owner',[],[]));
+  const first = ok(await as(chat,owner).send_message(liveId,'Disposable private U12 message','test-u12-owner',[],[]));
   const unreadBefore=await as(chat,twoTeams).read_account_my_unread_counts();
   assert.ok(unreadBefore.some(r=>r.conversation_id===deletedId && r.count>0n),
     'protected unread summary includes currently authorized U10');
   assert.ok(unreadBefore.some(r=>r.conversation_id===liveId && r.count>0n),
     'protected unread summary includes currently authorized U12');
+  const inboxBefore = new Map(ok(await as(chat,twoTeams).read_account_latest_inbox_messages([deletedId,liveId,deletedId])));
+  assert.equal(inboxBefore.size,2,'duplicate preview IDs produce a single row');
+  assert.equal(inboxBefore.get(deletedId)?.[0]?.body,'Disposable private U10 message');
+  assert.equal(inboxBefore.get(liveId)?.[0]?.body,'Disposable private U12 message');
+
   const beforePage=ok(await as(chat,twoTeams).read_account_list_latest_messages_page(deletedId,[],20));
   assert.equal(beforePage.messages.length,1,'first-page protected read includes authorized U10');
   const unreadAfterPage=await as(chat,twoTeams).read_account_my_unread_counts();
   assert.deepEqual(unreadAfterPage,unreadBefore,
     'read-only message pages must never mark unread conversations as read');
 
+
+  const newer = ok(await as(chat,owner).send_message(liveId,'New U12 preview','test-u12-new',[],[]));
+  const currentPreview = () => as(chat,twoTeams).read_account_latest_inbox_messages([liveId]);
+  assert.equal(ok(await currentPreview())[0]?.[1]?.[0]?.body,'New U12 preview','sends advance a warm index');
+  const openPage = async (limit) => ok(await as(chat,twoTeams).read_account_open_conversation(liveId, limit)).page;
+  const newest = await openPage(1);
+  assert.deepEqual(newest.messages.map(row => row.id), [newer.id]);
+  assert.deepEqual(newest.next_sequence, [newer.sequence]);
+  assert.equal(newest.latest_sequence, newer.sequence);
+  const complete = await openPage(30);
+  assert.deepEqual(complete.messages.map(row => row.id), [first.id, newer.id]);
+  assert.deepEqual(complete.next_sequence, []);
+  ok(await as(chat,owner).delete_message(newer.id));
+  const afterDelete = await openPage(1);
+  assert.deepEqual(afterDelete.messages.map(row => row.id), [first.id]);
+  assert.deepEqual(afterDelete.next_sequence, []);
+  assert.equal(afterDelete.latest_sequence, first.sequence);
+  assert.equal(ok(await currentPreview())[0]?.[1]?.[0]?.body,'Disposable private U12 message',
+    'deleting the latest message exposes the previous visible message');
 
   const start=BigInt((await pic.getTime())+3_600_000);
   const createEvent=async(teamId,title)=>ok(await as(events,owner).create_event(
@@ -234,6 +258,10 @@ try{
   assert.ok(!adminEvents.some(e=>e.id===oldEvent.id),'club admin may not see deleted team data');
   assert.ok(adminEvents.some(e=>e.id===liveEvent.id),'club admin still sees live U12');
   denied(await as(events,twoTeams).read_account_get_event_roster(oldEvent.id));
+
+  const inboxAfter = new Map(ok(await as(chat,twoTeams).read_account_latest_inbox_messages([deletedId,liveId])));
+  assert.equal(inboxAfter.has(deletedId),false,'a revoked scope must not leak a cached inbox preview');
+  assert.equal(inboxAfter.get(liveId)?.[0]?.body,'Disposable private U12 message');
 
   // Restoring a soft-deleted team does not silently resurrect revoked grants.
   ok(await as(club,owner).restore_team(deletedId));

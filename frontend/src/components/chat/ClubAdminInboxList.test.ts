@@ -14,7 +14,7 @@ vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: mock.scope }));
 vi.mock("@/live/features/club", () => ({ getLiveClubProfile: mock.club }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: async () => [] }));
 vi.mock("@/live/features/homeFeed", () => ({ deriveLiveMemberships: mock.memberships }));
-vi.mock("@/live/features/messaging", () => ({ listLiveClubAdminThreads: mock.threads, listLiveLatestMessagesPage: mock.latest }));
+vi.mock("@/live/features/messaging", () => ({ listLiveClubAdminThreads: mock.threads, readLiveInboxMessagePreviews: mock.latest }));
 vi.mock("@/live/relationshipProfileRead", () => ({ readRelationshipProfiles: mock.profiles }));
 vi.mock("@/lib/profileCache", () => ({ fetchProfilesWithCache: mock.legacy }));
 
@@ -27,9 +27,9 @@ beforeEach(() => {
   mock.memberships.mockReturnValue({ clubIds: ["north", "south"], clubAdminClubIds: ["north", "south"] });
   mock.club.mockImplementation(async (_ctx, id) => [{ name: id, logo_url: [] }]);
   mock.threads.mockImplementation(async (_ctx, club) => [{ id: `${club}-thread`, member: "member" }]);
-  mock.latest.mockImplementation(async (_ctx, id) => ({
-    messages: [{ sender: { toText: () => id === "south-thread" ? "co-admin" : "member" }, body: "Hello", created_at_ms: 1_700_000_000_000n, attachment: [] }],
-  }));
+  mock.latest.mockImplementation(async (_ctx, ids: string[]) => new Map(ids.map(id => [id, {
+    message: { sender: { toText: () => id === "south-thread" ? "co-admin" : "member" }, body: "Hello", created_at_ms: 1_700_000_000_000n, attachment: [] },
+  }])));
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -40,6 +40,7 @@ it("unlocks member and sender names for each exact club, with no general profile
     : [{ account_id: "member", display_name: "Taylor", avatar_ref: [] }, { account_id: "co-admin", display_name: "Riley", avatar_ref: [] }]);
 
   const rows = await fetchClubAdminConversations("viewer");
+  expect(mock.latest).toHaveBeenCalledExactlyOnceWith(scope, ["north-thread", "south-thread"], { openFromMemory: true });
   expect(mock.profiles.mock.calls.map(([, ids, relationship]) => [ids, relationship])).toEqual(expect.arrayContaining([
     [["member"], { kind: "club", resource: "north" }],
     [["member", "co-admin"], { kind: "club", resource: "south" }],
@@ -66,9 +67,9 @@ it("shows a non-admin member's sent thread with the club as the recipient", asyn
   mock.memberships.mockReturnValue({ clubIds: ["north"], clubAdminClubIds: [] });
   mock.club.mockResolvedValue([{ name: "North Football Club", logo_url: ["club-logo"] }]);
   mock.threads.mockResolvedValue([{ id: "north-own-thread", member: "viewer" }]);
-  mock.latest.mockResolvedValue({ messages: [{
+  mock.latest.mockResolvedValue(new Map([["north-own-thread", { message: {
     sender: { toText: () => "viewer" }, body: "Can you help?", created_at_ms: 1_700_000_000_000n, attachment: [],
-  }] });
+  } }]]));
   const [thread] = await fetchClubAdminConversations("viewer");
   expect(mock.threads).toHaveBeenCalledExactlyOnceWith(scope, "north");
   expect(mock.profiles).not.toHaveBeenCalled();
@@ -81,7 +82,7 @@ it("shows a non-admin member's sent thread with the club as the recipient", asyn
 it("omits an untouched club-admin thread from the member's inbox", async () => {
   mock.memberships.mockReturnValue({ clubIds: ["north"], clubAdminClubIds: [] });
   mock.threads.mockResolvedValue([{ id: "north-own-thread", member: "viewer" }]);
-  mock.latest.mockResolvedValue({ messages: [] });
+  mock.latest.mockResolvedValue(new Map());
   expect(await fetchClubAdminConversations("viewer")).toEqual([]);
 });
 
