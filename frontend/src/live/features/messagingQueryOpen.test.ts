@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import dev from "../../../../deploy/opencloud/dev.json";
+import prod from "../../../../deploy/opencloud/prod.json";
 
 const decrypt = vi.hoisted(() => vi.fn());
 vi.mock("../threadEncryption", () => ({ decryptThreadRecord: decrypt }));
@@ -6,6 +8,7 @@ vi.mock("../threadEncryption", () => ({ decryptThreadRecord: decrypt }));
 const actor = {
   open_conversation_query: vi.fn(),
   open_conversation: vi.fn(),
+  read_account_open_conversation: vi.fn(),
   list_latest_messages_page: vi.fn(),
   send_message: vi.fn(),
   list_reactions: vi.fn(),
@@ -27,7 +30,7 @@ const bundle = (latest: number, id = "m1") => ({
 });
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   clearWarmLiveLatestPages();
   __resetChatOpenTrace();
 });
@@ -35,6 +38,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe("first-page quick read", () => {
+  const pinned = (inventory: typeof dev | typeof prod, index: number) => ({
+    ...ctxShape, target: { provider: "icp", networkKind: "cloud_engine", status: "active",
+      host: inventory.apiHost, canisterIds: { ...inventory.shared, ...inventory.groups[index].canisterIds } },
+  }) as never;
+
+  it.each([
+    ["DEV G1", dev, 0], ["DEV G2", dev, 1], ["PROD G1", prod, 0], ["PROD G2", prod, 1],
+  ] as const)("reads the first page on %s without waiting for either legacy method", async (_name, inventory, index) => {
+    const blockedLegacy = new Promise<never>(() => {});
+    actor.open_conversation_query.mockReturnValue(blockedLegacy);
+    actor.open_conversation.mockReturnValue(blockedLegacy);
+    actor.read_account_open_conversation.mockResolvedValueOnce(bundle(5, "protected"));
+    const context = pinned(inventory, index);
+
+    const page = await listLiveLatestMessagesPage(context, "protected-chat", null, 30);
+    expect(page.messages[0].id).toBe("protected");
+    expect(actor.read_account_open_conversation).toHaveBeenCalledExactlyOnceWith("protected-chat", 30);
+    expect(actor.open_conversation_query).not.toHaveBeenCalled();
+    expect(actor.open_conversation).not.toHaveBeenCalled();
+    expect(takeChatOpenBreakdown("protected-chat", Date.now()).read_path).toBe("update");
+  });
+
+  it("preserves a protected refusal and never tries an older read on that target", async () => {
+    actor.read_account_open_conversation.mockResolvedValueOnce({ Err: "Conversation access forbidden" });
+    await expect(listLiveLatestMessagesPage(pinned(prod, 0), "protected-chat", null, 30)).rejects.toThrow("access forbidden");
+    expect(actor.open_conversation_query).not.toHaveBeenCalled();
+    expect(actor.open_conversation).not.toHaveBeenCalled();
+    expect(actor.list_latest_messages_page).not.toHaveBeenCalled();
+  });
+
+
   it("starts the name work for the newest other senders while the encrypted page opens", async () => {
     vi.stubEnv("IGNITE_LIVE_DEV_THREAD_VETKEYS", "1");
     vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");

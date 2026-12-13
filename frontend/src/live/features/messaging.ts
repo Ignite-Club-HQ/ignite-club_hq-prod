@@ -5,7 +5,7 @@ import { candidOpt, unwrapCandid } from "./candid";
 import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
 import type { ChatRecord, ThreadReadMode } from "../threadEncryption";
-import { isAutomaticDevTarget } from "../chatAuthorities";
+import { isAutomaticDevTarget, isAutomaticProdTarget } from "../chatAuthorities";
 import { opencloudEnvironment } from "../opencloudEnvironment";
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
@@ -344,11 +344,15 @@ async function readLatestMessagesPage(
   if (traced) traceReadStart(conversationId);
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   if (traced) traceConnected(conversationId);
-  if (before === null && !unsupportedOpenServices.has(chatStateKey(ctx, ""))) {
+  // The pinned OpenCloud groups enforce account admission. Both legacy
+  // methods reject there, even when the SDK can map one to a protected twin.
+  const protectedOpen = ctx.target.networkKind === "cloud_engine" &&
+    (isAutomaticProdTarget(ctx.target) || isAutomaticDevTarget(ctx.target));
+  if (before === null && (protectedOpen || !unsupportedOpenServices.has(chatStateKey(ctx, "")))) {
     try {
       let bundle: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any -- untyped candid actor
       let path: ChatReadPath = "update";
-      if (shouldTryQueryOpen(conversationId, Date.now(), ctx)) {
+      if (!protectedOpen && shouldTryQueryOpen(conversationId, Date.now(), ctx)) {
         try {
           bundle = await unwrapCandid(
             // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
@@ -374,8 +378,8 @@ async function readLatestMessagesPage(
       }
       if (!bundle) {
         bundle = await unwrapCandid(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
-          (actor as any).open_conversation(conversationId, limit),
+          protectedOpen ? actor.read_account_open_conversation(conversationId, limit)
+            : actor.open_conversation(conversationId, limit),
           "Open conversation",
         );
       }
@@ -400,7 +404,7 @@ async function readLatestMessagesPage(
       return bundle.page;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (/has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) {
+      if (!protectedOpen && /has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) {
         unsupportedOpenServices.add(chatStateKey(ctx, ""));
       } else {
         throw err;

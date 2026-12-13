@@ -137,7 +137,7 @@ it("warms the inbox using the same authorized ciphertext and reuses its key on t
   const row = { conversation_id: binding.conversation, sender: alice, reply_to_id: [binding.reply] as [string],
     idempotency_key: binding.key, body, sequence: 2n };
   const open = vi.fn().mockResolvedValue({ Ok: { page: { messages: [row], latest_sequence: [2n] } } });
-  mocked.messaging.mockResolvedValue({ canisterId: messaging, actor: { open_conversation: open } });
+  mocked.messaging.mockResolvedValue({ canisterId: messaging, actor: { read_account_open_conversation: open } });
   const reader = context(bob);
   const preview = await readLiveInboxMessagePreview(reader, binding.conversation);
   expect(preview?.message.body).toBe("");
