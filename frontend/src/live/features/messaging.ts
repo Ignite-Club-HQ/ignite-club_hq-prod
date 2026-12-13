@@ -297,6 +297,10 @@ export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, co
   const message = page.messages[0];
   if (!message) return null;
   if (message.conversation_id !== conversationId) throw new Error("Invalid inbox conversation");
+  return formatInboxPreview(ctx, message, active);
+}
+
+function formatInboxPreview(ctx: FeatureBackendContext, message: MessagePage["messages"][number], active: () => void) {
   if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   const ref = threadPreviewRef(ctx, message);
   const mode = opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target)
@@ -309,6 +313,56 @@ export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, co
       if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], mode);
     },
   };
+}
+
+/** Read authorized latest rows from one messaging canister. Older canisters
+ * retain the established single-read path during independently staged releases. */
+export async function readLiveInboxMessagePreviews(
+  ctx: FeatureBackendContext,
+  conversationIds: readonly string[],
+  options: { openFromMemory?: boolean } = {},
+): Promise<Map<string, NonNullable<Awaited<ReturnType<typeof readLiveInboxMessagePreview>>>>> {
+  const ids = [...new Set(conversationIds)];
+  type Preview = NonNullable<Awaited<ReturnType<typeof readLiveInboxMessagePreview>>>;
+  const previews = new Map<string, Preview>();
+  if (!ids.length) return previews;
+  const active = capturePrivateProfileSession();
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+
+  for (let offset = 0; offset < ids.length; offset += 20) {
+    const chunk = ids.slice(offset, offset + 20);
+    const wanted = new Set(chunk);
+    let authorized: Array<[string, [] | [MessagePage["messages"][number]]]>;
+    try {
+      authorized = await unwrapCandid(actor.read_account_latest_inbox_messages(chunk), "Read inbox previews");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) throw error;
+      await Promise.all(ids.slice(offset).map(async id => {
+        try {
+          const preview = options.openFromMemory
+            ? (await listLiveLatestMessagesPage(ctx, id, null, 1)).messages[0]
+            : await readLiveInboxMessagePreview(ctx, id);
+          if (preview) previews.set(id, "conversation_id" in preview ? { message: preview } : preview);
+        } catch { /* Older inbox readers isolate unavailable previews. */ }
+      }));
+      active();
+      return previews;
+    }
+
+    active();
+    const messages = authorized.flatMap(([id, [row]]) => {
+      if (!wanted.delete(id) || (row && row.conversation_id !== id)) throw new Error("Invalid inbox preview batch");
+      return row ? [row] : [];
+    });
+    const rows = options.openFromMemory ? await openThreadRows(ctx, messages, "memory-preview") : messages;
+    active();
+    for (const row of rows) {
+      noteSeenLatest(row.conversation_id, row.sequence, ctx);
+      previews.set(row.conversation_id, formatInboxPreview(ctx, row, active));
+    }
+  }
+  return previews;
 }
 
 export async function listLiveLatestMessagesPage(

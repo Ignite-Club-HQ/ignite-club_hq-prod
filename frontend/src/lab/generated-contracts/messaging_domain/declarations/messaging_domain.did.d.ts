@@ -707,6 +707,11 @@ export interface Main {
   >,
   'read_account_has_blocked' : ActorMethod<[Principal], boolean>,
   'read_account_is_competition_admin' : ActorMethod<[string], boolean>,
+  'read_account_latest_inbox_messages' : ActorMethod<
+    [Array<string>],
+    { 'Ok' : Array<[string, [] | [Message]]> } |
+      { 'Err' : string }
+  >,
   'read_account_list_all_online_users' : ActorMethod<
     [],
     { 'Ok' : Array<OnlineUser> } |
