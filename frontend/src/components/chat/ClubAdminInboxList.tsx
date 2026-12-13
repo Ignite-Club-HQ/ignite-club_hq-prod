@@ -12,7 +12,7 @@ import { withFeatureBackend } from "@/live/featureRouter";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 import { deriveLiveMemberships } from "@/live/features/homeFeed";
 import { getLiveClubProfile } from "@/live/features/club";
-import { listLiveClubAdminThreads, listLiveLatestMessagesPage } from "@/live/features/messaging";
+import { listLiveClubAdminThreads, readLiveInboxMessagePreviews } from "@/live/features/messaging";
 import { privateClubNameDisplaysEnabled } from "@/live/privateClubNameDisplayMode";
 import { readRelationshipProfiles } from "@/live/relationshipProfileRead";
 import { capturePrivateProfileSession, PRIVATE_PROFILE_DISPLAY_LIFETIME_MS } from "@/live/privateProfileSession";
@@ -170,29 +170,19 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
       );
       if (clubById.size === 0) return [];
 
-      // The canister restricts each result to the caller's current club role.
-      type LiveMessage = Awaited<ReturnType<typeof listLiveLatestMessagesPage>>["messages"][number];
-      const threads: Array<{ id: string; clubId: string; member: string; last: LiveMessage }> = [];
-      await Promise.all(
-        [...clubById.keys()].map(async (clubId) => {
-          try {
-            const clubThreads = await listLiveClubAdminThreads(ctx, clubId);
-            await Promise.all(
-              clubThreads.map(async (thread) => {
-                try {
-                  const page = await listLiveLatestMessagesPage(ctx, thread.id, null, 1);
-                  const last = page.messages[0];
-                  if (last) threads.push({ id: thread.id, clubId, member: thread.member, last });
-                } catch {
-                  // Preview unavailable — treat as empty (hidden below).
-                }
-              }),
-            );
-          } catch {
-            // Inaccessible club — skip.
-          }
-        }),
-      );
+      // The fan-out context is already scoped to one owning messaging canister.
+      const threadDirectory = (await Promise.all([...clubById.keys()].map(async clubId => {
+        try {
+          return (await listLiveClubAdminThreads(ctx, clubId)).map(thread => ({ ...thread, clubId }));
+        } catch {
+          return []; // Inaccessible club.
+        }
+      }))).flat();
+      const previews = await readLiveInboxMessagePreviews(ctx, threadDirectory.map(thread => thread.id), { openFromMemory: true });
+      const threads = threadDirectory.flatMap(thread => {
+        const last = previews.get(thread.id)?.message;
+        return last ? [{ ...thread, last }] : [];
+      });
 
       if (threads.length === 0) return [];
 

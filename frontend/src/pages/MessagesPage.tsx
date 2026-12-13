@@ -1971,8 +1971,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   useInboxOpenLatency({
     userId: user?.id,
     hasCachedData: !!cachedData,
-    hasRows: unifiedConversations.length > 0,
-    sourceQueriesFetched: teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
+    hasRows: !showSkeletonLoading && unifiedConversations.length > 0,
+    sourceQueriesFetched: !showSkeletonLoading && teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
       (coherentIcpInbox ? clubAdminFetched : latestBroadcastFetched),
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,

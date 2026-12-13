@@ -1125,6 +1125,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'read_account_has_blocked' : IDL.Func([IDL.Principal], [IDL.Bool], []),
     'read_account_is_competition_admin' : IDL.Func([IDL.Text], [IDL.Bool], []),
+    'read_account_latest_inbox_messages' : IDL.Func(
+        [IDL.Vec(IDL.Text)],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Opt(Message))), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_account_list_all_online_users' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : IDL.Vec(OnlineUser), 'Err' : IDL.Text })],

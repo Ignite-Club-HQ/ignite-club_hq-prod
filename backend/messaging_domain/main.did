@@ -848,6 +848,14 @@ type Main =
    read_account_get_user_messaging_settings: () -> (UserMessagingSettings);
    read_account_has_blocked: (user: principal) -> (bool);
    read_account_is_competition_admin: (conversation_id: text) -> (bool);
+   read_account_latest_inbox_messages: (conversation_ids: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec record {
+                 text;
+                 opt Message;
+               };
+     });
    read_account_list_all_online_users: () ->
     (variant {
        Err: text;
