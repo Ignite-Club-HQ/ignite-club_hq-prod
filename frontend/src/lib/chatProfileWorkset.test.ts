@@ -6,9 +6,9 @@ describe('private chat viewport workset', () => {
   it('requests visible later-history authors, not the first hundred people', () => {
     expect(chatProfileWorkset(history, ['m175', 'm176'])).toEqual(['p175', 'p176']);
   });
-  it('warms only the latest 25 before measurement and accepts verified empty viewport', () => {
+  it('warms only the latest 30 before measurement and accepts verified empty viewport', () => {
     const ids = chatProfileWorkset(history, undefined);
-    expect(ids).toHaveLength(25);
+    expect(ids).toHaveLength(30);
     expect(ids[0]).toBe('p179');
     expect(ids).not.toContain('p0');
     expect(chatProfileWorkset(history, [])).toEqual([]);

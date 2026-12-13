@@ -96,7 +96,7 @@ describe("first-page quick read", () => {
       return result;
     });
     await vi.waitFor(() => expect(onOpeningSenders).toHaveBeenCalledOnce());
-    expect(onOpeningSenders).toHaveBeenCalledWith(Array.from({ length: 24 }, (_, i) => `author-${28 - i}`));
+    expect(onOpeningSenders).toHaveBeenCalledWith(Array.from({ length: 29 }, (_, i) => `author-${28 - i}`));
     expect(pageReady).toBe(false);
     finish();
     expect((await page).messages[0].body).toBe("Readable");

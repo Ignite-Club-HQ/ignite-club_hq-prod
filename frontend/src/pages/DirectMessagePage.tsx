@@ -536,7 +536,7 @@ function DirectMessageThread() {
   const privateChatNames = privateProfileSearchRehearsalEnabled() && isFeatureRoutedToIcp("messaging");
   const directNameIds = conversation ? [conversation.participant_1, conversation.participant_2] : [];
   const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, directNameIds, privateChatNames, 'direct', undefined, sharedClubId ?? undefined);
-  const { data: legacyOtherUser, isLoading: legacyOtherUserLoading } = useQuery({
+  const { data: legacyOtherUser, isLoading: legacyOtherUserLoading, refetch: retryLegacyOtherUser } = useQuery({
     queryKey: ["dm-other-user", otherUserId, user?.id, privateChatNames, sharedClubId ?? null],
     queryFn: async () => {
       const { data, error } = await selectCachedProfileById(otherUserId!);
@@ -907,25 +907,6 @@ function DirectMessageThread() {
 
   // Cold-start stage marks (chat_mount + chat_query_return).
   useChatPerfMarks(messagesData);
-
-  // Log notification-tap → first-message-render latency once per mount.
-  useEffect(() => {
-    if (perfLoggedRef.current) return;
-    if (!conversationId || !user?.id) return;
-    if (showLoading) return;
-    if (!localMessages || localMessages.length === 0) return;
-    perfLoggedRef.current = true;
-    const tapTs = openedFromNotificationRef.current;
-    void logChatOpenLatency({
-      kind: "dm",
-      targetId: conversationId,
-      source: tapTs ? "notification" : "cold_open",
-      startTs: tapTs ?? mountTsRef.current,
-      messageCount: localMessages.length,
-      fromCache: !messagesData,
-      userId: user.id,
-    });
-  }, [conversationId, user?.id, showLoading, localMessages, messagesData]);
 
   // Reply/edit composer growth re-pin is handled inside ChatMessagesScroller
   // via the Virtuoso handle (see virtualHandleRef path). No-op here.
@@ -1755,13 +1736,13 @@ function DirectMessageThread() {
   const encryptedMessagesById = useMemo(() => new Map(encryptedMessages.map(message => [message.id, message])), [encryptedMessages]);
   const filteredMessages = useMemo(() => filterChatMessagesForSearch(encryptedDm ? encryptedMessages : localMessages, searchQuery),
     [encryptedDm, encryptedMessages, localMessages, searchQuery]);
-  const waitingForSenderNames = useInitialChatNames({
+  const { waiting: waitingForSenderNames, timedOut: senderNamesTimedOut, retry: retrySenderNames } = useInitialChatNames({
     enabled: encryptedDm && !isIgniteSupportConversation,
     scope: JSON.stringify([user?.id, conversationId]),
     hasMessages: encryptedMessages.length > 0,
     senderIds: otherUserId && encryptedMessages.some(row => row.author_id === otherUserId) ? [otherUserId] : [],
-    isResolved: (id) => !!getProfile(id)?.display_name ||
-      (privateChatNames ? getPrivateProfile.isResolved(id) : !otherUserLoading),
+    isResolved: id => !!getProfile(id)?.display_name?.trim(),
+    onRetry: privateChatNames ? getPrivateProfile.retry : () => { void retryLegacyOtherUser(); },
   });
 
   const firstMatchId = searchQuery.trim() ? filteredMessages?.[0]?.id ?? null : null;
@@ -1784,6 +1765,25 @@ function DirectMessageThread() {
   // The inbox already told us who this thread is with, so the header carries a
   // real name from the first frame even while the conversation read is running.
   const rememberedThreadLabel = privateChatNames ? null : getChatThreadLabel(user?.id, "dm", conversationId);
+
+  const openingMessages = encryptedDm ? encryptedMessages : localMessages;
+  useEffect(() => {
+    if (perfLoggedRef.current || !authReady || conversationLoading) return;
+    if (!conversationId || !user?.id) return;
+    if (showLoading || waitingForSenderNames) return;
+    if (!openingMessages || openingMessages.length === 0) return;
+    perfLoggedRef.current = true;
+    const tapTs = openedFromNotificationRef.current;
+    void logChatOpenLatency({
+      kind: "dm",
+      targetId: conversationId,
+      source: tapTs ? "notification" : "cold_open",
+      startTs: tapTs ?? mountTsRef.current,
+      messageCount: openingMessages.length,
+      fromCache: !encryptedDm && !messagesData,
+      userId: user.id,
+    });
+  }, [conversationId, user?.id, showLoading, waitingForSenderNames, openingMessages, messagesData, encryptedDm, authReady, conversationLoading]);
 
   // The authenticated ciphertext read already authorizes an existing DM.
   // Its first page can paint while the independent send-entitlement check ends.
@@ -1910,7 +1910,7 @@ function DirectMessageThread() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading || waitingForSenderNames ? <ChatThreadLoadingRows /> : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
+        {showLoading || waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
         ) : filteredMessages?.length === 0 ? (
           <ChatEmptyState title={`Start a conversation with ${otherUser?.display_name || "this user"}`} />

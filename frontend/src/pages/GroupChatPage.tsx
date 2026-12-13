@@ -863,24 +863,6 @@ export default function GroupChatPage() {
   // Cold-start stage marks (chat_mount + chat_query_return).
   useChatPerfMarks(messagesData);
 
-  // Log notification-tap → first-message-render latency once per mount.
-  useEffect(() => {
-    if (perfLoggedRef.current) return;
-    if (!groupId || !user?.id) return;
-    if (showLoading) return;
-    if (!localMessages || localMessages.length === 0) return;
-    perfLoggedRef.current = true;
-    const tapTs = openedFromNotificationRef.current;
-    void logChatOpenLatency({
-      kind: "group",
-      targetId: groupId,
-      source: tapTs ? "notification" : "cold_open",
-      startTs: tapTs ?? mountTsRef.current,
-      messageCount: localMessages.length,
-      fromCache: !messagesData,
-      userId: user.id,
-    });
-  }, [groupId, user?.id, showLoading, localMessages, messagesData]);
   
   // Extract top-level reactions from query data (must be before useLayoutEffect that uses it)
   const reactions = useMemo(() => {
@@ -909,15 +891,19 @@ export default function GroupChatPage() {
   }, [localMessages, reactions]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
   const privateWorkset = useChatProfileWorkset(localMessages ?? [], groupId, user?.id, reactions, targetMessageId, openingSenderIds);
-  const getPrivateProfile = usePrivateChatProfiles(groupId, user?.id, privateWorkset.ids, privateChatNames);
+  const profileScope = groupChatReadScope(queryClient, user?.id, groupId ?? "", group?.club_id);
+  const profileOwnerClubId = profileScope && 'clubId' in profileScope ? profileScope.clubId : undefined;
+  const getPrivateProfile = usePrivateChatProfiles(groupId, user?.id, privateWorkset.ids, privateChatNames, 'group', undefined, undefined, profileOwnerClubId);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
-  const waitingForSenderNames = useInitialChatNames({
+  const { waiting: waitingForSenderNames, timedOut: senderNamesTimedOut, retry: retrySenderNames } = useInitialChatNames({
     enabled: privateChatNames,
     scope: JSON.stringify([user?.id, groupId]),
     hasMessages: !!localMessages?.length,
     senderIds: privateWorkset.initialSenderIds,
-    isResolved: getPrivateProfile.isResolved,
+    isResolved: id => !!getPrivateProfile(id)?.display_name?.trim(),
+    onRetry: getPrivateProfile.retry,
   });
+
   
   // Reset scroll state when groupId changes
   useEffect(() => {
@@ -1679,6 +1665,24 @@ export default function GroupChatPage() {
     chatVisible: !!group,
     messageReadError: messagesError,
   });
+  useEffect(() => {
+    if (perfLoggedRef.current || groupMetadataState !== "ready" || chatAccess === "denied") return;
+    if (!groupId || !user?.id) return;
+    if (showLoading || waitingForSenderNames) return;
+    if (!localMessages || localMessages.length === 0) return;
+    perfLoggedRef.current = true;
+    const tapTs = openedFromNotificationRef.current;
+    void logChatOpenLatency({
+      kind: "group",
+      targetId: groupId,
+      source: tapTs ? "notification" : "cold_open",
+      startTs: tapTs ?? mountTsRef.current,
+      messageCount: localMessages.length,
+      fromCache: !messagesData,
+      userId: user.id,
+    });
+  }, [groupId, user?.id, showLoading, waitingForSenderNames, localMessages, messagesData, groupMetadataState, chatAccess]);
+
   if (chatAccess === "denied") {
     return <ChatAccessDenied chatName={group?.name ?? rememberedThreadLabel?.title ?? null} />;
   }
@@ -1945,7 +1949,7 @@ export default function GroupChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
           <p className="text-center text-muted-foreground">Loading messages...</p>
         ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
