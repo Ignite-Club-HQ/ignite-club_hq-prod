@@ -1,24 +1,34 @@
+import List "mo:core/List";
 import Map "mo:core/Map";
 import Text "mo:core/Text";
 import Types "types";
 
 module {
-  public type Index = Map.Map<Text, Types.Message>;
+  public type Thread = { var latest : Types.Message; positions : List.List<Nat> };
+  public type Index = Map.Map<Text, Thread>;
 
-  // Transfer pages can arrive out of sequence. Pick by sequence and use
-  // the last stored entry for a tie, like the backwards history read.
-  public func remember(index : Index, message : Types.Message) {
+  public func remember(index : Index, position : Nat, message : Types.Message) {
     switch (index.get(message.conversation_id)) {
-      case (?current) {
-        if (current.sequence <= message.sequence) index.add(message.conversation_id, message)
+      case (?thread) {
+        List.add(thread.positions, position);
+        // Transfer pages can arrive out of sequence.
+        if (thread.latest.sequence <= message.sequence) thread.latest := message;
       };
-      case null index.add(message.conversation_id, message);
+      case null {
+        let positions = List.empty<Nat>();
+        List.add(positions, position);
+        index.add(message.conversation_id, { var latest = message; positions });
+      };
     }
   };
 
   public func build(messages : [Types.Message]) : Index {
-    let index = Map.empty<Text, Types.Message>();
-    for (message in messages.values()) remember(index, message);
+    let index = Map.empty<Text, Thread>();
+    var position = 0;
+    for (message in messages.values()) {
+      remember(index, position, message);
+      position += 1;
+    };
     index
   };
 }

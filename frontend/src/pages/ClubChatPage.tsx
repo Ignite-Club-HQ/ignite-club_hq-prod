@@ -830,40 +830,23 @@ export default function ClubChatPage() {
   // Cold-start stage marks (chat_mount + chat_query_return).
   useChatPerfMarks(messagesData);
 
-  // Log notification-tap → first-message-render latency once per mount.
-  useEffect(() => {
-    if (perfLoggedRef.current) return;
-    if (!clubId || !user?.id) return;
-    if (showLoading) return;
-    if (!localMessages || localMessages.length === 0) return;
-    perfLoggedRef.current = true;
-    const tapTs = openedFromNotificationRef.current;
-    void logChatOpenLatency({
-      kind: "club",
-      targetId: clubId,
-      source: tapTs ? "notification" : "cold_open",
-      startTs: tapTs ?? mountTsRef.current,
-      messageCount: localMessages.length,
-      fromCache: !messagesData,
-      userId: user.id,
-    });
-  }, [clubId, user?.id, showLoading, localMessages, messagesData]);
-  
   // Use fresh profile data that refreshes on visibility change (fixes names vanishing after phone lock)
   const authorIds = useMemo(() => {
     return [...new Set((localMessages || []).flatMap(m => [m.author_id, ...(m.reactions ?? []).map(r => r.user_id)]).filter(Boolean))];
   }, [localMessages]);
   const { getProfile: getLegacyProfile } = useProfiles(privateChatNames ? [] : authorIds);
   const privateWorkset = useChatProfileWorkset(localMessages ?? [], clubId, user?.id, undefined, targetMessageId, openingSenderIds);
-  const getPrivateProfile = usePrivateChatProfiles(clubId, user?.id, privateWorkset.ids, privateChatNames);
+  const getPrivateProfile = usePrivateChatProfiles(clubId, user?.id, privateWorkset.ids, privateChatNames, 'group', undefined, undefined, clubId);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
-  const waitingForSenderNames = useInitialChatNames({
+  const { waiting: waitingForSenderNames, timedOut: senderNamesTimedOut, retry: retrySenderNames } = useInitialChatNames({
     enabled: privateChatNames,
     scope: JSON.stringify([user?.id, clubId]),
     hasMessages: !!localMessages?.length,
     senderIds: privateWorkset.initialSenderIds,
-    isResolved: getPrivateProfile.isResolved,
+    isResolved: id => !!getPrivateProfile(id)?.display_name?.trim(),
+    onRetry: getPrivateProfile.retry,
   });
+
   
   // Reset scroll state when clubId changes
   useEffect(() => {
@@ -1879,6 +1862,24 @@ export default function ClubChatPage() {
     ? `Club chat · ${clubOnlineCount} online`
     : "Club chat";
 
+  useEffect(() => {
+    if (perfLoggedRef.current || (isLoadingClubSubscription ? !club : !canAccessClubChat)) return;
+    if (!clubId || !user?.id) return;
+    if (showLoading || waitingForSenderNames) return;
+    if (!localMessages || localMessages.length === 0) return;
+    perfLoggedRef.current = true;
+    const tapTs = openedFromNotificationRef.current;
+    void logChatOpenLatency({
+      kind: "club",
+      targetId: clubId,
+      source: tapTs ? "notification" : "cold_open",
+      startTs: tapTs ?? mountTsRef.current,
+      messageCount: localMessages.length,
+      fromCache: !messagesData,
+      userId: user.id,
+    });
+  }, [clubId, user?.id, showLoading, waitingForSenderNames, localMessages, messagesData, isLoadingClubSubscription, club, canAccessClubChat]);
+
   if (isLoadingClubSubscription && !club) {
     return (
       <ChatPageSkeleton
@@ -2046,7 +2047,7 @@ export default function ClubChatPage() {
               <Skeleton key={i} className="h-16 w-3/4" />
             ))}
           </div>
-        ) : waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
+        ) : waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-16 w-3/4" />

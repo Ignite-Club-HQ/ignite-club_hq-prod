@@ -1499,7 +1499,7 @@ persistent actor class Main(governorInit : Principal) = this {
     mediaEvidenceRevision += 1;
     messages := messages.concat([msg]);
     switch (inboxLatestIndex) {
-      case (?index) InboxLatestIndex.remember(index, msg);
+      case (?index) InboxLatestIndex.remember(index, messages.size() - 1, msg);
       case null {};
     };
     for (participant in conv.participants.values()) {
@@ -6367,7 +6367,8 @@ persistent actor class Main(governorInit : Principal) = this {
                   current.participants == captured.participants and inferConversationKind(current) == kind and
                   not convFenced(current.id) and not isGroupDeleted(current.id) and canReadTeamMessages(caller, current.id)) {
                 let latest = switch (index.get(current.id)) {
-                  case (?message) {
+                  case (?thread) {
+                    let message = thread.latest;
                     if (messageVisible(caller, message)) ?message
                     else {
                       // Visibility cutoffs normally apply only to DMs. Preserve
@@ -6498,44 +6499,63 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireBatchedReadChatAccess(caller, conversation_id);
     if (not canReadTeamMessages(caller, conversation_id)) return #Err("Conversation access forbidden");
     if (limit == 0 or limit > 100) return #Err("Invalid page size");
-    let latest = latestVisibleSequence(caller, conversation_id);
-    var matching : Nat = 0;
-    for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and messageVisible(caller, m)) { matching += 1 };
+    let cutoff = dmCutoff(caller, conversation_id);
+    func visible(message : Types.Message) : Bool {
+      switch (cutoff) { case (?at) message.created_at_ms > at; case null true }
     };
+    let thread = latestInboxIndex().get(conversation_id);
+    let newest = List.empty<Types.Message>();
+    var latest : Nat64 = 0;
     let limit_n = Nat16.toNat(limit);
-    let skip = if (matching > limit_n) { matching - limit_n } else { 0 };
-    var page_messages : [Types.Message] = [];
-    var seen : Nat = 0;
-    var oldest_in_page : Nat64 = 0;
-    var oldest_set = false;
-    for (m in messages.values()) {
-      if (m.conversation_id == conversation_id and messageVisible(caller, m)) {
-        if (seen >= skip) {
-          page_messages := page_messages.concat([m]);
-          if (not oldest_set or m.sequence < oldest_in_page) {
-            oldest_in_page := m.sequence;
-            oldest_set := true;
-          };
-        };
-        seen += 1;
+    switch (thread) {
+      case (?entry) {
+        if (cutoff == null) latest := entry.latest.sequence;
+        var offset = List.size(entry.positions);
+        // Retain storage order and the existing oldest-sequence cursor.
+        // A legacy deletion cutoff needs a complete scan of this conversation
+        // to find its highest visible sequence, never the service's whole log.
+        while (offset > 0 and (cutoff != null or List.size(newest) <= limit_n)) {
+          offset -= 1;
+          let message = messages[List.at(entry.positions, offset)];
+          if (visible(message)) {
+            if (cutoff != null and message.sequence > latest) latest := message.sequence;
+            if (List.size(newest) <= limit_n) List.add(newest, message);
+          }
+        }
       };
+      case null {};
     };
-    var page_reactions : [Types.Reaction] = [];
-    for (r in reactions.values()) {
-      if (page_messages.find(func(m : Types.Message) : Bool { m.id == r.message_id }) != null) {
-        page_reactions := page_reactions.concat([r]);
-      };
+    if (vetkeys_dm_threads.containsKey(conversation_id)) {
+      latest := latestVisibleSequence(caller, conversation_id);
+    };
+    let pageSize = Nat.min(limit_n, List.size(newest));
+    let page_messages = Array.tabulate<Types.Message>(pageSize, func(i) = List.at(newest, pageSize - 1 - i));
+    let pageIds = Map.empty<Text, Bool>();
+    var oldest : ?Nat64 = null;
+    for (m in page_messages.values()) {
+      pageIds.add(m.id, true);
+      oldest := switch (oldest) { case (?previous) ?Nat64.min(previous, m.sequence); case null ?m.sequence };
+    };
+    let page_reactions = List.empty<Types.Reaction>();
+    if (pageSize > 0) for (r in reactions.values()) {
+      if (pageIds.containsKey(r.message_id)) List.add(page_reactions, r)
     };
     let pins : ?[Types.PinnedMessage] = if (caller.equal(Principal.anonymous()) or not canAccessConversation(caller, conversation_id)) {
       null
     } else {
-      ?visiblePins(caller, conversation_id)
+      ?pinnedMessages.filter(func(p) {
+        if (p.conversation_id != conversation_id) return false;
+        let ?entry = thread else return false;
+        entry.positions.values().any(func(position) {
+          let message = messages[position];
+          message.id == p.message_id and visible(message)
+        })
+      })
     };
-    let next_seq : ?Nat64 = if (skip > 0 and oldest_set) ?oldest_in_page else null;
+    let next_seq = if (List.size(newest) > limit_n) oldest else null;
     #Ok({
       page = { messages = page_messages; next_sequence = next_seq; latest_sequence = latest };
-      reactions = page_reactions;
+      reactions = List.toArray(page_reactions);
       pins;
       polls = conversationPagePolls(conversation_id, page_messages);
     })
