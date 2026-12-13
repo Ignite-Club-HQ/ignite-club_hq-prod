@@ -734,14 +734,15 @@ function SupabaseClubAdminChatPage() {
   const memberId = conversation?.member_user_id ?? (privateChatNames ? parseIcpClubAdminThreadId(conversationId)?.member : undefined);
   const headerMemberId = memberId && memberId !== user?.id ? memberId : undefined;
   const privateIds = headerMemberId ? [headerMemberId, ...privateWorkset.ids] : privateWorkset.ids;
-  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateIds, privateChatNames && authReady);
+  const getPrivateProfile = usePrivateChatProfiles(conversationId, user?.id, privateIds, privateChatNames && authReady, 'group', undefined, undefined, parseIcpClubAdminThreadId(conversationId)?.clubId);
   const getProfile = privateChatNames ? getPrivateProfile : getLegacyProfile;
-  const waitingForSenderNames = useInitialChatNames({
+  const { waiting: waitingForSenderNames, timedOut: senderNamesTimedOut, retry: retrySenderNames } = useInitialChatNames({
     enabled: privateChatNames,
     scope: JSON.stringify([user?.id, conversationId]),
     hasMessages: !!localMessages?.length,
     senderIds: privateWorkset.initialSenderIds,
-    isResolved: getPrivateProfile.isResolved,
+    isResolved: id => !!getPrivateProfile(id)?.display_name?.trim(),
+    onRetry: getPrivateProfile.retry,
   });
   const privateMember = headerMemberId ? getPrivateProfile(headerMemberId) : null;
   const resolvedMemberName = privateChatNames ? privateMember?.display_name ?? null
@@ -1467,7 +1468,7 @@ function SupabaseClubAdminChatPage() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows /> : showLoading ? (
+        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>

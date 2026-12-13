@@ -110,7 +110,7 @@ try{
   // A live U12 chat ensures unread batching preserves a second independent
   // team when the U10 authority is subsequently revoked.
   ok(await as(chat,owner).ensure_conversation(clubId,[liveId],[owner,twoTeams,admin]));
-  ok(await as(chat,owner).send_message(liveId,'Disposable private U12 message','test-u12-owner',[],[]));
+  const first = ok(await as(chat,owner).send_message(liveId,'Disposable private U12 message','test-u12-owner',[],[]));
   const unreadBefore=await as(chat,twoTeams).read_account_my_unread_counts();
   assert.ok(unreadBefore.some(r=>r.conversation_id===deletedId && r.count>0n),
     'protected unread summary includes currently authorized U10');
@@ -131,7 +131,19 @@ try{
   const newer = ok(await as(chat,owner).send_message(liveId,'New U12 preview','test-u12-new',[],[]));
   const currentPreview = () => as(chat,twoTeams).read_account_latest_inbox_messages([liveId]);
   assert.equal(ok(await currentPreview())[0]?.[1]?.[0]?.body,'New U12 preview','sends advance a warm index');
+  const openPage = async (limit) => ok(await as(chat,twoTeams).read_account_open_conversation(liveId, limit)).page;
+  const newest = await openPage(1);
+  assert.deepEqual(newest.messages.map(row => row.id), [newer.id]);
+  assert.deepEqual(newest.next_sequence, [newer.sequence]);
+  assert.equal(newest.latest_sequence, newer.sequence);
+  const complete = await openPage(30);
+  assert.deepEqual(complete.messages.map(row => row.id), [first.id, newer.id]);
+  assert.deepEqual(complete.next_sequence, []);
   ok(await as(chat,owner).delete_message(newer.id));
+  const afterDelete = await openPage(1);
+  assert.deepEqual(afterDelete.messages.map(row => row.id), [first.id]);
+  assert.deepEqual(afterDelete.next_sequence, []);
+  assert.equal(afterDelete.latest_sequence, first.sequence);
   assert.equal(ok(await currentPreview())[0]?.[1]?.[0]?.body,'Disposable private U12 message',
     'deleting the latest message exposes the previous visible message');
 

@@ -1,6 +1,6 @@
 import { isMembershipSystemText } from './systemMessagePatterns';
 
-export const INITIAL_CHAT_SENDER_ROWS = 25;
+export const INITIAL_CHAT_SENDER_ROWS = 30;
 
 export type ProfileWorksetMessage = {
   id: string;
