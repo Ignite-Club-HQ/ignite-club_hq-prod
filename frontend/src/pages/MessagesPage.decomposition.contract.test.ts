@@ -74,7 +74,7 @@ describe("MessagesPage decomposition contract", () => {
   });
 
   it("keeps the DM source fallbacks and native-safe prefetch controller explicit", () => {
-    expect(messagesPageSource).toContain("fetchDirectMessageConversations");
+    expect(messagesPageSource).toContain("inboxQueries.dms");
     expect(previewSourcesSource).toContain("get_inbox_latest_dm_messages");
     expect(previewSourcesSource).toContain('from("direct_messages")');
     expect(previewSourcesSource).toContain("getPreviousConversations");
