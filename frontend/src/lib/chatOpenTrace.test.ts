@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  __resetChatOpenTrace, __setLastTap, classifyChatOpen, takeChatOpenBreakdown,
+  __resetChatOpenTrace, __setLastTap, chatOpeningTimings, classifyChatOpen, takeChatOpenBreakdown,
   traceConnected, traceReadDone, traceReadStart, timeChatOperation,
 } from "./chatOpenTrace";
 
@@ -12,7 +12,7 @@ describe('request timings', () => {
     try {
       const result = timeChatOperation('open_conversation_query', 'query', async () => { await new Promise(resolve => setTimeout(resolve, 600)); return 'private message'; });
       await vi.advanceTimersByTimeAsync(600); await result;
-      const entries = (window as any).__igniteChatOperations;
+      const entries = chatOpeningTimings();
       expect(entries).toEqual([{ operation: 'open_conversation_query', mode: 'query', started_ms: 0, duration_ms: 600, outcome: 'ok' }]);
       expect(JSON.stringify(entries)).not.toContain('private message');
     } finally { vi.useRealTimers(); }

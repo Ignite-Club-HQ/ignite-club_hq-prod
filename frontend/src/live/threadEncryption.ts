@@ -1,3 +1,4 @@
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import { DerivedPublicKey, EncryptedVetKey, IbeCiphertext, IbeIdentity, IbeSeed, TransportSecretKey, VetKey, verifyBlsSignature } from "@icp-sdk/vetkeys";
 import type { Principal } from "@icp-sdk/core/principal";
 import { connectLiveMessagingDomain, connectLivePiiAccessControl } from "./domains";
@@ -148,13 +149,13 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
   }
   const work = (async () => {
     const { actor, verification } = await connectThreadRelay(ctx, active);
-    const retained = await device?.restore("thread", input, verification,
-      () => verifyThreadAudience(ctx, authority, id, epoch, active));
+    const retained = device && await timeChatOperation("chat_key_device_lookup", "shared_thread", () =>
+      device.restore("thread", input, verification, () => verifyThreadAudience(ctx, authority, id, epoch, active)));
     active();
     if (retained) return retained;
     let copyRead: Awaited<ReturnType<typeof actor.read_thread_key_copy>> | undefined;
     if (browserRecovery || nativeRecovery) {
-      const read = actor.read_thread_key_copy(authority, id, epoch);
+      const read = timeChatOperation("chat_key_copy_read", "shared_thread", () => actor.read_thread_key_copy(authority, id, epoch));
       // A native relay transport failure can fall back to the authorised key
       // route. An explicit access refusal still propagates from unwrapCandid.
       copyRead = nativeRecovery ? await withinChatVaultBudget(read.catch(() => undefined)) : await read;
@@ -163,7 +164,9 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     active();
     if (copy?.length === portableWrapBytes) {
       try {
-        const [material, publicKey] = await Promise.all([root(), verification()]);
+        const [material, publicKey] = await Promise.all([
+          timeChatOperation("chat_key_copy_unlock", "shared_thread", root), verification(),
+        ]);
         const clear = await material.decryptMessage(Uint8Array.from(copy), copyDomain, associated);
         try {
           await assertRecoverySession();
@@ -177,7 +180,8 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     }
     const transport = TransportSecretKey.random();
     const [publicKey, ciphertext] = await Promise.all([
-      verification(), unwrapCandid(actor.get_thread_vetkey(authority, id, epoch, transport.publicKeyBytes()), "Unlock encrypted chat"),
+      verification(), timeChatOperation("chat_key_derive", "shared_thread", () =>
+        unwrapCandid(actor.get_thread_vetkey(authority, id, epoch, transport.publicKeyBytes()), "Unlock encrypted chat")),
     ]);
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(ciphertext)).decryptAndVerify(transport, publicKey, input);

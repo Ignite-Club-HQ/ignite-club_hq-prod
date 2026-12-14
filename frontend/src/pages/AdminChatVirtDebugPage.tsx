@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "@/hooks/use-toast";
+import { chatOpeningTimings } from "@/lib/chatOpenTrace";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 import {
   isChatVirtDebugEnabled,
@@ -274,6 +275,22 @@ function ChatVirtDebugContent() {
               }}
             >
               {perfEnabled ? "Disable & reload" : "Enable & reload"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={async () => {
+              const timings = chatOpeningTimings();
+              if (!timings.length) {
+                toast({ title: "No chat opening timings yet", description: "Open Messages and a thread, then return to this page." });
+                return;
+              }
+              try {
+                await navigator.clipboard.writeText(JSON.stringify(timings, null, 2));
+                toast({ title: "Chat opening timings copied" });
+              } catch {
+                toast({ title: "Could not copy chat opening timings", variant: "destructive" });
+              }
+            }}>
+              <Copy className="mr-1 h-3 w-3" />
+              Copy chat opening timings
             </Button>
             {perfEnabled && (
               <>

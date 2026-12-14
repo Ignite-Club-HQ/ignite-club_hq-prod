@@ -1,3 +1,4 @@
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import { DerivedPublicKey, EncryptedVetKey, TransportSecretKey } from "@icp-sdk/vetkeys";
 import type { Principal } from "@icp-sdk/core/principal";
 import type { _SERVICE } from "@/lab/bindings/pii_access_control/declarations/pii_access_control.did.js";
@@ -29,11 +30,13 @@ export async function retrieveDmKeyMaterial(
     throw new Error("Invalid DM conversation scope");
   }
   const input = new TextEncoder().encode(authority.toText() + "\u001f" + conversation);
-  const retained = await recovery?.cache.restore('dm', input, async () => verification, () => recovery.authorize(conversation));
+  const retained = recovery && await timeChatOperation('chat_key_device_lookup', 'dm', () =>
+    recovery.cache.restore('dm', input, async () => verification, () => recovery.authorize(conversation)));
   active();
   if (retained) return await retained.asDerivedKeyMaterial();
   const transport = TransportSecretKey.random();
-  const encrypted = bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes()));
+  const encrypted = await timeChatOperation("chat_key_derive", "dm", async () =>
+    bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes())));
   const verified = EncryptedVetKey.deserialize(encrypted).decryptAndVerify(transport, verification, input);
   active();
   if (recovery) void recovery.cache.save('dm', input, verified);

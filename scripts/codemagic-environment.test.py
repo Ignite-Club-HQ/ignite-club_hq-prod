@@ -18,6 +18,17 @@ class CodemagicEnvironmentTests(unittest.TestCase):
                 environment = section.group(1).split("    scripts:", 1)[0]
                 self.assertRegex(environment, r"(?m)^        - supabase_prod$")
 
+    def test_signed_builds_use_the_opencloud_publication_gate_and_artifacts(self):
+        source = (ROOT / "codemagic.yaml").read_text()
+        for name in ("android-workflow", "ios-workflow"):
+            with self.subTest(workflow=name):
+                section = re.search(rf"^  {name}:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.M | re.S).group(1)
+                self.assertRegex(section.split("    scripts:", 1)[0],
+                                 r"(?m)^        IGNITE_PROD_PUBLICATION_TARGET: opencloud$")
+                self.assertLess(section.index("scripts/prod-publication-gate.mjs"),
+                                section.index("Build live web app"))
+                self.assertIn("node ../scripts/host-build-env.mjs", section)
+
     def test_android_store_build_hands_over_a_file_without_publishing(self):
         # Paul uploads to Google Play himself: the store build must expose the
         # signed .aab and must never publish to Play from CI.
