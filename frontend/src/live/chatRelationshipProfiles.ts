@@ -2,7 +2,7 @@ import type { FeatureBackendContext } from './featureRouter';
 import { withFeatureBackend } from './featureRouter';
 import { privateProfileSearchRehearsalEnabled } from './privateProfileSearchMode';
 import { readRelationshipProfiles, type ProfileRelationship } from './relationshipProfileRead';
-import { getLiveDirectConversation, getLiveGroupMetadata, type LiveGroupMetadata } from './features/messaging';
+import { getLiveDirectConversation, getLiveGroupMetadata, takeOpeningSenderAudience, type LiveChatSenderAudience } from './features/messaging';
 import { getLiveMiniLeague } from './features/miniLeagues';
 import { listLiveCompetitionCards, listLiveOfficialChats } from './features/competitions';
 import { capturePrivateProfileSession } from './privateProfileSession';
@@ -77,12 +77,12 @@ export async function readChatRelationshipProfiles(
     if (signal?.aborted || owner.identity !== identity || identity.getPrincipal().toText() !== principal
       || JSON.stringify(owner.target) !== target) throw new Error('Chat profile audience changed or cancelled.');
   };
-  const metadataKey = (m: LiveGroupMetadata) => JSON.stringify({
+  const metadataKey = (m: LiveChatSenderAudience) => JSON.stringify({
     conversationId: m.conversationId, kind: m.kind, clubId: m.clubId, teamId: m.teamId,
     members: m.members.map(p => p.toText()).sort(),
   });
   active();
-  const metadata = await getLiveGroupMetadata(owner, conversationId);
+  const metadata = takeOpeningSenderAudience(owner, conversationId) ?? await getLiveGroupMetadata(owner, conversationId);
   active();
   if (metadata.conversationId !== conversationId) throw new Error('Chat profile conversation mismatch.');
   const opening = metadataKey(metadata);

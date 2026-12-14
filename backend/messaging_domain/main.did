@@ -966,6 +966,7 @@ type Main =
           pins: opt vec PinnedMessage;
           polls: vec PollResults;
           reactions: vec Reaction;
+          sender_audience: opt ChatSenderAudience;
         };
      });
    read_account_protection_configuration: () ->
@@ -1574,6 +1575,14 @@ type ClientKey =
  record {
    client_nonce: nat64;
    client_principal: ClientPrincipal;
+ };
+type ChatSenderAudience =
+ record {
+   club_id: opt text;
+   conversation_id: text;
+   kind: text;
+   members: vec principal;
+   team_id: opt text;
  };
 type ChatPhotoReminderRunResult =
  record {

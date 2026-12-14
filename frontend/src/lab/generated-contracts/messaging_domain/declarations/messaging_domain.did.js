@@ -324,6 +324,13 @@ export const idlFactory = ({ IDL }) => {
     'Ok' : PersonalWrap,
     'Err' : IDL.Text,
   });
+  const ChatSenderAudience = IDL.Record({
+    'members' : IDL.Vec(IDL.Principal),
+    'conversation_id' : IDL.Text,
+    'kind' : IDL.Text,
+    'team_id' : IDL.Opt(IDL.Text),
+    'club_id' : IDL.Opt(IDL.Text),
+  });
   const Configuration = IDL.Record({
     'protocol' : IDL.Nat32,
     'admission_required' : IDL.Bool,
@@ -1259,6 +1266,7 @@ export const idlFactory = ({ IDL }) => {
             'Ok' : IDL.Record({
               'page' : MessagePage,
               'pins' : IDL.Opt(IDL.Vec(PinnedMessage)),
+              'sender_audience' : IDL.Opt(ChatSenderAudience),
               'polls' : IDL.Vec(PollResults),
               'reactions' : IDL.Vec(Reaction),
             }),

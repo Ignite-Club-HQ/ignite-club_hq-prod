@@ -1,3 +1,4 @@
+import type { ChatSenderAudience } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { Principal } from "@icp-sdk/core/principal";
 import { connectLiveClubDomain, connectLiveMessagingDomain } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
@@ -218,8 +219,26 @@ export function resetLiveOpenFreshness(): void {
   openBundleCache.clear();
 }
 const OPEN_BUNDLE_TTL_MS = 10_000;
+const OPEN_SENDER_AUDIENCE_TTL_MS = 5_000;
+export type LiveChatSenderAudience = Pick<LiveGroupMetadata, "conversationId" | "kind" | "clubId" | "teamId" | "members">;
+type OpeningSenderAudience = {
+  identity: FeatureBackendContext["identity"];
+  active: () => void;
+  audience: LiveChatSenderAudience;
+};
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
-const openBundleCache = new Map<string, { at: number; reactions: LiveReaction[] | null; pins: any[] | null; polls: Map<string, unknown> | null }>();
+const openBundleCache = new Map<string, { at: number; reactions: LiveReaction[] | null; pins: any[] | null; polls: Map<string, unknown> | null; senderAudience?: OpeningSenderAudience }>();
+/** The first names lookup may consume the opening audience once. Closing
+ * authorization always goes back to the owning messaging service. */
+export function takeOpeningSenderAudience(ctx: FeatureBackendContext, conversationId: string): LiveChatSenderAudience | undefined {
+  const entry = openBundleCache.get(chatStateKey(ctx, conversationId));
+  const opening = entry?.senderAudience;
+  if (!entry || !opening || opening.identity !== ctx.identity) return;
+  delete entry.senderAudience;
+  if (Date.now() - entry.at > OPEN_SENDER_AUDIENCE_TTL_MS) return;
+  try { opening.active(); } catch { return; }
+  return opening.audience;
+}
 function takeBundled<K extends "reactions" | "pins">(ctx: FeatureBackendContext, conversationId: string, key: K) {
   const entry = openBundleCache.get(chatStateKey(ctx, conversationId));
   if (!entry || Date.now() - entry.at > OPEN_BUNDLE_TTL_MS) return null;
@@ -416,6 +435,7 @@ async function readLatestMessagesPage(
   limit: number,
 ) {
   const traced = before === null && limit > 1;
+  const active = capturePrivateProfileSession();
   if (traced) traceReadStart(conversationId);
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   if (traced) traceConnected(conversationId);
@@ -469,13 +489,34 @@ async function readLatestMessagesPage(
       for (const pr of (bundle.polls ?? []) as any[]) {
         if (pr?.poll?.id && (!threadEncryptionBuild() || !isEncryptedThreadBody(pr.poll.question))) bundledPolls.set(pr.poll.id, pr);
       }
-      openBundleCache.set(chatStateKey(ctx, conversationId), {
+      const metadata: ChatSenderAudience | undefined = protectedOpen && traced ? bundle.sender_audience?.[0] : undefined;
+      const senderAudience: OpeningSenderAudience | undefined =
+        metadata && metadata.conversation_id === conversationId && metadata.club_id[0]
+          ? {
+              identity: ctx.identity,
+              active,
+              audience: {
+                conversationId,
+                kind: metadata.kind,
+                clubId: metadata.club_id[0],
+                teamId: metadata.team_id[0] ?? null,
+                members: metadata.members,
+              },
+            }
+          : undefined;
+      const stateKey = chatStateKey(ctx, conversationId);
+      openBundleCache.set(stateKey, {
         at: Date.now(),
         reactions: bundle.reactions as LiveReaction[],
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped candid actor
         pins: pins as any[] | null,
         polls: bundledPolls,
+        senderAudience,
       });
+      if (senderAudience) setTimeout(() => {
+        const current = openBundleCache.get(stateKey);
+        if (current?.senderAudience === senderAudience) delete current.senderAudience;
+      }, OPEN_SENDER_AUDIENCE_TTL_MS);
       return bundle.page;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
