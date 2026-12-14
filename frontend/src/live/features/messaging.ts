@@ -12,7 +12,7 @@ import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/m
 import { capturePrivateProfileSession } from "../privateProfileSession";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
 import {
-  traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
+  timeChatOperation, traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
 
 type MessagingActor = Awaited<ReturnType<typeof connectLiveMessagingDomain>>["actor"];
@@ -381,8 +381,13 @@ export async function listLiveLatestMessagesPage(
       const recent = [...page.messages].sort((a, b) => Number(b.sequence - a.sequence)).slice(0, INITIAL_CHAT_SENDER_ROWS);
       onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
     }
+    if (before === null && limit > 1) {
+      return timeChatOperation("chat_open_message_bodies", "icp", () => openThreadPage(ctx, page));
+    }
     return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
   };
+  const pageRead = (read: () => Promise<Awaited<ReturnType<typeof readLatestMessagesPage>>>) =>
+    before === null && limit > 1 ? timeChatOperation("chat_open_page_read", "icp", read) : read();
   if (before === null) {
     const key = warmKey(ctx, conversationId, limit);
     const hit = warmLatestPages.get(key);
@@ -390,7 +395,7 @@ export async function listLiveLatestMessagesPage(
     if (hit && Date.now() - hit.at < WARM_PAGE_TTL_MS) {
       if (limit > 1) traceReadStart(conversationId);
       try {
-        const warm = await hit.page;
+        const warm = await pageRead(() => hit.page as ReturnType<typeof readLatestMessagesPage>);
         if (limit > 1) { traceConnected(conversationId); traceReadDone(conversationId, "warm"); }
         return open(warm as Awaited<ReturnType<typeof readLatestMessagesPage>>);
       } catch { active(); /* Only a live session may fall through to a fresh read. */ }
@@ -398,10 +403,10 @@ export async function listLiveLatestMessagesPage(
   }
   const key = `${warmKey(ctx, conversationId, limit)}|${before ?? 'latest'}`;
   const existing = latestPageInflight.get(key);
-  if (existing) return open(await existing);
+  if (existing) return open(await pageRead(() => existing));
   const read = readLatestMessagesPage(ctx, conversationId, before, limit);
   latestPageInflight.set(key, read);
-  try { return await open(await read); }
+  try { return await open(await pageRead(() => read)); }
   finally { if (latestPageInflight.get(key) === read) latestPageInflight.delete(key); }
 }
 

@@ -10,6 +10,7 @@ vi.mock("@/live/featureRouter", () => ({
 vi.mock("@/live/features/messaging", () => ({
   listLiveLatestMessagesPage: vi.fn(async () => ({ messages: [], next_sequence: [] })),
   listLiveReactions: vi.fn(async () => []),
+  warmLiveLatestMessagesPage: vi.fn(async () => undefined),
   ensureLiveClubConversations: vi.fn(),
   isLiveConversationAbsent: vi.fn(async () => false),
 }));
@@ -18,7 +19,7 @@ vi.mock("@/lib/profileCache", () => ({ fetchProfilesWithCache: profileMode.fetch
 vi.mock("@/lib/clubTeamCache", () => ({ getCachedTeam: (id: string) => (id === "t-cached" ? { club_id: "c-cached" } : null) }));
 
 import { fetchIcpTeamLatestPage, mapLiveTeamRows, prefetchIcpTeamThreads, teamThreadScope } from "./icpTeamThreadPage";
-import { listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
+import { listLiveLatestMessagesPage, listLiveReactions, warmLiveLatestMessagesPage } from "@/live/features/messaging";
 
 describe("cold team chat opening", () => {
   it("does not read or persist generic author names in private-name rehearsal", async () => {
@@ -64,9 +65,13 @@ describe("cold team chat opening", () => {
     const qc = new QueryClient();
     qc.setQueryData(["team-messages", "t0"], { messages: [] });
     scopes.length = 0;
-    await prefetchIcpTeamThreads(qc, "u", Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, clubId: "c1" })));
+    vi.mocked(listLiveLatestMessagesPage).mockClear();
+    await prefetchIcpTeamThreads(qc, Array.from({ length: 7 }, (_, i) => ({ id: `t${i}`, clubId: "c1" })));
     expect(scopes).toHaveLength(4);
-    expect(qc.getQueryData(["team-messages", "t1"])).toMatchObject({ messages: [], hasOlderMessages: false });
+    expect(warmLiveLatestMessagesPage).toHaveBeenCalledTimes(4);
+    expect(warmLiveLatestMessagesPage).toHaveBeenCalledWith({}, "t1", 30);
+    expect(listLiveLatestMessagesPage).not.toHaveBeenCalled();
+    expect(qc.getQueryData(["team-messages", "t1"])).toBeUndefined();
     expect(qc.getQueryData(["team-messages", "t5"])).toBeUndefined();
   });
 });

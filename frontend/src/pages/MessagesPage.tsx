@@ -97,10 +97,6 @@ import { notificationKeys } from "@/lab/notificationQueryKeys";
 
 import { cacheProfiles, getProfileFromCache, selectCachedProfileById, selectCachedProfilesByIds } from "@/lib/profileCache";
 import {
-  fetchChatGroupsWithMessages,
-  fetchDirectMessageConversations,
-  fetchMemberClubsWithMessages,
-  fetchTeamsWithMessages,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -111,7 +107,8 @@ import {
   fetchInboxMutedChats,
   fetchInboxSystemMessage,
 } from "@/features/messaging/inbox/inboxRepositories";
-import { clubAdminInboxQueryKey, fetchClubAdminConversations } from "@/components/chat/ClubAdminInboxList";
+import { activateInboxWork } from "@/features/messaging/inbox/inboxDeferredWork";
+import { inboxClubAdminQuery, inboxSourceQueries } from "@/features/messaging/inbox/inboxSourceQueries";
 import { ConversationRow } from "@/components/chat/ConversationRow";
 import { MessagesInboxSections } from "@/pages/MessagesInboxSections";
 import { MessagesPageHeader } from "@/components/chat/MessagesPageHeader";
@@ -197,6 +194,7 @@ export default function MessagesPage() {
 
   // Effective club filter: use theme filter if active, otherwise use local filter
   const effectiveClubFilter = activeClubFilter || (localClubFilter !== "all" ? localClubFilter : null);
+  const inboxQueries = inboxSourceQueries(queryClient, user?.id, useIcpLab);
   const hasLocalFilter = !activeClubFilter && localClubFilter !== "all";
   const readingPosition = useReadingPosition(useIcpLab, JSON.stringify([user?.id, effectiveClubFilter, searchQuery, typeFilter]));
 
@@ -204,6 +202,10 @@ export default function MessagesPage() {
   // borrow Pro access from another club the user belongs to.
   const { hasAICatchUpClub, recapVisible, resolved: aiCatchUpResolved } = useUserHasAnyAICatchUpClub(effectiveClubFilter ?? null);
   const location = useLocation();
+  const isInboxVisible = location.pathname === "/messages";
+  useEffect(() => {
+    if (isInboxVisible && useIcpLab && initialized && user?.id) return activateInboxWork(user.id);
+  }, [initialized, isInboxVisible, useIcpLab, user?.id]);
   // ICP push-notification deep link: the push worker can't tell team/club/
   // DM/group conversations apart, so it links here with ?conversation=<id>
   // (&message=<id>). Resolve the canonical chat route from on-chain
@@ -287,14 +289,10 @@ export default function MessagesPage() {
   }, [location.search, location.pathname, navigate, hasAICatchUpClub]);
 
   const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isError: clubAdminError } = useQuery({
-    queryKey: clubAdminInboxQueryKey(user?.id, effectiveClubFilter),
-    // Includes outgoing member threads and incoming club-admin threads.
+    ...inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab),
     enabled: !!user && initialized,
-    staleTime: 30 * 1000,
-    refetchInterval: 30 * 1000,
-    refetchOnMount: "always",
-    meta: { persist: !(useIcpLab && privateClubNameDisplaysEnabled()) },
-    queryFn: ({ signal }) => fetchClubAdminConversations(user!.id, effectiveClubFilter, signal),
+    refetchInterval: 30_000,
+    refetchOnMount: useIcpLab ? true : "always",
   });
 
   // Load cached data for instant display
@@ -420,15 +418,12 @@ export default function MessagesPage() {
   // Fetch member clubs with their latest messages in a single query
 
   const { data: memberClubsWithMessages, isLoading: memberClubsLoading, isFetched: memberClubsFetched, isFetching: memberClubsFetching, isError: memberClubsError } = useQuery({
-    queryKey: ["member-clubs-with-messages", user?.id],
-    retry: 3,
+    ...inboxQueries.clubs,
     refetchOnReconnect: "always",
-    queryFn: () => fetchMemberClubsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
     // Warm revisits render instantly from cache; realtime + 30s poll keep
     // previews fresh. Forcing refetch on every mount/focus caused 10-25s
     // freezes when returning to /messages because the N+1 cascade refired.
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -490,12 +485,9 @@ export default function MessagesPage() {
 
   // Fetch teams with their latest messages in a single query for efficiency
   const { data: teamsWithMessages, isLoading: teamsLoading, isFetched: teamsFetched, isFetching: teamsFetching, isError: teamsError } = useQuery({
-    queryKey: ["my-teams-with-messages", user?.id],
-    retry: 3,
+    ...inboxQueries.teams,
     refetchOnReconnect: "always",
-    queryFn: () => fetchTeamsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -523,25 +515,13 @@ export default function MessagesPage() {
   const teamPrefetchIds = useMemo(() => {
     if (!teams?.length) return "";
     const latest = (teamsWithMessages?.latestMessages ?? {}) as Record<string, { created_at?: string } | undefined>;
-    return (teams as Array<{ id: string; club_id?: string | null }>)
+    return (teams as Array<{ id: string; club_id?: string | null; clubs?: { id: string } | null }>)
       .slice()
       .sort((a, b) => String(latest[b.id]?.created_at ?? "").localeCompare(String(latest[a.id]?.created_at ?? "")))
       .slice(0, 5)
-      .map((t) => `${t.id}|${t.club_id ?? ""}`)
+      .map((t) => `${t.id}|${t.clubs?.id ?? t.club_id ?? ""}`)
       .join(",");
   }, [teams, teamsWithMessages?.latestMessages]);
-  useEffect(() => {
-    if (!teamPrefetchIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
-    const userId = user.id;
-    const timer = window.setTimeout(() => {
-      void import("@/features/messaging/thread/icpTeamThreadPage").then(({ prefetchIcpTeamThreads }) =>
-        prefetchIcpTeamThreads(queryClient, userId, teamPrefetchIds.split(",").map((pair) => {
-          const [id, clubId] = pair.split("|");
-          return { id, clubId: clubId || null };
-        }))).catch(() => undefined);
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [teamPrefetchIds, user?.id, queryClient]);
 
   const {
     isAppAdmin, isAppAdminFetching, adminClubs, adminTeamIds,
@@ -559,15 +539,12 @@ export default function MessagesPage() {
 
   // Fetch chat groups with their latest messages in a single query
   const { data: chatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
-    queryKey: ["my-chat-groups-with-messages", user?.id],
+    ...inboxQueries.groups,
     refetchOnReconnect: "always",
-    queryFn: () => fetchChatGroupsWithMessages(supabase, user!.id),
     enabled: !!user && initialized,
     // Matches the sibling inbox queries. The 25s REST GET timeout in
     // `supabaseAuthRetry.ts` otherwise surfaces transient RLS-heavy timeouts
     // as hard errors after a single attempt.
-    retry: 3,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -650,25 +627,9 @@ export default function MessagesPage() {
   // Fetch DM conversations
   const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
     isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError } = useQuery({
-    queryKey: ["dm-conversations", user?.id],
+    ...inboxQueries.dms,
     refetchOnReconnect: "always",
-    queryFn: () => {
-      // Note: session freshness is handled globally by the auth listener /
-      // supabaseAuthRetry layer. Awaiting ensureFreshSession() here added
-      // 1-3s on cold loads and serialized the DM cascade behind it.
-      return fetchDirectMessageConversations({
-        client: supabase,
-        userId: user!.id,
-        cachedData,
-        getPreviousConversations: () => queryClient.getQueryData<any[]>(["dm-conversations", user?.id]),
-      });
-    },
-    // Fetch DMs in parallel with everything else; Pro gating happens at
-    // render time. Previously this waited on hasAnyProAccess (3 serial
-    // queries) before even starting, adding 2-5s to cold loads. RLS still
-    // enforces who can read each conversation.
     enabled: !!user && initialized,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     placeholderData: () => {
@@ -712,18 +673,6 @@ export default function MessagesPage() {
     for (let i = 0; i < 4; i++) for (const list of [clubs, groups, dms]) if (list[i]) out.push(list[i]);
     return out.join(",");
   }, [memberClubsWithMessages, chatGroupsWithMessages, dmConversations, nativeDmInbox, protectedSharedChats]);
-  useEffect(() => {
-    if (!conversationWarmIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
-    const userId = user.id;
-    const timer = window.setTimeout(() => {
-      void import("@/features/messaging/thread/icpConversationWarm").then(({ warmIcpConversations }) =>
-        warmIcpConversations(queryClient, userId, conversationWarmIds.split(",").map((row) => {
-          const [kind, id, clubId] = row.split("|");
-          return { kind, id, clubId: clubId || null } as any;
-        }))).catch(() => undefined);
-    }, protectedSharedChats ? 0 : 2500);
-    return () => window.clearTimeout(timer);
-  }, [conversationWarmIds, user?.id, queryClient, protectedSharedChats]);
 
   // Fetch hidden DM conversations (with hidden_at so they can resurface on new messages)
   const { data: hiddenDMMap } = useQuery({
@@ -1607,8 +1556,31 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   const showSkeletonLoading = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
   const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
 
+  // Finish the complete inbox before warming unopened transcripts.
+  useEffect(() => {
+    if (!hasRevealedStableInbox || !hasRevealedStableInboxRef.current || !teamPrefetchIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
+    const timer = window.setTimeout(() => {
+      void import("@/features/messaging/thread/icpTeamThreadPage").then(({ prefetchIcpTeamThreads }) =>
+        prefetchIcpTeamThreads(queryClient, teamPrefetchIds.split(",").map((pair) => {
+          const [id, clubId] = pair.split("|");
+          return { id, clubId: clubId || null };
+        }))).catch(() => undefined);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [teamPrefetchIds, user?.id, queryClient, hasRevealedStableInbox]);
 
-
+  useEffect(() => {
+    if (!hasRevealedStableInbox || !hasRevealedStableInboxRef.current || !conversationWarmIds || !user?.id || !isFeatureRoutedToIcp("messaging")) return;
+    const userId = user.id;
+    const timer = window.setTimeout(() => {
+      void import("@/features/messaging/thread/icpConversationWarm").then(({ warmIcpConversations }) =>
+        warmIcpConversations(queryClient, userId, conversationWarmIds.split(",").map((row) => {
+          const [kind, id, clubId] = row.split("|");
+          return { kind, id, clubId: clubId || null } as any;
+        }))).catch(() => undefined);
+    }, protectedSharedChats ? 0 : 2500);
+    return () => window.clearTimeout(timer);
+  }, [conversationWarmIds, user?.id, queryClient, protectedSharedChats, hasRevealedStableInbox]);
 
   // Resume/reconnect stability: an inbox source query can transiently resolve
   // to undefined/[] while it is refetching or errored (auth refresh, RLS

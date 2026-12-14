@@ -1,3 +1,4 @@
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { ActorCalls } from "../features/candid";
 import type { VetKeysDmSession } from "./vetkeysDmSession";
@@ -171,7 +172,8 @@ export class VetKeysDmTransport {
   }
 
   async readPage(cursor: Cursor, limit = DM_PAGE_SIZE) {
-    const page = unwrap(await this.service.read_dm_vetkeys(this.conversation, cursor, BigInt(limit)));
+    const page = await timeChatOperation("chat_open_page_read", "dm", async () =>
+      unwrap(await this.service.read_dm_vetkeys(this.conversation, cursor, BigInt(limit))));
     if (page.records.length > limit) throw new Error("Invalid DM page");
     let previous = "after" in cursor ? cursor.after : 0n;
     for (const record of page.records) {

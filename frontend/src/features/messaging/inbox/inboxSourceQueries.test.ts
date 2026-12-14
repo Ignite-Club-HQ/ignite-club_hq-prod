@@ -1,0 +1,97 @@
+import { QueryClient } from "@tanstack/react-query";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  routed: true, principal: "account-a", clubs: vi.fn(), teams: vi.fn(),
+  groups: vi.fn(), dms: vi.fn(), admin: vi.fn(),
+}));
+
+vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/live/internetIdentityAuth", () => ({
+  getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => mocks.principal }) }),
+}));
+vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => mocks.routed }));
+vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => mocks.routed }));
+vi.mock("@/live/privateClubNameDisplayMode", () => ({ privateClubNameDisplaysEnabled: () => true }));
+vi.mock("@/components/chat/ClubAdminInboxList", () => ({
+  clubAdminInboxQueryKey: (account: string, club: string | null) => ["club-admin-inbox", account, club],
+  fetchClubAdminConversations: mocks.admin,
+}));
+vi.mock("./inboxPreviewSources", () => ({
+  fetchMemberClubsWithMessages: mocks.clubs, fetchTeamsWithMessages: mocks.teams,
+  fetchChatGroupsWithMessages: mocks.groups, fetchDirectMessageConversations: mocks.dms,
+}));
+import { activateInboxWork, deferInboxWork } from "./inboxDeferredWork";
+import { inboxClubAdminQuery, inboxSourceQueries, prefetchIcpInbox } from "./inboxSourceQueries";
+import { retirePrivateProfileSession } from "@/live/privateProfileSession";
+
+beforeEach(() => {
+  retirePrivateProfileSession();
+  vi.resetAllMocks();
+  mocks.routed = true;
+  mocks.principal = "account-a";
+  for (const read of [mocks.clubs, mocks.teams, mocks.groups, mocks.dms, mocks.admin]) read.mockResolvedValue([]);
+});
+
+describe("ICP inbox sign-in prefetch", () => {
+  it("shares in-flight and recently completed reads with the Messages page", async () => {
+    const client = new QueryClient();
+    let finish: (result: { teams: unknown[] }) => void = () => {};
+    mocks.teams.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const startup = prefetchIcpInbox(client, "account-a", "main");
+    await vi.waitFor(() => expect(mocks.teams).toHaveBeenCalledOnce());
+    const page = inboxSourceQueries(client, "account-a", true);
+    const reading = client.fetchQuery(page.teams);
+    finish({ teams: [{ id: "team" }] });
+    await startup;
+    expect(await reading).toEqual({ teams: [{ id: "team" }] });
+    await client.fetchQuery(page.groups);
+    expect(mocks.teams).toHaveBeenCalledOnce();
+    expect(mocks.groups).toHaveBeenCalledOnce();
+    expect(mocks.clubs).toHaveBeenCalledOnce();
+    expect(mocks.dms).toHaveBeenCalledOnce();
+    client.clear();
+  });
+
+  it("warms club-admin rows only under the selected club and account", async () => {
+    const client = new QueryClient();
+    await prefetchIcpInbox(client, "account-a", { clubId: "club-a" });
+    await client.fetchQuery(inboxClubAdminQuery("account-a", "club-a", true));
+    expect(mocks.admin).toHaveBeenCalledOnce();
+    expect(mocks.admin).toHaveBeenCalledWith("account-a", "club-a", expect.anything());
+    expect(client.getQueryData(inboxClubAdminQuery("account-a", "club-b", true).queryKey)).toBeUndefined();
+    expect(client.getQueryData(inboxClubAdminQuery("account-b", "club-a", true).queryKey)).toBeUndefined();
+    client.clear();
+  });
+
+  it("does not start a read for email or a different signed-in account", async () => {
+    const client = new QueryClient();
+    mocks.routed = false;
+    await prefetchIcpInbox(client, "account-a", "main");
+    mocks.routed = true;
+    await expect(prefetchIcpInbox(client, "account-b", "main")).rejects.toThrow("account changed");
+    expect(mocks.teams).not.toHaveBeenCalled();
+    expect(mocks.admin).not.toHaveBeenCalled();
+    client.clear();
+  });
+
+  it("holds preview unlocks and upkeep until the inbox opens and retires queued work on sign-out", async () => {
+    const client = new QueryClient();
+    const unlock = vi.fn();
+    const upkeep = vi.fn();
+    mocks.clubs.mockImplementation(async (_client, _id, _icp, defer) => { defer("club_preview", unlock); return []; });
+    mocks.groups.mockImplementation(async (_client, _id, defer) => { defer("group_upkeep", upkeep); return []; });
+    await prefetchIcpInbox(client, "account-a", "main");
+    expect(unlock).not.toHaveBeenCalled();
+    expect(upkeep).not.toHaveBeenCalled();
+    const leave = activateInboxWork("account-a");
+    expect(unlock).toHaveBeenCalledOnce();
+    expect(upkeep).toHaveBeenCalledOnce();
+    leave();
+    deferInboxWork("account-a", "club_preview", unlock);
+    retirePrivateProfileSession();
+    activateInboxWork("account-a")();
+    expect(unlock).toHaveBeenCalledOnce();
+    client.clear();
+  });
+});
