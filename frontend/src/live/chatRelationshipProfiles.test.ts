@@ -235,6 +235,20 @@ describe('rehearsal chat relationship names', () => {
     expect(mocks.profiles.mock.calls.map(call => call[1])).toEqual([ids.slice(0, 25), ids.slice(25, 50), ids.slice(50, 75), ids.slice(75)]);
     expect(mocks.metadata).toHaveBeenCalledTimes(2);
   });
+  it('starts both first-page name batches before either finishes, then checks the audience again', async () => {
+    let finish: (rows: []) => void = () => {};
+    mocks.profiles.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce([]);
+    const pending = readChatRelationshipProfiles(context(), 'chat', Array.from({ length: 30 }, (_, i) => `person-${i}`));
+    try {
+      await vi.waitFor(() => expect(mocks.profiles).toHaveBeenCalledTimes(2));
+      expect(mocks.metadata).toHaveBeenCalledOnce();
+    } finally {
+      finish([]);
+      await pending;
+    }
+    expect(mocks.metadata).toHaveBeenCalledTimes(2);
+  });
+
   it('discards earlier decrypted batches after a later relationship refusal', async () => {
     mocks.profiles.mockResolvedValueOnce([{ account_id: 'person-0', display_name: 'Private', avatar_ref: [] }]).mockRejectedValueOnce(new Error('Audience removed'));
     await expect(readChatRelationshipProfiles(context(), 'chat', Array.from({ length: 26 }, (_, i) => `person-${i}`))).rejects.toThrow('Audience removed');

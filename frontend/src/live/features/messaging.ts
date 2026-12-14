@@ -12,7 +12,7 @@ import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/m
 import { capturePrivateProfileSession } from "../privateProfileSession";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
 import {
-  traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
+  timeChatOperation, traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
 
 type MessagingActor = Awaited<ReturnType<typeof connectLiveMessagingDomain>>["actor"];
@@ -380,6 +380,9 @@ export async function listLiveLatestMessagesPage(
       const viewer = ctx.identity.getPrincipal().toText();
       const recent = [...page.messages].sort((a, b) => Number(b.sequence - a.sequence)).slice(0, INITIAL_CHAT_SENDER_ROWS);
       onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
+    }
+    if (before === null && limit > 1) {
+      return timeChatOperation("chat_open_message_bodies", "icp", () => openThreadPage(ctx, page));
     }
     return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
   };

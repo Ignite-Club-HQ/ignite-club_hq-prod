@@ -62,6 +62,24 @@ describe("ICP inbox directory refresh", () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
+  it("starts club and group previews while club cards are still loading and reveals together", async () => {
+    let finishClubs: (value: { values: { id: string; name: string }[] }) => void = () => {};
+    mocks.clubs.mockReturnValue(new Promise(resolve => { finishClubs = resolve; }));
+    const complete = vi.fn();
+    const inbox = Promise.all([
+      fetchMemberClubsWithMessages(client, "paul", true),
+      fetchChatGroupsWithMessages(client, "paul"),
+    ]).then(complete);
+    try {
+      await vi.waitFor(() => expect(mocks.latest.mock.calls.map(call => call[1]).sort()).toEqual(["chat-1", "riverdogs"]));
+      expect(complete).not.toHaveBeenCalled();
+    } finally {
+      finishClubs({ values: [{ id: "riverdogs", name: "Riverdogs" }] });
+      await inbox;
+    }
+    expect(complete).toHaveBeenCalledOnce();
+  });
+
   it("excludes the canonical club conversation from group links without hiding real same-name groups", async () => {
     mocks.list.mockResolvedValue([
       { ...chat, conversationId: "riverdogs", clubId: "riverdogs", name: "Club chat" },
