@@ -94,12 +94,14 @@ import { Capacitor } from "@capacitor/core";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { sendLiveMessage, updateLiveMessage, ensureLiveClubAdminThread, listLiveLatestMessagesPage, listLiveReactions } from "@/live/features/messaging";
-import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, type ClubAdminMessage } from "@/features/messaging/thread/clubAdminMessageRow";
+import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, mapLiveClubAdminPage, type ClubAdminMessage } from "@/features/messaging/thread/clubAdminMessageRow";
 import type { ClubAdminConversationRow } from "@/components/chat/ClubAdminInboxList";
 import { getLiveClubProfile } from "@/live/features/club";
 import { recordLiveMessageSent } from "@/live/features/insights";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { noteChatMount, noteChatUnmount } from "@/lib/chatPerfDiagnostics";
+import { withReadDeadline } from "@/live/readDeadline";
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import { startChatRealtimeChannel } from "@/features/messaging/thread/chatRealtimeChannelLifecycle";
 const MESSAGES_PER_PAGE = 15;
 
@@ -379,29 +381,25 @@ function SupabaseClubAdminChatPage() {
         return await withFeatureBackend("messaging", {
           supabase: async () => ({ messages: [] as ClubAdminMessage[], hasOlderMessages: false }),
           icp: async (ctx) => {
-            await ensureLiveClubAdminThread(ctx, parsed.clubId, parsed.member);
+            await timeChatOperation("chat_admin_resync", "icp", () => ensureLiveClubAdminThread(ctx, parsed.clubId, parsed.member));
             const page = await listLiveLatestMessagesPage(ctx, conversationId, null, MESSAGES_PER_PAGE, privateChatNames ? ids => {
               if (!signal.aborted) onOpeningSenders(ids);
             } : undefined);
-            icpOlderCursorRef.current =
-              Array.isArray(page.next_sequence) && page.next_sequence.length > 0
-                ? Number(page.next_sequence[0])
-                : null;
-            const reactions = await listLiveReactions(ctx, conversationId).catch(() => []);
-            const byMessage = new Map<string, ClubAdminMessage["reactions"]>();
-            for (const r of reactions) {
-              const list = byMessage.get(r.message_id) ?? [];
-              list.push({
-                id: `${r.message_id}:${r.user.toText()}:${r.emoji}`,
-                user_id: r.user.toText(),
-                reaction_type: r.emoji,
-              } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
-              byMessage.set(r.message_id, list);
-            }
-            const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
-            const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
-            const messages = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
-            return { messages, hasOlderMessages: icpOlderCursorRef.current !== null };
+            signal.throwIfAborted();
+            const cursor = page.next_sequence.length ? Number(page.next_sequence[0]) : null;
+            icpOlderCursorRef.current = cursor;
+            const hasOlderMessages = cursor !== null;
+            const messages = await mapLiveClubAdminPage(
+              page.messages,
+              () => withReadDeadline(listLiveReactions(ctx, conversationId), "Club admin chat reactions", 1500, signal),
+              ready => {
+                if (!ready.length || signal.aborted) return;
+                queryClient.setQueryData<{ messages: ClubAdminMessage[]; hasOlderMessages: boolean }>(queryKey, previous =>
+                  previous?.messages?.some(isClubAdminDisplayRow) ? previous : { messages: ready, hasOlderMessages });
+              },
+              signal,
+            );
+            return { messages, hasOlderMessages };
           },
         }, clubAdminThreadScope(conversationId));
       }
@@ -1054,20 +1052,8 @@ function SupabaseClubAdminChatPage() {
             Array.isArray(page.next_sequence) && page.next_sequence.length > 0
               ? Number(page.next_sequence[0])
               : null;
-          const reactions = await listLiveReactions(ctx, conversationId).catch(() => []);
-          const byMessage = new Map<string, ClubAdminMessage["reactions"]>();
-          for (const r of reactions) {
-            const list = byMessage.get(r.message_id) ?? [];
-            list.push({
-              id: `${r.message_id}:${r.user.toText()}:${r.emoji}`,
-              user_id: r.user.toText(),
-              reaction_type: r.emoji,
-            } as unknown as NonNullable<ClubAdminMessage["reactions"]>[number]);
-            byMessage.set(r.message_id, list);
-          }
-          const pageMessages: Parameters<typeof clubAdminLiveRow>[0][] = page.messages;
-          const textById = new Map(pageMessages.map((m) => [m.id, m.body]));
-          const older = pageMessages.map((m) => clubAdminLiveRow(m, textById, byMessage.get(m.id)));
+          const older = await mapLiveClubAdminPage(page.messages,
+            () => withReadDeadline(listLiveReactions(ctx, conversationId), "Club admin chat reactions", 1500));
           return { older, nextCursor };
         },
       }, clubAdminThreadScope(conversationId));

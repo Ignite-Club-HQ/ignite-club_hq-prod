@@ -67,6 +67,16 @@ export function buildFrontend(workDirectory, peerConfig, { nativeAdMobPlatform, 
     IGNITE_CANISTER_SOURCE_DIR: path.join(work, 'frontend-dist'),
     IGNITE_CANISTER_OUTPUT_DIR: path.join(work, 'frontend-assets'),
   });
+  if (config.environment === 'opencloud-prod' && nativeAdMobPlatform) {
+    console.log(JSON.stringify({
+      nativeBuild: nativeAdMobPlatform,
+      branch: config.branch,
+      commit: process.env.CM_COMMIT,
+      target: config.environment,
+      chatKeyReuse: env.IGNITE_LIVE_PROD_CHAT_KEY_REUSE === '1',
+      vetKeyRecovery: env.IGNITE_LIVE_PROD_VETKEY_RECOVERY === '1',
+    }));
+  }
   if (nativeThreadRecoveryRehearsal) env.IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY = '1';
   if (process.env.OPENCLOUD_DEV_VERSIONED_PII_REHEARSAL === '1') {
     if (config.environment !== 'opencloud-dev') throw Error('Versioned PII rehearsal requires the pinned DEV artifact');

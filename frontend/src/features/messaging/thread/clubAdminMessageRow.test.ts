@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow } from "./clubAdminMessageRow";
+import { describe, expect, it, vi } from "vitest";
+import { clubAdminDate, clubAdminLiveRow, clubAdminTimeLabel, isClubAdminDisplayRow, mapLiveClubAdminPage } from "./clubAdminMessageRow";
 
 describe("club-admin message display", () => {
   it("maps a confirmed ICP send into the same display row as history", () => {
@@ -14,6 +14,30 @@ describe("club-admin message display", () => {
       image_url: "photo-ref",
     });
     expect(clubAdminTimeLabel(clubAdminDate(row.created_at))).toMatch(/^\d{1,2}:\d{2} [AP]M$/);
+  });
+
+  it("publishes the complete page and reply text before reactions finish", async () => {
+    const base = {
+      conversation_id: "thread", sender: { toText: () => "member" },
+      created_at_ms: 1_700_000_000_000n, edited_at_ms: [], attachment: [],
+    } as const;
+    const rows: Parameters<typeof mapLiveClubAdminPage>[0] = [
+      { ...base, edited_at_ms: [], attachment: [], id: "m1", body: "First", reply_to_id: [] },
+      { ...base, edited_at_ms: [], attachment: [], id: "m2", body: "Second", reply_to_id: ["m1"] },
+    ];
+    type Reactions = Awaited<ReturnType<Parameters<typeof mapLiveClubAdminPage>[1]>>;
+    let finish: (reactions: Reactions) => void = () => {};
+    const reactions = new Promise<Reactions>(resolve => { finish = resolve; });
+    const ready = vi.fn();
+    const opening = mapLiveClubAdminPage(rows, () => reactions, ready);
+    expect(ready).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ id: "m1", text: "First", reactions: [] }),
+      expect.objectContaining({ id: "m2", text: "Second", reply_to: { text: "First" }, reactions: [] }),
+    ]);
+    finish([{ message_id: "m2", user: { toText: () => "admin" }, emoji: "👍" }]);
+    expect(await opening).toMatchObject([{ id: "m1", reactions: [] }, {
+      id: "m2", reactions: [{ user_id: "admin", reaction_type: "👍" }],
+    }]);
   });
 
   it.each([undefined, null, "", "not a timestamp"])("omits the time for an invalid cached timestamp (%s)", value => {
