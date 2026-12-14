@@ -6379,6 +6379,72 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { false }
   };
 
+  func latestInboxPreviewRows(caller : Principal, conversation_ids : [Text]) : async* {
+    #Ok : [(Text, ?Types.Message)]; #Err : Text
+  } {
+    let authority = clubDomainCanister;
+    let encryption = threadEncryptionEnabled;
+    let requested = Map.empty<Text, Bool>();
+    let checks = List.empty<(Types.Conversation, Text, async Bool)>();
+    for (id in conversation_ids.values()) {
+      if (not requested.containsKey(id)) {
+        requested.add(id, true);
+        switch (conversations.find(func(c) = c.id == id)) {
+          case (?thread) {
+            let kind = inferConversationKind(thread);
+            if (kind == "club" or kind == "team" or kind == "group" or kind == "club_admin") {
+              List.add(checks, (thread, kind, authorizeInboxPreview(caller, thread)))
+            }
+          };
+          case null {};
+        }
+      }
+    };
+    let approved = List.empty<(Types.Conversation, Text)>();
+    for ((thread, kind, result) in List.values(checks)) {
+      if (try { await result } catch (_) { false }) List.add(approved, (thread, kind))
+    };
+    if (removalReceiver.denied(caller) or authority != clubDomainCanister or encryption != threadEncryptionEnabled)
+      return #Err("Inbox preview authorization changed");
+    let rows = List.empty<(Text, ?Types.Message)>();
+    if (List.isEmpty(approved)) return #Ok([]);
+    let index = latestInboxIndex();
+    for ((captured, kind) in List.values(approved)) {
+      // The preceding checks can await remote authority. Recheck the exact
+      // local scope and participant snapshot before reading any payload.
+      switch (conversations.find(func(c) = c.id == captured.id)) {
+        case (?current) {
+          if (current.club_id == captured.club_id and current.team_id == captured.team_id and
+              current.participants == captured.participants and inferConversationKind(current) == kind and
+              not convFenced(current.id) and not isGroupDeleted(current.id) and canReadTeamMessages(caller, current.id)) {
+            let latest = switch (index.get(current.id)) {
+              case (?thread) {
+                let message = thread.latest;
+                if (messageVisible(caller, message)) ?message
+                else {
+                  // Visibility cutoffs normally apply only to DMs. Preserve
+                  // existing behavior if a migrated shared thread has one.
+                  var best : ?Types.Message = null;
+                  for (candidate in messages.values()) {
+                    if (candidate.conversation_id == current.id and messageVisible(caller, candidate)) switch (best) {
+                      case (?previous) { if (candidate.sequence >= previous.sequence) best := ?candidate };
+                      case null { best := ?candidate };
+                    }
+                  };
+                  best
+                }
+              };
+              case null null;
+            };
+            List.add(rows, (current.id, latest))
+          }
+        };
+        case null {};
+      }
+    };
+    #Ok(List.toArray(rows))
+  };
+
   public shared ({ caller }) func read_account_latest_inbox_messages(conversation_ids : [Text]) : async {
     #Ok : [(Text, ?Types.Message)]; #Err : Text
   } {
@@ -6388,67 +6454,51 @@ persistent actor class Main(governorInit : Principal) = this {
       if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
       try {
         await admitAccount(caller);
-        let authority = clubDomainCanister;
-        let encryption = threadEncryptionEnabled;
-        let requested = Map.empty<Text, Bool>();
-        let checks = List.empty<(Types.Conversation, Text, async Bool)>();
-        for (id in conversation_ids.values()) {
-          if (not requested.containsKey(id)) {
-            requested.add(id, true);
-            switch (conversations.find(func(c) = c.id == id)) {
-              case (?thread) {
-                let kind = inferConversationKind(thread);
-                if (kind == "club" or kind == "team" or kind == "group" or kind == "club_admin") {
-                  List.add(checks, (thread, kind, authorizeInboxPreview(caller, thread)))
-                }
-              };
-              case null {};
-            }
-          }
-        };
-        let approved = List.empty<(Types.Conversation, Text)>();
-        for ((thread, kind, result) in List.values(checks)) {
-          if (try { await result } catch (_) { false }) List.add(approved, (thread, kind))
-        };
-        if (removalReceiver.denied(caller) or authority != clubDomainCanister or encryption != threadEncryptionEnabled)
-          return #Err("Inbox preview authorization changed");
-        let rows = List.empty<(Text, ?Types.Message)>();
-        if (List.isEmpty(approved)) return #Ok([]);
-        let index = latestInboxIndex();
-        for ((captured, kind) in List.values(approved)) {
-          // The preceding checks can await remote authority. Recheck the exact
-          // local scope and participant snapshot before reading any payload.
-          switch (conversations.find(func(c) = c.id == captured.id)) {
-            case (?current) {
-              if (current.club_id == captured.club_id and current.team_id == captured.team_id and
-                  current.participants == captured.participants and inferConversationKind(current) == kind and
-                  not convFenced(current.id) and not isGroupDeleted(current.id) and canReadTeamMessages(caller, current.id)) {
-                let latest = switch (index.get(current.id)) {
-                  case (?thread) {
-                    let message = thread.latest;
-                    if (messageVisible(caller, message)) ?message
-                    else {
-                      // Visibility cutoffs normally apply only to DMs. Preserve
-                      // existing behavior if a migrated shared thread has one.
-                      var best : ?Types.Message = null;
-                      for (candidate in messages.values()) {
-                        if (candidate.conversation_id == current.id and messageVisible(caller, candidate)) switch (best) {
-                          case (?previous) { if (candidate.sequence >= previous.sequence) best := ?candidate };
-                          case null { best := ?candidate };
-                        }
-                      };
-                      best
-                    }
-                  };
-                  case null null;
-                };
-                List.add(rows, (current.id, latest))
-              }
+        await* latestInboxPreviewRows(caller, conversation_ids)
+      } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
+  // Only member groups belong in the personal inbox. A larger club uses
+  // the existing directory and bounded preview requests without truncating.
+  public shared ({ caller }) func read_account_group_inbox(club_id : Text) : async {
+    #Ok : ?[(Types.GroupSummary, ?Types.Message)]; #Err : Text
+  } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) return #Err(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        await* requireChatClubMembers(caller, [club_id]);
+        func memberGroups() : [Types.GroupSummary] {
+          let groups = List.empty<Types.GroupSummary>();
+          for (meta in groupMetadata.values()) {
+            if (meta.club_id == ?club_id and meta.team_id == null and meta.kind == "group" and
+                meta.conversation_id != club_id and not meta.deleted) {
+              let summary = toGroupSummary(caller, meta);
+              if (summary.is_member) groups.add(summary);
             };
-            case null {};
-          }
+          };
+          groups.toArray()
         };
-        #Ok(List.toArray(rows))
+        let groups = memberGroups();
+        if (groups.size() > 20) return #Ok(null);
+        let ids = groups.map(func(group) = group.conversation_id);
+        switch (await* latestInboxPreviewRows(caller, ids)) {
+          case (#Err(reason)) { #Err(reason) };
+          case (#Ok(previews)) {
+            let current = memberGroups();
+            // Use the established path if the audience changed or if any
+            // group could not produce a separately authorized preview row.
+            if (current != groups or previews.size() != groups.size()) return #Ok(null);
+            let rows = List.empty<(Types.GroupSummary, ?Types.Message)>();
+            for (group in groups.values()) {
+              let ?(_, latest) = previews.find(func((id, _)) = id == group.conversation_id) else return #Ok(null);
+              rows.add((group, latest));
+            };
+            #Ok(?rows.toArray())
+          };
+        }
       } finally { removalReceiver.leave(caller) }
     } finally { privateNameWriterGate.leave(lease) }
   };

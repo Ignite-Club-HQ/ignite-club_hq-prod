@@ -712,6 +712,11 @@ export interface Main {
     [],
     UserMessagingSettings
   >,
+  'read_account_group_inbox' : ActorMethod<
+    [string],
+    { 'Ok' : [] | [Array<[GroupSummary, [] | [Message]]>] } |
+      { 'Err' : string }
+  >,
   'read_account_has_blocked' : ActorMethod<[Principal], boolean>,
   'read_account_is_competition_admin' : ActorMethod<[string], boolean>,
   'read_account_latest_inbox_messages' : ActorMethod<
