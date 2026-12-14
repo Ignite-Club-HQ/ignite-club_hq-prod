@@ -72,6 +72,13 @@ export interface ChatPhotoReminderRunResult {
   'scanned' : number,
   'posted' : number,
 }
+export interface ChatSenderAudience {
+  'members' : Array<Principal>,
+  'conversation_id' : string,
+  'kind' : string,
+  'team_id' : [] | [string],
+  'club_id' : [] | [string],
+}
 export interface ClientKey {
   'client_principal' : ClientPrincipal,
   'client_nonce' : bigint,
@@ -823,6 +830,7 @@ export interface Main {
         'Ok' : {
           'page' : MessagePage,
           'pins' : [] | [Array<PinnedMessage>],
+          'sender_audience' : [] | [ChatSenderAudience],
           'polls' : Array<PollResults>,
           'reactions' : Array<Reaction>,
         }
