@@ -42,6 +42,12 @@ export async function timeChatOperation<T>(operation: string, mode: string, run:
     }
   }
 }
+
+/** Scope-free snapshot for an app admin to copy from a signed native build. */
+export function chatOpeningTimings(): ChatOperationTiming[] {
+  return operations.map(entry => ({ ...entry }));
+}
+
 const traces = new Map<string, Trace>();
 const openedThisSession = new Set<string>();
 
