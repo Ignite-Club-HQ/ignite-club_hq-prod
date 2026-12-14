@@ -73,10 +73,11 @@ async function installRelay(ctx: FeatureBackendContext, kind: 'thread' | 'dm', g
   });
   const copy = vi.fn().mockRejectedValue(new Error('Unexpected portable account key read'));
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: { read_thread_encryption_epoch: epoch } });
+  const verification = vi.fn(() => ({ Ok: publicBytes }));
   mock.pii.mockResolvedValue({ canisterId: relay, actor: {
-    get_thread_vetkey_public_key: () => ({ Ok: publicBytes }), get_thread_vetkey: paid, read_thread_key_copy: copy,
+    get_thread_vetkey_public_key: verification, get_thread_vetkey: paid, read_thread_key_copy: copy,
   } });
-  return { authority, input, verified, publicKey: DerivedPublicKey.deserialize(publicBytes), paid, copy };
+  return { authority, input, verified, publicKey: DerivedPublicKey.deserialize(publicBytes), paid, copy, verification };
 }
 
 function pendingRows(environment: string) {
@@ -121,7 +122,7 @@ it.each([
     vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
   }
   const reader = await fixture(inventory, account, group);
-  const { authority, paid, copy } = await installRelay(reader, 'thread');
+  const { authority, paid, copy, verification } = await installRelay(reader, 'thread');
   let thread = await import('./threadEncryption');
   const binding = { conversation: scopeId, author: reader.identity.getPrincipal(), key: 'fixture-message' };
   const body = await thread.encryptThreadText(reader, authority, binding, 'Fixture thread history');
@@ -138,6 +139,7 @@ it.each([
     expect(await thread.decryptThreadText(fresh, authority, binding, body)).toBe('Fixture thread history');
   }
   expect(epoch).toHaveBeenCalledTimes(4);
+  expect(verification).toHaveBeenCalledOnce();
   expect(paid).toHaveBeenCalledOnce();
   expect(copy).not.toHaveBeenCalled();
   vi.resetModules();
@@ -316,6 +318,13 @@ it('authorizes a saved thread key while its public verifier is still loading', a
   expect(unlocked).toBe(false);
   admit();
   expect((await opening)?.serialize()).toEqual(verified.serialize());
+  await vi.waitFor(() => {
+    const vault = JSON.parse(localStorage.getItem('ignite.opencloud-dev.device-chat-keys.v1.wraps') ?? '{}');
+    expect(vault.rows?.[0]?.wrap).toHaveLength(232);
+  });
+  verification.mockClear();
+  expect((await cache.restore('thread', input, verification, async () => {}))?.serialize()).toEqual(verified.serialize());
+  expect(verification).not.toHaveBeenCalled();
   expect(paid).not.toHaveBeenCalled();
 
   await expect(cache.restore('thread', input, async () => publicKey, async () => {
@@ -393,6 +402,7 @@ it.each([['ios', dev, 0], ['android', dev, 0], ['ios', prod, 0], ['android', pro
   const copies = new Map<string, Uint8Array>();
   const copySlot = (accountId: string, id: string, generation: bigint) => JSON.stringify([accountId, id, String(generation)]);
   let allowed = true;
+  let delayNextRecoveryCopy = true;
   const threadDerivation = vi.fn();
   const accountDerivation = vi.fn();
   const readCopy = vi.fn();
@@ -418,6 +428,10 @@ it.each([['ios', dev, 0], ['android', dev, 0], ['ios', prod, 0], ['android', pro
         readCopy(caller, id, generation);
         const value = copies.get(copySlot(caller, id, generation));
         if (value && !member()) return { Err: 'Current membership required' };
+        if (value && delayNextRecoveryCopy) {
+          delayNextRecoveryCopy = false;
+          await new Promise(resolve => setTimeout(resolve, 1_750));
+        }
         return { Ok: value ? [value] : [] };
       },
       save_thread_key_copy: (_authority: Principal, id: string, generation: bigint, value: Uint8Array) => {
