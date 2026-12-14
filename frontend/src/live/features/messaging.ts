@@ -1839,6 +1839,30 @@ function toLiveGroupSummary(raw: {
   };
 }
 
+/** The personal group directory and its already-authorized latest rows. */
+export async function readLiveGroupInbox(ctx: FeatureBackendContext, clubId: string) {
+  if (!isAutomaticProdTarget(ctx.target) && !isAutomaticDevTarget(ctx.target)) return null;
+  const active = capturePrivateProfileSession();
+  const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
+  try {
+    const [rows] = await unwrapCandid(actor.read_account_group_inbox(clubId), "Read group inbox");
+    active();
+    if (!rows) return null;
+    return rows.map(([group, [message]]) => {
+      if (group.club_id[0] !== clubId || !group.is_member || group.team_id.length || group.kind !== "group" ||
+          group.conversation_id === clubId || (message && message.conversation_id !== group.conversation_id)) {
+        throw new Error("Invalid group inbox scope");
+      }
+      if (message) noteSeenLatest(message.conversation_id, message.sequence, ctx);
+      return { row: toLiveGroupSummary(group), preview: message ? formatInboxPreview(ctx, message, active) : undefined };
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/has no (?:query |update |)method|IC0536|IC0504|is not a function/i.test(message)) return null;
+    throw error;
+  }
+}
+
 /** Groups (team/club/competition chats) scoped to a club — the canister counterpart of the `chat_groups` by-club read. */
 export async function listLiveGroupsByClub(ctx: FeatureBackendContext, clubId: string) {
   const raw = await batched(

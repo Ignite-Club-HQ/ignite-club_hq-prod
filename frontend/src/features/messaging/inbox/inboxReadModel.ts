@@ -20,6 +20,7 @@ export interface InboxPreviewMessage {
   is_announcement?: boolean;
   encrypted_preview_loading?: boolean;
   encrypted_thread_preview?: ThreadPreviewRef;
+  wireVersion?: string;
 }
 
 export interface InboxConversation {

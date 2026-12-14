@@ -1,4 +1,6 @@
 import { useStickyList } from "@/hooks/useStickyList";
+import { useNativeInboxRestore } from "@/features/messaging/inbox/useNativeInboxRestore";
+import { isSharedInboxType } from "@/features/messaging/inbox/nativeInboxSnapshot";
 import { useStableInboxReadModel } from "@/hooks/useStableInboxReadModel";
 import { useStableVisibleList } from "@/hooks/useStableVisibleList";
 import { useReadingPosition } from "@/hooks/useReadingPosition";
@@ -190,7 +192,7 @@ export default function MessagesPage() {
   const typeFilter = normalizeInboxTypeFilter(typeFilterRaw);
   const [showAllOps, setShowAllOps] = useState(false);
   const [showClubFilterDrawer, setShowClubFilterDrawer] = useState(false);
-  const { activeClubFilter, activeClubTeamIds } = useClubTheme();
+  const { activeClubFilter, activeClubTeamIds, isThemeReady } = useClubTheme();
 
   // Effective club filter: use theme filter if active, otherwise use local filter
   const effectiveClubFilter = activeClubFilter || (localClubFilter !== "all" ? localClubFilter : null);
@@ -288,7 +290,7 @@ export default function MessagesPage() {
     }
   }, [location.search, location.pathname, navigate, hasAICatchUpClub]);
 
-  const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isError: clubAdminError } = useQuery({
+  const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isFetching: clubAdminFetching, isError: clubAdminError } = useQuery({
     ...inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab),
     enabled: !!user && initialized,
     refetchInterval: 30_000,
@@ -1553,8 +1555,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
   }, [hasRevealedStableInbox, user?.id]);
 
-  const showSkeletonLoading = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
-  const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
+  const waitingForFullInbox = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
 
   // Finish the complete inbox before warming unopened transcripts.
   useEffect(() => {
@@ -1910,15 +1911,46 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // model once the complete ordering/source set is settled; a settled empty
   // model remains authoritative, so real deletions and permission removals
   // are never retained indefinitely.
-  const settledInbox = useStableInboxReadModel(freshUnifiedConversations, {
-    authoritative: !isOnline || (
-      (!coherentIcpInbox || !icpInboxBlocked) &&
-      sortSourcesSettled &&
-      !isAppAdminFetching &&
-      !isCommitteeMemberFetching &&
-      !userAllRolesFetching &&
-      !userLeagueIdsFetching
-    ),
+  const authoritativeInbox = !isOnline || (
+    (!coherentIcpInbox || !icpInboxBlocked) &&
+    sortSourcesSettled &&
+    !isAppAdminFetching &&
+    !isCommitteeMemberFetching &&
+    !userAllRolesFetching &&
+    !userLeagueIdsFetching
+  );
+  const snapshotClubs = useMemo(() => {
+    const clubs = new Map<string, string>();
+    for (const club of filteredClubs) clubs.set(`club-${club.id}`, club.id);
+    for (const team of filteredTeams) {
+      const clubId = team.clubs?.id;
+      if (clubId) clubs.set(`team-${team.id}`, clubId);
+    }
+    for (const group of filteredChatGroups) {
+      if (group.club_id) clubs.set(`group-${group.id}`, group.club_id);
+    }
+    return clubs;
+  }, [filteredClubs, filteredTeams, filteredChatGroups]);
+  const snapshot = useNativeInboxRestore({
+    account: user?.id, filter: effectiveClubFilter,
+    enabled: coherentIcpInbox && initialized && isOnline && !query,
+    awaitingFresh: waitingForFullInbox,
+    authoritative: authoritativeInbox && isThemeReady && !inboxSourceError && !clubAdminFetching,
+    rows: freshUnifiedConversations, clubByConversation: snapshotClubs,
+  });
+  // DMs, admin threads and the other independent sources use their existing
+  // live name and access checks. Release the combined list all at once.
+  const restoredInbox = snapshot && isThemeReady && dmFetched && !dmPlaceholder && !dmError && !dmFetching &&
+    clubAdminFetched && !clubAdminError && !clubAdminFetching &&
+    (snapshot.completeTypes.includes("team") || (teamsFetched && !teamsError && !teamsFetching)) &&
+    (snapshot.completeTypes.includes("club") || (memberClubsFetched && !memberClubsError && !memberClubsFetching)) &&
+    (snapshot.completeTypes.includes("group") || (chatGroupsFetched && !chatGroupsError && !chatGroupsFetching))
+    ? [...snapshot.rows, ...freshUnifiedConversations.filter(row => !isSharedInboxType(row.type) || !snapshot.completeTypes.includes(row.type))]
+    : undefined;
+  const showSkeletonLoading = waitingForFullInbox && !restoredInbox;
+  const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
+  const settledInbox = useStableInboxReadModel(restoredInbox ?? freshUnifiedConversations, {
+    authoritative: authoritativeInbox,
     resetKey: user?.id
       ? JSON.stringify([user.id, mailbox, effectiveClubFilter, query])
       : null,
@@ -1942,7 +1974,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
   useInboxOpenLatency({
     userId: user?.id,
-    hasCachedData: !!cachedData,
+    hasCachedData: !!cachedData || !!restoredInbox,
     hasRows: !showSkeletonLoading && unifiedConversations.length > 0,
     sourceQueriesFetched: !showSkeletonLoading && teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched &&
       (coherentIcpInbox ? clubAdminFetched : latestBroadcastFetched),
@@ -2033,7 +2065,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
 
 
   const hasNoResults = query && unifiedConversations.length === 0;
-  const hasNoMessages = !displayTeams?.length && !displayMemberClubs?.length && displayChatGroups.length === 0 && !unifiedConversations.some(row => row.type === "dm");
+  const hasNoMessages = !restoredInbox && !displayTeams?.length && !displayMemberClubs?.length && displayChatGroups.length === 0 && !unifiedConversations.some(row => row.type === "dm");
 
   // If a specific club is in scope (active club theme or local filter), use that
   // club's Pro status — otherwise fall back to the global "any Pro" check. This
