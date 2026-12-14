@@ -104,7 +104,7 @@ function ConversationRowImpl({
     const userId = user.id;
     if (item.type === "team") {
       void import("@/features/messaging/thread/icpTeamThreadPage")
-        .then(({ prefetchIcpTeamThreads }) => prefetchIcpTeamThreads(queryClient, userId, [{ id: item.id }], 1))
+        .then(({ prefetchIcpTeamThreads }) => prefetchIcpTeamThreads(queryClient, [{ id: item.id }], 1))
         .catch(() => undefined);
       return;
     }

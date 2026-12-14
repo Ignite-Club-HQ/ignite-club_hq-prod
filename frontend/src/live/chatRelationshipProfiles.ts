@@ -142,12 +142,12 @@ export async function readChatRelationshipProfiles(
   }
   // Identity/PII authorize at most 25 names per call. Keep one opening/closing
   // chat lease around the bounded batches rather than repeat discovery per name.
-  const profiles: Awaited<ReturnType<typeof readRelationshipProfiles>> = [];
+  const requests: ReturnType<typeof readRelationshipProfiles>[] = [];
   for (let index = 0; index < ids.length; index += 25) {
-    active();
-    profiles.push(...await readChatClubProfiles(owner, ids.slice(index, index + 25), relationship, signal));
-    active();
+    requests.push(readChatClubProfiles(owner, ids.slice(index, index + 25), relationship, signal));
   }
+  const profiles = (await Promise.all(requests)).flat();
+  active();
   await confirmResource();
   const closing = await getLiveGroupMetadata(owner, conversationId);
   active();
