@@ -364,6 +364,25 @@ it.each(['ios', 'android'])('keeps a failed public verification read from spendi
   expect(derive).toHaveBeenCalledTimes(2); // Only one additional paid key on the cold device.
 });
 
+it('allows a portable recovery read to finish after the device vault deadline', async () => {
+  const { withinChatVaultBudget, withinPortableChatKeyBudget } = await import('./nativeChatKeyVault');
+  vi.useFakeTimers();
+  try {
+    const slowRead = new Promise<string>(resolve => setTimeout(() => resolve('copy'), 1_750));
+    const device = withinChatVaultBudget(slowRead);
+    const portable = withinPortableChatKeyBudget(slowRead);
+    await vi.advanceTimersByTimeAsync(1_750);
+    await expect(device).resolves.toBeUndefined();
+    await expect(portable).resolves.toBe('copy');
+
+    const unavailable = withinPortableChatKeyBudget(new Promise<never>(() => {}));
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(unavailable).resolves.toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
   mock.platform = platform;
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
@@ -374,7 +393,6 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   const copies = new Map<string, Uint8Array>();
   const copySlot = (accountId: string, id: string, generation: bigint) => JSON.stringify([accountId, id, String(generation)]);
   let allowed = true;
-  let delayNextRecoveryCopy = true;
   const threadDerivation = vi.fn();
   const accountDerivation = vi.fn();
   const readCopy = vi.fn();
@@ -398,10 +416,6 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
         readCopy(caller, id, generation);
         const value = copies.get(copySlot(caller, id, generation));
         if (value && !member()) return { Err: 'Current membership required' };
-        if (value && delayNextRecoveryCopy) {
-          delayNextRecoveryCopy = false;
-          await new Promise(resolve => setTimeout(resolve, 1_750));
-        }
         return { Ok: value ? [value] : [] };
       },
       save_thread_key_copy: (_authority: Principal, id: string, generation: bigint, value: Uint8Array) => {
