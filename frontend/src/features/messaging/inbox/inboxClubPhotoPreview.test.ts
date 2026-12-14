@@ -33,7 +33,7 @@ describe("ICP club photo previews", () => {
     vi.clearAllMocks();
     mocks.roles.mockResolvedValue([{ club: ["giddy-goat"] }]);
     mocks.clubs.mockResolvedValue([{ id: "giddy-goat", name: "Giddy Goat", logo_url: [], deleted_at_ms: [] }]);
-    mocks.latest.mockResolvedValue({ message: { body: "", created_at_ms: 1791875820000n,
+    mocks.latest.mockResolvedValue({ message: { id: "photo-message", sequence: 1n, body: "", created_at_ms: 1791875820000n,
       sender: { toText: () => "sender" }, attachment: [{ kind: "image", url: ["photo-url"], ref_id: "photo-ref" }],
     } });
     mocks.profiles.mockResolvedValue([{ account_id: "sender", display_name: "Paul Cranwell" }]);
@@ -42,7 +42,7 @@ describe("ICP club photo previews", () => {
     const result = await fetchMemberClubsWithMessages(client, "me", true);
     expect(mocks.latest).toHaveBeenCalledWith(expect.anything(), "giddy-goat");
     expect(result.latestMessages["giddy-goat"]).toEqual({
-      text: "", author: "Paul Cranwell", image_url: "photo-url", created_at: new Date(1791875820000).toISOString(),
+      text: "", author: "Paul Cranwell", image_url: "photo-url", wireVersion: '["photo-message","1","0"]', created_at: new Date(1791875820000).toISOString(),
     });
     expect(client.from).not.toHaveBeenCalled();
   });

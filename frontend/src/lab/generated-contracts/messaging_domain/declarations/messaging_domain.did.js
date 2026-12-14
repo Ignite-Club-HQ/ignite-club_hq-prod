@@ -1130,7 +1130,38 @@ export const idlFactory = ({ IDL }) => {
         [UserMessagingSettings],
         [],
       ),
+    'read_account_group_inbox' : IDL.Func(
+        [IDL.Text],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Opt(IDL.Vec(IDL.Tuple(GroupSummary, IDL.Opt(Message)))),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'read_account_has_blocked' : IDL.Func([IDL.Principal], [IDL.Bool], []),
+    'read_account_inbox_snapshot_versions' : IDL.Func(
+        [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text, IDL.Text))],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(
+              IDL.Tuple(
+                IDL.Text,
+                IDL.Opt(
+                  IDL.Record({
+                    'id' : IDL.Text,
+                    'edited_at_ms' : IDL.Opt(IDL.Nat64),
+                    'sequence' : IDL.Nat64,
+                  })
+                ),
+              )
+            ),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'read_account_is_competition_admin' : IDL.Func([IDL.Text], [IDL.Bool], []),
     'read_account_latest_inbox_messages' : IDL.Func(
         [IDL.Vec(IDL.Text)],

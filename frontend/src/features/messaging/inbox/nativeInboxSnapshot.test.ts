@@ -1,0 +1,124 @@
+import { webcrypto } from "node:crypto";
+import { beforeEach, expect, it, vi } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { FeatureBackendContext } from "@/live/featureRouter";
+
+const fake = vi.hoisted(() => ({ values: new Map<string, unknown>(), verify: vi.fn(), native: true }));
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { isNativePlatform: () => fake.native, getPlatform: () => "android" },
+}));
+vi.mock("@aparajita/capacitor-secure-storage", () => ({
+  KeychainAccess: { whenPasscodeSetThisDeviceOnly: 4 },
+  SecureStorage: {
+    get: async (key: string) => fake.values.get(key),
+    set: async (key: string, value: unknown) => { fake.values.set(key, value); },
+    remove: async (key: string) => { fake.values.delete(key); },
+  },
+}));
+vi.mock("@/live/contentRouting", () => ({
+  readContentInScope: async (context: unknown, _feature: unknown, _scope: unknown, run: (ctx: unknown) => unknown) => run(context),
+}));
+vi.mock("@/live/domains", () => ({
+  connectLiveMessagingDomain: async () => ({ actor: { read_account_inbox_snapshot_versions: fake.verify } }),
+}));
+
+vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => ctx.identity }));
+vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ctx.target }));
+vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => true }));
+
+import { retirePrivateProfileSession } from "@/live/privateProfileSession";
+import { useNativeInboxRestore } from "./useNativeInboxRestore";
+import { authorizeInboxSnapshot, inboxSnapshotOwner } from "./nativeInboxSnapshotAuthority";
+import { restoreNativeInbox, saveNativeInbox, type SavedInboxRow } from "./nativeInboxSnapshot";
+
+const scope = "ignite.opencloud-dev.inbox-snapshot.v1";
+const row: SavedInboxRow = {
+  clubId: "club",
+  version: '["m","1","0"]',
+  row: {
+    id: "team", key: "team-team", type: "team", link: "/messages/team", name: "Personal team",
+    unreadCount: 0, isMuted: false, lastActivity: "2026-12-14",
+    lastMessage: { text: "Private latest message", author: "A real person", created_at: "2026-12-14" },
+  },
+};
+const snapshot = { rows: [row], completeTypes: ["team"] as ["team"] };
+const ctx = {
+  identity: { getPrincipal: () => ({ toText: () => "viewer" }) },
+  target: { host: "https://test.invalid", canisterIds: { identity_access: "identity", messaging_domain: "messages" } },
+} as unknown as FeatureBackendContext;
+
+beforeEach(() => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-dev");
+  fake.native = true;
+  fake.values.clear();
+  fake.verify.mockReset();
+  localStorage.clear();
+});
+
+it("persists encrypted bytes and binds restore to the native account and exact club filter", async () => {
+  await saveNativeInbox("viewer", "club", snapshot);
+  const saved = localStorage.getItem(scope);
+  expect(saved).toBeTruthy();
+  expect(saved).not.toContain(row.row.lastMessage!.text);
+  expect(saved).not.toContain(row.row.name);
+  expect((await restoreNativeInbox("viewer", "club"))?.rows).toEqual([row]);
+  expect(await restoreNativeInbox("another-account", "club")).toBeUndefined();
+  expect(await restoreNativeInbox("viewer", null)).toBeUndefined();
+
+  fake.native = false;
+  expect(await restoreNativeInbox("viewer", "club")).toBeUndefined();
+});
+
+it("rejects modified or expired records", async () => {
+  const now = vi.spyOn(Date, "now");
+  try {
+    await saveNativeInbox("viewer", null, snapshot);
+    const envelope = localStorage.getItem(scope)!;
+    now.mockReturnValue(Date.now() + 180_001);
+    expect(await restoreNativeInbox("viewer", null)).toBeUndefined();
+    now.mockRestore();
+    localStorage.setItem(scope, (envelope[0] === "A" ? "B" : "A") + envelope.slice(1));
+    expect(await restoreNativeInbox("viewer", null)).toBeUndefined();
+  } finally { now.mockRestore(); }
+});
+
+it("retires the device snapshot on sign-out", async () => {
+  await saveNativeInbox("viewer", null, snapshot);
+  retirePrivateProfileSession();
+  expect(localStorage.getItem(scope)).toBeNull();
+  expect(await restoreNativeInbox("viewer", null)).toBeUndefined();
+  await vi.waitFor(() => expect(fake.values.has(`${scope}.key`)).toBe(false));
+});
+
+it("accepts only a current authorized preview, including an exact empty chat", async () => {
+  const message = { id: "m", sequence: 1n, edited_at_ms: [] };
+  fake.verify.mockResolvedValueOnce({ Ok: [["team", [message]]] });
+  expect(await authorizeInboxSnapshot(ctx, [row])).toBe(true);
+  expect(fake.verify).toHaveBeenCalledWith([["team", "club", "team"]]);
+
+  fake.verify.mockResolvedValueOnce({ Ok: [["team", [{ ...message, edited_at_ms: [123n] }]]] });
+  expect(await authorizeInboxSnapshot(ctx, [row])).toBe(false);
+  fake.verify.mockResolvedValueOnce({ Ok: [] });
+  expect(await authorizeInboxSnapshot(ctx, [row])).toBe(false);
+  fake.verify.mockResolvedValueOnce({ Ok: [["team", []]] });
+  expect(await authorizeInboxSnapshot(ctx, [{ ...row, version: null }])).toBe(true);
+});
+
+it("withholds the restored inbox until access is verified and retires it when the account changes", async () => {
+  await saveNativeInbox(inboxSnapshotOwner(ctx), null, snapshot);
+  let finish!: (value: unknown) => void;
+  fake.verify.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const empty: SavedInboxRow["row"][] = [];
+  const clubs = new Map<string, string>();
+  const { result, rerender } = renderHook(({ account }) => useNativeInboxRestore({
+    account, filter: null, enabled: true, awaitingFresh: true, authoritative: false, rows: empty, clubByConversation: clubs,
+  }), { initialProps: { account: "viewer" } });
+
+  await waitFor(() => expect(fake.verify).toHaveBeenCalledOnce());
+  expect(result.current).toBeUndefined();
+  await act(async () => finish({ Ok: [["team", [{ id: "m", sequence: 1n, edited_at_ms: [] }]]] }));
+  await waitFor(() => expect(result.current?.rows).toEqual([row.row]));
+  rerender({ account: "another-viewer" });
+  expect(result.current).toBeUndefined();
+});
