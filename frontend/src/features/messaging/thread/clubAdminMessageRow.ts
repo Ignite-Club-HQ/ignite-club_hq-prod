@@ -43,6 +43,31 @@ export function clubAdminLiveRow(
   };
 }
 
+type LiveReaction = { message_id: string; user: { toText(): string }; emoji: string };
+
+/** Publish the complete authorized page before waiting for optional reactions. */
+export async function mapLiveClubAdminPage(
+  rows: readonly LiveMessage[],
+  readReactions: () => Promise<readonly LiveReaction[]>,
+  onReady?: (messages: ClubAdminMessage[]) => void,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  if (rows.length === 0) return [];
+  const textById = new Map(rows.map(row => [row.id, row.body]));
+  onReady?.(rows.map(row => clubAdminLiveRow(row, textById)));
+  const reactions = await readReactions().catch(() => []);
+  signal?.throwIfAborted();
+  const byMessage = new Map<string, NonNullable<ClubAdminMessage["reactions"]>>();
+  for (const reaction of reactions) {
+    const userId = reaction.user.toText();
+    const list = byMessage.get(reaction.message_id) ?? [];
+    list.push({ id: `${reaction.message_id}:${userId}:${reaction.emoji}`, user_id: userId, reaction_type: reaction.emoji });
+    byMessage.set(reaction.message_id, list);
+  }
+  return rows.map(row => clubAdminLiveRow(row, textById, byMessage.get(row.id)));
+}
+
 export function clubAdminDate(value: unknown): Date | null {
   if (typeof value !== "string") return null;
   const date = new Date(value);

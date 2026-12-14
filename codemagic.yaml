@@ -170,6 +170,8 @@ workflows:
       groups:
         - android_signing
         - supabase_prod
+      vars:
+        IGNITE_PROD_PUBLICATION_TARGET: opencloud
     scripts:
       - name: Require successful production promotions for this commit
         script: node scripts/prod-publication-gate.mjs
@@ -487,6 +489,7 @@ workflows:
       groups:
         - supabase_prod
       vars:
+        IGNITE_PROD_PUBLICATION_TARGET: opencloud
         # Capacitor 8 scaffolds iOS with Swift Package Manager — no workspace.
         XCODE_PROJECT: App.xcodeproj
         XCODE_SCHEME: App
