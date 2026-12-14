@@ -6544,7 +6544,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   public shared ({ caller }) func read_account_open_conversation(conversation_id : Text, limit : Nat16) : async {
-    #Ok : { page : Types.MessagePage; reactions : [Types.Reaction]; pins : ?[Types.PinnedMessage]; polls : [Types.PollResults] };
+    #Ok : { page : Types.MessagePage; reactions : [Types.Reaction]; pins : ?[Types.PinnedMessage]; polls : [Types.PollResults]; sender_audience : ?Types.ChatSenderAudience };
     #Err : Text;
   } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
@@ -6610,7 +6610,24 @@ persistent actor class Main(governorInit : Principal) = this {
       })
     };
     let next_seq = if (List.size(newest) > limit_n) oldest else null;
+    // Use the already authorized conversation only for club-backed name routing.
+    let sender_audience : ?Types.ChatSenderAudience = switch (getGroupMetadataForRead(conversation_id)) {
+      case (?meta) {
+        if (not meta.deleted and meta.club_id != null and
+            (meta.kind == "team" or meta.kind == "club" or meta.kind == "group" or meta.kind == "club_admin")) {
+          ?{
+            conversation_id = meta.conversation_id;
+            kind = meta.kind;
+            club_id = meta.club_id;
+            team_id = meta.team_id;
+            members = meta.members;
+          }
+        } else null
+      };
+      case null { null };
+    };
     #Ok({
+      sender_audience;
       page = { messages = page_messages; next_sequence = next_seq; latest_sequence = latest };
       reactions = List.toArray(page_reactions);
       pins;
