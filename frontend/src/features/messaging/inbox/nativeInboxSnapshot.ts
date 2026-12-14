@@ -1,0 +1,103 @@
+import type { InboxConversation } from "./inboxReadModel";
+import { nativeInboxVaultScope, serializeChatVault, withinChatVaultBudget } from "@/live/nativeChatKeyVault";
+import { capturePrivateProfileSession } from "@/live/privateProfileSession";
+
+export const sharedInboxTypes = ["club", "team", "group"] as const;
+export type SharedInboxType = (typeof sharedInboxTypes)[number];
+export type SavedInboxRow = {
+  clubId: string;
+  version: string | null;
+  row: InboxConversation & { type: SharedInboxType };
+};
+export type SavedInboxRows = { rows: SavedInboxRow[]; completeTypes: SharedInboxType[] };
+export type SavedInbox = SavedInboxRows & { timestamp: number };
+
+export function inboxSnapshotIsFresh(timestamp: number, now = Date.now()): boolean {
+  const age = now - timestamp;
+  return Number.isFinite(age) && age >= 0 && age <= 3 * 60_000;
+}
+const maxBytes = 192_000;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const base64 = (bytes: Uint8Array) => {
+  let value = "";
+  for (let index = 0; index < bytes.length; index += 8_192) {
+    value += String.fromCharCode(...bytes.subarray(index, index + 8_192));
+  }
+  return btoa(value);
+};
+const unbase64 = (value: string) => Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
+
+async function deviceKey(vault: string, owner: string, create: boolean, active: () => void) {
+  const { SecureStorage, KeychainAccess } = await import("@aparajita/capacitor-secure-storage");
+  const saved = await SecureStorage.get(vault, false, false);
+  active();
+  const existing = saved && typeof saved === "object" && "owner" in saved && saved.owner === owner &&
+    "key" in saved && typeof saved.key === "string" ? unbase64(saved.key) : undefined;
+  if (!existing && !create) return;
+  const raw = existing ?? crypto.getRandomValues(new Uint8Array(32));
+  try {
+    if (raw.length !== 32) return;
+    if (!existing) {
+      await SecureStorage.set(vault, { owner, key: base64(raw) }, false, false, KeychainAccess.whenPasscodeSetThisDeviceOnly);
+    }
+    active();
+    return await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
+  } finally { raw.fill(0); }
+}
+
+export function isSharedInboxType(type: string): type is SharedInboxType {
+  return type === "club" || type === "team" || type === "group";
+}
+
+export async function restoreNativeInbox(owner: string, filter: string | null): Promise<SavedInbox | undefined> {
+  const scope = nativeInboxVaultScope();
+  if (!scope) return;
+  const active = capturePrivateProfileSession();
+  try {
+    const value = localStorage.getItem(scope.storage);
+    if (!value || value.length > maxBytes * 2) return;
+    const key = await withinChatVaultBudget(serializeChatVault(() => deviceKey(scope.vault, owner, false, active)));
+    if (!key) return;
+    const bytes = unbase64(value);
+    const clear = new Uint8Array(await crypto.subtle.decrypt({
+      name: "AES-GCM",
+      iv: bytes.subarray(0, 12),
+      additionalData: encoder.encode(JSON.stringify([scope.storage, owner, filter])),
+    }, key, bytes.subarray(12)));
+    try {
+      active();
+      const result: SavedInbox = JSON.parse(decoder.decode(clear));
+      if (!inboxSnapshotIsFresh(result.timestamp) || !Array.isArray(result.rows) ||
+          !result.rows.length || result.rows.length > 100) return;
+      if (!Array.isArray(result.completeTypes) || !result.completeTypes.every(isSharedInboxType)) return;
+      if (!result.rows.every(({ row, clubId, version }) => isSharedInboxType(row?.type) && result.completeTypes.includes(row.type) && !!row.id &&
+          typeof clubId === "string" && !!clubId && (version === null || typeof version === "string"))) return;
+      return result;
+    } finally { clear.fill(0); }
+  } catch { return; }
+}
+
+export async function saveNativeInbox(owner: string, filter: string | null, data: SavedInboxRows): Promise<void> {
+  const scope = nativeInboxVaultScope();
+  if (!scope || !data.rows.length || data.rows.length > 100) return;
+  const active = capturePrivateProfileSession();
+  await serializeChatVault(async () => {
+    active();
+    const clear = encoder.encode(JSON.stringify({ timestamp: Date.now(), ...data }));
+    try {
+      if (clear.length > maxBytes) return;
+      const key = await deviceKey(scope.vault, owner, true, active);
+      if (!key) return;
+      const iv = crypto.getRandomValues(new Uint8Array(12));
+      const ciphertext = await crypto.subtle.encrypt({
+        name: "AES-GCM", iv, additionalData: encoder.encode(JSON.stringify([scope.storage, owner, filter])),
+      }, key, clear);
+      active();
+      const envelope = new Uint8Array(iv.length + ciphertext.byteLength);
+      envelope.set(iv);
+      envelope.set(new Uint8Array(ciphertext), iv.length);
+      localStorage.setItem(scope.storage, base64(envelope));
+    } finally { clear.fill(0); }
+  }).catch(() => undefined);
+}

@@ -120,6 +120,13 @@ try{
   assert.deepEqual(ok(await as(chat,twoTeams).read_account_group_inbox(clubId)),[[]],
     'a member of the club outside the group cannot see the group or its preview');
   await assert.rejects(() => as(chat,outsider).read_account_group_inbox(clubId),/membership|club|access/i);
+  const stamps = ok(await as(chat,u10Only).read_account_inbox_snapshot_versions([[group.conversation_id,clubId,'group']]));
+  assert.deepEqual(stamps,[[group.conversation_id,[{id:groupMessage.id,sequence:groupMessage.sequence,edited_at_ms:[]}]]],
+    'snapshot checks return the current revision without any message text');
+  assert.deepEqual(ok(await as(chat,twoTeams).read_account_inbox_snapshot_versions([[group.conversation_id,clubId,'group']])),[],
+    'a non-participant cannot validate a private snapshot');
+  assert.deepEqual(ok(await as(chat,u10Only).read_account_inbox_snapshot_versions([[group.conversation_id,'other-club','group']])),[],
+    'a snapshot cannot borrow the authority of a different club');
   const unreadBefore=await as(chat,twoTeams).read_account_my_unread_counts();
   assert.ok(unreadBefore.some(r=>r.conversation_id===deletedId && r.count>0n),
     'protected unread summary includes currently authorized U10');
@@ -286,6 +293,8 @@ try{
   assert.equal(await as(club,owner).read_account_is_club_member(u10Only,clubId),false);
   await assert.rejects(() => as(chat,u10Only).read_account_group_inbox(clubId),/membership|club|access/i,
     'a revoked club member cannot read their former group inbox');
+  assert.deepEqual(ok(await as(chat,u10Only).read_account_inbox_snapshot_versions([[group.conversation_id,clubId,'group']])),[],
+    'a revoked member cannot reauthorize an inbox snapshot');
   await assert.rejects(()=>as(chat,u10Only).read_account_open_conversation(deletedId,25),
     /Team chat|Conversation|team|access|authority/i);
   assert.ok(!(await as(events,u10Only).read_account_list_events([clubId],[]))

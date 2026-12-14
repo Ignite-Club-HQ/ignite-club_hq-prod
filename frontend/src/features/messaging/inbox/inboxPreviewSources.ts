@@ -16,6 +16,7 @@ import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
 import { listLiveGroupsByClub, readLiveGroupInbox, readLiveInboxMessagePreviews } from "@/live/features/messaging";
 import type { ThreadPreviewRef } from "@/live/threadPreviewMemory";
+import { inboxWireVersion } from "@/live/inboxWireVersion";
 import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
 import { readMembershipInScope } from "@/live/membershipRouting";
@@ -137,6 +138,7 @@ async function fetchIcpLatestMessagesByScope(
     const attachment = message.attachment[0];
     latestMessages[scopeId] = {
       text: message.body.trim(),
+      wireVersion: inboxWireVersion(message),
       author: nameByPrincipal[message.sender.toText()] ?? "",
       created_at: new Date(Number(message.created_at_ms)).toISOString(),
       image_url: attachment?.kind === "image" ? (attachment.url[0] ?? attachment.ref_id) : null,
@@ -175,6 +177,7 @@ type InboxPreview = {
   image_url?: string | null;
   is_announcement?: boolean;
   encrypted_thread_preview?: ThreadPreviewRef;
+  wireVersion?: string;
 };
 
 interface InboxDataClient {
@@ -480,6 +483,7 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
     const att = message.attachment[0];
     latestMessages[id] = {
       text: message.body.trim(),
+      wireVersion: inboxWireVersion(message),
       author: "",
       created_at: new Date(Number(message.created_at_ms)).toISOString(),
       image_url: att?.kind === "image" ? (att.url[0] ?? att.ref_id) : null,
