@@ -1,4 +1,3 @@
-import { timeChatOperation } from "@/lib/chatOpenTrace";
 import { useStickyList } from "@/hooks/useStickyList";
 import { useStableInboxReadModel } from "@/hooks/useStableInboxReadModel";
 import { useStableVisibleList } from "@/hooks/useStableVisibleList";
@@ -98,10 +97,6 @@ import { notificationKeys } from "@/lab/notificationQueryKeys";
 
 import { cacheProfiles, getProfileFromCache, selectCachedProfileById, selectCachedProfilesByIds } from "@/lib/profileCache";
 import {
-  fetchChatGroupsWithMessages,
-  fetchDirectMessageConversations,
-  fetchMemberClubsWithMessages,
-  fetchTeamsWithMessages,
   type InboxClub,
   type InboxTeam,
 } from "@/features/messaging/inbox/inboxPreviewSources";
@@ -112,7 +107,8 @@ import {
   fetchInboxMutedChats,
   fetchInboxSystemMessage,
 } from "@/features/messaging/inbox/inboxRepositories";
-import { clubAdminInboxQueryKey, fetchClubAdminConversations } from "@/components/chat/ClubAdminInboxList";
+import { activateInboxWork } from "@/features/messaging/inbox/inboxDeferredWork";
+import { inboxClubAdminQuery, inboxSourceQueries } from "@/features/messaging/inbox/inboxSourceQueries";
 import { ConversationRow } from "@/components/chat/ConversationRow";
 import { MessagesInboxSections } from "@/pages/MessagesInboxSections";
 import { MessagesPageHeader } from "@/components/chat/MessagesPageHeader";
@@ -198,6 +194,7 @@ export default function MessagesPage() {
 
   // Effective club filter: use theme filter if active, otherwise use local filter
   const effectiveClubFilter = activeClubFilter || (localClubFilter !== "all" ? localClubFilter : null);
+  const inboxQueries = inboxSourceQueries(queryClient, user?.id, useIcpLab);
   const hasLocalFilter = !activeClubFilter && localClubFilter !== "all";
   const readingPosition = useReadingPosition(useIcpLab, JSON.stringify([user?.id, effectiveClubFilter, searchQuery, typeFilter]));
 
@@ -205,6 +202,10 @@ export default function MessagesPage() {
   // borrow Pro access from another club the user belongs to.
   const { hasAICatchUpClub, recapVisible, resolved: aiCatchUpResolved } = useUserHasAnyAICatchUpClub(effectiveClubFilter ?? null);
   const location = useLocation();
+  const isInboxVisible = location.pathname === "/messages";
+  useEffect(() => {
+    if (isInboxVisible && useIcpLab && initialized && user?.id) return activateInboxWork(user.id);
+  }, [initialized, isInboxVisible, useIcpLab, user?.id]);
   // ICP push-notification deep link: the push worker can't tell team/club/
   // DM/group conversations apart, so it links here with ?conversation=<id>
   // (&message=<id>). Resolve the canonical chat route from on-chain
@@ -288,16 +289,10 @@ export default function MessagesPage() {
   }, [location.search, location.pathname, navigate, hasAICatchUpClub]);
 
   const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isError: clubAdminError } = useQuery({
-    queryKey: clubAdminInboxQueryKey(user?.id, effectiveClubFilter),
-    // Includes outgoing member threads and incoming club-admin threads.
+    ...inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab),
     enabled: !!user && initialized,
-    staleTime: 30 * 1000,
-    refetchInterval: 30 * 1000,
-    refetchOnMount: "always",
-    meta: { persist: !(useIcpLab && privateClubNameDisplaysEnabled()) },
-    queryFn: ({ signal }) => useIcpLab
-      ? timeChatOperation("inbox_club_admin", "icp", () => fetchClubAdminConversations(user!.id, effectiveClubFilter, signal))
-      : fetchClubAdminConversations(user!.id, effectiveClubFilter, signal),
+    refetchInterval: 30_000,
+    refetchOnMount: useIcpLab ? true : "always",
   });
 
   // Load cached data for instant display
@@ -423,17 +418,12 @@ export default function MessagesPage() {
   // Fetch member clubs with their latest messages in a single query
 
   const { data: memberClubsWithMessages, isLoading: memberClubsLoading, isFetched: memberClubsFetched, isFetching: memberClubsFetching, isError: memberClubsError } = useQuery({
-    queryKey: ["member-clubs-with-messages", user?.id],
-    retry: 3,
+    ...inboxQueries.clubs,
     refetchOnReconnect: "always",
-    queryFn: () => useIcpLab
-      ? timeChatOperation("inbox_clubs", "icp", () => fetchMemberClubsWithMessages(supabase, user!.id, useIcpLab))
-      : fetchMemberClubsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
     // Warm revisits render instantly from cache; realtime + 30s poll keep
     // previews fresh. Forcing refetch on every mount/focus caused 10-25s
     // freezes when returning to /messages because the N+1 cascade refired.
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -495,14 +485,9 @@ export default function MessagesPage() {
 
   // Fetch teams with their latest messages in a single query for efficiency
   const { data: teamsWithMessages, isLoading: teamsLoading, isFetched: teamsFetched, isFetching: teamsFetching, isError: teamsError } = useQuery({
-    queryKey: ["my-teams-with-messages", user?.id],
-    retry: 3,
+    ...inboxQueries.teams,
     refetchOnReconnect: "always",
-    queryFn: () => useIcpLab
-      ? timeChatOperation("inbox_teams", "icp", () => fetchTeamsWithMessages(supabase, user!.id, useIcpLab))
-      : fetchTeamsWithMessages(supabase, user!.id, useIcpLab),
     enabled: !!user && initialized,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -554,17 +539,12 @@ export default function MessagesPage() {
 
   // Fetch chat groups with their latest messages in a single query
   const { data: chatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
-    queryKey: ["my-chat-groups-with-messages", user?.id],
+    ...inboxQueries.groups,
     refetchOnReconnect: "always",
-    queryFn: () => useIcpLab
-      ? timeChatOperation("inbox_groups", "icp", () => fetchChatGroupsWithMessages(supabase, user!.id))
-      : fetchChatGroupsWithMessages(supabase, user!.id),
     enabled: !!user && initialized,
     // Matches the sibling inbox queries. The 25s REST GET timeout in
     // `supabaseAuthRetry.ts` otherwise surfaces transient RLS-heavy timeouts
     // as hard errors after a single attempt.
-    retry: 3,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -647,26 +627,9 @@ export default function MessagesPage() {
   // Fetch DM conversations
   const { data: dmConversations, isLoading: dmLoading, isFetching: dmFetching, isFetched: dmFetched,
     isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError } = useQuery({
-    queryKey: ["dm-conversations", user?.id],
+    ...inboxQueries.dms,
     refetchOnReconnect: "always",
-    queryFn: () => {
-      // Note: session freshness is handled globally by the auth listener /
-      // supabaseAuthRetry layer. Awaiting ensureFreshSession() here added
-      // 1-3s on cold loads and serialized the DM cascade behind it.
-      const read = () => fetchDirectMessageConversations({
-        client: supabase,
-        userId: user!.id,
-        cachedData,
-        getPreviousConversations: () => queryClient.getQueryData<any[]>(["dm-conversations", user?.id]),
-      });
-      return useIcpLab ? timeChatOperation("inbox_dms", "icp", read) : read();
-    },
-    // Fetch DMs in parallel with everything else; Pro gating happens at
-    // render time. Previously this waited on hasAnyProAccess (3 serial
-    // queries) before even starting, adding 2-5s to cold loads. RLS still
-    // enforces who can read each conversation.
     enabled: !!user && initialized,
-    staleTime: 30_000,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     placeholderData: () => {

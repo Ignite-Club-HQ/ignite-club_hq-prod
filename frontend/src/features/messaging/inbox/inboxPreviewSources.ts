@@ -1,3 +1,4 @@
+import type { DeferInboxWork, InboxWork } from "./inboxDeferredWork";
 import * as fixtureData from "@/lab/fixtureDataLayer";
 import { cacheMessagesPageData, getCachedMessagesPageData } from "@/lib/messagesPageCache";
 import {
@@ -94,25 +95,31 @@ async function readIcpInboxPreviews(
 
 /** Reuse the ciphertext just read for the latest inbox row. Warm one key per
  * chat category so a fresh sign-in never unlocks every conversation. */
-function warmLatestEncryptedPreview(previews: Iterable<LivePreview>) {
+function warmLatestEncryptedPreview(previews: Iterable<LivePreview>, kind: InboxWork, defer?: DeferInboxWork) {
   let latest: LivePreview | undefined;
   for (const row of previews) {
     if (row.unlock && (!latest || latest.message.created_at_ms < row.message.created_at_ms)) latest = row;
   }
-  void latest?.unlock?.().catch(() => undefined);
+  const unlock = latest?.unlock;
+  if (!unlock) return;
+  const warm = () => { void unlock().catch(() => undefined); };
+  if (defer) defer(kind, warm);
+  else warm();
 }
 
 /** Read the newest message for each member club or team from its owning group. */
 async function fetchIcpLatestMessagesByScope(
   ctx: FeatureBackendContext,
   scopes: ReadonlyArray<readonly [scopeId: string, clubId: string]>,
+  kind: "club_preview" | "team_preview",
+  defer?: DeferInboxWork,
 ): Promise<Record<string, InboxPreview>> {
   if (scopes.length === 0) return {};
   // Read known member scopes directly: legacy club chats have inferred kinds,
   // and the recent rail is capped. Message reads enforce canister access.
 
   const latestByScope = await readIcpInboxPreviews(ctx, scopes);
-  warmLatestEncryptedPreview(latestByScope.values());
+  warmLatestEncryptedPreview(latestByScope.values(), kind, defer);
 
   const senderIds = Array.from(new Set(
     Array.from(latestByScope.values()).map(({ message }) => message.sender.toText()),
@@ -181,6 +188,7 @@ export async function fetchMemberClubsWithMessages(
   client: InboxDataClient,
   userId: string,
   useIcpLab: boolean,
+  defer?: DeferInboxWork,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
@@ -200,7 +208,7 @@ export async function fetchMemberClubsWithMessages(
       }));
     const [clubRows, previews] = await Promise.all([
       readInboxClubs(ctx, clubIds),
-      fetchIcpLatestMessagesByScope(ctx, clubIds.map(id => [id, id])),
+      fetchIcpLatestMessagesByScope(ctx, clubIds.map(id => [id, id]), "club_preview", defer),
     ]);
     const clubs = toInboxClubs(clubRows);
     const latestMessages = Object.fromEntries(clubs.flatMap(club => previews[club.id] ? [[club.id, previews[club.id]]] : []));
@@ -274,6 +282,7 @@ export async function fetchTeamsWithMessages(
   client: InboxDataClient,
   userId: string,
   useIcpLab: boolean,
+  defer?: DeferInboxWork,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
@@ -292,7 +301,7 @@ export async function fetchTeamsWithMessages(
       const lists = await settleAll(clubIds.map(clubId => readMembershipInScope(ctx, { clubId },
         scoped => listLiveMembershipTeams(scoped, clubId)))).then(completeValues);
       const rows = lists.flat().filter(team => memberTeamIds.has(team.id) && team.deleted_at_ms?.[0] === undefined);
-      const previews = await fetchIcpLatestMessagesByScope(ctx, rows.map(team => [team.id, team.club_id]));
+      const previews = await fetchIcpLatestMessagesByScope(ctx, rows.map(team => [team.id, team.club_id]), "team_preview", defer);
       return { rows, previews };
     };
     const [allClubs, { rows, previews }] = await Promise.all([readInboxClubs(ctx, clubIds), teamsAndPreviews()]);
@@ -398,7 +407,7 @@ export async function fetchTeamsWithMessages(
  * messaging_domain. Also self-heals the default Coaches / Team Admins / Club
  * Committee chats for clubs the user administers (idempotent, once per session).
  */
-async function fetchIcpChatGroupsWithMessages() {
+async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
   const ctx = await getIcpFeatureBackendContext();
   const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
   const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
@@ -422,13 +431,17 @@ async function fetchIcpChatGroupsWithMessages() {
   const adminClubIds = new Set(roleGrants.filter(g => g.role === "club_admin").map(clubOf));
   const managedClubs = liveClubs.filter(club => adminClubIds.has(club.id));
   if (managedClubs.length > 0) {
-    void import("@/live/defaultClubChats").then(({ ensureLiveDefaultClubChats }) =>
-      Promise.all(managedClubs.map(async club => {
-        const failed = await readContentInScope(ctx, "messaging", { clubId: club.id },
-          scoped => ensureLiveDefaultClubChats(scoped, club.id));
-        if (failed.length) console.warn("[inbox] default club chat upkeep incomplete", { club: club.id, failed });
-      })),
-    ).catch((error: unknown) => console.warn("[inbox] default club chat upkeep failed", error));
+    const upkeep = () => {
+      void import("@/live/defaultClubChats").then(({ ensureLiveDefaultClubChats }) =>
+        Promise.all(managedClubs.map(async club => {
+          const failed = await readContentInScope(ctx, "messaging", { clubId: club.id },
+            scoped => ensureLiveDefaultClubChats(scoped, club.id));
+          if (failed.length) console.warn("[inbox] default club chat upkeep incomplete", { club: club.id, failed });
+        })),
+      ).catch((error: unknown) => console.warn("[inbox] default club chat upkeep failed", error));
+    };
+    if (defer) defer("group_upkeep", upkeep);
+    else upkeep();
   }
   const groups = uniqueGroupSummaries(memberships.flatMap(({ row, clubId }) => {
     const club = clubById.get(clubId);
@@ -459,12 +472,12 @@ async function fetchIcpChatGroupsWithMessages() {
       ...(encrypted_thread_preview && { encrypted_thread_preview }),
     };
   }
-  warmLatestEncryptedPreview(protectedPreviews);
+  warmLatestEncryptedPreview(protectedPreviews, "group_preview", defer);
   return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
 }
 
-export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string) {
-  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages();
+export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork) {
+  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer);
   let accessibleIds: string[] | null = null;
   try {
     if (typeof window === "undefined" || window.localStorage.getItem("msg_accessible_ids_rpc") !== "0") {

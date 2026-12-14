@@ -24,6 +24,7 @@ const GlobalSubMonitorGate = lazyWithRetry(() => import("@/components/pitch/Glob
 const IcpGapFeedback = lazyWithRetry(() => import("@/components/IcpGapFeedback"));
 import TestingIssuesPanel from "@/components/TestingIssuesPanel";
 import PitchBoardResumeRedirect from "@/components/pitch/PitchBoardResumeRedirect";
+import { IcpInboxPrefetcher } from "@/components/IcpInboxPrefetcher";
 import { MessagesBootstrapPrefetcher } from "@/components/MessagesBootstrapPrefetcher";
 import { warmMainRoutes } from "@/lib/routePrefetch";
 
@@ -574,6 +575,7 @@ const App = () => {
             <MessagesBootstrapPrefetcher />
 
             <ClubBackendEnforcement>
+            <IcpInboxPrefetcher />
             <Suspense fallback={<PageLoader />}>
               <RouteErrorBoundary>
               <Routes>
