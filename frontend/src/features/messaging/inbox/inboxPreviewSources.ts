@@ -14,7 +14,7 @@ import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
-import { listLiveGroupsByClub, readLiveInboxMessagePreviews } from "@/live/features/messaging";
+import { listLiveGroupsByClub, readLiveGroupInbox, readLiveInboxMessagePreviews } from "@/live/features/messaging";
 import type { ThreadPreviewRef } from "@/live/threadPreviewMemory";
 import { readClubsInOwnGroups, settleAll } from "@/live/crossGroupClubs";
 import { readContentInScope } from "@/live/contentRouting";
@@ -297,14 +297,18 @@ export async function fetchTeamsWithMessages(
     const clubIds = [...new Set(roleGrants.flatMap(grant => grant.team?.length ? grant.club : []))];
     if (teamIds.length === 0 || clubIds.length === 0) return { teams: [] as InboxTeam[], latestMessages: {} };
     const memberTeamIds = new Set(teamIds);
-    const teamsAndPreviews = async () => {
-      const lists = await settleAll(clubIds.map(clubId => readMembershipInScope(ctx, { clubId },
-        scoped => listLiveMembershipTeams(scoped, clubId)))).then(completeValues);
-      const rows = lists.flat().filter(team => memberTeamIds.has(team.id) && team.deleted_at_ms?.[0] === undefined);
-      const previews = await fetchIcpLatestMessagesByScope(ctx, rows.map(team => [team.id, team.club_id]), "team_preview", defer);
-      return { rows, previews };
-    };
-    const [allClubs, { rows, previews }] = await Promise.all([readInboxClubs(ctx, clubIds), teamsAndPreviews()]);
+    const teamScopes = roleGrants.flatMap(grant => {
+      const [team] = grant.team;
+      const [club] = grant.club;
+      return team && club ? [[team, club] as const] : [];
+    });
+    const [allClubs, lists, previews] = await Promise.all([
+      readInboxClubs(ctx, clubIds),
+      settleAll(clubIds.map(clubId => readMembershipInScope(ctx, { clubId },
+        scoped => listLiveMembershipTeams(scoped, clubId)))).then(completeValues),
+      fetchIcpLatestMessagesByScope(ctx, teamScopes, "team_preview", defer),
+    ]);
+    const rows = lists.flat().filter(team => memberTeamIds.has(team.id) && team.deleted_at_ms?.[0] === undefined);
     const clubById = new Map((allClubs as any[]).map((club) => [club.id, club]));
     const teams: InboxTeam[] = [];
     for (const team of rows) {
@@ -414,14 +418,24 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
   const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   if (clubIds.length === 0) return { groups: [] as any[], latestMessages: {} as Record<string, InboxPreview> };
   const groupsAndPreviews = async () => {
-    const perClub = await Promise.all(clubIds.map(async clubId => {
-      const rows = await readContentInScope(ctx, "messaging", { clubId }, scoped => listLiveGroupsByClub(scoped, clubId));
-      return rows
-        .filter(row => row.isMember && !row.teamId && row.kind === "group" && row.conversationId !== clubId)
-        .map(row => ({ row, clubId }));
-    }));
-    const memberships = perClub.flat();
-    const previews = await readIcpInboxPreviews(ctx, memberships.map(({ row, clubId }) => [row.conversationId, clubId]));
+    const perClub = await Promise.all(clubIds.map(clubId =>
+      readContentInScope(ctx, "messaging", { clubId }, async scoped => {
+        const bundled = await readLiveGroupInbox(scoped, clubId);
+        if (bundled) return { directory: bundled.map(({ row }) => ({ row, clubId })), bundled, fallback: [] };
+        const rows = await listLiveGroupsByClub(scoped, clubId);
+        const directory = rows
+          .filter(row => row.isMember && !row.teamId && row.kind === "group" && row.conversationId !== clubId)
+          .map(row => ({ row, clubId }));
+        return { directory, bundled: [], fallback: directory.map(({ row }) => [row.conversationId, clubId] as const) };
+      }),
+    ));
+    const memberships = perClub.flatMap(part => part.directory);
+    const previews = await readIcpInboxPreviews(ctx, perClub.flatMap(part => part.fallback));
+    for (const part of perClub) {
+      for (const { row, preview } of part.bundled) {
+        if (preview) previews.set(row.conversationId, preview);
+      }
+    }
     return { memberships, previews };
   };
   // Directory listing and message previews check the caller independently.
