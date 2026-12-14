@@ -855,6 +855,25 @@ type Main =
                    };
      });
    read_account_has_blocked: (user: principal) -> (bool);
+   read_account_inbox_snapshot_versions: (scopes:
+    vec record {
+          text;
+          text;
+          text;
+        }) ->
+    (variant {
+       Err: text;
+       Ok:
+        vec
+         record {
+           text;
+           opt record {
+                 edited_at_ms: opt nat64;
+                 id: text;
+                 sequence: nat64;
+               };
+         };
+     });
    read_account_is_competition_admin: (conversation_id: text) -> (bool);
    read_account_latest_inbox_messages: (conversation_ids: vec text) ->
     (variant {

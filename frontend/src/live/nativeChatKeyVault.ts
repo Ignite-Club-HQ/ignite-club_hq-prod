@@ -37,14 +37,27 @@ export function nativeChatVaultScope() {
   return { environment, wraps: `${prefix}.wraps`, root: `${prefix}.root` };
 }
 
+export function nativeInboxVaultScope() {
+  const chat = nativeChatVaultScope();
+  if (!chat) return;
+  const storage = `ignite.${chat.environment}.inbox-snapshot.v1`;
+  return { storage, vault: `${storage}.key` };
+}
+
 export async function clearNativeChatKeyCache(): Promise<void> {
   cacheGeneration++;
   const current = nativeChatVaultScope();
   if (!current) return;
-  try { localStorage.removeItem(current.wraps); } catch { /* Still clear the device root. */ }
+  const inbox = nativeInboxVaultScope();
+  for (const key of [current.wraps, inbox?.storage]) {
+    try { if (key) localStorage.removeItem(key); } catch { /* Still clear device keys. */ }
+  }
   await withinChatVaultBudget(serializeChatVault(async () => {
     const { SecureStorage } = await import('@aparajita/capacitor-secure-storage');
-    await SecureStorage.remove(current.root, false);
+    await Promise.allSettled([
+      SecureStorage.remove(current.root, false),
+      inbox && SecureStorage.remove(inbox.vault, false),
+    ]);
   }).catch(() => undefined));
 }
 

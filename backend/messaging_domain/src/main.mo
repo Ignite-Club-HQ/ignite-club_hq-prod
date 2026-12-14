@@ -6402,6 +6402,38 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(lease) }
   };
 
+  // Reauthorize a native device snapshot without returning message bodies.
+  public shared ({ caller }) func read_account_inbox_snapshot_versions(scopes : [(Text, Text, Text)]) : async {
+    #Ok : [(Text, ?{ id : Text; sequence : Nat64; edited_at_ms : ?Nat64 })]; #Err : Text
+  } {
+    if (scopes.size() > 20) return #Err("Inbox snapshot batch exceeds 20");
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) return #Err(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        let ids = scopes.map(func((id, _, _)) = id);
+        switch (await* latestInboxPreviewRows(caller, ids)) {
+          case (#Err(reason)) { #Err(reason) };
+          case (#Ok(previews)) {
+            let versions = List.empty<(Text, ?{ id : Text; sequence : Nat64; edited_at_ms : ?Nat64 })>();
+            for ((id, club, kind) in scopes.values()) {
+              if (kind != "club" and kind != "team" and kind != "group") return #Err("Invalid inbox snapshot kind");
+              let ?current = conversations.find(func(c) = c.id == id) else continue;
+              if (current.club_id != club or inferConversationKind(current) != kind) continue;
+              let ?(_, latest) = previews.find(func((conversation, _)) = conversation == id) else continue;
+              let revision = latest.map(func(message) = {
+                id = message.id; sequence = message.sequence; edited_at_ms = message.edited_at_ms
+              });
+              versions.add((id, revision));
+            };
+            #Ok(versions.toArray())
+          };
+        }
+      } finally { removalReceiver.leave(caller) }
+    } finally { privateNameWriterGate.leave(lease) }
+  };
+
   // Only member groups belong in the personal inbox. A larger club uses
   // the existing directory and bounded preview requests without truncating.
   public shared ({ caller }) func read_account_group_inbox(club_id : Text) : async {

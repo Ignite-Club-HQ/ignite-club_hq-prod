@@ -718,6 +718,24 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_account_has_blocked' : ActorMethod<[Principal], boolean>,
+  'read_account_inbox_snapshot_versions' : ActorMethod<
+    [Array<[string, string, string]>],
+    {
+        'Ok' : Array<
+          [
+            string,
+            [] | [
+              {
+                'id' : string,
+                'edited_at_ms' : [] | [bigint],
+                'sequence' : bigint,
+              }
+            ],
+          ]
+        >
+      } |
+      { 'Err' : string }
+  >,
   'read_account_is_competition_admin' : ActorMethod<[string], boolean>,
   'read_account_latest_inbox_messages' : ActorMethod<
     [Array<string>],
