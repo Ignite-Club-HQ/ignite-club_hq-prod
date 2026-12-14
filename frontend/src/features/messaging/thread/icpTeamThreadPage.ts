@@ -8,6 +8,7 @@ import {
   isLiveConversationAbsent,
   listLiveLatestMessagesPage,
   listLiveReactions,
+  warmLiveLatestMessagesPage,
 } from "@/live/features/messaging";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { getCachedTeam } from "@/lib/clubTeamCache";
@@ -120,18 +121,14 @@ export async function fetchIcpTeamLatestPage(queryClient: QueryClient, userId: s
   }, teamThreadScope(teamId, clubId));
 }
 
-/**
- * Background-load the newest page of the inbox's top team chats so opening one
- * shows messages at once. Skips chats already cached; a few at a time so the
- * last of them is not left waiting behind the others.
- */
-export async function prefetchIcpTeamThreads(queryClient: QueryClient, userId: string, teams: ReadonlyArray<{ id: string; clubId?: string | null }>, max = 5) {
-  const queue = teams.slice(0, max).filter(t => !queryClient.getQueryData(["team-messages", t.id]));
-  await runFewAtATime(queue, t => queryClient.prefetchQuery({
-    queryKey: ["team-messages", t.id],
-    queryFn: () => fetchIcpTeamLatestPage(queryClient, userId, t.id, t.clubId),
-    staleTime: 30_000,
-  }));
+/** Warm the protected wire page. The actual open starts names and decryption
+ * together, and a speculative read never pays to unlock a conversation key. */
+export async function prefetchIcpTeamThreads(queryClient: QueryClient, teams: ReadonlyArray<{ id: string; clubId?: string | null }>, max = 5) {
+  const queue = teams.slice(0, max).filter(team => !queryClient.getQueryData(["team-messages", team.id]));
+  await runFewAtATime(queue, team => withFeatureBackend("messaging", {
+    supabase: async () => undefined,
+    icp: ctx => warmLiveLatestMessagesPage(ctx, team.id, ICP_TEAM_MESSAGES_PER_PAGE),
+  }, teamThreadScope(team.id, team.clubId)));
 }
 
 /** Bounded parallel background work; failures are ignored. */

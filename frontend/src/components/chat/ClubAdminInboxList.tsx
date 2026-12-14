@@ -154,35 +154,34 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
       // Club names/logos; drop soft-deleted or inactive clubs (grants survive
       // the tombstone, same as Supabase's orphan user_roles rows).
       const clubById = new Map<string, { name: string; logo: string | null }>();
-      await Promise.all(
-        clubIds.map(async (clubId) => {
-          try {
-            const raw: any = await getLiveClubProfile(ctx, clubId);
-            const profile = Array.isArray(raw) ? raw[0] : raw;
-            if (!profile || profile.is_active === false) return;
-            if (Array.isArray(profile.deleted_at_ms) && profile.deleted_at_ms.length > 0) return;
-            const logo = Array.isArray(profile.logo_url) ? (profile.logo_url[0] ?? null) : null;
-            clubById.set(clubId, { name: profile.name ?? "Club", logo });
-          } catch {
-            // Unknown or inaccessible club — skip.
-          }
-        }),
-      );
-      if (clubById.size === 0) return [];
-
-      // The fan-out context is already scoped to one owning messaging canister.
-      const threadDirectory = (await Promise.all([...clubById.keys()].map(async clubId => {
+      const clubProfilesRead = Promise.all(clubIds.map(async clubId => {
         try {
-          return (await listLiveClubAdminThreads(ctx, clubId)).map(thread => ({ ...thread, clubId }));
-        } catch {
-          return []; // Inaccessible club.
-        }
-      }))).flat();
-      const previews = await readLiveInboxMessagePreviews(ctx, threadDirectory.map(thread => thread.id), { openFromMemory: true });
-      const threads = threadDirectory.flatMap(thread => {
-        const last = previews.get(thread.id)?.message;
-        return last ? [{ ...thread, last }] : [];
-      });
+          const raw: any = await getLiveClubProfile(ctx, clubId);
+          const profile = Array.isArray(raw) ? raw[0] : raw;
+          if (!profile || profile.is_active === false) return;
+          if (Array.isArray(profile.deleted_at_ms) && profile.deleted_at_ms.length > 0) return;
+          const logo = Array.isArray(profile.logo_url) ? (profile.logo_url[0] ?? null) : null;
+          clubById.set(clubId, { name: profile.name ?? "Club", logo });
+        } catch { /* Unknown or inaccessible club. */ }
+      }));
+
+      // The owner checks thread and preview access independently. Start those
+      // requests while the club cards load and only display active clubs.
+      const threadPreviewsRead = async () => {
+        const perClub = await Promise.all(clubIds.map(async clubId => {
+          try {
+            return (await listLiveClubAdminThreads(ctx, clubId)).map(thread => ({ ...thread, clubId }));
+          } catch { return []; }
+        }));
+        const directory = perClub.flat();
+        const previews = await readLiveInboxMessagePreviews(ctx, directory.map(thread => thread.id), { openFromMemory: true });
+        return directory.flatMap(thread => {
+          const last = previews.get(thread.id)?.message;
+          return last ? [{ ...thread, last }] : [];
+        });
+      };
+      const [, candidates] = await Promise.all([clubProfilesRead, threadPreviewsRead()]);
+      const threads = candidates.filter(thread => clubById.has(thread.clubId));
 
       if (threads.length === 0) return [];
 
