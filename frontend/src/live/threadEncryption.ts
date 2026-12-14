@@ -10,7 +10,7 @@ import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "./
 import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "./opencloudEnvironment";
 import { baseDevPii, baseProdPii, isAutomaticDevTarget, isAutomaticProdTarget } from "./chatAuthorities";
 import { nativeChatKeyCache } from "./nativeChatKeyCache";
-import { withinChatVaultBudget } from "./nativeChatKeyVault";
+import { withinPortableChatKeyBudget } from "./nativeChatKeyVault";
 import { encryptedThreadBodyTag, isEncryptedThreadBody, threadEncryptionBuild } from "./threadEncryptionMode";
 import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "./threadPreviewMemory";
 
@@ -163,7 +163,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
       const read = timeChatOperation("chat_key_copy_read", "shared_thread", () => actor.read_thread_key_copy(authority, id, epoch));
       // A native relay transport failure can fall back to the authorised key
       // route. An explicit access refusal still propagates from unwrapCandid.
-      copyRead = nativeRecovery ? await withinChatVaultBudget(read.catch(() => undefined)) : await read;
+      copyRead = nativeRecovery ? await withinPortableChatKeyBudget(read.catch(() => undefined)) : await read;
       if (prodRecovery && copyRead && 'Err' in copyRead && copyRead.Err === 'Thread key recovery disabled') copyRead = undefined;
     }
     const [copy] = copyRead ? await unwrapCandid(Promise.resolve(copyRead), "Read portable chat key") : [];
@@ -178,7 +178,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
           await assertRecoverySession();
           if (clear.length === 48 && verifyBlsSignature(publicKey, input, clear)) {
             const key = VetKey.deserialize(clear);
-            if (device) void device.save("thread", input, key);
+            if (device) void device.save("thread", input, key, publicKey);
             return key;
           }
         } finally { clear.fill(0); }
@@ -191,7 +191,7 @@ function readKey(ctx: FeatureBackendContext, authority: Principal, id: string, e
     ]);
     active();
     const key = EncryptedVetKey.deserialize(Uint8Array.from(ciphertext)).decryptAndVerify(transport, publicKey, input);
-    if (device) void device.save("thread", input, key);
+    if (device) void device.save("thread", input, key, publicKey);
     if (copyRead) void (async () => {
       const material = await root();
       active();

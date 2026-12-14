@@ -14,6 +14,13 @@ module {
   public type Receipt = { conversation_id : Text; user : Principal; message_id : Text; read : Bool };
   public type Unread = { conversation_id : Text; user : Principal; count : Nat64; last_read_sequence : Nat64 };
   public type MessagePage = { messages : [Message]; next_sequence : ?Nat64; latest_sequence : Nat64 };
+  public type ChatSenderAudience = {
+    conversation_id : Text;
+    kind : Text;
+    club_id : ?Text;
+    team_id : ?Text;
+    members : [Principal];
+  };
   public type BroadcastResult = { delivered : Nat32; skipped : [Text] };
 
   // Group/conversation metadata that was previously dropped on the ICP

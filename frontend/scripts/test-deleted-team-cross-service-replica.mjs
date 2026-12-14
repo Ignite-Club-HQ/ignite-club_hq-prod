@@ -136,7 +136,16 @@ try{
   assert.deepEqual(newest.messages.map(row => row.id), [newer.id]);
   assert.deepEqual(newest.next_sequence, [newer.sequence]);
   assert.equal(newest.latest_sequence, newer.sequence);
-  const complete = await openPage(30);
+  const opened = ok(await as(chat,twoTeams).read_account_open_conversation(liveId,30));
+  const currentMetadata = ok(await as(chat,twoTeams).read_account_get_group_metadata(liveId));
+  assert.equal(opened.sender_audience.length,1,'an admitted chat page carries its sender audience');
+  const [senderAudience] = opened.sender_audience;
+  assert.equal(senderAudience.conversation_id,liveId);
+  assert.equal(senderAudience.kind,'team');
+  assert.deepEqual(senderAudience.club_id,[clubId]);
+  assert.deepEqual(senderAudience.team_id,[liveId]);
+  assert.deepEqual(senderAudience.members.map(p=>p.toText()),currentMetadata.members.map(p=>p.toText()));
+  const complete = opened.page;
   assert.deepEqual(complete.messages.map(row => row.id), [first.id, newer.id]);
   assert.deepEqual(complete.next_sequence, []);
   ok(await as(chat,owner).delete_message(newer.id));

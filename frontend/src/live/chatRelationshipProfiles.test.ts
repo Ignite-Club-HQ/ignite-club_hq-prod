@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Principal } from '@icp-sdk/core/principal';
 import type { FeatureBackendContext } from './featureRouter';
-const mocks = vi.hoisted(() => ({ enabled: true, clubActive: false, direct: vi.fn(), metadata: vi.fn(), league: vi.fn(), cards: vi.fn(), chats: vi.fn(), profiles: vi.fn(), legacy: vi.fn(), routing: vi.fn(), clubOwner: undefined as unknown }));
+const mocks = vi.hoisted(() => ({ enabled: true, clubActive: false, direct: vi.fn(), openingAudience: vi.fn(), metadata: vi.fn(), league: vi.fn(), cards: vi.fn(), chats: vi.fn(), profiles: vi.fn(), legacy: vi.fn(), routing: vi.fn(), clubOwner: undefined as unknown }));
 vi.mock('./devCrossGroupTeamNameRoute', () => ({ clubNameDisplaysActive: () => mocks.clubActive }));
 vi.mock('./featureRouter', () => ({ withFeatureBackend: async (_feature: string, providers: any, scope: unknown) => { mocks.routing(scope); return providers.icp(mocks.clubOwner); } }));
 vi.mock('./privateProfileSearchMode', () => ({ privateProfileSearchRehearsalEnabled: () => mocks.enabled }));
-vi.mock('./features/messaging', () => ({ getLiveGroupMetadata: mocks.metadata, getLiveDirectConversation: mocks.direct }));
+vi.mock('./features/messaging', () => ({ getLiveGroupMetadata: mocks.metadata, getLiveDirectConversation: mocks.direct, takeOpeningSenderAudience: mocks.openingAudience }));
 vi.mock('./features/miniLeagues', () => ({ getLiveMiniLeague: mocks.league }));
 vi.mock('./features/competitions', () => ({ listLiveCompetitionCards: mocks.cards, listLiveOfficialChats: mocks.chats }));
 vi.mock('./relationshipProfileRead', () => ({ readRelationshipProfiles: mocks.profiles }));
@@ -23,6 +23,27 @@ beforeEach(() => {
   mocks.legacy.mockResolvedValue(new Map());
 });
 describe('rehearsal chat relationship names', () => {
+  it('starts from the authorized page and waits for a fresh closing check before returning names', async () => {
+    mocks.openingAudience.mockReturnValueOnce(metadata());
+    let finishClosing!: (value: ReturnType<typeof metadata>) => void;
+    mocks.metadata.mockReturnValueOnce(new Promise<ReturnType<typeof metadata>>(resolve => { finishClosing = resolve; }));
+    const delivered = vi.fn();
+    const opening = readChatRelationshipProfiles(context(), 'chat', ['person']).then(delivered);
+    await vi.waitFor(() => expect(mocks.metadata).toHaveBeenCalledOnce());
+    expect(mocks.profiles).toHaveBeenCalledBefore(mocks.metadata);
+    expect(delivered).not.toHaveBeenCalled();
+    finishClosing(metadata());
+    await opening;
+    expect(delivered.mock.calls[0][0].get('person')?.display_name).toBe('Private name');
+  });
+
+  it('withholds names when the audience changes after the first page', async () => {
+    mocks.openingAudience.mockReturnValueOnce(metadata());
+    mocks.metadata.mockResolvedValueOnce({ ...metadata(), members: [] });
+    await expect(readChatRelationshipProfiles(context(), 'chat', ['person'])).rejects.toThrow('audience changed');
+    expect(mocks.metadata).toHaveBeenCalledOnce();
+  });
+
   it('production club-only release uses scoped names and refuses unrelated audiences', async () => {
     mocks.enabled=false; vi.stubEnv('IGNITE_LIVE_PRIVATE_CLUB_NAME_DISPLAYS','1');
     const result=await readChatRelationshipProfiles(context(),'chat',['person']);

@@ -20,7 +20,7 @@ vi.mock("../domains", () => ({
 }));
 
 import {
-  clearWarmLiveLatestPages, listLiveLatestMessagesPage, readLiveInboxMessagePreviews, listLiveReactions, takeBundledPollResult, noteLiveConversationWrite, QUERY_OPEN_WRITE_FENCE_MS,
+  clearWarmLiveLatestPages, listLiveLatestMessagesPage, readLiveInboxMessagePreviews, listLiveReactions, takeBundledPollResult, takeOpeningSenderAudience, noteLiveConversationWrite, QUERY_OPEN_WRITE_FENCE_MS,
 } from "./messaging";
 import { __resetChatOpenTrace, takeChatOpenBreakdown } from "@/lib/chatOpenTrace";
 
@@ -100,6 +100,32 @@ describe("first-page quick read", () => {
     expect(pageReady).toBe(false);
     finish();
     expect((await page).messages[0].body).toBe("Readable");
+  });
+
+  it("makes the protected sender audience available before decryption and only to the same session and target", async () => {
+    const owner = pinned(dev, 0);
+    const foreignCanister = pinned(dev, 1);
+    const foreignSession = { ...(owner as typeof ctxShape), identity: { ...ctxShape.identity } } as never;
+    const sender = { toText: () => "author" };
+    const summary = { conversation_id: "chat", kind: "team", club_id: ["club"], team_id: ["chat"], members: [sender] };
+    actor.read_account_open_conversation.mockResolvedValueOnce({ Ok: {
+      ...bundle(1).Ok,
+      page: { ...bundle(1).Ok.page, messages: [{ conversation_id: "chat", sequence: 1n, sender }] },
+      sender_audience: [summary],
+    } });
+    const audience = vi.fn();
+    const page = await listLiveLatestMessagesPage(owner, "chat", null, 30, ids => {
+      expect(ids).toEqual(["author"]);
+      expect(decrypt).not.toHaveBeenCalled();
+      expect(takeOpeningSenderAudience(foreignCanister, "chat")).toBeUndefined();
+      expect(takeOpeningSenderAudience(foreignSession, "chat")).toBeUndefined();
+      audience(takeOpeningSenderAudience(owner, "chat"));
+    });
+    expect(page.messages).toHaveLength(1);
+    expect(audience).toHaveBeenCalledExactlyOnceWith({
+      conversationId: "chat", kind: "team", clubId: "club", teamId: "chat", members: [sender],
+    });
+    expect(takeOpeningSenderAudience(owner, "chat")).toBeUndefined();
   });
 
   it("withholds opening sender hints on refusal or a mismatched conversation", async () => {

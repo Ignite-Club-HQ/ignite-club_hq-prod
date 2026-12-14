@@ -4,6 +4,8 @@ import { opencloudEnvironment } from './opencloudEnvironment';
 let cacheGeneration = 0;
 let vaultWork: Promise<unknown> = Promise.resolve();
 const vaultBudgetMs = 1_500;
+// A protected canister read can take longer than an OS vault lookup.
+const portableChatKeyBudgetMs = 3_000;
 
 export function serializeChatVault<T>(work: () => Promise<T>): Promise<T> {
   const next = vaultWork.then(work);
@@ -11,11 +13,19 @@ export function serializeChatVault<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-export async function withinChatVaultBudget<T>(work: Promise<T>): Promise<T | undefined> {
+export function withinChatVaultBudget<T>(work: Promise<T>): Promise<T | undefined> {
+  return withinBudget(work, vaultBudgetMs);
+}
+
+export function withinPortableChatKeyBudget<T>(work: Promise<T>): Promise<T | undefined> {
+  return withinBudget(work, portableChatKeyBudgetMs);
+}
+
+async function withinBudget<T>(work: Promise<T>, budgetMs: number): Promise<T | undefined> {
   let timer: number | undefined;
   try {
     return await Promise.race([work, new Promise<undefined>(resolve => {
-      timer = window.setTimeout(resolve, vaultBudgetMs);
+      timer = window.setTimeout(resolve, budgetMs);
     })]);
   } finally { window.clearTimeout(timer); }
 }
