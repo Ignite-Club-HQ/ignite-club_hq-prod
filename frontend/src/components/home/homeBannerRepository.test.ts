@@ -9,6 +9,7 @@ vi.mock("@/integrations/supabase/client", () => ({ supabase: {
 } }));
 vi.mock("@/live/domains", () => ({ connectLiveClubDomain: async () => ({ actor: { read_account_get_home_banner: mocks.read, save_home_banner: mocks.save } }) }));
 vi.mock("@/features/vault/clubMediaAllowance", () => ({ uploadWithinClubMediaAllowance: mocks.allowance }));
+vi.mock("@/lib/imageCompression", () => ({ compressImage: async (file: File) => ({ file }) }));
 vi.mock("@/live/mediaUpload", () => ({ tryUploadMediaToBlobStore: mocks.blob }));
 
 describe.each(["supabase", "icp"])("Home banner %s transport", mode => {

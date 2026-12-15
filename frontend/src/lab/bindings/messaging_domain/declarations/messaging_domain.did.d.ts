@@ -713,7 +713,7 @@ export interface Main {
     UserMessagingSettings
   >,
   'read_account_group_inbox' : ActorMethod<
-    [string],
+    [string, [] | [boolean]],
     { 'Ok' : [] | [Array<[GroupSummary, [] | [Message]]>] } |
       { 'Err' : string }
   >,

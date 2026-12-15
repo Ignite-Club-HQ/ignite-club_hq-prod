@@ -40,7 +40,7 @@ export const MessagePreview = ({
   const pendingText = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const node = pendingText.current;
-    if (!node || !encryptedThreadPreview?.cacheOnly || decrypted !== undefined) return;
+    if (!node || !encryptedThreadPreview || decrypted !== undefined) return;
     if (typeof IntersectionObserver === "undefined") {
       requestVisibleThreadUnlock(encryptedThreadPreview);
       return;
@@ -62,7 +62,7 @@ export const MessagePreview = ({
     : null;
 
   if (encryptedThreadPreview && !hasText && !imageUrl) {
-    return encryptedThreadPreview.cacheOnly ? <span ref={pendingText} className="text-muted-foreground">Encrypted message</span> : null;
+    return <span ref={pendingText} className="text-muted-foreground">{encryptedThreadPreview.cacheOnly ? "Encrypted message" : ""}</span>;
   }
 
   if (!hasText && !imageUrl && !author) {

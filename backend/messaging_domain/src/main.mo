@@ -824,6 +824,63 @@ persistent actor class Main(governorInit : Principal) = this {
     proof.club_id == ?club and proof.can_manage
   };
 
+  func canonicalManagedChat(c : Types.Conversation) : Bool {
+    if (not requiresClubMembership(c) or c.id != (c.team_id ?? c.club_id)) return false;
+    switch (getGroupMetadataFor(c.id)) {
+      case null true;
+      case (?m) { not m.deleted and m.club_id == ?c.club_id and m.team_id == c.team_id and
+        m.kind == (if (c.team_id == null) "club" else "team") };
+    }
+  };
+
+  func boundStaffKey(c : Types.Conversation) : ?Text {
+    if (c.team_id != null or c.id == c.club_id) return null;
+    let ?meta = getGroupMetadataFor(c.id) else return null;
+    if (meta.deleted or meta.kind != "group" or meta.club_id != ?c.club_id or meta.team_id != null) return null;
+    DefaultChatPolicy.keys().find(func key = defaultClubChats.get(DefaultChatPolicy.identity(c.club_id, key)) == ?c.id)
+  };
+
+  // Re-read the managed room after the authority call. Never use roster
+  // membership to add somebody to an ordinary or invite-only group.
+  func repairManagedChatMembers(subject : Principal, club : Text, team : ?Text, rooms : [Types.Conversation]) : async* () {
+    let candidates = rooms.filter(func c = c.club_id == club and c.team_id == team and not c.participants.any(func p = p == subject) and
+      (canonicalManagedChat(c) or boundStaffKey(c) != null));
+    if (candidates.size() == 0 or subject.isAnonymous() or removalReceiver.denied(subject) or isFenced(club)) return;
+    let ?configured = clubDomainCanister else return;
+    let paid = candidates.any(clubProRequired);
+    if (paid) {
+      try { await* requireClubChatPro(subject, club) } catch (_) { return };
+    };
+    let authority : actor { read_managed_chat_membership : shared (Principal, Text, ?Text) -> async ?{ canonical : Bool; staff : [Text] } } = actor(configured.toText());
+    let proof = try { await (with timeout = 6) authority.read_managed_chat_membership(subject, club, team) } catch (_) { return };
+    let ?allowed = proof else return;
+    if (clubDomainCanister != ?configured or removalReceiver.denied(subject) or isFenced(club)) return;
+    for (room in candidates.values()) {
+      switch (findConversationIndex(room.id)) {
+        case null {};
+        case (?index) {
+          let fresh = conversations[index];
+          if (fresh.club_id == club and fresh.team_id == team and not isGroupDeleted(fresh.id) and
+              (paid or not clubProRequired(fresh)) and not fresh.participants.any(func p = p == subject)) {
+            if (allowed.canonical and canonicalManagedChat(fresh) and fresh.participants.size() < GROUP_MEMBER_LIMIT) {
+              let participants = fresh.participants.concat([subject]);
+              conversations := Array.tabulate<Types.Conversation>(conversations.size(), func i =
+                if (i == index) ({ fresh with participants }) else conversations[i]);
+              groupMetadata := groupMetadata.map(func meta = if (meta.conversation_id == fresh.id)
+                ({ meta with members = participants }) else meta);
+              mediaEvidenceRevision += 1;
+            } else {
+              switch (boundStaffKey(fresh)) {
+                case (?key) { if (allowed.staff.any(func k = k == key)) ignore addGroupMembersCore(fresh.id, [subject], ?club) };
+                case null {};
+              };
+            };
+          };
+        };
+      };
+    }
+  };
+
   func requireChatAccess(subject : Principal, conversation_id : Text) : async* () {
     if (removalReceiver.denied(subject)) throw Error.reject("Account removal fenced");
     let captured = conversations.find(func(c) = c.id == conversation_id);
@@ -838,6 +895,7 @@ persistent actor class Main(governorInit : Principal) = this {
             case (?team) { await* requireChatTeamMember(subject, c.club_id, team) };
             case null {};
           };
+          await* repairManagedChatMembers(subject, c.club_id, c.team_id, [c]);
           let fresh = conversations.find(func(item) = item.id == conversation_id);
           switch (fresh) {
             case (?current) {
@@ -873,6 +931,13 @@ persistent actor class Main(governorInit : Principal) = this {
       if (not thread_encryption_audiences.containsKey(id)) thread_encryption_audiences.add(id, { epoch; members = [] });
       return epoch;
     };
+    if (mustBeMember) {
+      switch (conversations.find(func c = c.id == id)) {
+        case (?thread) { await* repairManagedChatMembers(subject, thread.club_id, thread.team_id, [thread]) };
+        case null {};
+      };
+    };
+    if (removalReceiver.denied(subject) or convFenced(id) or isGroupDeleted(id)) throw Error.reject("Encrypted chat unavailable");
     let ?thread = conversations.find(func c = c.id == id) else throw Error.reject("Conversation not found");
     if (mustBeMember and not thread.participants.any(func p = p == subject)) throw Error.reject("Conversation access forbidden");
     let observed = thread_encryption_audiences.get(id);
@@ -3493,9 +3558,9 @@ persistent actor class Main(governorInit : Principal) = this {
           let ?clubId = meta.club_id else return #Err("Group management forbidden");
           if (meta.team_id != null or not isBoundStandardChat(clubId, conversation_id)) return #Err("Group management forbidden");
           switch (await requireClubAdminLive(caller, clubId)) { case (?_) return #Err("Group management forbidden"); case null {} };
-          return await addGroupMembersCore(conversation_id, members, ?clubId);
+          return addGroupMembersCore(conversation_id, members, ?clubId);
         };
-        await addGroupMembersCore(conversation_id, members, null)
+        addGroupMembersCore(conversation_id, members, null)
       };
     }
   
@@ -3513,7 +3578,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Re-reads state (callers may have awaited) and enforces the member cap on
   // the DISTINCT resulting audience, so resubmitting existing members is safe.
-  func addGroupMembersCore(conversation_id : Text, members : [Principal], standardClub : ?Text) : async { #Ok : Types.GroupMetadata; #Err : Text } {
+  func addGroupMembersCore(conversation_id : Text, members : [Principal], standardClub : ?Text) : { #Ok : Types.GroupMetadata; #Err : Text } {
     if (convFenced(conversation_id)) return #Err("Club is temporarily locked for a transfer");
     switch (getGroupMetadataFor(conversation_id), findConversationIndex(conversation_id)) {
       case (null, _) { #Err("Group metadata not found") };
@@ -6436,7 +6501,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // Only member groups belong in the personal inbox. A larger club uses
   // the existing directory and bounded preview requests without truncating.
-  public shared ({ caller }) func read_account_group_inbox(club_id : Text) : async {
+  public shared ({ caller }) func read_account_group_inbox(club_id : Text, repair_staff : ?Bool) : async {
     #Ok : ?[(Types.GroupSummary, ?Types.Message)]; #Err : Text
   } {
     let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) return #Err(reason) };
@@ -6445,6 +6510,10 @@ persistent actor class Main(governorInit : Principal) = this {
       try {
         await admitAccount(caller);
         await* requireChatClubMembers(caller, [club_id]);
+        if (repair_staff == ?true) {
+          let staff = conversations.filter(func c = c.club_id == club_id and boundStaffKey(c) != null);
+          await* repairManagedChatMembers(caller, club_id, null, staff);
+        };
         func memberGroups() : [Types.GroupSummary] {
           let groups = List.empty<Types.GroupSummary>();
           for (meta in groupMetadata.values()) {
@@ -7166,7 +7235,14 @@ persistent actor class Main(governorInit : Principal) = this {
     await* requireChatClubMembers(caller, club_ids);
     let allowed = club_ids.filter(func(c) = valid(c));
     let matches = groupMetadata.filter(func(m) =
-      m.team_id == null and not m.deleted and (switch (m.club_id) { case (?c) allowed.any(func(a) = a == c); case null false })
+      m.team_id == null and not m.deleted and (switch (m.club_id) {
+        case (?club) {
+          allowed.any(func a = a == club) and (isGovernor(caller) or hasRole(caller, "app_admin", null, null) or
+            hasRole(caller, "club_admin", ?club, null) or m.members.any(func p = p == caller) or
+            joinPolicyOf(m.conversation_id).join_policy != "invite_only")
+        };
+        case null false;
+      })
     );
     if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced");
     #Ok(Array.map<Types.GroupMetadata, Types.GroupSummary>(matches, func(m) = toGroupSummary(caller, m)))
@@ -7392,6 +7468,7 @@ persistent actor class Main(governorInit : Principal) = this {
       else throw Error.reject("Chat authority unavailable; retry");
     if (not recentChatScopeAllowed(subject, c, proofs))
       throw Error.reject("Chat access forbidden or team revoked");
+    await* repairManagedChatMembers(subject, c.club_id, c.team_id, [c]);
     let ?fresh = conversations.find(func(current) = current.id == conversation_id)
       else throw Error.reject("Conversation no longer exists");
     if (fresh.club_id != c.club_id or fresh.team_id != c.team_id or

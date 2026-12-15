@@ -325,12 +325,10 @@ function formatInboxPreview(ctx: FeatureBackendContext, message: MessagePage["me
   const ref = threadPreviewRef(ctx, message);
   const mode = opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target)
     ? "device-preview" : "open";
-  if (mode === "device-preview") {
-    rememberVisibleThreadUnlock(ref, async () => {
-      active();
-      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], "open");
-    });
-  }
+  rememberVisibleThreadUnlock(ref, async () => {
+    active();
+    if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], "open");
+  });
   return {
     message: { ...message, body: "" },
     encrypted_thread_preview: mode === "device-preview" ? { ...ref, cacheOnly: true as const } : ref,
@@ -1851,12 +1849,12 @@ function toLiveGroupSummary(raw: {
 }
 
 /** The personal group directory and its already-authorized latest rows. */
-export async function readLiveGroupInbox(ctx: FeatureBackendContext, clubId: string) {
+export async function readLiveGroupInbox(ctx: FeatureBackendContext, clubId: string, repairStaff = false) {
   if (!isAutomaticProdTarget(ctx.target) && !isAutomaticDevTarget(ctx.target)) return null;
   const active = capturePrivateProfileSession();
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   try {
-    const [rows] = await unwrapCandid(actor.read_account_group_inbox(clubId), "Read group inbox");
+    const [rows] = await unwrapCandid(actor.read_account_group_inbox(clubId, repairStaff ? [true] : []), "Read group inbox");
     active();
     if (!rows) return null;
     return rows.map(([group, [message]]) => {
