@@ -38,8 +38,12 @@ describe("ICP inbox sign-in prefetch", () => {
     const client = new QueryClient();
     let finish: (result: { teams: unknown[] }) => void = () => {};
     mocks.teams.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-    const startup = prefetchIcpInbox(client, "account-a", "main");
-    await vi.waitFor(() => expect(mocks.teams).toHaveBeenCalledOnce());
+    const startup = prefetchIcpInbox(client, "account-a", null);
+    await vi.waitFor(() => {
+      for (const read of [mocks.clubs, mocks.teams, mocks.groups, mocks.dms, mocks.admin]) {
+        expect(read).toHaveBeenCalledOnce();
+      }
+    });
     const page = inboxSourceQueries(client, "account-a", true);
     const reading = client.fetchQuery(page.teams);
     finish({ teams: [{ id: "team" }] });
@@ -50,12 +54,13 @@ describe("ICP inbox sign-in prefetch", () => {
     expect(mocks.groups).toHaveBeenCalledOnce();
     expect(mocks.clubs).toHaveBeenCalledOnce();
     expect(mocks.dms).toHaveBeenCalledOnce();
+    expect(mocks.admin).toHaveBeenCalledExactlyOnceWith("account-a", null, expect.anything());
     client.clear();
   });
 
   it("warms club-admin rows only under the selected club and account", async () => {
     const client = new QueryClient();
-    await prefetchIcpInbox(client, "account-a", { clubId: "club-a" });
+    await prefetchIcpInbox(client, "account-a", "club-a");
     await client.fetchQuery(inboxClubAdminQuery("account-a", "club-a", true));
     expect(mocks.admin).toHaveBeenCalledOnce();
     expect(mocks.admin).toHaveBeenCalledWith("account-a", "club-a", expect.anything());
@@ -66,7 +71,7 @@ describe("ICP inbox sign-in prefetch", () => {
 
   it("shares the selected club's prefetch with the page while leaving the All Clubs cache untouched", async () => {
     const client = new QueryClient();
-    await prefetchIcpInbox(client, "account-a", { clubId: "club-a" });
+    await prefetchIcpInbox(client, "account-a", "club-a");
     const selected = inboxSourceQueries(client, "account-a", true, undefined, "club-a");
     const all = inboxSourceQueries(client, "account-a", true);
     await Promise.all([client.fetchQuery(selected.teams), client.fetchQuery(selected.clubs), client.fetchQuery(selected.groups)]);
@@ -81,9 +86,9 @@ describe("ICP inbox sign-in prefetch", () => {
   it("does not start a read for email or a different signed-in account", async () => {
     const client = new QueryClient();
     mocks.routed = false;
-    await prefetchIcpInbox(client, "account-a", "main");
+    await prefetchIcpInbox(client, "account-a", null);
     mocks.routed = true;
-    await expect(prefetchIcpInbox(client, "account-b", "main")).rejects.toThrow("account changed");
+    await expect(prefetchIcpInbox(client, "account-b", null)).rejects.toThrow("account changed");
     expect(mocks.teams).not.toHaveBeenCalled();
     expect(mocks.admin).not.toHaveBeenCalled();
     client.clear();
@@ -95,7 +100,7 @@ describe("ICP inbox sign-in prefetch", () => {
     const upkeep = vi.fn();
     mocks.clubs.mockImplementation(async (_client, _id, _icp, defer) => { defer("club_preview", unlock); return []; });
     mocks.groups.mockImplementation(async (_client, _id, defer) => { defer("group_upkeep", upkeep); return []; });
-    await prefetchIcpInbox(client, "account-a", "main");
+    await prefetchIcpInbox(client, "account-a", null);
     expect(unlock).not.toHaveBeenCalled();
     expect(upkeep).not.toHaveBeenCalled();
     const leave = activateInboxWork("account-a");

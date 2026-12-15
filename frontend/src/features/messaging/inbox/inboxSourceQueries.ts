@@ -3,6 +3,7 @@ import type { QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/reac
 import { clubAdminInboxQueryKey, fetchClubAdminConversations } from "@/components/chat/ClubAdminInboxList";
 import { supabase } from "@/integrations/supabase/client";
 import { timeChatOperation } from "@/lib/chatOpenTrace";
+import { markStage } from "@/lib/perfStages";
 import { getCachedMessagesPageData } from "@/lib/messagesPageCache";
 import { getCurrentInternetIdentity } from "@/live/internetIdentityAuth";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -63,7 +64,7 @@ export function inboxClubAdminQuery(userId: string | undefined, clubId: string |
   };
 }
 
-export async function prefetchIcpInbox(queryClient: QueryClient, userId: string, scope: "main" | "personal" | { clubId: string | null }) {
+export async function prefetchIcpInbox(queryClient: QueryClient, userId: string, clubId: string | null) {
   if (!strictIcpActive() || !isFeatureRoutedToIcp("messaging")) return;
   const sessionActive = capturePrivateProfileSession();
   const identity = await getCurrentInternetIdentity();
@@ -91,7 +92,6 @@ export async function prefetchIcpInbox(queryClient: QueryClient, userId: string,
     },
   });
 
-  const clubId = typeof scope === "object" ? scope.clubId : null;
   const { clubs, teams, groups, dms } = inboxSourceQueries(queryClient, userId, true, (kind, work) => {
     assertCurrentAccount();
     deferInboxWork(userId, kind, () => {
@@ -99,12 +99,9 @@ export async function prefetchIcpInbox(queryClient: QueryClient, userId: string,
       work();
     }, clubId);
   }, clubId);
-  if (scope === "personal") {
-    await prefetch(dms);
-    return;
-  }
+  markStage("inbox_prefetch_start");
   await Promise.all([
     prefetch(clubs), prefetch(teams), prefetch(groups), prefetch(dms),
-    ...(typeof scope === "object" ? [prefetch(inboxClubAdminQuery(userId, clubId, true))] : []),
+    prefetch(inboxClubAdminQuery(userId, clubId, true)),
   ]);
 }
