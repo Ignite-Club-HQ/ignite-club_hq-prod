@@ -105,7 +105,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     signInDelegation = delegation;
   }
   const mailbox = encryptedDmMailbox(target, userId);
-  if (prod) return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId) };
+  if (prod) return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, undefined, userId) };
   const [wrappingRelay, { DmAccountCrypto }] = await Promise.all([
     target.canisterIds.pii_access_control === baseDevPii ? pii :
       connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity),
@@ -116,7 +116,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
   signInDelegation = delegation;
   const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
-  return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto) };
+  return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto, userId) };
 }
 
 async function routeDm(userId: string, conversationId: string, request: number) {

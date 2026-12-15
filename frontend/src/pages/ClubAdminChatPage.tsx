@@ -1351,7 +1351,7 @@ function SupabaseClubAdminChatPage() {
     !(localMessages && localMessages.length > 0)
   ) {
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={conversationId}
         title={rememberedThreadLabel?.title}
         subtitle={rememberedThreadLabel?.subtitle}
         avatarUrl={rememberedThreadLabel?.avatarUrl}
@@ -1384,7 +1384,7 @@ function SupabaseClubAdminChatPage() {
   // not swap the painted thread back to a full-page skeleton.
   if (!conversation && !(localMessages && localMessages.length > 0))
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={conversationId}
         title={rememberedThreadLabel?.title}
         subtitle={rememberedThreadLabel?.subtitle}
         avatarUrl={rememberedThreadLabel?.avatarUrl}
@@ -1454,10 +1454,8 @@ function SupabaseClubAdminChatPage() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
+        {waitingForSenderNames ? <ChatThreadLoadingRows accountId={user?.id} conversationId={conversationId} onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
+          <ChatThreadLoadingRows accountId={user?.id} conversationId={conversationId} />
         ) : showThreadError ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="text-sm font-medium text-foreground">Messages could not be loaded</p>
