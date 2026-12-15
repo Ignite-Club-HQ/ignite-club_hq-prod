@@ -13,11 +13,11 @@ export function useIcpDmInboxUpdates(account: string | undefined, queryClient: Q
       if (retired) return;
       unsubscribe = ws.subscribeChatPokes(poke => {
         const key = ["dm-conversations", account];
-        const known = queryClient.getQueryData<{ id: string }[]>(key)?.some(row => row.id === poke.conversation_id);
+        const known = queryClient.getQueriesData<{ id: string }[]>({ queryKey: key }).some(([, rows]) => rows?.some(row => row.id === poke.conversation_id));
         if (!known && !poke.conversation_id.startsWith("dm-")) return;
         if (poke.sequence === 0n) {
           dm.invalidateDmConversation(account, poke.conversation_id);
-          if (known) queryClient.setQueryData<{ id: string }[]>(key, rows => rows?.filter(row => row.id !== poke.conversation_id));
+          if (known) queryClient.setQueriesData<{ id: string }[]>({ queryKey: key }, rows => rows?.filter(row => row.id !== poke.conversation_id));
         }
         queueChatInvalidation(queryClient, [key, notificationKeys.messageUnreadFor(account)]);
       });

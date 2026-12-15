@@ -23,7 +23,7 @@ export function inboxSourceQueries(queryClient: QueryClient, userId: string | un
   };
   const clubScope = icp && strictIcpActive() && clubId ? clubId : undefined;
   const key = (name: string) => clubScope ? [name, userId, clubScope] as const : [name, userId] as const;
-  const dmKey = ["dm-conversations", userId] as const;
+  const dmKey = key("dm-conversations");
   return {
     clubs: {
       queryKey: key("member-clubs-with-messages"),
@@ -38,7 +38,9 @@ export function inboxSourceQueries(queryClient: QueryClient, userId: string | un
     groups: {
       queryKey: key("my-chat-groups-with-messages"),
       staleTime: INBOX_FRESH_MS, retry: 3,
-      queryFn: read("inbox_groups", account => fetchChatGroupsWithMessages(supabase, account, defer, clubScope)),
+      queryFn: read("inbox_groups", account => fetchChatGroupsWithMessages(supabase, account, defer, clubScope, icp && defer
+        ? () => { void queryClient.invalidateQueries({ queryKey: key("my-chat-groups-with-messages"), exact: true }); }
+        : undefined)),
     },
     dms: {
       queryKey: dmKey, staleTime: INBOX_FRESH_MS,
@@ -46,6 +48,7 @@ export function inboxSourceQueries(queryClient: QueryClient, userId: string | un
         client: supabase, userId: account,
         cachedData: icp ? null : getCachedMessagesPageData(account),
         getPreviousConversations: () => queryClient.getQueryData<any[]>(dmKey),
+        clubId: clubScope,
       })),
     },
   };

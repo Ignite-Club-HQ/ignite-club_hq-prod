@@ -163,7 +163,9 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         wrap.set(new Uint8Array(ciphertext), iv.length);
         current.rows = current.rows.filter(row => row.slot !== slot).slice(-(capacity - 1));
         const lifetimeMs = kind === 'dm' && store.environment === 'opencloud-dev' ? devDmLifetimeMs : defaultLifetimeMs;
-        current.rows.push({ slot, wrap: encode(wrap), expiresAt: Date.now() + lifetimeMs });
+        const expiresAt = Math.min(Date.now() + lifetimeMs, expiresBy);
+        if (expiresAt <= Date.now()) return;
+        current.rows.push({ slot, wrap: encode(wrap), expiresAt });
         localStorage.setItem(store.wraps, JSON.stringify(current));
       } catch { /* The live key is already available to the current session. */ }
     },

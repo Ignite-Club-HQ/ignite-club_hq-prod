@@ -1,6 +1,5 @@
 import { useStickyList } from "@/hooks/useStickyList";
 import { useNativeInboxRestore } from "@/features/messaging/inbox/useNativeInboxRestore";
-import { isSharedInboxType } from "@/features/messaging/inbox/nativeInboxSnapshot";
 import { useStableInboxReadModel } from "@/hooks/useStableInboxReadModel";
 import { useStableVisibleList } from "@/hooks/useStableVisibleList";
 import { useReadingPosition } from "@/hooks/useReadingPosition";
@@ -634,11 +633,11 @@ export default function MessagesPage() {
     isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError } = useQuery({
     ...inboxQueries.dms,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized,
+    enabled: !!user && initialized && inboxQueryScopeReady,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     placeholderData: () => {
-      if (!cachedData?.dmConversations?.length) return undefined;
+      if (scopedIcpInbox || !cachedData?.dmConversations?.length) return undefined;
       return cachedData.dmConversations.map(conv => ({
         ...conv,
         created_at: (conv as any).created_at || conv.updated_at,
@@ -765,7 +764,7 @@ export default function MessagesPage() {
   // Decrypted encrypted-DM text stays memory-only and is re-patched on load.
   // Pending rows are projected after the server model and never cached here.
   useEffect(() => {
-    if (!user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
+    if (scopedIcpInbox || !user?.id || !dmFetched || dmError || !Array.isArray(dmConversations)) return;
     const userId = user.id;
     const rows = dmConversations as any[];
     const latestDMMessages: Record<string, any> = {};
@@ -790,7 +789,7 @@ export default function MessagesPage() {
       })) as any,
       latestDMMessages,
     });
-  }, [user?.id, dmConversations, dmFetched, dmError]);
+  }, [user?.id, scopedIcpInbox, dmConversations, dmFetched, dmError]);
 
   // Prefetch is kept separate from inbox composition so native can suppress
   // speculative work without changing cached conversation/read-model state.
@@ -1841,14 +1840,14 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     isFetching: dmFetching,
     isFetched: dmFetched,
     isError: dmError,
-    resetKey: user?.id ?? null,
+    resetKey: sharedInboxScope,
   });
 
   const effectiveDMConversations = useMemo(() => {
     if (stickyDMConversations?.length) return stickyDMConversations as any[];
-    if (!isOnline && offlineCachedDMs.length) return offlineCachedDMs;
+    if (!isOnline && !scopedIcpInbox && offlineCachedDMs.length) return offlineCachedDMs;
     return (stickyDMConversations as any[]) ?? [];
-  }, [stickyDMConversations, isOnline, offlineCachedDMs]);
+  }, [stickyDMConversations, isOnline, offlineCachedDMs, scopedIcpInbox]);
 
   // Filtered DM conversations
   // Hide empty DMs (no messages exchanged) from the list — these are stub
@@ -1929,45 +1928,51 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // model remains authoritative, so real deletions and permission removals
   // are never retained indefinitely.
   const authoritativeInbox = !isOnline || (
-    (!coherentIcpInbox || !icpInboxBlocked) &&
+    (!coherentIcpInbox || (!icpInboxBlocked && !clubAdminFetching)) &&
     sortSourcesSettled &&
     !isAppAdminFetching &&
     !isCommitteeMemberFetching &&
     !userAllRolesFetching &&
     !userLeagueIdsFetching
   );
-  const snapshotClubs = useMemo(() => {
-    const clubs = new Map<string, string>();
-    for (const club of filteredClubs) clubs.set(`club-${club.id}`, club.id);
-    for (const team of filteredTeams) {
-      const clubId = team.clubs?.id;
-      if (clubId) clubs.set(`team-${team.id}`, clubId);
-    }
-    for (const group of filteredChatGroups) {
-      if (group.club_id) clubs.set(`group-${group.id}`, group.club_id);
-    }
-    return clubs;
-  }, [filteredClubs, filteredTeams, filteredChatGroups]);
-  const sharedInboxReady = teamsFetched && !teamsError &&
-    memberClubsFetched && !memberClubsError && chatGroupsFetched && !chatGroupsError;
+  const snapshotRows = useMemo(() => user?.id
+    ? withDecryptedInboxPreviews(freshUnifiedConversations, dmPreviews, user.id)
+    : freshUnifiedConversations, [freshUnifiedConversations, dmPreviews, user?.id]);
+  const recheckInboxAccess = useCallback(() => Promise.all([
+    queryClient.invalidateQueries({ queryKey: ["my-teams-with-messages", user?.id] }),
+    queryClient.invalidateQueries({ queryKey: ["member-clubs-with-messages", user?.id] }),
+    queryClient.invalidateQueries({ queryKey: ["my-chat-groups-with-messages", user?.id] }),
+    queryClient.invalidateQueries({ queryKey: ["dm-conversations", user?.id] }),
+    queryClient.invalidateQueries({ queryKey: ["club-admin-inbox", user?.id] }),
+  ]), [queryClient, user?.id]);
   const snapshot = useNativeInboxRestore({
     account: user?.id, filter: effectiveClubFilter,
     enabled: coherentIcpInbox && initialized && isOnline && !query,
-    // The snapshot only covers shared chats. Skip its version requests
-    // when the live inbox is already waiting solely for DM/admin rows.
-    awaitingFresh: waitingForFullInbox && !sharedInboxReady,
+    awaitingFresh: waitingForFullInbox,
     authoritative: authoritativeInbox && isThemeReady && !inboxSourceError && !clubAdminFetching,
-    rows: freshUnifiedConversations, clubByConversation: snapshotClubs,
+    rows: snapshotRows,
+    complete: true,
+    sourceError: inboxSourceError,
+    recheckAccess: recheckInboxAccess,
   });
-  // DMs, admin threads and the other independent sources use their existing
-  // live name and access checks. Release the combined list all at once.
-  const restoredInbox = snapshot && isThemeReady && dmFetched && !dmPlaceholder && !dmError && !dmFetching &&
-    clubAdminFetched && !clubAdminError && !clubAdminFetching &&
-    (snapshot.completeTypes.includes("team") || (teamsFetched && !teamsError && !teamsFetching)) &&
-    (snapshot.completeTypes.includes("club") || (memberClubsFetched && !memberClubsError && !memberClubsFetching)) &&
-    (snapshot.completeTypes.includes("group") || (chatGroupsFetched && !chatGroupsError && !chatGroupsFetching))
-    ? [...snapshot.rows, ...freshUnifiedConversations.filter(row => !isSharedInboxType(row.type) || !snapshot.completeTypes.includes(row.type))]
-    : undefined;
+  const liveReadyTypes = {
+    team: teamsFetched && !teamsError && !teamsFetching,
+    club: memberClubsFetched && !memberClubsError && !memberClubsFetching,
+    group: chatGroupsFetched && !chatGroupsError && !chatGroupsFetching,
+    league: chatGroupsFetched && !chatGroupsError && !chatGroupsFetching,
+    dm: dmFetched && !dmPlaceholder && !dmError && !dmFetching,
+    admin_group: clubAdminFetched && !clubAdminError && !clubAdminFetching,
+    support: false,
+    broadcast: false,
+  };
+  const liveKeys = useMemo(() => new Set(freshUnifiedConversations.map(row => row.key)), [freshUnifiedConversations]);
+  // A confirmed removal retires the provisional list while other sources load.
+  const savedInboxChanged = snapshot?.rows.some(row => liveReadyTypes[row.type] && !liveKeys.has(row.key));
+  const retireSavedInbox = snapshot?.retire;
+  useEffect(() => {
+    if (savedInboxChanged) retireSavedInbox?.();
+  }, [savedInboxChanged, retireSavedInbox]);
+  const restoredInbox = inboxQueryScopeReady && !savedInboxChanged ? snapshot?.rows : undefined;
   const showSkeletonLoading = waitingForFullInbox && !restoredInbox;
   const initialIcpInboxFailed = coherentIcpInbox && showSkeletonLoading && !!inboxSourceError;
   const settledInbox = useStableInboxReadModel(restoredInbox ?? freshUnifiedConversations, {
@@ -1981,8 +1986,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     [settledInbox, dmPreviews, user?.id]);
   const unifiedConversations = useMemo(() => {
     if (!user?.id) return inboxWithPreviews;
-    return withEncryptedOutgoingDms(inboxWithPreviews, outgoingDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
-  }, [inboxWithPreviews, outgoingDms, user?.id, query]);
+    const visibleDms = scopedIcpInbox
+      ? outgoingDms.filter(thread => inboxWithPreviews.some(row => row.type === "dm" && row.id === thread.id))
+      : outgoingDms;
+    return withEncryptedOutgoingDms(inboxWithPreviews, visibleDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
+  }, [inboxWithPreviews, outgoingDms, user?.id, query, scopedIcpInbox]);
   useEffect(() => {
     if (!mailbox || !outgoingDms.length) return;
     for (const row of settledInbox) {

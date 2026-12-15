@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
   identity: { getPrincipal: () => ({ toText: () => "paul" }) },
-  roles: vi.fn(), teams: vi.fn(), clubs: vi.fn(), list: vi.fn(), groupInbox: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), remember: vi.fn(), icp: true,
+  roles: vi.fn(), teams: vi.fn(), clubs: vi.fn(), list: vi.fn(), groupInbox: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), previewBatch: vi.fn(), remember: vi.fn(), icp: true,
 }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/messagesPageCache", () => ({ cacheMessagesPageData: vi.fn(), getCachedMessagesPageData: vi.fn() }));
@@ -14,10 +14,13 @@ vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: asyn
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ host: "https://icp-api.io", canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.roles, listLiveMembershipTeams: mocks.teams }));
-vi.mock("@/live/features/messaging", () => ({ listLiveGroupsByClub: mocks.list, readLiveGroupInbox: mocks.groupInbox, readLiveInboxMessagePreviews: async (ctx: unknown, ids: string[]) => new Map(
-  (await Promise.all(ids.map(async id => [id, await Promise.resolve().then(() => mocks.latest(ctx, id)).catch(() => null)] as const)))
-    .filter(([, preview]) => preview),
-) }));
+vi.mock("@/live/features/messaging", () => ({ listLiveGroupsByClub: mocks.list, readLiveGroupInbox: mocks.groupInbox, readLiveInboxMessagePreviews: async (ctx: unknown, ids: string[]) => {
+  mocks.previewBatch(ids);
+  return new Map(
+    (await Promise.all(ids.map(async id => [id, await Promise.resolve().then(() => mocks.latest(ctx, id)).catch(() => null)] as const)))
+      .filter(([, preview]) => preview),
+  );
+} }));
 vi.mock("@/live/crossGroupClubs", () => ({ readClubsInOwnGroups: mocks.clubs, settleAll: vi.fn() }));
 vi.mock("@/live/contentRouting", () => ({ readContentInScope: async (ctx: unknown, _feature: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx) }));
 vi.mock("@/live/membershipRouting", () => ({ readMembershipInScope: vi.fn() }));
@@ -43,6 +46,21 @@ beforeEach(() => {
 });
 
 describe("ICP inbox directory refresh", () => {
+  it("reveals authorized rooms before repairing staff memberships and refreshes when a room is added", async () => {
+    const repairs: Array<() => void> = [];
+    const refresh = vi.fn();
+    mocks.groupInbox.mockImplementation(async (_ctx, _id, repair) =>
+      repair ? [{ row: chat }, { row: { ...chat, conversationId: "new-staff-room" } }] : [{ row: chat }]);
+    const result = await fetchChatGroupsWithMessages(client, "paul", (kind, work) => {
+      if (kind === "group_membership_repair") repairs.push(work);
+    }, undefined, refresh);
+    expect(result.groups.map(row => row.id)).toEqual(["chat-1"]);
+    expect(mocks.groupInbox).toHaveBeenCalledExactlyOnceWith(expect.anything(), "riverdogs", false);
+    expect(repairs).toHaveLength(1);
+    repairs[0]();
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  });
+
   it("shares club profiles between directory reads and waits for the latest messages", async () => {
     let finishPreview: (message: null) => void = () => {};
     const slowPreview = new Promise<null>(resolve => { finishPreview = resolve; });
@@ -224,6 +242,8 @@ describe("ICP inbox team chats", () => {
     expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), ["riverdogs"]);
     expect(mocks.groupInbox).toHaveBeenCalledExactlyOnceWith(expect.anything(), "riverdogs", false);
     expect(mocks.latest.mock.calls.map(([, id]) => id).sort()).toEqual(["riverdogs", "u12"]);
+    expect(mocks.roles).toHaveBeenCalledOnce();
+    expect(mocks.previewBatch).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining(["riverdogs", "u12"]));
   });
 
   it("lists only assigned teams for an ordinary member", async () => {
