@@ -1,6 +1,7 @@
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import type { FeatureBackendContext } from "../featureRouter";
 import { EncryptedScreenSession } from "./screenSession";
-import { VetKeysDmTransport } from "./vetkeysDmTransport";
+import { readDmPage, VetKeysDmTransport } from "./vetkeysDmTransport";
 import { VetKeysDmSession } from "./vetkeysDmSession";
 import { DmSignInKeys } from "./vetkeysDmRetrieval";
 import { activeDelegationId, devNativeVetKeySlot } from "../devNativeVetKeyCache";
@@ -8,18 +9,21 @@ import { onPrivateProfileSessionRetired } from "../privateProfileSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 import { baseDevPii, isAutomaticDevTarget, isAutomaticProdTarget } from '../chatAuthorities';
 import { nativeChatKeyCache } from '../nativeChatKeyCache';
+import { clearDmInboxName, clearDmInboxNames } from './dmInboxNameHandoff';
 import { DmAccessError } from './encryptedDmContent';
 
 export { isAutomaticDevTarget, isAutomaticProdTarget, isNativeDmTarget } from '../chatAuthorities';
 
 let principal: string | undefined;
 let generation = 0;
+let connectionEpoch = 0;
 let signInKeys: DmSignInKeys | undefined;
 let signInDelegation: string | undefined;
 const keySessions = new Map<string, VetKeysDmSession>();
 type Thread = { session: EncryptedScreenSession; views: number; idle?: ReturnType<typeof setTimeout>; expiresAt?: number };
 const active = new Map<string, Thread>();
 const idleThreads = new Set<string>();
+const pendingTransports = new Map<string, Promise<VetKeysDmTransport>>();
 const pendingConnections = new Map<string, ReturnType<typeof routeDm>>();
 const idleLifetimeMs = 60_000;
 const idleLimit = 3;
@@ -41,7 +45,9 @@ export function clearDmSession(): void {
 
 function releaseDmSessions(): void {
   for (const [key, thread] of active) dropThread(key, thread);
+  connectionEpoch++;
   pendingConnections.clear();
+  pendingTransports.clear();
   stopIdleAccessUpdates?.();
   stopIdleAccessUpdates = undefined;
   for (const session of keySessions.values()) session.close();
@@ -50,6 +56,7 @@ function releaseDmSessions(): void {
   signInKeys = undefined;
   signInDelegation = undefined;
   clearEncryptedPreviews();
+  clearDmInboxNames();
 }
 
 onPrivateProfileSessionRetired(clearDmSession);
@@ -63,6 +70,7 @@ export function invalidateDmConversation(account: string, conversationId: string
   for (const session of keySessions.values()) session.invalidate(conversationId);
   for (const [key, thread] of active) {
     if (thread.session.scope.conversationId !== conversationId) continue;
+    clearDmInboxName(thread.session.scope.mailbox, conversationId);
     thread.session.invalidate();
     if (!thread.views && !thread.session.sending) dropThread(key, thread);
   }
@@ -75,22 +83,58 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   if ((!prod && !isAutomaticDevTarget(target)) || identity.getPrincipal().toText() !== userId) {
     throw new Error("Encrypted DM authority unavailable");
   }
-  const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
-  const [messaging, pii] = await Promise.all([
-    connectLiveMessagingDomain(target, identity), connectLivePiiAccessControl(target, identity),
-  ]);
-  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
-  if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain ||
-    pii.canisterId.toText() !== target.canisterIds.pii_access_control) throw new Error("Encrypted DM authority changed");
   const delegation = activeDelegationId(identity);
-  const cache = nativeChatKeyCache(ctx);
-  if ((signInKeys || cache) && keySessions.size && signInDelegation !== delegation) {
+  if (keySessions.size && signInDelegation !== delegation) {
     const { getCurrentInternetIdentity } = await import('../internetIdentityAuth');
     const current = await getCurrentInternetIdentity();
     const isCurrent = delegation ? activeDelegationId(current) === delegation : current === identity;
     if (request !== generation || !isCurrent) throw new Error("Encrypted DM session ended");
     if (keySessions.size && signInDelegation !== delegation) releaseDmSessions();
   }
+  const mailbox = encryptedDmMailbox(target, userId);
+  const epoch = connectionEpoch;
+  const current = () => request === generation && principal === userId && epoch === connectionEpoch;
+  const key = JSON.stringify([mailbox, conversationId]);
+  return {
+    mailbox,
+    current,
+    getTransport(loadOpeningPage: boolean) {
+      let pending = pendingTransports.get(key);
+      if (!pending) {
+        pending = buildTransport(ctx, userId, conversationId, current, loadOpeningPage).finally(() => {
+          if (pendingTransports.get(key) === pending) pendingTransports.delete(key);
+        });
+        pendingTransports.set(key, pending);
+      }
+      return pending;
+    },
+  };
+}
+
+async function buildTransport(ctx: FeatureBackendContext, userId: string, conversationId: string, current: () => boolean, loadOpeningPage: boolean) {
+  const { target, identity } = ctx;
+  const prod = isAutomaticProdTarget(target);
+  const delegation = activeDelegationId(identity);
+  const cache = nativeChatKeyCache(ctx);
+  const active = () => {
+    if (!current()) throw new Error("Encrypted DM session ended");
+  };
+  const { connectLiveMessagingDomain, connectLivePiiAccessControl } = await import("../domains");
+  const opening = connectLiveMessagingDomain(target, identity).then(messaging => {
+    active();
+    if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain) throw new Error("Encrypted DM authority changed");
+    const openingPage = loadOpeningPage ? readDmPage(messaging.actor, conversationId, { latest: null }) : undefined;
+    void openingPage?.catch(() => undefined);
+    return { messaging, openingPage };
+  });
+  const piiConnection = connectLivePiiAccessControl(target, identity);
+  const wrappingConnection = prod ? undefined : target.canisterIds.pii_access_control === baseDevPii ? piiConnection :
+    connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity);
+  const [{ messaging, openingPage }, pii, wrappingRelay, accountModule] = await Promise.all([
+    opening, piiConnection, wrappingConnection, prod ? undefined : import('./dmAccountCrypto'),
+  ]);
+  active();
+  if (pii.canisterId.toText() !== target.canisterIds.pii_access_control) throw new Error("Encrypted DM authority changed");
   const authority = messaging.canisterId;
   const key = JSON.stringify([target.host, target.canisterIds.identity_access, pii.canisterId.toText(), authority.toText(), userId]);
   let keys = keySessions.get(key);
@@ -104,19 +148,16 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
     keySessions.set(key, keys);
     signInDelegation = delegation;
   }
-  const mailbox = encryptedDmMailbox(target, userId);
-  if (prod) return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, undefined, userId) };
-  const [wrappingRelay, { DmAccountCrypto }] = await Promise.all([
-    target.canisterIds.pii_access_control === baseDevPii ? pii :
-      connectLivePiiAccessControl({ ...target, canisterIds: { ...target.canisterIds, pii_access_control: baseDevPii } }, identity),
-    import('./dmAccountCrypto'),
-  ]);
-  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  if (!wrappingRelay || !accountModule) {
+    if (openingPage && !cache) keys.warmVerificationKey();
+    return new VetKeysDmTransport(messaging.actor, keys, conversationId, undefined, userId, openingPage);
+  }
+  if (wrappingRelay.canisterId.toText() !== baseDevPii) throw new Error("Encrypted DM authority changed");
   signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
     devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
   signInDelegation = delegation;
-  const accountCrypto = new DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
-  return { mailbox, transport: new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto, userId) };
+  const accountCrypto = new accountModule.DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
+  return new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto, userId, openingPage);
 }
 
 async function routeDm(userId: string, conversationId: string, request: number) {
@@ -167,7 +208,8 @@ function watchIdleDmAccess(): void {
 export async function readEncryptedDmAlertMessage(userId: string, conversationId: string, messageId: string) {
   if (principal !== userId || active.size === 0) return undefined;
   const request = generation;
-  const { mailbox } = await connection(userId, conversationId);
+  const { mailbox, current } = await connection(userId, conversationId);
+  if (!current()) return undefined;
   const key = JSON.stringify([mailbox, conversationId]);
   const thread = active.get(key);
   if (!thread?.views) return undefined;
@@ -176,15 +218,17 @@ export async function readEncryptedDmAlertMessage(userId: string, conversationId
   return message;
 }
 
-export async function openEncryptedDm(userId: string, conversationId: string) {
+export async function openEncryptedDm(userId: string, conversationId: string, loadOpeningPage = false) {
   const request = generation;
-  const { mailbox, transport } = await connection(userId, conversationId);
-  if (request !== generation || principal !== userId) throw new Error("Encrypted DM session ended");
+  const { mailbox, getTransport, current } = await timeChatOperation("chat_dm_route", "dm", () => connection(userId, conversationId));
+  if (request !== generation || !current()) throw new Error("Encrypted DM session ended");
   const key = JSON.stringify([mailbox, conversationId]);
   const existing = active.get(key);
   if (existing?.expiresAt !== undefined && existing.expiresAt <= Date.now()) dropThread(key, existing);
+  const transport = active.has(key) ? undefined : await timeChatOperation("chat_dm_transport", "dm", () => getTransport(loadOpeningPage));
+  if (request !== generation || !current()) throw new Error("Encrypted DM session ended");
   const releaseIfIdle = () => {
-    if (thread.session.reacting) return;
+    if (!thread || thread.session.reacting) return;
     const entry = active.get(key);
     if (!entry || entry !== thread || entry.views || entry.session.sending) return;
     const readAt = entry.session.firstPageReadTime();
@@ -201,11 +245,18 @@ export async function openEncryptedDm(userId: string, conversationId: string) {
       if (idle) dropThread(oldest, idle);
     }
   };
-  const thread = active.get(key) ?? {
-    session: new EncryptedScreenSession({ principal: userId, conversationId, mailbox }, transport,
-      () => clearEncryptedPreview(mailbox, conversationId), releaseIfIdle),
-    views: 0,
-  };
+  let thread = active.get(key);
+  if (!thread) {
+    if (!transport) throw new Error("Encrypted DM session ended");
+    thread = {
+      session: new EncryptedScreenSession({ principal: userId, conversationId, mailbox }, transport,
+        () => {
+          clearEncryptedPreview(mailbox, conversationId);
+          clearDmInboxName(mailbox, conversationId);
+        }, releaseIfIdle),
+      views: 0,
+    };
+  }
   active.set(key, thread);
   clearTimeout(thread.idle);
   thread.expiresAt = undefined;

@@ -27,14 +27,24 @@ function unwrap<T>(reply: Reply<T>): T {
   return reply.Ok;
 }
 
+export function readDmPage(service: VetKeysMessagingService, conversation: string, cursor: Cursor, limit = DM_PAGE_SIZE) {
+  return timeChatOperation("chat_open_page_read", "dm", async () =>
+    unwrap(await service.read_dm_vetkeys(conversation, cursor, BigInt(limit))));
+}
+
 export class VetKeysDmTransport {
   constructor(
     private readonly service: VetKeysMessagingService, private readonly keys: VetKeysDmSession,
     private readonly conversation: string, private readonly accountCrypto?: DmAccountCrypto,
     private readonly accountId?: string,
+    private openingPage?: ReturnType<typeof readDmPage>,
   ) {}
 
-  invalidate(): void { this.keys.invalidate(this.conversation); this.accountCrypto?.invalidate(); }
+  invalidate(): void {
+    this.openingPage = undefined;
+    this.keys.invalidate(this.conversation);
+    this.accountCrypto?.invalidate();
+  }
   closeAccountState(): void { this.accountCrypto?.invalidate(); }
   usedTrustedDeviceHistory(): boolean { return this.accountCrypto?.usedTrustedDeviceHistory() ?? false; }
   canScheduleAccountDm(): boolean { return !!(this.accountCrypto && this.service.schedule_account_dm); }
@@ -170,8 +180,9 @@ export class VetKeysDmTransport {
   }
 
   async readPage(cursor: Cursor, limit = DM_PAGE_SIZE) {
-    const page = await timeChatOperation("chat_open_page_read", "dm", async () =>
-      unwrap(await this.service.read_dm_vetkeys(this.conversation, cursor, BigInt(limit))));
+    const openingPage = "latest" in cursor && limit === DM_PAGE_SIZE ? this.openingPage : undefined;
+    this.openingPage = undefined;
+    const page = await (openingPage ?? readDmPage(this.service, this.conversation, cursor, limit));
     if (page.records.length > limit) throw new Error("Invalid DM page");
     let previous = "after" in cursor ? cursor.after : 0n;
     for (const record of page.records) {

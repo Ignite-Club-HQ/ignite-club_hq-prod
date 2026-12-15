@@ -274,19 +274,19 @@ it('restores both account keys while an unrelated roster vault read is blocked',
   }
 });
 
-it('authorizes a saved thread key while its public verifier is still loading', async () => {
+it.each(['thread', 'dm'] as const)('authorizes a saved %s key while its public verifier is still loading', async kind => {
   const ctx = await fixture();
-  const { input, publicKey, verified, paid } = await installRelay(ctx, 'thread');
+  const { input, publicKey, verified, paid } = await installRelay(ctx, kind);
   const { nativeChatKeyCache } = await import('./nativeChatKeyCache');
   const cache = nativeChatKeyCache(ctx)!;
-  await cache.save('thread', input, verified);
+  await cache.save(kind, input, verified);
 
   let verify!: (key: typeof publicKey) => void;
   let admit!: () => void;
   const verification = vi.fn(() => new Promise<typeof publicKey>(resolve => { verify = resolve; }));
   const authorization = vi.fn(() => new Promise<void>(resolve => { admit = resolve; }));
   let unlocked = false;
-  const opening = cache.restore('thread', input, verification, authorization).then(key => {
+  const opening = cache.restore(kind, input, verification, authorization).then(key => {
     unlocked = true;
     return key;
   });
@@ -303,11 +303,11 @@ it('authorizes a saved thread key while its public verifier is still loading', a
     expect(vault.rows?.[0]?.wrap).toHaveLength(232);
   });
   verification.mockClear();
-  expect((await cache.restore('thread', input, verification, async () => {}))?.serialize()).toEqual(verified.serialize());
+  expect((await cache.restore(kind, input, verification, async () => {}))?.serialize()).toEqual(verified.serialize());
   expect(verification).not.toHaveBeenCalled();
   expect(paid).not.toHaveBeenCalled();
 
-  await expect(cache.restore('thread', input, async () => publicKey, async () => {
+  await expect(cache.restore(kind, input, async () => publicKey, async () => {
     throw new Error('Current membership required');
   })).rejects.toThrow('Current membership required');
   expect(paid).not.toHaveBeenCalled();
@@ -552,9 +552,8 @@ it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy
   const authorize = vi.fn().mockResolvedValue(undefined);
   let { nativeChatKeyCache } = await import('./nativeChatKeyCache');
   let { VetKeysDmSession } = await import('./privateChat/vetkeysDmSession');
-  const service: DmKeyService = {
-    get_dm_vetkey: paid, get_dm_vetkey_public_key: async () => ({ Ok: publicKey.publicKeyBytes() }),
-  };
+  const verification = vi.fn(async () => ({ Ok: publicKey.publicKeyBytes() }));
+  const service: DmKeyService = { get_dm_vetkey: paid, get_dm_vetkey_public_key: verification };
   const sender = initial.identity.getPrincipal().toText();
   let session = new VetKeysDmSession(authority, sender, service, { cache: nativeChatKeyCache(initial)!, authorize });
   const ciphertext = await session.encrypt(scopeId, 'message', encoder.encode('Legacy encrypted DM'));
@@ -572,6 +571,7 @@ it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy
   authorize.mockRejectedValue(new Error('DM access denied'));
   await expect(session.decrypt(scopeId, 'message', sender, ciphertext)).rejects.toThrow('DM access denied');
   expect(paid).toHaveBeenCalledOnce();
+  expect(verification).toHaveBeenCalledOnce();
   clock.mockReturnValue(start + 30 * 24 * 60 * 60 * 1000);
   const expired = nativeChatKeyCache(await fixture(prod))!;
   const input = encoder.encode(`${authority.toText()}\u001f${scopeId}`);

@@ -1,5 +1,6 @@
 import { withFeatureBackend } from "@/live/featureRouter";
 import { getLiveDirectConversation } from "@/live/features/messaging";
+import { timeChatOperation } from "@/lib/chatOpenTrace";
 import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 
 export const ICP_DIRECT_CONVERSATION_STALE_MS = 5 * 60 * 1000;
@@ -15,7 +16,7 @@ export async function readIcpDirectConversation(conversationId: string, viewerId
     icp: async ctx => {
       active();
       if (ctx.identity.getPrincipal().toText() !== viewerId) throw new Error("Direct conversation session changed");
-      const conversation = await getLiveDirectConversation(ctx, conversationId);
+      const conversation = await timeChatOperation("chat_dm_metadata", "dm", () => getLiveDirectConversation(ctx, conversationId));
       active();
       return conversation;
     },

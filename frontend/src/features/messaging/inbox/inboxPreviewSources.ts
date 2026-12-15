@@ -23,6 +23,8 @@ import { readMembershipInScope } from "@/live/membershipRouting";
 import { resolveInboxAuthorNames, toInboxPreviewMessage } from "./inboxPreviewHydration";
 import { isRememberedSupportPeer } from "@/lib/systemUser";
 import { unwrapCandid } from "@/live/features/candid";
+import { beginDmInboxNameHandoff } from "@/live/privateChat/dmInboxNameHandoff";
+import { encryptedDmMailbox } from "@/live/privateChat/encryptedPreviewMemory";
 import { uniqueGroupSummaries } from "./uniqueGroupSummaries";
 import { hideEmptyDefaultCopies } from "./hideEmptyDefaultCopies";
 
@@ -594,6 +596,8 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * and the other person's real saved name from the shared club-name unlock.
  */
 export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+  const handOffName = beginDmInboxNameHandoff();
+  let mailbox: string | undefined;
   const requireCurrentSession = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
   requireCurrentSession();
@@ -640,6 +644,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
         const { actor } = await connectLiveMessagingDomain(scoped.target, scoped.identity);
         const rows = await unwrapCandid(actor.read_my_vetkeys_dm_inbox(100), "Read encrypted DM inbox");
         requireCurrentSession();
+        mailbox = encryptedDmMailbox(scoped.target, me);
         for (const row of rows) {
           const peer = row.peer.toText();
           if (peer === me) continue;
@@ -698,7 +703,9 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
       ? encryptedInboxPreviewMetadata(v.activity.timestamp, v.activity.count)
       : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
-    const name = support ? "Ignite Support" : names.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
+    const freshName = names.get(v.other);
+    if (mailbox && freshName) handOffName(mailbox, id, v.other, freshName);
+    const name = support ? "Ignite Support" : freshName ?? previousNames.get(v.other)?.display_name ?? null;
     return {
       id,
       participant_1: me,
