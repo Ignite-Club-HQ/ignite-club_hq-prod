@@ -1,3 +1,4 @@
+import { withChatMessageDecryption } from "@/lib/chatMessageLoading";
 import type { ChatSenderAudience } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { Principal } from "@icp-sdk/core/principal";
 import { connectLiveClubDomain, connectLiveMessagingDomain } from "../domains";
@@ -401,7 +402,11 @@ export async function listLiveLatestMessagesPage(
       onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
     }
     if (before === null && limit > 1) {
-      return timeChatOperation("chat_open_message_bodies", "icp", () => openThreadPage(ctx, page));
+      return timeChatOperation("chat_open_message_bodies", "icp", () => {
+        const decrypt = () => openThreadPage(ctx, page);
+        if (!threadEncryptionBuild() || !page.messages.some(row => isEncryptedThreadBody(row.body))) return decrypt();
+        return withChatMessageDecryption(ctx.identity.getPrincipal().toText(), conversationId, decrypt);
+      });
     }
     return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
   };

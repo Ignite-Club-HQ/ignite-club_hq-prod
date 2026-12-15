@@ -69,7 +69,6 @@ import { fetchMessagesAround } from "@/lib/fetchMessagesAround";
 import { PageLoading } from "@/components/ui/page-loading";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
 import { TeamMemberManagementSheets } from "@/components/chat/TeamMemberManagementSheets";
-import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -2012,7 +2011,7 @@ export default function TeamChatPage() {
     // Show the saved team name while the live metadata fetch resolves; if even the
     // device cache is cold, render a neutral skeleton block instead of a generic label.
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={teamId}
         title={
           (teamId ? getCachedTeam(teamId)?.name || undefined : undefined) ||
           getChatThreadLabel(user?.id, "team", teamId)?.title
@@ -2127,12 +2126,8 @@ export default function TeamChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 w-3/4" />
-            ))}
-          </div>
+        {waitingForSenderNames ? <ChatThreadLoadingRows accountId={user?.id} conversationId={teamId} onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
+          <ChatThreadLoadingRows accountId={user?.id} conversationId={teamId} />
         ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
         ) : filteredMessages?.length === 0 ? (
