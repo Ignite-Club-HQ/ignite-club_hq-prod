@@ -9,7 +9,7 @@ export type SavedInboxRow = {
   version: string | null;
   row: InboxConversation & { type: SharedInboxType };
 };
-export type SavedInboxRows = { rows: SavedInboxRow[]; completeTypes: SharedInboxType[] };
+export type SavedInboxRows = { rows: SavedInboxRow[]; completeTypes: SharedInboxType[]; completeRows?: InboxConversation[] };
 export type SavedInbox = SavedInboxRows & { timestamp: number };
 
 export function inboxSnapshotIsFresh(timestamp: number, now = Date.now()): boolean {
@@ -17,6 +17,15 @@ export function inboxSnapshotIsFresh(timestamp: number, now = Date.now()): boole
   return Number.isFinite(age) && age >= 0 && age <= 3 * 60_000;
 }
 const maxBytes = 192_000;
+const inboxTypes = new Set(["club", "team", "group", "league", "dm", "broadcast", "support", "admin_group"]);
+let snapshotGeneration = 0;
+
+export function discardNativeInbox() {
+  snapshotGeneration++;
+  recentRestore = undefined;
+  const scope = nativeInboxVaultScope();
+  try { if (scope) localStorage.removeItem(scope.storage); } catch { /* Device storage can be unavailable. */ }
+}
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const base64 = (bytes: Uint8Array) => {
@@ -73,7 +82,9 @@ export async function restoreNativeInbox(owner: string, filter: string | null): 
       active();
       return saved && inboxSnapshotIsFresh(saved.timestamp) ? saved : undefined;
     }
-    const read = decryptNativeInbox(scope, owner, filter, value, active);
+    const generation = snapshotGeneration;
+    const read = decryptNativeInbox(scope, owner, filter, value, active).then(saved =>
+      generation === snapshotGeneration ? saved : undefined);
     recentRestore = { owner, filter, storage: scope.storage, envelope: value, until: Date.now() + 5_000, read };
     setTimeout(() => {
       if (recentRestore?.read === read) recentRestore = undefined;
@@ -101,7 +112,15 @@ async function decryptNativeInbox(
     try {
       active();
       const result: SavedInbox = JSON.parse(decoder.decode(clear));
-      if (!inboxSnapshotIsFresh(result.timestamp) || !Array.isArray(result.rows) ||
+      if (!inboxSnapshotIsFresh(result.timestamp)) return;
+      if (Array.isArray(result.completeRows)) {
+        if (result.completeRows.length > 300 || !result.completeRows.every(row =>
+          inboxTypes.has(row?.type) && typeof row.key === "string" && typeof row.id === "string" &&
+          typeof row.name === "string" && typeof row.link === "string" && row.link.startsWith("/") &&
+          !row.link.startsWith("//"))) return;
+        return { timestamp: result.timestamp, rows: [], completeTypes: [], completeRows: result.completeRows };
+      }
+      if (!Array.isArray(result.rows) ||
           !result.rows.length || result.rows.length > 100) return;
       if (!Array.isArray(result.completeTypes) || !result.completeTypes.every(isSharedInboxType)) return;
       if (!result.rows.every(({ row, clubId, version }) => isSharedInboxType(row?.type) && result.completeTypes.includes(row.type) && !!row.id &&
@@ -113,7 +132,8 @@ async function decryptNativeInbox(
 
 export async function saveNativeInbox(owner: string, filter: string | null, data: SavedInboxRows): Promise<void> {
   const scope = nativeInboxVaultScope();
-  if (!scope || !data.rows.length || data.rows.length > 100) return;
+  if (!scope || (data.completeRows ? data.completeRows.length > 300 : !data.rows.length || data.rows.length > 100)) return;
+  const generation = snapshotGeneration;
   const active = capturePrivateProfileSession();
   await serializeChatVault(async () => {
     active();
@@ -130,7 +150,7 @@ export async function saveNativeInbox(owner: string, filter: string | null, data
       const envelope = new Uint8Array(iv.length + ciphertext.byteLength);
       envelope.set(iv);
       envelope.set(new Uint8Array(ciphertext), iv.length);
-      localStorage.setItem(scope.storage, base64(envelope));
+      if (generation === snapshotGeneration) localStorage.setItem(scope.storage, base64(envelope));
     } finally { clear.fill(0); }
   }).catch(() => undefined);
 }

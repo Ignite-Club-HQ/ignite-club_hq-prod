@@ -73,9 +73,11 @@ export function __resetMessagingRosterMemo() { rosterMemo.clear(); }
 
 /** Membership IDs for the inbox. Skip picker roles, avatars and device
  * profile lookups while sharing the same account/target-scoped roster read. */
-export async function readLiveMessagingRosterIds(ctx: FeatureBackendContext, clubId: string): Promise<Set<string>> {
+export async function readLiveMessagingRosterIds(ctx: FeatureBackendContext, clubId: string, fresh = false): Promise<Set<string>> {
   const self = ctx.identity.getPrincipal().toText();
-  const grants = await rememberedRoleGrants(ctx, self, clubId);
+  const grants = fresh ? await withReadDeadline(
+    readMembershipInScope(ctx, { clubId }, scoped => listLiveRoleGrants(scoped, clubId)), "Club members", 20_000,
+  ) : await rememberedRoleGrants(ctx, self, clubId);
   return new Set(grants.map(grant => normalizeAccountId(grant.account_id)).filter(id => id !== self));
 }
 

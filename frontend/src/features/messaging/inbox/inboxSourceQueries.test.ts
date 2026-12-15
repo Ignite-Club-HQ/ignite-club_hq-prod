@@ -77,9 +77,11 @@ describe("ICP inbox sign-in prefetch", () => {
     await Promise.all([client.fetchQuery(selected.teams), client.fetchQuery(selected.clubs), client.fetchQuery(selected.groups)]);
     expect(mocks.teams).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
     expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
-    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a");
+    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a", expect.any(Function));
     expect(client.getQueryData(all.teams.queryKey)).toBeUndefined();
-    expect(selected.dms.queryKey).toEqual(all.dms.queryKey);
+    expect(selected.dms.queryKey).toEqual(["dm-conversations", "account-a", "club-a"]);
+    expect(client.getQueryData(all.dms.queryKey)).toBeUndefined();
+    expect(mocks.dms).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clubId: "club-a" }));
     client.clear();
   });
 

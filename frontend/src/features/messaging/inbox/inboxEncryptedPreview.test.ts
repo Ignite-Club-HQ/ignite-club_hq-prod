@@ -3,6 +3,9 @@ const f = vi.hoisted(() => ({ latest: vi.fn(), recent: vi.fn(), inbox: vi.fn(), 
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/profileCache", () => ({}));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "me" }) }) }));
+vi.mock("@/live/membershipRouting", () => ({
+  readMembershipInScope: async (ctx: unknown, _scope: unknown, read: (ctx: unknown) => unknown) => read(ctx),
+}));
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
 vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: f.roles, listLiveMembershipTeams: vi.fn() }));
@@ -24,6 +27,7 @@ import { clearEncryptedPreviews } from "@/live/privateChat/encryptedPreviewMemor
 describe("confirmed encrypted DM inbox rows", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    retirePrivateProfileSession();
     clearEncryptedPreviews();
     f.roles.mockResolvedValue([]);
     f.candidates.mockResolvedValue(new Set(["peer"]));
@@ -93,6 +97,19 @@ describe("confirmed encrypted DM inbox rows", () => {
     const visible = filterInboxDirectMessages({ conversations: rows, query: "", drafts: {},
       effectiveClubId: "selected-club", usersInClub: new Set(), isSupportUser: () => false });
     expect(visible).toEqual(rows);
+  });
+
+  it("loads only selected-club DM peers without waiting for unrelated rosters", async () => {
+    f.roles.mockResolvedValue([{ club: ["selected"] }, { club: ["unrelated"] }]);
+    f.candidates.mockImplementation(async (_ctx, club) => club === "selected" ? new Set(["peer"]) : new Promise(() => {}));
+    f.inbox.mockResolvedValue({ Ok: [
+      { conversation_id: "dm-1", peer: { toText: () => "peer" }, last_message_at_ms: 2_000n, message_count: 1n },
+      { conversation_id: "dm-2", peer: { toText: () => "outside-peer" }, last_message_at_ms: 1_000n, message_count: 1n },
+    ] });
+    const rows = await fetchIcpDirectConversations("me", () => [], "selected");
+    expect(rows.map(row => row.id)).toEqual(["dm-1"]);
+    expect(f.candidates).toHaveBeenCalledExactlyOnceWith(expect.anything(), "selected", true);
+    expect(f.names).toHaveBeenCalledExactlyOnceWith(expect.anything(), "selected", ["peer"]);
   });
 
   it("uses confirmed activity to restore a hidden thread before any new preview is ready", async () => {
