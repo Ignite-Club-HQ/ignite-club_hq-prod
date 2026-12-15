@@ -53,6 +53,7 @@ interface HomeDashboardOverviewProps {
   canAccessVault: boolean;
   isAppAdmin: boolean;
   hasProContext: boolean;
+  clubBannerHasPro?: boolean;
   showContent: boolean;
   homeAdContainerRef?: (element: HTMLDivElement | null) => void;
   events: ComponentProps<typeof NextUpCarousel>["events"];
@@ -86,6 +87,7 @@ export function HomeDashboardOverview({
   canAccessVault,
   isAppAdmin,
   hasProContext,
+  clubBannerHasPro = hasProContext,
   showContent,
   homeAdContainerRef,
   events,
@@ -120,8 +122,8 @@ export function HomeDashboardOverview({
     <>
       <HomeClubWelcome
         userId={userId}
-        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles, hasProContext)}
-        clubHasPro={hasProContext}
+        canManageBanner={canManageHomeBanner(isAppAdmin, activeClubFilter, userRoles, clubBannerHasPro)}
+        clubHasPro={clubBannerHasPro}
         activeClubId={activeClubFilter}
         activeClubName={activeClubName}
         greeting={

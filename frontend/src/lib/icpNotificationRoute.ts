@@ -8,6 +8,7 @@
  * backend/notification_queue/src/main.mo ~955-972). This resolves a route the
  * same way the Supabase switches in AppHeader.tsx / NotificationsPage.tsx do.
  */
+import { opensPitchBoard, pitchNotificationRoute } from "../../../supabase/functions/_shared/pitchNotificationRoute";
 import type { FeatureBackendContext } from "@/live/featureRouter";
 import { encryptedNotificationMessageId } from '@/live/privateChat/notificationJump';
 
@@ -114,6 +115,24 @@ export async function getIcpNotificationRoute(
     case "reward_unlocked":
       return "/leaderboard";
   }
+  if (opensPitchBoard(kind)) {
+    const route = pitchNotificationRoute(kind, relatedId);
+    if (route) return route;
+    const groupId = kind === "pitch_board_substitution" ? /^event-group-([\w-]{1,240})$/.exec(relatedId ?? "")?.[1] : undefined;
+    if (groupId) {
+      try {
+        const [{ getLiveEventGroup }, { withFeatureBackend }] = await Promise.all([
+          import("@/live/features/events"), import("@/live/featureRouter"),
+        ]);
+        const group = await withFeatureBackend("events", {
+          supabase: async () => null,
+          icp: scoped => getLiveEventGroup(scoped, groupId),
+        }, { eventGroupId: groupId });
+        if (group) return pitchNotificationRoute(kind, relatedId + "\u001f" + group.event_id) ?? FALLBACK;
+      } catch { /* Keep the inbox when the exact match is unavailable. */ }
+    }
+    return FALLBACK;
+  }
   if (!relatedId) return FALLBACK;
   if (kind === "team_approved") return `/teams/${encodeURIComponent(relatedId)}`;
   if (kind === "competition_broadcast") return `/competitions/${encodeURIComponent(relatedId)}`;
@@ -139,7 +158,6 @@ export async function getIcpNotificationRoute(
   }
 
   switch (kind) {
-    case "pitch_board_half_time":
     case "pitch_board_full_time":
       return relatedId.startsWith("evt-") ? `/events/${encodeURIComponent(relatedId)}` : FALLBACK;
     case "photo_comment":

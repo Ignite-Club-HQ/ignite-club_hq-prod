@@ -12,7 +12,7 @@ import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "../opencloudEnv
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
-import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
+import { readThreadPreview, rememberThreadPreview, rememberVisibleThreadUnlock, threadPreviewRef } from "../threadPreviewMemory";
 import {
   timeChatOperation, traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
@@ -326,6 +326,12 @@ function formatInboxPreview(ctx: FeatureBackendContext, message: MessagePage["me
   const mode = (opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target))
     || (prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target))
     ? "device-preview" : "open";
+  if (mode === "device-preview") {
+    rememberVisibleThreadUnlock(ref, async () => {
+      active();
+      if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], "open");
+    });
+  }
   return {
     message: { ...message, body: "" },
     encrypted_thread_preview: mode === "device-preview" ? { ...ref, cacheOnly: true as const } : ref,

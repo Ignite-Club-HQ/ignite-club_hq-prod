@@ -921,6 +921,10 @@ export function AppHeader() {
         const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
         const club = (notification as { club?: string | null }).club;
         if (to !== "/notifications" && club && isPointsNotificationType(notification.type)) setActiveClubTheme(club);
+        if (to !== "/notifications" && club && ["pitch_board_substitution", "pitch_board_half_time"].includes(notification.type)) {
+          const { stashResolvedNotificationClubSwitch } = await import("@/lib/notificationClubSwitch");
+          stashResolvedNotificationClubSwitch(club, undefined, to);
+        }
         navigateWithFreshJump(to);
       } catch {
         navigate("/notifications");

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Image } from "lucide-react";
+import { resolveIcpBlobObjectUrl, storedIcpPrincipal } from "@/live/mediaDecrypt";
 import { SecureImage } from "@/components/SecureImage";
 import { fetchMediaFeedPage } from "@/features/media/mediaReadRepository";
 import { Button } from '@/components/ui/button';
@@ -8,14 +9,13 @@ import { readLatestTeamAssets } from './teamLatestPhotoRead';
 
 interface TeamLatestPhotosProps {
   teamId: string;
-  clubId: string;
+  photosQuery: ReturnType<typeof useTeamLatestPhotos>;
 }
 
-export function TeamLatestPhotos({ teamId, clubId }: TeamLatestPhotosProps) {
-  const navigate = useNavigate();
+export function useTeamLatestPhotos(teamId: string, clubId: string, viewerId: string | undefined, enabled: boolean) {
 
-  const { data: photos = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ["team-latest-photos", teamId, clubId],
+  return useQuery({
+    queryKey: ["team-latest-photos", teamId, clubId, viewerId],
     queryFn: async ({ signal }) => {
       // Routed reader: Supabase in email mode, the club's media canister in
       // ICP mode (a direct photos read is blocked for Internet Identity).
@@ -29,7 +29,13 @@ export function TeamLatestPhotos({ teamId, clubId }: TeamLatestPhotosProps) {
         },
         icp: async ctx => {
           const { liveAssetSource } = await import('@/live/features/media');
-          const assets = await readLatestTeamAssets(ctx, clubId, teamId, signal);
+          const assets = await readLatestTeamAssets(ctx, clubId, teamId, signal, rows => {
+            if (storedIcpPrincipal() !== ctx.identity.getPrincipal().toText()) return;
+            for (const asset of rows) {
+              const source = liveAssetSource(asset);
+              if (source.kind === "icp-blob") void resolveIcpBlobObjectUrl(source.url).catch(() => undefined);
+            }
+          });
           return assets.map(asset => {
             const source = liveAssetSource(asset);
             const url = source.kind === 'icp-blob' ? source.url : source.storagePath;
@@ -38,9 +44,15 @@ export function TeamLatestPhotos({ teamId, clubId }: TeamLatestPhotosProps) {
         },
       }, { clubId });
     },
-    enabled: !!teamId && !!clubId,
+    enabled: enabled && !!teamId && !!clubId && !!viewerId,
     staleTime: 5 * 60 * 1000,
   });
+
+}
+
+export function TeamLatestPhotos({ teamId, photosQuery }: TeamLatestPhotosProps) {
+  const navigate = useNavigate();
+  const { data: photos = [], isLoading, isError, refetch } = photosQuery;
 
   if (isLoading) {
     return (

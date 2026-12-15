@@ -10,7 +10,7 @@ const EXACT_KEYS = new Set([
   'signed-url-cache-v1', 'ignite_chat_thread_labels_v1',
 ]);
 const PREFIXES = ['ignite_message_cache_', 'ignite_events_list_', 'ignite_event_detail_',
-  'ignite_event_rsvps_', 'ignite_my_teams_carousel_v2_', 'ignite_next_up_events_'];
+  'ignite_event_rsvps_', 'ignite_my_teams_carousel_v2_', 'ignite_next_up_events_', 'ignite_home_banner_v1_'];
 const FIRST_PAINT_CACHE_BYTES = 1024 * 1024;
 const FIRST_PAINT_PREFIXES = ['ignite_my_teams_carousel_v2_', 'ignite_next_up_events_'];
 // Saved home cards may use their whole reserve: members of many teams exceed
