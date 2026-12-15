@@ -8,12 +8,12 @@ import { invalidateTeamLists } from "@/lib/invalidateTeamLists";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { ArrowLeft, Users, Calendar, MessageCircle, Settings, Trash2, UserPlus, Loader2, Crown, Pencil, LayoutGrid, Plus, RefreshCw, CreditCard, Flame, Building2, Lock, FolderOpen, BarChart3, Archive, ArchiveRestore, ClipboardCheck, Copy, ChevronRight, ArrowRightLeft, Trophy, Eye, Radio, MoreVertical, Image as ImageIcon, FileText } from "lucide-react";
-import { TeamNextEventCard } from "@/components/team/TeamNextEventCard";
+import { TeamNextEventCard, useTeamNextEvent } from "@/components/team/TeamNextEventCard";
 import { TeamRankCard } from "@/components/team/TeamRankCard";
 import { TeamNextStepsCard } from "@/components/team/TeamNextStepsCard";
 import { AppStoreDownloadGuide } from "@/components/AppStoreDownloadGuide";
 import { Capacitor } from "@capacitor/core";
-import { TeamLatestPhotos } from "@/components/team/TeamLatestPhotos";
+import { TeamLatestPhotos, useTeamLatestPhotos } from "@/components/team/TeamLatestPhotos";
 import { testPlayersToPitchMembers, useTeamTestPlayers } from "@/lib/testPlayers";
 import { ArchiveTeamDialog } from "@/components/ArchiveTeamDialog";
 import { ConfirmDeleteDialog } from "@/components/ConfirmDeleteDialog";
@@ -719,6 +719,7 @@ export default function TeamDetailPage() {
     queryFn: async () => {
       if (isIcpAccount) {
         if (!id || !team?.club_id) return [];
+        void import('@/live/features/vault').catch(() => undefined);
         // The deadline covers club lookup too: a stalled group lookup
         // must end in a retryable error, never an endless spinner.
         return withRosterDeadline(withFeatureBackend('membership', {
@@ -1167,6 +1168,11 @@ export default function TeamDetailPage() {
   const canManageCaptains = hasRealTeamAdminRole || !!isAppAdmin || !!isClubAdmin;
   // isMember includes club admins - they have implicit access to all teams in their club
   const isMember = userRoles.length > 0 || isAppAdmin || isClubAdmin;
+  // ICP reads are authorized by the owning canisters. Only render after the membership check.
+  const readTeamHighlights = isMember || (isIcpAccount && !useIcpLab &&
+    (isUserRoleLoading || isClubAdminLoading || isAppAdminLoading));
+  const eventQuery = useTeamNextEvent(id ?? "", team?.club_id ?? "", user?.id, readTeamHighlights);
+  const photosQuery = useTeamLatestPhotos(id ?? "", team?.club_id ?? "", user?.id, readTeamHighlights);
 
 
   // Sticky pitch-board access gate. `isSoccerClub` / `hasProFootball` /
@@ -2091,7 +2097,7 @@ export default function TeamDetailPage() {
 
       {/* Next Event Card — dominant hero */}
       {isMember && (
-        <TeamNextEventCard teamId={id!} clubId={team.club_id} />
+        <TeamNextEventCard teamId={id!} eventQuery={eventQuery} />
       )}
 
       {/* Watch Live banner — shown to ALL team members when a coach is running
@@ -2143,7 +2149,7 @@ export default function TeamDetailPage() {
 
       {/* Latest Photos — emotional/social engagement */}
       {isMember && (
-        <TeamLatestPhotos teamId={id!} clubId={team.club_id} />
+        <TeamLatestPhotos teamId={id!} photosQuery={photosQuery} />
       )}
 
       {/* Compact rank module — secondary emphasis, includes "ways to improve" */}

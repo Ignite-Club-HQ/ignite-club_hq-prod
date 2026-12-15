@@ -12,15 +12,14 @@ import { getEventTypeIcon } from "@/lib/eventTypeIcon";
 
 interface TeamNextEventCardProps {
   teamId: string;
-  clubId: string;
+  eventQuery: ReturnType<typeof useTeamNextEvent>;
 }
 
-export function TeamNextEventCard({ teamId, clubId }: TeamNextEventCardProps) {
-  const navigate = useNavigate();
+export function useTeamNextEvent(teamId: string, clubId: string, viewerId: string | undefined, enabled: boolean) {
   const today = format(new Date(), "yyyy-MM-dd");
 
-  const { data: nextEvent, isLoading } = useQuery({
-    queryKey: ["team-next-event", teamId, clubId],
+  return useQuery({
+    queryKey: ["team-next-event", teamId, clubId, viewerId],
     queryFn: async () => {
       const { withFeatureBackend } = await import("@/live/featureRouter");
       return withFeatureBackend("events", {
@@ -74,9 +73,15 @@ export function TeamNextEventCard({ teamId, clubId }: TeamNextEventCardProps) {
         },
       }, { clubId });
     },
-    enabled: !!teamId && !!clubId,
+    enabled: enabled && !!teamId && !!clubId && !!viewerId,
     staleTime: 2 * 60 * 1000,
   });
+
+}
+
+export function TeamNextEventCard({ teamId, eventQuery }: TeamNextEventCardProps) {
+  const navigate = useNavigate();
+  const { data: nextEvent, isLoading } = eventQuery;
 
   if (isLoading) {
     return <Skeleton className="h-24 w-full rounded-lg" />;

@@ -17,7 +17,13 @@ export function IcpDevPushManager() {
       release = () => native.releaseDevIcpNativePush(userId);
       await taps.installDevIcpPushTaps();
       if (disposed) return;
-      disposeTaps = taps.subscribeDevIcpPushTaps(userId.replace(/^principal:/, ''), navigate);
+      disposeTaps = taps.subscribeDevIcpPushTaps(userId.replace(/^principal:/, ''), path => {
+        if (!path.endsWith('?openPitchBoard=1')) { navigate(path); return; }
+        void import('@/lib/notificationClubSwitch')
+          .then(({ requestClubSwitchForNotificationUrl }) => disposed ? undefined : requestClubSwitchForNotificationUrl(null, path))
+          .catch(() => undefined)
+          .then(() => { if (!disposed) navigate(path); });
+      });
       // Never prompt or delay login/Home. Permission requests remain explicit user taps.
       void native.initializeDevIcpNativePush(userId, false);
       const { App } = await import('@capacitor/app');

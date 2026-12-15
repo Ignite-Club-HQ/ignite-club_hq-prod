@@ -1,6 +1,6 @@
-import { useState, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { createPortal } from "react-dom";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { resolveChatMetadataState } from "@/lib/chatMetadataGate";
 import { ChatUnreachable } from "@/components/chat/ChatUnreachable";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -86,6 +86,7 @@ function SupabaseEventGroupPitchPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showPitchBoard, setShowPitchBoard] = useState(false);
   const [isDutySheetOpen, setIsDutySheetOpen] = useState(false);
   const [assignDutyOpen, setAssignDutyOpen] = useState(false);
@@ -458,6 +459,18 @@ function SupabaseEventGroupPitchPage() {
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  const eventDate = group?.event?.event_date;
+  const isGameDay = !!eventDate && new Date(eventDate).toDateString() === new Date().toDateString();
+  const canOpenLinkedBoard = isGameDay && group?.event?.id === eventId && hasProFootball === true &&
+    !!leagueSettings && hasGameBoardSupport(leagueSettings.clubs?.sport);
+  useEffect(() => {
+    if (!canOpenLinkedBoard || searchParams.get("openPitchBoard") !== "1") return;
+    setShowPitchBoard(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("openPitchBoard");
+    setSearchParams(next, { replace: true });
+  }, [canOpenLinkedBoard, searchParams, setSearchParams]);
 
   if (groupLoading || proLoading) {
     return (

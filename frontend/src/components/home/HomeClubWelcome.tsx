@@ -18,13 +18,13 @@ export function HomeClubWelcome({ userId, canManageBanner, clubHasPro, actions, 
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);
   return <>
-    <HomeWelcomeSection key={`${props.activeClubId ?? "my-ignite"}:${banner.data?.imageUrl ?? "none"}:${banner.data?.enabled ?? false}`} {...props} bannerUrl={homeBannerImage(props.activeClubId, banner.data, clubHasPro)} actions={
+    <HomeWelcomeSection key={`${props.activeClubId ?? "my-ignite"}:${banner.data?.imageUrl ?? "none"}:${banner.data?.enabled ?? false}`} {...props} bannerUrl={banner.isError ? null : homeBannerImage(props.activeClubId, banner.data, clubHasPro)} actions={
       <div className="flex shrink-0 items-center gap-1">
         {canManageBanner && <Button variant="ghost" size="icon" className="home-banner-control h-8 w-8 rounded-full" aria-label="Club Home banner" title="Club Home banner" onClick={() => setEditing(true)}><ImagePlus className="h-4 w-4" /></Button>}
         {actions}
       </div>
     } />
-    {editing && props.activeClubId && canManageBanner && (banner.isPending ?
+    {editing && props.activeClubId && canManageBanner && (banner.isPending || banner.isPlaceholderData ?
       <p role="status" className="text-sm text-muted-foreground">Loading club banner…</p> : banner.isError ?
       <div role="alert" className="flex items-center gap-2 text-sm text-destructive">Couldn't load the club banner.<Button variant="ghost" size="sm" onClick={() => void banner.refetch()}>Try again</Button><Button variant="ghost" size="sm" onClick={() => setEditing(false)}>Close</Button></div> :
       <HomeBannerDialog key={props.activeClubId} clubId={props.activeClubId} initial={banner.data ?? EMPTY_HOME_BANNER} onClose={() => setEditing(false)} onSaved={settings => {

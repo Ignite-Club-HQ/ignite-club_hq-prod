@@ -5,11 +5,45 @@ export type ThreadPreviewRef = Readonly<{ scope: string; sequence: string; revis
 type MessageVersion = { conversation_id: string; sequence: bigint; edited_at_ms?: [] | [bigint] };
 
 const previews = new Map<string, string>();
+const visibleUnlocks = new Map<string, () => Promise<void>>();
+const queuedUnlocks = new Set<string>();
+let activeUnlocks = 0;
+
+function drainVisibleUnlocks() {
+  while (activeUnlocks < 2 && queuedUnlocks.size) {
+    const key = queuedUnlocks.values().next().value!;
+    queuedUnlocks.delete(key);
+    const unlock = visibleUnlocks.get(key);
+    if (!unlock || previews.has(key)) continue;
+    visibleUnlocks.delete(key);
+    activeUnlocks++;
+    void unlock().catch(() => undefined).finally(() => {
+      activeUnlocks--;
+      drainVisibleUnlocks();
+    });
+  }
+}
+
+export function rememberVisibleThreadUnlock(ref: ThreadPreviewRef, unlock: () => Promise<void>) {
+  const key = previewKey(ref);
+  if (visibleUnlocks.has(key)) return;
+  visibleUnlocks.set(key, unlock);
+  if (visibleUnlocks.size > 100) visibleUnlocks.delete(visibleUnlocks.keys().next().value!);
+  drainVisibleUnlocks();
+}
+
+export function requestVisibleThreadUnlock(ref: ThreadPreviewRef) {
+  const key = previewKey(ref);
+  if (queuedUnlocks.size < 100 && !previews.has(key)) queuedUnlocks.add(key);
+  drainVisibleUnlocks();
+}
 const listeners = new Set<() => void>();
 const notify = () => { for (const listener of listeners) listener(); };
 
 onPrivateProfileSessionRetired(() => {
   previews.clear();
+  visibleUnlocks.clear();
+  queuedUnlocks.clear();
   notify();
 });
 

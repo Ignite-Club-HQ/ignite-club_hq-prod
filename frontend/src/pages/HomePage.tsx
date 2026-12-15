@@ -12,7 +12,7 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { usePageTitle } from "@/hooks/usePageTitle";
 import { useScheduleBroadcastListener } from "@/hooks/useScheduleBroadcastListener";
 import { Capacitor } from "@capacitor/core";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { X, CheckCircle2, HelpCircle, Minus } from "lucide-react";
 // Warm the dialog chunks after first paint so opening them feels instant.
 // idle callback keeps this off the critical path.
@@ -969,6 +969,28 @@ export default function HomePage() {
   
   const showProBadge = !!userRoles && !isLoadingUserRoles && !isLoadingProAccess && !hasProAccess && !isAppAdmin;
 
+  const homeClubProQuery = queryOptions({
+    queryKey: ["club-subscription", activeClubFilter, "home-pro", resolveAuthBackend(), user?.id],
+    queryFn: () => readHomeRewardsWithDeadline(async () => {
+      if (!activeClubFilter) return false;
+      if (isFeatureRoutedToIcp("membership")) return withFeatureBackend("membership", {
+        supabase: async () => { throw new Error("unreachable"); },
+        icp: async ctx => {
+          const { getLiveClubSubscription } = await import("@/live/features/club");
+          return liveHasAnyPro(await getLiveClubSubscription(ctx, activeClubFilter));
+        },
+      }, { clubId: activeClubFilter });
+      const { data, error } = await supabase.from("club_subscriptions")
+        .select("is_pro, is_pro_football, admin_pro_override, admin_pro_football_override")
+        .eq("club_id", activeClubFilter).maybeSingle();
+      if (error) throw error;
+      return !!(data?.is_pro || data?.is_pro_football || data?.admin_pro_override || data?.admin_pro_football_override);
+    }),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+  const homeClubPro = useQuery({ ...homeClubProQuery, enabled: !!user && !!activeClubFilter });
+
   // Fetch clubs for rewards with Pro status - uses memberships data
   const { data: rewardClubs = [], isPending: rewardClubsPending, isError: rewardClubsError, refetch: retryRewardClubs } = useQuery({
     queryKey: ["reward-clubs-home", user?.id, resolveAuthBackend(), activeClubFilter, userMemberships?.clubIds],
@@ -980,9 +1002,10 @@ export default function HomePage() {
           icp: async (ctx) => {
             const clubIds = activeClubFilter ? [activeClubFilter] : (userMemberships?.clubIds || []);
             if (clubIds.length === 0) return [];
-            const [subs, profiles] = await Promise.all([
-              listLiveClubSubscriptions(ctx, clubIds),
+            const [subs, profiles, selectedPro] = await Promise.all([
+              activeClubFilter ? undefined : listLiveClubSubscriptions(ctx, clubIds),
               Promise.all(clubIds.map((clubId) => readMembershipInScope(ctx, { clubId }, scoped => getLiveClubProfile(scoped, clubId)))),
+              activeClubFilter ? queryClient.fetchQuery(homeClubProQuery).catch(() => false) : undefined,
             ]);
             return clubIds.flatMap((clubId, index) => {
               const profile = profiles[index];
@@ -992,20 +1015,19 @@ export default function HomePage() {
                 id: clubId,
                 name: club.name,
                 logo_url: club.logo_url?.[0] ?? null,
-                hasPro: liveHasAnyPro(subs.get(clubId)),
+                hasPro: selectedPro ?? liveHasAnyPro(subs?.get(clubId)),
               }];
             });
           },
         }, { shared: 'person' });
       }
       if (activeClubFilter) {
-        const [clubResult, subResult] = await Promise.all([
+        const [clubResult, hasPro] = await Promise.all([
           supabase.from("clubs").select("id, name, logo_url").eq("id", activeClubFilter).single(),
-          supabase.from("club_subscriptions").select("club_id, is_pro, is_pro_football, admin_pro_override, admin_pro_football_override").eq("club_id", activeClubFilter).maybeSingle(),
+          queryClient.fetchQuery(homeClubProQuery).catch(() => false),
         ]);
         if (!clubResult.data) return [];
-        const hasPro = subResult.data?.is_pro || subResult.data?.is_pro_football || subResult.data?.admin_pro_override || subResult.data?.admin_pro_football_override;
-        return [{ ...clubResult.data, hasPro: !!hasPro }];
+        return [{ ...clubResult.data, hasPro }];
       }
 
       const clubIds = userMemberships?.clubIds || [];
@@ -2382,6 +2404,7 @@ export default function HomePage() {
         hasProContext={
           activeClubFilter ? !!rewardClubs[0]?.hasPro : !!hasProAccess
         }
+        clubBannerHasPro={!homeClubPro.isError && homeClubPro.data === true}
         showContent={showContent}
         homeAdContainerRef={isNativeApp ? setHomeAdContainer : undefined}
         events={events || []}

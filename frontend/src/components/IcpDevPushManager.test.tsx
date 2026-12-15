@@ -14,7 +14,7 @@ describe('separate ICP manager', () => {
   it('starts registration in the background without requesting permission during login', async () => {
     render(<IcpDevPushManager />);
     await waitFor(() => expect(state.initialize).toHaveBeenCalledWith('principal:account-a', false));
-    expect(state.subscribe).toHaveBeenCalledWith('account-a', state.navigate);
+    expect(state.subscribe).toHaveBeenCalledWith('account-a', expect.any(Function));
   });
   it('does not call existing email token registration, health checks or notification synchronization', async () => {
     render(<IcpDevPushManager />);
