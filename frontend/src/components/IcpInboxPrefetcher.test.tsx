@@ -26,16 +26,27 @@ beforeEach(() => {
 });
 
 describe("sign-in inbox warm-up", () => {
-  it("starts before the club theme finishes and uses the selected club without restarting on navigation", async () => {
+  it("starts personal reads first and prefetches the selected club once its scope is known", async () => {
     const shell = render(<IcpInboxPrefetcher />);
     expect(mocks.prefetch).not.toHaveBeenCalled();
     mocks.initialized = true;
     shell.rerender(<IcpInboxPrefetcher />);
-    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", "main"));
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", "personal"));
     Object.assign(mocks, { path: "/messages", filter: "selected-club", themeReady: true });
     shell.rerender(<IcpInboxPrefetcher />);
     await waitFor(() => expect(mocks.prefetch).toHaveBeenNthCalledWith(2, mocks.queryClient, "viewer", { clubId: "selected-club" }));
     expect(mocks.prefetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("warms the persisted club before theme metadata finishes when its ID is already available", async () => {
+    Object.assign(mocks, { initialized: true, filter: "restored-club" });
+    const shell = render(<IcpInboxPrefetcher />);
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(
+      mocks.queryClient, "viewer", { clubId: "restored-club" },
+    ));
+    Object.assign(mocks, { path: "/messages", themeReady: true });
+    shell.rerender(<IcpInboxPrefetcher />);
+    expect(mocks.prefetch).toHaveBeenCalledTimes(1);
   });
 
   it("waits for an online ICP route and warms again after the same account signs back in", async () => {

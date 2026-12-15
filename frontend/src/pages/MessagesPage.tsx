@@ -109,7 +109,7 @@ import {
   fetchInboxMutedChats,
   fetchInboxSystemMessage,
 } from "@/features/messaging/inbox/inboxRepositories";
-import { activateInboxWork } from "@/features/messaging/inbox/inboxDeferredWork";
+import { activateInboxWork, deferInboxWork, type DeferInboxWork } from "@/features/messaging/inbox/inboxDeferredWork";
 import { inboxClubAdminQuery, inboxSourceQueries } from "@/features/messaging/inbox/inboxSourceQueries";
 import { ConversationRow } from "@/components/chat/ConversationRow";
 import { MessagesInboxSections } from "@/pages/MessagesInboxSections";
@@ -196,7 +196,13 @@ export default function MessagesPage() {
 
   // Effective club filter: use theme filter if active, otherwise use local filter
   const effectiveClubFilter = activeClubFilter || (localClubFilter !== "all" ? localClubFilter : null);
-  const inboxQueries = inboxSourceQueries(queryClient, user?.id, useIcpLab);
+  const inboxQueryScopeReady = !useIcpLab || !!effectiveClubFilter || isThemeReady;
+  const deferredInboxWork: DeferInboxWork | undefined = user?.id && useIcpLab
+    ? (kind, work) => deferInboxWork(user.id, kind, work, effectiveClubFilter)
+    : undefined;
+  const inboxQueries = inboxSourceQueries(queryClient, user?.id, useIcpLab, deferredInboxWork, effectiveClubFilter);
+  const scopedIcpInbox = inboxQueries.clubs.queryKey.length === 3;
+  const sharedInboxScope = JSON.stringify([user?.id, scopedIcpInbox ? effectiveClubFilter : null]);
   const hasLocalFilter = !activeClubFilter && localClubFilter !== "all";
   const readingPosition = useReadingPosition(useIcpLab, JSON.stringify([user?.id, effectiveClubFilter, searchQuery, typeFilter]));
 
@@ -205,9 +211,6 @@ export default function MessagesPage() {
   const { hasAICatchUpClub, recapVisible, resolved: aiCatchUpResolved } = useUserHasAnyAICatchUpClub(effectiveClubFilter ?? null);
   const location = useLocation();
   const isInboxVisible = location.pathname === "/messages";
-  useEffect(() => {
-    if (isInboxVisible && useIcpLab && initialized && user?.id) return activateInboxWork(user.id);
-  }, [initialized, isInboxVisible, useIcpLab, user?.id]);
   // ICP push-notification deep link: the push worker can't tell team/club/
   // DM/group conversations apart, so it links here with ?conversation=<id>
   // (&message=<id>). Resolve the canonical chat route from on-chain
@@ -292,7 +295,7 @@ export default function MessagesPage() {
 
   const { data: clubAdminConversations = [], isFetched: clubAdminFetched, isFetching: clubAdminFetching, isError: clubAdminError } = useQuery({
     ...inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab),
-    enabled: !!user && initialized,
+    enabled: !!user && initialized && inboxQueryScopeReady,
     refetchInterval: 30_000,
     refetchOnMount: useIcpLab ? true : "always",
   });
@@ -422,17 +425,17 @@ export default function MessagesPage() {
   const { data: memberClubsWithMessages, isLoading: memberClubsLoading, isFetched: memberClubsFetched, isFetching: memberClubsFetching, isError: memberClubsError } = useQuery({
     ...inboxQueries.clubs,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized,
+    enabled: !!user && initialized && inboxQueryScopeReady,
     // Warm revisits render instantly from cache; realtime + 30s poll keep
     // previews fresh. Forcing refetch on every mount/focus caused 10-25s
     // freezes when returning to /messages because the N+1 cascade refired.
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
-    initialData: cachedData?.memberClubs
+    initialData: !scopedIcpInbox && cachedData?.memberClubs
       ? { clubs: cachedData.memberClubs as any, latestMessages: cachedData.latestClubMessages ?? {} }
       : undefined,
-    placeholderData: (prev) => prev,
+    placeholderData: useIcpLab ? undefined : (prev) => prev,
   });
   
   // Extract clubs and latest messages from combined query
@@ -489,14 +492,14 @@ export default function MessagesPage() {
   const { data: teamsWithMessages, isLoading: teamsLoading, isFetched: teamsFetched, isFetching: teamsFetching, isError: teamsError } = useQuery({
     ...inboxQueries.teams,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized,
+    enabled: !!user && initialized && inboxQueryScopeReady,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
-    initialData: cachedData?.teams
+    initialData: !scopedIcpInbox && cachedData?.teams
       ? { teams: filterDeletedTeams(cachedData.teams as any) as any, latestMessages: cachedData.latestTeamMessages ?? {} }
       : undefined,
-    placeholderData: (prev) => prev,
+    placeholderData: useIcpLab ? undefined : (prev) => prev,
   });
   
   // Extract teams and latest messages from combined query
@@ -543,17 +546,17 @@ export default function MessagesPage() {
   const { data: chatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
     ...inboxQueries.groups,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized,
+    enabled: !!user && initialized && inboxQueryScopeReady,
     // Matches the sibling inbox queries. The 25s REST GET timeout in
     // `supabaseAuthRetry.ts` otherwise surfaces transient RLS-heavy timeouts
     // as hard errors after a single attempt.
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
-    initialData: cachedData?.chatGroups
+    initialData: !scopedIcpInbox && cachedData?.chatGroups
       ? { groups: cachedData.chatGroups as any, latestMessages: cachedData.latestGroupMessages ?? {} }
       : undefined,
-    placeholderData: (prev) => prev,
+    placeholderData: useIcpLab ? undefined : (prev) => prev,
   });
   
   // Extract groups and latest messages from combined query
@@ -718,7 +721,7 @@ export default function MessagesPage() {
 
   // Cache fresh data when it arrives
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || scopedIcpInbox) return;
     
     const hasData = teams || memberClubs || adminClubs || chatGroups?.length || latestBroadcast;
     if (!hasData) return;
@@ -749,7 +752,7 @@ export default function MessagesPage() {
       latestClubMessages: toLatest(latestClubMessages),
       latestGroupMessages: toLatest(latestGroupMessages),
     });
-  }, [user?.id, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
+  }, [user?.id, scopedIcpInbox, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
 
   // Persist the DM list so the DMs tab shows instantly on the next visit.
   // Decrypted encrypted-DM text stays memory-only and is re-patched on load.
@@ -1422,8 +1425,9 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       ]);
     };
 
-    // Run once on mount so the cached preview is reconciled with the server.
-    refreshPreviews();
+    // ICP observers already read stale keys on mount. Invalidating here cancels
+    // eligible startup work and starts another request for the same source.
+    if (!useIcpLab) refreshPreviews();
     // NATIVE: `reactQueryNativeAdapter` is the single owner of foreground
     // recovery (it refetches active queries on appStateChange). Running this
     // six-query invalidation batch as well produced overlapping refresh
@@ -1436,7 +1440,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [user?.id, queryClient]);
+  }, [user?.id, queryClient, useIcpLab]);
 
 
 
@@ -1495,7 +1499,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   const freshSortDataReady = !isOnline || sortSourcesSettled || sortGateExpired;
   // A cold ICP inbox paints once with every directory and its latest messages.
   const coherentIcpInbox = useIcpLab;
-  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized, [
+  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized && inboxQueryScopeReady, [
     teamsFetched && !teamsError,
     memberClubsFetched && !memberClubsError,
     chatGroupsFetched && !chatGroupsError,
@@ -1516,10 +1520,10 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   const hasRevealedStableInboxRef = useRef(hasRevealedThisSession);
   const [hasRevealedStableInbox, setHasRevealedStableInbox] = useState(hasRevealedStableInboxRef.current);
 
-  // Reset only on a genuine identity change (a new mount starts false anyway).
-  const revealLatchIdentityRef = useRef<string | undefined>(user?.id);
-  if (revealLatchIdentityRef.current !== user?.id) {
-    revealLatchIdentityRef.current = user?.id;
+  // Each account and selected club has its own complete first reveal.
+  const revealLatchScopeRef = useRef(sharedInboxScope);
+  if (revealLatchScopeRef.current !== sharedInboxScope) {
+    revealLatchScopeRef.current = sharedInboxScope;
     hasRevealedStableInboxRef.current = hasRevealedThisSession;
   }
 
@@ -1547,15 +1551,21 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     hasRevealedStableInboxRef.current = true;
     if (user?.id) sessionRevealedInboxUserId = user.id;
     setHasRevealedStableInbox(true);
-  }, [coherentIcpInbox, initialRevealBlocked, isOnline, user?.id]);
+  }, [coherentIcpInbox, initialRevealBlocked, isOnline, user?.id, sharedInboxScope]);
 
   useEffect(() => {
     if (hasRevealedStableInbox && !hasRevealedStableInboxRef.current) {
       setHasRevealedStableInbox(false);
     }
-  }, [hasRevealedStableInbox, user?.id]);
+  }, [hasRevealedStableInbox, sharedInboxScope]);
 
   const waitingForFullInbox = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
+
+  useEffect(() => {
+    if (isInboxVisible && useIcpLab && initialized && user?.id && !waitingForFullInbox && hasRevealedStableInboxRef.current) {
+      return activateInboxWork(user.id, effectiveClubFilter);
+    }
+  }, [initialized, isInboxVisible, useIcpLab, user?.id, waitingForFullInbox, hasRevealedStableInbox, effectiveClubFilter]);
 
   // Finish the complete inbox before warming unopened transcripts.
   useEffect(() => {
@@ -1593,26 +1603,26 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // resolved bootstrap membership list corroborates whether that empty result
   // is authoritative before we release a retained team snapshot.
   const teamsEmptyCorroborated =
-    teams.length > 0 ||
+    scopedIcpInbox || teams.length > 0 ||
     !bootstrapQ.data ||
     bootstrapQ.data.member_team_ids.length === 0;
   const stickyTeams = useStickyList<any>(teams, {
     isFetching: teamsFetching,
     isFetched: teamsFetched && teamsEmptyCorroborated,
     isError: teamsError,
-    resetKey: user?.id ?? null,
+    resetKey: sharedInboxScope,
   });
   const stickyMemberClubs = useStickyList<any>(memberClubs, {
     isFetching: memberClubsFetching,
     isFetched: memberClubsFetched,
     isError: memberClubsError,
-    resetKey: user?.id ?? null,
+    resetKey: sharedInboxScope,
   });
   const stickyChatGroups = useStickyList<any>(chatGroups, {
     isFetching: chatGroupsFetching,
     isFetched: chatGroupsFetched,
     isError: chatGroupsError,
-    resetKey: user?.id ?? null,
+    resetKey: sharedInboxScope,
   });
 
   // Determine which data to display (prefer fresh, fallback to cached).

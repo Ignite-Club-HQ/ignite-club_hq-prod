@@ -25,11 +25,9 @@ export function applyConfirmedInboxPreview(
 ): void {
   if (!userId || !targetId) return;
   const queryKey = [prefixes[scope], userId];
-  const query = client.getQueryCache().find({ queryKey, exact: true });
-  const data = query?.state.data as InboxData | undefined;
-  if (!query || !data?.[collections[scope]]?.some((row) => row.id === targetId)) return;
+  const queries = client.getQueryCache().findAll({ queryKey });
+  if (!queries.length) return;
   const preview = buildRealtimePreview(saved, "You");
-  if (timestamp(data.latestMessages?.[targetId]) > timestamp(preview)) return;
 
   let marks = clients.get(client);
   if (!marks) {
@@ -57,12 +55,17 @@ export function applyConfirmedInboxPreview(
       if (current !== event.query.state.data) client.setQueryData(event.query.queryKey, current);
     });
   }
-  let pending = marks.get(query.queryHash);
-  if (!pending) marks.set(query.queryHash, (pending = new Map()));
-  pending.set(targetId, { targetId, preview });
-  if (pending.size > 300) {
-    const oldest = pending.keys().next().value;
-    if (oldest) pending.delete(oldest);
+  for (const query of queries) {
+    const data = query.state.data as InboxData | undefined;
+    if (!data?.[collections[scope]]?.some(row => row.id === targetId) ||
+        timestamp(data.latestMessages?.[targetId]) > timestamp(preview)) continue;
+    let pending = marks.get(query.queryHash);
+    if (!pending) marks.set(query.queryHash, (pending = new Map()));
+    pending.set(targetId, { targetId, preview });
+    if (pending.size > 300) {
+      const oldest = pending.keys().next().value;
+      if (oldest) pending.delete(oldest);
+    }
+    client.setQueryData(query.queryKey, mergeLatestMessagesPreview(data, targetId, preview));
   }
-  client.setQueryData(queryKey, mergeLatestMessagesPreview(data, targetId, preview));
 }

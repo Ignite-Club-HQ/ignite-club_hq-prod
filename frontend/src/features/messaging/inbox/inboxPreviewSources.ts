@@ -187,19 +187,32 @@ interface InboxDataClient {
   rpc: (functionName: string, parameters: Record<string, unknown>) => PromiseLike<any>;
 }
 
+// Scope only after the authoritative caller-grant read. A filter must never
+// cause a different club to be looked up without verified membership.
+function readInboxRoleGrants(ctx: FeatureBackendContext, clubId?: string) {
+  if (!clubId) return getLiveMyRoleGrants(ctx);
+  return readMembershipInScope(ctx, { clubId }, async scoped =>
+    (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId));
+}
+
+function inboxGrantClub(grant: { club?: readonly string[]; club_id?: string | readonly string[] }): string | undefined {
+  return grant.club?.[0] ?? (typeof grant.club_id === "string" ? grant.club_id : grant.club_id?.[0]);
+}
+
 export async function fetchMemberClubsWithMessages(
   client: InboxDataClient,
   userId: string,
   useIcpLab: boolean,
   defer?: DeferInboxWork,
+  clubId?: string,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
-    const roleGrants = await getLiveMyRoleGrants(ctx);
+    const roleGrants = await readInboxRoleGrants(ctx, clubId);
     // club_domain RoleGrant is { club, team, role, user } — candid opt fields
     // arrive as [] | [string].
     const clubIds = [...new Set(
-      (roleGrants as any[]).map((grant) => grant.club?.[0] ?? grant.club_id?.[0] ?? grant.club_id).filter(Boolean),
+      roleGrants.map(inboxGrantClub).filter(Boolean),
     )] as string[];
     if (clubIds.length === 0) return { clubs: [] as InboxClub[], latestMessages: {} };
     const toInboxClubs = (rows: Awaited<ReturnType<typeof readClubsInOwnGroups>>["values"]): InboxClub[] =>
@@ -286,10 +299,11 @@ export async function fetchTeamsWithMessages(
   userId: string,
   useIcpLab: boolean,
   defer?: DeferInboxWork,
+  clubId?: string,
 ) {
   if (strictIcpActive()) {
     const ctx = await getIcpFeatureBackendContext();
-    const roleGrants = await getLiveMyRoleGrants(ctx);
+    const roleGrants = await readInboxRoleGrants(ctx, clubId);
     // club_domain RoleGrant is { club, team, role, user } — candid opt fields
     // arrive as [] | [string].
     const teamIds = [...new Set(
@@ -414,10 +428,10 @@ export async function fetchTeamsWithMessages(
  * messaging_domain. Also self-heals the default Coaches / Team Admins / Club
  * Committee chats for clubs the user administers (idempotent, once per session).
  */
-async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
+async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: string) {
   const ctx = await getIcpFeatureBackendContext();
-  const roleGrants = (await getLiveMyRoleGrants(ctx)) as any[];
-  const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
+  const roleGrants = await readInboxRoleGrants(ctx, clubId);
+  const clubOf = inboxGrantClub;
   const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   if (clubIds.length === 0) return { groups: [] as any[], latestMessages: {} as Record<string, InboxPreview> };
   const staffClubIds = new Set(roleGrants.filter(g =>
@@ -497,8 +511,8 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
   return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
 }
 
-export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork) {
-  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer);
+export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork, clubId?: string) {
+  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer, clubId);
   let accessibleIds: string[] | null = null;
   try {
     if (typeof window === "undefined" || window.localStorage.getItem("msg_accessible_ids_rpc") !== "0") {

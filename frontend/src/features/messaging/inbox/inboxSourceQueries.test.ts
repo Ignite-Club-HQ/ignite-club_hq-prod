@@ -64,6 +64,20 @@ describe("ICP inbox sign-in prefetch", () => {
     client.clear();
   });
 
+  it("shares the selected club's prefetch with the page while leaving the All Clubs cache untouched", async () => {
+    const client = new QueryClient();
+    await prefetchIcpInbox(client, "account-a", { clubId: "club-a" });
+    const selected = inboxSourceQueries(client, "account-a", true, undefined, "club-a");
+    const all = inboxSourceQueries(client, "account-a", true);
+    await Promise.all([client.fetchQuery(selected.teams), client.fetchQuery(selected.clubs), client.fetchQuery(selected.groups)]);
+    expect(mocks.teams).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
+    expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
+    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a");
+    expect(client.getQueryData(all.teams.queryKey)).toBeUndefined();
+    expect(selected.dms.queryKey).toEqual(all.dms.queryKey);
+    client.clear();
+  });
+
   it("does not start a read for email or a different signed-in account", async () => {
     const client = new QueryClient();
     mocks.routed = false;

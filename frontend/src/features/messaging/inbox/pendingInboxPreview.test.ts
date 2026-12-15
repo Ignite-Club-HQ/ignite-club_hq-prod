@@ -36,6 +36,23 @@ describe("pending inbox previews", () => {
     client.clear();
   });
 
+  it("restores each cache's own previous preview if sending fails", () => {
+    const client = new QueryClient();
+    const all = ["my-chat-groups-with-messages", "paul"];
+    const selected = [...all, "club-a"];
+    const rows = (text: string) => ({ groups: [{ id: "chat" }], latestMessages: { chat: {
+      text, image_url: null, author: "Alex", created_at: "2026-10-24T06:30:00Z",
+    } } });
+    client.setQueryData(all, rows("All Clubs preview"));
+    client.setQueryData(selected, rows("Selected club preview"));
+    applyPendingInboxPreview(client, "group", "paul", "chat", { text: "Sending", image_url: null });
+    expect(client.getQueryData<any>(selected).latestMessages.chat.text).toBe("Sending");
+    discardPendingInboxPreview(client, "group", "paul", "chat");
+    expect(client.getQueryData(all)).toEqual(rows("All Clubs preview"));
+    expect(client.getQueryData(selected)).toEqual(rows("Selected club preview"));
+    client.clear();
+  });
+
   it("shows the still-sending direct message at the top of the list", () => {
     const client = new QueryClient();
     const key = ["dm-conversations", "paul"];

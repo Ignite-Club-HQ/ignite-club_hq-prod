@@ -17,6 +17,18 @@ describe("confirmed inbox previews", () => {
     expect(client.isFetching()).toBe(0);
     client.clear();
   });
+  it("updates the All Clubs and selected-club caches without creating a preview in another club", () => {
+    const client = new QueryClient();
+    const key = ["my-chat-groups-with-messages", "paul"];
+    client.setQueryData(key, { groups: [{ id: "chat" }], latestMessages: {} });
+    client.setQueryData([...key, "club-a"], { groups: [{ id: "chat" }], latestMessages: {} });
+    client.setQueryData([...key, "club-b"], { groups: [{ id: "other-chat" }], latestMessages: {} });
+    applyConfirmedInboxPreview(client, "group", "paul", "chat", saved);
+    expect(client.getQueryData<any>(key).latestMessages.chat.text).toBe(saved.text);
+    expect(client.getQueryData<any>([...key, "club-a"]).latestMessages.chat.text).toBe(saved.text);
+    expect(client.getQueryData<any>([...key, "club-b"]).latestMessages).toEqual({});
+    client.clear();
+  });
   it("preserves the acknowledgement while an older in-flight fetch finishes", async () => {
     const client = new QueryClient();
     const key = ["my-chat-groups-with-messages", "paul"];

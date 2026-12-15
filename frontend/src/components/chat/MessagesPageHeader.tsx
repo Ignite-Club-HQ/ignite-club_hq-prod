@@ -60,7 +60,7 @@ export function MessagesPageHeader({
           )}
         </div>
         <div className="flex items-center gap-2">
-          {!activeClubFilter && displayMemberClubCount > 1 && (
+          {!activeClubFilter && (hasLocalFilter || displayMemberClubCount > 1) && (
             <Button
               variant={hasLocalFilter ? "default" : "outline"}
               size="icon"

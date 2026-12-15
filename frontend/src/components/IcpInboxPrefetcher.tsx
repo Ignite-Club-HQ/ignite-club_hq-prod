@@ -19,7 +19,7 @@ export function IcpInboxPrefetcher() {
     (pathname === "/" || pathname === "/messages") &&
     strictIcpActive() && isFeatureRoutedToIcp("messaging");
 
-  const started = useRef<{ account: string; main: boolean; admin: boolean }>();
+  const started = useRef<{ account: string; personal: boolean; scope?: string | null }>();
   useEffect(() => onPrivateProfileSessionRetired(() => { started.current = undefined; }), []);
   useEffect(() => {
     if (!account) {
@@ -27,25 +27,19 @@ export function IcpInboxPrefetcher() {
       return;
     }
     if (!ready) return;
-    if (started.current?.account !== account) started.current = { account, main: false, admin: false };
+    if (started.current?.account !== account) started.current = { account, personal: false };
     const session = started.current;
-    if (session.main && (session.admin || !isThemeReady)) return;
+    let filter: string | null = null;
+    try { filter = sessionStorage.getItem("messages.localClubFilter"); } catch { /* optional filter */ }
+    const clubId = activeClubFilter || (filter === "all" ? null : filter);
+    const scopeKnown = !!activeClubFilter || isThemeReady;
+    if (scopeKnown ? session.scope === clubId : session.personal) return;
     let retired = false;
     void import("@/features/messaging/inbox/inboxSourceQueries").then(({ prefetchIcpInbox }) => {
       if (retired || started.current !== session) return;
-      if (!session.main) {
-        session.main = true;
-        void prefetchIcpInbox(queryClient, account, "main").catch(() => undefined);
-      }
-      // The first four sources are account-wide. Wait for the theme's club
-      // filter before starting the only query whose key depends on it.
-      if (isThemeReady && !session.admin) {
-        session.admin = true;
-        let filter: string | null = null;
-        try { filter = sessionStorage.getItem("messages.localClubFilter"); } catch { /* optional filter */ }
-        const clubId = activeClubFilter || (filter === "all" ? null : filter);
-        void prefetchIcpInbox(queryClient, account, { clubId }).catch(() => undefined);
-      }
+      session.personal = true;
+      if (scopeKnown) session.scope = clubId;
+      void prefetchIcpInbox(queryClient, account, scopeKnown ? { clubId } : "personal").catch(() => undefined);
     }).catch(() => undefined);
     return () => { retired = true; };
   }, [account, activeClubFilter, isThemeReady, queryClient, ready]);
