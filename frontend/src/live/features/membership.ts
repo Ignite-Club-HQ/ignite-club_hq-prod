@@ -40,6 +40,11 @@ export async function saveLiveMembershipTeam(ctx: FeatureBackendContext, team: L
 }
 
 /** Club-admin gated on the canister; returns account role grants for the club. */
+export async function listLiveAccountRoleGrants(ctx: FeatureBackendContext, clubId: string) {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.read_account_list_role_grants(clubId), "List club account role grants");
+}
+
 export async function listLiveRoleGrants(ctx: FeatureBackendContext, clubId: string) {
   const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
   return unwrapCandid(actor.list_role_grants(clubId), "List role grants");

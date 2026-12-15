@@ -4571,6 +4571,24 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(user) };
   };
 
+  public shared ({ caller }) func read_managed_chat_membership(subject : Principal, club : Text, team : ?Text) : async ?{ canonical : Bool; staff : [Text] } {
+    if (messagingDomainCanister != ?caller or not removalReceiver.enter(subject)) return null;
+    try {
+      await admitAccount(subject);
+      if (messagingDomainCanister != ?caller or removalReceiver.denied(subject) or isTransferFenced(club) or
+          isExcluded(subject, club) or not profiles.any(func p = p.id == club and p.deleted_at_ms == null)) return null;
+      let roles = acl.roles.filter(func g = g.club == ?club and ownsMembershipPrincipal(subject, g.user) and roleEffective(g.club, g.team));
+      let admin = roles.any(func g = g.role == "club_admin" and g.team == null);
+      let canonical = switch (team) {
+        case null { roles.size() > 0 };
+        case (?id) { liveTeamClub(id) == ?club and (admin or roles.any(func g = g.team == ?id)) };
+      };
+      let staff = [("coaches", "coach"), ("team_admins", "team_admin"), ("club_committee", "committee_member")]
+        .filter(func ((_, role)) = team == null and (admin or roles.any(func g = g.role == role))).map(func ((key, _)) = key);
+      ?{ canonical; staff }
+    } finally { removalReceiver.leave(subject) }
+  };
+
   func currentChildGuardian(user : Principal, child_id : Text) : Bool {
     if (Principal.isAnonymous(user)) return false;
     switch (acl.children.find(func(child) = child.id == child_id)) {
@@ -6303,6 +6321,13 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         let accepted : Types.PendingInvite = { invite with status = "accepted"; accepted_at_ms = ?nowMs(); accepted_by = ?caller };
         pendingInvites := pendingInvites.map(func(i) = if (i.id == id) accepted else i);
+        if (invite.kind != "guardian") {
+          ignore fanOutEnsureConversation(invite.club_id, null, clubChatParticipants(invite.club_id));
+          switch (invite.team_id) {
+            case (?team) { ignore fanOutEnsureConversation(invite.club_id, ?team, teamChatParticipants(invite.club_id, team)) };
+            case null {};
+          };
+        };
         #Ok(accepted)
       };
     }

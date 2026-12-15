@@ -1131,7 +1131,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'read_account_group_inbox' : IDL.Func(
-        [IDL.Text],
+        [IDL.Text, IDL.Opt(IDL.Bool)],
         [
           IDL.Variant({
             'Ok' : IDL.Opt(IDL.Vec(IDL.Tuple(GroupSummary, IDL.Opt(Message)))),

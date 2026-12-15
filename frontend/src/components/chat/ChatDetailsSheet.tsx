@@ -164,6 +164,7 @@ export function ChatDetailsSheet({
             groupCreatedBy={groupCreatedBy}
             groupMembershipMode={groupMembershipMode}
             enabled
+            warmOnly
             inline
           />
         </div>
