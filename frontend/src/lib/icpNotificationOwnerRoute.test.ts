@@ -31,3 +31,10 @@ it.each(['pitch_board_half_time', 'pitch_board_full_time'])('opens the linked ma
     kind, relatedId: 'evt-match', club: 'club', messageId: null,
   })).toBe(kind === 'pitch_board_half_time' ? '/events/evt-match?openPitchBoard=1' : '/events/evt-match');
 });
+
+it('opens the exact group Pitch Board when a substitution alert carries a match', async () => {
+  expect(await getIcpNotificationRoute({} as never, {
+    kind: 'pitch_board_substitution', relatedId: 'event-group-coaches\u001fevt-match',
+    club: 'club', messageId: null,
+  })).toBe('/events/evt-match/groups/coaches/pitch?openPitchBoard=1');
+});
