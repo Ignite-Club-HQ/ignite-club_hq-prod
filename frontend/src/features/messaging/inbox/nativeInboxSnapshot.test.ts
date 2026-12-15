@@ -3,7 +3,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { FeatureBackendContext } from "@/live/featureRouter";
 
-const fake = vi.hoisted(() => ({ values: new Map<string, unknown>(), verify: vi.fn(), native: true }));
+const fake = vi.hoisted(() => ({ values: new Map<string, unknown>(), verify: vi.fn(), subscribe: vi.fn(), native: true }));
+vi.mock("@/live/wsRealtime", () => ({ subscribeChatPokes: fake.subscribe }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => fake.native, getPlatform: () => "android" },
 }));
@@ -148,5 +149,28 @@ it("withholds the restored inbox until access is verified and retires it when th
   await act(async () => finish({ Ok: [["team", [{ id: "m", sequence: 1n, edited_at_ms: [] }]]] }));
   await waitFor(() => expect(result.current?.rows).toEqual([row.row]));
   rerender({ account: "another-viewer" });
+  expect(result.current).toBeUndefined();
+});
+
+
+it("reveals complete saved rows together before live sources settle and drops them on access loss", async () => {
+  const completeRows = [
+    row.row,
+    { ...row.row, type: "dm" as const, id: "dm-1", key: "dm-dm-1", name: "Confirmed name", link: "/messages/dm/dm-1" },
+    { ...row.row, type: "admin_group" as const, id: "admin-1", key: "admin-group-admin-1", link: "/messages/club-admin/admin-1" },
+  ];
+  await saveNativeInbox(inboxSnapshotOwner(ctx), null, { rows: [], completeTypes: [], completeRows });
+  const { result, rerender } = renderHook(({ filter }) => useNativeInboxRestore({
+    account: "viewer", filter, enabled: true, awaitingFresh: true, authoritative: false,
+    complete: true, rows: [],
+  }), { initialProps: { filter: null as string | null } });
+  await waitFor(() => expect(result.current?.rows).toEqual(completeRows));
+  expect(fake.verify).not.toHaveBeenCalled();
+  expect(localStorage.getItem(scope)).not.toContain("Confirmed name");
+  await waitFor(() => expect(fake.subscribe).toHaveBeenCalled());
+  act(() => fake.subscribe.mock.lastCall?.[0]({ sequence: 0n, conversation_id: "dm-1" }));
+  expect(result.current).toBeUndefined();
+  expect(localStorage.getItem(scope)).toBeNull();
+  rerender({ filter: "other-club" });
   expect(result.current).toBeUndefined();
 });

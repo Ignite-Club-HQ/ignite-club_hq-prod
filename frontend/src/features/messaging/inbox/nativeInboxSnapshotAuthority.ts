@@ -6,7 +6,7 @@ import { restoreNativeInbox, type SavedInboxRow } from "./nativeInboxSnapshot";
 
 export function inboxSnapshotOwner({ identity, target }: FeatureBackendContext): string {
   return JSON.stringify([identity.getPrincipal().toText(), target.host, target.canisterIds.identity_access,
-    target.canisterIds.shard_router]);
+    target.canisterIds.shard_router, target.canisterIds.messaging_domain, target.canisterIds.club_domain]);
 }
 
 export async function currentInboxSnapshotContext(account: string): Promise<FeatureBackendContext | undefined> {

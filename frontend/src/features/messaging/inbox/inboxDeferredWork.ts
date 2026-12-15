@@ -1,6 +1,6 @@
 import { onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
-export type InboxWork = "club_preview" | "team_preview" | "group_preview" | "group_upkeep";
+export type InboxWork = "club_preview" | "team_preview" | "group_preview" | "group_upkeep" | "group_membership_repair";
 export type DeferInboxWork = (kind: InboxWork, work: () => void) => void;
 
 const pending = new Map<InboxWork, { account: string; clubId: string | null; expires: number; work: () => void }>();

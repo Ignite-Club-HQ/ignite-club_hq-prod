@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { nativeChatVaultScope } from "@/live/nativeChatKeyVault";
 import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 import { readThreadPreview, subscribeThreadPreviews } from "@/live/threadPreviewMemory";
 import { timeChatOperation } from "@/lib/chatOpenTrace";
-import { inboxSnapshotIsFresh, isSharedInboxType, restoreNativeInbox, saveNativeInbox, sharedInboxTypes, type SharedInboxType, type SavedInboxRows, type SavedInboxRow } from "./nativeInboxSnapshot";
+import { discardNativeInbox, inboxSnapshotIsFresh, isSharedInboxType, restoreNativeInbox, saveNativeInbox, sharedInboxTypes, type SharedInboxType, type SavedInboxRows, type SavedInboxRow } from "./nativeInboxSnapshot";
 import { authorizeInboxSnapshot, currentInboxSnapshotContext, inboxSnapshotOwner } from "./nativeInboxSnapshotAuthority";
 import type { InboxConversation } from "./inboxReadModel";
 
@@ -50,12 +50,23 @@ export function useNativeInboxRestore(options: {
   awaitingFresh: boolean;
   authoritative: boolean;
   rows: readonly InboxConversation[];
-  clubByConversation: ReadonlyMap<string, string>;
+  clubByConversation?: ReadonlyMap<string, string>;
+  complete?: boolean;
+  sourceError?: boolean;
+  recheckAccess?: () => Promise<unknown>;
 }) {
-  const { account, filter, enabled, awaitingFresh, authoritative, rows, clubByConversation } = options;
+  const { account, filter, enabled, awaitingFresh, authoritative, rows, clubByConversation, complete, sourceError, recheckAccess } = options;
   const scopeKey = enabled && account && nativeChatVaultScope() ? JSON.stringify([account, filter]) : undefined;
-  const [restored, setRestored] = useState<{ scope: string; rows: InboxConversation[]; completeTypes: SharedInboxType[] }>();
+  const [restored, setRestored] = useState<{ scope: string; rows: InboxConversation[]; completeTypes: SharedInboxType[]; complete?: boolean }>();
+  const accessRevision = useRef(0);
+  const accessRecheck = useRef<Promise<unknown>>();
   const savedSignature = useRef<{ signature: string; at: number }>();
+  const retire = useCallback(() => {
+    accessRevision.current++;
+    discardNativeInbox();
+    savedSignature.current = undefined;
+    setRestored(undefined);
+  }, []);
   useEffect(() => {
     if (!scopeKey || !account || !awaitingFresh) return;
     let generation = 0;
@@ -71,6 +82,11 @@ export function useNativeInboxRestore(options: {
         if (!ctx) return;
         const saved = await restoreNativeInbox(inboxSnapshotOwner(ctx), filter);
         if (!saved || current !== generation) return;
+        if (complete) {
+          if (!saved.completeRows || !inboxSnapshotIsFresh(saved.timestamp)) return;
+          active();
+          return { rows: saved.completeRows, completeTypes: [], complete: true };
+        }
         if (!await authorizeInboxSnapshot(ctx, saved.rows) || !inboxSnapshotIsFresh(saved.timestamp)) return;
         active();
         return { rows: saved.rows.map(({ row }) => row), completeTypes: saved.completeTypes };
@@ -94,20 +110,58 @@ export function useNativeInboxRestore(options: {
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", clear);
     };
-  }, [scopeKey, account, filter, awaitingFresh]);
+  }, [scopeKey, account, filter, awaitingFresh, complete]);
+
+  useEffect(() => {
+    if (!scopeKey || !complete) return;
+    let retired = false;
+    let unsubscribe: (() => void) | undefined;
+    void import("@/live/wsRealtime").then(({ subscribeChatPokes }) => {
+      if (retired) return;
+      unsubscribe = subscribeChatPokes(poke => {
+        if (poke.sequence !== 0n) return;
+        retire();
+        if (!recheckAccess) return;
+        const recheck = recheckAccess().finally(() => {
+          if (accessRecheck.current === recheck) accessRecheck.current = undefined;
+        });
+        accessRecheck.current = recheck;
+        void recheck.catch(() => undefined);
+      });
+    }).catch(() => undefined);
+    return () => { retired = true; accessRecheck.current = undefined; unsubscribe?.(); };
+  }, [scopeKey, complete, retire, recheckAccess]);
+
+  useEffect(() => {
+    if (scopeKey && complete && sourceError) retire();
+  }, [scopeKey, complete, sourceError, retire]);
 
   useEffect(() => {
     if (!scopeKey || !account || !authoritative) return;
     let cancelled = false;
+    const revision = accessRevision.current;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const save = async () => {
-      if (cancelled || !inboxForeground()) return;
-      const data = buildSavedInboxRows(rows, clubByConversation);
-      if (!data.rows.length) return;
+      if (cancelled || accessRecheck.current || revision !== accessRevision.current || !inboxForeground()) return;
+      const data = complete
+        ? { rows: [], completeTypes: [], completeRows: rows.flatMap(row => {
+            const { draftText, dmData: _dmData, canHide: _canHide, canManage: _canManage, ...display } = row;
+            if (row.type === "dm" && draftText && !row.lastMessage) return [];
+            const latest = row.lastMessage;
+            const preview = latest?.encrypted_thread_preview ? readThreadPreview(latest.encrypted_thread_preview) : undefined;
+            if (latest && preview !== undefined) {
+              const { encrypted_thread_preview: _previewRef, ...message } = latest;
+              display.lastMessage = { ...message, text: preview };
+            }
+            if (draftText) display.lastActivity = latest?.created_at || row.createdAt || "";
+            return [display];
+          }) }
+        : clubByConversation && buildSavedInboxRows(rows, clubByConversation);
+      if (!data || (!complete && !data.rows.length)) return;
       const signature = JSON.stringify([scopeKey, data]);
       if (signature === savedSignature.current?.signature && Date.now() - savedSignature.current.at < 60_000) return;
       const ctx = await currentInboxSnapshotContext(account);
-      if (!ctx || cancelled || !inboxForeground()) return;
+      if (!ctx || cancelled || accessRecheck.current || revision !== accessRevision.current || !inboxForeground()) return;
       savedSignature.current = { signature, at: Date.now() };
       await saveNativeInbox(inboxSnapshotOwner(ctx), filter, data);
     };
@@ -118,7 +172,7 @@ export function useNativeInboxRestore(options: {
     const off = subscribeThreadPreviews(trySave);
     trySave();
     return () => { cancelled = true; clearTimeout(timer); off(); };
-  }, [scopeKey, account, filter, authoritative, rows, clubByConversation]);
+  }, [scopeKey, account, filter, authoritative, rows, clubByConversation, complete]);
 
-  return awaitingFresh && scopeKey && restored?.scope === scopeKey ? restored : undefined;
+  return awaitingFresh && !sourceError && scopeKey && restored?.scope === scopeKey ? { ...restored, retire } : undefined;
 }
