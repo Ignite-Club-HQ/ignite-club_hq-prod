@@ -1941,10 +1941,14 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
     return clubs;
   }, [filteredClubs, filteredTeams, filteredChatGroups]);
+  const sharedInboxReady = teamsFetched && !teamsError &&
+    memberClubsFetched && !memberClubsError && chatGroupsFetched && !chatGroupsError;
   const snapshot = useNativeInboxRestore({
     account: user?.id, filter: effectiveClubFilter,
     enabled: coherentIcpInbox && initialized && isOnline && !query,
-    awaitingFresh: waitingForFullInbox,
+    // The snapshot only covers shared chats. Skip its version requests
+    // when the live inbox is already waiting solely for DM/admin rows.
+    awaitingFresh: waitingForFullInbox && !sharedInboxReady,
     authoritative: authoritativeInbox && isThemeReady && !inboxSourceError && !clubAdminFetching,
     rows: freshUnifiedConversations, clubByConversation: snapshotClubs,
   });

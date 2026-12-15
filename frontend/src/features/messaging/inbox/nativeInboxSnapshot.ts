@@ -1,6 +1,6 @@
 import type { InboxConversation } from "./inboxReadModel";
 import { nativeInboxVaultScope, serializeChatVault, withinChatVaultBudget } from "@/live/nativeChatKeyVault";
-import { capturePrivateProfileSession } from "@/live/privateProfileSession";
+import { capturePrivateProfileSession, onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 
 export const sharedInboxTypes = ["club", "team", "group"] as const;
 export type SharedInboxType = (typeof sharedInboxTypes)[number];
@@ -50,6 +50,15 @@ export function isSharedInboxType(type: string): type is SharedInboxType {
   return type === "club" || type === "team" || type === "group";
 }
 
+// A warm-up can reuse the local device read for a short initial open. Only
+// reuse the exact encrypted record for this account and filter. The caller
+// still authorizes every restored row and compares its live message version.
+let recentRestore: {
+  owner: string; filter: string | null; storage: string; envelope: string;
+  until: number; read: Promise<SavedInbox | undefined>;
+} | undefined;
+onPrivateProfileSessionRetired(() => { recentRestore = undefined; });
+
 export async function restoreNativeInbox(owner: string, filter: string | null): Promise<SavedInbox | undefined> {
   const scope = nativeInboxVaultScope();
   if (!scope) return;
@@ -57,6 +66,30 @@ export async function restoreNativeInbox(owner: string, filter: string | null): 
   try {
     const value = localStorage.getItem(scope.storage);
     if (!value || value.length > maxBytes * 2) return;
+    const hit = recentRestore;
+    if (hit && hit.owner === owner && hit.filter === filter && hit.storage === scope.storage &&
+        hit.envelope === value && hit.until > Date.now()) {
+      const saved = await hit.read;
+      active();
+      return saved && inboxSnapshotIsFresh(saved.timestamp) ? saved : undefined;
+    }
+    const read = decryptNativeInbox(scope, owner, filter, value, active);
+    recentRestore = { owner, filter, storage: scope.storage, envelope: value, until: Date.now() + 5_000, read };
+    setTimeout(() => {
+      if (recentRestore?.read === read) recentRestore = undefined;
+    }, 5_000);
+    const saved = await read;
+    active();
+    if (!saved && recentRestore?.read === read) recentRestore = undefined;
+    return saved;
+  } catch { return; }
+}
+
+async function decryptNativeInbox(
+  scope: NonNullable<ReturnType<typeof nativeInboxVaultScope>>, owner: string, filter: string | null,
+  value: string, active: () => void,
+): Promise<SavedInbox | undefined> {
+  try {
     const key = await withinChatVaultBudget(serializeChatVault(() => deviceKey(scope.vault, owner, false, active)));
     if (!key) return;
     const bytes = unbase64(value);

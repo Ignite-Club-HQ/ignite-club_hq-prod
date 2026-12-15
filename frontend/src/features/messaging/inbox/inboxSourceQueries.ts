@@ -100,6 +100,10 @@ export async function prefetchIcpInbox(queryClient: QueryClient, userId: string,
     }, clubId);
   }, clubId);
   markStage("inbox_prefetch_start");
+  void import("./nativeInboxSnapshotAuthority").then(({ warmNativeInboxRestore }) => {
+    assertCurrentAccount();
+    return warmNativeInboxRestore(userId, clubId);
+  }).catch(() => undefined);
   await Promise.all([
     prefetch(clubs), prefetch(teams), prefetch(groups), prefetch(dms),
     prefetch(inboxClubAdminQuery(userId, clubId, true)),

@@ -71,6 +71,14 @@ function rememberedRoleGrants(ctx: FeatureBackendContext, caller: string, clubId
 }
 export function __resetMessagingRosterMemo() { rosterMemo.clear(); }
 
+/** Membership IDs for the inbox. Skip picker roles, avatars and device
+ * profile lookups while sharing the same account/target-scoped roster read. */
+export async function readLiveMessagingRosterIds(ctx: FeatureBackendContext, clubId: string): Promise<Set<string>> {
+  const self = ctx.identity.getPrincipal().toText();
+  const grants = await rememberedRoleGrants(ctx, self, clubId);
+  return new Set(grants.map(grant => normalizeAccountId(grant.account_id)).filter(id => id !== self));
+}
+
 /** Person selectors unlock through shared clubs; background membership
  * provisioning deliberately retains the roster-only helper below. */
 export async function fetchLiveNamedMessagingCandidates(

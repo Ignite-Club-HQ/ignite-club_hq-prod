@@ -81,6 +81,26 @@ describe("ICP inbox directory refresh", () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
+  it("starts fallback previews before another club’s group bundle has finished", async () => {
+    mocks.roles.mockResolvedValue([{ role: "player", club: ["riverdogs"] }, { role: "player", club: ["slow"] }]);
+    let finishSlow!: (rows: unknown[]) => void;
+    mocks.groupInbox.mockImplementation(async (_ctx, clubId) => clubId === "slow"
+      ? new Promise(resolve => { finishSlow = resolve; }) : null);
+    mocks.clubs.mockResolvedValue({ values: [{ id: "riverdogs", name: "Riverdogs" }, { id: "slow", name: "Slow club" }] });
+    const completed = vi.fn();
+    const pending = fetchChatGroupsWithMessages(client, "paul").then(completed);
+    try {
+      await vi.waitFor(() => expect(mocks.latest).toHaveBeenCalledWith(expect.anything(), "chat-1"));
+      expect(completed).not.toHaveBeenCalled();
+    } finally {
+      finishSlow?.([]);
+      await pending;
+    }
+    expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+      groups: [expect.objectContaining({ id: "chat-1", club_id: "riverdogs" })],
+    }));
+  });
+
   it("uses bundled group previews without another directory or message request", async () => {
     mocks.groupInbox.mockResolvedValue([{
       row: chat,

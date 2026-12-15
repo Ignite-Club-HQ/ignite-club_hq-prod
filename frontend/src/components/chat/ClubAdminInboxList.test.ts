@@ -40,7 +40,9 @@ it("unlocks member and sender names for each exact club, with no general profile
     : [{ account_id: "member", display_name: "Taylor", avatar_ref: [] }, { account_id: "co-admin", display_name: "Riley", avatar_ref: [] }]);
 
   const rows = await fetchClubAdminConversations("viewer");
-  expect(mock.latest).toHaveBeenCalledExactlyOnceWith(scope, ["north-thread", "south-thread"], { openFromMemory: true });
+  expect(mock.latest).toHaveBeenCalledTimes(2);
+  expect(mock.latest).toHaveBeenCalledWith(scope, ["north-thread"], { openFromMemory: true });
+  expect(mock.latest).toHaveBeenCalledWith(scope, ["south-thread"], { openFromMemory: true });
   expect(mock.profiles.mock.calls.map(([, ids, relationship]) => [ids, relationship])).toEqual(expect.arrayContaining([
     [["member"], { kind: "club", resource: "north" }],
     [["member", "co-admin"], { kind: "club", resource: "south" }],
@@ -49,6 +51,24 @@ it("unlocks member and sender names for each exact club, with no general profile
   expect(rows.find(row => row.club_id === "north")).toMatchObject({ member_name: "Taylor", member_avatar: "avatar", last_author_name: "Taylor" });
   const south = rows.find(row => row.club_id === "south")!;
   expect(buildClubAdminInboxConversation({ conversation: south, currentUserId: "viewer" }).lastMessage?.author).toBe("Riley");
+});
+
+it("starts previews and exact names for one club while another club’s directory is pending", async () => {
+  let finishSlow!: (rows: unknown[]) => void;
+  mock.threads.mockImplementation(async (_ctx, club) => club === "north"
+    ? [{ id: "north-thread", member: "member" }]
+    : new Promise(resolve => { finishSlow = resolve; }));
+  mock.profiles.mockResolvedValue([{ account_id: "member", display_name: "Taylor", avatar_ref: [] }]);
+  const completed = vi.fn();
+  const pending = fetchClubAdminConversations("viewer").then(completed);
+  try {
+    await vi.waitFor(() => expect(mock.profiles).toHaveBeenCalledWith(scope, ["member"], { kind: "club", resource: "north" }, undefined));
+    expect(completed).not.toHaveBeenCalled();
+  } finally {
+    finishSlow?.([]);
+    await pending;
+  }
+  expect(completed).toHaveBeenCalledWith([expect.objectContaining({ id: "north-thread", member_name: "Taylor" })]);
 });
 
 it("keeps the message and a neutral label if a club's name read is denied", async () => {
