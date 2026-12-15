@@ -10,7 +10,7 @@ vi.mock("@/live/features/messaging", () => ({ readLiveInboxMessagePreview: f.lat
   getLiveDirectConversation: vi.fn() }));
 vi.mock("@/live/featureRouter", () => ({ withFeatureBackend: (_feature: string, handlers: { icp: (ctx: unknown) => unknown }) =>
   handlers.icp({ target: { canisterIds: {} }, identity: { getPrincipal: () => ({ toText: () => "me" }) } }) }));
-vi.mock("@/live/messagingCandidates", () => ({ fetchLiveMessagingCandidates: f.candidates }));
+vi.mock("@/live/messagingCandidates", () => ({ readLiveMessagingRosterIds: f.candidates }));
 vi.mock("@/live/clubScopedNames", () => ({ unlockClubScopedNames: f.names, unlockNamesThroughMyClubs: async () => new Map([["peer", "Paul"]]) }));
 vi.mock("@/live/privateChat/automaticSetup", () => ({ isNativeDmTarget: () => true }));
 vi.mock("@/live/domains", () => ({ connectLiveMessagingDomain: async () => ({ actor: { read_my_vetkeys_dm_inbox: f.inbox } }) }));
@@ -26,7 +26,7 @@ describe("confirmed encrypted DM inbox rows", () => {
     vi.resetAllMocks();
     clearEncryptedPreviews();
     f.roles.mockResolvedValue([]);
-    f.candidates.mockResolvedValue([{ id: "peer" }]);
+    f.candidates.mockResolvedValue(new Set(["peer"]));
     f.names.mockResolvedValue(new Map([["peer", "Paul"]]));
     f.inbox.mockResolvedValue({ Ok: [{ conversation_id: "dm", peer: { toText: () => "peer" }, last_message_at_ms: 2_000n, message_count: 1n }] });
   });
@@ -56,6 +56,26 @@ describe("confirmed encrypted DM inbox rows", () => {
     const rows = await pending;
     expect(rows[0]).toMatchObject({ id: "dm", club_id: "club-1", shared_club_ids: ["club-1"], other_user: { display_name: "Paul" } });
     expect(f.latest).not.toHaveBeenCalled();
+  });
+
+  it("starts a confirmed peer’s name read before a slower club roster finishes", async () => {
+    f.roles.mockResolvedValue([{ club: ["first"] }, { club: ["slow"] }]);
+    let finishSlow!: (value: Set<string>) => void;
+    f.candidates.mockImplementation(async (_ctx, club) => club === "first"
+      ? new Set(["peer", "another-club-member"])
+      : new Promise<Set<string>>(resolve => { finishSlow = resolve; }));
+    const completed = vi.fn();
+    const pending = fetchIcpDirectConversations("me", () => []).then(completed);
+    try {
+      await vi.waitFor(() => expect(f.names).toHaveBeenCalledExactlyOnceWith(expect.anything(), "first", ["peer"]));
+      expect(completed).not.toHaveBeenCalled();
+    } finally {
+      finishSlow?.(new Set(["peer"]));
+      await pending;
+    }
+    expect(completed).toHaveBeenCalledWith([expect.objectContaining({
+      shared_club_ids: ["first", "slow"], other_user: expect.objectContaining({ display_name: "Paul" }),
+    })]);
   });
 
   it("renders known text as soon as it is available while retaining the server inbox activity", async () => {

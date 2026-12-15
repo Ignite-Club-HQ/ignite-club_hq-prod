@@ -2,9 +2,11 @@
 // never principals, names, club/team ids or any other member data.
 // Read in DevTools with `window.__igniteStages` or performance.getEntriesByType("mark").
 export const PERF_STAGES = [
+  "placement_ready",
   "sign_in_click",
   "identity_complete",
   "account_ready",
+  "inbox_prefetch_start",
   "profile_resolved",
   "home_shell_paint",
   "home_first_paint",
@@ -39,7 +41,7 @@ export function markStage(stage: PerfStage): void {
 
 /** A fresh sign-in tap restarts the sign-in stages so repeat attempts are measured on their own. */
 export function restartSignInStages(): void {
-  for (const s of ["sign_in_click", "identity_complete", "account_ready", "profile_resolved"] as const) delete stages[s];
+  for (const s of ["sign_in_click", "identity_complete", "account_ready", "inbox_prefetch_start", "profile_resolved"] as const) delete stages[s];
 }
 
 /** Durations-only startup samples (surface startup:<stage>) so admins can read them without a console. */

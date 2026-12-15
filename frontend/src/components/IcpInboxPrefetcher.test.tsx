@@ -2,14 +2,14 @@ import { render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  queryClient: {}, prefetch: vi.fn(), initialized: false, account: "viewer", online: true,
+  queryClient: {}, prefetch: vi.fn(), restoration: "restoring", account: "viewer", online: true,
   routed: true, path: "/", filter: null as string | null, themeReady: false,
 }));
 
 vi.mock("react-router-dom", () => ({ useLocation: () => ({ pathname: mocks.path }) }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => mocks.queryClient }));
 vi.mock("@/hooks/useAuth", () => ({
-  useOptionalAuth: () => ({ initialized: mocks.initialized, user: mocks.account ? { id: mocks.account } : null }),
+  useOptionalAuth: () => ({ sessionRestoration: mocks.restoration, user: mocks.account ? { id: mocks.account } : null }),
 }));
 vi.mock("@/hooks/useClubTheme", () => ({
   useClubTheme: () => ({ activeClubFilter: mocks.filter, isThemeReady: mocks.themeReady }),
@@ -21,25 +21,47 @@ vi.mock("@/features/messaging/inbox/inboxSourceQueries", () => ({ prefetchIcpInb
 import { IcpInboxPrefetcher } from "./IcpInboxPrefetcher";
 
 beforeEach(() => {
-  Object.assign(mocks, { initialized: false, account: "viewer", online: true, routed: true, path: "/", filter: null, themeReady: false });
+  Object.assign(mocks, { restoration: "restoring", account: "viewer", online: true, routed: true, path: "/", filter: null, themeReady: false });
+  sessionStorage.clear();
   mocks.prefetch.mockReset().mockResolvedValue(undefined);
 });
 
 describe("sign-in inbox warm-up", () => {
-  it("starts before the club theme finishes and uses the selected club without restarting on navigation", async () => {
+  it("starts the entire All Clubs prefetch before theme and profile hydration", async () => {
     const shell = render(<IcpInboxPrefetcher />);
     expect(mocks.prefetch).not.toHaveBeenCalled();
-    mocks.initialized = true;
+    mocks.restoration = "authenticated";
     shell.rerender(<IcpInboxPrefetcher />);
-    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", "main"));
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", null));
     Object.assign(mocks, { path: "/messages", filter: "selected-club", themeReady: true });
     shell.rerender(<IcpInboxPrefetcher />);
-    await waitFor(() => expect(mocks.prefetch).toHaveBeenNthCalledWith(2, mocks.queryClient, "viewer", { clubId: "selected-club" }));
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenNthCalledWith(2, mocks.queryClient, "viewer", "selected-club"));
     expect(mocks.prefetch).toHaveBeenCalledTimes(2);
   });
 
+  it("starts in the saved local club and uses the same query scope on navigation", async () => {
+    sessionStorage.setItem("messages.localClubFilter", "my-club");
+    mocks.restoration = "authenticated";
+    const shell = render(<IcpInboxPrefetcher />);
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", "my-club"));
+    mocks.path = "/messages";
+    shell.rerender(<IcpInboxPrefetcher />);
+    expect(mocks.prefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("warms the persisted club before theme metadata finishes when its ID is already available", async () => {
+    Object.assign(mocks, { restoration: "authenticated", filter: "restored-club" });
+    const shell = render(<IcpInboxPrefetcher />);
+    await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(
+      mocks.queryClient, "viewer", "restored-club",
+    ));
+    Object.assign(mocks, { path: "/messages", themeReady: true });
+    shell.rerender(<IcpInboxPrefetcher />);
+    expect(mocks.prefetch).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for an online ICP route and warms again after the same account signs back in", async () => {
-    Object.assign(mocks, { initialized: true, online: false, routed: false, path: "/auth" });
+    Object.assign(mocks, { restoration: "authenticated", online: false, routed: false, path: "/auth" });
     const shell = render(<IcpInboxPrefetcher />);
     expect(mocks.prefetch).not.toHaveBeenCalled();
     Object.assign(mocks, { online: true, routed: true, path: "/" });

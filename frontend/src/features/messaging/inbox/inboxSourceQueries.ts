@@ -3,6 +3,7 @@ import type { QueryClient, QueryFunctionContext, QueryKey } from "@tanstack/reac
 import { clubAdminInboxQueryKey, fetchClubAdminConversations } from "@/components/chat/ClubAdminInboxList";
 import { supabase } from "@/integrations/supabase/client";
 import { timeChatOperation } from "@/lib/chatOpenTrace";
+import { markStage } from "@/lib/perfStages";
 import { getCachedMessagesPageData } from "@/lib/messagesPageCache";
 import { getCurrentInternetIdentity } from "@/live/internetIdentityAuth";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -15,27 +16,29 @@ import {
 
 const INBOX_FRESH_MS = 30_000;
 
-export function inboxSourceQueries(queryClient: QueryClient, userId: string | undefined, icp: boolean, defer?: DeferInboxWork) {
+export function inboxSourceQueries(queryClient: QueryClient, userId: string | undefined, icp: boolean, defer?: DeferInboxWork, clubId?: string | null) {
   const read = <T,>(stage: string, fetch: (account: string) => Promise<T>) => () => {
     if (!userId) throw new Error("Inbox account unavailable");
     return icp ? timeChatOperation(stage, "icp", () => fetch(userId)) : fetch(userId);
   };
+  const clubScope = icp && strictIcpActive() && clubId ? clubId : undefined;
+  const key = (name: string) => clubScope ? [name, userId, clubScope] as const : [name, userId] as const;
   const dmKey = ["dm-conversations", userId] as const;
   return {
     clubs: {
-      queryKey: ["member-clubs-with-messages", userId] as const,
+      queryKey: key("member-clubs-with-messages"),
       staleTime: INBOX_FRESH_MS, retry: 3,
-      queryFn: read("inbox_clubs", account => fetchMemberClubsWithMessages(supabase, account, icp, defer)),
+      queryFn: read("inbox_clubs", account => fetchMemberClubsWithMessages(supabase, account, icp, defer, clubScope)),
     },
     teams: {
-      queryKey: ["my-teams-with-messages", userId] as const,
+      queryKey: key("my-teams-with-messages"),
       staleTime: INBOX_FRESH_MS, retry: 3,
-      queryFn: read("inbox_teams", account => fetchTeamsWithMessages(supabase, account, icp, defer)),
+      queryFn: read("inbox_teams", account => fetchTeamsWithMessages(supabase, account, icp, defer, clubScope)),
     },
     groups: {
-      queryKey: ["my-chat-groups-with-messages", userId] as const,
+      queryKey: key("my-chat-groups-with-messages"),
       staleTime: INBOX_FRESH_MS, retry: 3,
-      queryFn: read("inbox_groups", account => fetchChatGroupsWithMessages(supabase, account, defer)),
+      queryFn: read("inbox_groups", account => fetchChatGroupsWithMessages(supabase, account, defer, clubScope)),
     },
     dms: {
       queryKey: dmKey, staleTime: INBOX_FRESH_MS,
@@ -61,7 +64,7 @@ export function inboxClubAdminQuery(userId: string | undefined, clubId: string |
   };
 }
 
-export async function prefetchIcpInbox(queryClient: QueryClient, userId: string, scope: "main" | { clubId: string | null }) {
+export async function prefetchIcpInbox(queryClient: QueryClient, userId: string, clubId: string | null) {
   if (!strictIcpActive() || !isFeatureRoutedToIcp("messaging")) return;
   const sessionActive = capturePrivateProfileSession();
   const identity = await getCurrentInternetIdentity();
@@ -89,16 +92,20 @@ export async function prefetchIcpInbox(queryClient: QueryClient, userId: string,
     },
   });
 
-  if (scope === "main") {
-    const { clubs, teams, groups, dms } = inboxSourceQueries(queryClient, userId, true, (kind, work) => {
-      assertCurrentAccount();
-      deferInboxWork(userId, kind, () => {
-        try { assertCurrentAccount(); } catch { return; }
-        work();
-      });
-    });
-    await Promise.all([prefetch(clubs), prefetch(teams), prefetch(groups), prefetch(dms)]);
-  } else {
-    await prefetch(inboxClubAdminQuery(userId, scope.clubId, true));
-  }
+  const { clubs, teams, groups, dms } = inboxSourceQueries(queryClient, userId, true, (kind, work) => {
+    assertCurrentAccount();
+    deferInboxWork(userId, kind, () => {
+      try { assertCurrentAccount(); } catch { return; }
+      work();
+    }, clubId);
+  }, clubId);
+  markStage("inbox_prefetch_start");
+  void import("./nativeInboxSnapshotAuthority").then(({ warmNativeInboxRestore }) => {
+    assertCurrentAccount();
+    return warmNativeInboxRestore(userId, clubId);
+  }).catch(() => undefined);
+  await Promise.all([
+    prefetch(clubs), prefetch(teams), prefetch(groups), prefetch(dms),
+    prefetch(inboxClubAdminQuery(userId, clubId, true)),
+  ]);
 }
