@@ -1789,7 +1789,7 @@ function DirectMessageThread() {
   // Its first page can paint while the independent send-entitlement check ends.
   if (!authReady || conversationLoading) {
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={conversationId}
         title={rememberedThreadLabel?.title}
         subtitle={rememberedThreadLabel?.subtitle}
         avatarUrl={rememberedThreadLabel?.avatarUrl}
@@ -1910,7 +1910,7 @@ function DirectMessageThread() {
 
       {/* Messages area */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {showLoading || waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
+        {showLoading || waitingForSenderNames ? <ChatThreadLoadingRows accountId={user?.id} conversationId={conversationId} onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
         ) : filteredMessages?.length === 0 ? (
           <ChatEmptyState title={`Start a conversation with ${otherUser?.display_name || "this user"}`} />

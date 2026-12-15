@@ -54,7 +54,6 @@ import { PageLoading } from "@/components/ui/page-loading";
 import { ChatPageSkeleton } from "@/components/chat/ChatPageSkeleton";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Skeleton } from "@/components/ui/skeleton";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -1882,7 +1881,7 @@ export default function ClubChatPage() {
 
   if (isLoadingClubSubscription && !club) {
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={clubId}
         title={clubDisplayName || getChatThreadLabel(user?.id, "club", clubId)?.title}
         subtitle={clubHeaderSublabel}
         avatarType="club"
@@ -2042,17 +2041,9 @@ export default function ClubChatPage() {
 
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
         {isLoadingClubSubscription ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 w-3/4" />
-            ))}
-          </div>
-        ) : waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
-          <div className="space-y-4">
-            {[1, 2, 3].map((i) => (
-              <Skeleton key={i} className="h-16 w-3/4" />
-            ))}
-          </div>
+          <ChatThreadLoadingRows accountId={user?.id} conversationId={clubId} />
+        ) : waitingForSenderNames ? <ChatThreadLoadingRows accountId={user?.id} conversationId={clubId} onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
+          <ChatThreadLoadingRows accountId={user?.id} conversationId={clubId} />
         ) : privateMessages && messagesReadFailed && !messagesData ? (
           <div role="status" className="flex items-center justify-center gap-3 p-4 text-sm text-muted-foreground">
             Could not load messages.
