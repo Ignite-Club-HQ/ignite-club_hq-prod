@@ -1,3 +1,4 @@
+import { withChatMessageDecryption } from "@/lib/chatMessageLoading";
 import { timeChatOperation } from "@/lib/chatOpenTrace";
 import type { _SERVICE } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import type { ActorCalls } from "../features/candid";
@@ -30,6 +31,7 @@ export class VetKeysDmTransport {
   constructor(
     private readonly service: VetKeysMessagingService, private readonly keys: VetKeysDmSession,
     private readonly conversation: string, private readonly accountCrypto?: DmAccountCrypto,
+    private readonly accountId?: string,
   ) {}
 
   invalidate(): void { this.keys.invalidate(this.conversation); this.accountCrypto?.invalidate(); }
@@ -186,10 +188,13 @@ export class VetKeysDmTransport {
     if (next !== undefined && next !== ("after" in cursor ? previous : page.records[0]?.sequence)) {
       throw new Error("Invalid DM cursor");
     }
-    const decoding = Promise.all(page.records.map(record => this.decode(record).catch(error => {
+    const decodePage = () => Promise.all(page.records.map(record => this.decode(record).catch(error => {
       if (error instanceof DmTrustedDeviceRequired) return undefined;
       throw error;
     })));
+    const decoding = "latest" in cursor && this.accountId && page.records.length
+      ? withChatMessageDecryption(this.accountId, this.conversation, decodePage)
+      : decodePage();
     const sealedReactions = page.reactions?.[0];
     const reactions = sealedReactions?.length ? this.decodeReactions(sealedReactions) : undefined;
     const decoded = await decoding;

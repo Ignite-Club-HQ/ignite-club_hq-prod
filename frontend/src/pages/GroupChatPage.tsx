@@ -1689,7 +1689,7 @@ export default function GroupChatPage() {
 
   if (groupMetadataState === "loading") {
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={groupId}
         title={rememberedThreadLabel?.title}
         subtitle={rememberedThreadLabel?.subtitle}
         avatarType="group"
@@ -1720,7 +1720,7 @@ export default function GroupChatPage() {
 
   if (!group) {
     return (
-      <ChatPageSkeleton
+      <ChatPageSkeleton accountId={user?.id} conversationId={groupId}
         title={rememberedThreadLabel?.title}
         subtitle={rememberedThreadLabel?.subtitle}
         avatarType="group"
@@ -1949,8 +1949,8 @@ export default function GroupChatPage() {
 
       {/* Messages */}
       <div className="flex-1 min-h-0 flex flex-col relative overflow-hidden overscroll-none">
-        {waitingForSenderNames ? <ChatThreadLoadingRows onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
-          <p className="text-center text-muted-foreground">Loading messages...</p>
+        {waitingForSenderNames ? <ChatThreadLoadingRows accountId={user?.id} conversationId={groupId} onRetryNames={senderNamesTimedOut ? retrySenderNames : undefined} /> : showLoading ? (
+          <ChatThreadLoadingRows accountId={user?.id} conversationId={groupId} />
         ) : (!!searchQuery.trim() && !filteredMessages?.length && (isSearchFetching || !searchCanShowEmpty)) ? (
           <ChatSearchLoadingState />
         ) : filteredMessages?.length === 0 ? (

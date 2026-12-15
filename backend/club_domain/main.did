@@ -2025,6 +2025,11 @@ type Main =
    read_has_club_staff_role: (user: principal, club_id: text) -> (bool);
    read_has_pii_audience: (user: principal, kind: text, scope: text) ->
     (bool);
+   read_managed_chat_membership: (subject: principal, club: text, team:
+    opt text) -> (opt record {
+                        canonical: bool;
+                        staff: vec text;
+                      });
    read_media_quota_store_registry: () ->
     (variant {
        Err: text;

@@ -1,3 +1,4 @@
+import { opensPitchBoard, pitchPushRoute } from "../../../supabase/functions/_shared/pitchNotificationRoute";
 import { usesDevIcpPush } from './icpPushMode';
 
 interface Tap { recipient: string; path: string; id: string }
@@ -13,7 +14,10 @@ export function parseDevIcpPushTap(data: Record<string, unknown>): Tap | undefin
   // Only internal known app destinations; no external URLs, auth or invite redirects.
   if (!/^\/(messages|groups|events|notifications|news|media|teams|clubs|roles|pay-fees|competitions|leaderboard|profile)(\/|\?|$)/.test(data.url) ||
     data.url.includes('\\') || Array.from(data.url).some(character => character.charCodeAt(0) < 32)) return;
-  return { recipient: data.recipient, path: data.url, id: data.notification_id };
+  const path = typeof data.kind === 'string' && opensPitchBoard(data.kind)
+    ? pitchPushRoute(data.kind, data.url, data.notification_id, data.recipient) ?? data.url
+    : data.url;
+  return { recipient: data.recipient, path, id: data.notification_id };
 }
 
 function accept(tap: Tap) {

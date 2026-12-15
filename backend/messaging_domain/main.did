@@ -846,7 +846,7 @@ type Main =
        Ok: PollResults;
      });
    read_account_get_user_messaging_settings: () -> (UserMessagingSettings);
-   read_account_group_inbox: (club_id: text) ->
+   read_account_group_inbox: (club_id: text, repair_staff: opt bool) ->
     (variant {
        Err: text;
        Ok: opt vec record {

@@ -1,3 +1,4 @@
+import { withChatMessageDecryption } from "@/lib/chatMessageLoading";
 import type { ChatSenderAudience } from '@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js';
 import { Principal } from "@icp-sdk/core/principal";
 import { connectLiveClubDomain, connectLiveMessagingDomain } from "../domains";
@@ -11,7 +12,7 @@ import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "../opencloudEnv
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
-import { readThreadPreview, rememberThreadPreview, threadPreviewRef } from "../threadPreviewMemory";
+import { readThreadPreview, rememberThreadPreview, rememberVisibleThreadUnlock, threadPreviewRef } from "../threadPreviewMemory";
 import {
   timeChatOperation, traceConnected, traceEnrichmentDone, traceQueryRefused, traceReadDone, traceReadStart, type ChatReadPath,
 } from "@/lib/chatOpenTrace";
@@ -325,6 +326,10 @@ function formatInboxPreview(ctx: FeatureBackendContext, message: MessagePage["me
   const mode = (opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target))
     || (prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target))
     ? "device-preview" : "open";
+  rememberVisibleThreadUnlock(ref, async () => {
+    active();
+    if (readThreadPreview(ref) === undefined) await openThreadRows(ctx, [message], "open");
+  });
   return {
     message: { ...message, body: "" },
     encrypted_thread_preview: mode === "device-preview" ? { ...ref, cacheOnly: true as const } : ref,
@@ -401,7 +406,11 @@ export async function listLiveLatestMessagesPage(
       onOpeningSenders([...new Set(recent.map(row => row.sender.toText()).filter(id => id !== viewer))]);
     }
     if (before === null && limit > 1) {
-      return timeChatOperation("chat_open_message_bodies", "icp", () => openThreadPage(ctx, page));
+      return timeChatOperation("chat_open_message_bodies", "icp", () => {
+        const decrypt = () => openThreadPage(ctx, page);
+        if (!threadEncryptionBuild() || !page.messages.some(row => isEncryptedThreadBody(row.body))) return decrypt();
+        return withChatMessageDecryption(ctx.identity.getPrincipal().toText(), conversationId, decrypt);
+      });
     }
     return openThreadPage(ctx, page, limit === 1 ? "memory-preview" : "open");
   };
@@ -1841,12 +1850,12 @@ function toLiveGroupSummary(raw: {
 }
 
 /** The personal group directory and its already-authorized latest rows. */
-export async function readLiveGroupInbox(ctx: FeatureBackendContext, clubId: string) {
+export async function readLiveGroupInbox(ctx: FeatureBackendContext, clubId: string, repairStaff = false) {
   if (!isAutomaticProdTarget(ctx.target) && !isAutomaticDevTarget(ctx.target)) return null;
   const active = capturePrivateProfileSession();
   const { actor } = await connectLiveMessagingDomain(ctx.target, ctx.identity);
   try {
-    const [rows] = await unwrapCandid(actor.read_account_group_inbox(clubId), "Read group inbox");
+    const [rows] = await unwrapCandid(actor.read_account_group_inbox(clubId, repairStaff ? [true] : []), "Read group inbox");
     active();
     if (!rows) return null;
     return rows.map(([group, [message]]) => {

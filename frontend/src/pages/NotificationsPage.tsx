@@ -37,7 +37,7 @@ import {
   NOTIFICATION_FALLBACK_PATH,
   type ChatTarget,
 } from "@/lib/notificationChatRouting";
-import { requestClubSwitchForChatTarget, requestClubSwitchForNotificationUrl } from "@/lib/notificationClubSwitch";
+import { requestClubSwitchForChatTarget, requestClubSwitchForNotificationUrl, stashResolvedNotificationClubSwitch } from "@/lib/notificationClubSwitch";
 import * as fixtureData from "@/lab/fixtureDataLayer";
 import {
   invalidateNotificationSurfaces,
@@ -828,7 +828,10 @@ export default function NotificationsPage() {
           const { isPointsNotificationType } = await import("@/lib/pointsNotificationClub");
           if (isPointsNotificationType(notification.type)) setActiveClubTheme(notification.club);
         }
-        if (to !== "/notifications") navigate(to);
+        if (to !== "/notifications" && notification.club && ["pitch_board_substitution", "pitch_board_half_time"].includes(notification.type)) {
+          stashResolvedNotificationClubSwitch(notification.club, undefined, to);
+          routerNavigate(to);
+        } else if (to !== "/notifications") navigate(to);
       } catch {
         /* stay on the inbox */
       }

@@ -110,7 +110,7 @@ describe('sealed native chat previews', () => {
     expect(url).toBe('https://fcm.googleapis.com/v1/projects/ignite-club-hq/messages:send');
     const { message } = JSON.parse(String(request?.body));
     expect(message.notification).toBeUndefined();
-    expect(message.data).toMatchObject({ preview_environment: 'prod', preview_binding: key, url: '/events/evt-1?openPitchBoard=1' });
+    expect(message.data).toMatchObject({ preview_environment: 'prod', preview_binding: key, url: '/events/evt-1/groups/grp-1/pitch?openPitchBoard=1' });
     expect(request?.body).not.toContain('Alex');
     expect(open(message.data.preview_cipher)).toEqual(['runner', 'club-1', key, names, expiry]);
   });

@@ -1,6 +1,6 @@
 import { ImageIcon } from "lucide-react";
-import { useSyncExternalStore } from "react";
-import { readThreadPreview, subscribeThreadPreviews, type ThreadPreviewRef } from "@/live/threadPreviewMemory";
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { readThreadPreview, requestVisibleThreadUnlock, subscribeThreadPreviews, type ThreadPreviewRef } from "@/live/threadPreviewMemory";
 import { formatMessagePreview as stripMentionFormatting } from "@/lib/messagePreview";
 import {
   abbreviateClubName,
@@ -37,6 +37,21 @@ export const MessagePreview = ({
     () => readThreadPreview(encryptedThreadPreview),
     () => undefined,
   );
+  const pendingText = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const node = pendingText.current;
+    if (!node || !encryptedThreadPreview || decrypted !== undefined) return;
+    if (typeof IntersectionObserver === "undefined") {
+      requestVisibleThreadUnlock(encryptedThreadPreview);
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) requestVisibleThreadUnlock(encryptedThreadPreview);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [encryptedThreadPreview, decrypted, imageUrl, text]);
+
   const previewText = text?.trim() ? text : decrypted;
   const hasText = !!previewText?.trim();
   const isImageOnly = !hasText && imageUrl;
@@ -47,7 +62,7 @@ export const MessagePreview = ({
     : null;
 
   if (encryptedThreadPreview && !hasText && !imageUrl) {
-    return encryptedThreadPreview.cacheOnly ? <span className="text-muted-foreground">Encrypted message</span> : null;
+    return <span ref={pendingText} className="text-muted-foreground">{encryptedThreadPreview.cacheOnly ? "Encrypted message" : ""}</span>;
   }
 
   if (!hasText && !imageUrl && !author) {

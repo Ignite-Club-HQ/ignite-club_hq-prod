@@ -1,9 +1,10 @@
+import { ChatMessageLoadingStatus, type ChatMessageLoadingScope } from "@/components/chat/ChatThreadLoadingRows";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ConversationAvatar } from "@/components/chat/ConversationAvatar";
 import { Button } from "@/components/ui/button";
 import { ChevronLeft, ChevronRight, MoreVertical, Search } from "lucide-react";
 
-interface ChatPageSkeletonProps {
+interface ChatPageSkeletonProps extends ChatMessageLoadingScope {
   /**
    * Optional label for the header (shown as a plain skeleton block by default).
    * Passing a string paints the title text instantly for optimistic navigation
@@ -41,6 +42,8 @@ export function ChatPageSkeleton({
   avatarUrl,
   avatarType = "group",
   bubbleCount = 6,
+  accountId,
+  conversationId,
 }: ChatPageSkeletonProps) {
   const rows = Array.from({ length: bubbleCount }, (_, i) => i);
   return (
@@ -81,8 +84,9 @@ export function ChatPageSkeleton({
         </div>
       </div>
 
-      {/* Message list placeholders — bottom-aligned to mimic pinned-to-bottom Virtuoso */}
-      <div className="flex-1 min-h-0 flex flex-col justify-end overflow-hidden px-3 py-4 gap-3">
+      {/* Cold-open status and placeholder bubbles */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden px-3 py-4 gap-3">
+        <ChatMessageLoadingStatus accountId={accountId} conversationId={conversationId} />
         {rows.map((i) => {
           const mine = i % 3 === 0;
           const widths = ["w-40", "w-56", "w-64", "w-32", "w-48", "w-52"];

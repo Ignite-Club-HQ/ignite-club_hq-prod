@@ -8,6 +8,7 @@ on:
       - "backend/messaging_domain/src/main.mo"
       - "backend/media_metadata/src/main.mo"
       - "frontend/scripts/test-deleted-team-cross-service-replica.mjs"
+      - "frontend/scripts/test-managed-chat-membership-replica.mjs"
       - ".github/workflows/test-deleted-team-cross-service.yml"
 
 permissions:
@@ -48,4 +49,6 @@ jobs:
           MESSAGING_DOMAIN_WASM: ${{ github.workspace }}/backend/messaging_domain/.mops/.build/messaging_domain.wasm
           EVENTS_DOMAIN_WASM: ${{ github.workspace }}/backend/events_domain/.mops/.build/events_domain.wasm
           MEDIA_METADATA_WASM: ${{ github.workspace }}/backend/media_metadata/.mops/.build/media_metadata.wasm
-        run: node scripts/test-deleted-team-cross-service-replica.mjs
+        run: |
+          node scripts/test-deleted-team-cross-service-replica.mjs
+          node scripts/test-managed-chat-membership-replica.mjs

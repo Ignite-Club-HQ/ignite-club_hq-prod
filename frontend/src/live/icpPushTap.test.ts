@@ -17,6 +17,17 @@ describe('ICP-only tap envelope', () => {
     const navigate = vi.fn(); subscribeDevIcpPushTaps('account-a', navigate);
     expect(navigate).not.toHaveBeenCalled();
   });
+  it('opens the Pitch Board from an older half-time push', () => {
+    expect(parseDevIcpPushTap({
+      ...data, kind: 'pitch_board_half_time',
+      notification_id: 'pitch_board_half_time-evt-match-account-a', url: '/notifications',
+    })?.path).toBe('/events/evt-match?openPitchBoard=1');
+  });
+  it('opens the group Pitch Board from a substitution push', () => {
+    expect(parseDevIcpPushTap({
+      ...data, kind: 'pitch_board_substitution', url: '/events/evt-match/groups/group-a/pitch?openPitchBoard=1',
+    })?.path).toBe('/events/evt-match/groups/group-a/pitch?openPitchBoard=1');
+  });
   it('retains the recipient for authenticated account matching', () => {
     expect(parseDevIcpPushTap(data)).toEqual({ recipient: 'account-a', id: 'n-1', path: data.url });
   });

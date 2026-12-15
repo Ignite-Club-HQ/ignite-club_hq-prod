@@ -1,3 +1,4 @@
+import { pitchNotificationRoute, opensPitchBoard } from "../_shared/pitchNotificationRoute.ts";
 import { normalizeRsvpReminderText, structuredRsvpReminderText } from '../_shared/rsvpReminderText.ts';
 import type { IcpNativeDeliveryAuthority, Reservation } from './delivery.ts';
 
@@ -73,7 +74,9 @@ export function createNativeQueueAuthority(actor: NativeQueueActor): IcpNativeDe
       else if (row.kind === 'club_news' && related) url = `/news/${encodeURIComponent(related)}`;
       else if (row.kind.startsWith('pitch_board') && related) {
         const [board, match] = related.split('\u001f');
-        if (row.kind === 'pitch_board_substitution' && match && board.startsWith('event-group-')) {
+        const pitchRoute = opensPitchBoard(row.kind) ? pitchNotificationRoute(row.kind, related) : undefined;
+        if (pitchRoute) url = pitchRoute;
+        else if (row.kind === 'pitch_board_substitution' && match && board.startsWith('event-group-')) {
           url = `/events/${encodeURIComponent(match)}?openPitchBoard=1`;
         } else if (match || board.startsWith('evt-')) url = `/events/${encodeURIComponent(match || board)}`;
         else if (board.startsWith('event-group-')) url = `/notifications?open=${encodeURIComponent(row.notification_id)}`;
