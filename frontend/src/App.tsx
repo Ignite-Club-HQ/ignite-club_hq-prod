@@ -15,7 +15,8 @@ import { ScrollToTop } from "@/components/ScrollToTop";
 import { AuthProvider, IcpAuthProvider } from "@/hooks/useAuth";
 import { DmDeletionDialogHost } from "@/components/chat/DmDeletionActions";
 import { ClubBackendEnforcement } from "@/components/ClubBackendEnforcement";
-import { useIcpAuthScreen, subscribeAuthChoice } from "@/live/authBackendMode";
+import { canResumeOpenCloudWithoutCountry, useIcpAuthScreen, subscribeAuthChoice, markAuthEntryReady } from "@/live/authBackendMode";
+import { markStage } from "@/lib/perfStages";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ThemeProvider } from "next-themes";
 import { ClubThemeProvider } from "@/hooks/useClubTheme";
@@ -418,17 +419,17 @@ function loadPlacementOnce(): Promise<void> {
       import("./live/loadBackendRouting"),
       import("./live/userCountry"),
     ]);
-    // Each loader is failure-tolerant internally (falls back to
-    // build-time/unknown values), so all three settle even offline.
+    const countryRead = country.detectCountryByIp();
     await Promise.all([
       overrides.loadIcpAdminOverrides(),
       routing.loadBackendRoutingConfig(),
-      country.detectCountryByIp(),
+      ...(canResumeOpenCloudWithoutCountry(window.location.pathname) ? [] : [countryRead]),
     ]);
     if (window.location.pathname === "/auth") {
       await (await import("./live/authEntryContext")).prepareAuthEntryContext();
     }
-    (await import("./live/authBackendMode")).markAuthEntryReady();
+    markAuthEntryReady();
+    markStage("placement_ready");
   })();
   return placementLoad;
 }
@@ -574,8 +575,8 @@ const App = () => {
             <PitchBoardResumeRedirect />
             <MessagesBootstrapPrefetcher />
 
-            <ClubBackendEnforcement>
             <IcpInboxPrefetcher />
+            <ClubBackendEnforcement>
             <Suspense fallback={<PageLoader />}>
               <RouteErrorBoundary>
               <Routes>

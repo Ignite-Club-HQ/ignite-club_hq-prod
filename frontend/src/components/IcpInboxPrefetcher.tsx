@@ -8,46 +8,55 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 import { strictIcpActive } from "@/live/strictIcpTransport";
 
+let inboxModule: Promise<typeof import("@/features/messaging/inbox/inboxSourceQueries")> | undefined;
+function loadInboxQueries() {
+  inboxModule ??= import("@/features/messaging/inbox/inboxSourceQueries").catch(error => {
+    inboxModule = undefined;
+    throw error;
+  });
+  return inboxModule;
+}
+
 export function IcpInboxPrefetcher() {
   const auth = useOptionalAuth();
   const account = auth?.user?.id;
   const { isOnline } = useOnlineStatus();
   const { pathname } = useLocation();
-  const { activeClubFilter, isThemeReady } = useClubTheme();
+  const { activeClubFilter } = useClubTheme();
   const queryClient = useQueryClient();
-  const ready = !!account && auth?.initialized && isOnline &&
-    (pathname === "/" || pathname === "/messages") &&
+  const canWarm = isOnline && (pathname === "/" || pathname === "/messages") &&
     strictIcpActive() && isFeatureRoutedToIcp("messaging");
+  const ready = canWarm && !!account && auth?.sessionRestoration === "authenticated";
+  const restoring = canWarm && auth?.sessionRestoration === "restoring";
 
-  const started = useRef<{ account: string; main: boolean; admin: boolean }>();
+  const started = useRef<{ account: string; scope?: string | null }>();
   useEffect(() => onPrivateProfileSessionRetired(() => { started.current = undefined; }), []);
+  useEffect(() => {
+    // Parse the inbox code while the device restores its delegation.
+    // The authenticated effect below owns all private requests.
+    if (restoring) void loadInboxQueries().catch(() => undefined);
+  }, [restoring]);
   useEffect(() => {
     if (!account) {
       started.current = undefined;
       return;
     }
     if (!ready) return;
-    if (started.current?.account !== account) started.current = { account, main: false, admin: false };
+    if (started.current?.account !== account) started.current = { account };
     const session = started.current;
-    if (session.main && (session.admin || !isThemeReady)) return;
+    let filter: string | null = null;
+    try { filter = sessionStorage.getItem("messages.localClubFilter"); } catch { /* optional filter */ }
+    const clubId = activeClubFilter || (filter === "all" ? null : filter);
+    // Scope comes from the current selection, independent of branding and
+    // profile hydration. If a club is selected later, it has its own query keys.
+    if (session.scope === clubId) return;
     let retired = false;
-    void import("@/features/messaging/inbox/inboxSourceQueries").then(({ prefetchIcpInbox }) => {
+    void loadInboxQueries().then(({ prefetchIcpInbox }) => {
       if (retired || started.current !== session) return;
-      if (!session.main) {
-        session.main = true;
-        void prefetchIcpInbox(queryClient, account, "main").catch(() => undefined);
-      }
-      // The first four sources are account-wide. Wait for the theme's club
-      // filter before starting the only query whose key depends on it.
-      if (isThemeReady && !session.admin) {
-        session.admin = true;
-        let filter: string | null = null;
-        try { filter = sessionStorage.getItem("messages.localClubFilter"); } catch { /* optional filter */ }
-        const clubId = activeClubFilter || (filter === "all" ? null : filter);
-        void prefetchIcpInbox(queryClient, account, { clubId }).catch(() => undefined);
-      }
+      session.scope = clubId;
+      void prefetchIcpInbox(queryClient, account, clubId).catch(() => undefined);
     }).catch(() => undefined);
     return () => { retired = true; };
-  }, [account, activeClubFilter, isThemeReady, queryClient, ready]);
+  }, [account, activeClubFilter, queryClient, ready]);
   return null;
 }

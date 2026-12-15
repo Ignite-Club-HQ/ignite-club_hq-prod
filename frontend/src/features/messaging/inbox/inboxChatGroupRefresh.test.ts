@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
   identity: { getPrincipal: () => ({ toText: () => "paul" }) },
-  roles: vi.fn(), clubs: vi.fn(), list: vi.fn(), groupInbox: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), remember: vi.fn(), icp: true,
+  roles: vi.fn(), teams: vi.fn(), clubs: vi.fn(), list: vi.fn(), groupInbox: vi.fn(), upkeep: vi.fn(), latest: vi.fn(), remember: vi.fn(), icp: true,
 }));
 vi.mock("@/lab/fixtureDataLayer", () => ({}));
 vi.mock("@/lib/messagesPageCache", () => ({ cacheMessagesPageData: vi.fn(), getCachedMessagesPageData: vi.fn() }));
@@ -13,7 +13,7 @@ vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => mocks.icp }
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: async () => mocks.identity }));
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({ host: "https://icp-api.io", canisterIds: {} }) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: vi.fn() }));
-vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.roles, listLiveMembershipTeams: vi.fn() }));
+vi.mock("@/live/features/membership", () => ({ getLiveMyRoleGrants: mocks.roles, listLiveMembershipTeams: mocks.teams }));
 vi.mock("@/live/features/messaging", () => ({ listLiveGroupsByClub: mocks.list, readLiveGroupInbox: mocks.groupInbox, readLiveInboxMessagePreviews: async (ctx: unknown, ids: string[]) => new Map(
   (await Promise.all(ids.map(async id => [id, await Promise.resolve().then(() => mocks.latest(ctx, id)).catch(() => null)] as const)))
     .filter(([, preview]) => preview),
@@ -79,6 +79,26 @@ describe("ICP inbox directory refresh", () => {
       await inbox;
     }
     expect(complete).toHaveBeenCalledOnce();
+  });
+
+  it("starts fallback previews before another club’s group bundle has finished", async () => {
+    mocks.roles.mockResolvedValue([{ role: "player", club: ["riverdogs"] }, { role: "player", club: ["slow"] }]);
+    let finishSlow!: (rows: unknown[]) => void;
+    mocks.groupInbox.mockImplementation(async (_ctx, clubId) => clubId === "slow"
+      ? new Promise(resolve => { finishSlow = resolve; }) : null);
+    mocks.clubs.mockResolvedValue({ values: [{ id: "riverdogs", name: "Riverdogs" }, { id: "slow", name: "Slow club" }] });
+    const completed = vi.fn();
+    const pending = fetchChatGroupsWithMessages(client, "paul").then(completed);
+    try {
+      await vi.waitFor(() => expect(mocks.latest).toHaveBeenCalledWith(expect.anything(), "chat-1"));
+      expect(completed).not.toHaveBeenCalled();
+    } finally {
+      finishSlow?.([]);
+      await pending;
+    }
+    expect(completed).toHaveBeenCalledWith(expect.objectContaining({
+      groups: [expect.objectContaining({ id: "chat-1", club_id: "riverdogs" })],
+    }));
   });
 
   it("uses bundled group previews without another directory or message request", async () => {
@@ -180,6 +200,30 @@ describe("ICP inbox team chats", () => {
       await ready;
     }
     expect(completed).toHaveBeenCalledWith({ teams: [], latestMessages: {} });
+  });
+
+  it("loads the selected club and keeps an unrelated club's stalled backend off the reveal path", async () => {
+    mocks.roles.mockResolvedValue([
+      { role: "player", club: ["riverdogs"], team: ["u12"] },
+      { role: "player", club: ["slow-club"], team: ["slow-team"] },
+    ]);
+    mocks.teams.mockResolvedValue(teams);
+    vi.mocked(readMembershipInScope).mockImplementation(async (ctx, scope, read) => {
+      if (!("clubId" in scope) || scope.clubId !== "riverdogs") throw new Error("Unrelated club must not be requested");
+      return read(ctx);
+    });
+    mocks.groupInbox.mockImplementation(async (_ctx, clubId) => clubId === "riverdogs" ? [{ row: chat }] : new Promise(() => {}));
+    const [club, team, group] = await Promise.all([
+      fetchMemberClubsWithMessages(client, "paul", true, undefined, "riverdogs"),
+      fetchTeamsWithMessages(client, "paul", true, undefined, "riverdogs"),
+      fetchChatGroupsWithMessages(client, "paul", undefined, "riverdogs"),
+    ]);
+    expect(club.clubs.map(row => row.id)).toEqual(["riverdogs"]);
+    expect(team.teams.map(row => row.id)).toEqual(["u12"]);
+    expect(group.groups.map(row => row.id)).toEqual(["chat-1"]);
+    expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), ["riverdogs"]);
+    expect(mocks.groupInbox).toHaveBeenCalledExactlyOnceWith(expect.anything(), "riverdogs", false);
+    expect(mocks.latest.mock.calls.map(([, id]) => id).sort()).toEqual(["riverdogs", "u12"]);
   });
 
   it("lists only assigned teams for an ordinary member", async () => {

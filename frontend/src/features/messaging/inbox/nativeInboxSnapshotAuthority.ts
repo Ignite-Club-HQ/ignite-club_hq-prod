@@ -2,7 +2,7 @@ import type { FeatureBackendContext } from "@/live/featureRouter";
 import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { inboxWireVersion } from "@/live/inboxWireVersion";
 import { nativeChatVaultScope } from "@/live/nativeChatKeyVault";
-import type { SavedInboxRow } from "./nativeInboxSnapshot";
+import { restoreNativeInbox, type SavedInboxRow } from "./nativeInboxSnapshot";
 
 export function inboxSnapshotOwner({ identity, target }: FeatureBackendContext): string {
   return JSON.stringify([identity.getPrincipal().toText(), target.host, target.canisterIds.identity_access,
@@ -20,6 +20,12 @@ export async function currentInboxSnapshotContext(account: string): Promise<Feat
   session();
   if (identity?.getPrincipal().toText() !== account) return;
   return { identity, target: getActiveIcpTarget() };
+}
+
+/** Decrypt locally during signed-in startup. No server proof is cached. */
+export async function warmNativeInboxRestore(account: string, filter: string | null): Promise<void> {
+  const ctx = await currentInboxSnapshotContext(account);
+  if (ctx) await restoreNativeInbox(inboxSnapshotOwner(ctx), filter);
 }
 
 export async function authorizeInboxSnapshot(ctx: FeatureBackendContext, saved: SavedInboxRow[]): Promise<boolean> {
@@ -50,13 +56,23 @@ export async function authorizeInboxSnapshot(ctx: FeatureBackendContext, saved: 
   }
   const matches = await Promise.all([...targets.values()].map(async ({ owner, rows }) => {
     const { actor } = await connectLiveMessagingDomain(owner.target, owner.identity);
-    for (let index = 0; index < rows.length; index += 20) {
-      const chunk = rows.slice(index, index + 20);
+    const verifyChunk = async (chunk: SavedInboxRow[]) => {
+      if (!chunk.length) return true;
       const result = await unwrapCandid(actor.read_account_inbox_snapshot_versions(
         chunk.map(({ row, clubId }) => [row.id, clubId, row.type]),
       ), "Verify saved inbox");
       const actual = new Map(result.map(([id, [version]]) => [id, version ? inboxWireVersion(version) : null]));
-      if (!chunk.every(({ row, version }) => actual.has(row.id) && actual.get(row.id) === version)) return false;
+      return chunk.every(({ row, version }) => actual.has(row.id) && actual.get(row.id) === version);
+    };
+    // Keep the same server limits and fresh checks. Two batches can overlap
+    // on the same canister during a restart, with at most two in flight.
+    for (let index = 0; index < rows.length; index += 40) {
+      active();
+      const verified = await Promise.all([
+        verifyChunk(rows.slice(index, index + 20)),
+        verifyChunk(rows.slice(index + 20, index + 40)),
+      ]);
+      if (!verified.every(Boolean)) return false;
     }
     return true;
   }));

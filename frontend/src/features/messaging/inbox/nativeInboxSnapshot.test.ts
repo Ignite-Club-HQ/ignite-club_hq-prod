@@ -28,7 +28,7 @@ vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => true }));
 
 import { retirePrivateProfileSession } from "@/live/privateProfileSession";
 import { useNativeInboxRestore } from "./useNativeInboxRestore";
-import { authorizeInboxSnapshot, inboxSnapshotOwner } from "./nativeInboxSnapshotAuthority";
+import { authorizeInboxSnapshot, inboxSnapshotOwner, warmNativeInboxRestore } from "./nativeInboxSnapshotAuthority";
 import { restoreNativeInbox, saveNativeInbox, type SavedInboxRow } from "./nativeInboxSnapshot";
 
 const scope = "ignite.opencloud-dev.inbox-snapshot.v1";
@@ -103,6 +103,34 @@ it("accepts only a current authorized preview, including an exact empty chat", a
   expect(await authorizeInboxSnapshot(ctx, [row])).toBe(false);
   fake.verify.mockResolvedValueOnce({ Ok: [["team", []]] });
   expect(await authorizeInboxSnapshot(ctx, [{ ...row, version: null }])).toBe(true);
+});
+
+it("warms local data without approving it for display", async () => {
+  await saveNativeInbox(inboxSnapshotOwner(ctx), null, snapshot);
+  await warmNativeInboxRestore("viewer", null);
+  expect(fake.verify).not.toHaveBeenCalled();
+  fake.verify.mockResolvedValue({ Ok: [] });
+  const restored = await restoreNativeInbox(inboxSnapshotOwner(ctx), null);
+  expect(restored?.rows).toEqual([row]);
+  expect(await authorizeInboxSnapshot(ctx, restored!.rows)).toBe(false);
+  expect(fake.verify).toHaveBeenCalledOnce();
+});
+
+it("overlaps two live authorization batches and refuses the snapshot if either changes", async () => {
+  const rows = Array.from({ length: 21 }, (_, i) => ({
+    ...row, row: { ...row.row, id: `team-${i}` },
+  }));
+  let finish!: (value: unknown) => void;
+  fake.verify.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  fake.verify.mockResolvedValueOnce({ Ok: [] });
+  const pending = authorizeInboxSnapshot(ctx, rows);
+  try {
+    await waitFor(() => expect(fake.verify).toHaveBeenCalledTimes(2));
+    expect(fake.verify.mock.calls.map(([batch]) => batch.length)).toEqual([20, 1]);
+  } finally {
+    finish?.({ Ok: rows.slice(0, 20).map(({ row }) => [row.id, [{ id: "m", sequence: 1n, edited_at_ms: [] }]]) });
+  }
+  expect(await pending).toBe(false);
 });
 
 it("withholds the restored inbox until access is verified and retires it when the account changes", async () => {

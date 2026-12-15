@@ -39,13 +39,32 @@ describe("confirmed Internet Identity membership", () => {
     window.history.replaceState(null, "", `/auth${search}`);
     render(<ClubBackendEnforcement><div>Signed-in club</div></ClubBackendEnforcement>);
     await waitFor(() => expect(screen.getByText("Signed-in club")).toBeTruthy());
-    expect(getUserClubIds()).toEqual(["giddy-goat"]);
+    await waitFor(() => expect(getUserClubIds()).toEqual(["giddy-goat"]));
     expect(state.signOut).not.toHaveBeenCalled();
     expect(state.emailRead).not.toHaveBeenCalled();
     expect(state.homeCountries).not.toHaveBeenCalled();
     expect(state.toast).not.toHaveBeenCalled();
     expect(localStorage.getItem(CLUB_HOME_BACKEND_HINT_KEY)).toBe("icp");
     expect(window.location.pathname).toBe("/auth");
+  });
+
+  it("renders a verified ICP member while the club allowlist membership read is still pending", async () => {
+    applyBackendRoutingConfig({
+      defaultBackend: "supabase", countryRules: {}, targets: [], countryTargets: {},
+      clubBackendOverrides: {}, emailAuthClubs: [{ id: "legacy-club", name: "Legacy Club" }],
+    });
+    let finish!: (value: { club: string[]; role: string }[]) => void;
+    state.grants.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    try {
+      render(<ClubBackendEnforcement><div>Signed-in club</div></ClubBackendEnforcement>);
+      await waitFor(() => expect(state.grants).toHaveBeenCalledOnce());
+      expect(screen.getByText("Signed-in club")).toBeTruthy();
+      expect(screen.queryByText("Loading")).toBeNull();
+      expect(state.authSignOut).not.toHaveBeenCalled();
+    } finally {
+      finish([{ club: ["giddy-goat"], role: "parent" }]);
+      await waitFor(() => expect(getUserClubIds()).toEqual(["giddy-goat"]));
+    }
   });
 
   it("preserves the existing hint and session when membership retrieval fails", async () => {

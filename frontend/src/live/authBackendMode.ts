@@ -7,6 +7,7 @@ import {
 } from "./backendRouting";
 import { getActiveIcpTarget } from "./targetRegistry";
 import { getCurrentCountry } from "./userCountry";
+import { opencloudEnvironment } from "./opencloudEnvironment";
 import { readPendingAuthMethod, readSuccessfulAuthMethod, selectPendingAuthMethod } from "@/lib/authExperience";
 
 /**
@@ -218,6 +219,13 @@ export function resolveAuthBackend(): BackendProvider {
   const { country } = getCurrentCountry();
   // The sign-in screen follows the visitor's country only (club pins retired).
   return resolveBackendForCountry(config, country, isIcpAuthAvailable());
+}
+
+/** Standalone OpenCloud routing is pinned and a saved II session still
+ * has to be restored by the auth provider. Geo is for visitor placement. */
+export function canResumeOpenCloudWithoutCountry(pathname: string): boolean {
+  return pathname !== "/auth" && !!opencloudEnvironment() &&
+    hasInternetIdentitySessionStored() && resolveAuthBackend() === "icp";
 }
 
 /** True when `/auth` should show the Internet Identity passkey screen. */
