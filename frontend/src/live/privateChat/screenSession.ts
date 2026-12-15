@@ -160,10 +160,10 @@ export class EncryptedScreenSession {
         do {
           this.needsRefresh = false;
           const first = this.forward === undefined;
-          const firstPaint = first && this.snapshot.phase !== "ready";
+          const publishReactionsLater = first;
           const previousMessages = first ? this.snapshot.messages : undefined;
           const page = await this.transport.readPage(first ? { latest: null } : { after: this.forward! });
-          const readyReactions = firstPaint ? undefined : await page.reactions;
+          const readyReactions = publishReactionsLater ? undefined : await page.reactions;
           if (!current()) return;
           this.lastReadAt = Date.now();
           this.forward = page.lastSequence ?? this.forward ?? 0n;
@@ -176,8 +176,8 @@ export class EncryptedScreenSession {
           this.mergeReactions(readyReactions);
           this.publish({ phase: "ready", hasOlder: this.backward !== undefined,
             hasDeviceProtectedHistory: page.hasDeviceProtectedHistory || (!first && this.snapshot.hasDeviceProtectedHistory) });
-          // A cold page is readable as soon as its messages are authenticated.
-          if (firstPaint && page.reactions) {
+          // Apply authorized history (including removals) before reactions finish.
+          if (publishReactionsLater && page.reactions) {
             const reactions = await page.reactions;
             if (!current()) return;
             this.mergeReactions(reactions);

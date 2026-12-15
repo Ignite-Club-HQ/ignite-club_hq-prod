@@ -94,7 +94,7 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
   const cache = {
     async restore(kind: 'thread' | 'dm', input: Uint8Array, verification: () => Promise<DerivedPublicKey>, authorize: () => Promise<void>) {
       const generation = nativeChatCacheGeneration();
-      let candidate: { clear: Uint8Array; reset: string };
+      let candidate: { clear: Uint8Array; reset: string; expiresAt: number };
       try {
         const vault = readVault(store.wraps, owner);
         if (!vault?.rows.length) return;
@@ -104,9 +104,9 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         const rootKey = await withinChatVaultBudget(root(vault.reset, false, generation));
         if (!rootKey) return;
         const wrap = decode(row.wrap);
-        if (wrap.length !== wrapBytes && (kind !== 'thread' || wrap.length !== verifiedWrapBytes)) return;
+        if (wrap.length !== wrapBytes && wrap.length !== verifiedWrapBytes) return;
         const clear = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: wrap.subarray(0, 12), additionalData: aad }, rootKey, wrap.subarray(12)));
-        candidate = { clear, reset: vault.reset };
+        candidate = { clear, reset: vault.reset, expiresAt: row.expiresAt };
       } catch { return; /* An unavailable vault uses the normal relay. */ }
       try {
         const hasVerifier = candidate.clear.length === keyBytes + verifierBytes;
@@ -127,13 +127,13 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
           const signature = candidate.clear.subarray(0, keyBytes);
           if (verifyBlsSignature(publicKey, input, signature)) {
             const key = VetKey.deserialize(signature);
-            if (kind === 'thread' && !hasVerifier) void cache.save(kind, input, key, publicKey);
+            if (!hasVerifier) void cache.save(kind, input, key, publicKey, kind === 'dm' ? candidate.expiresAt : undefined);
             return key;
           }
         } catch { /* An invalid copy uses the normal relay. */ }
       } finally { candidate.clear.fill(0); }
     },
-    async save(kind: 'thread' | 'dm', input: Uint8Array, verified: VetKey, verifier?: DerivedPublicKey) {
+    async save(kind: 'thread' | 'dm', input: Uint8Array, verified: VetKey, verifier?: DerivedPublicKey, expiresBy = Infinity) {
       const generation = nativeChatCacheGeneration();
       try {
         await active(generation);
@@ -146,7 +146,7 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         if (!rootKey) return;
         const { aad, slot } = await binding(kind, input);
         const iv = crypto.getRandomValues(new Uint8Array(12));
-        const publicBytes = kind === 'thread' ? verifier?.publicKeyBytes() : undefined;
+        const publicBytes = verifier?.publicKeyBytes();
         const clear = new Uint8Array(publicBytes?.length === verifierBytes ? keyBytes + verifierBytes : keyBytes);
         clear.set(verified.serialize());
         if (clear.length > keyBytes && publicBytes) clear.set(publicBytes, keyBytes);
@@ -160,7 +160,9 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         wrap.set(iv);
         wrap.set(new Uint8Array(ciphertext), iv.length);
         current.rows = current.rows.filter(row => row.slot !== slot).slice(-(capacity - 1));
-        current.rows.push({ slot, wrap: encode(wrap), expiresAt: Date.now() + lifetimeMs });
+        const expiresAt = Math.min(Date.now() + lifetimeMs, expiresBy);
+        if (expiresAt <= Date.now()) return;
+        current.rows.push({ slot, wrap: encode(wrap), expiresAt });
         localStorage.setItem(store.wraps, JSON.stringify(current));
       } catch { /* The live key is already available to the current session. */ }
     },
