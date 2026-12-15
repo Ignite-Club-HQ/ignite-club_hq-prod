@@ -106,6 +106,7 @@ async function fetchSupabaseHomeCountries(clubIds: string[]): Promise<Record<str
 
 export function ClubBackendEnforcement({ children }: { children?: ReactNode }) {
   const user = useOptionalAuth()?.user ?? null;
+  const isIcpUser = user?.app_metadata?.provider === "icp";
   const { toast } = useToast();
   const [settled, setSettled] = useState(false);
 
@@ -118,7 +119,7 @@ export function ClubBackendEnforcement({ children }: { children?: ReactNode }) {
     // A new signed-in user must re-run the pin check before the route tree
     // renders again.
     const alreadyVerified = isVerified(user.id);
-    if (hasClubPins() && !alreadyVerified) setSettled(false);
+    if (!isIcpUser && hasClubPins() && !alreadyVerified) setSettled(false);
     else setSettled(true);
     let cancelled = false;
     const settle = () => {
@@ -131,7 +132,6 @@ export function ClubBackendEnforcement({ children }: { children?: ReactNode }) {
         // II client answered yet: a momentary null (client still restoring or
         // re-minting) used to classify an ICP member as "supabase", sign them
         // out and reload the page.
-        const isIcpUser = (user as { app_metadata?: { provider?: string } }).app_metadata?.provider === "icp";
         // An email (Supabase) account never uses an Internet Identity, even if
         // an old one is still stored on this device.
         const identity = isIcpUser ? await getCurrentInternetIdentityConfirmed() : null;
@@ -314,11 +314,11 @@ export function ClubBackendEnforcement({ children }: { children?: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id, isIcpUser]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fast path: with no club pins configured nothing can force a backend
-  // switch, so never hold the route tree on the membership fetch.
-  if (!user || settled || !hasClubPins() || isVerified(user.id)) {
+  // Club pins can enforce a switch for email users. Verified ICP users
+  // retain their provider while the membership hint refreshes.
+  if (!user || isIcpUser || settled || !hasClubPins() || isVerified(user.id)) {
     return <>{children}</>;
   }
   return <AppSplash message="Signing you in..." />;

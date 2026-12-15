@@ -151,95 +151,78 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
       const clubIds = clubFilter ? memberships.filter((id) => id === clubFilter) : memberships;
       if (clubIds.length === 0) return [];
 
-      // Club names/logos; drop soft-deleted or inactive clubs (grants survive
-      // the tombstone, same as Supabase's orphan user_roles rows).
-      const clubById = new Map<string, { name: string; logo: string | null }>();
-      const clubProfilesRead = Promise.all(clubIds.map(async clubId => {
-        try {
-          const raw: any = await getLiveClubProfile(ctx, clubId);
-          const profile = Array.isArray(raw) ? raw[0] : raw;
-          if (!profile || profile.is_active === false) return;
-          if (Array.isArray(profile.deleted_at_ms) && profile.deleted_at_ms.length > 0) return;
-          const logo = Array.isArray(profile.logo_url) ? (profile.logo_url[0] ?? null) : null;
-          clubById.set(clubId, { name: profile.name ?? "Club", logo });
-        } catch { /* Unknown or inaccessible club. */ }
-      }));
-
-      // The owner checks thread and preview access independently. Start those
-      // requests while the club cards load and only display active clubs.
-      const threadPreviewsRead = async () => {
-        const perClub = await Promise.all(clubIds.map(async clubId => {
-          try {
-            return (await listLiveClubAdminThreads(ctx, clubId)).map(thread => ({ ...thread, clubId }));
-          } catch { return []; }
-        }));
-        const directory = perClub.flat();
-        const previews = await readLiveInboxMessagePreviews(ctx, directory.map(thread => thread.id), { openFromMemory: true });
-        return directory.flatMap(thread => {
+      const privateNames = privateClubNameDisplaysEnabled(ctx.target);
+      const readClub = async (clubId: string) => {
+        // The club card and thread directory check their own scope. Each club
+        // can start previews and names while the other clubs are loading.
+        const clubProfile = getLiveClubProfile(ctx, clubId).catch(() => null);
+        const directory = await listLiveClubAdminThreads(ctx, clubId).catch(() => []);
+        if (!directory.length) return [];
+        const [previews, profile] = await Promise.all([
+          readLiveInboxMessagePreviews(ctx, directory.map(thread => thread.id), { openFromMemory: true }),
+          clubProfile,
+        ]);
+        const club = profile?.[0];
+        if (!club || club.is_active === false || club.deleted_at_ms?.length) return [];
+        sessionActive();
+        signal?.throwIfAborted();
+        const threads = directory.flatMap(thread => {
           const last = previews.get(thread.id)?.message;
           return last ? [{ ...thread, last }] : [];
         });
-      };
-      const [, candidates] = await Promise.all([clubProfilesRead, threadPreviewsRead()]);
-      const threads = candidates.filter(thread => clubById.has(thread.clubId));
+        if (!threads.length) return [];
 
-      if (threads.length === 0) return [];
-
-      const privateNames = privateClubNameDisplaysEnabled(ctx.target);
-      const legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
-      const clubProfiles = new Map<string, { id: string; display_name: string | null; avatar_url: string | null; expiresAt: number }>();
-      if (privateNames) {
-        const memberIdsByClub = new Map<string, Set<string>>();
-        for (const thread of threads) {
-          const ids = memberIdsByClub.get(thread.clubId) ?? new Set<string>();
-          if (thread.member !== userId) ids.add(thread.member);
-          const sender = thread.last.sender.toText();
-          if (sender !== userId) ids.add(sender);
-          memberIdsByClub.set(thread.clubId, ids);
-        }
-        await Promise.all([...memberIdsByClub].map(async ([clubId, members]) => {
-          const ids = [...members];
+        type Profile = { id: string; display_name: string | null; avatar_url: string | null; expiresAt: number };
+        const clubProfiles = new Map<string, Profile>();
+        const legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
+        if (privateNames) {
+          const ids = [...new Set(threads.flatMap(thread => [thread.member, thread.last.sender.toText()]))]
+            .filter(id => id !== userId);
           for (let i = 0; i < ids.length; i += 25) {
-            try {
-              const profiles = await readRelationshipProfiles(ctx, ids.slice(i, i + 25), { kind: "club", resource: clubId }, signal);
-              const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
-              for (const profile of profiles) clubProfiles.set(`${clubId}:${profile.account_id}`, {
-                id: profile.account_id, display_name: profile.display_name, avatar_url: profile.avatar_ref[0] ?? null, expiresAt,
+            sessionActive();
+            signal?.throwIfAborted();
+            const chunk = ids.slice(i, i + 25);
+            const profiles = await readRelationshipProfiles(ctx, chunk, { kind: "club", resource: clubId }, signal)
+              .catch(() => []);
+            const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
+            for (const person of profiles) {
+              if (chunk.includes(person.account_id)) clubProfiles.set(person.account_id, {
+                id: person.account_id, display_name: person.display_name, avatar_url: person.avatar_ref[0] ?? null, expiresAt,
               });
-            } catch { /* Leave names from an unavailable club scope unresolved. */ }
+            }
           }
-        }));
-      }
+        }
+        sessionActive();
+        signal?.throwIfAborted();
+        return threads.map((t): ClubAdminConversationRow => {
+          const privateProfile = clubProfiles.get(t.member);
+          if (privateNames) publishHeaderProfile(t.id, clubId,
+            privateProfile ?? { id: t.member, display_name: null, avatar_url: null }, privateProfile?.expiresAt ?? 0);
+          const profile = privateNames ? privateProfile : legacyProfiles?.get(t.member);
+          const attachment = t.last.attachment?.[0];
+          const timestamp = new Date(Number(t.last.created_at_ms));
+          const createdAt = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : null;
+          const senderId = t.last.sender.toText();
+          return {
+            id: t.id,
+            club_id: clubId,
+            member_user_id: t.member,
+            updated_at: createdAt ?? "",
+            club_name: club.name ?? "Club",
+            club_logo: club.logo_url?.[0] ?? null,
+            member_name: profile?.display_name || "Member",
+            member_avatar: profile?.avatar_url || null,
+            last_text: t.last.body ?? null,
+            last_image: attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
+            last_created_at: createdAt,
+            last_author_id: senderId,
+            ...(privateNames ? { last_author_name: clubProfiles.get(senderId)?.display_name ?? null } : {}),
+          };
+        });
+      };
+      const rows = (await Promise.all(clubIds.map(readClub))).flat();
       sessionActive();
       signal?.throwIfAborted();
-
-      const rows = threads.map((t) => {
-        const club = clubById.get(t.clubId)!;
-        const privateProfile = clubProfiles.get(`${t.clubId}:${t.member}`);
-        if (privateNames) publishHeaderProfile(t.id, t.clubId,
-          privateProfile ?? { id: t.member, display_name: null, avatar_url: null }, privateProfile?.expiresAt ?? 0);
-        const profile = privateNames ? privateProfile : legacyProfiles?.get(t.member);
-        const attachment = t.last.attachment?.[0];
-        const timestamp = new Date(Number(t.last.created_at_ms));
-        const createdAt = Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : null;
-        const senderId = t.last.sender.toText();
-        return {
-          id: t.id,
-          club_id: t.clubId,
-          member_user_id: t.member,
-          updated_at: createdAt ?? "",
-          club_name: club.name,
-          club_logo: club.logo,
-          member_name: profile?.display_name || "Member",
-          member_avatar: profile?.avatar_url || null,
-          last_text: t.last.body ?? null,
-          last_image:
-            attachment?.kind === "image" ? (attachment.url?.[0] ?? attachment.ref_id ?? null) : null,
-          last_created_at: createdAt,
-          last_author_id: senderId,
-          ...(privateNames ? { last_author_name: clubProfiles.get(`${t.clubId}:${senderId}`)?.display_name ?? null } : {}),
-        };
-      });
 
       // Most recent activity first (admin replies bump the thread to top).
       rows.sort((a, b) => (b.last_created_at ?? "").localeCompare(a.last_created_at ?? ""));

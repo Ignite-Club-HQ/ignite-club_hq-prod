@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markMountedAuthProvider, resolveAuthBackend } from "./authBackendMode";
+import { canResumeOpenCloudWithoutCountry, markMountedAuthProvider, resolveAuthBackend } from "./authBackendMode";
 import { applyBackendRoutingConfig } from "./backendRouting";
 import { applyIcpAdminOverrides } from "./icpAdminOverrides";
 
@@ -21,6 +21,24 @@ describe("restored Internet Identity account routing", () => {
   it("keeps a restored II account on ICP before provider mount without a URL choice", () => {
     restore();
     expect(resolveAuthBackend()).toBe("icp");
+  });
+
+  it("allows a returning pinned ICP session to start away from the public auth screen while country loads", () => {
+    restore();
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-prod");
+    expect(canResumeOpenCloudWithoutCountry("/messages")).toBe(true);
+    expect(canResumeOpenCloudWithoutCountry("/auth")).toBe(false);
+  });
+
+  it("keeps country-dependent boot for visitors, email sessions and host builds without pinned routing", () => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "opencloud-prod");
+    expect(canResumeOpenCloudWithoutCountry("/")).toBe(false);
+    restore();
+    localStorage.setItem("ignite.authChoice", "supabase");
+    expect(canResumeOpenCloudWithoutCountry("/messages")).toBe(false);
+    localStorage.removeItem("ignite.authChoice");
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "");
+    expect(canResumeOpenCloudWithoutCountry("/messages")).toBe(false);
   });
 
   it("keeps a restored ICP account on ICP even when its targets are unavailable", () => {

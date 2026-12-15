@@ -3,8 +3,8 @@ import { onPrivateProfileSessionRetired } from "@/live/privateProfileSession";
 export type InboxWork = "club_preview" | "team_preview" | "group_preview" | "group_upkeep";
 export type DeferInboxWork = (kind: InboxWork, work: () => void) => void;
 
-const pending = new Map<InboxWork, { account: string; expires: number; work: () => void }>();
-let activeInbox: { account: string } | undefined;
+const pending = new Map<InboxWork, { account: string; clubId: string | null; expires: number; work: () => void }>();
+let activeInbox: { account: string; clubId: string | null } | undefined;
 
 onPrivateProfileSessionRetired(() => {
   activeInbox = undefined;
@@ -12,16 +12,16 @@ onPrivateProfileSessionRetired(() => {
 });
 
 /** Preserve the existing foreground preview budget without unlocking chats at sign-in. */
-export function deferInboxWork(account: string, kind: InboxWork, work: () => void) {
-  if (activeInbox?.account === account) work();
-  else pending.set(kind, { account, expires: Date.now() + 30_000, work });
+export function deferInboxWork(account: string, kind: InboxWork, work: () => void, clubId: string | null = null) {
+  if (activeInbox?.account === account && activeInbox.clubId === clubId) work();
+  else pending.set(kind, { account, clubId, expires: Date.now() + 30_000, work });
 }
 
-export function activateInboxWork(account: string): () => void {
-  const active = { account };
+export function activateInboxWork(account: string, clubId: string | null = null): () => void {
+  const active = { account, clubId };
   activeInbox = active;
   for (const [kind, job] of pending) {
-    if (job.account !== account) continue;
+    if (job.account !== account || job.clubId !== clubId) continue;
     pending.delete(kind);
     if (Date.now() < job.expires) job.work();
   }

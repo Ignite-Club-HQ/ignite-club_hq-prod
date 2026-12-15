@@ -149,19 +149,20 @@ export function applyPendingInboxPreview(
     return;
   }
 
-  const key = [prefixes[scope], userId];
-  const query = client.getQueryCache().find({ queryKey: key, exact: true });
-  const data = query?.state.data as
-    | ({ [key: string]: { id: string }[] | undefined } & { latestMessages?: Record<string, InboxPreviewMessage> })
-    | undefined;
-  if (!query || !data?.[collections[scope]]?.some((row) => row.id === targetId)) return;
-  registerMark(marks, query.queryHash, markKey(scope, userId, targetId), {
-    preview,
-    previous: data.latestMessages?.[targetId] ?? null,
-    previousDm: null,
-    previousUpdatedAt: undefined,
-  });
-  client.setQueryData(query.queryKey, mergeLatestMessagesPreview(data, targetId, preview));
+  const queries = client.getQueryCache().findAll({ queryKey: [prefixes[scope], userId] });
+  for (const query of queries) {
+    const data = query.state.data as
+      | ({ [key: string]: { id: string }[] | undefined } & { latestMessages?: Record<string, InboxPreviewMessage> })
+      | undefined;
+    if (!data?.[collections[scope]]?.some(row => row.id === targetId)) continue;
+    registerMark(marks, query.queryHash, markKey(scope, userId, targetId), {
+      preview,
+      previous: data.latestMessages?.[targetId] ?? null,
+      previousDm: null,
+      previousUpdatedAt: undefined,
+    });
+    client.setQueryData(query.queryKey, mergeLatestMessagesPreview(data, targetId, preview));
+  }
 }
 
 /**
@@ -195,30 +196,29 @@ export function discardPendingInboxPreview(
   if (!userId || !targetId) return;
   const key = markKey(scope, userId, targetId);
   const marks = markMapFor(client);
-  const found = (() => {
-    for (const pending of marks.values()) {
-      const mark = pending.get(key);
-      if (mark) return mark;
+  if (scope !== "dm") {
+    const queries = client.getQueryCache().findAll({ queryKey: [prefixes[scope], userId] });
+    for (const query of queries) {
+      const pending = marks.get(query.queryHash);
+      const mark = pending?.get(key);
+      if (!mark) continue;
+      pending?.delete(key);
+      client.setQueryData(query.queryKey, (old: { latestMessages?: Record<string, InboxPreviewMessage> } | undefined) => {
+        if (!old?.latestMessages) return old;
+        const latestMessages = { ...old.latestMessages };
+        if (mark.previous) latestMessages[targetId] = mark.previous;
+        else delete latestMessages[targetId];
+        return { ...old, latestMessages };
+      });
     }
-    return undefined;
-  })();
-  if (!found) return;
-  removeMarkEverywhere(marks, key);
-
-  if (scope === "dm") {
-    client.setQueryData([dmPrefix, userId], (old: { id: string; updated_at?: string; last_message?: DmPrevious | null }[] | undefined) => {
-      if (!Array.isArray(old)) return old;
-      return old.map((row) => (row.id === targetId ? { ...row, updated_at: found.previousUpdatedAt, last_message: found.previousDm } : row));
-    });
     return;
   }
-
-  client.setQueryData([prefixes[scope], userId], (old: { latestMessages?: Record<string, InboxPreviewMessage> } | undefined) => {
-    if (!old?.latestMessages) return old;
-    const latestMessages = { ...old.latestMessages };
-    if (found.previous) latestMessages[targetId] = found.previous;
-    else delete latestMessages[targetId];
-    return { ...old, latestMessages };
+  const found = Array.from(marks.values()).map(pending => pending.get(key)).find(mark => !!mark);
+  if (!found) return;
+  removeMarkEverywhere(marks, key);
+  client.setQueryData([dmPrefix, userId], (old: { id: string; updated_at?: string; last_message?: DmPrevious | null }[] | undefined) => {
+    if (!Array.isArray(old)) return old;
+    return old.map((row) => row.id === targetId ? { ...row, updated_at: found.previousUpdatedAt, last_message: found.previousDm } : row);
   });
 }
 

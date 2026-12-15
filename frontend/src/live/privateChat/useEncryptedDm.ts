@@ -27,7 +27,7 @@ export function useEncryptedDm(userId: string | undefined, conversationId: strin
     if (!enabled || !userId || !conversationId) return;
     let retired = false;
     let close: (() => void) | undefined;
-    void openEncryptedDm(userId, conversationId).then(connection => {
+    void openEncryptedDm(userId, conversationId, document.visibilityState === "visible").then(connection => {
       if (retired) { connection.close(); return; }
       close = connection.close;
       setResult({ owner: userId, conversation: conversationId, attempt, session: connection.session });

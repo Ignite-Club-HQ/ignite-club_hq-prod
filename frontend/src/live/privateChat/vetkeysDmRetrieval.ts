@@ -24,22 +24,24 @@ export type DmKeyRecovery = {
 };
 
 export async function retrieveDmKeyMaterial(
-  service: DmKeyService, verification: DerivedPublicKey, authority: Principal, conversation: string, recovery?: DmKeyRecovery, active = () => {},
+  service: DmKeyService, verification: () => Promise<DerivedPublicKey>, authority: Principal, conversation: string, recovery?: DmKeyRecovery, active = () => {},
 ) {
   if (!conversation || [...conversation].length > 128 || conversation.includes("\u001f")) {
     throw new Error("Invalid DM conversation scope");
   }
   const input = new TextEncoder().encode(authority.toText() + "\u001f" + conversation);
   const retained = recovery && await timeChatOperation('chat_key_device_lookup', 'dm', () =>
-    recovery.cache.restore('dm', input, async () => verification, () => recovery.authorize(conversation)));
+    recovery.cache.restore('dm', input, verification, () => recovery.authorize(conversation)));
   active();
   if (retained) return await retained.asDerivedKeyMaterial();
+  const publicKey = await verification();
+  active();
   const transport = TransportSecretKey.random();
   const encrypted = await timeChatOperation("chat_key_derive", "dm", async () =>
     bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes())));
-  const verified = EncryptedVetKey.deserialize(encrypted).decryptAndVerify(transport, verification, input);
+  const verified = EncryptedVetKey.deserialize(encrypted).decryptAndVerify(transport, publicKey, input);
   active();
-  if (recovery) void recovery.cache.save('dm', input, verified);
+  if (recovery) void recovery.cache.save('dm', input, verified, publicKey);
   return await verified.asDerivedKeyMaterial();
 }
 

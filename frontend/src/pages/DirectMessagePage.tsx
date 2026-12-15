@@ -26,6 +26,7 @@ import { useNativeKeyboardBottomInset } from "@/hooks/useNativeKeyboardBottomIns
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { buildNewsShareToken } from "@/features/news/newsShareToken";
 import { supabase } from "@/integrations/supabase/client";
+import { readDmInboxName, subscribeDmInboxNames } from "@/live/privateChat/dmInboxNameHandoff";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { liveMessageRow } from "@/features/messaging/thread/liveMessageRow";
 import { mapIcpDmRows } from "@/features/messaging/thread/icpDmRows";
@@ -585,25 +586,35 @@ function DirectMessageThread() {
     refetchOnMount: "always",
     // Keep checking while the chat is open until the other person's own
     // device has shared their name with the club.
-    refetchInterval: (query) => (query.state.status === "success" && !query.state.data?.display_name ? MISSING_NAME_RECHECK_MS : false),
+    refetchInterval: (query) => {
+      const name = query.state.data?.display_name;
+      const missing = !name || (encryptedDm && name.startsWith("pii-display-name:"));
+      return query.state.status === "success" && missing ? MISSING_NAME_RECHECK_MS : false;
+    },
     retry: 3,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 5000),
   });
-  const otherUser = privateChatNames ? getPrivateProfile(otherUserId ?? '') : legacyOtherUser;
-  const otherUserLoading = privateChatNames ? !otherUser : legacyOtherUserLoading;
+  const openingPeer = useSyncExternalStore(subscribeDmInboxNames,
+    () => encSnapshot.phase === "ready" && !privateChatNames
+      ? readDmInboxName(mailbox, conversationId, otherUserId) : undefined,
+    () => undefined);
+  const hasLegacyName = !!legacyOtherUser?.display_name?.trim() && !legacyOtherUser.display_name.startsWith("pii-display-name:");
+  const otherUser = privateChatNames ? getPrivateProfile(otherUserId ?? '') :
+    hasLegacyName || !encryptedDm ? legacyOtherUser : openingPeer;
+  const otherUserLoading = privateChatNames ? !otherUser : !openingPeer && legacyOtherUserLoading;
 
   // Once this thread's own read names the other person, remember it (account
   // scoped, label only — no message text) so the next open paints the header
   // instantly instead of showing skeleton bars for the whole cold read.
   useEffect(() => {
     if (!user?.id || !conversationId || privateChatNames) return;
-    const title = isIgniteSupportConversation ? "Ignite Support" : otherUser?.display_name;
-    if (!title) return;
+    const title = isIgniteSupportConversation ? "Ignite Support" : legacyOtherUser?.display_name;
+    if (!title || (encryptedDm && !hasLegacyName && !isIgniteSupportConversation)) return;
     rememberChatThreadLabel(user.id, "dm", conversationId, {
       title,
-      avatarUrl: isIgniteSupportConversation ? null : otherUser?.avatar_url,
+      avatarUrl: isIgniteSupportConversation ? null : legacyOtherUser?.avatar_url,
     });
-  }, [user?.id, conversationId, isIgniteSupportConversation, otherUser?.display_name, otherUser?.avatar_url, privateChatNames]);
+  }, [user?.id, conversationId, isIgniteSupportConversation, legacyOtherUser?.display_name, legacyOtherUser?.avatar_url, privateChatNames, encryptedDm, hasLegacyName]);
 
   // App-admin-controlled per-club / per-user disable of the "+" attachment menu in DMs
   const { data: attachmentsDisabled } = useQuery({
@@ -895,7 +906,7 @@ function DirectMessageThread() {
   // Android resume escape hatch: abort zombie GETs + re-issue the gating
   // queries while the page is stuck on a skeleton.
   useChatStuckWatchdog(
-    (!!conversationId && (conversationLoading || showLoading)),
+    (!!conversationId && (conversationLoading || (!encryptedDm && showLoading))),
     [
       ["dm-conversation", conversationId],
       ["can-dm", otherUserId, user?.id],
@@ -972,11 +983,12 @@ function DirectMessageThread() {
   const handleManualRefresh = useCallback(async () => {
     setIsManualRefreshing(true);
     try {
-      await handleRefresh();
+      if (encSession) await encSession.refreshOnOpen();
+      else await handleRefresh();
     } finally {
       setIsManualRefreshing(false);
     }
-  }, [handleRefresh]);
+  }, [encSession, handleRefresh]);
 
   const isAnyRefreshing = isManualRefreshing;
 

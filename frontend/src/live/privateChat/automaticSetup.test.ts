@@ -6,7 +6,7 @@ import type { EncryptedDmMessage } from "./vetkeysDmTransport";
 
 const wire = vi.hoisted(() => ({
   prepare: vi.fn(), send: vi.fn(), invalidate: vi.fn(), readPage: vi.fn(), findPreview: vi.fn(), subscribe: vi.fn(), identity: null as Identity | null,
-  selectTarget: null as IcpTargetConfig | null, piiConnections: vi.fn(),
+  selectTarget: null as IcpTargetConfig | null, piiConnections: vi.fn(), openingPage: vi.fn(),
   target: { provider: "icp", alias: "fixture", networkKind: "cloud_engine", deploymentClass: "cloud_engine",
     status: "active", host: "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net",
     canisterIds: { identity_access: "h5lly-yyaaa-aaac5-aadqq-cai", messaging_domain: "gzgek-byaaa-aaac5-aadwq-cai",
@@ -16,6 +16,7 @@ vi.mock("../internetIdentityAuth", () => ({ getCurrentInternetIdentity: async ()
 vi.mock("../wsRealtime", () => ({ subscribeChatPokes: wire.subscribe }));
 vi.mock("./vetkeysDmTransport", () => ({
   DM_PAGE_SIZE: 32,
+  readDmPage: wire.openingPage,
   VetKeysDmTransport: class {
     prepare = wire.prepare;
     send = wire.send;
@@ -28,7 +29,7 @@ vi.mock("./vetkeysDmTransport", () => ({
 vi.mock("../domains", () => ({
   connectLiveMessagingDomain: async (target: IcpTargetConfig) => ({ canisterId: { toText: () => target.canisterIds.messaging_domain }, actor: {} }),
   connectLivePiiAccessControl: async (target: IcpTargetConfig) => {
-    wire.piiConnections(target.canisterIds.pii_access_control);
+    await wire.piiConnections(target.canisterIds.pii_access_control);
     return { canisterId: { toText: () => target.canisterIds.pii_access_control }, actor: {} };
   },
 }));
@@ -127,6 +128,37 @@ describe("encrypted DM sends across navigation", () => {
 
 describe("encrypted DM opens from the inbox", () => {
   afterEach(() => { clearDmSession(); vi.resetAllMocks(); vi.useRealTimers(); });
+
+  it("starts the protected history read while the key relay is still connecting", async () => {
+    const relay = deferred<void>();
+    wire.piiConnections.mockReturnValue(relay.promise);
+    wire.openingPage.mockResolvedValue({ records: [], next_sequence: [] });
+    const opening = openEncryptedDm("alice", "dm-v2-1", true);
+    try {
+      await vi.waitFor(() => expect(wire.openingPage).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(), "dm-v2-1", { latest: null },
+      ));
+    } finally { relay.resolve(); }
+    (await opening).close();
+  });
+
+  it("reuses a retained transcript without reconnecting and rechecks the authorized page", async () => {
+    wire.readPage.mockResolvedValueOnce({ messages: [receipt], lastSequence: 1n });
+    const opened = await openEncryptedDm("alice", "dm-v2-1");
+    await opened.session.refreshOnOpen();
+    opened.close();
+
+    wire.piiConnections.mockClear();
+    const reopened = await openEncryptedDm("alice", "dm-v2-1", true);
+    expect(reopened.session.getSnapshot().messages).toEqual([receipt]);
+    expect(wire.piiConnections).not.toHaveBeenCalled();
+    expect(wire.openingPage).not.toHaveBeenCalled();
+    wire.readPage.mockResolvedValueOnce({ messages: [], lastSequence: 1n });
+    await reopened.session.refreshOnOpen();
+    expect(reopened.session.getSnapshot().messages).toEqual([]);
+    expect(wire.readPage).toHaveBeenLastCalledWith({ latest: null });
+    reopened.close();
+  });
 
   it("reads a message preview only while the matching conversation is open and unlocked", async () => {
     await expect(readEncryptedDmAlertMessage("alice", "dm-v2-1", "first")).resolves.toBeUndefined();
