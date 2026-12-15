@@ -11,6 +11,8 @@ import { strictIcpActive } from "@/live/strictIcpTransport";
 import type { FeatureBackendContext } from "@/live/featureRouter";
 import { getCurrentInternetIdentity } from "@/live/internetIdentityAuth";
 import { getActiveIcpTarget } from "@/live/targetRegistry";
+import { batched } from "@/live/features/batching";
+import { readDmInboxName } from "@/live/privateChat/dmInboxNameHandoff";
 import { capturePrivateProfileSession } from "@/live/privateProfileSession";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
 import { getLiveMyRoleGrants, listLiveMembershipTeams } from "@/live/features/membership";
@@ -81,19 +83,20 @@ async function readIcpInboxPreviews(
       return { target, ids };
     } catch { return undefined; /* Preserve other authorized scopes. */ }
   }));
-  const byCanister = new Map<string, { target: FeatureBackendContext; ids: string[] }>();
-  for (const owner of owners) {
-    if (!owner) continue;
+  const rows = await Promise.all(owners.flatMap(owner => {
+    if (!owner) return [];
     const { target, ids } = owner;
-    const key = JSON.stringify([target.identity.getPrincipal().toText(), target.target.host, target.target.canisterIds?.messaging_domain]);
-    const pending = byCanister.get(key);
-    if (pending) pending.ids.push(...ids);
-    else byCanister.set(key, owner);
-  }
-  const batches = await Promise.all([...byCanister.values()].map(({ target, ids }) =>
-    readLiveInboxMessagePreviews(target, ids),
-  ));
-  return new Map<string, LivePreview>(batches.flatMap(batch => [...batch]));
+    return ids.map(async id => {
+      const preview = await batched<FeatureBackendContext, LivePreview | undefined>(
+        target, "messaging:inbox-latest-by-scope", id,
+        async () => ({ actor: target }),
+        (ctx, ids) => readLiveInboxMessagePreviews(ctx, ids),
+        async (ctx, id) => (await readLiveInboxMessagePreviews(ctx, [id])).get(id),
+      );
+      return [id, preview] as const;
+    });
+  }));
+  return new Map(rows.flatMap(([id, preview]) => preview ? [[id, preview] as const] : []));
 }
 
 /** Reuse the ciphertext just read for the latest inbox row. Warm one key per
@@ -191,10 +194,23 @@ interface InboxDataClient {
 
 // Scope only after the authoritative caller-grant read. A filter must never
 // cause a different club to be looked up without verified membership.
+const inboxGrantReads = new WeakMap<FeatureBackendContext["identity"], Map<string, ReturnType<typeof getLiveMyRoleGrants>>>();
+
 function readInboxRoleGrants(ctx: FeatureBackendContext, clubId?: string) {
-  if (!clubId) return getLiveMyRoleGrants(ctx);
-  return readMembershipInScope(ctx, { clubId }, async scoped =>
-    (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId));
+  let byScope = inboxGrantReads.get(ctx.identity);
+  if (!byScope) {
+    byScope = new Map();
+    inboxGrantReads.set(ctx.identity, byScope);
+  }
+  const key = JSON.stringify([ctx.target, clubId]);
+  const pending = byScope.get(key);
+  if (pending) return pending;
+  const read = clubId ? readMembershipInScope(ctx, { clubId }, async scoped =>
+    (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId))
+    : getLiveMyRoleGrants(ctx);
+  const active = read.finally(() => byScope.delete(key));
+  byScope.set(key, active);
+  return active;
 }
 
 function inboxGrantClub(grant: { club?: readonly string[]; club_id?: string | readonly string[] }): string | undefined {
@@ -425,12 +441,38 @@ export async function fetchTeamsWithMessages(
   }
 }
 
+const staffRoomRepairs = new WeakMap<FeatureBackendContext["identity"], Map<string, {
+  until: number;
+  result: ReturnType<typeof readLiveGroupInbox>;
+}>>();
+
+function repairStaffRooms(ctx: FeatureBackendContext, clubId: string) {
+  let repairs = staffRoomRepairs.get(ctx.identity);
+  if (!repairs) {
+    repairs = new Map();
+    staffRoomRepairs.set(ctx.identity, repairs);
+  }
+  const key = JSON.stringify([ctx.target, clubId]);
+  const recent = repairs.get(key);
+  if (recent && recent.until > Date.now()) return Promise.resolve(null);
+  const result = readContentInScope(ctx, "messaging", { clubId },
+    scoped => readLiveGroupInbox(scoped, clubId, true));
+  repairs.set(key, { until: Date.now() + 60_000, result });
+  void result.catch(() => { if (repairs.get(key)?.result === result) repairs.delete(key); });
+  if (repairs.size > 100) {
+    const first = repairs.keys().next().value;
+    if (first !== undefined) repairs.delete(first);
+  }
+  return result;
+}
+
 /**
  * Secure-sign-in counterpart of the chat_groups read: club groups live on
  * messaging_domain. Also self-heals the default Coaches / Team Admins / Club
  * Committee chats for clubs the user administers (idempotent, once per session).
  */
-async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: string) {
+async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: string, onRepair?: () => void) {
+  const sessionActive = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
   const roleGrants = await readInboxRoleGrants(ctx, clubId);
   const clubOf = inboxGrantClub;
@@ -442,7 +484,7 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
   const groupsAndPreviews = async () => {
     const perClub = await Promise.all(clubIds.map(clubId =>
       readContentInScope(ctx, "messaging", { clubId }, async scoped => {
-        const bundled = await readLiveGroupInbox(scoped, clubId, staffClubIds.has(clubId));
+        const bundled = await readLiveGroupInbox(scoped, clubId, (!defer || !onRepair) && staffClubIds.has(clubId));
         if (bundled) return {
           directory: bundled.map(({ row }) => ({ row, clubId })),
           previews: bundled.flatMap(({ row, preview }) => preview ? [[row.conversationId, preview] as const] : []),
@@ -465,6 +507,17 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
   // Directory listing and message previews check the caller independently.
   // Keep the inbox atomic and join the club metadata before returning anything.
   const [liveClubs, { memberships, previews }] = await Promise.all([readInboxClubs(ctx, clubIds), groupsAndPreviews()]);
+  if (defer && onRepair && staffClubIds.size) {
+    defer("group_membership_repair", () => {
+      try { sessionActive(); } catch { return; }
+      const known = new Set(memberships.map(({ row }) => row.conversationId));
+      const repairClubs = clubIds.filter(id => staffClubIds.has(id));
+      void Promise.all(repairClubs.map(id => repairStaffRooms(ctx, id).catch(() => null))).then(parts => {
+        sessionActive();
+        if (parts.some(rows => rows?.some(({ row }) => !known.has(row.conversationId)))) onRepair();
+      }).catch(() => undefined);
+    });
+  }
   const clubById = new Map(liveClubs.map(club => [club.id, club]));
   const adminClubIds = new Set(roleGrants.filter(g => g.role === "club_admin").map(clubOf));
   const managedClubs = liveClubs.filter(club => adminClubIds.has(club.id));
@@ -515,8 +568,8 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
   return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
 }
 
-export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork, clubId?: string) {
-  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer, clubId);
+export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork, clubId?: string, onRepair?: () => void) {
+  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer, clubId, onRepair);
   let accessibleIds: string[] | null = null;
   try {
     if (typeof window === "undefined" || window.localStorage.getItem("msg_accessible_ids_rpc") !== "0") {
@@ -595,7 +648,7 @@ export async function fetchChatGroupsWithMessages(client: InboxDataClient, userI
  * direct conversations; participants come from the caller-authorized DM read
  * and the other person's real saved name from the shared club-name unlock.
  */
-export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined) {
+export async function fetchIcpDirectConversations(userId: string, getPreviousConversations: () => any[] | undefined, selectedClub?: string) {
   const handOffName = beginDmInboxNameHandoff();
   let mailbox: string | undefined;
   const requireCurrentSession = capturePrivateProfileSession();
@@ -604,27 +657,26 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const me = ctx.identity.getPrincipal().toText();
   if (me !== userId) throw new Error("DM inbox session changed");
   // Started now, awaited only by the name stage, so it overlaps DM discovery.
-  const clubIdsPromise = (getLiveMyRoleGrants(ctx) as Promise<any[]>).then((roleGrants) => {
-    const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
-    return [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
-  });
+  const clubIdsPromise = readInboxRoleGrants(ctx, selectedClub).then(grants =>
+    [...new Set(grants.map(inboxGrantClub).filter((id): id is string => !!id))]);
   clubIdsPromise.catch(() => undefined);
   // Start club roster reads alongside DM discovery, not after it. Keep each
   // club's outcome isolated; these reads locate names, never authorize DMs.
-  const rosterReads = clubIdsPromise.catch(() => [] as string[]).then(async clubIds => {
+  const rosterReads = (selectedClub ? clubIdsPromise : clubIdsPromise.catch(() => [])).then(async clubIds => {
     const { readLiveMessagingRosterIds } = await import("@/live/messagingCandidates");
     requireCurrentSession();
     return clubIds.map(async clubId => {
       try {
-        const members = await readLiveMessagingRosterIds(ctx, clubId);
+        const members = await readLiveMessagingRosterIds(ctx, clubId, !!selectedClub);
         requireCurrentSession();
         return { clubId, members };
-      } catch {
+      } catch (error) {
+        if (selectedClub) throw error;
         return { clubId, members: new Set<string>() };
       }
     });
   });
-  rosterReads.catch(() => undefined);
+  void rosterReads.then(reads => { for (const read of reads) void read.catch(() => undefined); }, () => undefined);
   const [{ readMyRecentLiveConversations, getLiveDirectConversation }, { withFeatureBackend },
     { isNativeDmTarget }, { encryptedInboxPreviewMetadata }] = await Promise.all([
     import("@/live/features/messaging"),
@@ -673,6 +725,11 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
   const { unlockClubScopedNames, unlockNamesThroughMyClubs } = await import("@/live/clubScopedNames");
   requireCurrentSession();
   const peers = new Set([...found.values()].map(row => row.other));
+  const retainedNames = new Map<string, string>();
+  if (mailbox) for (const [id, { other }] of found) {
+    const peer = readDmInboxName(mailbox, id, other);
+    if (peer) retainedNames.set(other, peer.display_name);
+  }
   const claimed = new Set<string>();
   const namesPending: Promise<void>[] = [];
   const rosters = await Promise.all((await rosterReads).map(async read => {
@@ -680,8 +737,9 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     requireCurrentSession();
     const ids = [...peers].filter(id => roster.members.has(id) && !claimed.has(id));
     ids.forEach(id => claimed.add(id));
-    if (ids.length) {
-      namesPending.push(unlockClubScopedNames(ctx, roster.clubId, ids)
+    const unresolved = ids.filter(id => !retainedNames.has(id));
+    if (unresolved.length) {
+      namesPending.push(unlockClubScopedNames(ctx, roster.clubId, unresolved)
         .then(rows => { requireCurrentSession(); rows.forEach((name, id) => names.set(id, name)); })
         .catch(() => { /* Keep the existing authorised name fallback. */ }));
     }
@@ -692,20 +750,20 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
     for (const v of found.values()) if (members.has(v.other)) { v.sharedClubs.push(clubId); v.clubId ??= clubId; }
   }
   await Promise.all(namesPending);
-  const missing = [...new Set([...found.values()].map((v) => v.other).filter((id) => !names.has(id)))];
-  if (missing.length) {
+  const missing = [...peers].filter(id => !names.has(id) && !retainedNames.has(id));
+  if (!selectedClub && missing.length) {
     requireCurrentSession();
     try { (await unlockNamesThroughMyClubs(ctx, missing)).forEach((n, id) => names.set(id, n)); } catch { /* keep previous */ }
   }
   requireCurrentSession();
-  const result = [...found].map(([id, v]) => {
+  const result = [...found].filter(([, row]) => !selectedClub || row.sharedClubs.includes(selectedClub)).map(([id, v]) => {
     const last = v.activity
       ? encryptedInboxPreviewMetadata(v.activity.timestamp, v.activity.count)
       : null;
     const support = !v.sharedClubs.length && isRememberedSupportPeer(me, v.other);
     const freshName = names.get(v.other);
     if (mailbox && freshName) handOffName(mailbox, id, v.other, freshName);
-    const name = support ? "Ignite Support" : freshName ?? previousNames.get(v.other)?.display_name ?? null;
+    const name = support ? "Ignite Support" : freshName ?? retainedNames.get(v.other) ?? previousNames.get(v.other)?.display_name ?? null;
     return {
       id,
       participant_1: me,
@@ -727,13 +785,15 @@ export async function fetchDirectMessageConversations({
   userId,
   cachedData,
   getPreviousConversations,
+  clubId,
 }: {
   client: InboxDataClient;
   userId: string;
   cachedData: ReturnType<typeof getCachedMessagesPageData>;
   getPreviousConversations: () => any[] | undefined;
+  clubId?: string;
 }) {
-  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations);
+  if (strictIcpActive()) return fetchIcpDirectConversations(userId, getPreviousConversations, clubId);
   const { data: conversations, error } = await client
     .from("direct_conversations")
     .select("*")
