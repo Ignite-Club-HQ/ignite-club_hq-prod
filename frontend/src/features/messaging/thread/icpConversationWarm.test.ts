@@ -27,14 +27,14 @@ beforeEach(() => {
   fixture.route.mockImplementation(async (_, handler) => handler.icp({ target, identity: { getPrincipal: () => ({ toText: () => "alice" }) } }));
 });
 
-it("warms an encrypted DM through its authorized reader on tap", async () => {
+it("warms only caller-authorized metadata for an encrypted DM", async () => {
   fixture.encrypted.mockReturnValue(true);
   const client = new QueryClient();
   fixture.direct.mockResolvedValue({ id: "dm-1", participant_1: "alice", participant_2: "peer" });
   await warmIcpConversations(client, "alice", [dm]);
   expect(client.getQueryData(["dm-conversation", "dm-1", "alice", true])).toEqual({ id: "dm-1", participant_1: "alice", participant_2: "peer" });
   expect(client.getQueryData(["dm-conversation", "dm-1", "other", true])).toBeUndefined();
-  expect(fixture.ready).toHaveBeenCalledWith("alice", "dm-1", expect.stringContaining("alice"));
+  expect(fixture.ready).not.toHaveBeenCalled();
   expect(fixture.regular).not.toHaveBeenCalled();
 });
 

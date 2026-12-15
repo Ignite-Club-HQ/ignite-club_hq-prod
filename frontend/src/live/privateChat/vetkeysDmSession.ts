@@ -39,12 +39,11 @@ export class VetKeysDmSession {
   private async useKey<T>(conversation: string, work: (key: Material) => Promise<T>): Promise<T> {
     if (this.closed) throw new Error("DM session ended");
     const pending = this.cache.get(conversation, async () => {
-      const verification = await this.publicKey();
       const active = () => {
         if (this.closed || !this.cache.current(conversation, pending)) throw new Error("DM session ended");
       };
       active();
-      return retrieveDmKeyMaterial(this.service, verification, this.authority, conversation, this.recovery, active);
+      return retrieveDmKeyMaterial(this.service, () => this.publicKey(), this.authority, conversation, this.recovery, active);
     });
     const result = await work(await pending);
     if (!this.cache.current(conversation, pending)) throw new Error("DM session ended");
