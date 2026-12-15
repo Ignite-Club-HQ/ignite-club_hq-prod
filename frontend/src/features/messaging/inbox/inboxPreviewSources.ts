@@ -420,10 +420,13 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork) {
   const clubOf = (g: any) => g.club?.[0] ?? g.club_id?.[0] ?? g.club_id ?? null;
   const clubIds = [...new Set(roleGrants.map(clubOf).filter(Boolean))] as string[];
   if (clubIds.length === 0) return { groups: [] as any[], latestMessages: {} as Record<string, InboxPreview> };
+  const staffClubIds = new Set(roleGrants.filter(g =>
+    ["coach", "team_admin", "committee_member", "club_admin"].includes(g.role),
+  ).map(clubOf));
   const groupsAndPreviews = async () => {
     const perClub = await Promise.all(clubIds.map(clubId =>
       readContentInScope(ctx, "messaging", { clubId }, async scoped => {
-        const bundled = await readLiveGroupInbox(scoped, clubId);
+        const bundled = await readLiveGroupInbox(scoped, clubId, staffClubIds.has(clubId));
         if (bundled) return { directory: bundled.map(({ row }) => ({ row, clubId })), bundled, fallback: [] };
         const rows = await listLiveGroupsByClub(scoped, clubId);
         const directory = rows

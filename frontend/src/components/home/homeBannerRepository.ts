@@ -44,6 +44,10 @@ export async function saveHomeBanner(clubId: string, settings: HomeBannerSetting
 export async function uploadHomeBanner(clubId: string, file: File): Promise<string> {
   const extension = ({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" } as Record<string, string>)[file.type];
   if (!extension) throw new Error("Choose a JPG, PNG or WebP photo.");
+  if (file.type === "image/jpeg") {
+    const { compressImage } = await import("@/lib/imageCompression");
+    file = (await compressImage(file, { maxWidth: 1600, maxHeight: 1200, quality: 0.82 })).file;
+  }
   const storagePath = `clubs/${clubId}/home-banners/${crypto.randomUUID()}.${extension}`;
   return withFeatureBackend("membership", {
     supabase: async () => {

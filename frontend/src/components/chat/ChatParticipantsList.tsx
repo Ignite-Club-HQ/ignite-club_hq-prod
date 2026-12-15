@@ -32,12 +32,14 @@ import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import {
+  ensureLiveClubConversations,
   getLiveGroupMetadata,
   leaveLiveGroup,
   listLiveClubAdminThreads,
   removeLiveGroupMember,
 } from "@/live/features/messaging";
 import {
+  listLiveAccountRoleGrants,
   listLiveRoleGrants,
   listLiveTeamRoleGrants,
   removeLiveRoleGrant,
@@ -79,6 +81,7 @@ interface ChatParticipantsListProps {
   /** Club-admin thread: include this member alongside the club admins. */
   clubAdminMemberUserId?: string;
   enabled?: boolean;
+  warmOnly?: boolean;
   /** Called when a tap navigates away (so caller can close its sheet) */
   onBeforeNavigate?: () => void;
   className?: string;
@@ -117,6 +120,7 @@ export function ChatParticipantsList({
   groupMembershipMode,
   clubAdminMemberUserId,
   enabled = true,
+  warmOnly = false,
   onBeforeNavigate,
   className,
   scrollClassName = "h-[360px]",
@@ -285,8 +289,8 @@ export function ChatParticipantsList({
     staleTime: 1000 * 60 * 5,
   });
 
-  const { data: rawMembers, isLoading: membersLoading } = useQuery({
-    queryKey: ["chat-members", chatType, chatId, teamId, clubId, miniLeagueId, clubAdminMemberUserId, effectiveGroupMembershipMode],
+  const { data: rawMembers, isLoading: membersLoading, isError: membersFailed, refetch: retryMembers } = useQuery({
+    queryKey: ["chat-members", chatType, chatId, teamId, clubId, miniLeagueId, clubAdminMemberUserId, effectiveGroupMembershipMode, useIcpLab, user?.id, useIcpLab && warmOnly],
     queryFn: async () => {
       if (isFeatureRoutedToIcp("messaging")) {
         if (!user?.id) throw new Error("Sign in again to load the chat participants.");
@@ -349,49 +353,33 @@ export function ChatParticipantsList({
                 }));
               }
 
-              // Team chats: roster roles come from club_domain team role
-              // grants (any club member may read their team's roster). Chat
-              // membership itself falls back to the messaging canister.
-              if (chatType === "team") {
-                let grants: Array<{ account_id: string; role: string }> | null = null;
+              const canonical = chatType === "team" || chatType === "club";
+              const roster = chatType === "team" ? listLiveTeamRoleGrants(ctx, chatId)
+                : chatType === "club" ? listLiveAccountRoleGrants(ctx, chatId) : Promise.resolve([]);
+              const [initial, grants] = await Promise.all([
+                getLiveGroupMetadata(ctx, chatId),
+                roster.catch(() => []),
+              ]);
+              const roles = primaryRolesByAccount(grants.map(grant => ({
+                account_id: grant.account_id.replace(/^principal:/, ""),
+                role: grant.role,
+                team: grant.team[0] ?? null,
+              })), chatType === "team" ? chatId : undefined);
+              const people = new Set(initial.members.map(member => member.toText()));
+              const owningClub = initial.clubId;
+              const validScope = chatType === "team" ? initial.teamId === chatId : owningClub === chatId && !initial.teamId;
+              let metadata = initial;
+              if (!warmOnly && canonical && owningClub && validScope &&
+                  [...roles.keys()].some(id => !people.has(id))) {
                 try {
-                  grants = await listLiveTeamRoleGrants(ctx, chatId);
+                  await ensureLiveClubConversations(ctx, owningClub);
+                  metadata = await getLiveGroupMetadata(ctx, chatId);
                 } catch {
-                  // Pre-deploy canisters lack list_team_role_grants.
-                }
-                if (grants) {
-                  const roles = primaryRolesByAccount(grants, chatId);
-                  const profileMap = await profilesFor([...roles.keys()]);
-                  return toMembers([...roles.keys()], roles, profileMap);
+                  // Keep the last authorized chat roster if repair is unavailable.
                 }
               }
-
-              // Group/club chats (and the team fallback): the chat's own
-              // member list on the messaging canister is the source of truth.
-              const meta = await getLiveGroupMetadata(ctx, chatId).catch(() => null);
-              // Club chats: roles come from the club's grants (club-admin
-              // gated; others simply see no role label).
-              const clubGrants = chatType === "club"
-                ? await listLiveRoleGrants(ctx, chatId).then(grants => grants.map(grant => ({ account_id: grant.account_id, role: grant.role, team: grant.team[0] ?? null }))).catch(() => [])
-                : [];
-              if (meta) {
-                const ids = meta.members.map((p) => p.toText());
-                const profileMap = await profilesFor(ids);
-                const roles = primaryRolesByAccount(clubGrants);
-                // Grants may be keyed "principal:<text>"; chat members are bare principals.
-                for (const [id, role] of [...roles]) {
-                  if (id.startsWith("principal:") && !roles.has(id.slice(10))) roles.set(id.slice(10), role);
-                }
-                return toMembers(ids, roles, profileMap);
-              }
-              if (chatType === "club") {
-                // Club-admin-gated roster; regular members keep an empty
-                // list until the club conversation exists on the canister.
-                const roles = primaryRolesByAccount(clubGrants);
-                const profileMap = await profilesFor([...roles.keys()]);
-                return toMembers([...roles.keys()], roles, profileMap);
-              }
-              return [] as Member[];
+              const ids = metadata.members.map(member => member.toText());
+              return toMembers(ids, roles, await profilesFor(ids));
             },
           },
           { conversationId: chatId },
@@ -943,6 +931,11 @@ export function ChatParticipantsList({
         const listBody = membersLoading ? (
           <div className="flex justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+          </div>
+        ) : membersFailed && uniqueMembers.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 py-4 text-sm text-muted-foreground">
+            Couldn’t load participants.
+            <Button variant="ghost" size="sm" onClick={() => void retryMembers()}>Retry</Button>
           </div>
         ) : uniqueMembers.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">No participants found</p>

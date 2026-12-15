@@ -52,7 +52,7 @@ export function HomeWelcomeSection({
   if (showBanner && signedUrl) {
     return (
       <section className="relative overflow-hidden rounded-2xl border border-border/70 dark:border-transparent" data-testid="home-welcome">
-        <img src={signedUrl} alt="" className="absolute inset-0 h-full w-full object-cover" onError={() => setImageFailed(true)} />
+        <img src={signedUrl} alt="" fetchPriority="high" loading="eager" decoding="async" className="absolute inset-0 h-full w-full object-cover" onError={() => setImageFailed(true)} />
         <div className="home-banner-overlay absolute inset-0" aria-hidden="true" />
         <div className="relative flex min-h-[116px] items-end justify-between gap-3 px-4 py-3">
           <div className="min-w-0">

@@ -254,32 +254,37 @@ export async function resolveLivePiiTextBatch(
     if (rows.length === 0) return out;
     if (rows.some(row => row.field_id !== fieldId || !requested.has(row.pii_id))) throw new Error('Unexpected PII record in authorized read.');
     const decoder = new TextDecoder();
+    const shared: typeof rows = [];
     const perRecord: typeof rows = [];
-    await Promise.all(rows.map(async (row) => {
-      const bytes = Uint8Array.from(row.ciphertext);
-      if (!parseSharedCiphertext(bytes)) { perRecord.push(row); return; }
-      const plain = await tryDecryptShared(ctx, bytes);
-      active();
-      if (plain) out.set(row.pii_id, decoder.decode(plain));
-    }));
-    active();
-    if (perRecord.length === 0) return out;
-    const vetKeys = await fetchPiiVetKeys(ctx, perRecord.map((row) => row.pii_id), fieldId, {
-      assertActive: active, authorizedLegacyChildNames: fieldId === 'name',
-    });
-    active();
-    for (const row of perRecord) {
-      const vetKey = vetKeys.get(row.pii_id);
-      if (!vetKey) continue; // ciphertext readable but no key grant — treat as no access
-      try {
-        const plaintext = IbeCiphertext.deserialize(
-          Uint8Array.from(row.ciphertext),
-        ).decrypt(vetKey);
-        out.set(row.pii_id, decoder.decode(plaintext));
-      } catch {
-        // Corrupt ciphertext or wrong identity — skip, fall back to the neutral label.
-      }
+    for (const row of rows) {
+      if (parseSharedCiphertext(Uint8Array.from(row.ciphertext))) shared.push(row);
+      else perRecord.push(row);
     }
+    const results = await Promise.allSettled([
+      ...shared.map(async row => {
+        const plain = await tryDecryptShared(ctx, Uint8Array.from(row.ciphertext));
+        active();
+        if (plain) out.set(row.pii_id, decoder.decode(plain));
+      }),
+      (async () => {
+        if (!perRecord.length) return;
+        const keys = await fetchPiiVetKeys(ctx, perRecord.map(row => row.pii_id), fieldId, {
+          assertActive: active, authorizedLegacyChildNames: fieldId === 'name',
+        });
+        active();
+        for (const row of perRecord) {
+          const key = keys.get(row.pii_id);
+          if (!key) continue;
+          try {
+            const plain = IbeCiphertext.deserialize(Uint8Array.from(row.ciphertext)).decrypt(key);
+            out.set(row.pii_id, decoder.decode(plain));
+          } catch { /* Corrupt rows stay unavailable. */ }
+        }
+      })(),
+    ]);
+    active();
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
   } catch (error) {
     // Never return a partial result from a session retired during this read.
     try { active(); } catch { return new Map(); }

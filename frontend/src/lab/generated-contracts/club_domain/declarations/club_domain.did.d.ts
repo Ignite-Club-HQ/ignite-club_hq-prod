@@ -1896,6 +1896,7 @@ export interface Main {
     { 'Ok' : Array<ClubTeam> } |
       { 'Err' : string }
   >,
+  'read_managed_chat_membership' : ActorMethod<[Principal, string, [] | [string]], [] | [{ canonical: boolean; staff: Array<string> }]>,
   'read_thread_encryption_members' : ActorMethod<
     [string, [] | [string], [] | [Principal], Array<Principal>],
     [] | [Array<Principal>]
