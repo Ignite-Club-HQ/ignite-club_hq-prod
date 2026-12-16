@@ -191,6 +191,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'enable_vetkeys_usage' : IDL.Func(
+        [IDL.Nat],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'export_club_snapshot' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Nat8), 'Err' : IDL.Text })],
@@ -514,6 +519,11 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'read_vetkeys_usage' : IDL.Func(
+        [IDL.Nat, IDL.Nat],
+        [IDL.Variant({ 'Ok' : IDL.Record({ 'daily' : IDL.Vec(Day) }), 'Err' : IDL.Text })],
         [],
       ),
     'refresh_private_app_admin_name_lifecycle' : IDL.Func(

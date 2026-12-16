@@ -20,6 +20,12 @@ module {
     day >= pilot.first_day and day < pilot.first_day + windowDays
   };
 
+  public func canReadUsage(activated : Nat, today : Nat, first : Nat, count : Nat) : Bool {
+    // Today's submissions may already have reused the slot from 62 days ago.
+    count > 0 and count <= windowDays and first >= activated and
+      first + windowDays > today and first + count <= today
+  };
+
   public func record(ledger : Ledger, measurement : Label, confirmed : Bool) {
     let slot = measurement.day % windowDays;
     let current = ledger.get(slot);

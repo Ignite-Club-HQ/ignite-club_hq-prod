@@ -128,6 +128,14 @@ export interface Main {
       { 'err' : string }
   >,
   'emergency_shutdown' : ActorMethod<[], { 'Ok' : null } | { 'Err' : string }>,
+  /**
+   * / Opt in on each pinned shard before the first fully measured UTC day.
+   */
+  'enable_vetkeys_usage' : ActorMethod<
+    [bigint],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'export_club_snapshot' : ActorMethod<
     [string],
     { 'Ok' : Uint8Array } |
@@ -395,6 +403,11 @@ export interface Main {
   'read_vetkeys_cost_pilot' : ActorMethod<
     [bigint, bigint],
     { 'Ok' : { 'pilot' : [] | [Pilot], 'daily' : Array<Day> } } |
+      { 'Err' : string }
+  >,
+  'read_vetkeys_usage' : ActorMethod<
+    [bigint, bigint],
+    { 'Ok' : { 'daily' : Array<Day> } } |
       { 'Err' : string }
   >,
   'refresh_private_app_admin_name_lifecycle' : ActorMethod<
