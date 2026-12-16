@@ -1,4 +1,5 @@
 import { isClubSubscriptionActive } from "@/lib/proEntitlement";
+import { hslCss, readableForeground, resolveAccessibleActionColors, type HslColor } from "@/lib/colorContrast";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useCallback, ReactNode } from "react";
 import { useQuery, keepPreviousData, useQueryClient } from "@tanstack/react-query";
@@ -148,8 +149,10 @@ let lastAppliedThemeSignature: string | null = null;
 // Helper to clear ALL theme-related inline CSS properties from document root
 const clearAllThemeCSS = () => {
   const root = document.documentElement;
+  root.style.removeProperty("--brand-primary");
   root.style.removeProperty("--primary");
   root.style.removeProperty("--primary-foreground");
+  root.style.removeProperty("--primary-end");
   root.style.removeProperty("--secondary");
   root.style.removeProperty("--secondary-foreground");
   root.style.removeProperty("--accent");
@@ -202,35 +205,40 @@ const applyThemeCSS = (theme: ClubTheme | null, isDarkMode: boolean) => {
   const secondary = isDarkMode ? (theme.darkSecondary || theme.secondary) : theme.secondary;
   const accent = isDarkMode ? (theme.darkAccent || theme.accent) : theme.accent;
 
-  if (primary) {
-    const cssValue = `${primary.h} ${primary.s}% ${primary.l}%`;
-    root.style.setProperty("--primary", cssValue);
-    const fgL = primary.l > 50 ? 10 : 98;
-    root.style.setProperty("--primary-foreground", `${primary.h} 10% ${fgL}%`);
-    root.style.setProperty("--ring", cssValue);
+  const mode = isDarkMode ? "dark" : "light";
+  const lightBackground: HslColor = primary
+    ? { h: primary.h, s: 6, l: 96.5 }
+    : { h: 220, s: 14, l: 96.5 };
+  const actionSurfaces: HslColor[] = isDarkMode
+    ? [{ h: 160, s: 15, l: 6 }, { h: 160, s: 15, l: 10 }]
+    : [lightBackground, { h: 0, s: 0, l: 100 }];
 
-    // RSVP "selected" state must follow the club identity too — otherwise the
-    // Going / Maybe / Can't go buttons keep the default Ignite blue while the
-    // rest of the card is club-branded.
-    const rsvpL = Math.min(Math.max(primary.l, isDarkMode ? 44 : 34), isDarkMode ? 58 : 50);
-    const rsvpS = Math.max(primary.s, 40);
-    root.style.setProperty("--rsvp-selected", `${primary.h} ${rsvpS}% ${rsvpL}%`);
-    root.style.setProperty("--rsvp-selected-foreground", `${primary.h} 10% ${rsvpL > 55 ? 12 : 98}%`);
+  if (primary) {
+    const action = resolveAccessibleActionColors(primary, actionSurfaces, mode);
+    root.style.setProperty("--brand-primary", hslCss(primary));
+    root.style.setProperty("--primary", hslCss(action.background));
+    root.style.setProperty("--primary-foreground", hslCss(action.foreground));
+    root.style.setProperty("--primary-end", hslCss(action.gradientEnd));
+    root.style.setProperty("--ring", hslCss(action.background));
+
+    // RSVP uses the same measured action treatment while retaining club identity.
+    const rsvp = resolveAccessibleActionColors(
+      { h: primary.h, s: Math.max(primary.s, 40), l: primary.l },
+      actionSurfaces,
+      mode,
+    );
+    root.style.setProperty("--rsvp-selected", hslCss(rsvp.background));
+    root.style.setProperty("--rsvp-selected-foreground", hslCss(rsvp.foreground));
   }
 
-
   if (secondary) {
-    root.style.setProperty("--secondary", `${secondary.h} ${secondary.s}% ${secondary.l}%`);
-    const fgL = secondary.l > 50 ? 20 : 90;
-    root.style.setProperty("--secondary-foreground", `${secondary.h} 40% ${fgL}%`);
+    root.style.setProperty("--secondary", hslCss(secondary));
+    root.style.setProperty("--secondary-foreground", hslCss(readableForeground(secondary)));
   }
 
   if (accent) {
-    root.style.setProperty("--accent", `${accent.h} ${accent.s}% ${accent.l}%`);
-    // Ensure strong contrast: dark foreground on light accents, light on dark accents
-    // Use a wider threshold to handle mid-range lightness values
-    const fgL = accent.l >= 45 ? 15 : 90;
-    root.style.setProperty("--accent-foreground", `${accent.h} 50% ${fgL}%`);
+    root.style.setProperty("--accent", hslCss(accent));
+    root.style.setProperty("--accent-foreground", hslCss(readableForeground(accent)));
   }
 
   // Club-themed light mode polish: apply subtle branded tints to background, cards, borders
@@ -238,13 +246,13 @@ const applyThemeCSS = (theme: ClubTheme | null, isDarkMode: boolean) => {
   if (!isDarkMode && primary) {
     const h = primary.h;
     // Soft blue-grey/cool tinted page background
-    root.style.setProperty("--background", `${h} 6% 96.5%`);
+    root.style.setProperty("--background", hslCss(lightBackground));
     // Cards slightly whiter than page background for separation
     root.style.setProperty("--card", `0 0% 100%`);
     root.style.setProperty("--card-foreground", `${h} 10% 10%`);
     // Subtly clearer borders
     root.style.setProperty("--border", `${h} 8% 86%`);
-    root.style.setProperty("--input", `${h} 8% 84%`);
+    root.style.setProperty("--input", `${h} 8% 55%`);
     // Tinted muted backgrounds
     root.style.setProperty("--muted", `${h} 6% 92%`);
     root.style.setProperty("--muted-foreground", `${h} 8% 33%`);

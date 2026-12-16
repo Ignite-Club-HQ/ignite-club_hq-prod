@@ -1,5 +1,12 @@
 # Roadmap
 
+## Light-mode readability deep audit — 16 December 2026
+- [x] Audited light/dark semantic tokens, component colour usage, contrast, typography, borders and status treatments; prioritized token-level and component-level improvements with file evidence in docs/light-mode-readability-audit-2026-12-16.md.
+- [x] Checked public sign-in/join screens and computed light/dark contrast in phone-sized Chromium; measured primary, destructive, status, body, muted-text and control-boundary pairs, and previewed candidate tokens without saving visual changes. Signed-in member screens require an unavailable user-managed backend session and were source-audited only.
+- [x] Applied focused readability fixes without layout or behaviour changes: AA-tested light primary/destructive/status tokens, solid pressed colours, stronger input boundaries, contrast-derived club actions/foregrounds, high-contrast precedence, readable chat metadata, shared role badges, attendance/reward text, competition fields, message-action icons and semantic chart colours/tooltips. Raw club brand colours remain separate.
+- [x] Added 13 reusable default/branded contrast checks; 65 email-mode and 64 secure-sign-in focused tests pass. Phone-sized Chromium /auth samples have zero normal-text failures in light or dark, and high-contrast tokens beat inline branding. Preview builds cleanly. No PROD release.
+- [ ] Signed-in member-screen visual acceptance and physical iPhone/Android checks remain unavailable here; source-level member fixes and automated/browser public-screen checks do not replace that pass.
+
 ## Team join links for people without the app — 11 December 2026
 - [x] Cause confirmed on the live site (read-only): signed-out visitors' /join/<token> lookups went only to secure sign-in, so email-club tokens were never checked. Every /join, /join/p and /j token now asks both sign-in systems anonymously; shape routing deleted. Email-club invitations opened under secure sign-in ask the person to continue with email instead of failing.
 - [x] Invite screen shows club, team and role before sign-in with "Open in Ignite" and "Don't have the app? Download it" (store chosen from the phone); join routes no longer swap to the generic in-app-browser screen.

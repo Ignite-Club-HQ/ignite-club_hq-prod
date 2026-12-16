@@ -35,6 +35,7 @@ const tooltipStyle = {
   border: "1px solid hsl(var(--border))",
   borderRadius: 8,
   fontSize: 12,
+  color: "hsl(var(--popover-foreground))",
 };
 
 function EmptyState({ label }: { label: string }) {
@@ -115,12 +116,12 @@ export function CommunicationEngagementSection({
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={volume}>
                   <CartesianGrid strokeDasharray="3 3" className="stroke-muted" />
-                  <XAxis dataKey="day" tickFormatter={(d) => format(parseISO(d), "M/d")} fontSize={11} />
-                  <YAxis fontSize={11} allowDecimals={false} />
+                  <XAxis dataKey="day" tickFormatter={(d) => format(parseISO(d), "M/d")} fontSize={11} tick={{ fill: "hsl(var(--muted-foreground))" }} />
+                  <YAxis fontSize={11} allowDecimals={false} tick={{ fill: "hsl(var(--muted-foreground))" }} />
                   <Tooltip contentStyle={tooltipStyle} />
-                  <Legend wrapperStyle={{ fontSize: 12 }} />
-                  <Bar dataKey="Club" fill="hsl(var(--primary))" radius={[2, 2, 0, 0]} />
-                  <Bar dataKey="Team / group" fill="hsl(142 70% 45%)" radius={[2, 2, 0, 0]} />
+                  <Legend wrapperStyle={{ fontSize: 12, color: "hsl(var(--muted-foreground))" }} />
+                  <Bar dataKey="Club" fill="hsl(var(--chart-1))" radius={[2, 2, 0, 0]} />
+                  <Bar dataKey="Team / group" fill="hsl(var(--chart-2))" radius={[2, 2, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

@@ -824,13 +824,13 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-emerald-500">{overallStats.averageAttendance}%</p>
+            <p className="text-2xl font-bold text-rsvp-going">{overallStats.averageAttendance}%</p>
             <p className="text-sm text-muted-foreground">Avg Attendance</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold text-amber-500">{overallStats.totalNoResponse}</p>
+            <p className="text-2xl font-bold text-rsvp-maybe">{overallStats.totalNoResponse}</p>
             <p className="text-sm text-muted-foreground">No Response</p>
           </CardContent>
         </Card>
@@ -876,12 +876,12 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
                     <TableHead>Player</TableHead>
                     <TableHead className="text-center w-20">
                       <span className="flex items-center justify-center gap-1">
-                        <Check className="h-4 w-4 text-emerald-500" />
+                        <Check className="h-4 w-4 text-rsvp-going" />
                       </span>
                     </TableHead>
                     <TableHead className="text-center w-20">
                       <span className="flex items-center justify-center gap-1">
-                        <HelpCircle className="h-4 w-4 text-amber-500" />
+                        <HelpCircle className="h-4 w-4 text-rsvp-maybe" />
                       </span>
                     </TableHead>
                     <TableHead className="text-center w-20">
@@ -914,10 +914,10 @@ function SupabaseAttendanceStatsPage({ teamIdOverride, embedded }: AttendanceSta
                         </div>
                       </TableCell>
                       <TableCell className="text-center">
-                        <span className="text-emerald-500 font-medium">{player.going}</span>
+                        <span className="text-rsvp-going font-medium">{player.going}</span>
                       </TableCell>
                       <TableCell className="text-center">
-                        <span className="text-amber-500 font-medium">{player.maybe}</span>
+                        <span className="text-rsvp-maybe font-medium">{player.maybe}</span>
                       </TableCell>
                       <TableCell className="text-center">
                         <span className="text-destructive font-medium">{player.notGoing}</span>

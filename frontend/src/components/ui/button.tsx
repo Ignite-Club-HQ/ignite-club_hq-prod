@@ -5,12 +5,12 @@ import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 active:opacity-80",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-background transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:[@media(hover:hover)]:bg-primary/90 active:bg-primary/85",
-        destructive: "bg-destructive text-destructive-foreground hover:[@media(hover:hover)]:bg-destructive/90 active:bg-destructive/85",
+        default: "bg-primary text-primary-foreground hover:[@media(hover:hover)]:bg-primary-end active:bg-primary-end",
+        destructive: "bg-destructive text-destructive-foreground hover:[@media(hover:hover)]:bg-destructive-end active:bg-destructive-end",
         outline: "border border-input bg-background hover:[@media(hover:hover)]:bg-accent hover:[@media(hover:hover)]:text-accent-foreground active:bg-accent/80",
         secondary: "bg-secondary text-secondary-foreground hover:[@media(hover:hover)]:bg-secondary/80 active:bg-secondary/70",
         ghost: "hover:[@media(hover:hover)]:bg-accent hover:[@media(hover:hover)]:text-accent-foreground active:bg-accent/80",

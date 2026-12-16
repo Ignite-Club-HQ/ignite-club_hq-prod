@@ -649,34 +649,34 @@ export default function RewardRedemptionCard() {
                 {(userClubs[0] as any)?.points_icon_url && (
                   <img src={(userClubs[0] as any).points_icon_url} alt="" className="h-6 w-6 rounded object-cover" />
                 )}
-                {!(userClubs[0] as any)?.points_icon_url && <Gift className="h-6 w-6 text-primary-foreground" />}
-                <span className="font-semibold text-primary-foreground">{(userClubs[0] as any)?.points_display_name || 'Reward Points'}</span>
+                {!(userClubs[0] as any)?.points_icon_url && <Gift className="h-6 w-6 text-gradient-foreground" />}
+                <span className="font-semibold text-gradient-foreground">{(userClubs[0] as any)?.points_display_name || 'Reward Points'}</span>
               </div>
-              <span className="text-3xl font-bold text-primary-foreground">
+              <span className="text-3xl font-bold text-gradient-foreground">
                 {currentPoints}
               </span>
             </div>
             
-            <div className="bg-amber-500/30 border border-amber-400/50 rounded-lg p-4">
+            <div className="bg-gradient-control border border-gradient-foreground/30 rounded-lg p-4">
               <div className="flex flex-col gap-3">
                 <div className="flex items-center gap-3">
                   <div className="text-4xl">🎁</div>
                   <div className="flex-1">
                     <div className="flex items-center gap-2">
-                      <Trophy className="h-5 w-5 text-amber-300" />
-                      <span className="font-bold text-lg text-primary-foreground">
+                      <Trophy className="h-5 w-5 text-gradient-foreground" />
+                      <span className="font-bold text-lg text-gradient-foreground">
                         Reward Ready!
                       </span>
                     </div>
-                    <p className="font-medium text-primary-foreground mt-1">
+                    <p className="font-medium text-gradient-foreground mt-1">
                       {latestRedemption.club_rewards?.name}
                     </p>
                     {latestRedemption.child_id && latestRedemption.children && (
-                      <p className="text-sm text-primary-foreground/90">
+                      <p className="text-sm text-gradient-foreground">
                         For {latestRedemption.children.name}
                       </p>
                     )}
-                    <p className="text-sm text-primary-foreground/90">
+                    <p className="text-sm text-gradient-foreground">
                       Ready to mark as claimed
                     </p>
                   </div>
@@ -689,7 +689,7 @@ export default function RewardRedemptionCard() {
                     <Button
                       variant="secondary"
                       size="sm"
-                      className="flex-1 bg-primary-foreground/20 hover:bg-primary-foreground/30 text-primary-foreground border-0"
+                      className="flex-1 bg-gradient-control text-gradient-control-foreground border-0"
                       onClick={() => {
                         setSelectedRedemption(latestRedemption);
                         setQrDialogOpen(true);
@@ -702,7 +702,7 @@ export default function RewardRedemptionCard() {
                   <Button
                     variant="secondary"
                     size="sm"
-                    className={`${latestRedemption.club_rewards?.show_qr_code && latestRedemption.club_rewards?.qr_code_url ? 'flex-1' : 'w-full'} bg-primary-foreground/20 hover:bg-primary-foreground/30 text-primary-foreground border-0`}
+                    className={`${latestRedemption.club_rewards?.show_qr_code && latestRedemption.club_rewards?.qr_code_url ? 'flex-1' : 'w-full'} bg-gradient-control text-gradient-control-foreground border-0`}
                     onClick={() => handleClaimReward(latestRedemption)}
                   >
                     <CheckCircle2 className="h-4 w-4 mr-2" />
@@ -713,7 +713,7 @@ export default function RewardRedemptionCard() {
             </div>
 
             {pendingRedemptions.length > 1 && (
-              <p className="text-xs text-primary-foreground/70 mt-2">
+              <p className="text-xs text-gradient-foreground mt-2">
                 +{pendingRedemptions.length - 1} more pending reward{pendingRedemptions.length > 2 ? "s" : ""}
               </p>
             )}
@@ -800,19 +800,19 @@ export default function RewardRedemptionCard() {
               {pointsIcon ? (
                 <img src={pointsIcon} alt="" className="h-6 w-6 rounded object-cover shrink-0" />
               ) : (
-                <Gift className="h-5 w-5 text-primary-foreground shrink-0" />
+                <Gift className="h-5 w-5 text-gradient-foreground shrink-0" />
               )}
-              <span className="font-semibold text-primary-foreground truncate">
+              <span className="font-semibold text-gradient-foreground truncate">
                 {pointsLabel}
               </span>
             </div>
             <div className="text-right leading-tight">
-              <div className="text-3xl font-bold text-primary-foreground tabular-nums">
+              <div className="text-3xl font-bold text-gradient-foreground tabular-nums">
                 {animatedPoints}
-                <span className="text-base font-medium text-primary-foreground/80 ml-1">pts</span>
+                <span className="text-base font-medium text-gradient-foreground ml-1">pts</span>
               </div>
               {weeklyDelta > 0 && (
-                <div className="text-[11px] font-medium text-primary-foreground/85 mt-0.5 flex items-center justify-end gap-1">
+                <div className="text-[11px] font-medium text-gradient-foreground mt-0.5 flex items-center justify-end gap-1">
                   <Flame className="h-3 w-3" />
                   +{weeklyDelta} this week
                 </div>
@@ -829,27 +829,27 @@ export default function RewardRedemptionCard() {
                 if (children.length > 0) setChildSwitcherOpen(true);
               }}
               disabled={children.length === 0}
-              className="w-full flex items-center gap-2 mb-3 rounded-lg bg-primary-foreground/10 px-2.5 py-1.5 text-left transition-colors hover:bg-primary-foreground/15 disabled:cursor-default"
+              className="w-full flex items-center gap-2 mb-3 rounded-lg bg-gradient-control px-2.5 py-1.5 text-left transition-colors disabled:cursor-default"
             >
-              <Avatar className="h-7 w-7 ring-1 ring-primary-foreground/30">
+              <Avatar className="h-7 w-7 ring-1 ring-gradient-foreground/30">
                 <AvatarImage src={activeChild ? undefined : profile?.avatar_url || undefined} />
-                <AvatarFallback className="bg-primary-foreground/20 text-primary-foreground text-[11px] font-semibold">
+                <AvatarFallback className="bg-gradient-control text-gradient-control-foreground text-[11px] font-semibold">
                   {focusInitials || "?"}
                 </AvatarFallback>
               </Avatar>
               <div className="flex-1 min-w-0">
-                <div className="text-xs text-primary-foreground/70 leading-none">
+                <div className="text-xs text-gradient-foreground leading-none">
                   {activeChild ? "Tracking" : "Your points"}
                 </div>
-                <div className="text-sm font-medium text-primary-foreground truncate">
+                <div className="text-sm font-medium text-gradient-foreground truncate">
                   {focusName}
                 </div>
               </div>
-              <span className="text-xs font-semibold text-primary-foreground tabular-nums">
+              <span className="text-xs font-semibold text-gradient-foreground tabular-nums">
                 {focusPoints} pts
               </span>
               {children.length > 0 && (
-                <ChevronsUpDown className="h-3.5 w-3.5 text-primary-foreground/70 shrink-0" />
+                <ChevronsUpDown className="h-3.5 w-3.5 text-gradient-foreground shrink-0" />
               )}
             </button>
           )}
@@ -857,7 +857,7 @@ export default function RewardRedemptionCard() {
           {/* PROGRESS / GOAL */}
           {nextRewardTarget && progressMax > 0 && (
             <div className="mb-3">
-              <div className="flex items-center justify-between text-xs text-primary-foreground/85 mb-1">
+              <div className="flex items-center justify-between text-xs text-gradient-foreground mb-1">
                 <span className="font-medium truncate pr-2">
                   Next reward: {nextRewardTarget.name}
                 </span>
@@ -867,9 +867,9 @@ export default function RewardRedemptionCard() {
               </div>
               <Progress
                 value={progressPct}
-                className="h-2 bg-primary-foreground/15 [&>div]:bg-primary-foreground"
+                className="h-2 bg-gradient-foreground/15 [&>div]:bg-gradient-foreground"
               />
-              <div className="text-[11px] text-primary-foreground/80 mt-1">
+              <div className="text-[11px] text-gradient-foreground mt-1">
                 {pointsToGo > 0
                   ? `${pointsToGo} pts to go`
                   : "Ready to redeem 🎉"}
@@ -881,15 +881,15 @@ export default function RewardRedemptionCard() {
           {clubsError && !hasClubs ? (
             <Button variant="secondary" onClick={(event) => { event.stopPropagation(); void retryClubs(); }}>Try again</Button>
           ) : isLoadingClubsWithNoCache ? (
-            <div className="bg-primary-foreground/10 rounded-lg p-3">
+            <div className="bg-gradient-control rounded-lg p-3">
               <div className="flex items-center gap-2">
-                <div className="h-5 w-40 animate-pulse rounded bg-primary-foreground/20" aria-label="Loading reward clubs" />
+                <div className="h-5 w-40 animate-pulse rounded bg-gradient-foreground/20" aria-label="Loading reward clubs" />
               </div>
             </div>
           ) : hasClubs && proClubs.length > 0 ? (
             <div className="space-y-2">
               <Button
-                className="w-full bg-primary-foreground/20 hover:bg-primary-foreground/30 text-primary-foreground border-0"
+                className="w-full bg-gradient-control text-gradient-control-foreground border-0"
                 variant="secondary"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -901,20 +901,20 @@ export default function RewardRedemptionCard() {
                 <ChevronRight className="h-4 w-4 ml-auto" />
               </Button>
               {hasMultipleProClubs && (
-                <p className="text-[11px] text-primary-foreground/70 text-center">
+                <p className="text-[11px] text-gradient-foreground text-center">
                   You belong to {proClubs.length} clubs — pick one inside.
                 </p>
               )}
             </div>
           ) : hasClubs ? (
-            <div className="bg-primary-foreground/10 rounded-lg p-3">
-              <p className="text-sm text-primary-foreground">
+            <div className="bg-gradient-control rounded-lg p-3">
+              <p className="text-sm text-gradient-foreground">
                 Rewards unlock when your club upgrades to Pro.
               </p>
             </div>
           ) : (
-            <div className="bg-primary-foreground/10 rounded-lg p-3">
-              <p className="text-sm text-primary-foreground">
+            <div className="bg-gradient-control rounded-lg p-3">
+              <p className="text-sm text-gradient-foreground">
                 Join a club to start earning and redeeming rewards!
               </p>
             </div>
@@ -928,7 +928,7 @@ export default function RewardRedemptionCard() {
                 e.stopPropagation();
                 setHowToEarnOpen(true);
               }}
-              className="text-xs font-medium text-primary-foreground/85 hover:text-primary-foreground inline-flex items-center gap-1 underline-offset-2 hover:underline"
+              className="text-xs font-medium text-gradient-foreground hover:text-gradient-foreground inline-flex items-center gap-1 underline-offset-2 hover:underline"
             >
               <HelpCircle className="h-3 w-3" />
               How to earn points
@@ -1050,8 +1050,8 @@ export default function RewardRedemptionCard() {
                       }`}
                     >
                       <div className="flex items-center gap-2 mb-2">
-                        <Star className="h-4 w-4 text-yellow-500 fill-yellow-500" />
-                        <span className="text-xs font-medium text-yellow-600 dark:text-yellow-400">Featured Reward</span>
+                        <Star className="h-4 w-4 text-warning fill-warning" />
+                        <span className="text-xs font-medium text-warning">Featured Reward</span>
                       </div>
                       <div className="flex items-start justify-between gap-3">
                         {reward.logo_url && (

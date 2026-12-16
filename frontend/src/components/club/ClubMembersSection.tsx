@@ -11,20 +11,9 @@ import PendingInviteCard from "@/components/PendingInviteCard";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 import { friendlyQueryErrorMessage } from "@/lib/friendlyQueryError";
 import { assignedMemberRoles } from "./assignedMemberRoles";
+import { roleBadgeClass } from "@/lib/roleBadgeStyles";
 
 const AddClubAdminSheet = lazyWithRetry(() => import("@/components/AddClubAdminSheet"));
-
-const ROLE_COLORS: Record<string, string> = {
-  app_admin: "bg-red-500/15 text-red-400 dark:text-red-400 border-red-500/30",
-  club_admin: "bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/30",
-  team_admin: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-  coach: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
-  committee_member: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30",
-  player: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
-  parent: "bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/30",
-  league_admin: "bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30",
-  basic_user: "bg-muted text-muted-foreground border-border",
-};
 
 export interface ClubMemberProfile {
   id: string;
@@ -97,7 +86,7 @@ function MemberCard({ member }: { userId: string; member: ClubMemberEntry }) {
           <p className="font-medium text-sm">{member.profile?.display_name || "Unknown User"}</p>
           <div className="flex flex-wrap gap-1 mt-1">
             {roles.map((roleItem) => {
-              const colorClass = ROLE_COLORS[roleItem.role] || ROLE_COLORS.basic_user;
+              const colorClass = roleBadgeClass(roleItem.role);
               return (
                 <Badge
                   key={roleItem.id}
