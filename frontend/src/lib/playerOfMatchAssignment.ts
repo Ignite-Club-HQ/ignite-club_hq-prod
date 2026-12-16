@@ -2,6 +2,17 @@ import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { withReadDeadline } from "@/live/readDeadline";
 
+interface PlayerOfMatchAssignment {
+  id: string;
+  event_id: string;
+  user_id: string | null;
+  child_id: string | null;
+  points: number | null;
+  points_awarded: boolean;
+  profiles: { display_name?: string | null; avatar_url?: string | null } | null;
+  children: { id: string; name: string | null } | null;
+}
+
 export function playerOfMatchAssignmentKey(
   eventId: string | undefined, clubId: string | null | undefined,
   viewerId: string | undefined, isIcp: boolean,
@@ -15,7 +26,7 @@ export function playerOfMatchAssignmentKey(
 export async function readPlayerOfMatchAssignment(
   eventId: string, clubId: string | null | undefined, isIcp: boolean, signal?: AbortSignal,
 ) {
-  return withReadDeadline(withFeatureBackend("events", {
+  return withReadDeadline(withFeatureBackend<PlayerOfMatchAssignment | null>("events", {
     supabase: async () => {
       if (isIcp) throw new Error("Secure event assignment read required");
       const { data, error } = await supabase.from("player_of_match").select("*")
