@@ -9,19 +9,21 @@ const state = vi.hoisted(() => ({
   registerPreviewKey: vi.fn(),
   retirePreviewKey: vi.fn().mockResolvedValue(undefined),
   registerToken: vi.fn().mockResolvedValue(undefined),
+  unregisterToken: vi.fn().mockResolvedValue(undefined),
+  groupQueues: [] as string[],
   preview: vi.fn(),
   toast: vi.fn().mockReturnValue({ id: 'toast-1' }),
   removeToast: vi.fn(),
 }));
-vi.mock('./icpPushMode', () => ({ usesDevIcpPush: () => state.mode, isDevIcpPushTarget: () => true, groupPushQueues: () => [],
+vi.mock('./icpPushMode', () => ({ usesDevIcpPush: () => state.mode, isDevIcpPushTarget: () => true, groupPushQueues: () => state.groupQueues,
   LIVE_PUSH_IDENTITY: 'fixture-prod-identity' }));
 vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () => ({
   getPrincipal: () => ({ isAnonymous: () => false, toText: () => 'account-a' }),
 }) }));
-vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https://icp-api.io', canisterIds: {} }) }));
+vi.mock('./targetRegistry', () => ({ getActiveIcpTarget: () => ({ host: 'https://icp-api.io', canisterIds: { notification_queue: 'base-queue' } }) }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => true, getPlatform: () => state.platform },
   registerPlugin: () => ({ present: state.present, registerPreviewKey: state.registerPreviewKey, retirePreviewKey: state.retirePreviewKey }) }));
-vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: async () => undefined }));
+vi.mock('./features/notifications', () => ({ registerLiveDeviceToken: state.registerToken, unregisterLiveDeviceToken: state.unregisterToken }));
 vi.mock('./icpForegroundAlertPreview', () => ({ resolveIcpForegroundAlert: state.preview }));
 vi.mock('@/hooks/use-toast', () => ({ toast: state.toast, removeToast: state.removeToast }));
 vi.mock('@capacitor/push-notifications', () => ({ PushNotifications: {
@@ -51,6 +53,8 @@ beforeEach(() => {
   state.registerPreviewKey.mockReset().mockRejectedValue(new Error('Old native build'));
   state.retirePreviewKey.mockClear();
   state.registerToken.mockClear();
+  state.unregisterToken.mockReset().mockResolvedValue(undefined);
+  state.groupQueues = [];
   state.preview.mockReset();
   state.toast.mockClear();
   state.removeToast.mockClear();
@@ -156,4 +160,33 @@ it('refreshes the app after a native substitution without replacing the system p
     expect(state.present).not.toHaveBeenCalled();
     expect(received).toHaveBeenCalledOnce();
   } finally { window.removeEventListener('ignite:icp-push-received', received); }
+});
+
+it('starts push removal in both groups concurrently and waits for both confirmations', async () => {
+  state.groupQueues = ['secondary-queue'];
+  expect(await initializeDevIcpNativePush('account-a', false)).toEqual({ success: true });
+  const finish = new Map<string, () => void>();
+  state.unregisterToken.mockImplementation((ctx: { target: { canisterIds: { notification_queue: string } } }) =>
+    new Promise<void>(resolve => finish.set(ctx.target.canisterIds.notification_queue, resolve)),
+  );
+  const revoking = revokeDevIcpNativePush('account-a');
+  let settled = false;
+  void revoking.then(() => { settled = true; });
+  try {
+    await vi.waitFor(() => {
+      expect(finish.has('base-queue')).toBe(true);
+      expect(finish.has('secondary-queue')).toBe(true);
+    });
+    finish.get('base-queue')?.();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    expect(state.unregisterToken).toHaveBeenCalledTimes(2);
+  } finally {
+    // Release both promises even if an assertion fails.
+    for (const resolve of finish.values()) resolve();
+    // If the implementation is accidentally serial, finish the late call too.
+    state.unregisterToken.mockResolvedValue(undefined);
+    await revoking;
+  }
+  expect(settled).toBe(true);
 });

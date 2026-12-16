@@ -74,9 +74,15 @@ async function initialize(userId: string, requestPermission: boolean, attempt: n
           .catch(() => console.warn('[ICP push] Group alert link not confirmed'))));
       },
       unregister: async token => {
-        await Promise.all(groupCtxs.map(g => unregisterLiveDeviceToken(g, token)
-          .catch(() => console.warn('[ICP push] Group alert removal not confirmed'))));
-        await unregisterLiveDeviceToken(ctx, token);
+        // Independent queues use the same captured account/identity. Start all
+        // removals together and wait for every attempt before retiring it.
+        // Preserve primary failure and best-effort secondary-group semantics.
+        const [primary] = await Promise.allSettled([
+          unregisterLiveDeviceToken(ctx, token),
+          ...groupCtxs.map(g => unregisterLiveDeviceToken(g, token)
+            .catch(() => console.warn('[ICP push] Group alert removal not confirmed'))),
+        ]);
+        if (primary.status === 'rejected') throw primary.reason;
       },
     });
     currentTicket = ticket;
