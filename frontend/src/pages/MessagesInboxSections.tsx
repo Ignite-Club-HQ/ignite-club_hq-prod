@@ -45,6 +45,14 @@ export interface MessagesInboxSectionsModel {
   hiddenOps: readonly InboxConversation[];
   hasNoResults: boolean;
   hasNoMessages: boolean;
+  loadingStatus?: {
+    stage: string;
+    total: number;
+    completed: number;
+    pending: readonly { id: string; label: string }[];
+    failed: readonly { id: string; label: string }[];
+    checkingAccess: boolean;
+  };
 }
 
 export interface MessagesInboxSectionsActions {
@@ -53,6 +61,7 @@ export interface MessagesInboxSectionsActions {
   setLocalClubFilter: (value: string) => void;
   setShowClubFilterDrawer: (open: boolean) => void;
   setShowAllOps: (showAll: boolean) => void;
+  retryCategory?: (id: string) => void;
 }
 
 export interface MessagesInboxSectionsProps {
@@ -101,6 +110,7 @@ export function MessagesInboxSections({
     hiddenOps,
     hasNoResults,
     hasNoMessages,
+    loadingStatus,
   } = model;
   const {
     setSearchQuery,
@@ -113,7 +123,8 @@ export function MessagesInboxSections({
   const nativeAdsConfigured = !!privacy && hasAdMobPlacement(privacy.config, "messages");
   const [nativeContainer, setNativeContainer] = useState<HTMLDivElement | null>(null);
   const hasSearch = !!searchQuery.trim();
-  const ready = !showSkeletonLoading && !hasSearch;
+  const initialPending = !!loadingStatus && (loadingStatus.checkingAccess || loadingStatus.pending.length > 0);
+  const ready = !showSkeletonLoading && !hasSearch && !initialPending;
   const visibleConversations = unreadItems.length + visibleRecent.length;
   const moveCarouselIntoInbox = ready && visibleConversations > CAROUSEL_AFTER_CONVERSATIONS;
   const moveNativeIntoInbox = ready && nativeAdsConfigured && visibleConversations > NATIVE_CAROUSEL_AFTER_CONVERSATIONS;
@@ -141,6 +152,33 @@ export function MessagesInboxSections({
           className="pl-9"
         />
       </div>
+
+      {loadingStatus && (
+        <div className="rounded-lg border bg-card px-3 py-2.5 space-y-2">
+          <div role="status" aria-live="polite" className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-sm font-medium">
+              <span>{loadingStatus.stage}</span>
+              {!loadingStatus.checkingAccess && <span className="text-xs text-muted-foreground">{loadingStatus.completed} of {loadingStatus.total} ready</span>}
+            </div>
+            {!loadingStatus.checkingAccess && (
+              <div role="progressbar" aria-label="Conversation categories loaded" aria-valuemin={0} aria-valuemax={loadingStatus.total} aria-valuenow={loadingStatus.completed}
+                className="h-1.5 rounded-full bg-muted overflow-hidden">
+                <div className="h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none"
+                  style={{ width: `${loadingStatus.completed / loadingStatus.total * 100}%` }} />
+              </div>
+            )}
+            {loadingStatus.pending.length > 0 && (
+              <p className="text-xs text-muted-foreground">Still loading: {loadingStatus.pending.map(source => source.label).join(", ")}</p>
+            )}
+          </div>
+          {loadingStatus.failed.map(source => (
+            <div key={source.id} className="flex items-center justify-between gap-2 text-sm">
+              <span className="text-muted-foreground">{source.label} couldn’t load</span>
+              <Button type="button" size="sm" variant="outline" aria-label={`Retry ${source.label}`} onClick={() => actions.retryCategory?.(source.id)}>Retry</Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {!showSkeletonLoading && (() => {
         const counts = { teams: 0, groupish: 0, dms: 0 };
@@ -527,12 +565,12 @@ export function MessagesInboxSections({
           </Card>
         )}
 
-        {!showSkeletonLoading && <ContactClubButton clubFilter={activeClubFilter} />}
-        {!showSkeletonLoading && <ContactCompetitionAdminsList clubFilter={activeClubFilter} />}
-        {!showSkeletonLoading && (typeFilter === "all" || typeFilter === "groups") && (
+        {!showSkeletonLoading && !initialPending && <ContactClubButton clubFilter={activeClubFilter} />}
+        {!showSkeletonLoading && !initialPending && <ContactCompetitionAdminsList clubFilter={activeClubFilter} />}
+        {!showSkeletonLoading && !initialPending && (typeFilter === "all" || typeFilter === "groups") && (
           <DiscoverGroupsList activeClubFilter={effectiveClubFilter} />
         )}
-        {!moveCarouselIntoInbox && carousel}
+        {!initialPending && !moveCarouselIntoInbox && carousel}
       </div>
     </>
   );

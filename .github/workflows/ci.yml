@@ -96,6 +96,8 @@ jobs:
       - name: Verify protected event result buffering and live access checks
         run: node --test ../scripts/protected-event-result-buffer.test.mjs
       - run: npm run typecheck:product
+      - name: Progressive ICP inbox access isolation and loading feedback
+        run: npx vitest run --config vitest.legacy.config.mjs src/features/messaging/inbox/inboxSourceQueries.test.ts src/features/messaging/inbox/inboxEncryptedPreview.test.ts src/pages/MessagesInboxSections.test.tsx src/components/IcpInboxPrefetcher.test.tsx src/lib/inboxRevealPolicy.test.ts
       - run: npx vitest run --config vitest.legacy.config.mjs src/live/localRuntimeMode.test.ts src/live/disabledLabRuntime.test.ts
       - name: Verify club roster privacy and parent-child inclusion source gates
         run: node --test scripts/test-club-roster-gate-source.test.mjs

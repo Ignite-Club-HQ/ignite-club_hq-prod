@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InboxConversation } from "@/features/messaging/inbox/inboxReadModel";
 import { MessagesInboxSections, type MessagesInboxSectionsProps } from "./MessagesInboxSections";
@@ -69,4 +69,32 @@ it.each(["all", "groups"] as const)("moves only the native ad earlier in the %s 
 
   rerender(<MessagesInboxSections {...props} model={{ ...props.model, searchQuery: "test" }} />);
   expect(screen.queryByText("Native ad")).not.toBeInTheDocument();
+});
+
+it("shows usable conversations next to real category progress and retries only the failed category", () => {
+  const props = inboxProps("all", 0);
+  props.model.loadingStatus = {
+    stage: "Loading remaining conversations…", completed: 2, total: 5, checkingAccess: false,
+    pending: [{ id: "dms", label: "Direct messages" }, { id: "admin", label: "Club admin chats" }],
+    failed: [{ id: "groups", label: "Group chats" }],
+  };
+  props.actions.retryCategory = vi.fn();
+  render(<MessagesInboxSections {...props} />);
+  expect(screen.getByText("Conversation 1")).toBeInTheDocument();
+  expect(screen.getByText("2 of 5 ready")).toBeInTheDocument();
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "2");
+  expect(screen.getByText("Still loading: Direct messages, Club admin chats")).toBeInTheDocument();
+  expect(screen.queryByText("Placement")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Retry Group chats" }));
+  expect(props.actions.retryCategory).toHaveBeenCalledExactlyOnceWith("groups");
+});
+
+it("gives feedback during access checks without implying chats have loaded", () => {
+  const props = inboxProps("all", 0);
+  props.model = { ...props.model, showSkeletonLoading: true, unreadItems: [], recentItems: [], visibleRecent: [],
+    loadingStatus: { stage: "Checking club access…", completed: 0, total: 5, checkingAccess: true, pending: [], failed: [] } };
+  render(<MessagesInboxSections {...props} />);
+  expect(screen.getByRole("status")).toHaveTextContent("Checking club access");
+  expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+  expect(screen.queryByText("No messages available")).not.toBeInTheDocument();
 });
