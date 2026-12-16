@@ -890,6 +890,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : ClubJoinRequest, 'Err' : IDL.Text })],
         [],
       ),
+    'approve_club_registration' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'approve_role_request' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : RoleRequest, 'Err' : IDL.Text })],
@@ -946,6 +951,7 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
         [],
       ),
+    'check_club_registration' : IDL.Func([IDL.Text], [IDL.Text], []),
     'check_team_name_unique' : IDL.Func(
         [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Bool, 'Err' : IDL.Text })],
@@ -1653,6 +1659,24 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubJoinRequest), 'Err' : IDL.Text })],
         ['query'],
       ),
+    'list_club_registration_approvals' : IDL.Func(
+        [],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(
+              IDL.Record({
+                'country' : IDL.Text,
+                'at_ms' : IDL.Nat64,
+                'note' : IDL.Text,
+                'approved_by' : IDL.Principal,
+                'account' : IDL.Principal,
+              })
+            ),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
+      ),
     'list_club_terms' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubTerm), 'Err' : IDL.Text })],
@@ -1662,6 +1686,37 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Opt(IDL.Text), IDL.Nat16],
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubProfile), 'Err' : IDL.Text })],
         ['query'],
+      ),
+    'list_country_availability' : IDL.Func(
+        [],
+        [
+          IDL.Record({
+            'default_available' : IDL.Vec(IDL.Text),
+            'overrides' : IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text)),
+            'default_status' : IDL.Text,
+          }),
+        ],
+        ['query'],
+      ),
+    'list_country_availability_audit' : IDL.Func(
+        [],
+        [
+          IDL.Variant({
+            'Ok' : IDL.Vec(
+              IDL.Record({
+                'action' : IDL.Text,
+                'actor' : IDL.Principal,
+                'country' : IDL.Text,
+                'after' : IDL.Text,
+                'at_ms' : IDL.Nat64,
+                'subject' : IDL.Text,
+                'before' : IDL.Text,
+              })
+            ),
+            'Err' : IDL.Text,
+          }),
+        ],
+        [],
       ),
     'list_links' : IDL.Func(
         [IDL.Text, IDL.Bool],
@@ -2606,6 +2661,15 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Bool],
         [],
       ),
+    'read_managed_chat_membership' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Opt(IDL.Text)],
+        [
+          IDL.Opt(
+            IDL.Record({ 'canonical' : IDL.Bool, 'staff' : IDL.Vec(IDL.Text) })
+          ),
+        ],
+        [],
+      ),
     'read_media_quota_store_registry' : IDL.Func(
         [],
         [
@@ -2729,7 +2793,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Receipt__1, 'Err' : IDL.Text })],
         [],
       ),
-    'read_pro_dm_entitlement' : IDL.Func([IDL.Principal, IDL.Principal], [IDL.Bool], []),
+    'read_pro_dm_entitlement' : IDL.Func(
+        [IDL.Principal, IDL.Principal],
+        [IDL.Bool],
+        [],
+      ),
     'read_profile_candidates' : IDL.Func(
         [IDL.Text, IDL.Opt(Cursor)],
         [IDL.Variant({ 'Ok' : Page, 'Err' : IDL.Text })],
@@ -2788,7 +2856,6 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Vec(ClubTeam), 'Err' : IDL.Text })],
         [],
       ),
-    'read_managed_chat_membership' : IDL.Func([IDL.Principal, IDL.Text, IDL.Opt(IDL.Text)], [IDL.Opt(IDL.Record({canonical: IDL.Bool, staff: IDL.Vec(IDL.Text)}))], []),
     'read_thread_encryption_members' : IDL.Func(
         [
           IDL.Text,
@@ -2852,6 +2919,18 @@ export const idlFactory = ({ IDL }) => {
     'register_account_claims' : IDL.Func(
         [IDL.Text, IDL.Vec(Registration)],
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
+        [],
+      ),
+    'register_club' : IDL.Func(
+        [
+          IDL.Text,
+          IDL.Text,
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Opt(IDL.Text),
+          IDL.Text,
+        ],
+        [IDL.Variant({ 'Ok' : ClubProfile, 'Err' : IDL.Text })],
         [],
       ),
     'register_media_quota_store' : IDL.Func(
@@ -3036,6 +3115,11 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'revoke_club_registration_approval' : IDL.Func(
+        [IDL.Principal, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'revoke_identity' : IDL.Func(
@@ -3267,6 +3351,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'set_competition_domain_canister' : IDL.Func(
         [IDL.Principal],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'set_country_availability' : IDL.Func(
+        [IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),

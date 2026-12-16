@@ -30,8 +30,8 @@ import { resolveAuthBackend } from "@/live/authBackendMode";
 import { createLiveClub, getLiveClubProfile, saveLiveClubProfile, setLiveClubGeneralSettings } from "@/live/features/club";
 import { tryUploadMediaToBlobStore } from "@/live/mediaUpload";
 import { slugifyClubName } from "@/lib/eoiUtils";
-import { ISO_COUNTRY_CODES, countryName } from "@/lib/countries";
-import { getCurrentCountry } from "@/live/userCountry";
+import { ClubCountryStep } from "@/components/club-registration/ClubCountryStep";
+import { useClubCountryGate } from "@/hooks/useClubCountryGate";
 import { clubCreationErrorMessage } from "@/lib/clubCreationError";
 import { clubSetupNotice, type ClubSetupStep } from "@/lib/clubSetupNotice";
 
@@ -55,7 +55,8 @@ function IcpCreateClubPage() {
   const [description, setDescription] = useState("");
   
   const [sport, setSport] = useState("");
-  const [homeCountry, setHomeCountry] = useState<string>(() => getCurrentCountry().country?.toUpperCase() ?? "AU");
+  const countryGate = useClubCountryGate();
+  const homeCountry = countryGate.country;
   const [saving, setSaving] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -436,21 +437,8 @@ function IcpCreateClubPage() {
                   </Select>
                 </div>
 
-                {/* Home country — decides where the club's data is kept, permanently. */}
-                <div className="space-y-2">
-                  <Label className="text-sm font-medium">Club's country</Label>
-                  <Select value={homeCountry} onValueChange={setHomeCountry}>
-                    <SelectTrigger className="w-full h-12 text-base bg-muted/50 border-muted-foreground/20 focus:bg-background transition-colors">
-                      <SelectValue>{countryName(homeCountry)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent className="max-h-[40vh]" position="popper" sideOffset={4}>
-                      {[...ISO_COUNTRY_CODES].sort((a, b) => countryName(a).localeCompare(countryName(b))).map((c) => (
-                        <SelectItem key={c} value={c}>{countryName(c)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <p className="text-xs text-muted-foreground">Your club's data is kept in line with this country's rules. It can't be changed later.</p>
-                </div>
+                {/* Country — confirmed by the person and checked by the backend. */}
+                <ClubCountryStep gate={countryGate} />
 
                 {/* Optional details — collapsed to keep the initial form focused. */}
                 <Collapsible open={moreOpen} onOpenChange={setMoreOpen}>
@@ -530,7 +518,7 @@ function IcpCreateClubPage() {
             <Button 
               className="w-full h-12 text-base font-semibold shadow-lg" 
               onClick={handleSubmit}
-              disabled={saving || !name.trim() || nameTaken === true || nameChecking}
+              disabled={saving || !name.trim() || nameTaken === true || nameChecking || !countryGate.canRegister}
             >
               {saving ? (
                 <Loader2 className="h-5 w-5 animate-spin" />

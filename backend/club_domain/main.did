@@ -653,6 +653,11 @@ type Main =
        Err: text;
        Ok: ClubJoinRequest;
      });
+   approve_club_registration: (account: principal, country: text, note:
+    text) -> (variant {
+                Err: text;
+                Ok;
+              });
    approve_role_request: (id: text) -> (variant {
                                           Err: text;
                                           Ok: RoleRequest;
@@ -702,6 +707,7 @@ type Main =
                     Err: text;
                     Ok: nat;
                   });
+   check_club_registration: (country: text) -> (text);
    check_team_name_unique: (club_id: text, name: text) ->
     (variant {
        Err: text;
@@ -1263,6 +1269,19 @@ type Main =
        Err: text;
        Ok: vec ClubJoinRequest;
      }) query;
+   list_club_registration_approvals: () ->
+    (variant {
+       Err: text;
+       Ok:
+        vec
+         record {
+           account: principal;
+           approved_by: principal;
+           at_ms: nat64;
+           country: text;
+           note: text;
+         };
+     });
    list_club_terms: (club_id: text) ->
     (variant {
        Err: text;
@@ -1273,6 +1292,30 @@ type Main =
        Err: text;
        Ok: vec ClubProfile;
      }) query;
+   list_country_availability: () ->
+    (record {
+       default_available: vec text;
+       default_status: text;
+       overrides: vec record {
+                        text;
+                        text;
+                      };
+     }) query;
+   list_country_availability_audit: () ->
+    (variant {
+       Err: text;
+       Ok:
+        vec
+         record {
+           action: text;
+           actor: principal;
+           after: text;
+           at_ms: nat64;
+           before: text;
+           country: text;
+           subject: text;
+         };
+     });
    list_links: (club: text, admin_view: bool) ->
     (variant {
        Err: text;
@@ -2220,6 +2263,12 @@ type Main =
        Err: text;
        Ok: nat;
      });
+   register_club: (id: text, name: text, slug: text, description: opt text,
+    sport: opt text, home_country: text) ->
+    (variant {
+       Err: text;
+       Ok: ClubProfile;
+     });
    register_media_quota_store: (store: principal) ->
     (variant {
        Err: text;
@@ -2365,6 +2414,11 @@ type Main =
              cursor: text;
              removed: nat;
            };
+     });
+   revoke_club_registration_approval: (account: principal, country: text) ->
+    (variant {
+       Err: text;
+       Ok;
      });
    revoke_identity: (target: principal, expected_version: nat64) ->
     (variant {
@@ -2574,6 +2628,11 @@ type Main =
        Ok;
      });
    set_competition_domain_canister: (id: principal) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
+   set_country_availability: (country: text, status: text) ->
     (variant {
        Err: text;
        Ok;

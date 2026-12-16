@@ -447,6 +447,12 @@
       "sha256": "df9edc10b93f22551a671a925acb5141d117165de5c00acc0a850f8b6066e16c",
       "disposition": "candidate",
       "reason": "Production promotion requested for DEV PR #1900. The exact SQL passed local PostgreSQL tests for Pro eligibility, roles, club settings, history, scheduled writes and system welcome messages. No existing rows are rewritten."
+    },
+    {
+      "file": "20261216205135_d5aa702c-2b90-4c9a-9b32-a0a0e92f1232.sql",
+      "sha256": "000445589313ef5b03f8c1309040be2c8ff43cbb147c7d45052335e683dde8e7",
+      "disposition": "candidate",
+      "reason": "Adds the country-interest registration form schema and app-admin access policies. Owner approved the exact SQL after isolated PostgreSQL validation, deduplication and access checks."
     }
   ]
 }
