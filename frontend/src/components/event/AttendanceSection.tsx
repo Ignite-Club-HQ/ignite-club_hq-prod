@@ -45,6 +45,7 @@ interface AddressableMember {
 
 interface AttendanceSectionProps {
   eventId: string;
+  audiencePending?: boolean;
   isAdmin: boolean;
   /** Whether the event has any addressable members at all (drives empty state copy) */
   hasMembers: boolean;
@@ -72,6 +73,7 @@ interface AttendanceSectionProps {
 
 export function AttendanceSection({
   eventId,
+  audiencePending = false,
   isAdmin,
   hasMembers,
   counts,
@@ -225,7 +227,7 @@ export function AttendanceSection({
   const reachabilityUnknown = pushReachableError || eventsEnabledError;
 
   const totalResponses = counts.going + counts.maybe + counts.notGoing;
-  const noOneInvited = !hasMembers && totalResponses === 0;
+  const noOneInvited = !audiencePending && !hasMembers && totalResponses === 0;
 
   const handleSendReminders = async (
     channels: "push" | "email" | "both",
@@ -310,7 +312,7 @@ export function AttendanceSection({
 
   // Sharing a reminder link is always available to admins (no Pro required).
   // Push/email reminders require Pro (canSendReminders).
-  const hasNonResponders = counts.notResponded > 0 && notRespondedUserIds.length > 0;
+  const hasNonResponders = !audiencePending && counts.notResponded > 0 && notRespondedUserIds.length > 0;
   const showReminderAction = isAdmin && hasNonResponders;
 
   return (
@@ -318,7 +320,7 @@ export function AttendanceSection({
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold">Team Attendance</h2>
-        {isAdmin && (viewedCount > 0 || (addressableMembers?.length ?? 0) > 0) && (
+        {isAdmin && !audiencePending && (viewedCount > 0 || (addressableMembers?.length ?? 0) > 0) && (
           <button
             type="button"
             onClick={() => setViewsDialogOpen(true)}
@@ -425,19 +427,25 @@ export function AttendanceSection({
         <>
           {/* Status summary chips — No Response prioritised first */}
           <div className="flex flex-wrap gap-1.5">
-            <AttendanceChip
-              tone="noResponse"
-              label="No Response"
-              count={counts.notResponded}
-              emphasised
-              targetId={`attendance-group-noResponse-${eventId}`}
-            />
-            <AttendanceChip
-              tone="going"
-              label="Going"
-              count={counts.going}
-              targetId={`attendance-group-going-${eventId}`}
-            />
+            {audiencePending ? (
+              <span role="status" className="text-xs text-muted-foreground self-center">Updating team attendance…</span>
+            ) : (
+              <AttendanceChip
+                tone="noResponse"
+                label="No Response"
+                count={counts.notResponded}
+                emphasised
+                targetId={`attendance-group-noResponse-${eventId}`}
+              />
+            )}
+            {(!audiencePending || counts.going > 0) && (
+              <AttendanceChip
+                tone="going"
+                label="Going"
+                count={counts.going}
+                targetId={`attendance-group-going-${eventId}`}
+              />
+            )}
             {counts.maybe > 0 && (
               <AttendanceChip
                 tone="maybe"
@@ -548,7 +556,7 @@ export function AttendanceSection({
 
           {/* Full member list — No Response prioritised first */}
           <div className="space-y-5">
-            {counts.notResponded > 0 && (
+            {!audiencePending && counts.notResponded > 0 && (
               <AttendanceGroup
                 id={`attendance-group-noResponse-${eventId}`}
                 label="No Response"
