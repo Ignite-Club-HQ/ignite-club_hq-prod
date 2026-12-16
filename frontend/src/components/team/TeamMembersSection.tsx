@@ -26,6 +26,7 @@ import { hasPendingAdultNameDisplay, visibleTeamMemberName } from "@/lib/teamRos
 import { type NameUnlockSnapshot } from "@/lib/nameUnlockProgress";
 import { summarizeAdultNameIssues, adultNameIssueLabel } from "@/lib/teamRosterReads";
 import { primaryTeamMemberRole } from "./teamRolePresentation";
+import { roleBadgeClass } from "@/lib/roleBadgeStyles";
 
 export type TeamMemberEntry = {
   profile: any;
@@ -675,8 +676,8 @@ export function TeamMembersSection({
                                     className={cn(
                                       "text-sm font-semibold",
                                       isPending
-                                        ? "bg-orange-500/20 text-orange-500"
-                                        : "bg-pink-500/20 text-pink-500",
+                                        ? "bg-orange-500/20 text-orange-700 dark:text-orange-300"
+                                        : "bg-pink-500/20 text-pink-700 dark:text-pink-300",
                                     )}
                                   >
                                     {child.rosterDisplayName && child.rosterDisplayName !== "Name unavailable" && child.rosterDisplayName !== "Unlocking name…"
@@ -698,8 +699,8 @@ export function TeamMembersSection({
                                   className={cn(
                                     "text-[10px] border px-1.5 py-0 h-4 shrink-0",
                                     isPending
-                                      ? "bg-orange-500/20 text-orange-400 border-orange-500/30"
-                                      : "bg-pink-500/20 text-pink-400 border-pink-500/30",
+                                      ? roleBadgeClass("pending")
+                                      : roleBadgeClass("child"),
                                   )}
                                 >
                                   {isPending ? "Pending" : "Child"}
@@ -839,7 +840,7 @@ export function TeamMembersSection({
                             >
                               <CardContent className="p-3.5 flex items-center gap-3">
                                 <Avatar className="h-9 w-9 shrink-0">
-                                  <AvatarFallback className="bg-orange-500/20 text-orange-500 text-sm font-semibold">
+                                  <AvatarFallback className="bg-orange-500/20 text-orange-700 dark:text-orange-300 text-sm font-semibold">
                                     {name?.charAt(0)?.toUpperCase() || "?"}
                                   </AvatarFallback>
                                 </Avatar>
@@ -855,7 +856,7 @@ export function TeamMembersSection({
                                 </div>
                                 <Badge
                                   variant="outline"
-                                  className="text-[10px] border px-1.5 py-0 h-4 shrink-0 bg-orange-500/20 text-orange-400 border-orange-500/30"
+                                  className={`text-[10px] border px-1.5 py-0 h-4 shrink-0 ${roleBadgeClass("pending")}`}
                                 >
                                   Pending
                                 </Badge>
@@ -1076,28 +1077,11 @@ export function TeamMembersSection({
                                           parent: "Parent",
                                           basic_user: "Member",
                                         };
-                                      const roleColors: Record<string, string> =
-                                        {
-                                          app_admin:
-                                            "bg-red-500/20 text-red-400 border-red-500/30",
-                                          club_admin:
-                                            "bg-purple-500/20 text-purple-400 border-purple-500/30",
-                                          team_admin:
-                                            "bg-blue-500/20 text-blue-400 border-blue-500/30",
-                                          coach:
-                                            "bg-emerald-500/20 text-emerald-400 border-emerald-500/30",
-                                          player:
-                                            "bg-amber-500/20 text-amber-400 border-amber-500/30",
-                                          parent:
-                                            "bg-pink-500/20 text-pink-400 border-pink-500/30",
-                                          basic_user:
-                                            "bg-muted text-muted-foreground border-border",
-                                        };
                                       return (
                                         <Badge
                                           key={roleItem.id}
                                           variant="outline"
-                                          className={`text-[10px] border px-1.5 py-0 h-4 ${roleColors[roleItem.role] || roleColors.basic_user}`}
+                                          className={`text-[10px] border px-1.5 py-0 h-4 ${roleBadgeClass(roleItem.role)}`}
                                         >
                                           {roleLabels[roleItem.role] ||
                                             "Member"}

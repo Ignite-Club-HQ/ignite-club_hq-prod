@@ -43,9 +43,9 @@ function ActionRow({ icon: Icon, title, subtitle, accent, locked, onClick }: Act
         className={cn(
           "h-12 w-12 shrink-0 rounded-2xl flex items-center justify-center relative",
           accent === "primary" && "bg-primary/15 text-primary",
-          accent === "violet" && "bg-violet-500/15 text-violet-400",
-          accent === "amber" && "bg-amber-500/15 text-amber-400",
-          accent === "sky" && "bg-sky-500/15 text-sky-400"
+          accent === "violet" && "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+          accent === "amber" && "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+          accent === "sky" && "bg-sky-500/15 text-sky-700 dark:text-sky-300"
         )}
       >
         <Icon className="h-6 w-6" />
