@@ -50,6 +50,7 @@ export interface MessagesInboxSectionsModel {
     total: number;
     completed: number;
     pending: readonly { id: string; label: string }[];
+    updating: readonly { id: string; label: string }[];
     failed: readonly { id: string; label: string }[];
     checkingAccess: boolean;
   };
@@ -123,7 +124,7 @@ export function MessagesInboxSections({
   const nativeAdsConfigured = !!privacy && hasAdMobPlacement(privacy.config, "messages");
   const [nativeContainer, setNativeContainer] = useState<HTMLDivElement | null>(null);
   const hasSearch = !!searchQuery.trim();
-  const initialPending = !!loadingStatus && (loadingStatus.checkingAccess || loadingStatus.pending.length > 0);
+  const initialPending = !!loadingStatus && (loadingStatus.checkingAccess || loadingStatus.pending.length > 0 || loadingStatus.updating.length > 0);
   const ready = !showSkeletonLoading && !hasSearch && !initialPending;
   const visibleConversations = unreadItems.length + visibleRecent.length;
   const moveCarouselIntoInbox = ready && visibleConversations > CAROUSEL_AFTER_CONVERSATIONS;
@@ -158,10 +159,10 @@ export function MessagesInboxSections({
           <div role="status" aria-live="polite" className="space-y-1">
             <div className="flex items-center justify-between gap-2 text-sm font-medium">
               <span>{loadingStatus.stage}</span>
-              {!loadingStatus.checkingAccess && <span className="text-xs text-muted-foreground">{loadingStatus.completed} of {loadingStatus.total} ready</span>}
+              {!loadingStatus.checkingAccess && <span className="text-xs text-muted-foreground">{loadingStatus.completed} of {loadingStatus.total} available</span>}
             </div>
             {!loadingStatus.checkingAccess && (
-              <div role="progressbar" aria-label="Conversation categories loaded" aria-valuemin={0} aria-valuemax={loadingStatus.total} aria-valuenow={loadingStatus.completed}
+              <div role="progressbar" aria-label="Conversation categories available" aria-valuemin={0} aria-valuemax={loadingStatus.total} aria-valuenow={loadingStatus.completed}
                 className="h-1.5 rounded-full bg-muted overflow-hidden">
                 <div className="h-full rounded-full bg-primary transition-[width] duration-300 motion-reduce:transition-none"
                   style={{ width: `${loadingStatus.completed / loadingStatus.total * 100}%` }} />
@@ -169,6 +170,9 @@ export function MessagesInboxSections({
             )}
             {loadingStatus.pending.length > 0 && (
               <p className="text-xs text-muted-foreground">Still loading: {loadingStatus.pending.map(source => source.label).join(", ")}</p>
+            )}
+            {loadingStatus.updating.length > 0 && (
+              <p className="text-xs text-muted-foreground">Updating: {loadingStatus.updating.map(source => source.label).join(", ")}</p>
             )}
           </div>
           {loadingStatus.failed.map(source => (
