@@ -48,6 +48,20 @@ describe('ICP event captain loading', () => {
     expect(m.season).not.toHaveBeenCalled();
     expect(m.oldRead).not.toHaveBeenCalled();
   });
+  it('keeps the card quiet and blocks replacement until the match read is confirmed', async () => {
+    let finishMatch!: (rows: any[]) => void;
+    m.match.mockImplementation(() => new Promise(resolve => { finishMatch = resolve; }));
+    m.season.mockImplementation(() => new Promise(() => {}));
+    const view = mount();
+    expect(view.getByRole('status', { name: 'Loading captain assignment' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Assign Captain' })).toBeNull();
+    expect(view.container.querySelector('.animate-spin')).toBeNull();
+    await waitFor(() => expect(m.match).toHaveBeenCalledTimes(1));
+    await act(async () => { finishMatch([]); });
+    expect(await view.findByRole('button', { name: 'Assign Captain' })).toBeEnabled();
+    expect(view.getByRole('status', { name: 'Loading season captain' })).toBeTruthy();
+    expect(view.container.querySelector('.animate-spin')).toBeNull();
+  });
   it('hydrates a season captain independently through ICP', async () => {
     m.season.mockResolvedValue([{ user: { toText: () => 'sam' } }]);
     m.profiles.mockResolvedValue(new Map([['sam', { display_name: 'Sam', avatar_url: null }]]));
