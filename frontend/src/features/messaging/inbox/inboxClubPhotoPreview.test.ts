@@ -11,7 +11,7 @@ vi.mock("@/live/authBackendMode", () => ({
   readAuthChoice: () => "icp",
 }));
 vi.mock("@/live/internetIdentityAuth", () => ({
-  getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "sender" }) }),
+  getCurrentInternetIdentity: async () => ({ getPrincipal: () => ({ toText: () => "me" }) }),
 }));
 vi.mock("@/live/targetRegistry", () => ({ getActiveIcpTarget: () => ({}) }));
 vi.mock("@/live/features/identityAccessClient", () => ({ listLiveProfilesByIds: mocks.profiles }));
