@@ -15,6 +15,16 @@ export interface AcceptedInvite {
   'invited_user_id' : string,
   'accepted_at_ms' : bigint,
 }
+export interface Access {
+  'member' : boolean,
+  'team_active' : boolean,
+  'premium' : boolean,
+  'subject_member' : boolean,
+  'guardian_recipient' : [] | [Principal],
+  'guardian' : boolean,
+  'roles' : Array<[string, [] | [string]]>,
+  'team_member' : boolean,
+}
 export interface Account {
   'id' : string,
   'legacy_subject' : Principal,
@@ -42,6 +52,12 @@ export interface Acl {
   'children' : Array<Child>,
   'exclusions' : Array<Exclusion>,
   'roles' : Array<RoleGrant>,
+}
+export interface Alert {
+  'key' : string,
+  'sealed' : Array<Sealed>,
+  'players' : [] | [Array<Players>],
+  'due_ms' : bigint,
 }
 export type Authority = { 'NoName' : null } |
   { 'Existing' : { 'subject' : Principal, 'sink' : Principal } } |
@@ -384,6 +400,11 @@ export interface Main {
     { 'Ok' : ClubJoinRequest } |
       { 'Err' : string }
   >,
+  'approve_club_registration' : ActorMethod<
+    [Principal, string, string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'approve_role_request' : ActorMethod<
     [string],
     { 'Ok' : RoleRequest } |
@@ -439,6 +460,7 @@ export interface Main {
     { 'Ok' : bigint } |
       { 'Err' : string }
   >,
+  'check_club_registration' : ActorMethod<[string], string>,
   'check_team_name_unique' : ActorMethod<
     [string, string],
     { 'Ok' : boolean } |
@@ -661,7 +683,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'erase_my_membership' : ActorMethod<[], { 'Ok' : null } | { 'Err' : string }>,
-  'execute' : ActorMethod<[string], Result__3>,
+  'execute' : ActorMethod<[string], Result__4>,
   'export_account_claims' : ActorMethod<
     [string, bigint, bigint],
     { 'Ok' : Array<Claimed> } |
@@ -1016,6 +1038,21 @@ export interface Main {
     { 'Ok' : Array<ClubJoinRequest> } |
       { 'Err' : string }
   >,
+  'list_club_registration_approvals' : ActorMethod<
+    [],
+    {
+        'Ok' : Array<
+          {
+            'country' : string,
+            'at_ms' : bigint,
+            'note' : string,
+            'approved_by' : Principal,
+            'account' : Principal,
+          }
+        >
+      } |
+      { 'Err' : string }
+  >,
   'list_club_terms' : ActorMethod<
     [string],
     { 'Ok' : Array<ClubTerm> } |
@@ -1024,6 +1061,31 @@ export interface Main {
   'list_clubs' : ActorMethod<
     [[] | [string], number],
     { 'Ok' : Array<ClubProfile> } |
+      { 'Err' : string }
+  >,
+  'list_country_availability' : ActorMethod<
+    [],
+    {
+      'default_available' : Array<string>,
+      'overrides' : Array<[string, string]>,
+      'default_status' : string,
+    }
+  >,
+  'list_country_availability_audit' : ActorMethod<
+    [],
+    {
+        'Ok' : Array<
+          {
+            'action' : string,
+            'actor' : Principal,
+            'country' : string,
+            'after' : string,
+            'at_ms' : bigint,
+            'subject' : string,
+            'before' : string,
+          }
+        >
+      } |
       { 'Err' : string }
   >,
   'list_links' : ActorMethod<
@@ -1235,7 +1297,7 @@ export interface Main {
       { 'Err' : string }
   >,
   'mutate' : ActorMethod<
-    [Request__2],
+    [Request__3],
     { 'Ok' : Mutation } |
       { 'Err' : string }
   >,
@@ -1250,7 +1312,7 @@ export interface Main {
    * / Used by the upgrade workflow to confirm the link before release.
    */
   'pii_canister_status' : ActorMethod<[], [] | [Principal]>,
-  'plan_versioned_club_audience' : ActorMethod<[Scope], Result__2_2>,
+  'plan_versioned_club_audience' : ActorMethod<[Scope__1], Result__3_2>,
   'prepare_account_removal' : ActorMethod<
     [Request__1],
     { 'Ok' : null } |
@@ -1276,8 +1338,8 @@ export interface Main {
       { 'Err' : string }
   >,
   'publish_versioned_club_audience' : ActorMethod<
-    [Scope, bigint, Array<Submission>],
-    Result__2_1
+    [Scope__1, bigint, Array<Submission>],
+    Result__3_1
   >,
   'purge_club_snapshot' : ActorMethod<
     [string],
@@ -1299,7 +1361,7 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
-  'read_account_execute' : ActorMethod<[string], Result__3>,
+  'read_account_execute' : ActorMethod<[string], Result__4>,
   'read_account_find_pending_invite_by_email_hash' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [PendingInviteEmailHash] } |
@@ -1752,6 +1814,10 @@ export interface Main {
   'read_has_club_membership' : ActorMethod<[Principal, string], boolean>,
   'read_has_club_staff_role' : ActorMethod<[Principal, string], boolean>,
   'read_has_pii_audience' : ActorMethod<[Principal, string, string], boolean>,
+  'read_managed_chat_membership' : ActorMethod<
+    [Principal, string, [] | [string]],
+    [] | [{ 'canonical' : boolean, 'staff' : Array<string> }]
+  >,
   'read_media_quota_store_registry' : ActorMethod<
     [],
     { 'Ok' : { 'stores' : Array<Principal>, 'active' : boolean } } |
@@ -1801,6 +1867,16 @@ export interface Main {
       } |
       { 'Err' : string }
   >,
+  'read_pitch_notice_flags' : ActorMethod<
+    [string, string],
+    [] | [
+      { 'subs_manager' : boolean, 'coach' : boolean, 'team_admin' : boolean }
+    ]
+  >,
+  'read_pitch_sub_push_recipient' : ActorMethod<
+    [Principal, Scope, string],
+    boolean
+  >,
   'read_private_name_cleanup_pending' : ActorMethod<
     [],
     { 'Ok' : Array<Intent> } |
@@ -1821,6 +1897,7 @@ export interface Main {
     { 'Ok' : Receipt__1 } |
       { 'Err' : string }
   >,
+  'read_pro_dm_entitlement' : ActorMethod<[Principal, Principal], boolean>,
   'read_profile_candidates' : ActorMethod<
     [string, [] | [Cursor]],
     { 'Ok' : Page } |
@@ -1851,6 +1928,14 @@ export interface Main {
     { 'Ok' : { 'stores' : Array<Principal>, 'active' : boolean } } |
       { 'Err' : string }
   >,
+  'read_reward_access' : ActorMethod<
+    [Principal, string, Subject, [] | [string]],
+    [] | [Access]
+  >,
+  'read_reward_child_access_batch' : ActorMethod<
+    [Principal, string, Array<string>, [] | [string]],
+    [] | [Array<[string, boolean]>]
+  >,
   'read_season_club' : ActorMethod<
     [string],
     { 'Ok' : [] | [string] } |
@@ -1866,7 +1951,7 @@ export interface Main {
     [] | [Array<Principal>]
   >,
   'read_vault_erasure_scope' : ActorMethod<[string, [] | [string]], boolean>,
-  'read_versioned_club_audience' : ActorMethod<[Scope, bigint], Result__2>,
+  'read_versioned_club_audience' : ActorMethod<[Scope__1, bigint], Result__3>,
   'reconcile_competition_broadcast' : ActorMethod<
     [string, string],
     { 'Ok' : [] | [number] } |
@@ -1919,6 +2004,11 @@ export interface Main {
   'register_account_claims' : ActorMethod<
     [string, Array<Registration>],
     { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
+  'register_club' : ActorMethod<
+    [string, string, string, [] | [string], [] | [string], string],
+    { 'Ok' : ClubProfile } |
       { 'Err' : string }
   >,
   'register_media_quota_store' : ActorMethod<
@@ -1986,6 +2076,10 @@ export interface Main {
     [Array<string>, string, string, string, string, string],
     { 'Ok' : number } |
       { 'Err' : string }
+  >,
+  'relay_pitch_sub_push' : ActorMethod<
+    [Principal, Scope, Array<string>, Request__2],
+    Result__2
   >,
   'remove_member' : ActorMethod<
     [string, Principal],
@@ -2081,6 +2175,11 @@ export interface Main {
   'retire_retained_media_records' : ActorMethod<
     [string],
     { 'Ok' : { 'cursor' : string, 'removed' : bigint } } |
+      { 'Err' : string }
+  >,
+  'revoke_club_registration_approval' : ActorMethod<
+    [Principal, string],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   'revoke_identity' : ActorMethod<
@@ -2308,6 +2407,11 @@ export interface Main {
   >,
   'set_competition_domain_canister' : ActorMethod<
     [Principal],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'set_country_availability' : ActorMethod<
+    [string, string],
     { 'Ok' : null } |
       { 'Err' : string }
   >,
@@ -2680,6 +2784,7 @@ export interface Plan {
   'recipients' : Array<Principal>,
   'current' : [] | [bigint],
 }
+export interface Players { 'on' : string, 'off' : string }
 export interface ProfileTeamHistoryEntry {
   'season_start_date' : string,
   'season_id' : string,
@@ -2744,6 +2849,9 @@ export interface RemovedMember {
   'removed_at_ms' : bigint,
   'removed_by' : Principal,
 }
+export type Reply = { 'Queued' : bigint } |
+  { 'Targets' : Array<Target> } |
+  { 'Scheduled' : bigint };
 export interface Request {
   'inventory_digest' : Uint8Array,
   'generation' : bigint,
@@ -2755,7 +2863,11 @@ export interface Request__1 {
   'subjects' : Array<Principal>,
   'generation' : bigint,
 }
-export interface Request__2 {
+export type Request__2 = { 'Targets' : null } |
+  { 'Schedule' : Array<Alert> } |
+  { 'Queue' : Alert } |
+  { 'Previews' : Array<Alert> };
+export interface Request__3 {
   'request_id' : string,
   'club' : string,
   'operation' : Operation__1,
@@ -2776,13 +2888,15 @@ export type Result = { 'Ok' : Reservation } |
   { 'Err' : string };
 export type Result__1 = { 'Ok' : Operation } |
   { 'Err' : string };
-export type Result__2 = { 'Ok' : [] | [Personal] } |
+export type Result__2 = { 'Ok' : Reply } |
   { 'Err' : string };
-export type Result__2_1 = { 'Ok' : Personal } |
+export type Result__3 = { 'Ok' : [] | [Personal] } |
   { 'Err' : string };
-export type Result__2_2 = { 'Ok' : Plan } |
+export type Result__3_1 = { 'Ok' : Personal } |
   { 'Err' : string };
-export interface Result__3 { 'hasMore' : boolean, 'rows' : Array<Row> }
+export type Result__3_2 = { 'Ok' : Plan } |
+  { 'Err' : string };
+export interface Result__4 { 'hasMore' : boolean, 'rows' : Array<Row> }
 export interface RoleGrant {
   'club' : [] | [string],
   'role' : string,
@@ -2802,7 +2916,17 @@ export interface RoleRequest {
   'decided_by' : [] | [Principal],
 }
 export type Row = Array<Cell>;
-export interface Scope { 'club' : string, 'kind' : Kind }
+export interface Scope {
+  'club' : string,
+  'event' : [] | [string],
+  'board' : string,
+}
+export interface Scope__1 { 'club' : string, 'kind' : Kind }
+export interface Sealed {
+  'public_key' : string,
+  'recipient' : string,
+  'payload' : string,
+}
 export interface Season {
   'id' : string,
   'status' : string,
@@ -2854,9 +2978,16 @@ export interface State {
   'roles' : Array<AccountRole>,
   'next_challenge' : bigint,
 }
+export type Subject = { 'User' : string } |
+  { 'Child' : string };
 export interface Submission {
   'ciphertext' : Uint8Array,
   'recipient' : Principal,
+}
+export interface Target {
+  'public_key' : string,
+  'recipient' : string,
+  'auth_secret' : string,
 }
 export interface Team { 'id' : string, 'club' : string }
 export interface TeamCaptain { 'user' : Principal, 'team_id' : string }

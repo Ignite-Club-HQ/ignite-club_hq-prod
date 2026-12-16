@@ -400,6 +400,11 @@ export interface Main {
     { 'Ok' : ClubJoinRequest } |
       { 'Err' : string }
   >,
+  'approve_club_registration' : ActorMethod<
+    [Principal, string, string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'approve_role_request' : ActorMethod<
     [string],
     { 'Ok' : RoleRequest } |
@@ -455,6 +460,7 @@ export interface Main {
     { 'Ok' : bigint } |
       { 'Err' : string }
   >,
+  'check_club_registration' : ActorMethod<[string], string>,
   'check_team_name_unique' : ActorMethod<
     [string, string],
     { 'Ok' : boolean } |
@@ -1032,6 +1038,21 @@ export interface Main {
     { 'Ok' : Array<ClubJoinRequest> } |
       { 'Err' : string }
   >,
+  'list_club_registration_approvals' : ActorMethod<
+    [],
+    {
+        'Ok' : Array<
+          {
+            'country' : string,
+            'at_ms' : bigint,
+            'note' : string,
+            'approved_by' : Principal,
+            'account' : Principal,
+          }
+        >
+      } |
+      { 'Err' : string }
+  >,
   'list_club_terms' : ActorMethod<
     [string],
     { 'Ok' : Array<ClubTerm> } |
@@ -1040,6 +1061,31 @@ export interface Main {
   'list_clubs' : ActorMethod<
     [[] | [string], number],
     { 'Ok' : Array<ClubProfile> } |
+      { 'Err' : string }
+  >,
+  'list_country_availability' : ActorMethod<
+    [],
+    {
+      'default_available' : Array<string>,
+      'overrides' : Array<[string, string]>,
+      'default_status' : string,
+    }
+  >,
+  'list_country_availability_audit' : ActorMethod<
+    [],
+    {
+        'Ok' : Array<
+          {
+            'action' : string,
+            'actor' : Principal,
+            'country' : string,
+            'after' : string,
+            'at_ms' : bigint,
+            'subject' : string,
+            'before' : string,
+          }
+        >
+      } |
       { 'Err' : string }
   >,
   'list_links' : ActorMethod<
@@ -1768,6 +1814,10 @@ export interface Main {
   'read_has_club_membership' : ActorMethod<[Principal, string], boolean>,
   'read_has_club_staff_role' : ActorMethod<[Principal, string], boolean>,
   'read_has_pii_audience' : ActorMethod<[Principal, string, string], boolean>,
+  'read_managed_chat_membership' : ActorMethod<
+    [Principal, string, [] | [string]],
+    [] | [{ 'canonical' : boolean, 'staff' : Array<string> }]
+  >,
   'read_media_quota_store_registry' : ActorMethod<
     [],
     { 'Ok' : { 'stores' : Array<Principal>, 'active' : boolean } } |
@@ -1896,7 +1946,6 @@ export interface Main {
     { 'Ok' : Array<ClubTeam> } |
       { 'Err' : string }
   >,
-  'read_managed_chat_membership' : ActorMethod<[Principal, string, [] | [string]], [] | [{ canonical: boolean; staff: Array<string> }]>,
   'read_thread_encryption_members' : ActorMethod<
     [string, [] | [string], [] | [Principal], Array<Principal>],
     [] | [Array<Principal>]
@@ -1955,6 +2004,11 @@ export interface Main {
   'register_account_claims' : ActorMethod<
     [string, Array<Registration>],
     { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
+  'register_club' : ActorMethod<
+    [string, string, string, [] | [string], [] | [string], string],
+    { 'Ok' : ClubProfile } |
       { 'Err' : string }
   >,
   'register_media_quota_store' : ActorMethod<
@@ -2121,6 +2175,11 @@ export interface Main {
   'retire_retained_media_records' : ActorMethod<
     [string],
     { 'Ok' : { 'cursor' : string, 'removed' : bigint } } |
+      { 'Err' : string }
+  >,
+  'revoke_club_registration_approval' : ActorMethod<
+    [Principal, string],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   'revoke_identity' : ActorMethod<
@@ -2348,6 +2407,11 @@ export interface Main {
   >,
   'set_competition_domain_canister' : ActorMethod<
     [Principal],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'set_country_availability' : ActorMethod<
+    [string, string],
     { 'Ok' : null } |
       { 'Err' : string }
   >,

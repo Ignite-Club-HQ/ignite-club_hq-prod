@@ -1,7 +1,9 @@
 import { materializePickedFile } from "@/lib/pickedFiles";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { defaultClubHomeCountry } from "@/lib/clubHomeCountry";
+import { ClubCountryStep } from "@/components/club-registration/ClubCountryStep";
+import { useClubCountryGate } from "@/hooks/useClubCountryGate";
+import { clubCreationErrorMessage } from "@/lib/clubCreationError";
 import { useState, useEffect } from "react";
 import { Search, Building2, Plus, MapPin, Loader2, Check, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -74,6 +76,7 @@ export default function FindOrCreateClubWizard({
   const [clubLogoUrl, setClubLogoUrl] = useState("");
   const [clubLogoFile, setClubLogoFile] = useState<File | null>(null);
   const [clubSport, setClubSport] = useState(defaultSport || "");
+  const countryGate = useClubCountryGate();
   const [saving, setSaving] = useState(false);
 
   // Join request
@@ -126,7 +129,7 @@ export default function FindOrCreateClubWizard({
   };
 
   const handleCreateClub = async () => {
-    if (!clubName.trim() || !user) return;
+    if (!clubName.trim() || !user || !countryGate.canRegister) return;
     if (user.app_metadata?.provider !== "icp") { navigate("/clubs/new"); return; }
 
     setSaving(true);
@@ -144,7 +147,7 @@ export default function FindOrCreateClubWizard({
             clubName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || `club-${Date.now()}`,
             clubDescription.trim() || "",
             clubSport || null,
-            defaultClubHomeCountry(),
+            countryGate.country,
           );
           // Logo upload mirrors MonogramLogoGenerator's ICP save path: blob
           // store upload, then write the resulting URL onto the club profile.
@@ -186,8 +189,8 @@ export default function FindOrCreateClubWizard({
     } catch (e) {
       setSaving(false);
       toast({
-        title: "Error",
-        description: e instanceof Error ? e.message : "Failed to create club. Please try again.",
+        title: "We couldn't create your club",
+        description: clubCreationErrorMessage(e),
         variant: "destructive",
       });
     }
@@ -343,10 +346,12 @@ export default function FindOrCreateClubWizard({
                 rows={3}
               />
             </div>
+
+            <ClubCountryStep gate={countryGate} />
           </CardContent>
         </Card>
 
-        <Button className="w-full" size="lg" onClick={handleCreateClub} disabled={saving || !clubName.trim()}>
+        <Button className="w-full" size="lg" onClick={handleCreateClub} disabled={saving || !clubName.trim() || !countryGate.canRegister}>
           {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create Club & Continue"}
         </Button>
       </div>

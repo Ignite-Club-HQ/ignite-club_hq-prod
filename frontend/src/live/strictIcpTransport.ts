@@ -62,6 +62,29 @@ async function externalException(url: URL, method: string, input: RequestInfo | 
       return Object.keys(parsed).length === 1 && typeof value === "string" && value.length > 0 && value.length <= 256;
     } catch { return false; }
   }
+  // Country interest: someone whose country is not open yet has no club data
+  // on either system. One anonymous, fixed-shape write to the interest list;
+  // nothing is read back. Not a data fallback.
+  if (endpoint === "/rest/v1/rpc/register_country_interest") {
+    if (url.search !== "") return false;
+    let anonKey: string;
+    try { anonKey = getActiveSupabaseTarget().anonKey; } catch { return false; }
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    if (headers.get("authorization") !== `Bearer ${anonKey}`) return false;
+    const raw = init?.body ?? (input instanceof Request ? await input.clone().text() : undefined);
+    if (typeof raw !== "string" || raw.length > 1024) return false;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+      const body = parsed as Record<string, unknown>;
+      const keys = ["_email", "_name", "_country", "_account_ref"];
+      const optionalText = (value: unknown, max: number) => value === null || (typeof value === "string" && value.length <= max);
+      return Object.keys(body).length === keys.length && keys.every(key => Object.prototype.hasOwnProperty.call(body, key))
+        && typeof body._email === "string" && body._email.length >= 3 && body._email.length <= 254
+        && typeof body._country === "string" && /^[A-Z]{2}$/.test(body._country)
+        && optionalText(body._name, 80) && optionalText(body._account_ref, 80);
+    } catch { return false; }
+  }
    if (endpoint !== "/functions/v1/verify-iap-receipt-icp" && endpoint !== "/functions/v1/send-welcome-email-icp" && endpoint !== "/functions/v1/send-feedback-email") return false;
   let body: Record<string, unknown>;
   try {

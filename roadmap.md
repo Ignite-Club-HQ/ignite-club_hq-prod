@@ -1004,3 +1004,10 @@ reinstalls, no safeguard work below. Groups stay closed until Paul says "open gr
 - [x] Add regression coverage proving Paul's existing workflow is unchanged and the publisher receives no club or messaging grants.
 - [x] Validate locally: 34 focused access/workflow checks, script syntax, exact canister inventory and YAML parsing passed.
 - [ ] Merge and PROD workflow execution remain held by Paul. First live admission also requires the existing website seed as the production environment's ICP_AD_PUBLISHER_SEED secret.
+
+## Country availability for new club registration
+- [x] Backend: club_domain keeps country statuses (Australia available, others coming soon by default), refuses clubs in closed countries at creation, records the country with the club, supports per-account approvals and an audit trail.
+- [x] App: confirmed country step on club, association and onboarding registration; friendly unavailable notice with interest form; admin Country Availability screen.
+- [x] Interest list in the email system's database (Paul approved, 17 Dec 2026), anonymous write only.
+- [ ] Signed-in acceptance on DEV after the next backend update: needs a secure sign-in session and app-admin account, unavailable in this sandbox.
+- [ ] PROD: held for Paul's release approval; the email system's refusal of new clubs was confirmed on DEV only.

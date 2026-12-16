@@ -1,5 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { defaultClubHomeCountry } from "@/lib/clubHomeCountry";
+import { ClubCountryStep } from "@/components/club-registration/ClubCountryStep";
+import { useClubCountryGate } from "@/hooks/useClubCountryGate";
+import { clubCreationErrorMessage } from "@/lib/clubCreationError";
 import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, Info } from "lucide-react";
@@ -25,12 +28,13 @@ export default function CreateAssociationPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [saving, setSaving] = useState(false);
+  const countryGate = useClubCountryGate();
   const [nameFocused, setNameFocused] = useState(false);
   const [descFocused, setDescFocused] = useState(false);
   const descRef = useRef<HTMLTextAreaElement>(null);
 
   const submit = async () => {
-    if (!name.trim() || !user) return;
+    if (!name.trim() || !user || !countryGate.canRegister) return;
     setSaving(true);
     try {
       const newClubId = crypto.randomUUID();
@@ -43,6 +47,8 @@ export default function CreateAssociationPage() {
             name.trim(),
             slugifyClubName(name.trim()) || `association-${Date.now()}`,
             description.trim() || "",
+            null,
+            countryGate.country,
           );
 
           await setLiveClubKind(ctx, profile.id, "association");
@@ -81,7 +87,7 @@ export default function CreateAssociationPage() {
       navigate(`/associations/${clubId}`);
     } catch (error: any) {
       setSaving(false);
-      toast({ title: "Could not create association", description: error?.message, variant: "destructive" });
+      toast({ title: "Could not create association", description: clubCreationErrorMessage(error), variant: "destructive" });
     }
   };
 
@@ -181,10 +187,12 @@ export default function CreateAssociationPage() {
                 </label>
               </div>
 
+              <ClubCountryStep gate={countryGate} organisation="association" />
+
               {/* Submit button */}
               <Button
                 onClick={submit}
-                disabled={!name.trim() || saving}
+                disabled={!name.trim() || saving || !countryGate.canRegister}
                 className="w-full h-14 text-base font-semibold rounded-xl active:scale-[0.97] transition-transform"
               >
                 {saving ? (

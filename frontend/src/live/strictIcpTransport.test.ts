@@ -33,6 +33,17 @@ describe("strict ICP fallback boundary", () => {
   it("names the blocked database function so reports show what tried to run", async () => {
     await expect(assertStrictIcpRequest(`${host}/rest/v1/rpc/cleanup_fcm_token_for_user`, { method: "POST" })).rejects.toThrow("data rpc cleanup_fcm_token_for_user");
   });
+  it("admits only the anonymous, fixed-shape country interest write", async () => {
+    const url = `${host}/rest/v1/rpc/register_country_interest`;
+    const body = { _email: "coach@example.org", _name: null, _country: "NZ", _account_ref: null };
+    const anonPost = (value: unknown, key = "public-key") => ({ method: "POST", headers: { Authorization: `Bearer ${key}` }, body: JSON.stringify(value) });
+    await expect(assertStrictIcpRequest(url, anonPost(body))).resolves.toBeUndefined();
+    await expect(assertStrictIcpRequest(url, anonPost(body, "member-session"))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(url, anonPost({ ...body, _country: "New Zealand" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(url, anonPost({ ...body, club_id: "x" }))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(`${url}?select=*`, anonPost(body))).rejects.toThrow("blocked");
+    await expect(assertStrictIcpRequest(`${host}/rest/v1/country_interest_registrations`)).rejects.toThrow("blocked");
+  });
   it("blocks configured custom Supabase targets", async () => {
     await expect(assertStrictIcpRequest("https://custom.example.org/rest/v1/teams")).rejects.toThrow("data teams");
   });

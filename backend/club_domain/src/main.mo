@@ -35,6 +35,7 @@ import Time "mo:core/Time";
 import Timer "mo:core/Timer";
 import Types "types";
 import HomeBannerPolicy "lib/homeBannerPolicy";
+import CountryAvailabilityPolicy "lib/countryAvailabilityPolicy";
 import AccountErasure "accountErasure";
 import AccountClaims "accountClaims";
 import AccountUnlinkFence "accountUnlinkFence";
@@ -497,6 +498,18 @@ persistent actor class Main(governorInit : Principal) = this {
   // migration, never a toggle). Kept out of ClubProfile so the record type
   // — and every migration mentioning it — stays stable.
   var clubHomeCountries : [(Text, Text)];
+
+  // Country availability for NEW club registration only (existing clubs,
+  // members, invitations and sign-in never consult it). Overrides of the
+  // built-in default (Australia available, everywhere else coming soon), so
+  // an empty list is a valid, enforced configuration. Statuses: available,
+  // pilot_only, coming_soon, unavailable. App admins change it at runtime;
+  // every change is appended to the audit trail.
+  var countryAvailability : [(Text, Text)];
+  var countryAvailabilityAudit : [(Text, Text, Text, Text, Text, Principal, Nat64)];
+  // Accounts an app admin has approved to register clubs in a country that
+  // is not openly available (pilot or exceptional registrations).
+  var clubRegistrationApprovals : [(Principal, Text, Text, Principal, Nat64)];
 
 
 
@@ -3618,8 +3631,8 @@ persistent actor class Main(governorInit : Principal) = this {
     "- Read `identity_access.whoami()` first. For a new principal, get approval and call `identity_access.register_account()` as that user, never as an app admin. Check `get_profile` and `my_terms_acceptance`; missing either means onboarding is incomplete. Do not claim consent for the user.\n" #
     "- Finish protected display names in the Ignite app; raw `set_profile` may be denied. Recheck afterwards.\n" #
     "- Deleting: `soft_delete_club`/`soft_delete_team` (undo with `restore_club`/`restore_team`) need the user's explicit request for that named club/team. NEVER call `delete_club_permanent`/`delete_team_permanent` unless the signed-in user personally typed the exact name here after being told it cannot be undone; pass it as `confirm_name`. Only soft-deleted records qualify.\n" #
-    "- Before creating a club, check for an existing organisation and get confirmation. A club is provisioned only when group placement is active for it: after sign-in and `identity_access.whoami()`, call `shard_router.place_my_new_club(uuid, target_alias)` with a fresh UUID; on #Err STOP: new clubs are closed. Find that group's club_domain via `shard_router.read_public_group_targets` and call `create_club(id,name,slug,description,sport)`, `set_club_home_country(id, ISO2)` and `set_club_general_settings` ONLY there; the creator gets `club_admin`. Never fall back to an unverified shared canister. Verify via OQL; report club, team and group ids. Retry with the SAME UUID; on \"Club already exists\" verify instead.\n" #
-    "- The app's club setup also records home country, settings, optional logo and default conversations; a bare `create_club` call does not finish these. Refer the user to Ignite to complete setup if the agent cannot verify each step.\n" #
+    "- Before creating a club, check for an existing organisation and get confirmation. A club is provisioned only when group placement is active for it: after sign-in and `identity_access.whoami()`, call `shard_router.place_my_new_club(uuid, target_alias)` with a fresh UUID; on #Err STOP: new clubs are closed. Find that group's club_domain via `shard_router.read_public_group_targets` and call `register_club(id,name,slug,description,sport,ISO2)` (the club's real country; an #Err saying registration is not open there is final: STOP, never substitute another country) and `set_club_general_settings` ONLY there; the creator gets `club_admin`. Never fall back to an unverified shared canister. Verify via OQL; report club, team and group ids. Retry with the SAME UUID; on \"Club already exists\" verify instead.\n" #
+    "- The app's club setup also records home country, settings, optional logo and default conversations; a bare `register_club` call does not finish these. Refer the user to Ignite to complete setup if the agent cannot verify each step.\n" #
     "- `save_team(ClubTeam)` takes the full Candid record and needs team-create permission; confirm first, respect team limits, then verify. `club_id = \"\"` creates a creator-owned personal team (`list_my_personal_teams()`).\n" #
     "- Required ClubTeam fields: id, club_id, name (text); archived, is_active, is_shell, playhq_auto_create_events (bool). Optional (null if unused) text: age_group, description, division, folder_id, gender, logo_url, playhq_competition_id, playhq_team_id, shell_claim_token, shell_contact_email, shell_contact_name, team_type; nat64: deleted_at_ms, shell_claimed_at_ms; principal: shell_claimed_by, shell_invited_by.\n" #
     "- ICP MCP refuses raw Candid reads on an OQL canister. Verify clubs/teams through the caller-scoped `clubs` or `teams` OQL entity, filtering on id, NOT a raw `get_team()` query. Candid updates still work.\\n" #
@@ -6967,7 +6980,10 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // ---- Club creation + club join requests ----
 
-  public shared ({ caller }) func create_club(id : Text, name : Text, slug : Text, description : ?Text, sport : ?Text) : async { #Ok : Types.ClubProfile; #Err : Text } {
+  // Every club is created with a home country that is open for registration
+  // (or that the caller is approved for). The country is recorded with the
+  // club in the same step, so it cannot be chosen after the check.
+  func createClubInCountry(caller : Principal, id : Text, name : Text, slug : Text, description : ?Text, sport : ?Text, country : Text) : async* { #Ok : Types.ClubProfile; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
@@ -6977,6 +6993,7 @@ persistent actor class Main(governorInit : Principal) = this {
     auth(caller);
     if (id == "" or id.size() > 128) return #Err("Invalid club id");
     if (name == "" or name.size() > 160) return #Err("Invalid club name");
+    switch (clubRegistrationRefusal(caller, country)) { case (?reason) return #Err(reason); case null {} };
     if (profiles.any(func(p) = p.id == id)) return #Err("Club already exists");
     if (not (await creatorPlacementAllowed(caller, id))) return #Err("Original creator placement required");
     auth(caller);
@@ -6986,6 +7003,8 @@ persistent actor class Main(governorInit : Principal) = this {
     // The router call can interleave creation/removal; recheck before publish.
     auth(caller);
     if (removalReceiver.denied(caller) or profiles.any(func(p) = p.id == id)) return #Err("Club creation changed during reservation");
+    // Availability or an approval can change while placement is checked.
+    switch (clubRegistrationRefusal(caller, country)) { case (?reason) return #Err(reason); case null {} };
     let profile : Types.ClubProfile = {
       id; name; slug; description; sport;
       created_at_ms = nowMs();
@@ -6998,6 +7017,7 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     bumpMembershipDiscovery();
     profiles := profiles.concat([profile]);
+    clubHomeCountries := clubHomeCountries.filter(func(entry) = entry.0 != id).concat([(id, country)]);
     bumpMembershipDiscovery();
     acl := { acl with roles = acl.roles.concat([{ user = caller; role = "club_admin"; club = ?id; team = null }]) };
     accountRoles := accountRoles.concat([{ account_id = accountIdFor(caller); club = ?id; role = "club_admin"; team = null }]);
@@ -7008,6 +7028,103 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  // Older app versions cannot name a country. Their clubs are registered in
+  // the original launch country and stay there: set_club_home_country is
+  // set-once, so this path can never open a club in a closed country.
+  public shared ({ caller }) func create_club(id : Text, name : Text, slug : Text, description : ?Text, sport : ?Text) : async { #Ok : Types.ClubProfile; #Err : Text } {
+    await* createClubInCountry(caller, id, name, slug, description, sport, CountryAvailabilityPolicy.legacyClubCountry)
+  };
+
+  public shared ({ caller }) func register_club(id : Text, name : Text, slug : Text, description : ?Text, sport : ?Text, home_country : Text) : async { #Ok : Types.ClubProfile; #Err : Text } {
+    await* createClubInCountry(caller, id, name, slug, description, sport, home_country)
+  };
+
+  // ---- Country availability for new club registration ----
+
+  transient let countryAuditCap : Nat = 2_000;
+  transient let registrationApprovalCap : Nat = 2_000;
+
+  func validCountryCode(country : Text) : Bool { CountryAvailabilityPolicy.validCountryCode(country) };
+  func validCountryStatus(status : Text) : Bool { CountryAvailabilityPolicy.validStatus(status) };
+  func countryStatus(country : Text) : Text { CountryAvailabilityPolicy.status(countryAvailability, country) };
+
+  func hasRegistrationApproval(caller : Principal, country : Text) : Bool {
+    clubRegistrationApprovals.any(func(a) = a.1 == country and ownsMembershipPrincipal(caller, a.0))
+  };
+
+  // "allowed" | "approved" | "invalid" | the blocking status.
+  func clubRegistrationDecision(caller : Principal, country : Text) : Text {
+    CountryAvailabilityPolicy.decision(countryAvailability, country, isGovernor(caller) or isAppAdmin(caller), hasRegistrationApproval(caller, country))
+  };
+
+  func clubRegistrationRefusal(caller : Principal, country : Text) : ?Text {
+    CountryAvailabilityPolicy.refusal(clubRegistrationDecision(caller, country))
+  };
+
+  func recordCountryAudit(action : Text, country : Text, before : Text, after : Text, subject : Text, actor_ : Principal) {
+    let next = countryAvailabilityAudit.concat([(action, country, before, after, subject, actor_, nowMs())]);
+    countryAvailabilityAudit := if (next.size() > countryAuditCap) Array.sliceToArray(next, next.size() - countryAuditCap : Int, next.size()) else next;
+  };
+
+  // Public: which countries are open is not sensitive, and the registration
+  // form needs it before any club exists.
+  public query func list_country_availability() : async { overrides : [(Text, Text)]; default_status : Text; default_available : [Text] } {
+    { overrides = countryAvailability; default_status = CountryAvailabilityPolicy.defaultStatus; default_available = [CountryAvailabilityPolicy.defaultAvailableCountry] }
+  };
+
+  // The caller's own answer for one country, including any approval. An
+  // update call so account links are read with consensus.
+  public shared ({ caller }) func check_club_registration(country : Text) : async Text {
+    auth(caller);
+    clubRegistrationDecision(caller, country)
+  };
+
+  public shared ({ caller }) func set_country_availability(country : Text, status : Text) : async { #Ok; #Err : Text } {
+    await admitAccount(caller);
+    if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
+    if (not validCountryCode(country)) return #Err("Invalid country code");
+    if (not validCountryStatus(status)) return #Err("Invalid status");
+    let before = countryStatus(country);
+    if (before == status) return #Ok;
+    countryAvailability := countryAvailability.filter(func(entry) = entry.0 != country).concat([(country, status)]);
+    recordCountryAudit("status", country, before, status, "", caller);
+    #Ok
+  };
+
+  public shared ({ caller }) func approve_club_registration(account : Principal, country : Text, note : Text) : async { #Ok; #Err : Text } {
+    await admitAccount(caller);
+    if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
+    if (account.isAnonymous()) return #Err("Invalid account");
+    if (not validCountryCode(country)) return #Err("Invalid country code");
+    if (note.size() > 200) return #Err("Note too long");
+    let others = clubRegistrationApprovals.filter(func(a) = not (a.0 == account and a.1 == country));
+    if (others.size() >= registrationApprovalCap) return #Err("Approval list is full; remove old approvals first");
+    clubRegistrationApprovals := others.concat([(account, country, note, caller, nowMs())]);
+    recordCountryAudit("approve", country, "", note, account.toText(), caller);
+    #Ok
+  };
+
+  public shared ({ caller }) func revoke_club_registration_approval(account : Principal, country : Text) : async { #Ok; #Err : Text } {
+    await admitAccount(caller);
+    if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
+    if (not clubRegistrationApprovals.any(func(a) = a.0 == account and a.1 == country)) return #Err("Approval not found");
+    clubRegistrationApprovals := clubRegistrationApprovals.filter(func(a) = not (a.0 == account and a.1 == country));
+    recordCountryAudit("revoke", country, "", "", account.toText(), caller);
+    #Ok
+  };
+
+  public shared ({ caller }) func list_club_registration_approvals() : async { #Ok : [{ account : Principal; country : Text; note : Text; approved_by : Principal; at_ms : Nat64 }]; #Err : Text } {
+    await admitAccount(caller);
+    if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
+    #Ok(clubRegistrationApprovals.map(func(a) = { account = a.0; country = a.1; note = a.2; approved_by = a.3; at_ms = a.4 }))
+  };
+
+  public shared ({ caller }) func list_country_availability_audit() : async { #Ok : [{ action : Text; country : Text; before : Text; after : Text; subject : Text; actor_ : Principal; at_ms : Nat64 }]; #Err : Text } {
+    await admitAccount(caller);
+    if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
+    #Ok(countryAvailabilityAudit.map(func(e) = { action = e.0; country = e.1; before = e.2; after = e.3; subject = e.4; actor_ = e.5; at_ms = e.6 }))
   };
 
   // ---- Club home country (jurisdiction routing metadata) ----
@@ -7037,7 +7154,8 @@ persistent actor class Main(governorInit : Principal) = this {
       if (c < 'A' or c > 'Z') return #Err("Invalid country code");
     };
     switch (homeCountryOf(club_id)) {
-      case (?_) {
+      case (?existing) {
+        if (existing == country) return #Ok;
         if (not isGovernor(caller)) return #Err("Home country already set");
       };
       case null {};
