@@ -22,6 +22,17 @@ function themeToken(name: string, mode: "light" | "dark" = "light") {
   return hsl(Number(match[1]), Number(match[2]), Number(match[3]));
 }
 
+function wordmarkGradient(mode: "light" | "dark") {
+  const selector = mode === "light" ? ".text-gradient-emerald" : ".dark .text-gradient-emerald";
+  const start = css.indexOf(selector);
+  const block = css.slice(start, css.indexOf("}", start));
+  const colours = [...block.matchAll(/hsl\(([\d.]+)\s+([\d.]+)%\s+([\d.]+)%\)/g)].map((match) =>
+    hsl(Number(match[1]), Number(match[2]), Number(match[3])),
+  );
+  expect(colours).toHaveLength(2);
+  return colours;
+}
+
 const white = themeToken("card");
 const lightPage = themeToken("background");
 const darkPage = themeToken("background", "dark");
@@ -61,12 +72,22 @@ describe("default theme contrast", () => {
     expect(contrastRatio(themeToken("input"), lightPage)).toBeGreaterThanOrEqual(MIN_CONTROL_CONTRAST);
   });
 
-  it("preserves the existing dark primary and its strong contrast", () => {
+  it("keeps every light-mode Ignite wordmark gradient stop above 4.5:1", () => {
+    for (const colour of wordmarkGradient("light")) {
+      expect(contrastRatio(colour, lightPage)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
+  });
+
+  it("preserves the existing dark primary, wordmark gradient and strong contrast", () => {
     const action = resolveAccessibleActionColors(themeToken("primary", "dark"), [darkPage, darkCard], "dark");
     expect(action.background).toEqual(themeToken("primary", "dark"));
     expect(contrastRatio(action.background, action.foreground)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
     expect(contrastRatio(action.background, darkPage)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
     expect(contrastRatio(action.background, darkCard)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    expect(wordmarkGradient("dark")).toEqual([hsl(160, 84, 50), hsl(160, 70, 60)]);
+    for (const colour of wordmarkGradient("dark")) {
+      expect(contrastRatio(colour, darkPage)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+    }
   });
 });
 
