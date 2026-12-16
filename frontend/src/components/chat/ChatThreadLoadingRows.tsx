@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { Flame } from "lucide-react";
 import { isDecryptingChatMessages, subscribeChatMessageLoading } from "@/lib/chatMessageLoading";
 import { Button } from "@/components/ui/button";
@@ -15,24 +15,36 @@ export function ChatMessageLoadingStatus({ accountId, conversationId }: ChatMess
     () => isDecryptingChatMessages(accountId, conversationId),
     () => false,
   );
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(true), 160);
-    return () => window.clearTimeout(timer);
-  }, []);
-
+  // The status is part of its skeleton, not an independent timer. When a
+  // cold open hands off to the visual-settle mask, it stays present from the
+  // next render rather than disappearing/restarting for 160 ms.
   return (
-    <div role="status" className="flex h-9 items-center gap-2.5">
-      {visible && (
-        <>
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
-            <Flame className="size-4" />
-          </span>
-          <span className="text-sm font-medium text-foreground">
-            {decrypting ? "Decrypting messages…" : "Loading messages…"}
-          </span>
-        </>
-      )}
+    <div role="status" className="flex h-9 shrink-0 items-center gap-2.5">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground" aria-hidden="true">
+        <Flame className="size-4" />
+      </span>
+      <span className="text-sm font-medium text-foreground">
+        {decrypting ? "Decrypting messages…" : "Loading messages…"}
+      </span>
+    </div>
+  );
+}
+
+/** The layout-settle masks use the same status and lifetime as the read
+ * skeleton. Real message rows can already exist behind this mask; don't
+ * remove the label until the existing reveal gate removes the mask. */
+export function ChatMessageSettlingRows() {
+  const widths = [82, 64, 96, 72, 88, 60, 78];
+  return (
+    <div className="flex flex-1 min-h-0 flex-col gap-3 pt-4">
+      <ChatMessageLoadingStatus />
+      <div aria-hidden="true" className="mt-auto flex min-h-0 flex-col justify-end gap-3 overflow-hidden">
+        {widths.map((width, i) => (
+          <div key={i} className="flex shrink-0" style={{ justifyContent: i % 2 === 0 ? "flex-start" : "flex-end" }}>
+            <div className="h-10 rounded-2xl bg-muted animate-pulse" style={{ width: `${width}%`, maxWidth: "75%" }} />
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
