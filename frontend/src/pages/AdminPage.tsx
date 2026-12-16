@@ -264,6 +264,12 @@ function SupabaseAdminPage() {
             />
             <AdminMenuItem
               icon={Globe2}
+              label="Country Availability"
+              description="Choose where new clubs can register, approve pilots and see interest"
+              onClick={() => navigate("/admin/country-availability")}
+            />
+            <AdminMenuItem
+              icon={Globe2}
               label="Infrastructure / Placement Settings"
               description="ICP canisters, default backend, and per-country eligibility"
               onClick={() => navigate("/admin/placement-settings")}

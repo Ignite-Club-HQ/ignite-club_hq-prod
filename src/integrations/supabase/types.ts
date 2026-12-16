@@ -3568,6 +3568,34 @@ export type Database = {
           },
         ]
       }
+      country_interest_registrations: {
+        Row: {
+          account_ref: string | null
+          contact_name: string | null
+          country_code: string
+          created_at: string
+          email: string
+          id: string
+        }
+        ComputedFields: never
+        Insert: {
+          account_ref?: string | null
+          contact_name?: string | null
+          country_code: string
+          created_at?: string
+          email: string
+          id?: string
+        }
+        Update: {
+          account_ref?: string | null
+          contact_name?: string | null
+          country_code?: string
+          created_at?: string
+          email?: string
+          id?: string
+        }
+        Relationships: []
+      }
       cron_locks: {
         Row: {
           acquired_at: string
@@ -13656,6 +13684,15 @@ export type Database = {
       regenerate_competition_join_token: {
         Args: { p_competition_id: string }
         Returns: string
+      }
+      register_country_interest: {
+        Args: {
+          _account_ref?: string
+          _country: string
+          _email: string
+          _name: string
+        }
+        Returns: boolean
       }
       reject_chat_group_join_request: {
         Args: { _request_id: string }

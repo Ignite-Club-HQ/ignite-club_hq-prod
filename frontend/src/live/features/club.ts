@@ -1064,25 +1064,19 @@ export async function createLiveClub(
   name: string,
   slug: string,
   description: string,
-  sport?: string | null,
-  homeCountry?: string | null,
+  sport: string | null | undefined,
+  homeCountry: string,
 ) {
+  // The club's country is part of creation: the canister refuses a country
+  // that is not open for registration and records it with the club, so it
+  // can never be chosen (or changed) after the check.
+  const country = homeCountry?.trim().toUpperCase();
+  if (!country || !/^[A-Z]{2}$/.test(country)) throw new Error("Choose your club's country before creating it.");
   const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
   const created = await afterMembershipAcknowledgement(unwrapCandid(
-    actor.create_club(id, name, slug, candidOpt(description || null), candidOpt(sport || null)),
+    actor.register_club(id, name, slug, candidOpt(description || null), candidOpt(sport || null), country),
     "Create club",
   ));
-  // Record the club's home country (jurisdiction routing metadata, mirroring
-  // Supabase clubs.home_country). Set-once for admins; the club already
-  // exists if this fails, so log rather than fail the creation.
-  const country = homeCountry?.trim().toUpperCase();
-  if (country && /^[A-Z]{2}$/.test(country)) {
-    try {
-      await unwrapCandid(actor.set_club_home_country(id, country), "Set club home country");
-    } catch (err) {
-      console.warn("[createLiveClub] home country not recorded", err);
-    }
-  }
   syncAvatarClubGrantsBestEffort(ctx);
   await afterConfirmedDevMembershipNameReadiness(ctx,created.id);
   return created;

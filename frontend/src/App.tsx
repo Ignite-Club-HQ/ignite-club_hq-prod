@@ -172,6 +172,7 @@ const PayFeesPage = lazyWithRetry(() => import("./pages/PayFeesPage"));
 const SendUpdateReminderPage = lazyWithRetry(() => import("./pages/SendUpdateReminderPage"));
 const AdminDmAttachmentsPage = lazyWithRetry(() => import("./pages/AdminDmAttachmentsPage"));
 const AdminChatPhotoRemindersPage = lazyWithRetry(() => import("./pages/AdminChatPhotoRemindersPage"));
+const AdminCountryAvailabilityPage = lazyWithRetry(() => import("./pages/AdminCountryAvailabilityPage"));
 const AdminChatVirtDebugPage = lazyWithRetry(() => import("./pages/AdminChatVirtDebugPage"));
 const AdminDeletedChatsPage = lazyWithRetry(() => import("./pages/AdminDeletedChatsPage"));
 const PublishChatPhotosPage = lazyWithRetry(() => import("./pages/PublishChatPhotosPage"));
@@ -709,6 +710,7 @@ const App = () => {
                  <Route path="/admin/send-update-reminder" element={<SendUpdateReminderPage />} />
                 <Route path="/admin/dm-attachments" element={<AdminDmAttachmentsPage />} />
                 <Route path="/admin/chat-photo-reminders" element={<AdminChatPhotoRemindersPage />} />
+                <Route path="/admin/country-availability" element={<AdminCountryAvailabilityPage />} />
                 <Route path="/admin/chat-virt-debug" element={<AdminChatVirtDebugPage />} />
                 <Route path="/admin/deleted-chats" element={<AdminDeletedChatsPage />} />
                   <Route path="/clubs/:clubId/seasons" element={<SeasonsPage />} />
