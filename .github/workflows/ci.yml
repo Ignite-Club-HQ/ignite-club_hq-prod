@@ -119,8 +119,8 @@ jobs:
         run: npx vitest run --config vitest.legacy.config.mjs src/live/groupDispatch.test.ts src/pages/IcpChildrenPage.loading.test.tsx src/live/sharedVetKeyReadParallel.test.ts src/live/piiVetKeys.fresh.test.ts src/live/piiVetKeys.clubNames.test.ts
       - name: Verify DEV invite lookups, authority retry, and Internet Identity handoff
         run: npx vitest run --config vitest.legacy.config.mjs src/live/invitePreview.test.ts src/live/acceptShareableInviteWithRetry.test.ts src/features/membership/createIcpInviteChild.test.ts src/features/membership/verifyIcpChildNameAcrossGroups.test.ts src/pages/JoinTeamPage.icp.test.tsx
-      - name: Verify signed-in principal isolation during session restore
-        run: npx vitest run --config vitest.legacy.config.mjs src/hooks/useAuth.profileSave.test.tsx src/live/identityProfileCache.test.ts src/live/internetIdentitySessionHealth.test.ts
+      - name: Verify signed-in principal isolation during session restore and secure logout
+        run: npx vitest run --config vitest.legacy.config.mjs src/hooks/useAuth.profileSave.test.tsx src/hooks/useAuth.logout.test.tsx src/live/identityProfileCache.test.ts src/live/internetIdentitySessionHealth.test.ts
       - name: Verify encrypted native push previews and old-install fallback
         run: npm run test:single -- src/live/nativeChatPreview.test.ts src/live/icpNativePush.foreground.test.ts src/test/icpPrivatePushTransport.test.ts
       - run: npm run build
