@@ -63,7 +63,7 @@ export function CountryUnavailableNotice({ country, status, config, accountId }:
         </div>
         <div className="space-y-1.5">
           <h2 id="country-unavailable-title" className="text-base font-semibold text-foreground">
-            Ignite isn't in {place} yet
+            {status === "unavailable" ? `Ignite isn't available in ${place}` : `Ignite isn't in ${place} yet`}
           </h2>
           <p className="text-sm text-muted-foreground">{unavailableCountryMessage(config, status)}</p>
         </div>
@@ -86,7 +86,7 @@ export function CountryUnavailableNotice({ country, status, config, accountId }:
         </div>
       )}
 
-      {status !== "unavailable" && (sent ? (
+      {sent ? (
         <div role="status" className="flex items-start gap-2 rounded-lg bg-success/10 p-3">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" aria-hidden="true" />
           <p className="text-sm text-foreground">Thanks — we'll email you when Ignite Club HQ is available in {place}.</p>
@@ -117,7 +117,7 @@ export function CountryUnavailableNotice({ country, status, config, accountId }:
             {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Saving" /> : "Keep me posted"}
           </Button>
         </form>
-      ))}
+      )}
     </section>
   );
 }

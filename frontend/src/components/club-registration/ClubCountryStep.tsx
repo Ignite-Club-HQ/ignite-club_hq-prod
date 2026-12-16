@@ -26,7 +26,7 @@ export function ClubCountryStep({ gate, organisation = "club" }: { gate: ClubCou
     <div className="space-y-3">
       <div className="space-y-2">
         <Label htmlFor="club-country" className="text-sm font-medium">Which country does your {organisation} operate in?</Label>
-        <Select value={gate.country || undefined} onValueChange={gate.setCountry}>
+        <Select value={gate.country} onValueChange={gate.setCountry}>
           <SelectTrigger id="club-country" className="w-full h-12 text-base">
             <SelectValue placeholder="Choose a country" />
           </SelectTrigger>

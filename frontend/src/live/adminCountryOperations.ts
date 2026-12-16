@@ -45,14 +45,9 @@ export type CountryAuditEntry = { action: string; country: string; before: strin
 export async function readAdminCountryAudit(): Promise<CountryAuditEntry[]> {
   const { listLiveCountryAvailabilityAudit } = await features();
   const parts = await Promise.all((await contexts()).map(ctx => listLiveCountryAvailabilityAudit(ctx)));
-  const seen = new Map<string, CountryAuditEntry>();
-  for (const row of parts.flat()) {
-    const entry: CountryAuditEntry = { action: row.action, country: row.country, before: row.before, after: row.after, subject: row.subject, actor: row.actor.toText(), atMs: Number(row.at_ms) };
-    // One admin action is written to each group seconds apart: show it once.
-    const key = [entry.action, entry.country, entry.before, entry.after, entry.subject, entry.actor, Math.round(entry.atMs / 120_000)].join("|");
-    if (!seen.has(key)) seen.set(key, entry);
-  }
-  return [...seen.values()].sort((a, b) => b.atMs - a.atMs);
+  // Preserve every recorded action (including each backend group's entry).
+  return parts.flat().map(row => ({ action: row.action, country: row.country, before: row.before, after: row.after, subject: row.subject, actor: row.actor.toText(), atMs: Number(row.at_ms) }))
+    .sort((a, b) => b.atMs - a.atMs);
 }
 
 export type RegistrationApproval = { account: string; country: string; note: string; approvedBy: string; atMs: number };

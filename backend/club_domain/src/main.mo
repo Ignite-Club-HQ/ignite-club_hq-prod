@@ -1181,6 +1181,7 @@ persistent actor class Main(governorInit : Principal) = this {
     await admitAccount(caller);
     auth(caller);
     if (not isAdmin(caller, profile.id)) return #Err("Club admin required");
+    if (not profiles.any(func(p) = p.id == profile.id)) return #Err("Club not found; use club registration to create one");
     bumpMembershipDiscovery();
     profiles := profiles.filter(func(p) = p.id != profile.id);
     bumpMembershipDiscovery();
@@ -7043,7 +7044,6 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // ---- Country availability for new club registration ----
 
-  transient let countryAuditCap : Nat = 2_000;
   transient let registrationApprovalCap : Nat = 2_000;
 
   func validCountryCode(country : Text) : Bool { CountryAvailabilityPolicy.validCountryCode(country) };
@@ -7064,8 +7064,7 @@ persistent actor class Main(governorInit : Principal) = this {
   };
 
   func recordCountryAudit(action : Text, country : Text, before : Text, after : Text, subject : Text, actor_ : Principal) {
-    let next = countryAvailabilityAudit.concat([(action, country, before, after, subject, actor_, nowMs())]);
-    countryAvailabilityAudit := if (next.size() > countryAuditCap) Array.sliceToArray(next, next.size() - countryAuditCap : Int, next.size()) else next;
+    countryAvailabilityAudit := countryAvailabilityAudit.concat([(action, country, before, after, subject, actor_, nowMs())]);
   };
 
   // Public: which countries are open is not sensitive, and the registration
@@ -7109,7 +7108,7 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func revoke_club_registration_approval(account : Principal, country : Text) : async { #Ok; #Err : Text } {
     await admitAccount(caller);
     if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
-    if (not clubRegistrationApprovals.any(func(a) = a.0 == account and a.1 == country)) return #Err("Approval not found");
+    if (not clubRegistrationApprovals.any(func(a) = a.0 == account and a.1 == country)) return #Ok;
     clubRegistrationApprovals := clubRegistrationApprovals.filter(func(a) = not (a.0 == account and a.1 == country));
     recordCountryAudit("revoke", country, "", "", account.toText(), caller);
     #Ok
@@ -7124,7 +7123,8 @@ persistent actor class Main(governorInit : Principal) = this {
   public shared ({ caller }) func list_country_availability_audit() : async { #Ok : [{ action : Text; country : Text; before : Text; after : Text; subject : Text; actor_ : Principal; at_ms : Nat64 }]; #Err : Text } {
     await admitAccount(caller);
     if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("App admin required");
-    #Ok(countryAvailabilityAudit.map(func(e) = { action = e.0; country = e.1; before = e.2; after = e.3; subject = e.4; actor_ = e.5; at_ms = e.6 }))
+    let offset = if (countryAvailabilityAudit.size() > 200) countryAvailabilityAudit.size() - 200 else 0;
+    #Ok(Array.sliceToArray(countryAvailabilityAudit, offset : Int, countryAvailabilityAudit.size()).map(func(e) = { action = e.0; country = e.1; before = e.2; after = e.3; subject = e.4; actor_ = e.5; at_ms = e.6 }))
   };
 
   // ---- Club home country (jurisdiction routing metadata) ----

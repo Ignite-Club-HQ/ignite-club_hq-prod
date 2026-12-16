@@ -181,6 +181,7 @@ function IcpCreateClubPage() {
   };
 
   const handleSubmit = async () => {
+    if (!countryGate.canRegister) return;
     if (!name.trim()) {
       toast({
         title: "Missing information",

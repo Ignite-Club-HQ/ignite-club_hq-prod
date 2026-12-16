@@ -137,8 +137,8 @@ export default function AdminCountryAvailabilityPage() {
   });
   const removeInterest = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any).from("country_interest_registrations").delete().eq("id", id);
-      if (error) throw error;
+      const { data, error } = await (supabase as any).from("country_interest_registrations").delete().eq("id", id).select("id").single();
+      if (error || !data) throw error ?? new Error("Deletion was not confirmed");
     },
     onSuccess: () => toast.success("Entry removed."),
     onError: (error) => toast.error(failure(error, "The entry wasn't removed. Try again.")),
@@ -263,7 +263,7 @@ export default function AdminCountryAvailabilityPage() {
                     <Select
                       value={row.status}
                       disabled={changeStatus.isPending}
-                      onValueChange={(value) => { if (value !== row.status) changeStatus.mutate({ country: row.code, status: parseCountryStatus(value) }); }}
+                      onValueChange={(value) => { if (value !== row.status || availability.data?.mixed) changeStatus.mutate({ country: row.code, status: parseCountryStatus(value) }); }}
                     >
                       <SelectTrigger aria-label={`Status for ${row.name}`} className="sm:w-44">
                         {savingCountry === row.code ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Saving" /> : <SelectValue />}
@@ -296,7 +296,7 @@ export default function AdminCountryAvailabilityPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="approval-country">Country</Label>
-                <Select value={approvalCountry || undefined} onValueChange={setApprovalCountry}>
+                <Select value={approvalCountry} onValueChange={setApprovalCountry}>
                   <SelectTrigger id="approval-country"><SelectValue placeholder="Choose a country" /></SelectTrigger>
                   <SelectContent className="max-h-[40vh]">
                     {ALL_COUNTRIES.map((code) => <SelectItem key={code} value={code}>{countryName(code)}</SelectItem>)}
