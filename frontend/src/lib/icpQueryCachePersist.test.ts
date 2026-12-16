@@ -30,6 +30,10 @@ describe('bounded ICP snapshots', () => {
     expect(result([{ profiles:{display_name:'Personal name'} }],['event-duties'])).toBeNull();
     expect(result([{ name:'Giddy Goat' }],['clubs'])).not.toBeNull();
   });
+  it('keeps event attendance and Schedule count previews in memory only', () => {
+    expect(result([{ status: 'going', user_id: 'member' }], ['event-rsvps', 'event'])).toBeNull();
+    expect(result({ going: 4 }, ['card-attendance-counts', 'event', 'game', 'viewer', 'club'])).toBeNull();
+  });
   it('respects explicit persistence opt-out', () => {
     expect(result(['private'], ['clubs'], { persist: false })).toBeNull();
   });

@@ -13,9 +13,9 @@ import { useLocalAttendanceMutation } from "@/hooks/useLocalAttendanceMutation";
 import { useParentLeaguePlayerRsvpMutation } from "@/hooks/useParentLeaguePlayerRsvpMutation";
 import { useEventAttendanceViewModel } from "@/hooks/useEventAttendanceViewModel";
 import { resolveEventCapabilities } from "@/features/events/eventCapabilities";
-import { hydrateRsvpDisplayProfiles } from "@/features/events/rsvpDisplayProfiles";
+import { readEventAttendance } from "@/features/events/eventAttendanceRead";
 import { fetchEventDetail, listedEventDetailPreview } from "@/features/events/eventDetailRepository";
-import { readEventDisplayNames, useEventAttendanceNameDemand } from "@/features/events/eventDisplayEnrichment";
+import { useEventAttendanceNameDemand } from "@/features/events/eventDisplayEnrichment";
 import { readIndividualEventReminders } from "@/features/events/eventReminderWorkflow";
 import { individualReminderKeyFromLog } from "@/features/events/reminderRecipients";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
@@ -26,7 +26,6 @@ import { getShareUrl } from "@/lib/shareUtils";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useReturnToSchedule } from "@/features/events/scheduleEventNavigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
 import { getEventTypeLabel } from "@/lib/eventTypeLabel";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -86,7 +85,6 @@ import { withReadDeadline } from "@/live/readDeadline";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import {
   getLiveEventRoster,
-  EVENT_ROSTER_READ_DEADLINE_MS,
   getListedLiveEvent,
   getLiveEventRosterDetailed,
   listLiveDuties,
@@ -181,37 +179,6 @@ export default function EventDetailPage() {
   const [showPostRsvpNudge, setShowPostRsvpNudge] = useState(false);
   const [recentlyReminded, setRecentlyReminded] = useState<Map<string, string>>(new Map());
 
-  // Read per-player receipts so a parent account never stands in for their child.
-  const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-  const { data: recentReminderMap } = useQuery({
-    queryKey: eventKeys.recentReminders(id),
-    enabled: !!id && !useIcpLab,
-    refetchOnWindowFocus: false,
-    staleTime: 60_000,
-    queryFn: async () => {
-      const sinceMs = Date.now() - REMINDER_COOLDOWN_MS;
-      const latest = new Map<string, string>();
-      const record = (key: string | null, timestamp: number) => {
-        const subject = individualReminderKeyFromLog(id!, key);
-        if (!subject || !Number.isFinite(timestamp) || timestamp < sinceMs) return;
-        if (!latest.has(subject) || timestamp > Date.parse(latest.get(subject)!)) {
-          latest.set(subject, new Date(timestamp).toISOString());
-        }
-      };
-      if (isIcpAuthBackend) {
-        const log = await withFeatureBackend("events", {
-          supabase: async () => [],
-          icp: async (ctx) => (await import("@/live/features/events")).listLiveReminders(ctx, id!),
-        }, { eventId: id! }).catch(() => []);
-        for (const row of log) record(row.id, Number(row.sent_at_ms));
-        return latest;
-      }
-      const { data, error } = await readIndividualEventReminders(supabase, id!, new Date(sinceMs).toISOString());
-      if (error) throw error;
-      for (const row of data ?? []) record(row.dedupe_key, Date.parse(row.created_at));
-      return latest;
-    },
-  });
   const notificationNudge = useNotificationNudge(user?.id, "event");
 
   // Track when user views this event
@@ -298,33 +265,7 @@ export default function EventDetailPage() {
         return listLocalEventRsvps(localIcpPersona, id);
       }
 
-      const attendanceRead = withFeatureBackend("events", {
-        supabase: async () => null,
-        icp: async (ctx) => {
-          if (!id) throw new Error("Missing event ID");
-          const roster = await getLiveEventRosterDetailed(ctx, id);
-          // Publish the authorized rows immediately. Names are enriched independently.
-          const rows = roster.rsvps.map(({ rsvp }) => {
-            const childId = rsvp.child_id[0] ?? null;
-            return {
-              id: `${id}:${rsvp.account_id}:${childId ?? "self"}`,
-              event_id: id,
-              user_id: rsvp.account_id,
-              child_id: childId,
-              status: rsvp.state,
-              notes: rsvp.notes || null,
-              source: "user",
-              profiles: null,
-              children: null,
-              mini_league_players: null,
-            };
-          });
-          return hydrateRsvpDisplayProfiles(rows, [], user?.id ? { id: user.id, profile } : undefined);
-        },
-      }, attendanceScope);
-      const icpRsvps = isIcpAuthBackend
-        ? await withReadDeadline(attendanceRead, "Attendance", EVENT_ROSTER_READ_DEADLINE_MS, signal)
-        : await attendanceRead;
+      const icpRsvps = await readEventAttendance(id!, user?.id ? { id: user.id, profile } : undefined, attendanceClubId, signal);
       if (icpRsvps) return icpRsvps;
 
       const provider: EventRsvpProvider = {
@@ -368,7 +309,39 @@ export default function EventDetailPage() {
       return result.rows;
     },
     enabled: !!id,
-    ...(isIcpAuthBackend ? { retry: false } : {}),
+    ...(isIcpAuthBackend ? { retry: false, refetchOnMount: "always" as const, meta: { persist: false } } : {}),
+  });
+
+  // Read per-player receipts so a parent account never stands in for their child.
+  const REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+  const { data: recentReminderMap } = useQuery({
+    queryKey: eventKeys.recentReminders(id),
+    enabled: !!id && !useIcpLab && (!isIcpAuthBackend || !!baseRsvps),
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
+    queryFn: async () => {
+      const sinceMs = Date.now() - REMINDER_COOLDOWN_MS;
+      const latest = new Map<string, string>();
+      const record = (key: string | null, timestamp: number) => {
+        const subject = individualReminderKeyFromLog(id!, key);
+        if (!subject || !Number.isFinite(timestamp) || timestamp < sinceMs) return;
+        if (!latest.has(subject) || timestamp > Date.parse(latest.get(subject)!)) {
+          latest.set(subject, new Date(timestamp).toISOString());
+        }
+      };
+      if (isIcpAuthBackend) {
+        const log = await withFeatureBackend("events", {
+          supabase: async () => [],
+          icp: async (ctx) => (await import("@/live/features/events")).listLiveReminders(ctx, id!),
+        }, { eventId: id! }).catch(() => []);
+        for (const row of log) record(row.id, Number(row.sent_at_ms));
+        return latest;
+      }
+      const { data, error } = await readIndividualEventReminders(supabase, id!, new Date(sinceMs).toISOString());
+      if (error) throw error;
+      for (const row of data ?? []) record(row.dedupe_key, Date.parse(row.created_at));
+      return latest;
+    },
   });
 
   // Fetch team/club members for duty assignment and not responded list (with roles)
@@ -438,37 +411,63 @@ export default function EventDetailPage() {
     enabled: !!event && !useIcpLab,
   });
 
-  // Role and RSVP counts can render immediately. Start one adult-name read
-  // only as the viewer approaches attendance, awards or duty assignments.
+  // The tapped event's responses are the priority: names can start as soon as
+  // the authorized RSVP rows arrive, independently of the club role read.
+  // Names for people who have not responded remain viewport/dialog-demanded.
   const { attendanceRef, attendanceNamesNeeded } = useEventAttendanceNameDemand(
     JSON.stringify([user?.id, id]), isIcpAuthBackend && !useIcpLab, reminderDialogOpen || assignDialogOpen,
   );
-  const { adults: adultDisplayIds, children: childDisplayIds } = useMemo(
-    () => eventAttendanceNameSubjects(baseMembersWithRoles, baseRsvps),
-    [baseMembersWithRoles, baseRsvps],
+  const { adults: respondingAdultIds, children: childDisplayIds } = useMemo(
+    () => eventAttendanceNameSubjects(undefined, baseRsvps),
+    [baseRsvps],
   );
-  const { data: rsvpDisplayNames } = useQuery({
-    queryKey: ["event-rsvp-display-names", user?.id, isIcpAuthBackend, id, event?.club_id, adultDisplayIds, childDisplayIds],
-    enabled: !!id && !!event && attendanceNamesNeeded && !memberRolesPending && !rsvpsLoading &&
-      (adultDisplayIds.length > 0 || childDisplayIds.length > 0),
+  const remainingAdultIds = useMemo(() => {
+    const responded = new Set(respondingAdultIds);
+    return eventAttendanceNameSubjects(baseMembersWithRoles, undefined).adults.filter(id => !responded.has(id));
+  }, [baseMembersWithRoles, respondingAdultIds]);
+  const namesEnabled = !!user?.id && !!id && !!event && isIcpAuthBackend && !useIcpLab && !!baseRsvps && !rsvpsError;
+  const nameScope = event?.club_id ? { clubId: event.club_id } : { eventId: id ?? "" };
+  const readAdultNames = (ids: string[], signal: AbortSignal) => withFeatureBackend("events", {
+    supabase: async () => [],
+    icp: ctx => event?.club_id
+      ? readRelationshipProfiles(ctx, ids, { kind: "club", resource: event.club_id }, signal)
+      : listLiveProfilesByIds(ctx, ids, { signal }),
+  }, nameScope);
+  const namesKey = ["event-rsvp-display-names", user?.id, id, event?.club_id] as const;
+  const { data: responseAdultProfiles } = useQuery({
+    queryKey: [...namesKey, "responding-adults", respondingAdultIds],
+    enabled: namesEnabled && respondingAdultIds.length > 0,
     staleTime: 60_000,
+    retry: false,
+    meta: { persist: false },
+    queryFn: ({ signal }) => readAdultNames(respondingAdultIds, signal),
+  });
+  const { data: respondingChildNames } = useQuery({
+    queryKey: [...namesKey, "responding-children", childDisplayIds],
+    enabled: namesEnabled && childDisplayIds.length > 0,
+    staleTime: 60_000,
+    retry: false,
+    meta: { persist: false },
     queryFn: ({ signal }) => withFeatureBackend("events", {
-      supabase: async () => ({ children: new Map<string, string>(), profiles: [] }),
+      supabase: async () => new Map<string, string>(),
       icp: async ctx => {
-        const result = await readEventDisplayNames(
-          () => childDisplayIds.length ? resolveLivePiiTextBatch(ctx, childDisplayIds, "name", "event_roster", "Event roster child names") : Promise.resolve(new Map<string, string>()),
-          () => !adultDisplayIds.length ? Promise.resolve([])
-            : event?.club_id ? readRelationshipProfiles(ctx, adultDisplayIds, { kind: 'club', resource: event.club_id }, signal)
-              : listLiveProfilesByIds(ctx, adultDisplayIds, { signal }),
-        );
+        const result = await resolveLivePiiTextBatch(ctx, childDisplayIds, "name", "event_roster", "Event roster child names");
         if (signal.aborted) throw new DOMException("Read cancelled", "AbortError");
         return result;
       },
-    }, event?.club_id ? { clubId: event.club_id } : { eventId: id ?? "" }),
+    }, nameScope),
   });
-  const attendanceAdultProfiles = useMemo(() => new Map((rsvpDisplayNames?.profiles ?? [])
+  const { data: remainingAdultProfiles } = useQuery({
+    queryKey: [...namesKey, "remaining-adults", remainingAdultIds],
+    enabled: namesEnabled && attendanceNamesNeeded && !memberRolesPending && remainingAdultIds.length > 0,
+    staleTime: 60_000,
+    retry: false,
+    meta: { persist: false },
+    queryFn: ({ signal }) => readAdultNames(remainingAdultIds, signal),
+  });
+  const attendanceAdultProfiles = useMemo(() => new Map([...(responseAdultProfiles ?? []), ...(remainingAdultProfiles ?? [])]
     .filter(person => person.display_name && !person.display_name.startsWith("pii-"))
-    .map(person => [person.account_id.replace(/^principal:/, ""), person])), [rsvpDisplayNames]);
+    .map(person => [person.account_id.replace(/^principal:/, ""), person])), [responseAdultProfiles, remainingAdultProfiles]);
   const membersWithRoles = useMemo(() => {
     if (!attendanceAdultProfiles.size) return baseMembersWithRoles;
     return baseMembersWithRoles?.map(member => {
@@ -477,16 +476,17 @@ export default function EventDetailPage() {
     });
   }, [attendanceAdultProfiles, baseMembersWithRoles]);
   const rsvps = useMemo(() => {
-    if (!baseRsvps || !rsvpDisplayNames) return baseRsvps;
+    if (isIcpAuthBackend && rsvpsError) return undefined;
+    if (!baseRsvps || (!respondingChildNames && !attendanceAdultProfiles.size)) return baseRsvps;
     return baseRsvps.map(row => {
-      const childName = row.child_id ? rsvpDisplayNames.children.get(row.child_id) : undefined;
+      const childName = row.child_id ? respondingChildNames?.get(row.child_id) : undefined;
       const person = attendanceAdultProfiles.get(row.user_id.replace(/^principal:/, ""));
       return { ...row,
         children: childName && row.child_id ? { ...row.children, id: row.child_id, name: childName } : row.children,
         profiles: person ? { display_name: person.display_name, avatar_url: person.avatar_ref?.[0] ?? null } : row.profiles,
       };
     });
-  }, [attendanceAdultProfiles, baseRsvps, rsvpDisplayNames]);
+  }, [attendanceAdultProfiles, baseRsvps, respondingChildNames, rsvpsError, isIcpAuthBackend]);
 
   // Attendance read health. A failed RSVP read must never be presented as a
   // valid empty roster: we surface an alert + retry and disable every
@@ -518,7 +518,7 @@ export default function EventDetailPage() {
 
 
   // Fetch event guests for attending count and RSVP list
-  const { data: eventGuests } = useQuery({
+  const { data: eventGuests, isLoading: guestsLoading } = useQuery({
     queryKey: ["event-guests", id],
     queryFn: async () => {
       if (useIcpLab) return [];
@@ -576,7 +576,7 @@ export default function EventDetailPage() {
   // Adult players on this team — used to count "players attending" for
   // match/training events so the attending number doesn't include parents who
   // RSVP'd for themselves alongside their child.
-  const { data: teamPlayerAdultIds } = useQuery({
+  const { data: legacyTeamPlayerAdultIds } = useQuery({
     queryKey: ["team-player-adult-ids", (event as any)?.team_id],
     queryFn: async () => withFeatureBackend("membership", {
       supabase: async () => {
@@ -597,14 +597,14 @@ export default function EventDetailPage() {
         );
       },
     }, { eventId: id }),
-    enabled: !!(event as any)?.team_id && !useIcpLab,
+    enabled: !!(event as any)?.team_id && !useIcpLab && !isIcpAuthBackend,
     staleTime: 60_000,
   });
 
   // For club-wide events (no team_id), identify adult players via any
   // role='player' assignment within the club so we can exclude parents
   // from the "players attending" count.
-  const { data: clubPlayerAdultIds } = useQuery({
+  const { data: legacyClubPlayerAdultIds } = useQuery({
     queryKey: ["club-player-adult-ids", (event as any)?.club_id, (event as any)?.team_id],
     queryFn: async () => withFeatureBackend("membership", {
       supabase: async () => {
@@ -623,10 +623,18 @@ export default function EventDetailPage() {
         );
       },
     }, { eventId: id }),
-    enabled: !!(event as any)?.club_id && !(event as any)?.team_id && !useIcpLab,
+    enabled: !!(event as any)?.club_id && !(event as any)?.team_id && !useIcpLab && !isIcpAuthBackend,
     staleTime: 60_000,
   });
 
+
+  // The ICP role roster is already scoped to the event's team/club. Reuse
+  // that authorized read instead of requesting the same club grants again.
+  const icpAdultPlayerIds = useMemo(() => baseMembersWithRoles
+    ? new Set(baseMembersWithRoles.filter(m => m.roles.includes("player")).map(m => m.id))
+    : undefined, [baseMembersWithRoles]);
+  const teamPlayerAdultIds = isIcpAuthBackend ? (event?.team_id ? icpAdultPlayerIds : undefined) : legacyTeamPlayerAdultIds;
+  const clubPlayerAdultIds = isIcpAuthBackend ? (!event?.team_id ? icpAdultPlayerIds : undefined) : legacyClubPlayerAdultIds;
 
   // Populate form with existing RSVP data
   const localAccountId = user?.id ?? localIcpPersona;
@@ -1537,7 +1545,7 @@ export default function EventDetailPage() {
       (!targetTeamIdsForFetch || scopedRosterQuery.isSuccess),
   });
 
-  const { data: allChildrenOnTeamRaw } = useQuery({
+  const { data: allChildrenOnTeamRaw, isLoading: childRosterLoading } = useQuery({
     queryKey: [
       "all-children-on-team",
       event?.team_id,
@@ -1919,13 +1927,29 @@ export default function EventDetailPage() {
     );
   }
 
+  // Card counts can use a different counting policy (e.g. children only),
+  // so they are a labelled, recent preview, never the detail roster or a
+  // source for actions. Do not use an invalidated or old card snapshot.
+  const cardAttendanceState = isIcpAuthBackend && user?.id && id && event?.club_id
+    ? queryClient.getQueryState<{ going: number }>(eventKeys.cardAttendance(id, event.type, user.id, event.club_id))
+    : undefined;
+  const previewGoing = cardAttendanceState?.status === "success" && !cardAttendanceState.isInvalidated &&
+    Date.now() - cardAttendanceState.dataUpdatedAt <= 30_000 ? cardAttendanceState.data?.going : undefined;
+  const audiencePending = isIcpAuthBackend && !useIcpLab &&
+    (memberRolesPending || childRosterLoading || guestsLoading ||
+     (!!targetTeamIdsForFetch && !!canManageEvent && scopedRosterQuery.isLoading));
+
   const attendanceContent = (() => {
     if (attendanceUnavailable) return attendanceAlert;
     if (!rsvps && attendanceInitialLoading) {
       return (
-        <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading attendance…
+        <div className="space-y-3" role="status" aria-live="polite">
+          <h2 className="text-base font-semibold">Team Attendance</h2>
+          <div className="flex gap-2" aria-hidden="true">
+            <Skeleton className="h-7 w-28 animate-none rounded-full" />
+            <Skeleton className="h-7 w-24 animate-none rounded-full" />
+          </div>
+          <p className="text-xs text-muted-foreground">{previewGoing === undefined ? "Loading attendance…" : `Schedule: ${previewGoing} going · Updating attendance…`}</p>
         </div>
       );
     }
@@ -1936,6 +1960,7 @@ export default function EventDetailPage() {
         model={attendanceViewModel}
         groupMap={groupMap}
         scopedRosterQuery={scopedRosterQuery}
+        audiencePending={audiencePending}
         showAllRoles={showAllRoles}
         setShowAllRoles={setShowAllRoles}
         isSocialEvent={isSocialEvent}
@@ -2012,6 +2037,8 @@ export default function EventDetailPage() {
         eventGuests={eventGuests}
         playerMembers={playerMembers}
         attendanceUnavailable={attendanceUnavailable}
+        attendanceCountsPending={isIcpAuthBackend && !useIcpLab && (guestsLoading || (event.type !== "social" && memberRolesPending))}
+        attendancePreviewGoing={previewGoing}
         onRetryAttendance={retryAttendance}
         eventPrice={eventPrice}
         isPitchBoardAccessLoading={isPitchBoardAccessLoading}
