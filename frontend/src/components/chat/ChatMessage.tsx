@@ -1126,7 +1126,7 @@ function ChatMessageInner({
             </div>
             {showTapHint && (
               <div
-                className={`mt-1 px-1 text-[10.5px] text-muted-foreground/70 animate-fade-in ${
+                className={`mt-1 px-1 text-[10.5px] text-muted-foreground animate-fade-in ${
                   isOwn && !isClubAnnouncement ? "text-right" : "text-left"
                 }`}
                 role="status"
@@ -1159,7 +1159,7 @@ function ChatMessageInner({
                   }}
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-all ${
                     isPublishedToGallery
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 cursor-default"
+                      ? "bg-success/10 text-success cursor-default"
                       : isPublishingToGallery
                         ? "bg-primary/10 text-primary cursor-wait animate-pulse"
                         : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground active:scale-[0.97] cursor-pointer"
@@ -1278,11 +1278,11 @@ function ChatMessageInner({
             and content-first. The standalone "isLastMessage" frontier
             block below still always renders for the chat tail. */}
         {(!groupedWithNext || (isOwn && isUnconfirmed)) && (
-          <p className={`text-[11px] leading-none text-muted-foreground/70 mt-1 flex items-baseline gap-1 whitespace-nowrap overflow-hidden tabular-nums tracking-tight ${isOwn ? "justify-end pr-2.5" : "pl-2.5"}`}>
+          <p className={`text-[11px] leading-none text-muted-foreground mt-1 flex items-baseline gap-1 whitespace-nowrap overflow-hidden tabular-nums tracking-tight ${isOwn ? "justify-end pr-2.5" : "pl-2.5"}`}>
             {isUnconfirmed && <MessageReadIndicator isOwn={isOwn} readCount={0} deliveryStatus={outgoingDelivery} />}
             {timestamp}
             {isEdited && (!isOwn || isClubAnnouncement || isUnconfirmed || (isOwn && isLastOwnMessage && readFrontierReaders.length > 0)) && (
-              <span className="opacity-70">· Edited</span>
+              <span>· Edited</span>
             )}
             {!isUnconfirmed && isOwn && !isClubAnnouncement && (
               // Unified inline metadata for own messages — keeps the metadata

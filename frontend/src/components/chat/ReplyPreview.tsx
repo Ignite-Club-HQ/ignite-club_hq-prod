@@ -24,7 +24,7 @@ export const ReplyPreview = memo(function ReplyPreview({ replyingTo, onCancel }:
           {replyingTo.text.replace(/@\[([^\]]+)\]\([^)]+\)/g, '$1')}
         </p>
       </div>
-      <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 hover:bg-destructive/10" onClick={onCancel}>
+      <Button variant="ghost" size="icon" aria-label="Cancel reply" className="h-6 w-6 shrink-0 hover:bg-destructive/10" onClick={onCancel}>
         <X className="h-4 w-4" />
       </Button>
     </div>
@@ -58,12 +58,12 @@ export const ReplyIndicator = memo(function ReplyIndicator({ replyToMessage, has
 
   return (
     <div
-      className={`text-xs p-2 mb-1 h-[42px] rounded-lg bg-background/50 border-l-2 border-primary/50 max-w-full min-w-0 overflow-hidden ${isOwn ? 'ml-auto' : ''}`}
+      className={`text-xs p-2 mb-1 h-[42px] rounded-lg bg-background border-l-2 border-primary/50 max-w-full min-w-0 overflow-hidden ${isOwn ? 'ml-auto' : ''}`}
     >
       <p className="text-muted-foreground font-medium truncate">
         {replyToMessage?.authorName || (missing ? "Reply" : "\u00A0")}
       </p>
-      <p className={`truncate ${missing ? 'text-muted-foreground/60 italic' : 'text-muted-foreground/70'}`}>
+      <p className={`truncate text-muted-foreground ${missing ? 'italic' : ''}`}>
         {replyToMessage?.text
           ? replyToMessage.text.replace(/@\[([^\]]+)\]\([^)]+\)/g, '$1')
           : (missing ? "Original message unavailable" : "\u00A0")}

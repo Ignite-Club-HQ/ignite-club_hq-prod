@@ -348,7 +348,7 @@ function SupabaseCreateCompetitionPage() {
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g. Twilight Twenty 2026"
             required
-            className="h-14 rounded-2xl bg-muted/40 border-border/60 px-4 text-base font-medium placeholder:font-normal placeholder:text-muted-foreground/70 focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:border-primary"
+            className="h-14 rounded-2xl bg-muted/40 border-input px-4 text-base font-medium placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-primary"
           />
         </div>
 
@@ -389,7 +389,7 @@ function SupabaseCreateCompetitionPage() {
                 value={season}
                 onChange={(e) => setSeason(e.target.value)}
                 placeholder="e.g. 2026"
-                className="h-9 w-28 border-0 bg-transparent text-right text-sm font-medium px-0 focus-visible:ring-0 placeholder:text-muted-foreground/60"
+                className="h-9 w-28 border-input bg-background text-right text-sm font-medium px-2 focus-visible:ring-2 focus-visible:ring-ring placeholder:text-muted-foreground"
               />
             </SettingsRow>
 
@@ -418,7 +418,7 @@ function SupabaseCreateCompetitionPage() {
             onChange={(e) => setDescription(e.target.value)}
             rows={3}
             placeholder="Add competition details (optional)"
-            className="rounded-2xl bg-muted/40 border-border/60 px-4 py-3 text-sm resize-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:border-primary"
+            className="rounded-2xl bg-muted/40 border-input px-4 py-3 text-sm resize-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-primary"
           />
         </div>
       </form>
@@ -454,7 +454,7 @@ function SettingsSelectTrigger({ children, placeholder }: { children: React.Reac
   return (
     <SelectTrigger
       className={cn(
-        "h-9 border-0 bg-transparent px-0 py-0 shadow-none focus:ring-0 focus-visible:ring-0 gap-1.5 [&>svg:last-child]:hidden text-sm font-medium justify-end max-w-full",
+        "h-9 border-input bg-background px-2.5 py-0 shadow-none focus:ring-2 focus:ring-ring focus-visible:ring-2 focus-visible:ring-ring gap-1.5 [&>svg:last-child]:hidden text-sm font-medium justify-end max-w-full",
         placeholder && "text-muted-foreground font-normal"
       )}
     >

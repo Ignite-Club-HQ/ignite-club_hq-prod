@@ -22,6 +22,7 @@ export default {
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
+          end: "hsl(var(--primary-end))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -30,6 +31,7 @@ export default {
         destructive: {
           DEFAULT: "hsl(var(--destructive))",
           foreground: "hsl(var(--destructive-foreground))",
+          end: "hsl(var(--destructive-end))",
         },
         muted: {
           DEFAULT: "hsl(var(--muted))",
@@ -58,8 +60,16 @@ export default {
           ring: "hsl(var(--sidebar-ring))",
         },
         success: "hsl(var(--success))",
-        warning: "hsl(var(--warning))",
+        warning: {
+          DEFAULT: "hsl(var(--warning))",
+          foreground: "hsl(var(--warning-foreground))",
+        },
         info: "hsl(var(--info))",
+        gradient: {
+          foreground: "hsl(var(--gradient-foreground))",
+          control: "hsl(var(--gradient-control))",
+          "control-foreground": "hsl(var(--gradient-control-foreground))",
+        },
         rsvp: {
           going: { DEFAULT: 'hsl(var(--rsvp-going))', surface: 'hsl(var(--rsvp-going-surface))' },
           maybe: { DEFAULT: 'hsl(var(--rsvp-maybe))', surface: 'hsl(var(--rsvp-maybe-surface))' },

@@ -71,9 +71,11 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --chat-bubble-own: 175 55% 30%;
     --chat-bubble-own-foreground: 0 0% 100%;
 
-    /* Darkened from 39% → 32% lightness for 4.5:1 on white */
-    --primary: 160 84% 32%;
+    /* Keep the raw brand separate from the AA-tested action colour. */
+    --brand-primary: 160 84% 32%;
+    --primary: 160 84% 27%;
     --primary-foreground: 0 0% 100%;
+    --primary-end: 160 84% 20%;
 
     --secondary: 220 13% 92%;
     --secondary-foreground: 220 20% 18%;
@@ -86,33 +88,35 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     /* Darkened from 30% → 26% for stronger contrast on accent bg */
     --accent-foreground: 160 84% 26%;
 
-    --destructive: 0 84% 60%;
+    --destructive: 0 84% 45%;
     --destructive-foreground: 0 0% 100%;
+    --destructive-end: 0 84% 38%;
 
     --border: 220 13% 86%;
-    --input: 220 13% 84%;
-    --ring: 160 84% 32%;
+    --input: 220 13% 55%;
+    --ring: 160 84% 27%;
 
     --radius: 0.75rem;
 
     --sidebar-background: 160 10% 98%;
     --sidebar-foreground: 160 10% 10%;
-    --sidebar-primary: 160 84% 32%;
+    --sidebar-primary: 160 84% 27%;
     --sidebar-primary-foreground: 0 0% 100%;
     --sidebar-accent: 160 60% 90%;
     --sidebar-accent-foreground: 160 84% 26%;
     --sidebar-border: 160 15% 85%;
-    --sidebar-ring: 160 84% 32%;
+    --sidebar-ring: 160 84% 27%;
 
-    --chart-1: 160 84% 32%;
-    --chart-2: 160 70% 42%;
-    --chart-3: 160 60% 52%;
-    --chart-4: 45 90% 42%;
-    --chart-5: 200 70% 42%;
+    --chart-1: 160 84% 27%;
+    --chart-2: 200 80% 36%;
+    --chart-3: 270 55% 42%;
+    --chart-4: 45 93% 28%;
+    --chart-5: 0 60% 42%;
 
-    --success: 160 84% 32%;
-    --warning: 45 93% 38%;
-    --info: 200 80% 42%;
+    --success: 160 84% 27%;
+    --warning: 45 93% 28%;
+    --warning-foreground: 0 0% 100%;
+    --info: 200 80% 36%;
     --rsvp-selected: 217 76% 44%;
     --rsvp-selected-foreground: 0 0% 100%;
     /* Next Up response colours are independent of club branding. */
@@ -151,8 +155,10 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
     --chat-bubble-own: 175 60% 38%;
     --chat-bubble-own-foreground: 0 0% 100%;
 
+    --brand-primary: 160 84% 45%;
     --primary: 160 84% 45%;
     --primary-foreground: 160 15% 6%;
+    --primary-end: 160 84% 52%;
 
     --secondary: 160 20% 18%;
     --secondary-foreground: 160 5% 90%;
@@ -167,6 +173,7 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 
     --destructive: 0 70% 50%;
     --destructive-foreground: 0 0% 100%;
+    --destructive-end: 0 70% 42%;
 
     --border: 160 15% 20%;
     --input: 160 15% 20%;
@@ -189,6 +196,7 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
 
     --success: 160 84% 45%;
     --warning: 45 93% 50%;
+    --warning-foreground: 45 30% 8%;
     --info: 200 80% 55%;
     --rsvp-selected: 217 70% 52%;
     --rsvp-selected-foreground: 0 0% 100%;
@@ -253,12 +261,18 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
   }
 
   .gradient-emerald {
-    background: linear-gradient(135deg, hsl(160 84% 45%) 0%, hsl(160 70% 35%) 100%);
+    --gradient-foreground: 0 0% 100%;
+    --gradient-control: 160 84% 18%;
+    --gradient-control-foreground: 0 0% 100%;
+    background: linear-gradient(135deg, hsl(160 84% 27%) 0%, hsl(160 84% 20%) 100%);
   }
 
-  /* Themed gradient - uses primary color when club theme is active, falls back to emerald */
+  /* The accessible action pair also owns the themed gradient and its controls. */
   .gradient-themed {
-    background: linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary) / 0.8) 100%);
+    --gradient-foreground: var(--primary-foreground);
+    --gradient-control: var(--primary-end);
+    --gradient-control-foreground: var(--primary-foreground);
+    background: linear-gradient(135deg, hsl(var(--primary)) 0%, hsl(var(--primary-end)) 100%);
   }
 
   /* Keep chat bubbles on the normal document layer during virtualized scroll.
@@ -269,10 +283,20 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
   }
 
   .text-gradient-emerald {
-    background: linear-gradient(135deg, hsl(160 84% 50%) 0%, hsl(160 70% 60%) 100%);
+    background: linear-gradient(135deg, hsl(160 84% 27%) 0%, hsl(160 84% 25%) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
+  }
+
+  .dark .text-gradient-emerald {
+    background-image: linear-gradient(135deg, hsl(160 84% 50%) 0%, hsl(160 70% 60%) 100%);
+  }
+
+  :root:not(.dark) .ignite-header-wordmark {
+    background: none;
+    color: #087756;
+    -webkit-text-fill-color: #087756;
   }
 
   .pb-safe {
@@ -433,16 +457,16 @@ html[data-media-comments-open="true"] [data-radix-popper-content-wrapper] {
  * lighten in dark mode. Uses existing semantic tokens so all components
  * pick it up without per-component changes. */
 html.hc {
-  --muted-foreground: 160 18% 22%;
-  --border: 160 14% 55%;
-  --input: 160 14% 55%;
-  --ring: 160 84% 28%;
+  --muted-foreground: 160 18% 22% !important;
+  --border: 160 14% 55% !important;
+  --input: 160 14% 55% !important;
+  --ring: 160 84% 28% !important;
 }
 html.hc.dark,
 .dark html.hc {
-  --muted-foreground: 160 12% 82%;
-  --border: 160 10% 70%;
-  --input: 160 10% 70%;
+  --muted-foreground: 160 12% 82% !important;
+  --border: 160 10% 70% !important;
+  --input: 160 10% 70% !important;
 }
 
 /* Bold text: bump default and medium weights one notch. */
@@ -494,18 +518,13 @@ html.rm *::after {
   .soft-reveal { animation: none; }
 }
 
-/* Instant tap feedback in light mode. Fading a pressed control (or a
-   clickable ancestor) creates a translucent compositor layer, which can
-   flash against the dark canvas in Android Chrome / WebView. Dark mode uses
-   the controls' existing theme-aware pressed backgrounds instead. */
-@layer base {
-  html:not(.dark) a[href]:active,
-  html:not(.dark) button:not(:disabled):active,
-  html:not(.dark) [role="button"]:active,
-  html:not(.dark) [role="link"]:active {
-    opacity: 0.7;
-    transition: opacity 60ms;
-  }
+/* Pressed controls keep their full contrast. Existing solid pressed colours
+   and scale feedback remain; opacity fades can drop readable text below AA. */
+html:not(.dark) a[href]:active,
+html:not(.dark) button:not(:disabled):active,
+html:not(.dark) [role="button"]:not([aria-disabled="true"]):active,
+html:not(.dark) [role="link"]:not([aria-disabled="true"]):active {
+  opacity: 1;
 }
 
 /* Unlayered so component active:opacity utilities cannot restore the fade.

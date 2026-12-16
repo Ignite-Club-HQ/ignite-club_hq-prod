@@ -50,16 +50,23 @@ interface DailyStats {
 }
 
 const STATUS_COLORS: Record<string, string> = {
-  sent: 'hsl(142.1 76.2% 36.3%)', // green-600
-  failed: 'hsl(0 84.2% 60.2%)', // red-500
-  expired: 'hsl(47.9 95.8% 53.1%)', // yellow-500
+  sent: 'hsl(var(--success))',
+  failed: 'hsl(var(--destructive))',
+  expired: 'hsl(var(--warning))',
   skipped: 'hsl(var(--muted-foreground))',
 };
 
+const CHART_TOOLTIP_STYLE = {
+  backgroundColor: 'hsl(var(--popover))',
+  color: 'hsl(var(--popover-foreground))',
+  border: '1px solid hsl(var(--border))',
+  borderRadius: '8px',
+};
+
 const STATUS_ICONS: Record<string, React.ReactNode> = {
-  sent: <CheckCircle className="h-4 w-4 text-green-500" />,
+  sent: <CheckCircle className="h-4 w-4 text-success" />,
   failed: <XCircle className="h-4 w-4 text-destructive" />,
-  expired: <AlertCircle className="h-4 w-4 text-yellow-500" />,
+  expired: <AlertCircle className="h-4 w-4 text-warning" />,
   skipped: <Clock className="h-4 w-4 text-muted-foreground" />,
 };
 
@@ -599,9 +606,9 @@ function SupabasePushAnalyticsPage() {
                   <>
                     {successRate}%
                     {successRate >= 90 ? (
-                      <TrendingUp className="h-5 w-5 text-green-500" />
+                      <TrendingUp className="h-5 w-5 text-success" />
                     ) : successRate >= 70 ? (
-                      <TrendingUp className="h-5 w-5 text-yellow-500" />
+                      <TrendingUp className="h-5 w-5 text-warning" />
                     ) : (
                       <TrendingDown className="h-5 w-5 text-destructive" />
                     )}
@@ -686,9 +693,9 @@ function SupabasePushAnalyticsPage() {
             ) : health ? (
               <>
                 <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                  <HealthTile label="Sent (real)" value={health.sent_real} icon={<CheckCircle className="h-4 w-4 text-green-500" />} />
+                  <HealthTile label="Sent (real)" value={health.sent_real} icon={<CheckCircle className="h-4 w-4 text-success" />} />
                   <HealthTile label="Failed" value={health.failed_24h} tone={health.failed_24h > 0 ? "warn" : "ok"} icon={<XCircle className="h-4 w-4 text-destructive" />} />
-                  <HealthTile label="Expired" value={health.expired_24h} icon={<AlertCircle className="h-4 w-4 text-yellow-500" />} />
+                  <HealthTile label="Expired" value={health.expired_24h} icon={<AlertCircle className="h-4 w-4 text-warning" />} />
                   <HealthTile label="Skipped (preferences)" value={health.skipped_24h} icon={<Clock className="h-4 w-4 text-muted-foreground" />} />
                   <HealthTile label="Stuck placeholders (>5m)" value={health.stuck_placeholders} tone={health.stuck_placeholders > 0 ? "danger" : "ok"} hint="Pre-claim rows that never finalised" />
                   <HealthTile label="Pending in-flight (<5m)" value={health.pending_inflight} hint="Currently being processed — should clear within seconds" />
@@ -744,7 +751,7 @@ function SupabasePushAnalyticsPage() {
                         </div>
                         <Progress value={healthPercent} className="h-2" />
                         <div className="flex justify-between text-xs text-muted-foreground">
-                          <span className="text-green-500">{data.healthy} healthy</span>
+                          <span className="text-success">{data.healthy} healthy</span>
                           {data.failing > 0 && (
                             <span className="text-destructive">{data.failing} failing</span>
                           )}
@@ -796,13 +803,7 @@ function SupabasePushAnalyticsPage() {
                       tick={{ fontSize: 12 }}
                       className="fill-muted-foreground"
                     />
-                    <Tooltip 
-                      contentStyle={{ 
-                        backgroundColor: 'hsl(var(--card))',
-                        border: '1px solid hsl(var(--border))',
-                        borderRadius: '8px'
-                      }}
-                    />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                     <Bar dataKey="sent" name="Sent" fill={STATUS_COLORS.sent} stackId="a" />
                     <Bar dataKey="failed" name="Failed" fill={STATUS_COLORS.failed} stackId="a" />
                     <Bar dataKey="expired" name="Expired" fill={STATUS_COLORS.expired} stackId="a" />
@@ -835,13 +836,15 @@ function SupabasePushAnalyticsPage() {
                       outerRadius={100}
                       paddingAngle={5}
                       dataKey="value"
+                      stroke="hsl(var(--card))"
+                      strokeWidth={2}
                     >
                       {pieData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
                       ))}
                     </Pie>
                     <Legend />
-                    <Tooltip />
+                    <Tooltip contentStyle={CHART_TOOLTIP_STYLE} />
                   </PieChart>
                 </ResponsiveContainer>
               ) : (
@@ -962,10 +965,10 @@ function HealthTile({ label, value, hint, tone = "ok", icon }: HealthTileProps) 
     tone === "danger"
       ? "border-destructive/50 bg-destructive/5"
       : tone === "warn"
-      ? "border-yellow-500/40 bg-yellow-500/5"
+      ? "border-warning/40 bg-warning/5"
       : "border-border";
   const valueClass =
-    tone === "danger" ? "text-destructive" : tone === "warn" ? "text-yellow-600 dark:text-yellow-400" : "";
+    tone === "danger" ? "text-destructive" : tone === "warn" ? "text-warning" : "";
   return (
     <div className={`rounded-lg border p-3 ${toneClass}`}>
       <div className="flex items-center justify-between gap-2">

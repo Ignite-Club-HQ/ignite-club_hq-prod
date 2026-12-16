@@ -35,7 +35,7 @@ export const MessageReadIndicator = memo(function MessageReadIndicator({
 
   if (readCount <= 0) {
     return (
-      <span className="text-[11px] leading-none text-muted-foreground/70 tracking-tight">
+      <span className="text-[11px] leading-none text-muted-foreground tracking-tight">
         {isEdited ? "Edited" : "Sent"}
       </span>
     );
@@ -46,10 +46,10 @@ export const MessageReadIndicator = memo(function MessageReadIndicator({
     : `Seen by ${readCount}`;
 
   return (
-    <span className="inline-flex items-center gap-0.5 text-[11px] leading-none text-muted-foreground/80 tracking-tight">
-      <Eye className="h-3 w-3 opacity-80" strokeWidth={2.25} />
+    <span className="inline-flex items-center gap-0.5 text-[11px] leading-none text-muted-foreground tracking-tight">
+      <Eye className="h-3 w-3" strokeWidth={2.25} />
       {label}
-      {isEdited ? <span className="opacity-70"> · Edited</span> : null}
+      {isEdited ? <span> · Edited</span> : null}
     </span>
 
   );

@@ -75,7 +75,7 @@ const ToastClose = React.forwardRef<
   <ToastPrimitives.Close
     ref={ref}
     className={cn(
-      "absolute right-2 top-2 rounded-full p-2 text-foreground/70 opacity-100 transition-all hover:text-foreground hover:bg-muted active:scale-95 group-[.destructive]:text-red-300 group-[.destructive]:hover:text-red-50 group-[.destructive]:hover:bg-red-900/50 focus:outline-none focus:ring-2 focus:ring-ring group-[.destructive]:focus:ring-red-400",
+      "absolute right-2 top-2 rounded-full p-2 text-foreground opacity-100 transition-all hover:text-foreground hover:bg-muted active:scale-95 group-[.destructive]:text-destructive-foreground group-[.destructive]:hover:text-destructive-foreground group-[.destructive]:hover:bg-destructive-end focus:outline-none focus:ring-2 focus:ring-ring group-[.destructive]:focus:ring-destructive-foreground",
       className,
     )}
     toast-close=""
@@ -98,7 +98,7 @@ const ToastDescription = React.forwardRef<
   React.ElementRef<typeof ToastPrimitives.Description>,
   React.ComponentPropsWithoutRef<typeof ToastPrimitives.Description>
 >(({ className, ...props }, ref) => (
-  <ToastPrimitives.Description ref={ref} className={cn("text-sm opacity-90", className)} {...props} />
+  <ToastPrimitives.Description ref={ref} className={cn("text-sm", className)} {...props} />
 ));
 ToastDescription.displayName = ToastPrimitives.Description.displayName;
 
