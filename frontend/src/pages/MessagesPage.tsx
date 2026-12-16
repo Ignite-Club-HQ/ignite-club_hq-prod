@@ -1,3 +1,4 @@
+import { getInboxAvailability, hasInboxDisplayName } from "@/features/messaging/inbox/inboxAvailability";
 import { useStickyList } from "@/hooks/useStickyList";
 import { useNativeInboxRestore } from "@/features/messaging/inbox/useNativeInboxRestore";
 import { useStableInboxReadModel } from "@/hooks/useStableInboxReadModel";
@@ -2007,20 +2008,21 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       ...(restoredInbox ?? []).filter(row => !liveReadyTypes[row.type] && !liveKeys.has(row.key))]
     : retainedInbox, [coherentIcpInbox, inboxAccountReady, freshUnifiedConversations, restoredInbox, liveKeys,
       liveReadyTypes.team, liveReadyTypes.club, liveReadyTypes.group, liveReadyTypes.dm, liveReadyTypes.admin_group, retainedInbox]);
-  const showSkeletonLoading = coherentIcpInbox
-    ? isOnline && settledInbox.length === 0 && (!inboxAccountReady || pendingInboxSources.length > 0)
-    : waitingForFullInbox && !restoredInbox;
-
   const inboxWithPreviews = useMemo(() => user?.id ? withDecryptedInboxPreviews(settledInbox, dmPreviews, user.id) : settledInbox,
     [settledInbox, dmPreviews, user?.id]);
   const unifiedConversations = useMemo(() => {
     if (coherentIcpInbox && !inboxAccountReady) return [];
-    if (!user?.id) return inboxWithPreviews;
+    if (!user?.id) return inboxWithPreviews.filter(hasInboxDisplayName);
     const visibleDms = scopedIcpInbox
       ? outgoingDms.filter(thread => inboxWithPreviews.some(row => row.type === "dm" && row.id === thread.id))
       : outgoingDms;
-    return withEncryptedOutgoingDms(inboxWithPreviews, visibleDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer));
+    return withEncryptedOutgoingDms(inboxWithPreviews, visibleDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer))
+      .filter(hasInboxDisplayName);
   }, [inboxWithPreviews, outgoingDms, user?.id, query, scopedIcpInbox, coherentIcpInbox, inboxAccountReady]);
+  const showSkeletonLoading = coherentIcpInbox
+    ? isOnline && unifiedConversations.length === 0 && (!inboxAccountReady || pendingInboxSources.length > 0)
+    : waitingForFullInbox && !restoredInbox;
+  const inboxAvailability = getInboxAvailability(inboxSources, pendingInboxSources, unifiedConversations);
   useEffect(() => {
     if (!mailbox || !outgoingDms.length) return;
     for (const row of settledInbox) {
@@ -2307,10 +2309,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           hasNoMessages,
           loadingStatus: coherentIcpInbox && isOnline && (!inboxSourcesComplete || failedInboxSources.length > 0) ? {
             stage: !inboxAccountReady ? (!initialized || !user?.id ? "Connecting securely…" : "Checking club access…") :
-              pendingInboxSources.length ? (unifiedConversations.length ? "Loading remaining conversations…" : "Loading conversations…") : "Some conversations couldn’t load",
+              pendingInboxSources.length ? (inboxAvailability.available > 0 ? "Loading remaining conversations…" : "Loading conversations…") : "Some conversations couldn’t load",
             total: inboxSources.length,
-            completed: inboxAccountReady ? inboxSources.filter(source => source.ready).length : 0,
-            pending: inboxAccountReady ? pendingInboxSources.map(({ id, label }) => ({ id, label })) : [],
+            completed: inboxAccountReady ? inboxAvailability.available : 0,
+            pending: inboxAccountReady ? inboxAvailability.pending : [],
+            updating: inboxAccountReady ? inboxAvailability.updating : [],
             failed: inboxAccountReady ? failedInboxSources.map(({ id, label }) => ({ id, label })) : [],
             checkingAccess: !inboxAccountReady,
           } : undefined,

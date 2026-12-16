@@ -75,13 +75,15 @@ it("shows usable conversations next to real category progress and retries only t
   const props = inboxProps("all", 0);
   props.model.loadingStatus = {
     stage: "Loading remaining conversations…", completed: 2, total: 5, checkingAccess: false,
+    updating: [{ id: "teams", label: "Team chats" }],
     pending: [{ id: "dms", label: "Direct messages" }, { id: "admin", label: "Club admin chats" }],
     failed: [{ id: "groups", label: "Group chats" }],
   };
   props.actions.retryCategory = vi.fn();
   render(<MessagesInboxSections {...props} />);
   expect(screen.getByText("Conversation 1")).toBeInTheDocument();
-  expect(screen.getByText("2 of 5 ready")).toBeInTheDocument();
+  expect(screen.getByText("2 of 5 available")).toBeInTheDocument();
+  expect(screen.getByText("Updating: Team chats")).toBeInTheDocument();
   expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "2");
   expect(screen.getByText("Still loading: Direct messages, Club admin chats")).toBeInTheDocument();
   expect(screen.queryByText("Placement")).not.toBeInTheDocument();
@@ -92,7 +94,7 @@ it("shows usable conversations next to real category progress and retries only t
 it("gives feedback during access checks without implying chats have loaded", () => {
   const props = inboxProps("all", 0);
   props.model = { ...props.model, showSkeletonLoading: true, unreadItems: [], recentItems: [], visibleRecent: [],
-    loadingStatus: { stage: "Checking club access…", completed: 0, total: 5, checkingAccess: true, pending: [], failed: [] } };
+    loadingStatus: { stage: "Checking club access…", completed: 0, total: 5, checkingAccess: true, pending: [], updating: [], failed: [] } };
   render(<MessagesInboxSections {...props} />);
   expect(screen.getByRole("status")).toHaveTextContent("Checking club access");
   expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
