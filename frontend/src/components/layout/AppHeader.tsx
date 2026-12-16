@@ -1398,7 +1398,7 @@ export function AppHeader() {
                   />
                   <div className="flex flex-col items-start leading-none">
                     <div className="flex items-center">
-                      <span className="font-bold text-[19px] tracking-tight text-gradient-emerald leading-none">Ignite</span>
+                      <span className="font-bold text-[19px] tracking-tight text-gradient-emerald ignite-header-wordmark leading-none">Ignite</span>
                       <ChevronDown className="h-4 w-4 ml-1 text-muted-foreground/70 shrink-0" strokeWidth={2.5} aria-hidden="true" />
                     </div>
                     <span className="mt-1 text-[11px] font-medium tracking-wide text-muted-foreground leading-none">Club HQ</span>
