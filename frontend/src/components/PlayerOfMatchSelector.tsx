@@ -25,7 +25,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { selectCachedProfileById } from "@/lib/profileCache";
+import { playerOfMatchAssignmentKey, readPlayerOfMatchAssignment } from "@/lib/playerOfMatchAssignment";
+import { retryStartupRead } from "@/lib/startupReadRetry";
 import { useAuth } from "@/hooks/useAuth";
 import { recordPointsHistory } from "@/lib/pointsHistory";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -95,71 +96,15 @@ export default function PlayerOfMatchSelector({
     } catch {}
   };
 
-  // Fetch current player of match. Supabase keeps a dedicated
-  // `player_of_match` row; ICP has no such record shape, so the MVP fields
-  // on events_domain's `game_results` row (set via save_game_result) double
-  // as the player-of-match record.
-  const { data: playerOfMatch, isLoading } = useQuery({
-    queryKey: ["player-of-match", eventId],
-    queryFn: async () =>
-      withFeatureBackend("events", {
-        supabase: async () => {
-          const { data, error } = await supabase
-            .from("player_of_match")
-            .select("*")
-            .eq("event_id", eventId)
-            .maybeSingle();
-
-          if (error) throw error;
-          if (!data) return null;
-
-          // Fetch related profile / child separately. The previous inline
-          // `children:child_id(...)` embed was silently returning null because
-          // PostgREST treated `child_id` as a table name, not an FK column hint,
-          // so the card rendered an empty name + "?" avatar.
-          let profile: any = null;
-          let child: any = null;
-          if (data.user_id) {
-            const { data: p } = await selectCachedProfileById(data.user_id);
-            profile = p || profileFallbacks.get(data.user_id) || null;
-          }
-          if (data.child_id) {
-            const { data: c } = await supabase
-              .from("children")
-              .select("id, name")
-              .eq("id", data.child_id)
-              .maybeSingle();
-            child = c || (childNameFallbacks.has(data.child_id)
-              ? { id: data.child_id, name: childNameFallbacks.get(data.child_id)! }
-              : null);
-          }
-
-          return { ...data, profiles: profile, children: child };
-        },
-        icp: async (ctx) => {
-          const result = await getLiveGameResult(ctx, eventId);
-          const row = result.length > 0 ? (result[0] as any) : null;
-          const mvpRef: string | null = row?.mvp_player_id?.length ? row.mvp_player_id[0] : null;
-          if (!mvpRef) return null;
-          const isChild = mvpRef.startsWith("child:");
-          const rawId = isChild ? mvpRef.slice(6) : mvpRef.startsWith("user:") ? mvpRef.slice(5) : mvpRef;
-          const name = (row?.mvp_player_name?.length ? row.mvp_player_name[0] : null) || "Unknown player";
-
-          return {
-            id: eventId,
-            event_id: eventId,
-            user_id: isChild ? null : rawId,
-            child_id: isChild ? rawId : null,
-            points: 0,
-            points_awarded: false,
-            profiles: isChild ? null : { display_name: name, avatar_url: null },
-            children: isChild ? { id: rawId, name } : null,
-          } as any;
-        },
-      }, clubId ? { clubId } : { eventId: eventId }),
-    // The owning club is already known: routing by it skips event discovery
-    // across every group, which made this card spin for many seconds.
+  const isIcp = resolveAuthBackend() === "icp";
+  // The event's attendance marker observes this same scoped query in ICP.
+  const { data: playerOfMatch, isPending: isLoading, error: assignmentError, refetch: refetchAssignment } = useQuery({
+    queryKey: playerOfMatchAssignmentKey(eventId, clubId, user?.id, isIcp),
+    queryFn: ({ signal }) => readPlayerOfMatchAssignment(eventId, clubId, isIcp, signal),
+    enabled: !!user?.id && !!eventId,
     staleTime: 60_000,
+    retry: retryStartupRead,
+    retryDelay: 1000,
     refetchOnWindowFocus: false,
   });
 
@@ -580,9 +525,10 @@ export default function PlayerOfMatchSelector({
   // Fetch user_ids that have the 'player' role on this team so we can exclude
   // parents, coaches, admins etc. from the POM list. Children are always players.
   const { data: playerUserIds = [] } = useQuery({
-    queryKey: ["team-player-user-ids", teamId, user?.id],
+    queryKey: ["team-player-user-ids", clubId, teamId, isIcp, user?.id],
     queryFn: () => readPlayerOfMatchAdults(clubId, teamId),
-    enabled: !!teamId,
+    enabled: !!user?.id && !!clubId && !!teamId && (rsvps || []).some(r => r.status === "going" && !r.child_id && r.user_id),
+    staleTime: 60_000,
   });
 
   // Get eligible players (going RSVPs)
@@ -594,7 +540,6 @@ export default function PlayerOfMatchSelector({
 
   // ICP rosters carry no profile enrichment, so hydrate adult names/avatars
   // on-chain for the pick list instead of showing "Unknown".
-  const isIcp = resolveAuthBackend() === "icp";
   const goingAdultIds = useMemo(
     () => goingMembers.map((r) => r.user_id as string),
     [goingMembers],
@@ -610,7 +555,7 @@ export default function PlayerOfMatchSelector({
   const adultAvatar = (userId: string | null | undefined) =>
     (userId ? adultProfiles?.get(userId)?.avatar_url : null) || null;
 
-  if (isLoading) {
+  if (isLoading || assignmentError) {
     return (
       <Card className="border-amber-500/30 bg-amber-500/5">
         <CardHeader className="pb-2">
@@ -619,9 +564,17 @@ export default function PlayerOfMatchSelector({
             Player of the Match
           </CardTitle>
         </CardHeader>
-        <CardContent className="pt-0 flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Checking…
+        <CardContent className="pt-0">
+          {assignmentError ? (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Couldn't check the Player of the Match assignment.</p>
+              <Button variant="outline" size="sm" onClick={() => void refetchAssignment()}>Try again</Button>
+            </div>
+          ) : (
+            <div role="status" aria-label="Loading Player of the Match" className="h-9 flex items-center">
+              <div aria-hidden="true" className="h-4 w-40 rounded bg-amber-500/10" />
+            </div>
+          )}
         </CardContent>
       </Card>
     );
