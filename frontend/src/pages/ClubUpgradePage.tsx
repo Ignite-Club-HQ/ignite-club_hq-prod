@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ClubPlanTabs } from "./ClubPlanTabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Dialog,
@@ -119,7 +119,6 @@ export default function ClubUpgradePage() {
   const [promoCode, setPromoCode] = useState("");
   const [promoCodeFootball, setPromoCodeFootball] = useState("");
   const [isValidating, setIsValidating] = useState(false);
-  const [selectedTab, setSelectedTab] = useState("pro");
   const [selectedPlan, setSelectedPlan] = useState<PlanTier>("small");
   const [selectedPlanFootball, setSelectedPlanFootball] = useState<PlanTier>("small");
   const [isAnnualPro, setIsAnnualPro] = useState(false);
@@ -1338,32 +1337,16 @@ export default function ClubUpgradePage() {
       )}
 
       {showFootballOption ? (
-        <Tabs value={selectedTab} onValueChange={setSelectedTab} className="w-full">
-          <TabsList className="grid w-full grid-cols-2">
-            <TabsTrigger value="pro" disabled={isProActive && !isProFootballActive && !isExpired}>
-              Ignite Pro {isProActive && !isProFootballActive && !isExpired && "✓"}
-            </TabsTrigger>
-            <TabsTrigger value="pro_football" disabled={isProFootballActive && !isExpired}>
-              Ignite Football Pro {isProFootballActive && !isExpired && "✓"}
-            </TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="pro" className="mt-4 space-y-4">
-            {isProActive && !isProFootballActive && !isExpired ? (
-              renderProActiveCard("pro")
-            ) : (
-              renderPricingCard("pro")
-            )}
-          </TabsContent>
-
-          <TabsContent value="pro_football" className="mt-4 space-y-4">
-            {isProFootballActive && !isExpired ? (
-              renderProActiveCard("pro_football")
-            ) : (
-              renderPricingCard("pro_football")
-            )}
-          </TabsContent>
-        </Tabs>
+        <ClubPlanTabs
+          key={JSON.stringify([clubId, providerKey, user?.id])}
+          activeTier={isExpired ? null : isProFootballActive ? "pro_football" : isProActive ? "pro" : null}
+          proContent={isProActive && !isProFootballActive && !isExpired
+            ? renderProActiveCard("pro")
+            : renderPricingCard("pro")}
+          footballContent={isProFootballActive && !isExpired
+            ? renderProActiveCard("pro_football")
+            : renderPricingCard("pro_football")}
+        />
       ) : (
         // Non-football clubs only see Pro option
         <>

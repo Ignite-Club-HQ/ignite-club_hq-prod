@@ -64,7 +64,7 @@ export default function MatchCaptainSelector({
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
-  const { data: captain, isLoading, error: captainError, refetch: refetchCaptain } = useQuery({
+  const { data: captain, isPending: isLoading, error: captainError, refetch: refetchCaptain } = useQuery({
     queryKey: ["match-captain", eventId, user?.id, isIcp, clubId],
     enabled: !!user && !!eventId,
     queryFn: ({ signal }) => withReadDeadline(withFeatureBackend("events", {
@@ -122,7 +122,8 @@ export default function MatchCaptainSelector({
   const { data: playerUserIds = [] } = useQuery({
     queryKey: ["team-player-user-ids", clubId, teamId, isIcp, user?.id],
     queryFn: () => readPlayerOfMatchAdults(clubId ?? "", teamId),
-    enabled: !!user && !!teamId && !!clubId,
+    enabled: !!user && !!teamId && !!clubId && (rsvps || []).some(r => r.status === "going" && !r.child_id && r.user_id),
+    staleTime: 60_000,
   });
 
   // ICP rosters carry no profile enrichment, so hydrate adult names/avatars
@@ -260,7 +261,7 @@ export default function MatchCaptainSelector({
     (r) => !r.child_id && r.user_id && playerUserIds.includes(r.user_id.replace(/^principal:/, ""))
   );
 
-  const displayedCaptain: { user_id: string; profiles: any; child_id?: string | null; children?: any; isSeasonCaptain?: boolean } | null | undefined = captain ?? seasonCaptain;
+  const displayedCaptain: { user_id: string; profiles: any; child_id?: string | null; children?: any; isSeasonCaptain?: boolean } | null | undefined = captain === null ? seasonCaptain : captain;
   const displayedRsvp = displayedCaptain ? rsvps.find(r => displayedCaptain.child_id
     ? r.child_id === displayedCaptain.child_id
     : !r.child_id && r.user_id?.replace(/^principal:/, "") === displayedCaptain.user_id?.replace(/^principal:/, "")) : null;
@@ -284,7 +285,9 @@ export default function MatchCaptainSelector({
         </CardHeader>
         <CardContent className="pt-0">
           {isLoading && !displayedCaptain ? (
-            <Loader2 aria-label="Checking captain" className="h-5 w-5 animate-spin text-muted-foreground" />
+            <div role="status" aria-label="Loading captain assignment" className="h-9 flex items-center">
+              <div aria-hidden="true" className="h-4 w-32 rounded bg-blue-500/10" />
+            </div>
           ) : displayedCaptain ? (
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
@@ -359,7 +362,22 @@ export default function MatchCaptainSelector({
               </p>
             </div>
           ) : isSeasonCaptainLoading ? (
-            <Loader2 aria-label="Checking season captain" className="h-5 w-5 animate-spin text-muted-foreground" />
+            <div className="space-y-2">
+              {effectiveIsAdmin && (
+                <Button
+                  variant="outline"
+                  className="w-full border-blue-500/50 text-blue-600 hover:bg-blue-500/10"
+                  onClick={() => setSelectDialogOpen(true)}
+                  disabled={goingPlayers.length === 0}
+                >
+                  <Shield className="h-4 w-4 mr-2" />
+                  Assign Captain
+                </Button>
+              )}
+              <div role="status" aria-label="Loading season captain" className="h-4 flex items-center">
+                <div aria-hidden="true" className="h-3 w-32 rounded bg-blue-500/10" />
+              </div>
+            </div>
           ) : effectiveIsAdmin ? (
             <div className="space-y-2">
               <Button

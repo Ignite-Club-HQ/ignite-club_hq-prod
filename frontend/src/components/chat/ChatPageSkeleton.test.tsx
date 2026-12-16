@@ -24,6 +24,7 @@ describe("chat page skeleton header", () => {
   it("keeps the message list as placeholders while the header is settled", () => {
     const { container } = render(<ChatPageSkeleton title="Jane Parent" avatarType="dm" bubbleCount={3} />);
     expect(screen.getByText("Jane Parent")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading messages…");
     expect(container.querySelectorAll(".animate-pulse").length).toBeGreaterThan(3);
   });
 });

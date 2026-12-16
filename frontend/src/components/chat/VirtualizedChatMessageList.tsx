@@ -1231,7 +1231,7 @@ function VirtualizedChatMessageListInner<TMessage extends { id: string }>(
       components={components as any}
       />
     ) : null}
-    {renderJumpOverlay ? <JumpHydrationSkeleton visible={isJumpHydrating} /> : null}
+    {renderJumpOverlay ? <JumpHydrationSkeleton visible={isJumpHydrating} announce={initialRevealReady} /> : null}
     </div>
     </div>
   );
