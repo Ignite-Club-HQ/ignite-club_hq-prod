@@ -1,4 +1,5 @@
 import { retryStartupRead } from "@/lib/startupReadRetry";
+import { playerOfMatchAssignmentKey, readPlayerOfMatchAssignment } from "@/lib/playerOfMatchAssignment";
 import type { Json } from "@/integrations/supabase/types";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -1697,17 +1698,13 @@ export default function EventDetailPage() {
     refetchOnWindowFocus: false,
   });
   const { data: potmRow } = useQuery({
-    queryKey: ["player-of-match", id, "marker"],
-    enabled: !!id && isGameEvent && !useIcpLab,
-    queryFn: async () => {
+    queryKey: isIcpAuthBackend
+      ? playerOfMatchAssignmentKey(id, event?.club_id, user?.id, true)
+      : ["player-of-match", id, "marker", user?.id, event?.club_id],
+    enabled: !!id && !!user?.id && isGameEvent && !useIcpLab,
+    queryFn: async ({ signal }) => {
       if (isIcpAuthBackend) {
-        const res = await withFeatureBackend("events", {
-          supabase: async () => null as any,
-          icp: async (ctx) => (await import("@/live/features/events")).getLiveGameResult(ctx, id!) as Promise<any>,
-        }, event?.club_id ? { clubId: event.club_id } : { eventId: id! }).catch(() => null);
-        const r = Array.isArray(res) ? res[0] : res;
-        const mvp = r ? (Array.isArray(r.mvp_player_id) ? r.mvp_player_id[0] : r.mvp_player_id) : null;
-        return mvp ? { user_id: mvp as string, child_id: mvp as string } : null;
+        return readPlayerOfMatchAssignment(id!, event?.club_id, true, signal);
       }
       const { data, error } = await supabase
         .from("player_of_match")
@@ -1717,6 +1714,10 @@ export default function EventDetailPage() {
       if (error) throw error;
       return data;
     },
+    staleTime: 60_000,
+    retry: isIcpAuthBackend ? retryStartupRead : undefined,
+    retryDelay: 1000,
+    refetchOnWindowFocus: false,
   });
   const { data: goalkeeperRows = [] } = useQuery({
     queryKey: ["match-goalkeepers", id],
