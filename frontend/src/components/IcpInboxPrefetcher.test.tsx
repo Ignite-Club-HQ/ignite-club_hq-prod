@@ -74,3 +74,15 @@ describe("sign-in inbox warm-up", () => {
     await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledTimes(2));
   });
 });
+
+it("warms on another main tab once, without competing with an open thread", async () => {
+  Object.assign(mocks, { restoration: "authenticated", path: "/messages/dm" });
+  const shell = render(<IcpInboxPrefetcher />);
+  expect(mocks.prefetch).not.toHaveBeenCalled();
+  mocks.path = "/media";
+  shell.rerender(<IcpInboxPrefetcher />);
+  await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledOnce());
+  mocks.path = "/messages";
+  shell.rerender(<IcpInboxPrefetcher />);
+  expect(mocks.prefetch).toHaveBeenCalledOnce();
+});

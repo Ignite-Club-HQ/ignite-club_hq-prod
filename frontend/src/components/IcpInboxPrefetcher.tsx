@@ -24,7 +24,7 @@ export function IcpInboxPrefetcher() {
   const { pathname } = useLocation();
   const { activeClubFilter } = useClubTheme();
   const queryClient = useQueryClient();
-  const canWarm = isOnline && (pathname === "/" || pathname === "/messages") &&
+  const canWarm = isOnline && (["/", "/messages", "/events", "/schedule", "/media"].includes(pathname)) &&
     strictIcpActive() && isFeatureRoutedToIcp("messaging");
   const ready = canWarm && !!account && auth?.sessionRestoration === "authenticated";
   const restoring = canWarm && auth?.sessionRestoration === "restoring";
