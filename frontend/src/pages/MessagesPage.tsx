@@ -1862,7 +1862,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     resetKey: sharedInboxScope,
   });
 
-  const effectiveDMConversations = useMemo(() => {
+  const effectiveDMConversations = useMemo<any[]>(() => {
     if (useIcpLab && !fetchedDmConversations && dmFetching && !dmError && partialInbox?.dms) return partialInbox.dms;
     if (stickyDMConversations?.length) return stickyDMConversations as any[];
     if (!isOnline && !scopedIcpInbox && offlineCachedDMs.length) return offlineCachedDMs;
@@ -1883,7 +1883,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     // Legacy ICP DM rows use the peer's shared clubs. The filter policy
     // keeps confirmed encrypted DMs in the personal inbox.
     const icpUsersInClub = useIcpLab && effectiveClubFilter
-      ? new Set(effectiveDMConversations
+      ? new Set<string>(effectiveDMConversations
         .filter((c: any) => Array.isArray(c.shared_club_ids) && c.shared_club_ids.includes(effectiveClubFilter))
         .map((c: any) => c.other_user?.id).filter(Boolean))
       : null;
