@@ -30,6 +30,8 @@ type EventOverviewSectionProps = {
   eventGuests: unknown[] | undefined;
   playerMembers: Array<{ id: string }> | undefined;
   attendanceUnavailable: boolean;
+  attendanceCountsPending?: boolean;
+  attendancePreviewGoing?: number;
   onRetryAttendance: () => void;
   eventPrice: number | null;
   isPitchBoardAccessLoading: boolean;
@@ -54,6 +56,8 @@ export function EventOverviewSection({
   eventGuests,
   playerMembers,
   attendanceUnavailable,
+  attendanceCountsPending = false,
+  attendancePreviewGoing,
   onRetryAttendance,
   eventPrice,
   isPitchBoardAccessLoading,
@@ -137,7 +141,7 @@ export function EventOverviewSection({
           })()}
           <div className="flex items-center gap-3">
             <Users className="h-5 w-5 text-primary" />
-            {rsvps ? (() => {
+            {rsvps && !attendanceCountsPending ? (() => {
               const goingRsvps = rsvps.filter(r => r.status === "going");
               const guestCount = eventGuests?.length || 0;
               if (event.type === "social") {
@@ -178,7 +182,7 @@ export function EventOverviewSection({
                 <span className="text-destructive">Attendance unavailable</span>
                 <button type="button" className="text-primary underline" onClick={onRetryAttendance}>Retry</button>
               </span>
-            ) : <span role="status">Loading attendance…</span>}
+            ) : <span role="status">{attendancePreviewGoing === undefined ? "Loading attendance…" : `Schedule: ${attendancePreviewGoing} going · Updating…`}</span>}
           </div>
 
           {/* Price for social events */}

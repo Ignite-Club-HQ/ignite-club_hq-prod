@@ -1,4 +1,5 @@
 import { createContext, forwardRef, memo, useContext, useLayoutEffect, useRef, type ComponentProps } from "react";
+import { ChatMessageSettlingRows } from "./ChatThreadLoadingRows";
 import { debugLogMeasure, debugTrackRender, isChatVirtDebugEnabled, classifyChatRow, type ChatRowType } from "./chatVirtDebug";
 import { setCachedRowHeight } from "./chatRowHeightCache";
 import { getLastChatScrollAt, runWhenChatScrollIdle } from "@/lib/chatScrollActivity";
@@ -353,12 +354,11 @@ export const ChatRowAdapter = memo(
  * and `pointer-events-none` so the user can still scroll/tap underneath if
  * they want to abort.
  */
-export function JumpHydrationSkeleton({ visible = true }: { visible?: boolean }) {
-  const rows = [82, 64, 96, 72, 88, 60, 78];
+export function JumpHydrationSkeleton({ visible = true, announce = true }: { visible?: boolean; announce?: boolean }) {
   return (
     <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-end gap-3 px-4 pb-6"
+      aria-hidden={!visible || !announce ? true : undefined}
+      className="pointer-events-none absolute inset-0 z-10 flex flex-col px-3 pb-6"
       style={{
         // Solid background — any translucency lets the underlying virtualised
         // list bleed through and the user sees the multi-pass settle "bobble"
@@ -375,18 +375,7 @@ export function JumpHydrationSkeleton({ visible = true }: { visible?: boolean })
         transition: "opacity 260ms ease-out",
       }}
     >
-      {rows.map((width, i) => (
-        <div
-          key={i}
-          className="flex"
-          style={{ justifyContent: i % 2 === 0 ? "flex-start" : "flex-end" }}
-        >
-          <div
-            className="h-10 rounded-2xl bg-muted animate-pulse"
-            style={{ width: `${width}%`, maxWidth: "75%" }}
-          />
-        </div>
-      ))}
+      <ChatMessageSettlingRows />
     </div>
   );
 }

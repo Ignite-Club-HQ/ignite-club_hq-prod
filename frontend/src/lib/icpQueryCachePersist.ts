@@ -10,6 +10,10 @@ const MAX_QUERIES = 100;
 const MAX_QUERY_BYTES = 128 * 1024;
 const MAX_TOTAL_BYTES = ICP_READ_CACHE_BYTES;
 const SKIP_KEY = /media-feed|photos|signed|photo-url|blob|media-url|vetkey|secret|token|decrypt|private.*profile|display.names|roster.*names/i;
+// Attendance is refreshed under the current membership on every event open.
+// Do not restore or save these sensitive transient rows (including older snapshots).
+const isEventAttendanceKey = (key: readonly unknown[]) =>
+  key[0] === 'event-rsvps' || key[0] === 'card-attendance-counts';
 const CHAT_KEY = /chat|message|\bdm\b|reaction|poll|pin|inbox|catch-up|conversation|recap|broadcast/i;
 type Snapshot = DehydratedState['queries'][number];
 interface Stored { scope: string; savedAt: number; bytes: number; snapshot: Snapshot }
@@ -67,7 +71,7 @@ export function snapshotQuery(query: Query): { snapshot: Snapshot; bytes: number
   // offline inventories (including successful-but-partial fixture discovery).
   if (typeof query.state.data === 'object' && query.state.data !== null &&
     'incomplete' in query.state.data && query.state.data.incomplete === true) return null;
-  if (SKIP_KEY.test(query.queryHash)) return null;
+  if (SKIP_KEY.test(query.queryHash) || isEventAttendanceKey(query.queryKey)) return null;
   let nodes = 0; let bytes = 0;
   const visit = (value: unknown, depth = 0): boolean => {
     if (++nodes > 12000 || depth > 12 || bytes > MAX_QUERY_BYTES) return false;
@@ -114,6 +118,7 @@ export async function restoreIcpQueryCache(client: QueryClient, isIcp: boolean, 
           savedPagePriority(b.snapshot.queryKey) - savedPagePriority(a.snapshot.queryKey) || b.savedAt - a.savedAt)) {
           if (!valid()) return;
           if (row.scope !== owner || Date.now() - row.savedAt > MAX_AGE_MS || row.bytes > MAX_QUERY_BYTES + 512) continue;
+          if (isEventAttendanceKey(row.snapshot.queryKey)) continue;
           if (threadEncryptionBuild() && CHAT_KEY.test(row.snapshot.queryHash)) continue;
           if (++count > MAX_QUERIES || (total += row.bytes) > MAX_TOTAL_BYTES) break;
           hydrate(client, { queries: [row.snapshot], mutations: [] });

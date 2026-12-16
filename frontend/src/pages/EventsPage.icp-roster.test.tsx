@@ -100,7 +100,10 @@ vi.mock("@/components/SponsorOrAdCarousel", () => ({ SponsorOrAdCarousel: () => 
 vi.mock("@/lab/fixtureDataLayer", () => ({
   getLocalLabClubList: () => [],
 }));
-vi.mock("@/lab/eventQueryKeys", () => ({ eventKeys: { list: () => ["events"] } }));
+// Exercise real RSVP cache keys; isolate the new async prefetch from the
+// fixture's intentionally minimal canister/identity mocks.
+const attendanceReadMock = vi.hoisted(() => vi.fn());
+vi.mock("@/features/events/eventAttendanceRead", () => ({ readEventAttendance: attendanceReadMock }));
 vi.mock("@/lab/localEventsService", () => ({
   isLocalEventsCanisterUnavailable: () => false,
   listLocalEvents: async () => [],
@@ -183,6 +186,7 @@ function renderPage(initialEntry = "/events") {
 
 beforeEach(() => {
   localStorage.clear();
+  attendanceReadMock.mockReset().mockResolvedValue([]);
   supabaseEventRows = [];
   supabaseRoleRows = [];
   scheduleMocks.events.mockReset(); scheduleMocks.events.mockResolvedValue([]);
@@ -245,6 +249,12 @@ describe("Schedule calendar return navigation", () => {
     fireEvent.click(dayButton());
     fireEvent.click(await screen.findByRole("button", { name: title }));
     expect(screen.queryByRole("button", { name: "Calendar view" })).toBeNull();
+    if (mode === "icp") {
+      await waitFor(() => expect(attendanceReadMock).toHaveBeenCalledTimes(1));
+      expect(attendanceReadMock).toHaveBeenCalledWith("training", { id: "principal-abc", profile: null }, undefined, expect.any(AbortSignal));
+    } else {
+      expect(attendanceReadMock).not.toHaveBeenCalled();
+    }
 
     fireEvent.click(screen.getByRole("button", { name: backButton }));
     expect(await screen.findByRole("button", { name: title })).toBeInTheDocument();

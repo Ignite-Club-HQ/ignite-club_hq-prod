@@ -21,6 +21,8 @@ export const eventKeys = {
     eventId ? (['event', eventId] as const) : (['event'] as const),
   rsvps: (eventId?: string | null) =>
     eventId ? (['event-rsvps', eventId] as const) : (['event-rsvps'] as const),
+  cardAttendance: (eventId: string, type: string, viewerId?: string | null, clubId?: string | null) =>
+    ['card-attendance-counts', eventId, type, viewerId ?? null, clubId ?? null] as const,
   goingRsvps: (eventId?: string | null) =>
     eventId ? (['event-rsvps-going', eventId] as const) : (['event-rsvps-going'] as const),
   groups: (eventId?: string | null) =>

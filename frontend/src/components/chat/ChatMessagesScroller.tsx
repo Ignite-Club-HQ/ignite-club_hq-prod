@@ -9,7 +9,7 @@ import { isChatJumpActive, setChatJumpActive } from "@/lib/chatJumpActive";
 import { resolveChatScrollViewport } from "@/lib/chatScroll";
 import { isViewportUserActive } from "@/lib/chatScrollIntent";
 import { debugLogEvent } from "@/components/chat/chatVirtDebug";
-import { ChatPrivateProfileRevision } from "./chatVirtuosoRows";
+import { ChatPrivateProfileRevision, JumpHydrationSkeleton } from "./chatVirtuosoRows";
 import { useVisibleChatMessageIds } from "@/hooks/useVisibleChatMessageIds";
 
 
@@ -654,7 +654,7 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
   return (
     <div
       ref={mountBoxRef}
-      className="flex-1 min-h-0 overflow-hidden"
+      className="relative flex-1 min-h-0 overflow-hidden"
       data-chat-virtualized="true"
       style={{ marginBottom: scrollerBottomClearance }}
     >
@@ -678,7 +678,11 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
           currentUserId={currentUserId}
         />
         </ChatPrivateProfileRevision.Provider>
-      ) : null}
+      ) : (
+        // Keep the same loading UI while the viewport/composer stabilise.
+        // Mount timing and the inner reveal gates are deliberately unchanged.
+        <JumpHydrationSkeleton />
+      )}
     </div>
   );
 }

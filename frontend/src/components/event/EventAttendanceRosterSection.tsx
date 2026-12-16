@@ -20,6 +20,7 @@ type EventAttendanceRosterSectionProps = {
   model: any;
   groupMap: any;
   scopedRosterQuery: any;
+  audiencePending?: boolean;
   showAllRoles: boolean;
   setShowAllRoles: (show: boolean) => void;
   isSocialEvent: boolean;
@@ -57,6 +58,7 @@ export function EventAttendanceRosterSection({
   model,
   groupMap,
   scopedRosterQuery,
+  audiencePending,
   showAllRoles,
   setShowAllRoles,
   isSocialEvent,
@@ -446,6 +448,7 @@ export function EventAttendanceRosterSection({
       ) : null}
       <AttendanceSection
         eventId={eventId}
+        audiencePending={audiencePending}
         isAdmin={canManageEvent}
         hasMembers={trackableMembers > 0 || (allChildrenOnTeam?.length || 0) > 0}
         counts={{
