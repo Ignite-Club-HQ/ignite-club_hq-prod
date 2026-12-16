@@ -48,10 +48,10 @@ export const clubAdminInboxQueryKey = (userId?: string | null, clubFilter?: stri
   clubFilter ?? null,
 ] as const;
 
-export async function fetchClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
+export async function fetchClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal, onDirectory?: (rows: ClubAdminConversationRow[]) => void): Promise<ClubAdminConversationRow[]> {
   // ICP mode: grants, threads, and previews all come from the canisters.
   if (isFeatureRoutedToIcp("messaging")) {
-    return fetchLiveClubAdminConversations(userId, clubFilter, signal);
+    return fetchLiveClubAdminConversations(userId, clubFilter, signal, onDirectory);
   }
   // Clubs where this user is a club_admin
   const { data: adminRoles } = await supabase
@@ -137,9 +137,10 @@ export async function fetchClubAdminConversations(userId: string, clubFilter?: s
  * Use current club membership to locate authorized admin threads and their
  * previews. Deleted/inactive clubs and empty threads are omitted.
  */
-async function fetchLiveClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal): Promise<ClubAdminConversationRow[]> {
+async function fetchLiveClubAdminConversations(userId: string, clubFilter?: string | null, signal?: AbortSignal, onDirectory?: (rows: ClubAdminConversationRow[]) => void): Promise<ClubAdminConversationRow[]> {
   const sessionActive = capturePrivateProfileSession();
   const publishHeaderProfile = beginClubAdminInboxProfileHandoff(userId);
+  const partialRows = new Map<string, ClubAdminConversationRow>();
   return withFeatureBackend("messaging", {
     supabase: async () => {
       throw new Error("unreachable: messaging routed to ICP");
@@ -174,29 +175,10 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
 
         type Profile = { id: string; display_name: string | null; avatar_url: string | null; expiresAt: number };
         const clubProfiles = new Map<string, Profile>();
-        const legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
-        if (privateNames) {
-          const ids = [...new Set(threads.flatMap(thread => [thread.member, thread.last.sender.toText()]))]
-            .filter(id => id !== userId);
-          for (let i = 0; i < ids.length; i += 25) {
-            sessionActive();
-            signal?.throwIfAborted();
-            const chunk = ids.slice(i, i + 25);
-            const profiles = await readRelationshipProfiles(ctx, chunk, { kind: "club", resource: clubId }, signal)
-              .catch(() => []);
-            const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
-            for (const person of profiles) {
-              if (chunk.includes(person.account_id)) clubProfiles.set(person.account_id, {
-                id: person.account_id, display_name: person.display_name, avatar_url: person.avatar_ref[0] ?? null, expiresAt,
-              });
-            }
-          }
-        }
-        sessionActive();
-        signal?.throwIfAborted();
-        return threads.map((t): ClubAdminConversationRow => {
+        let legacyProfiles: Awaited<ReturnType<typeof fetchProfilesWithCache>> | undefined;
+        const buildRows = (publishNames: boolean) => threads.map((t): ClubAdminConversationRow => {
           const privateProfile = clubProfiles.get(t.member);
-          if (privateNames) publishHeaderProfile(t.id, clubId,
+          if (publishNames && privateNames) publishHeaderProfile(t.id, clubId,
             privateProfile ?? { id: t.member, display_name: null, avatar_url: null }, privateProfile?.expiresAt ?? 0);
           const profile = privateNames ? privateProfile : legacyProfiles?.get(t.member);
           const attachment = t.last.attachment?.[0];
@@ -219,6 +201,33 @@ async function fetchLiveClubAdminConversations(userId: string, clubFilter?: stri
             ...(privateNames ? { last_author_name: clubProfiles.get(senderId)?.display_name ?? null } : {}),
           };
         });
+        // Only publish threads returned by the authorised club directory with
+        // a confirmed message. Relationship names can resolve afterwards.
+        if (onDirectory) {
+          for (const row of buildRows(false)) partialRows.set(row.id, row);
+          onDirectory([...partialRows.values()]);
+        }
+        legacyProfiles = privateNames ? undefined : await fetchProfilesWithCache(threads.map(t => t.member));
+        if (privateNames) {
+          const ids = [...new Set(threads.flatMap(thread => [thread.member, thread.last.sender.toText()]))]
+            .filter(id => id !== userId);
+          for (let i = 0; i < ids.length; i += 25) {
+            sessionActive();
+            signal?.throwIfAborted();
+            const chunk = ids.slice(i, i + 25);
+            const profiles = await readRelationshipProfiles(ctx, chunk, { kind: "club", resource: clubId }, signal)
+              .catch(() => []);
+            const expiresAt = Date.now() + PRIVATE_PROFILE_DISPLAY_LIFETIME_MS;
+            for (const person of profiles) {
+              if (chunk.includes(person.account_id)) clubProfiles.set(person.account_id, {
+                id: person.account_id, display_name: person.display_name, avatar_url: person.avatar_ref[0] ?? null, expiresAt,
+              });
+            }
+          }
+        }
+        sessionActive();
+        signal?.throwIfAborted();
+        return buildRows(true);
       };
       const rows = (await Promise.all(clubIds.map(readClub))).flat();
       sessionActive();

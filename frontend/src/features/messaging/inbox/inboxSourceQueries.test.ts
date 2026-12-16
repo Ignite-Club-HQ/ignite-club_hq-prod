@@ -22,7 +22,7 @@ vi.mock("./inboxPreviewSources", () => ({
   fetchChatGroupsWithMessages: mocks.groups, fetchDirectMessageConversations: mocks.dms,
 }));
 import { activateInboxWork, deferInboxWork } from "./inboxDeferredWork";
-import { inboxClubAdminQuery, inboxSourceQueries, prefetchIcpInbox } from "./inboxSourceQueries";
+import { inboxClubAdminQuery, inboxPartialQuery, inboxSourceQueries, prefetchIcpInbox } from "./inboxSourceQueries";
 import { retirePrivateProfileSession } from "@/live/privateProfileSession";
 
 beforeEach(() => {
@@ -54,7 +54,7 @@ describe("ICP inbox sign-in prefetch", () => {
     expect(mocks.groups).toHaveBeenCalledOnce();
     expect(mocks.clubs).toHaveBeenCalledOnce();
     expect(mocks.dms).toHaveBeenCalledOnce();
-    expect(mocks.admin).toHaveBeenCalledExactlyOnceWith("account-a", null, expect.anything());
+    expect(mocks.admin).toHaveBeenCalledExactlyOnceWith("account-a", null, expect.anything(), expect.any(Function));
     client.clear();
   });
 
@@ -63,7 +63,7 @@ describe("ICP inbox sign-in prefetch", () => {
     await prefetchIcpInbox(client, "account-a", "club-a");
     await client.fetchQuery(inboxClubAdminQuery("account-a", "club-a", true));
     expect(mocks.admin).toHaveBeenCalledOnce();
-    expect(mocks.admin).toHaveBeenCalledWith("account-a", "club-a", expect.anything());
+    expect(mocks.admin).toHaveBeenCalledWith("account-a", "club-a", expect.anything(), expect.any(Function));
     expect(client.getQueryData(inboxClubAdminQuery("account-a", "club-b", true).queryKey)).toBeUndefined();
     expect(client.getQueryData(inboxClubAdminQuery("account-b", "club-a", true).queryKey)).toBeUndefined();
     client.clear();
@@ -75,8 +75,8 @@ describe("ICP inbox sign-in prefetch", () => {
     const selected = inboxSourceQueries(client, "account-a", true, undefined, "club-a");
     const all = inboxSourceQueries(client, "account-a", true);
     await Promise.all([client.fetchQuery(selected.teams), client.fetchQuery(selected.clubs), client.fetchQuery(selected.groups)]);
-    expect(mocks.teams).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
-    expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a");
+    expect(mocks.teams).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a", expect.any(Function));
+    expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a", expect.any(Function));
     expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a", expect.any(Function));
     expect(client.getQueryData(all.teams.queryKey)).toBeUndefined();
     expect(selected.dms.queryKey).toEqual(["dm-conversations", "account-a", "club-a"]);
@@ -115,4 +115,29 @@ describe("ICP inbox sign-in prefetch", () => {
     expect(unlock).toHaveBeenCalledOnce();
     client.clear();
   });
+});
+
+it("publishes only the current account and selected club's in-flight directory, without persisting it", async () => {
+  const client = new QueryClient();
+  let complete!: (value: any) => void;
+  let publish!: (value: any) => void;
+  mocks.teams.mockImplementationOnce((_client, _account, _icp, _defer, _club, onDirectory) => {
+    publish = onDirectory;
+    return new Promise(resolve => { complete = resolve; });
+  });
+  const reading = client.fetchQuery({ ...inboxSourceQueries(client, "account-a", true, undefined, "club-a").teams, retry: false });
+  await vi.waitFor(() => expect(publish).toBeTypeOf("function"));
+  const directory = { teams: [{ id: "team-a" }], latestMessages: {} };
+  publish(directory);
+  const key = inboxPartialQuery("account-a", "club-a").queryKey;
+  expect(client.getQueryData(key)).toEqual({ teams: directory });
+  expect(client.getQueryCache().find({ queryKey: key })?.meta?.persist).toBe(false);
+  expect(client.getQueryData(inboxPartialQuery("account-b", "club-a").queryKey)).toBeUndefined();
+  expect(client.getQueryData(inboxPartialQuery("account-a", "club-b").queryKey)).toBeUndefined();
+  retirePrivateProfileSession();
+  publish(directory);
+  expect(client.getQueryData(key)).toBeUndefined();
+  complete(directory);
+  await expect(reading).rejects.toThrow();
+  client.clear();
 });
