@@ -1,4 +1,5 @@
 import { retireDmAccount } from "@/live/privateChat/automaticSetup";
+import { Flame } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useState, useRef, ReactNode, useCallback, useMemo, type Context } from "react";
 import { markMountedAuthProvider } from "@/live/authBackendMode";
 import { rememberSuccessfulAuthMethod } from "@/lib/authExperience";
@@ -1411,6 +1412,54 @@ function withIcpTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   ]);
 }
 
+type IcpSignOutPhase = "draining" | "cleaning";
+
+function IcpSignOutScreen({ phase }: { phase: IcpSignOutPhase }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    // A modal dialog keeps the still-mounted encrypted-send page inert while
+    // its accepted sends settle. The open fallback covers older WebViews.
+    if (typeof dialog.showModal === "function") {
+      try { dialog.showModal(); } catch { dialog.setAttribute("open", ""); }
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    dialog.focus();
+    return () => {
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-label="Signing you out"
+      tabIndex={-1}
+      onCancel={(event) => event.preventDefault()}
+      className="fixed inset-0 z-[20000] m-0 h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-background p-6 text-foreground open:flex"
+    >
+      <div className="flex w-full max-w-sm flex-col items-center gap-4 text-center" role="status" aria-live="polite">
+        <div className="flex items-center gap-3">
+          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-primary">
+            <Flame className="h-7 w-7 text-primary-foreground" aria-hidden="true" />
+          </span>
+          <span className="text-3xl font-semibold">Ignite</span>
+        </div>
+        <p className="text-lg font-semibold">Signing you out…</p>
+        <p className="text-sm text-muted-foreground">
+          {phase === "draining" ? "Finishing any messages in progress." : "Securely closing your session."}
+        </p>
+        <div className="h-1 w-28 overflow-hidden rounded-full bg-primary/20" aria-hidden="true">
+          <div className="h-full w-full rounded-full bg-primary motion-safe:animate-pulse" />
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
 export function IcpAuthProvider({ children, persona = "member" }: { children: ReactNode; persona?: string }) {
   markMountedAuthProvider("icp");
   const queryClient = useQueryClient();
@@ -1431,7 +1480,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   });
   const [session, setSession] = useState<InternetIdentitySession | null>(null);
   const principal = session?.principal ?? null;
-  const [signingOut, setSigningOut] = useState(false);
+  const [signOutPhase, setSignOutPhase] = useState<IcpSignOutPhase | null>(null);
   const signingOutRef = useRef(false);
   useLayoutEffect(() => () => retireDmAccount(principal), [principal]);
   // Real identity profile resolved from the identity_access canister
@@ -1602,6 +1651,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   // restored from this browser. Discard all previous-user in-memory and
   // persisted reads BEFORE making the new principal visible to the app.
   const adoptVerifiedIcpSession = useCallback(async (verified: InternetIdentitySession) => {
+    if (signingOutRef.current) throw new Error("Sign-out in progress; sign in again.");
     let previousPrincipal: string | null = null;
     try {
       const raw = localStorage.getItem("ignite_icp_internet_identity_session");
@@ -1691,7 +1741,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     let cancelled = false;
     let resuming = false;
     const tryResume = async () => {
-      if (resuming || cancelled) return;
+      if (resuming || cancelled || signingOutRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       resuming = true;
       try {
@@ -1701,7 +1751,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
           mod.resumeInternetIdentitySession(),
           new Promise<null>((resolve) => setTimeout(() => resolve(null), 15000)),
         ]);
-        if (resumed && !cancelled) {
+        if (resumed && !cancelled && !signingOutRef.current) {
           console.info("[Auth] Resumed a completed Internet Identity sign-in.");
           await adoptVerifiedIcpSession(resumed);
           setIiSignInProblem(null);
@@ -1734,6 +1784,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     if (icpProfileResolved && icpProfile) markStage("profile_resolved");
   }, [icpProfileResolved, icpProfile]);
   const signInWithIcp = async (): Promise<{ error: Error | null }> => {
+    if (signingOutRef.current) return { error: new Error("Sign-out is in progress. Please wait.") };
     // Must stay synchronous before signIn() (iOS/popup gesture rules).
     restartSignInStages();
     markStage("sign_in_click");
@@ -1781,75 +1832,75 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     signOut: async () => {
       if (signingOutRef.current) return;
       signingOutRef.current = true;
+      setSignOutPhase("draining");
       try {
-      const { withEncryptedSendLogout } = await import('@/live/privateChat/sendLogout');
-      await withEncryptedSendLogout(principal ?? '', async () => {
-      setSigningOut(true);
-      retireDmAccount(principal);
-      // Retire mounted pages before clearing queries/delegations. Otherwise
-      // their still-enabled observers restart reads as the identity disappears.
-      ++icpProfileRequestRef.current;
-      navigateApp("/auth", { replace: true });
-      try {
-      await queryClient.cancelQueries();
-      const { usesDevIcpPush } = await import('@/live/icpPushMode');
-      if (usesDevIcpPush({ native: true })) {
-        const [{ revokeDevIcpNativePush }, { clearDevIcpPushTaps }] = await Promise.all([
-          import('@/live/icpNativePush'), import('@/live/icpPushTap'),
-        ]);
-        clearDevIcpPushTaps();
-        try { await revokeDevIcpNativePush(principal ?? undefined); }
-        catch { console.warn('[ICP push] Device removal could not be confirmed'); }
-      }
-      // Clear the Internet Identity session FIRST and only then drop the
-      // app session: setSession(null) re-arms the silent resume effect, so
-      // the stored delegation (and its block-resume flag) must already be
-      // gone, or the member gets signed straight back in and the auth
-      // screen hangs on "Finishing sign in…".
-      const { signOutInternetIdentity } = await import("@/live/internetIdentityAuth");
-      setIiSignInReady(false);
-      await signOutInternetIdentity();
-      // Sign-out disposed the auth client — prepare a fresh one so the next
-      // tap opens the Internet Identity window straight away.
-      setIiWarmGeneration((g) => g + 1);
-      localStorage.removeItem("ignite_icp_internet_identity_session");
-      queryClient.clear();
-      void import("@/live/features/events").then((m) => m.clearListedLiveEvents()).catch(() => undefined);
-    void import("@/live/features/messaging").then((m) => m.clearWarmLiveLatestPages()).catch(() => undefined);
-      const { clearIcpIdentityProfileCache } = await import("@/live/identityProfileCache");
-      clearIcpIdentityProfileCache();
-      // Phone apps keep the on-device read cache across sign-out (scoped per
-      // account, re-verified on next sign-in); browsers must wipe it.
-      if (!isNativePlatform()) {
-        const { clearPersistedIcpQueryCache } = await import("@/lib/icpQueryCachePersist");
-        await clearPersistedIcpQueryCache();
-      }
-      const [{ clearGroupDispatchCache }, { clearPiiVetKeyCache }] = await Promise.all([
-        import('@/live/groupDispatch'), import('@/live/piiVetKeys'),
-      ]);
-      clearGroupDispatchCache();
-      await clearPiiVetKeyCache();
-      const { clearIcpEntitlementsCache } = await import("@/live/identityEntitlementsCache");
-      clearIcpEntitlementsCache(principal ?? undefined);
-      const { disconnectChatRealtime } = await import("@/live/wsRealtime");
-      disconnectChatRealtime();
-      } finally {
-      localStorage.removeItem("ignite_icp_internet_identity_session");
-      queryClient.clear();
-      setIcpProfile(null);
-      setIcpProfileResolved(false);
-      setSession(null);
-      signingOutRef.current = false;
-      setSigningOut(false);
-      }
-      });
+        const { withEncryptedSendLogout } = await import('@/live/privateChat/sendLogout');
+        await withEncryptedSendLogout(principal ?? '', async () => {
+          setSignOutPhase("cleaning");
+          retireDmAccount(principal);
+          // Retire mounted pages before clearing queries/delegations. Otherwise
+          // their still-enabled observers restart reads as the identity disappears.
+          ++icpProfileRequestRef.current;
+          navigateApp("/auth", { replace: true });
+          try {
+            const [, { usesDevIcpPush }] = await Promise.all([
+              queryClient.cancelQueries(), import('@/live/icpPushMode'),
+            ]);
+            if (usesDevIcpPush({ native: true })) {
+              const [{ revokeDevIcpNativePush }, { clearDevIcpPushTaps }] = await Promise.all([
+                import('@/live/icpNativePush'), import('@/live/icpPushTap'),
+              ]);
+              clearDevIcpPushTaps();
+              // Device revocation requires the old account's delegation.
+              try { await revokeDevIcpNativePush(principal ?? undefined); }
+              catch { console.warn('[ICP push] Device removal could not be confirmed'); }
+            }
+            // Clear the Internet Identity session FIRST and only then drop the
+            // app session: setSession(null) re-arms the silent resume effect.
+            const { signOutInternetIdentity } = internetIdentityModuleRef.current ?? await import("@/live/internetIdentityAuth");
+            setIiSignInReady(false);
+            try {
+              await signOutInternetIdentity();
+              // Warm the next client while independent account cache cleanup runs.
+              setIiWarmGeneration((g) => g + 1);
+            } finally {
+              localStorage.removeItem("ignite_icp_internet_identity_session");
+              queryClient.clear();
+              clearIcpIdentityProfileCache();
+              // Independent cleanup runs together once the identity has been
+              // retired, even if delegation disposal reports an error.
+              // allSettled waits for every operation before exposing sign-in.
+              // Phones retain only the account-scoped on-device read cache.
+              const cleanup = await Promise.allSettled([
+                import("@/live/features/events").then((m) => m.clearListedLiveEvents()).catch(() => undefined),
+                import("@/live/features/messaging").then((m) => m.clearWarmLiveLatestPages()).catch(() => undefined),
+                isNativePlatform() ? Promise.resolve() : import("@/lib/icpQueryCachePersist").then((m) => m.clearPersistedIcpQueryCache()),
+                import('@/live/groupDispatch').then((m) => m.clearGroupDispatchCache()),
+                import('@/live/piiVetKeys').then((m) => m.clearPiiVetKeyCache()),
+                import("@/live/identityEntitlementsCache").then((m) => m.clearIcpEntitlementsCache(principal ?? undefined)),
+                import("@/live/wsRealtime").then((m) => m.disconnectChatRealtime()),
+              ]);
+              const failed = cleanup.find((result): result is PromiseRejectedResult => result.status === "rejected");
+              if (failed) throw failed.reason;
+            }
+          } finally {
+            localStorage.removeItem("ignite_icp_internet_identity_session");
+            queryClient.clear();
+            setIcpProfile(null);
+            setIcpProfileResolved(false);
+            setSession(null);
+            setIiResumePending(false);
+          }
+        });
       } catch (error) {
-        signingOutRef.current = false;
         const [{ toast }, { EncryptedSendLogoutError }] = await Promise.all([
           import('sonner'), import('@/live/privateChat/sendLogout'),
         ]);
         if (!(error instanceof EncryptedSendLogoutError)) console.warn('[Auth] Sign-out failed:', error);
         toast.error(error instanceof EncryptedSendLogoutError ? error.message : 'Sign-out could not finish. Please try again.');
+      } finally {
+        signingOutRef.current = false;
+        setSignOutPhase(null);
       }
     },
     refreshProfile: async (savedIcpProfile?: IcpIdentityProfile) => {
@@ -1896,7 +1947,12 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     clearUnreadCount: () => {},
     decrementUnreadCount: () => {},
   } satisfies AuthContextType;
-  return <AuthContext.Provider value={value}>{signingOut ? null : children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {signOutPhase !== "cleaning" ? children : null}
+      {signOutPhase && <IcpSignOutScreen phase={signOutPhase} />}
+    </AuthContext.Provider>
+  );
 }
 
 /** An existing account the device has seen before: either a readable name or

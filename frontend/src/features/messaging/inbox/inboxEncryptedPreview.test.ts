@@ -132,3 +132,43 @@ describe("confirmed encrypted DM inbox rows", () => {
     await expect(fetchIcpDirectConversations("me", () => [])).rejects.toThrow("Private profile session retired");
   });
 });
+
+describe("progressive DM directories", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    retirePrivateProfileSession();
+    clearEncryptedPreviews();
+    f.roles.mockResolvedValue([{ club: ["selected"] }]);
+    f.inbox.mockResolvedValue({ Ok: [
+      { conversation_id: "dm", peer: { toText: () => "peer" }, last_message_at_ms: 2000n, message_count: 1n },
+      { conversation_id: "outside", peer: { toText: () => "outsider" }, last_message_at_ms: 1000n, message_count: 1n },
+    ] });
+  });
+  it("publishes authorised personal DMs before roster or name resolution", async () => {
+    let finishRoster!: (members: Set<string>) => void;
+    f.candidates.mockReturnValue(new Promise(resolve => { finishRoster = resolve; }));
+    f.names.mockResolvedValue(new Map([["peer", "Paul"]]));
+    const publish = vi.fn();
+    const result = fetchIcpDirectConversations("me", () => [], undefined, publish);
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish.mock.calls[0][0].map((row: any) => row.id)).toEqual(["dm", "outside"]);
+    expect(f.names).not.toHaveBeenCalled();
+    finishRoster(new Set(["peer"]));
+    expect((await result)[0].other_user.display_name).toBe("Paul");
+  });
+  it("waits for the selected-club roster before publishing only that club's DMs", async () => {
+    let finishRoster!: (members: Set<string>) => void;
+    let finishNames!: (names: Map<string, string>) => void;
+    f.candidates.mockReturnValue(new Promise(resolve => { finishRoster = resolve; }));
+    f.names.mockImplementation(() => new Promise(resolve => { finishNames = resolve; }));
+    const publish = vi.fn();
+    const result = fetchIcpDirectConversations("me", () => [], "selected", publish);
+    await vi.waitFor(() => expect(f.candidates).toHaveBeenCalledOnce());
+    expect(publish).not.toHaveBeenCalled();
+    finishRoster(new Set(["peer"]));
+    await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+    expect(publish.mock.calls[0][0].map((row: any) => row.id)).toEqual(["dm"]);
+    finishNames(new Map([["peer", "Paul"]]));
+    expect((await result)[0].other_user.display_name).toBe("Paul");
+  });
+});
