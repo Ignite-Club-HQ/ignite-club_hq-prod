@@ -1,6 +1,7 @@
 import { rsvpReminderText } from "../../../../supabase/functions/_shared/rsvpReminderText";
 import { eventLink } from "@/lib/publicAppUrl";
 import { countCardAttendance } from "@/lib/cardAttendanceCounts";
+import { eventKeys } from "@/lab/eventQueryKeys";
 import { useState, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useOpenEvent } from "@/features/events/scheduleEventNavigation";
@@ -432,7 +433,8 @@ export function EventCard({ event, isAdmin, hasViewed = true, stackIndex = 0 }: 
   // Games/Training: count only players (child RSVPs)
   const isSocialEvent = event.type === "social";
   const { data: attendanceCounts } = useQuery({
-    queryKey: ["card-attendance-counts", event.id, event.type],
+    queryKey: eventKeys.cardAttendance(event.id, event.type, user?.id, event.club_id),
+    meta: { persist: false },
     queryFn: async () => {
       if (isFeatureRoutedToIcp("events")) {
         return withFeatureBackend("events", {
