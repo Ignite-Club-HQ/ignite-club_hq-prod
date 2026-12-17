@@ -14,7 +14,8 @@ declare const __IGNITE_ADMOB_CONFIG__: AdMobBuild | null;
 const config = typeof __IGNITE_ADMOB_CONFIG__ === "undefined" ? null : __IGNITE_ADMOB_CONFIG__;
 
 export function getNativeAdMobBuild() {
-  return config && Capacitor.isNativePlatform() && config.platform === Capacitor.getPlatform()
+  // Independent release hold for non-Codemagic builds and older native shells.
+  return config?.mode === "test" && Capacitor.isNativePlatform() && config.platform === Capacitor.getPlatform()
     && Capacitor.isPluginAvailable("AdMob") ? config : null;
 }
 

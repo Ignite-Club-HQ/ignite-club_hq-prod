@@ -1,0 +1,45 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ADVERTISING_KEY, useAdvertisingSwitch } from "./useAdvertisingSwitch";
+
+const read = vi.hoisted(() => vi.fn());
+vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: read }));
+beforeEach(() => { vi.useFakeTimers(); read.mockReset(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it.each([null, "false", "1", '"true"', "TRUE", "{}"])("rejects absent or malformed setting %j", async value => {
+  read.mockResolvedValue(value);
+  const hook = renderHook(() => useAdvertisingSwitch(true));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledWith(ADVERTISING_KEY);
+  expect(hook.result.current).toBe(false);
+});
+
+it("requires a fresh response on foreground and ignores late replies", async () => {
+  let finish!: (v: string) => void;
+  read.mockResolvedValueOnce("true").mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(null);
+  const hook = renderHook((active: boolean) => useAdvertisingSwitch(active), { initialProps: false });
+  expect(read).not.toHaveBeenCalled();
+  hook.rerender(true);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(hook.result.current).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(35_000));
+  expect(hook.result.current).toBe(false);
+  await act(async () => finish("true"));
+  expect(hook.result.current).toBe(false);
+  hook.rerender(false);
+  hook.rerender(true);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(hook.result.current).toBe(false);
+});
+
+it("removes permission on remote stop or network failure", async () => {
+  read.mockResolvedValueOnce("true").mockResolvedValueOnce("false")
+    .mockResolvedValueOnce("true").mockRejectedValueOnce(new Error("offline"));
+  const hook = renderHook(() => useAdvertisingSwitch(true));
+  for (const [delay, expected] of [[1, true], [30_000, false], [30_000, true], [30_000, false]] as const) {
+    await act(() => vi.advanceTimersByTimeAsync(delay));
+    expect(hook.result.current).toBe(expected);
+  }
+});

@@ -42,6 +42,9 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         self.assertEqual(self.bridge.read_text(), source)
         self.assertNotIn('requestTrackingAuthorization', source)
         self.assertNotIn('ASIdentifierManager', source)
+        self.assertIn('configuration.maxAdContentRating = GADMaxAdContentRating.general', source)
+        self.assertNotIn('GADMaxAdContentRating.matureAudience', source)
+        self.assertEqual(source.count('guard ConsentInformation.shared.canRequestAds'), 2)
         self.assertNotIn('name: "loadAppOpen"', source)
         self.assertIn('ATTrackingManager.trackingAuthorizationStatus == .authorized', source)
         self.assertIn('configuration.setPublisherFirstPartyIDEnabled(false)', source)
@@ -70,6 +73,15 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         self.plist.write_bytes(plistlib.dumps(info))
         with self.assertRaisesRegex(ValueError, 'measurement restrictions'):
             CONFIG.verify_ios_archive(self.plist)
+
+    def test_held_archive_must_exclude_ads(self):
+        CONFIG.configure(self.frontend, 'ios')
+        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+            CONFIG.verify_ios_archive(self.plist, expect_off=True)
+        (self.app.parent / 'CapApp-SPM/Package.swift').write_text('Capacitor')
+        (self.app / 'capacitor.config.json').write_text('{}')
+        CONFIG.configure(self.frontend, 'ios')
+        CONFIG.verify_ios_archive(self.plist, expect_off=True)
 
     def test_refuses_an_att_prompt_description(self):
         self.plist.write_bytes(plistlib.dumps({'NSUserTrackingUsageDescription': 'fixture'}))

@@ -53,6 +53,12 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
         self.assertEqual(bridge, bridge_path.read_text())
         self.assertIn("playServicesAdsVersion = '25.4.0'", (sdk / 'build.gradle').read_text())
         self.assertIn('SDK_INT < 33', bridge)
+        self.assertIn('if (!MobileAds.putPublisherFirstPartyIdEnabled(false))', bridge)
+        self.assertIn('.setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G)', bridge)
+        self.assertNotIn('MAX_AD_CONTENT_RATING_MA', bridge)
+        provider = XML.parse(self.manifest).find('application/provider')
+        self.assertEqual(provider.get(PRIVACY.NAME), PRIVACY.INIT_PROVIDER)
+        self.assertEqual(provider.get(f'{{{PRIVACY.TOOLS}}}node'), 'remove')
         self.assertIn('PublisherPrivacyPersonalizationState.DISABLED', bridge)
         self.assertLess(bridge.index('disableMediationAdapterInitialization'), bridge.index('MobileAds.initialize'))
         self.assertLess(bridge.index('MobileAds.initialize'), bridge.index('putPublisherFirstPartyIdEnabled(false)'))
@@ -71,6 +77,7 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
             if item.get(f'{{{PRIVACY.TOOLS}}}node') == 'remove':
                 root.remove(item)
         application = root.find('application')
+        application.remove(application.find('provider'))
         XML.SubElement(root, 'uses-sdk', {f'{{{PRIVACY.ANDROID}}}targetSdkVersion': '36'})
         XML.SubElement(application, 'meta-data', {PRIVACY.NAME: PRIVACY.ADS_APP_ID, PRIVACY.VALUE: 'fixture'})
         XML.SubElement(application, 'meta-data', {PRIVACY.NAME: PRIVACY.DELAY_MEASUREMENT, PRIVACY.VALUE: 'true'})
@@ -79,10 +86,20 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
         with ZipFile(bundle, 'w') as archive:
             archive.writestr('base/manifest/AndroidManifest.xml', b'protobuf fixture')
         PRIVACY.verify(self.manifest, bundle)
+        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+            PRIVACY.verify(self.manifest, bundle, expect_off=True)
+        application.append(XML.Element('provider', {PRIVACY.NAME: PRIVACY.INIT_PROVIDER}))
+        tree.write(self.manifest)
+        with self.assertRaisesRegex(ValueError, 'auto-starts'):
+            PRIVACY.verify(self.manifest)
+        application.remove(application.find('provider'))
+        tree.write(self.manifest)
         with ZipFile(bundle, 'a') as archive:
             archive.writestr('feature/manifest/AndroidManifest.xml', PRIVACY.AD_ID.encode())
         with self.assertRaisesRegex(ValueError, 'Unexpected advertising permission'):
             PRIVACY.verify(self.manifest, bundle)
+        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+            PRIVACY.verify(self.manifest, bundle, expect_off=True)
         XML.SubElement(root, 'uses-permission', {PRIVACY.NAME: PRIVACY.AD_ID})
         tree.write(self.manifest)
         with self.assertRaisesRegex(ValueError, 'still grants'):

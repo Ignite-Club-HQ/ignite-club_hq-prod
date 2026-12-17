@@ -12,6 +12,7 @@ TOOLS = 'http://schemas.android.com/tools'
 NAME = f'{{{ANDROID}}}name'
 VALUE = f'{{{ANDROID}}}value'
 REMOVE = {f'{{{TOOLS}}}node': 'remove'}
+INIT_PROVIDER = 'com.google.android.gms.ads.MobileAdsInitProvider'
 SDK = Path('node_modules/@capacitor-community/admob/android')
 JAVA = Path('src/main/java/com/getcapacitor/community/admob')
 AD_ID = 'com.google.android.gms.permission.AD_ID'
@@ -94,7 +95,8 @@ def configure_sdk(root):
                 MobileAds.disableMediationAdapterInitialization(getContext());
                 MobileAds.initialize(''')
         replace("""                                bannerExecutor.awaitViewGroup((found) -> {""",
-                """                                if (MobileAds.putPublisherFirstPartyIdEnabled(false)) {
+                """                                // True means the opt-out was persisted successfully.
+                                if (!MobileAds.putPublisherFirstPartyIdEnabled(false)) {
                                     call.reject("Publisher first-party ID could not be disabled");
                                     return;
                                 }
@@ -106,10 +108,16 @@ def configure_sdk(root):
             return;
         }
         nativeAdExecutor.load(call);''')
-        replace('''                .setMaxAdContentRating(MAX_AD_CONTENT_RATING)
-                .build();''', '''                .setMaxAdContentRating(MAX_AD_CONTENT_RATING)
-                .setPublisherPrivacyPersonalizationState(RequestConfiguration.PublisherPrivacyPersonalizationState.DISABLED)
-                .build();''')
+        # No JS overrides, test-device IDs, or fall-through after a builder error.
+        start = source.index('    private void setRequestConfiguration(')
+        end = source.index('\n    }', start)
+        source = source[:start] + '''    private void setRequestConfiguration(final PluginCall call) {
+        MobileAds.setRequestConfiguration(new RequestConfiguration.Builder()
+            .setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G)
+            .setPublisherPrivacyPersonalizationState(RequestConfiguration.PublisherPrivacyPersonalizationState.DISABLED)
+            .build());''' + source[end:]
+    if '.setMaxAdContentRating(RequestConfiguration.MAX_AD_CONTENT_RATING_G)' not in source:
+        raise ValueError('Stale Android ad bridge. Restore the pinned dependency before syncing.')
     gradle.write_text(gradle_source)
     bridge.write_text(source)
     helper.write_text(requests)
@@ -132,6 +140,11 @@ def configure(frontend):
     application = root.find('application')
     if application is None:
         raise ValueError('Missing Android application manifest')
+    # Providers execute before the WebView can check the signed-in user's age.
+    for item in application.findall('provider'):
+        if item.get(NAME) == INIT_PROVIDER:
+            application.remove(item)
+    XML.SubElement(application, 'provider', {NAME: INIT_PROVIDER, **REMOVE})
     for item in application.findall('meta-data'):
         if item.get(NAME) == ANALYTICS_DISABLED:
             application.remove(item)
@@ -143,7 +156,7 @@ def configure(frontend):
     tree.write(manifest, encoding='unicode')
 
 
-def verify(manifest, bundle=None):
+def verify(manifest, bundle=None, expect_off=False):
     root = XML.parse(manifest).getroot()
     for item in root:
         permission = item.get(NAME, '')
@@ -152,9 +165,13 @@ def verify(manifest, bundle=None):
     app = root.find('application')
     if app is None:
         raise ValueError('Missing packaged Android application manifest')
+    if any(item.get(NAME) == INIT_PROVIDER for item in app.findall('provider')):
+        raise ValueError('Packaged Android manifest auto-starts the ads provider')
     metadata = {item.get(NAME): item.get(VALUE) for item in app.findall('meta-data')}
     if metadata.get(ANALYTICS_DISABLED) != 'true':
         raise ValueError('Packaged Android manifest is missing the Firebase Analytics opt-out')
+    if expect_off and ADS_APP_ID in metadata:
+        raise ValueError('Store privacy hold forbids an AdMob app ID')
     if metadata.get(ADS_APP_ID):
         if metadata.get(DELAY_MEASUREMENT) != 'true':
             raise ValueError('Packaged Android manifest is missing delayed AdMob measurement')
@@ -163,12 +180,16 @@ def verify(manifest, bundle=None):
             raise ValueError('Android advertising ID restrictions require a target SDK of at least 33')
     if bundle:
         with ZipFile(bundle) as archive:
+            if expect_off:
+                plugins = json.loads(archive.read('base/assets/capacitor.plugins.json'))
+                if any(item['pkg'] == '@capacitor-community/admob' for item in plugins):
+                    raise ValueError('Store privacy hold forbids the AdMob plugin')
             paths = [name for name in archive.namelist() if name.endswith('/manifest/AndroidManifest.xml')]
             if 'base/manifest/AndroidManifest.xml' not in paths:
                 raise ValueError('Missing base manifest in the Android App Bundle')
             for name in paths:
                 manifest_bytes = archive.read(name)
-                if any(value.encode() in manifest_bytes for value in (AD_ID, AD_SERVICES)):
+                if any(value.encode() in manifest_bytes for value in (AD_ID, AD_SERVICES, INIT_PROVIDER)):
                     raise ValueError(f'Unexpected advertising permission in {name}')
     print('Android packaged manifest has no Advertising ID or Ad Services permissions.')
 
@@ -177,9 +198,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--verify', type=Path)
     parser.add_argument('--bundle', type=Path)
+    parser.add_argument('--expect-off', action='store_true')
     args = parser.parse_args()
     if args.verify:
-        verify(args.verify, args.bundle)
+        verify(args.verify, args.bundle, args.expect_off)
     else:
         configure(Path(__file__).resolve().parents[1] / 'frontend')
 

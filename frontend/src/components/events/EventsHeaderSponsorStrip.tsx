@@ -1,3 +1,4 @@
+import { ReportAd } from "@/components/ads/ReportAd";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
 import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
@@ -41,7 +42,7 @@ async function isEventsStripEnabledForClub(candidateClubId: string): Promise<boo
         .select("events_sponsor_strip_enabled")
         .eq("id", candidateClubId)
         .maybeSingle();
-      return !!(data as any)?.events_sponsor_strip_enabled;
+      return !!data?.events_sponsor_strip_enabled;
     },
     icp: async (ctx) => {
       const settingsOpt = await getLiveClubSettings(ctx, candidateClubId);
@@ -116,12 +117,12 @@ export function EventsHeaderSponsorStrip({
             .select("club_id, team_id")
             .eq("user_id", user!.id);
           const ids = new Set<string>();
-          (roles ?? []).forEach((r: any) => r.club_id && ids.add(r.club_id));
-          const teamIds = (roles ?? []).map((r: any) => r.team_id).filter(Boolean);
+          (roles ?? []).forEach((r) => r.club_id && ids.add(r.club_id));
+          const teamIds = (roles ?? []).map((r) => r.team_id).filter(Boolean);
           if (teamIds.length) {
             const { data: teams } = await supabase
               .from("teams").select("club_id").in("id", teamIds);
-            (teams ?? []).forEach((t: any) => t.club_id && ids.add(t.club_id));
+            (teams ?? []).forEach((t) => t.club_id && ids.add(t.club_id));
           }
           return ids;
         },
@@ -156,7 +157,7 @@ export function EventsHeaderSponsorStrip({
 
   const handleDismiss = () => {
     if (!clubId) return;
-    try { localStorage.setItem(dismissKey(user?.id, clubId), String(Date.now())); } catch {}
+    try { localStorage.setItem(dismissKey(user?.id, clubId), String(Date.now())); } catch { /* Dismissal remains in memory. */ }
     setDismissed(true);
   };
 
@@ -189,7 +190,7 @@ export function EventsHeaderSponsorStrip({
         },
         icp: async (ctx) => {
           const sponsors = await listLiveSponsors(ctx, clubId!);
-          return (sponsors as any[])
+          return sponsors
             .filter((s) => s.is_active)
             .map((s) => ({
               id: s.id as string,
@@ -267,12 +268,14 @@ export function EventsHeaderSponsorStrip({
     [showFreeAds, appAds, adIndex],
   );
 
+  const sponsorId = activeSponsor?.id;
+  const adId = activeAd?.id;
   useEffect(() => {
-    if (activeSponsor && user?.id) trackSponsorView(activeSponsor.id, "event_page", clubId);
-  }, [activeSponsor?.id, user?.id, trackSponsorView]);
+    if (sponsorId && user?.id) trackSponsorView(sponsorId, "event_page", clubId);
+  }, [sponsorId, user?.id, clubId, trackSponsorView]);
   useEffect(() => {
-    if (activeAd && user?.id) trackAdView(activeAd.id, detail ? "event_detail_page" : "events_page");
-  }, [activeAd?.id, user?.id, trackAdView, detail]);
+    if (adId && user?.id) trackAdView(adId, detail ? "event_detail_page" : "events_page");
+  }, [adId, user?.id, trackAdView, detail]);
 
   // Determine whether the strip's async decision has fully resolved for this
   // user+club. Used to (a) persist the "has content" hint and (b) decide
@@ -336,21 +339,24 @@ export function EventsHeaderSponsorStrip({
 
   if (activeAd) {
     return (
-      <SponsorSlotPresentation
-        placement={CARD_SPONSOR_SLOT_PLACEMENT}
-        item={{
-          kind: "ad",
-          id: activeAd.id,
-          name: activeAd.name,
-          imageUrl: activeAd.logo_url || activeAd.image_url,
-          linkUrl: activeAd.link_url,
-          headline: activeAd.headline,
-          onActivate: () => {
-            trackAdClick(activeAd.id, detail ? "event_detail_page" : "events_page");
-            openAdLink(activeAd.link_url, navigate, { clubId });
-          },
-        }}
-      />
+      <>
+        <SponsorSlotPresentation
+          placement={CARD_SPONSOR_SLOT_PLACEMENT}
+          item={{
+            kind: "ad",
+            id: activeAd.id,
+            name: activeAd.name,
+            imageUrl: activeAd.logo_url || activeAd.image_url,
+            linkUrl: activeAd.link_url,
+            headline: activeAd.headline,
+            onActivate: () => {
+              trackAdClick(activeAd.id, detail ? "event_detail_page" : "events_page");
+              openAdLink(activeAd.link_url, navigate, { clubId });
+            },
+          }}
+        />
+        <ReportAd source="Ignite" placement={location} reference={activeAd.id} />
+      </>
     );
   }
 

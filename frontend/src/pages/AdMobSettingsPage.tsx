@@ -1,3 +1,4 @@
+import { AdvertisingControl } from "@/components/ads/AdvertisingControl";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,10 +16,11 @@ export default function AdMobSettingsPage() {
         </Button>
         <h1 className="text-2xl font-bold">AdMob Settings</h1>
       </div>
+      <AdvertisingControl />
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Native ads and sponsorship placements</CardTitle>
-          <CardDescription>Set the Android and iOS app IDs and Native advanced ad units in Codemagic before building.</CardDescription>
+          <CardDescription>Store builds exclude AdMob during privacy review. DEV builds use Google test units only.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 text-sm">
           <p>Register the Android app and iOS app using the package or bundle ID <code>app.lovable.igniteteamhub</code>. A platform can use one shared ad unit or separate units for individual placements.</p>

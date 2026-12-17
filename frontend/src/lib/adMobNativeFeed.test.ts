@@ -15,6 +15,7 @@ function fixture() {
   const create = vi.fn().mockResolvedValue(feed);
   const sdk = {
     AdMob: { initialize: vi.fn().mockResolvedValue(undefined) },
+    MaxAdContentRating: { General: "General" },
     NativeAdFeed: { create },
     NativeAdTemplate: { Small: "small" },
     NativeAdPluginEvents: { FailedToLoad: "failure" },
@@ -36,6 +37,8 @@ it("never attaches a native ad after its placement was left during feed creation
   create.mockReturnValueOnce(new Promise((resolve) => { resolveFeed = resolve; }));
   const detach = attachAdMobSlot(sdk, config, "chat-thread", "test", slot(), vi.fn());
   await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(sdk.AdMob.initialize).toHaveBeenCalledWith({ maxAdContentRating: "General" });
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ npa: true }));
   detach();
   resolveFeed(feed);
   await vi.waitFor(() => expect(feed.destroy).toHaveBeenCalledOnce());

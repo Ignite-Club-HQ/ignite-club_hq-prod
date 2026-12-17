@@ -23,6 +23,7 @@ def configure_ios_bridge(frontend):
                 raise ValueError('Unexpected iOS AdMob bridge. Review privacy controls before using this SDK.')
             source = source.replace(old, new, 1)
 
+        replace('import GoogleMobileAds\n', 'import GoogleMobileAds\nimport UserMessagingPlatform\n')
         # Expose only the native feed and consent APIs Ignite uses on iOS.
         allowed = ('initialize', 'requestConsentInfo', 'showPrivacyOptionsForm', 'showConsentForm',
                    'startNativeAdFeed', 'destroyNativeAdFeed', 'loadNativeAd',
@@ -61,6 +62,7 @@ def configure_ios_bridge(frontend):
         let configuration = MobileAds.shared.requestConfiguration
         configuration.setPublisherFirstPartyIDEnabled(false)
         configuration.publisherPrivacyPersonalizationState = .disabled
+        configuration.maxAdContentRating = GADMaxAdContentRating.general
     }
 
     private func GADRequestWithOption(_ npa: Bool) -> Request {""")
@@ -89,9 +91,12 @@ def configure_ios_bridge(frontend):
             call.resolve([:])
         }""", """        DispatchQueue.main.async {
             guard self.allowsIgniteAdRequest(call) else { return }
+            guard ConsentInformation.shared.canRequestAds else {
+                call.reject("Google consent does not allow ad requests")
+                return
+            }
             self.configureIgniteAdPrivacy()
             MobileAds.shared.disableMediationInitialization()
-            self.setRequestConfiguration(call)
             MobileAds.shared.start { _ in
                 call.resolve([:])
             }
@@ -101,19 +106,35 @@ def configure_ios_bridge(frontend):
             guard self.allowsIgniteAdRequest(call) else { return }
             self.nativeAdExecutor.load(call, request: request)""", """        DispatchQueue.main.async {
             guard self.allowsIgniteAdRequest(call) else { return }
+            guard ConsentInformation.shared.canRequestAds else {
+                call.reject("Google consent does not allow ad requests")
+                return
+            }
+            self.configureIgniteAdPrivacy()
             self.nativeAdExecutor.load(call, request: self.nonPersonalisedRequest())""")
         source, requests = re.subn(r'GADRequestWithOption\(call\.getBool\("npa"\) \?\? false\)',
                                    'nonPersonalisedRequest()', source)
         if not requests:
             raise ValueError('Missing iOS AdMob request construction')
         replace('GADRequestWithOption(_ npa: Bool)', 'nonPersonalisedRequest()')
+        # The general plugin accepts per-call rating overrides. This app never does.
+        start = source.index("    private func setRequestConfiguration(")
+        end = source.index("    func getRootVC()", start)
+        source = source[:start] + source[end:]
         bridge.write_text(source)
+    if 'configuration.maxAdContentRating = GADMaxAdContentRating.general' not in source or 'ConsentInformation.shared.canRequestAds' not in source:
+        raise ValueError('Stale iOS ad bridge. Restore the pinned dependency before syncing.')
     if 'requestTrackingAuthorization' in source or 'ASIdentifierManager' in source:
         raise ValueError('Unexpected ATT access in the iOS AdMob bridge')
 
 
-def verify_ios_archive(plist):
+def verify_ios_archive(plist, expect_off=False):
     info = plistlib.loads(plist.read_bytes())
+    if expect_off:
+        if 'GADApplicationIdentifier' in info or info.get('FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED') is not True:
+            raise ValueError('Store privacy hold requires no AdMob app ID and disabled analytics')
+        if any(path.name.startswith(('GoogleMobileAds', 'CapacitorCommunityAdmob', 'AdMobPlugin')) for path in plist.parent.rglob('*')):
+            raise ValueError('Store privacy hold forbids bundled AdMob resources')
     if 'NSUserTrackingUsageDescription' in info:
         raise ValueError('Unexpected ATT purpose string in the iOS archive')
     if info.get('GADApplicationIdentifier') and (
@@ -180,8 +201,7 @@ def configure(frontend, platform):
         info = plistlib.loads(path.read_bytes())
         if 'NSUserTrackingUsageDescription' in info:
             raise ValueError('The iOS build must not include an ATT purpose string')
-        if not app_id and not {'GADApplicationIdentifier', 'GADDelayAppMeasurementInit'} & info.keys():
-            return
+        info['FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED'] = True
         info.pop('GADApplicationIdentifier', None)
         info.pop('GADDelayAppMeasurementInit', None)
         if app_id:
@@ -193,6 +213,6 @@ def configure(frontend, platform):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'verify-ios-archive':
-        verify_ios_archive(Path(sys.argv[2]))
+        verify_ios_archive(Path(sys.argv[2]), '--expect-off' in sys.argv)
     else:
         configure(Path(__file__).resolve().parents[1] / 'frontend', sys.argv[1])

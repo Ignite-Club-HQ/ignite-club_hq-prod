@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useCommercialPrivacy } from "./AdMobPrivacy";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
 import { resolveAuthBackend } from "@/live/authBackendMode";
@@ -35,7 +36,16 @@ export function useAdPlacementAccess(
     return () => window.clearTimeout(timer);
   }, [active, query.data, query.dataUpdatedAt, expiresAt]);
 
+  const privacy = useCommercialPrivacy();
+  const free = active && query.isSuccess && query.data === "free"
+    && expiresAt > Date.now() && expiredRead !== query.dataUpdatedAt;
+  const watchFree = privacy?.account === account ? privacy?.watchFree : undefined;
+  useLayoutEffect(() => {
+    if (free && watchFree) return watchFree();
+  }, [free, watchFree]);
+
   if (!active || !query.isSuccess) return undefined;
   if (query.data === "free" && (expiresAt <= Date.now() || expiredRead === query.dataUpdatedAt)) return undefined;
+  if (query.data === "free" && (!privacy?.commercial || privacy.account !== account)) return "blocked";
   return query.data;
 }
