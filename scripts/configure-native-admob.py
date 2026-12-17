@@ -11,6 +11,129 @@ APP_ID = 'com.google.android.gms.ads.APPLICATION_ID'
 DELAY_INIT = 'com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT'
 
 
+def configure_ios_bridge(frontend):
+    bridge = (frontend / 'node_modules/@capacitor-community/admob/ios/Sources'
+              / 'AdMobPlugin/AdMobPlugin.swift')
+    source = bridge.read_text()
+    marker = '    private func configureIgniteAdPrivacy() {'
+    if marker not in source:
+        def replace(old, new):
+            nonlocal source
+            if source.count(old) != 1:
+                raise ValueError('Unexpected iOS AdMob bridge. Review privacy controls before using this SDK.')
+            source = source.replace(old, new, 1)
+
+        # Expose only the native feed and consent APIs Ignite uses on iOS.
+        allowed = ('initialize', 'requestConsentInfo', 'showPrivacyOptionsForm', 'showConsentForm',
+                   'startNativeAdFeed', 'destroyNativeAdFeed', 'loadNativeAd',
+                   'updateNativeAdPlacements', 'removeNativeAd')
+        methods = re.search(r'(public let pluginMethods: \[CAPPluginMethod\] = \[\n)(.*?)(^    \])',
+                            source, re.MULTILINE | re.DOTALL)
+        if methods is None or any(f'name: "{name}"' not in methods[2] for name in allowed):
+            raise ValueError('Unexpected iOS AdMob plugin method list')
+        declarations = ',\n'.join(f'        CAPPluginMethod(name: "{name}", returnType: CAPPluginReturnPromise)'
+                                  for name in allowed)
+        replace(methods[2], declarations + '\n')
+        for name in ('requestTrackingAuthorization', 'trackingAuthorizationStatus',
+                     'loadAppOpen', 'showAppOpen', 'isAppOpenLoaded'):
+            method = re.search(rf'^    @objc func {name}\(_ call: CAPPluginCall\) \{{\n'
+                               r'.*?^    \}\n', source, re.MULTILINE | re.DOTALL)
+            if method is None:
+                raise ValueError(f'Missing iOS AdMob bridge method {name}')
+            replace(method.group(), '')
+        replace('    private let appOpenAdPlugin = AppOpenAdPlugin()\n', '')
+        replace("""    /**
+     * DEPRECATED: It's now ship with Admob UMP Consent
+     */
+""", '')
+        replace('    private func GADRequestWithOption(_ npa: Bool) -> Request {', """    private func allowsIgniteAdRequest(_ call: CAPPluginCall) -> Bool {
+        #if canImport(AppTrackingTransparency)
+        // An earlier app version could have been granted ATT. Do not use that grant.
+        if ATTrackingManager.trackingAuthorizationStatus == .authorized {
+            call.reject("Ads are unavailable while this app has tracking permission")
+            return false
+        }
+        #endif
+        return true
+    }
+
+""" + marker + """
+        let configuration = MobileAds.shared.requestConfiguration
+        configuration.setPublisherFirstPartyIDEnabled(false)
+        configuration.publisherPrivacyPersonalizationState = .disabled
+    }
+
+    private func GADRequestWithOption(_ npa: Bool) -> Request {""")
+        replace("""        if npa {
+            let extras = Extras()
+            extras.additionalParameters = ["npa": "1"]
+            request.register(extras)
+        }
+""", """        let extras = Extras()
+        extras.additionalParameters = ["npa": "1"]
+        request.register(extras)
+""")
+        replace('            self.consentExecutor.requestConsentInfo(call,',
+                '            guard self.allowsIgniteAdRequest(call) else { return }\n'
+                '            self.configureIgniteAdPrivacy()\n'
+                '            self.consentExecutor.requestConsentInfo(call,')
+        for method in ('showConsentForm', 'showPrivacyOptionsForm'):
+            call = f'            self.consentExecutor.{method}(call)'
+            replace(call, '            guard self.allowsIgniteAdRequest(call) else { return }\n' + call)
+        replace('            self.nativeAdExecutor.load(call, request: request)',
+                '            guard self.allowsIgniteAdRequest(call) else { return }\n'
+                '            self.nativeAdExecutor.load(call, request: request)')
+        replace("""        setRequestConfiguration(call)
+
+        MobileAds.shared.start { _ in
+            call.resolve([:])
+        }""", """        DispatchQueue.main.async {
+            guard self.allowsIgniteAdRequest(call) else { return }
+            self.configureIgniteAdPrivacy()
+            MobileAds.shared.disableMediationInitialization()
+            self.setRequestConfiguration(call)
+            MobileAds.shared.start { _ in
+                call.resolve([:])
+            }
+        }""")
+        replace("""        let request = GADRequestWithOption(call.getBool("npa") ?? false)
+        DispatchQueue.main.async {
+            guard self.allowsIgniteAdRequest(call) else { return }
+            self.nativeAdExecutor.load(call, request: request)""", """        DispatchQueue.main.async {
+            guard self.allowsIgniteAdRequest(call) else { return }
+            self.nativeAdExecutor.load(call, request: self.nonPersonalisedRequest())""")
+        source, requests = re.subn(r'GADRequestWithOption\(call\.getBool\("npa"\) \?\? false\)',
+                                   'nonPersonalisedRequest()', source)
+        if not requests:
+            raise ValueError('Missing iOS AdMob request construction')
+        replace('GADRequestWithOption(_ npa: Bool)', 'nonPersonalisedRequest()')
+        bridge.write_text(source)
+    if 'requestTrackingAuthorization' in source or 'ASIdentifierManager' in source:
+        raise ValueError('Unexpected ATT access in the iOS AdMob bridge')
+
+
+def verify_ios_archive(plist):
+    info = plistlib.loads(plist.read_bytes())
+    if 'NSUserTrackingUsageDescription' in info:
+        raise ValueError('Unexpected ATT purpose string in the iOS archive')
+    if info.get('GADApplicationIdentifier') and (
+            info.get('GADDelayAppMeasurementInit') is not True
+            or info.get('FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED') is not True):
+        raise ValueError('Missing iOS ad measurement restrictions in the archive')
+    app_manifest = plistlib.loads((plist.parent / 'PrivacyInfo.xcprivacy').read_bytes())
+    if not any(row.get('NSPrivacyAccessedAPIType') == 'NSPrivacyAccessedAPICategoryUserDefaults'
+               and 'CA92.1' in row.get('NSPrivacyAccessedAPITypeReasons', [])
+               for row in app_manifest.get('NSPrivacyAccessedAPITypes', [])):
+        raise ValueError('Missing first-party iOS UserDefaults declaration in the archive')
+    print('iOS archive ATT, AdMob plist settings and app privacy manifest verified.')
+    for path in sorted(plist.parent.rglob('PrivacyInfo.xcprivacy')):
+        manifest = plistlib.loads(path.read_bytes())
+        types = [row.get('NSPrivacyCollectedDataType') for row in manifest.get('NSPrivacyCollectedDataTypes', [])
+                 if row.get('NSPrivacyCollectedDataTypeTracking')]
+        if manifest.get('NSPrivacyTracking') or manifest.get('NSPrivacyTrackingDomains') or types:
+            print(f'SDK tracking-capable declaration requires release review: {path.relative_to(plist.parent)} {types}')
+
+
 def configure(frontend, platform):
     if platform == 'android':
         assets = frontend / 'android/app/src/main/assets'
@@ -55,14 +178,21 @@ def configure(frontend, platform):
     else:
         path = app / 'Info.plist'
         info = plistlib.loads(path.read_bytes())
+        if 'NSUserTrackingUsageDescription' in info:
+            raise ValueError('The iOS build must not include an ATT purpose string')
         if not app_id and not {'GADApplicationIdentifier', 'GADDelayAppMeasurementInit'} & info.keys():
             return
         info.pop('GADApplicationIdentifier', None)
         info.pop('GADDelayAppMeasurementInit', None)
         if app_id:
-            info.update(GADApplicationIdentifier=app_id, GADDelayAppMeasurementInit=True)
+            configure_ios_bridge(frontend)
+            info.update(GADApplicationIdentifier=app_id, GADDelayAppMeasurementInit=True,
+                        FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED=True)
         path.write_bytes(plistlib.dumps(info, sort_keys=False))
 
 
 if __name__ == '__main__':
-    configure(Path(__file__).resolve().parents[1] / 'frontend', sys.argv[1])
+    if sys.argv[1] == 'verify-ios-archive':
+        verify_ios_archive(Path(sys.argv[2]))
+    else:
+        configure(Path(__file__).resolve().parents[1] / 'frontend', sys.argv[1])

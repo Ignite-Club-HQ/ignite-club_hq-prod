@@ -432,6 +432,7 @@ workflows:
           [ -d ios/App ] || npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
+          ruby ../scripts/configure-ios-app-privacy.rb
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           # Capacitor 8 scaffolds iOS with Swift Package Manager (CapApp-SPM):
@@ -542,6 +543,7 @@ workflows:
           npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
+          ruby ../scripts/configure-ios-app-privacy.rb
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           # Internet Identity sign-in returns via com.igniteclubhq.app://ii-callback
@@ -582,6 +584,7 @@ workflows:
           unzip -q "$IPA" -d "$VERIFY_DIR"
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Payload/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$VERIFY_DIR")
           node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"
+          python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST"
     artifacts:
       - frontend/ios/App/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
