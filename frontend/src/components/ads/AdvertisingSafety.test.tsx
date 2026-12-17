@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { AdMobBuild } from "@/lib/adMobBuild";
 import { AdMobPrivacyProvider } from "./AdMobPrivacy";
 import { AdMobPlacement } from "./AdMobPlacement";
 import { AdvertisingControl } from "./AdvertisingControl";
@@ -31,12 +32,12 @@ vi.mock("@/lib/adMobNativeFeed", () => ({ attachAdMobSlot: mock.attach, updateAd
 
 const config = { platform: "ios", mode: "test", chatThreadMode: "independent", adUnits: {} } as const;
 const queryKey = ["ad-placement-access", "account", "club", null, "icp"];
-function show(age: string, access = "free") {
+function show(age: string, access = "free", build: AdMobBuild = config) {
   localStorage.setItem("ignite-ad-privacy-v1:scope:age", age);
   const client = new QueryClient();
   client.setQueryData(queryKey, access);
   render(<QueryClientProvider client={client}>
-    <AdMobPrivacyProvider account="account" scope="scope" config={config}>
+    <AdMobPrivacyProvider account="account" scope="scope" config={build}>
       <AdMobPlacement placement="home" clubId="club" />
     </AdMobPrivacyProvider>
   </QueryClientProvider>);
@@ -117,4 +118,31 @@ it("does not expose a write to non-admins", () => {
   render(<QueryClientProvider client={new QueryClient()}><AdvertisingControl /></QueryClientProvider>);
   expect(screen.queryByText("Stop all commercial ads")).toBeNull();
   expect(mock.remote).not.toHaveBeenCalled();
+});
+
+const storeBuild: AdMobBuild = { ...config, mode: "live", adUnits: { home: "fixture" } };
+it.each(["ios", "android"] as const)("uses the configured %s unit after the single commercial control and consent", async platform => {
+  show("adult", "free", { ...storeBuild, platform });
+  await waitFor(() => expect(mock.attach).toHaveBeenCalledOnce());
+  expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_enabled_v1");
+  expect(mock.consent).toHaveBeenCalledOnce();
+  expect(mock.attach.mock.calls[0][1]).toEqual({ ...storeBuild, platform });
+});
+
+it.each([
+  ["minor", "free", "true"], ["unknown", "free", "true"], ["undisclosed", "free", "true"],
+  ["adult", "pro", "true"], ["adult", "blocked", "true"], ["adult", "free", "false"], ["adult", "free", null],
+])("keeps configured store units silent for %s / %s / %s", async (age, plan, control) => {
+  mock.remote.mockResolvedValue(control);
+  show(age!, plan!, storeBuild);
+  await act(async () => {});
+  expect(mock.attach).not.toHaveBeenCalled();
+  expect(mock.consent).not.toHaveBeenCalled();
+});
+
+it("keeps a configured store slot empty when Google disallows requests", async () => {
+  mock.consent.mockResolvedValue({ canRequestAds: false, status: "OBTAINED", privacyOptionsRequirementStatus: "NOT_REQUIRED" });
+  show("adult", "free", storeBuild);
+  await waitFor(() => expect(mock.consent).toHaveBeenCalledOnce());
+  expect(mock.attach).not.toHaveBeenCalled();
 });

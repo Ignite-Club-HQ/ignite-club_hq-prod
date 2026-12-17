@@ -95,3 +95,13 @@ it("pauses covered placements and clips them between the app header and navigati
   }
   await vi.waitFor(() => expect(feed.destroy).toHaveBeenCalledOnce());
 });
+
+it("sends a non-personalised native request with the configured live placement ID", async () => {
+  const { sdk, create, feed } = fixture();
+  const build: AdMobBuild = { ...config, mode: "live", adUnits: { home: "fixture-unit" } };
+  const detach = attachAdMobSlot(sdk, build, "home", "store", slot(), vi.fn());
+  await vi.waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(create).toHaveBeenCalledWith(expect.objectContaining({ adId: "fixture-unit", isTesting: false, npa: true }));
+  detach();
+  await vi.waitFor(() => expect(feed.destroy).toHaveBeenCalledOnce());
+});

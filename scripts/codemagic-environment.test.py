@@ -66,13 +66,15 @@ class CodemagicEnvironmentTests(unittest.TestCase):
                     section = re.search(rf"^  {workflow}:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.M | re.S)
                     self.assertIsNotNone(section)
                     if workflow.endswith("-workflow"):
-                        self.assertIn("--expect-off", section.group(1))
+                        self.assertIn(f"node scripts/admob-settings-summary.mjs {platform}", section.group(1))
+                        self.assertIn("--store", section.group(1))
+                        self.assertNotIn("--expect-off", section.group(1))
                     for step in ("Build live web app", "Scaffold and sync Capacitor"):
                         body = re.search(rf"^      - name: {step}[^\n]*\n(.*?)(?=^      - name:|\Z)", section.group(1), re.M | re.S)
                         self.assertIsNotNone(body)
                         self.assertIn(f"export IGNITE_ADMOB_PLATFORM={platform}", body.group(1))
                         if workflow.endswith("-workflow"):
-                            self.assertIn(f"export IGNITE_ADMOB_{platform.upper()}_MODE=off", body.group(1))
+                            self.assertNotIn(f"IGNITE_ADMOB_{platform.upper()}_MODE=", body.group(1))
                         else:
                             self.assertIn("off|test)", body.group(1))
 

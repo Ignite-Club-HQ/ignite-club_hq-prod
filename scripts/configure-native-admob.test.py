@@ -3,10 +3,13 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import os
 import plistlib
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
+import admob_store
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,9 +77,45 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'measurement restrictions'):
             CONFIG.verify_ios_archive(self.plist)
 
-    def test_held_archive_must_exclude_ads(self):
+    def test_store_checks_the_app_manifest_and_bundled_units(self):
         CONFIG.configure(self.frontend, 'ios')
-        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+        unit = 'ca-app-pub-1111111111111111/3333333333'
+        with patch.dict(os.environ, {
+            'PATH': os.environ['PATH'],
+            'IGNITE_ADMOB_IOS_MODE': 'live',
+            'IGNITE_ADMOB_IOS_APP_ID': 'ca-app-pub-1111111111111111~2222222222',
+            'IGNITE_ADMOB_IOS_HOME_AD_UNIT_ID': unit,
+        }, clear=True):
+            config = admob_store.store_config('ios')
+        with self.assertRaisesRegex(ValueError, 'privacy manifest'):
+            admob_store.verify_ios_configuration(self.plist, config)
+        manifest = self.app / 'GoogleMobileAdsResources.bundle/PrivacyInfo.xcprivacy'
+        manifest.parent.mkdir()
+        manifest.write_bytes(plistlib.dumps({}))
+        with self.assertRaisesRegex(ValueError, 'missing configured'):
+            admob_store.verify_ios_configuration(self.plist, config)
+        (self.app / 'public').mkdir()
+        chunk = self.app / 'public/app.js'
+        chunk.write_text(json.dumps({'events': unit}))
+        with self.assertRaisesRegex(ValueError, 'missing configured'):
+            admob_store.verify_ios_configuration(self.plist, config)
+        chunk.write_text('const adUnits={home:"' + unit + '"};')
+        admob_store.verify_ios_configuration(self.plist, config)
+        with self.assertRaisesRegex(ValueError, 'app ID differs'):
+            admob_store.verify_ios_configuration(self.plist, {**config, 'appId': 'wrong'})
+
+    def test_store_rejects_demo_and_preserves_explicit_off(self):
+        for platform in ['ios', 'android']:
+            key = f'IGNITE_ADMOB_{platform.upper()}_MODE'
+            with patch.dict(os.environ, {'PATH': os.environ['PATH'], key: 'test'}, clear=True):
+                with self.assertRaisesRegex(ValueError, 'debug builds'):
+                    admob_store.store_config(platform)
+            with patch.dict(os.environ, {'PATH': os.environ['PATH'], key: 'off'}, clear=True):
+                self.assertIsNone(admob_store.store_config(platform))
+
+    def test_explicit_off_archive_must_exclude_ads(self):
+        CONFIG.configure(self.frontend, 'ios')
+        with self.assertRaisesRegex(ValueError, 'AdMob off'):
             CONFIG.verify_ios_archive(self.plist, expect_off=True)
         (self.app.parent / 'CapApp-SPM/Package.swift').write_text('Capacitor')
         (self.app / 'capacitor.config.json').write_text('{}')

@@ -132,9 +132,9 @@ def verify_ios_archive(plist, expect_off=False):
     info = plistlib.loads(plist.read_bytes())
     if expect_off:
         if 'GADApplicationIdentifier' in info or info.get('FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED') is not True:
-            raise ValueError('Store privacy hold requires no AdMob app ID and disabled analytics')
+            raise ValueError('AdMob off requires no app ID and disabled analytics')
         if any(path.name.startswith(('GoogleMobileAds', 'CapacitorCommunityAdmob', 'AdMobPlugin')) for path in plist.parent.rglob('*')):
-            raise ValueError('Store privacy hold forbids bundled AdMob resources')
+            raise ValueError('AdMob off forbids bundled AdMob resources')
     if 'NSUserTrackingUsageDescription' in info:
         raise ValueError('Unexpected ATT purpose string in the iOS archive')
     if info.get('GADApplicationIdentifier') and (
@@ -213,6 +213,13 @@ def configure(frontend, platform):
 
 if __name__ == '__main__':
     if sys.argv[1] == 'verify-ios-archive':
-        verify_ios_archive(Path(sys.argv[2]), '--expect-off' in sys.argv)
+        plist = Path(sys.argv[2])
+        if '--store' in sys.argv:
+            from admob_store import store_config, verify_ios_configuration
+            config = store_config('ios')
+            verify_ios_archive(plist, expect_off=config is None)
+            verify_ios_configuration(plist, config)
+        else:
+            verify_ios_archive(plist, '--expect-off' in sys.argv)
     else:
         configure(Path(__file__).resolve().parents[1] / 'frontend', sys.argv[1])

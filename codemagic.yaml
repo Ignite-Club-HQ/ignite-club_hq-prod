@@ -178,12 +178,12 @@ workflows:
         script: node scripts/prod-publication-gate.mjs
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
+      - name: Check AdMob settings for android
+        script: node scripts/admob-settings-summary.mjs android
       - name: Build live web app
         working_directory: frontend
         script: |
           export IGNITE_ADMOB_PLATFORM=android
-          # Release hold. Exclude the SDK even if the environment group contains live IDs.
-          export IGNITE_ADMOB_ANDROID_MODE=off
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -217,8 +217,6 @@ workflows:
         script: |
           set -euo pipefail
           export IGNITE_ADMOB_PLATFORM=android
-          # Release hold. Exclude the SDK even if the environment group contains live IDs.
-          export IGNITE_ADMOB_ANDROID_MODE=off
           # Fail loudly here (not later in Gradle) if the web build is missing.
           # The live build emits live-index.html; Capacitor needs index.html.
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html 2>/dev/null || true
@@ -363,7 +361,7 @@ workflows:
           ./gradlew bundleRelease
           AAB=$(python3 -c 'import glob; paths=glob.glob("app/build/outputs/bundle/release/*.aab"); assert len(paths)==1, "Expected exactly one release AAB"; print(paths[0])')
           MANIFEST=$(python3 -c 'import glob; paths=glob.glob("app/build/intermediates/bundle_manifest/release/**/AndroidManifest.xml", recursive=True) or glob.glob("app/build/intermediates/packaged_manifests/release/**/AndroidManifest.xml", recursive=True); assert len(paths)==1, "Expected exactly one packaged release manifest"; print(paths[0])')
-          python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST" --bundle "$AAB" --expect-off
+          python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST" --bundle "$AAB" --store
     artifacts:
       - frontend/android/app/build/outputs/bundle/release/*.aab
       - frontend/android/upload_certificate.pem
@@ -512,12 +510,12 @@ workflows:
         script: node scripts/prod-publication-gate.mjs
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
+      - name: Check AdMob settings for ios
+        script: node scripts/admob-settings-summary.mjs ios
       - name: Build live web app
         working_directory: frontend
         script: |
           export IGNITE_ADMOB_PLATFORM=ios
-          # Release hold. Exclude the SDK even if the environment group contains live IDs.
-          export IGNITE_ADMOB_IOS_MODE=off
           # The live build bakes the backend addresses into the bundle; the guard
           # (frontend/scripts/check-live-config.mjs) exits before vite runs when
           # they are missing. Same public defaults as
@@ -551,8 +549,6 @@ workflows:
         script: |
           set -euo pipefail
           export IGNITE_ADMOB_PLATFORM=ios
-          # Release hold. Exclude the SDK even if the environment group contains live IDs.
-          export IGNITE_ADMOB_IOS_MODE=off
           [ -f dist-live/index.html ] || cp dist-live/live-index.html dist-live/index.html
           npx cap add ios
           npx cap sync ios
@@ -598,7 +594,7 @@ workflows:
           unzip -q "$IPA" -d "$VERIFY_DIR"
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Payload/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$VERIFY_DIR")
           node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"
-          python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST" --expect-off
+          python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST" --store
     artifacts:
       - frontend/ios/App/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log

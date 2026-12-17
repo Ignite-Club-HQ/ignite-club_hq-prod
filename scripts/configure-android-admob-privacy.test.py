@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+import admob_store
 from xml.etree import ElementTree as XML
 from zipfile import ZipFile
 
@@ -69,6 +70,35 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
         self.assertIn('extras.putString("npa", "1");', requests)
         self.assertNotIn('if (adOptions.npa)', requests)
 
+    def test_store_matches_app_id_plugin_and_units_in_the_aab(self):
+        config = {'platform': 'android', 'chatThreadMode': 'independent',
+                  'appId': 'ca-app-pub-1111111111111111~2222222222',
+                  'adUnits': {'home': 'ca-app-pub-1111111111111111/3333333333'}}
+        tree = XML.parse(self.manifest)
+        XML.SubElement(tree.find('application'), 'meta-data', {
+            PRIVACY.NAME: PRIVACY.ADS_APP_ID, PRIVACY.VALUE: config['appId']})
+        tree.write(self.manifest)
+        bundle = self.frontend / 'app.aab'
+
+        def write_bundle(plugins, app_id, units):
+            with ZipFile(bundle, 'w') as archive:
+                archive.writestr('base/manifest/AndroidManifest.xml', app_id)
+                archive.writestr('base/assets/capacitor.plugins.json', json.dumps(plugins))
+                archive.writestr('base/assets/public/assets/app.js', json.dumps(units))
+
+        plugins = [{'pkg': '@capacitor-community/admob'}]
+        write_bundle([], config['appId'], config['adUnits'])
+        with self.assertRaisesRegex(ValueError, 'Missing Android AdMob plugin'):
+            admob_store.verify_android_configuration(self.manifest, bundle, config)
+        write_bundle(plugins, 'wrong', config['adUnits'])
+        with self.assertRaisesRegex(ValueError, 'Missing configured AdMob app ID'):
+            admob_store.verify_android_configuration(self.manifest, bundle, config)
+        write_bundle(plugins, config['appId'], {})
+        with self.assertRaisesRegex(ValueError, 'missing configured'):
+            admob_store.verify_android_configuration(self.manifest, bundle, config)
+        write_bundle(plugins, config['appId'], config['adUnits'])
+        admob_store.verify_android_configuration(self.manifest, bundle, config)
+
     def test_packaged_manifest_and_bundle_reject_advertising_permissions(self):
         PRIVACY.configure(self.frontend)
         tree = XML.parse(self.manifest)
@@ -86,7 +116,7 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
         with ZipFile(bundle, 'w') as archive:
             archive.writestr('base/manifest/AndroidManifest.xml', b'protobuf fixture')
         PRIVACY.verify(self.manifest, bundle)
-        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+        with self.assertRaisesRegex(ValueError, 'AdMob off'):
             PRIVACY.verify(self.manifest, bundle, expect_off=True)
         application.append(XML.Element('provider', {PRIVACY.NAME: PRIVACY.INIT_PROVIDER}))
         tree.write(self.manifest)
@@ -98,7 +128,7 @@ class AndroidAdMobPrivacyTest(unittest.TestCase):
             archive.writestr('feature/manifest/AndroidManifest.xml', PRIVACY.AD_ID.encode())
         with self.assertRaisesRegex(ValueError, 'Unexpected advertising permission'):
             PRIVACY.verify(self.manifest, bundle)
-        with self.assertRaisesRegex(ValueError, 'Store privacy hold'):
+        with self.assertRaisesRegex(ValueError, 'AdMob off'):
             PRIVACY.verify(self.manifest, bundle, expect_off=True)
         XML.SubElement(root, 'uses-permission', {PRIVACY.NAME: PRIVACY.AD_ID})
         tree.write(self.manifest)

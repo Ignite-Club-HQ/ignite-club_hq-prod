@@ -171,7 +171,7 @@ def verify(manifest, bundle=None, expect_off=False):
     if metadata.get(ANALYTICS_DISABLED) != 'true':
         raise ValueError('Packaged Android manifest is missing the Firebase Analytics opt-out')
     if expect_off and ADS_APP_ID in metadata:
-        raise ValueError('Store privacy hold forbids an AdMob app ID')
+        raise ValueError('AdMob off forbids an AdMob app ID')
     if metadata.get(ADS_APP_ID):
         if metadata.get(DELAY_MEASUREMENT) != 'true':
             raise ValueError('Packaged Android manifest is missing delayed AdMob measurement')
@@ -183,7 +183,7 @@ def verify(manifest, bundle=None, expect_off=False):
             if expect_off:
                 plugins = json.loads(archive.read('base/assets/capacitor.plugins.json'))
                 if any(item['pkg'] == '@capacitor-community/admob' for item in plugins):
-                    raise ValueError('Store privacy hold forbids the AdMob plugin')
+                    raise ValueError('AdMob off forbids the AdMob plugin')
             paths = [name for name in archive.namelist() if name.endswith('/manifest/AndroidManifest.xml')]
             if 'base/manifest/AndroidManifest.xml' not in paths:
                 raise ValueError('Missing base manifest in the Android App Bundle')
@@ -199,8 +199,16 @@ def main():
     parser.add_argument('--verify', type=Path)
     parser.add_argument('--bundle', type=Path)
     parser.add_argument('--expect-off', action='store_true')
+    parser.add_argument('--store', action='store_true')
     args = parser.parse_args()
-    if args.verify:
+    if args.store:
+        from admob_store import store_config, verify_android_configuration
+        if not args.verify or not args.bundle or args.expect_off:
+            parser.error('--store requires --verify and --bundle, with mode from Codemagic')
+        config = store_config('android')
+        verify(args.verify, args.bundle, expect_off=config is None)
+        verify_android_configuration(args.verify, args.bundle, config)
+    elif args.verify:
         verify(args.verify, args.bundle, args.expect_off)
     else:
         configure(Path(__file__).resolve().parents[1] / 'frontend')
