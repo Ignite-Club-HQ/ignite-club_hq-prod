@@ -1,4 +1,6 @@
 import path from 'node:path';
+import os from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export const RELEASE_REPOSITORY = 'Ignite-Club-HQ/ignite-club_hq-prod';
@@ -147,7 +149,35 @@ export function cliWaitMs(env) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+// One store build verifies the promotions once. The first step leaves a receipt
+// on the build machine, bound to the exact build, commit, branch and target, and
+// the web-app step reuses it instead of spending the shared GitHub read limit twice.
+const receiptFacts = env => ({
+  build: env.CM_BUILD_ID, sha: env.COMMIT_REF || env.CM_COMMIT || env.GITHUB_SHA,
+  branch: env.BRANCH || env.CM_BRANCH || env.GITHUB_REF_NAME, target: env.IGNITE_PROD_PUBLICATION_TARGET || 'mainnet',
+});
+const receiptFile = (env, dir) => /^[A-Za-z0-9_-]{1,80}$/.test(env.CM_BUILD_ID ?? '')
+  ? path.join(dir, `ignite-prod-publication-${env.CM_BUILD_ID}.json`) : null;
+export function writePublicationReceipt(env, dir = os.tmpdir()) {
+  const file = receiptFile(env, dir);
+  if (file) writeFileSync(file, JSON.stringify(receiptFacts(env)), { mode: 0o600 });
+}
+/** True only for a full (not database-only) check that passed earlier in this same build. */
+export function hasPublicationReceipt(env, dir = os.tmpdir()) {
+  const file = receiptFile(env, dir);
+  if (!file) return false;
+  try {
+    const saved = JSON.parse(readFileSync(file, 'utf8')), now = receiptFacts(env);
+    return now.branch === 'prod' && /^[a-f0-9]{40}$/.test(now.sha ?? '')
+      && Object.keys(now).every(key => saved[key] === now[key]);
+  } catch { return false; }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await verifyProdPublication(process.env, { databaseOnly: process.argv.includes('--database-only'), waitMs: cliWaitMs(process.env) }); }
+  try {
+    const databaseOnly = process.argv.includes('--database-only');
+    await verifyProdPublication(process.env, { databaseOnly, waitMs: cliWaitMs(process.env) });
+    if (!databaseOnly) writePublicationReceipt(process.env);
+  }
   catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -257,3 +257,28 @@ test('a bot receipt with a changed source file cannot inherit a deployed parent'
     /Production publication blocked/,
   );
 });
+
+test('a passed check is reused only by the same build, commit, branch and target', async () => {
+  const { writePublicationReceipt, hasPublicationReceipt } = await import('./prod-publication-gate.mjs');
+  const { mkdtempSync } = await import('node:fs');
+  const os = await import('node:os'), nodePath = await import('node:path');
+  const dir = mkdtempSync(nodePath.join(os.tmpdir(), 'gate-receipt-'));
+  const build = { ...env, CM_BUILD_ID: 'build-1', IGNITE_PROD_PUBLICATION_TARGET: 'opencloud' };
+  assert.equal(hasPublicationReceipt(build, dir), false);
+  writePublicationReceipt(build, dir);
+  assert.equal(hasPublicationReceipt(build, dir), true);
+  assert.equal(hasPublicationReceipt({ ...build, CM_BUILD_ID: 'build-2' }, dir), false);
+  assert.equal(hasPublicationReceipt({ ...build, CM_COMMIT: 'b'.repeat(40) }, dir), false);
+  assert.equal(hasPublicationReceipt({ ...build, CM_BRANCH: 'main' }, dir), false);
+  assert.equal(hasPublicationReceipt({ ...build, IGNITE_PROD_PUBLICATION_TARGET: 'mainnet' }, dir), false);
+  // Hosting builds without a store build number always check for themselves.
+  writePublicationReceipt(env, dir);
+  assert.equal(hasPublicationReceipt(env, dir), false);
+  assert.equal(hasPublicationReceipt({ ...build, CM_BUILD_ID: '../x' }, dir), false);
+});
+test('store build steps check the promotions once per build', () => {
+  const gate = readFileSync(new URL('./prod-publication-gate.mjs', import.meta.url), 'utf8');
+  const host = readFileSync(new URL('./host-build-env.mjs', import.meta.url), 'utf8');
+  assert.match(gate, /if \(!databaseOnly\) writePublicationReceipt\(process\.env\)/);
+  assert.match(host, /if \(hasPublicationReceipt\(env\)\)[^\n]*\n\s*else await verifyProdPublication/);
+});
