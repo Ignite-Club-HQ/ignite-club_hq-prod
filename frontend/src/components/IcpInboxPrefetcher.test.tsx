@@ -2,7 +2,7 @@ import { render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  queryClient: {}, prefetch: vi.fn(), restoration: "restoring", account: "viewer", online: true,
+  queryClient: {}, prefetch: vi.fn(), warmDm: vi.fn(), restoration: "restoring", account: "viewer", online: true,
   routed: true, path: "/", filter: null as string | null, themeReady: false,
 }));
 
@@ -18,18 +18,21 @@ vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => ({ isOnline: 
 vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => mocks.routed }));
 vi.mock("@/live/strictIcpTransport", () => ({ strictIcpActive: () => mocks.routed }));
 vi.mock("@/features/messaging/inbox/inboxSourceQueries", () => ({ prefetchIcpInbox: mocks.prefetch }));
+vi.mock("@/live/privateChat/automaticSetup", () => ({ warmEncryptedDmSignIn: mocks.warmDm }));
 import { IcpInboxPrefetcher } from "./IcpInboxPrefetcher";
 
 beforeEach(() => {
   Object.assign(mocks, { restoration: "restoring", account: "viewer", online: true, routed: true, path: "/", filter: null, themeReady: false });
   sessionStorage.clear();
   mocks.prefetch.mockReset().mockResolvedValue(undefined);
+  mocks.warmDm.mockReset().mockResolvedValue(undefined);
 });
 
 describe("sign-in inbox warm-up", () => {
   it("starts the entire All Clubs prefetch before theme and profile hydration", async () => {
     const shell = render(<IcpInboxPrefetcher />);
     expect(mocks.prefetch).not.toHaveBeenCalled();
+    expect(mocks.warmDm).not.toHaveBeenCalled();
     mocks.restoration = "authenticated";
     shell.rerender(<IcpInboxPrefetcher />);
     await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(mocks.queryClient, "viewer", null));
@@ -37,6 +40,7 @@ describe("sign-in inbox warm-up", () => {
     shell.rerender(<IcpInboxPrefetcher />);
     await waitFor(() => expect(mocks.prefetch).toHaveBeenNthCalledWith(2, mocks.queryClient, "viewer", "selected-club"));
     expect(mocks.prefetch).toHaveBeenCalledTimes(2);
+    expect(mocks.warmDm).toHaveBeenCalledExactlyOnceWith("viewer");
   });
 
   it("starts in the saved local club and uses the same query scope on navigation", async () => {
@@ -72,6 +76,7 @@ describe("sign-in inbox warm-up", () => {
     mocks.account = "viewer";
     shell.rerender(<IcpInboxPrefetcher />);
     await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledTimes(2));
+    expect(mocks.warmDm).toHaveBeenCalledTimes(2);
   });
 });
 

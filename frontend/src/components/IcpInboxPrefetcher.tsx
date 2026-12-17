@@ -29,7 +29,7 @@ export function IcpInboxPrefetcher() {
   const ready = canWarm && !!account && auth?.sessionRestoration === "authenticated";
   const restoring = canWarm && auth?.sessionRestoration === "restoring";
 
-  const started = useRef<{ account: string; scope?: string | null }>();
+  const started = useRef<{ account: string; scope?: string | null; dmWarmStarted?: boolean }>();
   useEffect(() => onPrivateProfileSessionRetired(() => { started.current = undefined; }), []);
   useEffect(() => {
     // Parse the inbox code while the device restores its delegation.
@@ -44,6 +44,12 @@ export function IcpInboxPrefetcher() {
     if (!ready) return;
     if (started.current?.account !== account) started.current = { account };
     const session = started.current;
+    if (!session.dmWarmStarted) {
+      session.dmWarmStarted = true;
+      void import("@/live/privateChat/automaticSetup").then(({ warmEncryptedDmSignIn }) => {
+        if (started.current === session) return warmEncryptedDmSignIn(account);
+      }).catch(() => { session.dmWarmStarted = false; });
+    }
     let filter: string | null = null;
     try { filter = sessionStorage.getItem("messages.localClubFilter"); } catch { /* optional filter */ }
     const clubId = activeClubFilter || (filter === "all" ? null : filter);

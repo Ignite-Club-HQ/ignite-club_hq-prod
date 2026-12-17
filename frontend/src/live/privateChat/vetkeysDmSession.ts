@@ -23,8 +23,8 @@ export class VetKeysDmSession {
 
   invalidate(conversation: string): void { this.cache.invalidate(conversation); }
 
-  warmVerificationKey(): void {
-    if (!this.closed) void this.publicKey().catch(() => undefined);
+  warmVerificationKey(): Promise<unknown> {
+    return this.closed ? Promise.resolve() : this.publicKey();
   }
 
   private publicKey() {
@@ -36,8 +36,8 @@ export class VetKeysDmSession {
     return this.verification;
   }
 
-  private async useKey<T>(conversation: string, work: (key: Material) => Promise<T>): Promise<T> {
-    if (this.closed) throw new Error("DM session ended");
+  private key(conversation: string): Promise<Material> {
+    if (this.closed) return Promise.reject(new Error("DM session ended"));
     const pending = this.cache.get(conversation, async () => {
       const active = () => {
         if (this.closed || !this.cache.current(conversation, pending)) throw new Error("DM session ended");
@@ -45,6 +45,15 @@ export class VetKeysDmSession {
       active();
       return retrieveDmKeyMaterial(this.service, () => this.publicKey(), this.authority, conversation, this.recovery, active);
     });
+    return pending;
+  }
+
+  prepareOpeningKey(conversation: string): Promise<void> {
+    return this.key(conversation).then(() => undefined);
+  }
+
+  private async useKey<T>(conversation: string, work: (key: Material) => Promise<T>): Promise<T> {
+    const pending = this.key(conversation);
     const result = await work(await pending);
     if (!this.cache.current(conversation, pending)) throw new Error("DM session ended");
     return result;
