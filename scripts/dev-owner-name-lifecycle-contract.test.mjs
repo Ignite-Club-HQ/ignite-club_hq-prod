@@ -35,14 +35,14 @@ test('DEV-only, member-released, original-owner-signed name copy; no new cryptog
 });
 
 test('create club, accept parent/pending/shareable team and legacy team preserve original acknowledgement',()=>{
-  for(const key of ['accept_parent_invite','accept_pending_invite','accept_team_invite_link','create_club']){
+  for(const key of ['accept_parent_invite','accept_pending_invite','accept_team_invite_link','register_club']){
     assert.ok(club.includes(key),'Missing club original operation '+key);
   }
   for(const key of ['accept_team_invite','accept_pending_invite']){
     assert.ok(membership.includes(key),'Missing original membership operation '+key);
   }
   assert.match(club,/await afterConfirmedDevMembershipNameReadiness\(ctx,accepted\.club_id\)/);
-  assert.match(club,/await afterConfirmedDevMembershipNameReadiness\(ctx,created\.id\)/);
+  assert.match(club,/const created = await afterMembershipAcknowledgement\(unwrapCandid\(\s*actor\.register_club\([\s\S]*?await afterConfirmedDevMembershipNameReadiness\(ctx,created\.id\)/);
   assert.match(membership,/await afterConfirmedDevMembershipNameReadiness\(ctx,accepted\.club_id\)/);
   assert.match(membership,/user\.toText\(\) === ctx\.identity\.getPrincipal\(\)\.toText\(\)/);
   assert.doesNotMatch(membership,/afterConfirmedDevMembershipNameReadiness\(ctx,user\.toText\(\)\)/);
