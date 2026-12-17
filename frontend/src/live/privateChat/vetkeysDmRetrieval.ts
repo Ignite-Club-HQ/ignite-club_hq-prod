@@ -15,7 +15,8 @@ function bytes(reply: { Ok: Uint8Array | number[] } | { Err: string }): Uint8Arr
 }
 
 export async function dmVerificationKey(service: DmKeyService) {
-  return DerivedPublicKey.deserialize(bytes(await service.get_dm_vetkey_public_key()));
+  return timeChatOperation("chat_dm_verification_key", "dm", async () =>
+    DerivedPublicKey.deserialize(bytes(await service.get_dm_vetkey_public_key())));
 }
 
 export type DmKeyRecovery = {
@@ -34,11 +35,13 @@ export async function retrieveDmKeyMaterial(
     recovery.cache.restore('dm', input, verification, () => recovery.authorize(conversation)));
   active();
   if (retained) return await retained.asDerivedKeyMaterial();
-  const publicKey = await verification();
-  active();
   const transport = TransportSecretKey.random();
-  const encrypted = await timeChatOperation("chat_key_derive", "dm", async () =>
-    bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes())));
+  const [publicKey, encrypted] = await Promise.all([
+    verification(),
+    timeChatOperation("chat_key_derive", "dm", async () =>
+      bytes(await service.get_dm_vetkey(authority, conversation, transport.publicKeyBytes()))),
+  ]);
+  active();
   const verified = EncryptedVetKey.deserialize(encrypted).decryptAndVerify(transport, publicKey, input);
   active();
   if (recovery) void recovery.cache.save('dm', input, verified, publicKey);
