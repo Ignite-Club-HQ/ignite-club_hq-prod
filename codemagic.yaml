@@ -434,6 +434,7 @@ workflows:
           python3 ../scripts/configure-native-admob.py ios
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
+          python3 ../scripts/configure-ios-photo-permission.py configure ios/App/App/Info.plist
           # Capacitor 8 scaffolds iOS with Swift Package Manager (CapApp-SPM):
           # there is no Podfile and no Xcode workspace — build the .xcodeproj.
           if [ ! -d ios/App/App.xcodeproj ]; then
@@ -544,6 +545,7 @@ workflows:
           python3 ../scripts/configure-native-admob.py ios
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
+          python3 ../scripts/configure-ios-photo-permission.py configure ios/App/App/Info.plist
           # Internet Identity sign-in returns via com.igniteclubhq.app://ii-callback
           PL=ios/App/App/Info.plist
           /usr/libexec/PlistBuddy -c "Add :CFBundleURLTypes array" "$PL" 2>/dev/null || true
@@ -582,6 +584,7 @@ workflows:
           unzip -q "$IPA" -d "$VERIFY_DIR"
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Payload/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$VERIFY_DIR")
           node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"
+          python3 ../../../scripts/configure-ios-photo-permission.py verify "$PLIST"
     artifacts:
       - frontend/ios/App/build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
