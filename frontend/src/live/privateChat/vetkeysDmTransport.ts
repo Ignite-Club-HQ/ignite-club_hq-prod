@@ -38,6 +38,7 @@ export class VetKeysDmTransport {
     private readonly conversation: string, private readonly accountCrypto?: DmAccountCrypto,
     private readonly accountId?: string,
     private openingPage?: ReturnType<typeof readDmPage>,
+    private openingKey?: Promise<void>,
   ) {}
 
   invalidate(): void {
@@ -185,7 +186,9 @@ export class VetKeysDmTransport {
 
   async readPage(cursor: Cursor, limit = DM_PAGE_SIZE) {
     const openingPage = "latest" in cursor && limit === DM_PAGE_SIZE ? this.openingPage : undefined;
+    const openingKey = openingPage && this.openingKey;
     this.openingPage = undefined;
+    this.openingKey = undefined;
     const page = await (openingPage ?? readDmPage(this.service, this.conversation, cursor, limit));
     if (page.records.length > limit) throw new Error("Invalid DM page");
     let previous = "after" in cursor ? cursor.after : 0n;
@@ -199,10 +202,13 @@ export class VetKeysDmTransport {
     if (next !== undefined && next !== ("after" in cursor ? previous : page.records[0]?.sequence)) {
       throw new Error("Invalid DM cursor");
     }
-    const decodePage = () => Promise.all(page.records.map(record => this.decode(record).catch(error => {
-      if (error instanceof DmTrustedDeviceRequired) return undefined;
-      throw error;
-    })));
+    const decodePage = async () => {
+      if (openingKey && page.records.length) await openingKey;
+      return Promise.all(page.records.map(record => this.decode(record).catch(error => {
+        if (error instanceof DmTrustedDeviceRequired) return undefined;
+        throw error;
+      })));
+    };
     const decoding = "latest" in cursor && this.accountId && page.records.length
       ? withChatMessageDecryption(this.accountId, this.conversation, decodePage)
       : decodePage();

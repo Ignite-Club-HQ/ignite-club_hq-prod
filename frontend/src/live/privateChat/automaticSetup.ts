@@ -9,7 +9,7 @@ import { onPrivateProfileSessionRetired } from "../privateProfileSession";
 import { clearEncryptedPreview, clearEncryptedPreviews, clearEncryptedThread, encryptedDmMailbox } from "./encryptedPreviewMemory";
 import { baseDevPii, isAutomaticDevTarget, isAutomaticProdTarget } from '../chatAuthorities';
 import { nativeChatKeyCache } from '../nativeChatKeyCache';
-import { clearDmInboxName, clearDmInboxNames } from './dmInboxNameHandoff';
+import { clearDmInboxName, clearDmInboxNames, dmInboxHasMessages } from './dmInboxNameHandoff';
 import { DmAccessError } from './encryptedDmContent';
 
 export { isAutomaticDevTarget, isAutomaticProdTarget, isNativeDmTarget } from '../chatAuthorities';
@@ -77,7 +77,7 @@ export function invalidateDmConversation(account: string, conversationId: string
   clearEncryptedThread(account, conversationId);
 }
 
-async function connectDm(ctx: FeatureBackendContext, userId: string, conversationId: string, request: number) {
+async function connectDm(ctx: FeatureBackendContext, userId: string, request: number) {
   const { target, identity } = ctx;
   const prod = isAutomaticProdTarget(target);
   if ((!prod && !isAutomaticDevTarget(target)) || identity.getPrincipal().toText() !== userId) {
@@ -94,14 +94,19 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   const mailbox = encryptedDmMailbox(target, userId);
   const epoch = connectionEpoch;
   const current = () => request === generation && principal === userId && epoch === connectionEpoch;
-  const key = JSON.stringify([mailbox, conversationId]);
   return {
     mailbox,
     current,
-    getTransport(loadOpeningPage: boolean) {
+    async warm() {
+      const { keys, accountSignIn } = await prepareDmTransport(ctx, userId, current);
+      if (accountSignIn) await accountSignIn.publicKey();
+      else await keys.warmVerificationKey();
+    },
+    getTransport(conversationId: string, loadOpeningPage: boolean) {
+      const key = JSON.stringify([mailbox, conversationId]);
       let pending = pendingTransports.get(key);
       if (!pending) {
-        pending = buildTransport(ctx, userId, conversationId, current, loadOpeningPage).finally(() => {
+        pending = buildTransport(ctx, userId, mailbox, conversationId, current, loadOpeningPage).finally(() => {
           if (pendingTransports.get(key) === pending) pendingTransports.delete(key);
         });
         pendingTransports.set(key, pending);
@@ -111,7 +116,7 @@ async function connectDm(ctx: FeatureBackendContext, userId: string, conversatio
   };
 }
 
-async function buildTransport(ctx: FeatureBackendContext, userId: string, conversationId: string, current: () => boolean, loadOpeningPage: boolean) {
+async function prepareDmTransport(ctx: FeatureBackendContext, userId: string, current: () => boolean, openingConversation?: string) {
   const { target, identity } = ctx;
   const prod = isAutomaticProdTarget(target);
   const delegation = activeDelegationId(identity);
@@ -123,7 +128,7 @@ async function buildTransport(ctx: FeatureBackendContext, userId: string, conver
   const opening = connectLiveMessagingDomain(target, identity).then(messaging => {
     active();
     if (messaging.canisterId.toText() !== target.canisterIds.messaging_domain) throw new Error("Encrypted DM authority changed");
-    const openingPage = loadOpeningPage ? readDmPage(messaging.actor, conversationId, { latest: null }) : undefined;
+    const openingPage = openingConversation ? readDmPage(messaging.actor, openingConversation, { latest: null }) : undefined;
     void openingPage?.catch(() => undefined);
     return { messaging, openingPage };
   });
@@ -149,38 +154,53 @@ async function buildTransport(ctx: FeatureBackendContext, userId: string, conver
     signInDelegation = delegation;
   }
   if (!wrappingRelay || !accountModule) {
-    if (openingPage && !cache) keys.warmVerificationKey();
-    return new VetKeysDmTransport(messaging.actor, keys, conversationId, undefined, userId, openingPage);
+    return { messaging, keys, openingPage, accountModule: undefined, accountSignIn: undefined, cache };
   }
   if (wrappingRelay.canisterId.toText() !== baseDevPii) throw new Error("Encrypted DM authority changed");
   signInKeys ??= new DmSignInKeys(wrappingRelay.actor, identity.getPrincipal(),
     devNativeVetKeySlot(identity, target, wrappingRelay.canisterId.toText(), { kind: 'dm-sign-in' }));
   signInDelegation = delegation;
-  const accountCrypto = new accountModule.DmAccountCrypto(authority, identity.getPrincipal(), messaging.actor, conversationId, signInKeys);
-  return new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto, userId, openingPage);
+  return { messaging, keys, openingPage, accountModule, accountSignIn: signInKeys, cache };
 }
 
-async function routeDm(userId: string, conversationId: string, request: number) {
+async function buildTransport(ctx: FeatureBackendContext, userId: string, mailbox: string, conversationId: string,
+  current: () => boolean, loadOpeningPage: boolean) {
+  const { messaging, keys, openingPage, accountModule, accountSignIn, cache } = await prepareDmTransport(
+    ctx, userId, current, loadOpeningPage ? conversationId : undefined,
+  );
+  if (!current()) throw new Error("Encrypted DM session ended");
+  const accountCrypto = accountModule && accountSignIn
+    ? new accountModule.DmAccountCrypto(messaging.canisterId, ctx.identity.getPrincipal(), messaging.actor, conversationId, accountSignIn)
+    : undefined;
+  // Start a paid lookup only on a visible open of a known nonempty
+  // conversation using the conversation-key format. DEV may use account wraps.
+  const openingKey = openingPage && !accountCrypto && dmInboxHasMessages(mailbox, conversationId)
+    ? keys.prepareOpeningKey(conversationId) : undefined;
+  void openingKey?.catch(() => undefined);
+  if (openingPage && !accountCrypto && !cache && !openingKey) void keys.warmVerificationKey().catch(() => undefined);
+  return new VetKeysDmTransport(messaging.actor, keys, conversationId, accountCrypto, userId, openingPage, openingKey);
+}
+
+async function routeDm(userId: string, request: number) {
   const { withFeatureBackend } = await import("../featureRouter");
   return withFeatureBackend("messaging", {
     supabase: async () => { throw new Error("Encrypted DM requires Internet Identity"); },
-    icp: scoped => connectDm(scoped, userId, conversationId, request),
+    icp: scoped => connectDm(scoped, userId, request),
   }, { shared: "person", attempts: 1 });
 }
 
-function connection(userId: string, conversationId: string) {
+function connection(userId: string) {
   if (principal !== userId) {
     if (principal !== undefined) throw new Error("Encrypted DM session ended");
     principal = userId;
   }
-  const key = JSON.stringify([userId, conversationId]);
-  let pending = pendingConnections.get(key);
+  let pending = pendingConnections.get(userId);
   if (!pending) {
-    const request = routeDm(userId, conversationId, generation);
+    const request = routeDm(userId, generation);
     pending = request.finally(() => {
-      if (pendingConnections.get(key) === pending) pendingConnections.delete(key);
+      if (pendingConnections.get(userId) === pending) pendingConnections.delete(userId);
     });
-    pendingConnections.set(key, pending);
+    pendingConnections.set(userId, pending);
   }
   return pending;
 }
@@ -208,7 +228,7 @@ function watchIdleDmAccess(): void {
 export async function readEncryptedDmAlertMessage(userId: string, conversationId: string, messageId: string) {
   if (principal !== userId || active.size === 0) return undefined;
   const request = generation;
-  const { mailbox, current } = await connection(userId, conversationId);
+  const { mailbox, current } = await connection(userId);
   if (!current()) return undefined;
   const key = JSON.stringify([mailbox, conversationId]);
   const thread = active.get(key);
@@ -218,14 +238,20 @@ export async function readEncryptedDmAlertMessage(userId: string, conversationId
   return message;
 }
 
+/** Sign-in warm-up uses only authenticated connections and public verification keys. */
+export async function warmEncryptedDmSignIn(userId: string): Promise<void> {
+  const { current, warm } = await connection(userId);
+  if (current()) await warm();
+}
+
 export async function openEncryptedDm(userId: string, conversationId: string, loadOpeningPage = false) {
   const request = generation;
-  const { mailbox, getTransport, current } = await timeChatOperation("chat_dm_route", "dm", () => connection(userId, conversationId));
+  const { mailbox, getTransport, current } = await timeChatOperation("chat_dm_route", "dm", () => connection(userId));
   if (request !== generation || !current()) throw new Error("Encrypted DM session ended");
   const key = JSON.stringify([mailbox, conversationId]);
   const existing = active.get(key);
   if (existing?.expiresAt !== undefined && existing.expiresAt <= Date.now()) dropThread(key, existing);
-  const transport = active.has(key) ? undefined : await timeChatOperation("chat_dm_transport", "dm", () => getTransport(loadOpeningPage));
+  const transport = active.has(key) ? undefined : await timeChatOperation("chat_dm_transport", "dm", () => getTransport(conversationId, loadOpeningPage));
   if (request !== generation || !current()) throw new Error("Encrypted DM session ended");
   const releaseIfIdle = () => {
     if (!thread || thread.session.reacting) return;

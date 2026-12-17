@@ -716,6 +716,7 @@ export async function fetchIcpDirectConversations(userId: string, getPreviousCon
           if (peer === me) continue;
           const timestamp = Number(row.last_message_at_ms);
           const count = Number(row.message_count);
+          handOffName(mailbox, row.conversation_id, peer, undefined, count > 0);
           found.set(row.conversation_id, { clubId: null, other: peer, sharedClubs: [],
             activity: { timestamp, count } });
         }

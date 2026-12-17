@@ -595,11 +595,11 @@ function DirectMessageThread() {
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 5000),
   });
   const openingPeer = useSyncExternalStore(subscribeDmInboxNames,
-    () => encSnapshot.phase === "ready" && !privateChatNames
+    () => encSnapshot.phase === "ready"
       ? readDmInboxName(mailbox, conversationId, otherUserId) : undefined,
     () => undefined);
   const hasLegacyName = !!legacyOtherUser?.display_name?.trim() && !legacyOtherUser.display_name.startsWith("pii-display-name:");
-  const otherUser = privateChatNames ? getPrivateProfile(otherUserId ?? '') :
+  const otherUser = privateChatNames ? (getPrivateProfile(otherUserId ?? '') ?? openingPeer) :
     hasLegacyName || !encryptedDm ? legacyOtherUser : openingPeer;
   const otherUserLoading = privateChatNames ? !otherUser : !openingPeer && legacyOtherUserLoading;
 
@@ -1753,7 +1753,7 @@ function DirectMessageThread() {
     scope: JSON.stringify([user?.id, conversationId]),
     hasMessages: encryptedMessages.length > 0,
     senderIds: otherUserId && encryptedMessages.some(row => row.author_id === otherUserId) ? [otherUserId] : [],
-    isResolved: id => !!getProfile(id)?.display_name?.trim(),
+    isResolved: id => id === otherUserId && !!otherUser?.display_name?.trim(),
     onRetry: privateChatNames ? getPrivateProfile.retry : () => { void retryLegacyOtherUser(); },
   });
 
