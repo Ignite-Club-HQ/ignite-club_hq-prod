@@ -43,6 +43,20 @@ class CodemagicEnvironmentTests(unittest.TestCase):
         self.assertNotIn("- google_play_credentials", section)
         self.assertIn("- frontend/android/app/build/outputs/bundle/release/*.aab", section)
 
+    def test_ios_store_checks_all_run_on_the_extracted_app(self):
+        source = (ROOT / "codemagic.yaml").read_text()
+        publish = source.split("  ios-workflow:\n", 1)[1]
+        step = publish.split("      - name: Build App Store IPA\n", 1)[1].split("    artifacts:", 1)[0]
+        after_unzip = step.split('unzip -q "$IPA"', 1)[1].split("PLIST=$(", 1)[1]
+        commands = [line.strip() for line in after_unzip.splitlines()]
+        for command in (
+            'python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST" --store',
+            'node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"',
+            'python3 ../../../scripts/configure-ios-photo-permission.py verify "$PLIST"',
+        ):
+            with self.subTest(command=command):
+                self.assertIn(command, commands)
+
     def test_ios_builds_use_spm_project_not_cocoapods_workspace(self):
         # Capacitor 8 scaffolds iOS with Swift Package Manager (CapApp-SPM):
         # cap add ios creates App.xcodeproj only — no Podfile, no
@@ -57,6 +71,8 @@ class CodemagicEnvironmentTests(unittest.TestCase):
         store = re.search(r"^  ios-workflow:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.M | re.S)
         self.assertIsNotNone(store)
         self.assertIn("XCODE_PROJECT: App.xcodeproj", store.group(1))
+        self.assertIn('--project "$XCODE_PROJECT"', store.group(1))
+        self.assertNotIn("XCODE_WORKSPACE", store.group(1))
 
     def test_native_scaffold_uses_the_same_admob_platform_as_the_web_bundle(self):
         source = (ROOT / "codemagic.yaml").read_text()

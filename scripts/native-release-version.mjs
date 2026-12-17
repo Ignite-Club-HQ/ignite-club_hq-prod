@@ -50,8 +50,11 @@ export function nextBuildNumber(values, max = Number.MAX_SAFE_INTEGER) {
 export function readNextStoreBuild(platform, query) {
   if (platform === 'android') throw new Error('Android build numbers are time-based; the store is never queried');
   if (platform === 'ios') {
-    return nextBuildNumber(['get-latest-app-store-build-number', 'get-latest-testflight-build-number'].map(command =>
-      query('app-store-connect', [command, '--platform', 'IOS', '6758928691'])));
+    const storeBuilds = ['get-latest-app-store-build-number', 'get-latest-testflight-build-number'].map(command =>
+      query('app-store-connect', [command, '--platform', 'IOS', '6758928691']));
+    const { lastSubmittedIosBuild } = JSON.parse(readFileSync(new URL('./native-release-settings.json', import.meta.url), 'utf8'));
+    // Apple may reject an upload before it appears in either lookup.
+    return nextBuildNumber([...storeBuilds, lastSubmittedIosBuild]);
   }
   throw new Error('Unknown native platform');
 }
