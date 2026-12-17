@@ -115,6 +115,7 @@ workflows:
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
           python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -224,6 +225,7 @@ workflows:
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
           python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -349,11 +351,15 @@ workflows:
       - name: Build release AAB
         working_directory: frontend/android
         script: |
+          set -eu
           # Gradle download has a 10s default timeout; raise it and retry so a slow mirror doesn't fail the build.
           sed -i 's/^networkTimeout=.*/networkTimeout=120000/' gradle/wrapper/gradle-wrapper.properties
           grep -q '^networkTimeout=' gradle/wrapper/gradle-wrapper.properties || echo 'networkTimeout=120000' >> gradle/wrapper/gradle-wrapper.properties
           for i in 1 2 3; do ./gradlew --version >/dev/null && break; echo "Gradle download attempt $i failed, retrying"; sleep 15; done
           ./gradlew bundleRelease
+          AAB=$(python3 -c 'import glob; paths=glob.glob("app/build/outputs/bundle/release/*.aab"); assert len(paths)==1, "Expected exactly one release AAB"; print(paths[0])')
+          MANIFEST=$(python3 -c 'import glob; paths=glob.glob("app/build/intermediates/packaged_manifests/release/**/AndroidManifest.xml", recursive=True); assert len(paths)==1, "Expected exactly one packaged release manifest"; print(paths[0])')
+          python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST" --bundle "$AAB"
     artifacts:
       - frontend/android/app/build/outputs/bundle/release/*.aab
       - frontend/android/upload_certificate.pem
