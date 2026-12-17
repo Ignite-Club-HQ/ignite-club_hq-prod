@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearDmSession, invalidateDmConversation, isNativeDmTarget, openEncryptedDm, readEncryptedDmAlertMessage } from "./automaticSetup";
+import { clearDmSession, invalidateDmConversation, isNativeDmTarget, openEncryptedDm, readEncryptedDmAlertMessage, warmEncryptedDmSignIn } from "./automaticSetup";
+import { beginDmInboxNameHandoff } from "./dmInboxNameHandoff";
+import { VetKeysDmSession } from "./vetkeysDmSession";
 import { encryptedDmMailbox } from "./encryptedPreviewMemory";
 import type { IcpTargetConfig } from "../targetRegistry";
 import type { EncryptedDmMessage } from "./vetkeysDmTransport";
@@ -127,7 +129,45 @@ describe("encrypted DM sends across navigation", () => {
 });
 
 describe("encrypted DM opens from the inbox", () => {
-  afterEach(() => { clearDmSession(); vi.resetAllMocks(); vi.useRealTimers(); });
+  afterEach(() => { clearDmSession(); wire.selectTarget = null; vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers(); });
+
+  const prodTarget = {
+    ...wire.target,
+    canisterIds: { identity_access: "fyeax-jqaaa-aaac5-aaeaq-cai",
+      messaging_domain: "e4jpf-qqaaa-aaac5-aaegq-cai", pii_access_control: "gpwmf-yiaaa-aaac5-aaeia-cai" },
+  };
+
+  it("warms only the public verifier at sign-in and starts key recovery during the message read on tap", async () => {
+    wire.selectTarget = prodTarget;
+    const warm = vi.spyOn(VetKeysDmSession.prototype, "warmVerificationKey").mockResolvedValue(undefined);
+    const key = vi.spyOn(VetKeysDmSession.prototype, "prepareOpeningKey").mockResolvedValue(undefined);
+    await warmEncryptedDmSignIn("alice");
+    expect(warm).toHaveBeenCalledOnce();
+    expect(key).not.toHaveBeenCalled();
+    expect(wire.openingPage).not.toHaveBeenCalled();
+
+    const mailbox = encryptedDmMailbox(prodTarget, "alice");
+    beginDmInboxNameHandoff()(mailbox, "dm-recent", "peer", undefined, true);
+    const page = deferred<{ records: never[] }>();
+    wire.openingPage.mockReturnValue(page.promise);
+    const opened = await openEncryptedDm("alice", "dm-recent", true);
+    expect(wire.openingPage).toHaveBeenCalledOnce();
+    expect(key).toHaveBeenCalledExactlyOnceWith("dm-recent");
+    expect(key.mock.contexts[0]).toBe(warm.mock.contexts[0]);
+    page.resolve({ records: [] });
+    opened.close();
+  });
+
+  it("leaves unknown or empty DMs to the normal message read before deriving", async () => {
+    wire.selectTarget = prodTarget;
+    vi.spyOn(VetKeysDmSession.prototype, "warmVerificationKey").mockResolvedValue(undefined);
+    const key = vi.spyOn(VetKeysDmSession.prototype, "prepareOpeningKey");
+    wire.openingPage.mockResolvedValue({ records: [] });
+    const opened = await openEncryptedDm("alice", "dm-empty", true);
+    expect(wire.openingPage).toHaveBeenCalledOnce();
+    expect(key).not.toHaveBeenCalled();
+    opened.close();
+  });
 
   it("starts the protected history read while the key relay is still connecting", async () => {
     const relay = deferred<void>();
