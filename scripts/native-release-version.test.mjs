@@ -41,7 +41,12 @@ test('the android CLI path prints a number without any store tool installed', ()
 });
 
 test('iOS exceeds both App Store and TestFlight builds', () => {
-  assert.equal(readNextStoreBuild('ios', (_, args) => args[0].includes('app-store') ? '99' : '80'), 100);
+  assert.equal(readNextStoreBuild('ios', (_, args) => args[0].includes('app-store') ? '20261009053029' : '20261009053030'), 20261009053031);
+});
+
+test('iOS advances past the rejected upload even when store lookups lag', () => {
+  assert.equal(readNextStoreBuild('ios', () => '20261009053025'), 20261009053027);
+  assert.throws(() => readNextStoreBuild('ios', (_, args) => args[0].includes('app-store') ? '' : '0'), /decimal build number/);
 });
 
 test('failed store query never falls back to zero', () => {
