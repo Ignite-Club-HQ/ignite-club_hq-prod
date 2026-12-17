@@ -35,8 +35,13 @@ test('all original migration source blobs survive outside the executable migrati
 test('native marketing version is recovered from original and last verified PROD source', () => {
   const settings = JSON.parse(read('scripts/native-release-settings.json'));
   const original = JSON.parse(read('docs/recovery/main-backup/package.json'));
-  assert.equal(settings.marketingVersion, '1.2.63');
-  assert.equal(settings.marketingVersion, original.version);
+  assert.equal(settings.recoveredSourceVersion, '1.2.63');
+  assert.equal(settings.recoveredSourceVersion, original.version);
+  // Apple closes a version once it is approved, so the store version must be above the recovered one.
+  const parts = value => { assert.match(value, /^\d+\.\d+\.\d+$/); return value.split('.').map(Number); };
+  const [next, recovered] = [parts(settings.marketingVersion), parts(settings.recoveredSourceVersion)];
+  const diff = next.map((n, i) => n - recovered[i]).find(d => d !== 0) ?? 0;
+  assert.ok(diff > 0, 'store version must be higher than the approved 1.2.63');
   assert.equal(settings.appId, 'app.lovable.igniteteamhub');
 });
 test('structural release runner never performs legacy operational repairs or data copies', () => {

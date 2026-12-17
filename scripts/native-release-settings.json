@@ -1,5 +1,6 @@
 {
-  "marketingVersion": "1.2.63",
+  "marketingVersion": "1.2.64",
+  "recoveredSourceVersion": "1.2.63",
   "appId": "app.lovable.igniteteamhub",
   "sourceRepository": "Ignite-Club-HQ/ignite-club_hq-prod",
   "sourceCommit": "96642d0750e03d933b68957d61999de3ae983b9c",
