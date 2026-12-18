@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { QueryClient, onlineManager } from "@tanstack/react-query";
+import { QueryClient, QueryObserver, onlineManager } from "@tanstack/react-query";
 
 vi.mock("@capacitor/core", () => ({
   Capacitor: {
@@ -104,6 +104,46 @@ describe("reactQueryNativeAdapter — resume vs reconnect", () => {
     await settle();
 
     expect(countActiveRefetches(spy)).toBe(0);
+  });
+
+  it("refreshes stale chat data on resume without restarting the fresh or in-flight inbox reads", async () => {
+    await boot();
+    const fresh = ["my-teams-with-messages", "account"];
+    const stale = ["member-clubs-with-messages", "account"];
+    const loading = ["dm-conversations", "account"];
+    const keys = [fresh, stale, loading];
+    const queryFn = vi.fn(() => new Promise<object>(() => {}));
+    const unsubscribe = keys.map(queryKey => {
+      qc.setQueryData(queryKey, { rows: [] }, {
+        updatedAt: queryKey === stale ? Date.now() - 60_000 : Date.now(),
+      });
+      return new QueryObserver(qc, {
+        queryKey,
+        queryFn,
+        staleTime: 30_000,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+      }).subscribe(() => {});
+    });
+    const spy = vi.spyOn(qc, "refetchQueries");
+
+    try {
+      void qc.refetchQueries({ queryKey: loading, exact: true });
+      spy.mockClear();
+      appListeners.forEach(h => h({ isActive: false }));
+      await new Promise(resolve => setTimeout(resolve, 5));
+      appListeners.forEach(h => h({ isActive: true }));
+      await settle();
+
+      const resumedReads = spy.mock.calls.filter(([filters]) => keys.some(key => filters?.queryKey?.[0] === key[0]));
+      expect(resumedReads).toHaveLength(1);
+      expect(resumedReads[0]?.[0]?.queryKey).toEqual(stale);
+      expect(resumedReads[0]?.[1]).toEqual({ cancelRefetch: false });
+      expect(qc.getQueryData(fresh)).toEqual({ rows: [] });
+      expect(qc.getQueryData(loading)).toEqual({ rows: [] });
+    } finally {
+      unsubscribe.forEach(stop => stop());
+    }
   });
 
   it("refetches active Inbox, Schedule and Media queries after a genuine offline→online resume", async () => {
