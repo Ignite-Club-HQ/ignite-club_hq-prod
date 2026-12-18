@@ -7,6 +7,8 @@ on:
       - 'frontend/capacitor.config.ts'
       - 'frontend/package-lock.json'
       - 'scripts/configure-native-admob.py'
+      - 'scripts/configure-android-admob-privacy.py'
+      - 'scripts/configure-ios-app-privacy.rb'
       - 'scripts/configure-icp-foreground-push.py'
       - 'scripts/configure-ios-appearance.py'
       - 'scripts/configure-ios-preview-extension.rb'
@@ -41,11 +43,14 @@ jobs:
           npx cap add android
           npx cap sync android
           python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
           python3 ../scripts/configure-android-status-bar.py
           python3 ../scripts/configure-native-documents.py android
           python3 ../scripts/configure-icp-foreground-push.py
           cd android
-          ./gradlew :app:compileDebugJavaWithJavac :app:processDebugMainManifest --no-daemon
+          ./gradlew :app:compileDebugJavaWithJavac :app:processDebugManifestForPackage --no-daemon
+          MANIFEST=$(python3 -c 'import glob; files=glob.glob("app/build/intermediates/packaged_manifests/debug/**/AndroidManifest.xml", recursive=True); assert len(files)==1; print(files[0])')
+          python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST"
   ios:
     runs-on: macos-latest
     steps:
@@ -67,9 +72,13 @@ jobs:
           npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
+          ruby ../scripts/configure-ios-app-privacy.rb
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           ruby ../scripts/configure-ios-preview-extension.rb --simulator
           xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ignite-privacy-simulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Build/Products/Debug-iphonesimulator/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$RUNNER_TEMP/ignite-privacy-simulator")
+          python3 ../scripts/configure-native-admob.py verify-ios-archive "$PLIST"

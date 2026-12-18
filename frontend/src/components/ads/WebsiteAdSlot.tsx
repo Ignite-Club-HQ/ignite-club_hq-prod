@@ -1,3 +1,4 @@
+import { ReportAd } from "@/components/ads/ReportAd";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnonymousIdentity } from "@icp-sdk/core/agent";
@@ -60,7 +61,7 @@ export function WebsiteAdSlot({ placement, account, clubId, teamId, nativeContai
   });
   const now = Date.now();
   const cacheExpiresAt = bookings.dataUpdatedAt + MAX_CACHE_MS;
-  const matching = now < cacheExpiresAt ? (bookings.data?.ads ?? []).filter(({ creative }) =>
+  const matching = bookings.isSuccess && bookings.data?.enabled && now < cacheExpiresAt ? (bookings.data?.ads ?? []).filter(({ creative }) =>
     creative.placements.includes(placement)
     && Number(creative.paid_from_ms) <= now
     && now < Number(creative.paid_until_ms),
@@ -102,32 +103,35 @@ export function WebsiteAdSlot({ placement, account, clubId, teamId, nativeContai
   if (booking) {
     const { creative } = booking;
     return (
-      <a
-        ref={slot}
-        href={creative.link_url}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={event => {
-          if (canTrack) trackClick(booking.id, context);
-          if (Capacitor.isNativePlatform()) {
-            event.preventDefault();
-            void safeOpenUrl(creative.link_url);
-          }
-        }}
-        className="block overflow-hidden rounded-lg border bg-card text-card-foreground focus-visible:ring-2"
-      >
-        <img
-          src={creative.artwork_url}
-          alt=""
-          loading="lazy"
-          referrerPolicy="no-referrer"
-          className="h-28 w-full object-contain"
-        />
-        <span className="block px-3 py-1 text-sm">
-          <span className="mr-2 text-xs text-muted-foreground">Advertisement</span>
-          {creative.headline[0] || creative.name}
-        </span>
-      </a>
+      <>
+        <a
+          ref={slot}
+          href={creative.link_url}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={event => {
+            if (canTrack) trackClick(booking.id, context);
+            if (Capacitor.isNativePlatform()) {
+              event.preventDefault();
+              void safeOpenUrl(creative.link_url);
+            }
+          }}
+          className="block overflow-hidden rounded-lg border bg-card text-card-foreground focus-visible:ring-2"
+        >
+          <img
+            src={creative.artwork_url}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            className="h-28 w-full object-contain"
+          />
+          <span className="block px-3 py-1 text-sm">
+            <span className="mr-2 text-xs text-muted-foreground">Advertisement</span>
+            {creative.headline[0] || creative.name}
+          </span>
+        </a>
+        <ReportAd source="Website" placement={placement} reference={booking.id} />
+      </>
     );
   }
   if (bookings.isLoading) return null;
