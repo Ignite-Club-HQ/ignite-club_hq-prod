@@ -590,11 +590,21 @@ workflows:
           set -euo pipefail
           xcode-project build-ipa \
             --project "$XCODE_PROJECT" \
-            --scheme "$XCODE_SCHEME"
+            --scheme "$XCODE_SCHEME" \
+            --archive-xcargs "TARGETED_DEVICE_FAMILY=1"
           IPA=$(python3 -c 'import glob; files=glob.glob("build/ios/ipa/*.ipa"); assert len(files)==1, "Expected exactly one IPA"; print(files[0])')
           VERIFY_DIR=$(mktemp -d)
           unzip -q "$IPA" -d "$VERIFY_DIR"
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Payload/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$VERIFY_DIR")
+          python3 - "$PLIST" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as plist:
+              families = plistlib.load(plist).get("UIDeviceFamily")
+          if families != [1]:
+              raise SystemExit(f"Expected iPhone-only UIDeviceFamily [1], found {families!r}")
+          PY
           python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST" --store
           node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"
           python3 ../../../scripts/configure-ios-photo-permission.py verify "$PLIST"
