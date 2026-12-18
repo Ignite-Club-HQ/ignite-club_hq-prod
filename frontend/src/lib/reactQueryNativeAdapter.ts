@@ -171,7 +171,7 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
   };
 
   const recoverActiveChatQueries = (reason: string) => {
-    if (!queryClient) return;
+    if (!queryClient || !onlineManager.isOnline()) return;
     const now = Date.now();
     if (now - lastChatResumeAt < 2500) return;
     lastChatResumeAt = now;
@@ -182,7 +182,10 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
         .findAll({ type: 'active' })
         .filter((q) => {
           const firstKey = q.queryKey[0];
-          return typeof firstKey === 'string' && CHAT_RESUME_QUERY_KEYS.has(firstKey);
+          // Recently read conversations can paint straight from their cache.
+          // Failed and paused reads are handled by recoverErroredQueries.
+          return typeof firstKey === 'string' && CHAT_RESUME_QUERY_KEYS.has(firstKey) &&
+            q.state.status === 'success' && q.state.fetchStatus === 'idle' && q.isStale();
         });
 
       if (activeChatQueries.length === 0) return;
@@ -193,9 +196,16 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
         const slice = activeChatQueries.slice(i, i + BATCH);
         const delay = (i / BATCH) * 120;
         setTimeout(() => {
+          if (!isForeground || !onlineManager.isOnline()) return;
           slice.forEach((q) => {
             try {
-              queryClient.refetchQueries({ queryKey: q.queryKey, exact: true });
+              // A poll, reconnect or focus callback may have started a read
+              // since we queued this batch. Let that read finish.
+              if (!q.isActive() || q.state.status !== 'success' || q.state.fetchStatus !== 'idle' || !q.isStale()) return;
+              void queryClient.refetchQueries(
+                { queryKey: q.queryKey, exact: true, type: 'active', predicate: (current) => current === q },
+                { cancelRefetch: false },
+              );
             } catch { /* noop */ }
           });
         }, delay);
@@ -368,7 +378,7 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
                 // Genuine offline→online resume (wasOnline === false): perform
                 // exactly one controlled active-query recovery.
                 recoverErroredQueries('app-resume', wasOnline ? undefined : { refetchActive: true });
-                if (hiddenFor > 0) recoverActiveChatQueries(`app-resume:${Math.round(hiddenFor)}ms`);
+                if (wasOnline && hiddenFor > 0) recoverActiveChatQueries(`app-resume:${Math.round(hiddenFor)}ms`);
 
               } else {
                 // OS says offline — the forced probe above is already deciding.
@@ -402,11 +412,11 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
       }
       const hiddenFor = hiddenAt ? Date.now() - hiddenAt : 0;
       hiddenAt = 0;
-      if (hiddenFor > 0) recoverActiveChatQueries(`visibility-resume:${Math.round(hiddenFor)}ms`);
       if (hiddenFor >= LONG_BACKGROUND_MS) {
         abortZombieRequests('visibility-resume');
         recoverErroredQueries('visibility-resume');
       }
+      if (hiddenFor > 0) recoverActiveChatQueries(`visibility-resume:${Math.round(hiddenFor)}ms`);
     });
   } catch { /* noop */ }
 }
