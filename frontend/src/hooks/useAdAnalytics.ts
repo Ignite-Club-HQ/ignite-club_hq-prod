@@ -1,4 +1,5 @@
-import { useCallback, useRef } from "react";
+import { useCommercialPrivacy } from "@/components/ads/AdMobPrivacy";
+import { useCallback, useEffect, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { recordLiveAdEvent } from "@/live/features/insights";
@@ -31,11 +32,21 @@ async function recordAdEvent(adId: string, eventType: EventType, context: AdAnal
 export function useAdAnalytics() {
   const pendingTracksRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
 
+  const commercial = useCommercialPrivacy()?.commercial === true;
+  useEffect(() => {
+    const pending = pendingTracksRef.current;
+    return () => {
+      pending.forEach(timeout => clearTimeout(timeout));
+      pending.clear();
+    };
+  }, [commercial]);
+
   const trackEvent = useCallback(async (
     adId: string,
     eventType: EventType,
     context: AdAnalyticsContext
   ) => {
+    if (!commercial) return;
     // For views, debounce and dedupe within the session
     if (eventType === "view") {
       const key = `${adId}-${context}`;
@@ -63,7 +74,7 @@ export function useAdAnalytics() {
       // Clicks are tracked immediately
       await recordAdEvent(adId, eventType, context);
     }
-  }, []);
+  }, [commercial]);
 
   const trackView = useCallback((adId: string, context: AdAnalyticsContext) => {
     trackEvent(adId, "view", context);

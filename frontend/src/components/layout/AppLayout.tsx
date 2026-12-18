@@ -198,7 +198,7 @@ export function AppLayout() {
   }
 
   // Gate has released: auth + profile + theme all ready, <Outlet /> can render.
-  try { coldMark("app_layout_gate_open"); } catch {}
+  try { coldMark("app_layout_gate_open"); } catch { /* Diagnostics are optional. */ }
 
   // Check if there's a pending OAuth callback that needs to be processed
   // This prevents redirecting to /auth before the OAuth code can be handled
@@ -384,7 +384,7 @@ export function AppLayout() {
     </div>
   );
   const adMob = getNativeAdMobBuild();
-  if (!adMob || !user || !profileResolved || sessionRestoration !== "authenticated" || user.id !== profile.id) {
+  if (!initialized || !user || !profile || !profileResolved || sessionRestoration !== "authenticated" || user.id !== profile.id) {
     return content;
   }
   const scope = JSON.stringify([isIcpProviderMounted() ? "icp" : "email", user.id, profile.id]);

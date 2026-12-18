@@ -80,6 +80,7 @@ vi.mock("@/components/PrimarySponsorDisplay", () => ({
 }));
 vi.mock("@/components/AppAdCarousel", () => ({ AppAdCarousel: () => <div>App ads</div> }));
 vi.mock("@/components/ads/AdMobPrivacy", () => ({
+  useCommercialPrivacy: () => null,
   useAdMobPrivacy: () => mocks.chatThreadMode && { config: { mode: "test", chatThreadMode: mocks.chatThreadMode } },
 }));
 vi.mock("@/components/ads/AdMobPlacement", () => ({

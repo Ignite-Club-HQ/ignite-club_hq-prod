@@ -14,7 +14,9 @@ declare const __IGNITE_ADMOB_CONFIG__: AdMobBuild | null;
 const config = typeof __IGNITE_ADMOB_CONFIG__ === "undefined" ? null : __IGNITE_ADMOB_CONFIG__;
 
 export function getNativeAdMobBuild() {
-  return config && Capacitor.isNativePlatform() && config.platform === Capacitor.getPlatform()
+  // Build configuration only. The remote switch, Free check, age and UMP
+  // independently gate SDK access in the placement and privacy provider.
+  return (config?.mode === "test" || config?.mode === "live") && Capacitor.isNativePlatform() && config.platform === Capacitor.getPlatform()
     && Capacitor.isPluginAvailable("AdMob") ? config : null;
 }
 

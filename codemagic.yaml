@@ -115,6 +115,7 @@ workflows:
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
           python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -177,6 +178,8 @@ workflows:
         script: node scripts/prod-publication-gate.mjs
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
+      - name: Check AdMob settings for android
+        script: node scripts/admob-settings-summary.mjs android
       - name: Build live web app
         working_directory: frontend
         script: |
@@ -224,6 +227,7 @@ workflows:
           [ -f android/capacitor.settings.gradle ] || npx cap update android
           npx cap sync android
           python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
           # Capacitor's clean MainActivity has no onCreate hook. Install it first,
           # then register document export before the ICP notification adapter.
           python3 ../scripts/configure-android-status-bar.py
@@ -349,11 +353,15 @@ workflows:
       - name: Build release AAB
         working_directory: frontend/android
         script: |
+          set -eu
           # Gradle download has a 10s default timeout; raise it and retry so a slow mirror doesn't fail the build.
           sed -i 's/^networkTimeout=.*/networkTimeout=120000/' gradle/wrapper/gradle-wrapper.properties
           grep -q '^networkTimeout=' gradle/wrapper/gradle-wrapper.properties || echo 'networkTimeout=120000' >> gradle/wrapper/gradle-wrapper.properties
           for i in 1 2 3; do ./gradlew --version >/dev/null && break; echo "Gradle download attempt $i failed, retrying"; sleep 15; done
           ./gradlew bundleRelease
+          AAB=$(python3 -c 'import glob; paths=glob.glob("app/build/outputs/bundle/release/*.aab"); assert len(paths)==1, "Expected exactly one release AAB"; print(paths[0])')
+          MANIFEST=$(python3 -c 'import glob; paths=glob.glob("app/build/intermediates/bundle_manifest/release/**/AndroidManifest.xml", recursive=True) or glob.glob("app/build/intermediates/packaged_manifests/release/**/AndroidManifest.xml", recursive=True); assert len(paths)==1, "Expected exactly one packaged release manifest"; print(paths[0])')
+          python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST" --bundle "$AAB" --store
     artifacts:
       - frontend/android/app/build/outputs/bundle/release/*.aab
       - frontend/android/upload_certificate.pem
@@ -432,6 +440,7 @@ workflows:
           [ -d ios/App ] || npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
+          ruby ../scripts/configure-ios-app-privacy.rb
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           python3 ../scripts/configure-ios-photo-permission.py configure ios/App/App/Info.plist
@@ -502,6 +511,8 @@ workflows:
         script: node scripts/prod-publication-gate.mjs
       - name: Install frontend dependencies
         script: node scripts/ensure-frontend-deps.mjs
+      - name: Check AdMob settings for ios
+        script: node scripts/admob-settings-summary.mjs ios
       - name: Build live web app
         working_directory: frontend
         script: |
@@ -543,6 +554,7 @@ workflows:
           npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
+          ruby ../scripts/configure-ios-app-privacy.rb
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           python3 ../scripts/configure-ios-photo-permission.py configure ios/App/App/Info.plist
@@ -578,11 +590,22 @@ workflows:
           set -euo pipefail
           xcode-project build-ipa \
             --project "$XCODE_PROJECT" \
-            --scheme "$XCODE_SCHEME"
+            --scheme "$XCODE_SCHEME" \
+            --archive-xcargs "TARGETED_DEVICE_FAMILY=1"
           IPA=$(python3 -c 'import glob; files=glob.glob("build/ios/ipa/*.ipa"); assert len(files)==1, "Expected exactly one IPA"; print(files[0])')
           VERIFY_DIR=$(mktemp -d)
           unzip -q "$IPA" -d "$VERIFY_DIR"
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Payload/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$VERIFY_DIR")
+          python3 - "$PLIST" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "rb") as plist:
+              families = plistlib.load(plist).get("UIDeviceFamily")
+          if families != [1]:
+              raise SystemExit(f"Expected iPhone-only UIDeviceFamily [1], found {families!r}")
+          PY
+          python3 ../../../scripts/configure-native-admob.py verify-ios-archive "$PLIST" --store
           node ../../../scripts/native-release-version.mjs verify-ipa .native-release-version.json "$PLIST"
           python3 ../../../scripts/configure-ios-photo-permission.py verify "$PLIST"
     artifacts:

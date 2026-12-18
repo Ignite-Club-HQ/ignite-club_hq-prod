@@ -1,3 +1,4 @@
+import { ReportAd } from "@/components/ads/ReportAd";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useKeptPageActive } from "@/components/layout/KeptPageActivity";
@@ -60,9 +61,10 @@ function EligiblePlacement({ placement, clubId, teamId, privacy }: {
     };
   }, []);
 
-  useEffect(() => {
-    if (confirmed && visible) offer();
-  }, [confirmed, offer, visible]);
+  const offered = confirmed && (visible || started);
+  useLayoutEffect(() => {
+    if (offered) return offer();
+  }, [offered, offer]);
 
   useEffect(() => {
     if (!allowed || visible) setStarted(allowed);
@@ -100,5 +102,8 @@ function NativeSlot({ placement, config }: {
     };
   }, [config, placement, slotKey, unavailable]);
 
-  return unavailable ? null : <div ref={ref} className="my-2 h-36 w-full" aria-label="Advertisement" />;
+  return unavailable ? null : <>
+    <div ref={ref} className="my-2 h-36 w-full" aria-label="Advertisement" />
+    <ReportAd source="Google" placement={placement} />
+  </>;
 }

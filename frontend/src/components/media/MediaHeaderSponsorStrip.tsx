@@ -1,3 +1,4 @@
+import { ReportAd } from "@/components/ads/ReportAd";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
@@ -88,7 +89,7 @@ export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | 
 
   const handleDismiss = () => {
     if (!clubId) return;
-    try { localStorage.setItem(dismissKey(user?.id, clubId), String(Date.now())); } catch {}
+    try { localStorage.setItem(dismissKey(user?.id, clubId), String(Date.now())); } catch { /* Dismissal remains in memory. */ }
     setDismissed(true);
   };
 
@@ -110,7 +111,7 @@ export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | 
             .eq("id", clubId!)
             .maybeSingle();
           if (error) throw error;
-          return !!(data as any)?.media_header_sponsors_enabled;
+          return !!data?.media_header_sponsors_enabled;
         },
         icp: async (ctx) => {
           const settingsOpt = await getLiveClubSettings(ctx, clubId!);
@@ -281,21 +282,24 @@ export function MediaHeaderSponsorStrip({ clubId, teamId }: { clubId?: string | 
   // Free: house ad row
   if (activeAd) {
     return (
-      <SponsorSlotPresentation
-        placement={CARD_SPONSOR_SLOT_PLACEMENT}
-        item={{
-          kind: "ad",
-          id: activeAd.id,
-          name: activeAd.name,
-          imageUrl: activeAd.logo_url || activeAd.image_url,
-          linkUrl: activeAd.link_url,
-          headline: activeAd.headline,
-          onActivate: () => {
-            trackAdClick(activeAd.id, "media_header_page");
-            openAdLink(activeAd.link_url, navigate, { clubId });
-          },
-        }}
-      />
+      <>
+        <SponsorSlotPresentation
+          placement={CARD_SPONSOR_SLOT_PLACEMENT}
+          item={{
+            kind: "ad",
+            id: activeAd.id,
+            name: activeAd.name,
+            imageUrl: activeAd.logo_url || activeAd.image_url,
+            linkUrl: activeAd.link_url,
+            headline: activeAd.headline,
+            onActivate: () => {
+              trackAdClick(activeAd.id, "media_header_page");
+              openAdLink(activeAd.link_url, navigate, { clubId });
+            },
+          }}
+        />
+        <ReportAd source="Ignite" placement="media-header" reference={activeAd.id} />
+      </>
     );
   }
 

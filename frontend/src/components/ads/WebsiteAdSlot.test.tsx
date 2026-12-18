@@ -24,7 +24,7 @@ vi.mock("@/live/loadBackendRouting", () => ({ isSignedInWithEmail: () => false }
 vi.mock("@/components/ads/AdMobPlacement", () => ({
   AdMobPlacement: () => <div>AdMob fallback</div>,
 }));
-vi.mock("@/components/ads/AdMobPrivacy", () => ({ useAdMobPrivacy: mocks.privacy }));
+vi.mock("@/components/ads/AdMobPrivacy", () => ({ useAdMobPrivacy: mocks.privacy, useCommercialPrivacy: mocks.privacy }));
 
 function creative(placements: string[], end = Date.now() + 60_000) {
   return {
@@ -61,13 +61,22 @@ describe("website ad slots", () => {
   beforeEach(() => {
     mocks.list.mockReset();
     mocks.confirm.mockResolvedValue("free");
-    mocks.privacy.mockReturnValue({ config: { mode: "test" } });
+    mocks.privacy.mockReturnValue({ account: "member", commercial: true, config: { mode: "test" } });
   });
 
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
   });
+
+  it.each([null, { commercial: false, account: "member" }, { commercial: true, account: "another" }])(
+    "blocks all inventory and fallbacks without matching adult permission %j", state => {
+      mocks.privacy.mockReturnValue(state);
+      renderSlot("home", creative(["home"]));
+      expect(mocks.list).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Sports Store|House advert|AdMob fallback/)).toBeNull();
+    },
+  );
 
   it("resolves the booking before mounting any competing ad", async () => {
     let reply: (inventory: { enabled: boolean; ads: ReturnType<typeof creative>[] }) => void = () => undefined;
@@ -119,7 +128,7 @@ describe("website ad slots", () => {
   });
 
   it("keeps the existing ad rotation while website delivery is disabled", async () => {
-    mocks.list.mockResolvedValue({ enabled: false, ads: [] });
+    mocks.list.mockResolvedValue({ enabled: false, ads: [creative(["home"])] });
     renderSlot("home");
     expect(await screen.findByText("House advert")).toBeInTheDocument();
     expect(screen.queryByText("AdMob fallback")).not.toBeInTheDocument();
