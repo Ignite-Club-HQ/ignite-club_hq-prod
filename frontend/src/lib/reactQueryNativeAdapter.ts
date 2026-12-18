@@ -18,6 +18,7 @@ const CHAT_RESUME_QUERY_KEYS = new Set([
   'dm-conversations',
   'latest-broadcast',
   'club-admin-conversations',
+  'club-admin-inbox',
   'team-chat-preview',
   'unread-message-counts',
   'chat-group-unread-cache',
@@ -238,7 +239,7 @@ export function setupReactQueryNativeAdapter(queryClient?: QueryClient) {
             setTimeout(() => {
               slice.forEach((q) => {
                 try {
-                  queryClient.refetchQueries({ queryKey: q.queryKey, exact: true });
+                  void queryClient.refetchQueries({ queryKey: q.queryKey, exact: true, type: 'active' }, { cancelRefetch: false });
                 } catch { /* noop */ }
               });
             }, delay);

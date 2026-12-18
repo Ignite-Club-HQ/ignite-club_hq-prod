@@ -1,4 +1,4 @@
-import { getInboxAvailability, hasInboxDisplayName } from "@/features/messaging/inbox/inboxAvailability";
+import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName } from "@/features/messaging/inbox/inboxAvailability";
 import { useStickyList } from "@/hooks/useStickyList";
 import { useNativeInboxRestore } from "@/features/messaging/inbox/useNativeInboxRestore";
 import { useStableInboxReadModel } from "@/hooks/useStableInboxReadModel";
@@ -1515,6 +1515,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   const freshSortDataReady = !isOnline || sortSourcesSettled || sortGateExpired;
   // Full settlement is still required for authoritative snapshots, not for first paint.
   const coherentIcpInbox = useIcpLab;
+  const requireCompleteNativeInbox = coherentIcpInbox && isNativeRuntime();
   const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized && inboxQueryScopeReady, [
     teamsFetched && !teamsError,
     memberClubsFetched && !memberClubsError,
@@ -1585,7 +1586,9 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
   }, [hasRevealedStableInbox, sharedInboxScope]);
 
-  const waitingForFullInbox = isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
+  const waitingForFullInbox = requireCompleteNativeInbox
+    ? isOnline && !inboxSourcesComplete
+    : isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
 
   useEffect(() => {
     if (isInboxVisible && useIcpLab && inboxAccountReady && user?.id && pendingInboxSources.length === 0) {
@@ -2001,24 +2004,38 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       : null,
   });
 
-  // Only merge scoped, authenticated directories. A completed source replaces
-  // its provisional snapshot rows (including a verified empty result).
-  const settledInbox = useMemo(() => coherentIcpInbox
-    ? !inboxAccountReady ? [] : [...freshUnifiedConversations,
-      ...(restoredInbox ?? []).filter(row => !liveReadyTypes[row.type] && !liveKeys.has(row.key))]
-    : retainedInbox, [coherentIcpInbox, inboxAccountReady, freshUnifiedConversations, restoredInbox, liveKeys,
-      liveReadyTypes.team, liveReadyTypes.club, liveReadyTypes.group, liveReadyTypes.dm, liveReadyTypes.admin_group, retainedInbox]);
+  const nativeInboxPresentation = getNativeInboxPresentation({
+    accountReady: inboxAccountReady,
+    sourcesComplete: inboxSourcesComplete,
+    hasCompleteSnapshot: restoredInbox !== undefined,
+  });
+  const nativeInboxAvailable = !requireCompleteNativeInbox || nativeInboxPresentation !== "waiting";
+
+  // During native recovery keep the authorised snapshot together. A live
+  // source that confirms a removal retires the saved snapshot above.
+  const settledInbox = useMemo(() => {
+    if (!coherentIcpInbox) return retainedInbox;
+    if (!inboxAccountReady) return [];
+    if (requireCompleteNativeInbox) {
+      if (nativeInboxPresentation === "saved") return restoredInbox ?? [];
+      return nativeInboxPresentation === "live" ? freshUnifiedConversations : [];
+    }
+    return [...freshUnifiedConversations,
+      ...(restoredInbox ?? []).filter(row => !liveReadyTypes[row.type] && !liveKeys.has(row.key))];
+  }, [coherentIcpInbox, inboxAccountReady, requireCompleteNativeInbox, nativeInboxPresentation,
+    freshUnifiedConversations, restoredInbox, liveKeys, liveReadyTypes.team, liveReadyTypes.club,
+    liveReadyTypes.group, liveReadyTypes.dm, liveReadyTypes.admin_group, retainedInbox]);
   const inboxWithPreviews = useMemo(() => user?.id ? withDecryptedInboxPreviews(settledInbox, dmPreviews, user.id) : settledInbox,
     [settledInbox, dmPreviews, user?.id]);
   const unifiedConversations = useMemo(() => {
-    if (coherentIcpInbox && !inboxAccountReady) return [];
+    if (!nativeInboxAvailable || (coherentIcpInbox && !inboxAccountReady)) return [];
     if (!user?.id) return inboxWithPreviews.filter(hasInboxDisplayName);
     const visibleDms = scopedIcpInbox
       ? outgoingDms.filter(thread => inboxWithPreviews.some(row => row.type === "dm" && row.id === thread.id))
       : outgoingDms;
     return withEncryptedOutgoingDms(inboxWithPreviews, visibleDms, user.id, query, peer => isIgniteSupportPeer(user.id, peer))
       .filter(hasInboxDisplayName);
-  }, [inboxWithPreviews, outgoingDms, user?.id, query, scopedIcpInbox, coherentIcpInbox, inboxAccountReady]);
+  }, [inboxWithPreviews, outgoingDms, user?.id, query, scopedIcpInbox, coherentIcpInbox, inboxAccountReady, nativeInboxAvailable]);
   const showSkeletonLoading = coherentIcpInbox
     ? isOnline && unifiedConversations.length === 0 && (!inboxAccountReady || pendingInboxSources.length > 0)
     : waitingForFullInbox && !restoredInbox;
@@ -2124,7 +2141,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   );
 
 
-  const canShowEmpty = !coherentIcpInbox || (isOnline ? inboxSourcesComplete : inboxAccountReady);
+  const canShowEmpty = requireCompleteNativeInbox ? nativeInboxAvailable
+    : !coherentIcpInbox || (isOnline ? inboxSourcesComplete : inboxAccountReady);
   const hasNoResults = canShowEmpty && query && unifiedConversations.length === 0;
   const hasNoMessages = coherentIcpInbox ? canShowEmpty && unifiedConversations.length === 0 : !restoredInbox && !displayTeams?.length && !displayMemberClubs?.length && displayChatGroups.length === 0 && !unifiedConversations.some(row => row.type === "dm");
 
@@ -2196,7 +2214,8 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-md border border-dashed bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
           <WifiOff className="h-4 w-4 shrink-0" />
-          <span>You're offline — showing saved conversations.</span>
+          <span>{nativeInboxAvailable ? "You're offline — showing saved conversations."
+            : "You're offline. Reconnect to load your conversations."}</span>
         </div>
       )}
 
@@ -2307,9 +2326,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
           hiddenOps,
           hasNoResults: Boolean(hasNoResults),
           hasNoMessages,
-          loadingStatus: coherentIcpInbox && isOnline && (!inboxSourcesComplete || failedInboxSources.length > 0) ? {
+          loadingStatus: coherentIcpInbox && isOnline && (!inboxSourcesComplete || failedInboxSources.length > 0) &&
+            (!requireCompleteNativeInbox || !nativeInboxAvailable) ? {
             stage: !inboxAccountReady ? (!initialized || !user?.id ? "Connecting securely…" : "Checking club access…") :
-              pendingInboxSources.length ? (inboxAvailability.available > 0 ? "Loading remaining conversations…" : "Loading conversations…") : "Some conversations couldn’t load",
+              pendingInboxSources.length ? (!requireCompleteNativeInbox && inboxAvailability.available > 0
+                ? "Loading remaining conversations…" : "Loading conversations…") : "Some conversations couldn’t load",
             total: inboxSources.length,
             completed: inboxAccountReady ? inboxAvailability.available : 0,
             pending: inboxAccountReady ? inboxAvailability.pending : [],

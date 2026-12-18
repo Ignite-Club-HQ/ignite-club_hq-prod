@@ -25,3 +25,12 @@ export function getInboxAvailability<T extends { id: string; ready: boolean }>(
     updating: pending.filter(source => visibleCategories.has(source.id)),
   };
 }
+
+/** A native inbox is shown as one coherent result for the current account and scope. */
+export function getNativeInboxPresentation({
+  accountReady, sourcesComplete, hasCompleteSnapshot,
+}: { accountReady: boolean; sourcesComplete: boolean; hasCompleteSnapshot: boolean }): "live" | "saved" | "waiting" {
+  if (!accountReady) return "waiting";
+  if (sourcesComplete) return "live";
+  return hasCompleteSnapshot ? "saved" : "waiting";
+}
