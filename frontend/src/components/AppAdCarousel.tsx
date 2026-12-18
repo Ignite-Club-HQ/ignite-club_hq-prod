@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { ReportAd } from "@/components/ads/ReportAd";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -114,7 +115,7 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTea
     enabled: eligible && settingsResolved && !!settings?.is_enabled,
   });
 
-  const visibleAds = ads ?? [];
+  const visibleAds = useMemo(() => ads ?? [], [ads]);
 
   // Determine if we should show ads
   const shouldShowAds = eligible && settingsResolved && settings?.is_enabled && visibleAds.length > 0 && (
@@ -245,6 +246,7 @@ export function AppAdCarousel({ location, hasSponsorAds, nativeClubId, nativeTea
         </div>
       </div>
       
+      <ReportAd source="Ignite" placement={location} reference={currentAd.id} />
       {/* Pagination dots */}
       {visibleAds.length > 1 && (
         <div className="flex justify-center gap-1.5 mt-2">

@@ -111,3 +111,26 @@ test('migration carries app IDs forward without turning on old Banner or Interst
   });
   assert.throws(() => migrateLegacyAdMobConfig([row, row]), /one legacy row/);
 });
+
+for (const platform of ['android', 'ios']) {
+  test(platform + ' settings audit distinguishes explicit, shared and absent units without printing IDs', async () => {
+    const { adMobSettingsSummary } = await import('./admob-settings-summary.mjs');
+    const prefix = 'IGNITE_ADMOB_' + platform.toUpperCase() + '_';
+    const env = {
+      [prefix + 'MODE']: 'live',
+      [prefix + 'APP_ID']: 'ca-app-pub-1111111111111111~2222222222',
+      [prefix + 'HOME_AD_UNIT_ID']: 'ca-app-pub-1111111111111111/3333333333',
+      [prefix + 'CHAT_THREAD_MODE']: 'off',
+    };
+    const report = adMobSettingsSummary(env, platform).join('\n');
+    assert.match(report, /Home — dedicated setting/);
+    assert.match(report, /Event detail — missing IGNITE_ADMOB_\w+_EVENT_DETAIL_AD_UNIT_ID/);
+    assert.match(report, /disabled by chat setting/);
+    assert.doesNotMatch(report, /ca-app|1111111111111111/);
+    const shared = { ...env, [prefix + 'DEFAULT_AD_UNIT_ID']: env[prefix + 'HOME_AD_UNIT_ID'] };
+    assert.match(adMobSettingsSummary(shared, platform).join('\n'), /Event detail — shared default/);
+    assert.match(adMobSettingsSummary({}, platform).join('\n'), /off or unset/);
+    assert.match(adMobSettingsSummary({ [prefix + 'MODE']: 'test' }, platform).join('\n'), /Google demo/);
+    assert.throws(() => adMobSettingsSummary({ ...env, [prefix + 'HOME_AD_UNIT_ID']: 'ca-app-pub-2222222222222222/3333333333' }, platform), /ad unit for home/);
+  });
+}

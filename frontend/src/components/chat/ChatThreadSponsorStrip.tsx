@@ -1,3 +1,4 @@
+import { ReportAd } from "@/components/ads/ReportAd";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { useAdPlacementAccess } from "@/components/ads/useAdPlacementAccess";
 import { useAdMobPrivacy } from "@/components/ads/AdMobPrivacy";
@@ -116,7 +117,7 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
             .eq("id", clubId!)
             .maybeSingle();
           if (error) throw error;
-          return !!(data as any)?.chat_thread_ads_enabled;
+          return !!data?.chat_thread_ads_enabled;
         },
         icp: async (ctx) => {
           const settingsOpt = await getLiveClubSettings(ctx, clubId!);
@@ -230,17 +231,19 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
   );
 
   // Track impressions
+  const sponsorId = activeSponsor?.id;
+  const adId = activeAd?.id;
   useEffect(() => {
-    if (activeSponsor && user?.id) {
-      trackSponsorView(activeSponsor.id, "chat_thread_page", clubId);
+    if (sponsorId && user?.id) {
+      trackSponsorView(sponsorId, "chat_thread_page", clubId);
     }
-  }, [activeSponsor?.id, user?.id, clubId, trackSponsorView]);
+  }, [sponsorId, user?.id, clubId, trackSponsorView]);
 
   useEffect(() => {
-    if (activeAd && user?.id) {
-      trackAdView(activeAd.id, "chat_thread_page");
+    if (adId && user?.id) {
+      trackAdView(adId, "chat_thread_page");
     }
-  }, [activeAd?.id, user?.id, trackAdView]);
+  }, [adId, user?.id, trackAdView]);
 
   // Wait for the house ad decision before offering the same space to AdMob.
   if (!activeSponsor && !activeAd) {
@@ -275,21 +278,24 @@ export function ChatThreadSponsorStrip({ clubId, teamId }: ChatThreadSponsorStri
   // Free club: app ad row
   if (activeAd) {
     return (
-      <SponsorSlotPresentation
-        placement={CHAT_THREAD_SPONSOR_SLOT_PLACEMENT}
-        item={{
-          kind: "ad",
-          id: activeAd.id,
-          name: activeAd.name,
-          imageUrl: activeAd.logo_url || activeAd.image_url,
-          linkUrl: activeAd.link_url,
-          headline: activeAd.headline,
-          onActivate: () => {
-            trackAdClick(activeAd.id, "chat_thread_page");
-            openAdLink(activeAd.link_url, navigate, { clubId });
-          },
-        }}
-      />
+      <>
+        <SponsorSlotPresentation
+          placement={CHAT_THREAD_SPONSOR_SLOT_PLACEMENT}
+          item={{
+            kind: "ad",
+            id: activeAd.id,
+            name: activeAd.name,
+            imageUrl: activeAd.logo_url || activeAd.image_url,
+            linkUrl: activeAd.link_url,
+            headline: activeAd.headline,
+            onActivate: () => {
+              trackAdClick(activeAd.id, "chat_thread_page");
+              openAdLink(activeAd.link_url, navigate, { clubId });
+            },
+          }}
+        />
+        <ReportAd source="Ignite" placement="chat-thread" reference={activeAd.id} />
+      </>
     );
   }
 

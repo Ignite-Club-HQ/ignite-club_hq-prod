@@ -43,7 +43,7 @@ function startFeed(sdk: AdMobSdk, config: AdMobBuild, placement: AdMobPlacementN
   const entry: Feed = { slots: new Map(), paused: false, work: Promise.resolve(undefined) };
   entry.work = previous.then(async () => {
     if (!entry.slots.size) return undefined;
-    initialization ??= sdk.AdMob.initialize().catch((error: unknown) => {
+    initialization ??= sdk.AdMob.initialize({ maxAdContentRating: sdk.MaxAdContentRating.General }).catch((error: unknown) => {
       initialization = undefined;
       throw error;
     });

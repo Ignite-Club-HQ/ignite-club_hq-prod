@@ -7,6 +7,7 @@ import { AdMobPlacement } from "./AdMobPlacement";
 const mocks = vi.hoisted(() => ({ access: vi.fn(), attach: vi.fn(), detach: vi.fn(), offer: vi.fn(), allowed: true, age: "adult" }));
 vi.mock("@/components/ads/useAdPlacementAccess", () => ({ useAdPlacementAccess: mocks.access }));
 vi.mock("@/components/ads/AdMobPrivacy", () => ({
+  useCommercialPrivacy: () => null,
   useAdMobPrivacy: () => ({
     active: true, paused: false, account: "member", age: mocks.age, allowed: mocks.allowed,
     config: { mode: "test" }, offer: mocks.offer,
