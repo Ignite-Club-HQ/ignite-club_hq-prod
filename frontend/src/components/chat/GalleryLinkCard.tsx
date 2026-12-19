@@ -188,7 +188,7 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
       : `📸 ${count} new ${teamName} photo${count === 1 ? "" : "s"}`;
   const subline = isPrompt
     ? `Add them to the ${teamName} gallery`
-    : `${teamName} · Just now`;
+    : `${teamName} gallery`;
 
   const ctaLabel = isPrompt ? "Open uploader" : "View Gallery";
 
@@ -210,7 +210,7 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
                 decoding="async"
                 onLoad={() => setLoadedSrc(heroSrc)}
                 onError={() => setFailedSrc(heroSrc)}
-                className={`h-full w-full object-cover ${imgLoaded ? "opacity-100" : "opacity-0"}`}
+                className={`h-full w-full object-contain ${imgLoaded ? "opacity-100" : "opacity-0"}`}
               />
             </>
           ) : (

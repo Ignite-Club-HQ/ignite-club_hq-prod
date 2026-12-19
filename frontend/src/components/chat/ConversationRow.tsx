@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/context-menu";
 import { ConversationAvatar } from "@/components/chat/ConversationAvatar";
 import { formatTimeShort } from "@/lib/formatTimeShort";
-import { formatMessagePreview as stripMentionFormatting } from "@/lib/messagePreview";
+import { formatMessagePreview as stripMentionFormatting, getMessagePreviewText } from "@/lib/messagePreview";
 import { isIgniteSupportPeer } from "@/lib/systemUser";
 import { useAuth } from "@/hooks/useAuth";
 import { markChatScopeNotificationsRead } from "@/lib/markChatScopeRead";
@@ -270,8 +270,7 @@ function ConversationRowImpl({
                   )}
                 </div>
               </div>
-              {(item.draftText || preview.text || conv?.last_message?.image_url || !preview.encrypted ||
-                conv?.last_message?.encrypted_send_status === "failed") && <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
+              <p className={`text-[0.8125rem] leading-relaxed mt-1 line-clamp-2 ${hasUnread ? 'text-foreground/90' : 'text-muted-foreground'}`}>
                 {item.draftText ? (
                   <span className="flex items-center gap-1.5">
                     <span className="font-semibold text-destructive">Draft:</span>
@@ -282,8 +281,8 @@ function ConversationRowImpl({
                     {isOwn && (preview.text || conv?.last_message?.image_url) && <span className="text-muted-foreground">You:</span>}
                     {conv?.last_message?.image_url && <ImageIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                     <span className="truncate">
-                      {preview.text ? stripMentionFormatting(preview.text, eventTitleMap as any) :
-                       conv?.last_message?.image_url ? "Image" : preview.encrypted ? "" : "Start a conversation"}
+                      {getMessagePreviewText(preview.text, conv?.last_message?.image_url, eventTitleMap) ||
+                        (preview.encrypted ? "Encrypted message" : "Start a conversation")}
                     </span>
                     {conv?.last_message?.encrypted_send_status === "failed" && (
                       <span className="shrink-0 text-xs text-muted-foreground">
@@ -292,7 +291,7 @@ function ConversationRowImpl({
                     )}
                   </span>
                 )}
-              </p>}
+              </p>
             </div>
           </CardContent>
         </Card>
