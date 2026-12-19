@@ -143,11 +143,16 @@ export function ResponsiveDialogContent({
             // as `bottom` and an explicit height over-constrains the box; mobile
             // browsers may then drop `bottom` and place the action footer below
             // the viewport. `mt-0` also cancels DrawerContent's default offset.
-            ? "mt-0"
+            ? `mt-0 ${scrollWithoutDragging ? "overflow-hidden [&>[data-vaul-handle]]:hidden" : ""}`
             : `${keyboardSafe ? 'mt-0 ' : ''}${className ?? ''}${scrollWithoutDragging ? ' overflow-hidden' : ''}`
         }
         style={
-          fullScreen
+          fullScreen && keyboardSafe && scrollWithoutDragging
+            ? {
+                bottom: keyboardBottom,
+                height: Math.max(0, Math.min(visualHeight ?? window.innerHeight, window.innerHeight - keyboardBottom)),
+              }
+            : fullScreen
             ? {
                 // On Android the WebView's dvh shrinks with the soft keyboard and
                 // does not restore reliably, leaving a blank gap under the sheet.
