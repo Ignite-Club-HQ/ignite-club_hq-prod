@@ -92,7 +92,7 @@ export function HomeQuickActionsFab({
       type="button"
       variant="ghost"
       onClick={item.onClick}
-      className="min-h-11 h-auto w-full justify-start gap-3 whitespace-normal px-2 py-2 text-left font-normal text-foreground"
+      className="min-h-11 h-auto w-full justify-start gap-3 whitespace-normal px-2 py-2 text-left text-base font-normal text-foreground"
     >
       <item.icon className="text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">{item.label}</span>
@@ -104,7 +104,7 @@ export function HomeQuickActionsFab({
       <CreateActionButton className="h-9 w-9 shadow-sm" ariaLabel="Quick actions" onClick={() => setOpen(true)} />
 
       <ResponsiveDialog open={open} onOpenChange={setOpen}>
-        <ResponsiveDialogContent className="max-w-sm max-h-[85dvh] overflow-y-auto gap-2">
+        <ResponsiveDialogContent className="md:max-w-sm md:max-h-[85dvh] md:overflow-y-auto gap-2" scrollWithoutDragging>
           <ResponsiveDialogHeader className="text-left px-2 pt-3 pb-2">
             <ResponsiveDialogTitle className="text-base font-semibold">
               Quick Actions
