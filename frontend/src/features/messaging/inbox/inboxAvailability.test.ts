@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getInboxAvailability, hasInboxDisplayName } from "./inboxAvailability";
+import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName } from "./inboxAvailability";
 import type { InboxConversation } from "./inboxReadModel";
 
 const row = (type: InboxConversation["type"], name: string): InboxConversation => ({
@@ -36,5 +36,20 @@ describe("progressive inbox availability", () => {
     expect([unresolved].filter(hasInboxDisplayName)).toEqual([]);
     expect([{ ...unresolved, name: "Alex Smith" }, row("dm", "Ignite Support")].filter(hasInboxDisplayName))
       .toHaveLength(2);
+  });
+});
+
+describe("complete native inbox", () => {
+  it("waits during cold resume when only some categories have loaded", () => {
+    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: false })).toBe("waiting");
+  });
+
+  it("uses the complete snapshot while refreshing, then replaces it with the live result", () => {
+    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: true })).toBe("saved");
+    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: true, hasCompleteSnapshot: true })).toBe("live");
+  });
+
+  it("waits for account and scope readiness, even if a snapshot has been read", () => {
+    expect(getNativeInboxPresentation({ accountReady: false, sourcesComplete: false, hasCompleteSnapshot: true })).toBe("waiting");
   });
 });
