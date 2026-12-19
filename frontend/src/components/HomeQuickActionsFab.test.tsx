@@ -1,7 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HomeQuickActionsFab } from "./HomeQuickActionsFab";
+
+const { useIsMobile } = vi.hoisted(() => ({ useIsMobile: vi.fn(() => false) }));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile }));
+afterEach(() => { useIsMobile.mockReturnValue(false); });
 
 vi.mock("@/features/news/useClubNews", () => ({
   useNewsPublishableClubs: () => ({ data: [{ id: "club-1" }] }),
@@ -40,6 +44,17 @@ function setup() {
 }
 
 describe("Home quick action handoffs", () => {
+  it("uses readable action labels in the mobile drawer's scroll area", () => {
+    useIsMobile.mockReturnValue(true);
+    setup();
+
+    const action = screen.getByRole("button", { name: "Join Team / Request Access" });
+    const scroller = action.closest("[data-vaul-no-drag]");
+    expect(action).toHaveClass("text-base");
+    expect(scroller).toHaveClass("overflow-y-auto", "overscroll-contain");
+    expect(screen.getByRole("dialog")).toHaveClass("overflow-hidden");
+  });
+
   it.each([
     ["Post Photo/Video", "/media?upload=1"],
     ["New Event", "/events/new"],
