@@ -1,15 +1,16 @@
 import { writeOnce } from "@/live/clubScope";
-import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
+import { materializePickedFiles } from "@/lib/pickedFiles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import NewsArticleBody from "./NewsArticleBody";
 
 import {
   ResponsiveDialog,
   ResponsiveDialogContent,
-  ResponsiveDialogHeader,
+  ResponsiveDialogDescription,
   ResponsiveDialogTitle,
-  ResponsiveDialogFooter,
 } from "@/components/ui/responsive-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -49,6 +50,19 @@ import { SecureImage } from "@/components/SecureImage";
 
 
 const TITLE_MAX = 120;
+const draftPrefix = ["club-news-composer-draft"] as const;
+type Step = "write" | "add" | "attachments" | "review" | "audience" | "leave" | "published";
+type FileItem = { id: string; file: File };
+type NewsDraft = {
+  clubId: string; title: string; content: string; audience: NewsAudience;
+  teamIds: string[]; targetId: string; important: boolean; sendPush: boolean;
+  imageFile: File | null; extraImages: FileItem[]; docFiles: FileItem[];
+  existingImageUrl: string | null; existingAttachments: NewsAttachment[]; outcomeUnknown: boolean;
+};
+const stepTitles: Record<Step, string> = {
+  write: "New club news", add: "Add photo or file", attachments: "Attachments",
+  review: "Review post", audience: "Choose audience", leave: "Keep this draft?", published: "Club news",
+};
 
 interface Props {
   open: boolean;
@@ -68,6 +82,7 @@ interface Props {
 export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, editPost }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const { data: clubs = [] } = useNewsPublishableClubs();
 
   const initialClub = useMemo(() => {
@@ -88,13 +103,41 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const [teamIds, setTeamIds] = useState<string[]>([]);
   const [targetId, setTargetId] = useState("");
   const [important, setImportant] = useState(false);
-  const [sendPush, setSendPush] = useState(true);
+  const [sendPush, setSendPush] = useState(false);
+  const [step, setStep] = useState<Step>("write");
+  const [previousStep, setPreviousStep] = useState<Step>("write");
+  const [showPlacement, setShowPlacement] = useState(false);
+  const [published, setPublished] = useState<{ id: string; title: string; audienceLabel: string }>();
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
+  const [publishError, setPublishError] = useState("");
+  const audienceBeforeEdit = useRef<Pick<NewsDraft, "audience" | "teamIds" | "targetId">>();
+  const draftKey = [...draftPrefix, user?.id, editPost?.id ?? defaultClubId ?? null];
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const objectUrls = useRef(new Set<string>());
+  const uploadedFiles = useRef(new WeakMap<File, { clubId: string; url: string }>());
+  const submissionStarted = useRef(false);
+  const publishing = useRef(false);
+  const createPreview = (file: File) => {
+    const url = URL.createObjectURL(file);
+    objectUrls.current.add(url);
+    return url;
+  };
+  const clearPreviews = () => {
+    objectUrls.current.forEach(url => URL.revokeObjectURL(url));
+    objectUrls.current.clear();
+  };
+  useEffect(() => () => {
+    objectUrls.current.forEach(url => URL.revokeObjectURL(url));
+    objectUrls.current.clear();
+    seededRef.current = null;
+  }, []);
+  useEffect(() => { if (bodyRef.current) bodyRef.current.scrollTop = 0; }, [step]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [extraImages, setExtraImages] = useState<Array<{ id: string; file: File; preview: string }>>(
     [],
   );
-  const [docFiles, setDocFiles] = useState<Array<{ id: string; file: File }>>([]);
+  const [docFiles, setDocFiles] = useState<Array<FileItem & { preview: string }>>([]);
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [existingAttachments, setExistingAttachments] = useState<NewsAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -134,13 +177,19 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     );
 
   const reset = () => {
+    clearPreviews();
+    uploadedFiles.current = new WeakMap();
+    submissionStarted.current = false;
+    setPublishError("");
+    setOutcomeUnknown(false);
+    setShowPlacement(false);
     setTitle("");
     setContent("");
     setAudience("club");
     setTeamIds([]);
     setTargetId("");
     setImportant(false);
-    setSendPush(true);
+    setSendPush(false);
     setImageFile(null);
     setImagePreview(null);
     setExtraImages([]);
@@ -150,54 +199,52 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     caretRef.current = null;
   };
 
-  /**
-   * Editing loads the saved post into the same form; publishing keeps whatever
-   * the author had typed. The marker stops a re-open from throwing away
-   * in-progress changes.
-   */
   const seededRef = useRef<string | null>(null);
+  const draftScope = JSON.stringify(draftKey);
   useEffect(() => {
-    if (!open) return;
-    if (editPost) {
-      if (seededRef.current === editPost.id) return;
-      seededRef.current = editPost.id;
-      const teamIds = editPost.target_team_ids ?? [];
-      if (editPost.target_competition_id) {
-        setAudience("competition");
-        setTargetId(editPost.target_competition_id);
-        setTeamIds([]);
-      } else if (editPost.target_mini_league_id) {
-        setAudience("mini_league");
-        setTargetId(editPost.target_mini_league_id);
-        setTeamIds([]);
-      } else if (teamIds.length > 0) {
-        setAudience("teams");
-        setTeamIds(teamIds);
-        setTargetId("");
-      } else {
-        setAudience("club");
-        setTeamIds([]);
-        setTargetId("");
-      }
-      setTitle(editPost.title);
-      setContent(editPost.content || "");
-      setImportant(editPost.is_important);
-      // An edit must not re-notify people who have already seen the post.
-      setSendPush(false);
-      setImageFile(null);
-      setImagePreview(null);
-      setExtraImages([]);
-      setDocFiles([]);
-      setExistingImageUrl(editPost.image_url ?? null);
-      setExistingAttachments(parseNewsAttachments(editPost.attachments));
-      caretRef.current = null;
+    if (!open) {
+      seededRef.current = null;
       return;
     }
-    if (seededRef.current === null) return;
-    seededRef.current = null;
+    if (seededRef.current === draftScope) return;
+    seededRef.current = draftScope;
     reset();
+    setStep("write");
+    setPublished(undefined);
+    const saved = user?.id ? queryClient.getQueryData<NewsDraft>(draftKey) : undefined;
+    if (saved) {
+      setClubId(saved.clubId);
+      setTitle(saved.title);
+      setContent(saved.content);
+      setAudience(saved.audience);
+      setTeamIds(saved.teamIds);
+      setTargetId(saved.targetId);
+      setImportant(saved.important);
+      setSendPush(!editPost && saved.sendPush);
+      setImageFile(saved.imageFile);
+      setImagePreview(saved.imageFile ? createPreview(saved.imageFile) : null);
+      setExtraImages(saved.extraImages.map(item => ({ ...item, preview: createPreview(item.file) })));
+      setDocFiles(saved.docFiles.map(item => ({ ...item, preview: createPreview(item.file) })));
+      setExistingImageUrl(saved.existingImageUrl);
+      setExistingAttachments(saved.existingAttachments);
+      setOutcomeUnknown(saved.outcomeUnknown);
+      return;
+    }
+    setClubId(editPost?.club_id ?? initialClub);
+    if (!editPost) return;
+    const selectedTeams = editPost.target_team_ids ?? [];
+    setAudience(editPost.target_competition_id ? "competition" : editPost.target_mini_league_id
+      ? "mini_league" : selectedTeams.length ? "teams" : "club");
+    setTargetId(editPost.target_competition_id ?? editPost.target_mini_league_id ?? "");
+    setTeamIds(selectedTeams);
+    setTitle(editPost.title);
+    setContent(editPost.content || "");
+    setImportant(editPost.is_important);
+    setExistingImageUrl(editPost.image_url ?? null);
+    setExistingAttachments(parseNewsAttachments(editPost.attachments));
+    // Seed once per account/post and leave edits intact when query data refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editPost]);
+  }, [open, draftScope, editPost, initialClub]);
 
   const dropExistingAttachment = (item: NewsAttachment) => {
     if (item.anchor) removeToken(item.anchor);
@@ -228,7 +275,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const pickImage = (file: File | null) => {
     if (file && tooBig(file)) return;
     setImageFile(file);
-    setImagePreview(file ? URL.createObjectURL(file) : null);
+    setImagePreview(file ? createPreview(file) : null);
   };
 
   const addExtraImages = (files: File[]) => {
@@ -236,10 +283,10 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     setExtraImages((prev) =>
       [
         ...prev,
-        ...accepted.map((file) => ({
+        ...accepted.slice(0, Math.max(0, NEWS_MAX_IMAGES - existingImages.length - prev.length)).map((file) => ({
           id: crypto.randomUUID(),
           file,
-          preview: URL.createObjectURL(file),
+          preview: createPreview(file),
         })),
       ].slice(0, NEWS_MAX_IMAGES),
     );
@@ -248,7 +295,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const addDocFiles = (files: File[]) => {
     const accepted = files.filter((f) => !tooBig(f));
     setDocFiles((prev) =>
-      [...prev, ...accepted.map((file) => ({ id: crypto.randomUUID(), file }))].slice(
+      [...prev, ...accepted.slice(0, Math.max(0, NEWS_MAX_FILES - existingFiles.length - prev.length)).map((file) => ({ id: crypto.randomUUID(), file, preview: createPreview(file) }))].slice(
         0,
         NEWS_MAX_FILES,
       ),
@@ -256,7 +303,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
 
-  const uploadToBucket = async (file: File, clubIdForPath: string) => {
+  const sendMedia = async (file: File, clubIdForPath: string) => {
     const ext = file.name.split(".").pop() || "bin";
     // Must use the clubs/<clubId>/ prefix: the blob store's club-wide read
     // grant is derived from that prefix — news/<clubId>/ paths would upload
@@ -284,6 +331,19 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
 
+  const uploadToBucket = async (file: File, destination: string) => {
+    const cached = uploadedFiles.current.get(file);
+    if (cached?.clubId === destination) return cached.url;
+    try {
+      const url = await sendMedia(file, destination);
+      uploadedFiles.current.set(file, { clubId: destination, url });
+      return url;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Please try again.";
+      throw new Error(`${file.name}: ${reason}`);
+    }
+  };
+
   const existingImages = existingAttachments.filter((a) => a.kind === "image");
   const existingFiles = existingAttachments.filter((a) => a.kind !== "image");
 
@@ -299,14 +359,22 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
       ? [{ key: "mini_league" as NewsAudience, label: "Mini league" }]
       : []),
   ];
-  const audienceGrid =
-    audienceOptions.length === 2
-      ? "grid-cols-2"
-      : audienceOptions.length === 4
-        ? "grid-cols-4"
-        : "grid-cols-3";
+  const selectedCompetition = competitions.find(item => item.id === targetId);
+  const selectedLeague = miniLeagues.find(item => item.id === targetId);
+  const clubLabel = clubs.find(item => item.id === effectiveClubId)?.name;
+  const selectedTeamNames = teamIds.map(id => teams.find(team => team.id === id)?.name);
+  const audienceLabel = audience === "teams"
+    ? teamIds.length && selectedTeamNames.every(Boolean) ? selectedTeamNames.join(", ") : "Select teams"
+    : audience === "competition" ? selectedCompetition?.name ?? "Select a competition"
+      : audience === "mini_league" ? selectedLeague?.name ?? "Select a mini league" : "Whole club";
+  const audienceReady = audience === "competition" ? !!selectedCompetition?.organizer_club_id
+    : !!effectiveClubId && clubs.some(club => club.id === effectiveClubId) &&
+      (audience === "club" || (audience === "teams" ? !!teamIds.length && selectedTeamNames.every(Boolean) : !!selectedLeague));
+  const mediaAvailable = !isIcpMediaUploadUnavailable();
+  const attachmentCount = Number(!!(imagePreview || existingImageUrl)) + extraImages.length + docFiles.length + existingAttachments.length;
 
   const publish = useMutation({
+    retry: false,
     mutationFn: async () => {
       const miniLeagueId = audience === "mini_league" ? targetId : "";
       const competitionId = audience === "competition" ? targetId : "";
@@ -358,6 +426,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
       }
 
 
+      submissionStarted.current = true;
       // Editing writes the same post in place instead of publishing a new one.
       if (editPost) {
         await saveClubNewsPostEdit(editPost, {
@@ -368,7 +437,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           targetMiniLeagueId: target.targetMiniLeagueId,
           targetCompetitionId: target.targetCompetitionId,
           isImportant: important,
-          sendPush,
+          sendPush: false,
           attachments: [...existingAttachments, ...attachments],
         });
         return editPost.id;
@@ -441,11 +510,11 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
       // notify_club_news resolves club, team, mini-league and competition
       // audiences server-side from the stored post targets.
-      const notificationResult = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
-      const notifyErr = notificationResult.error;
-      if (notifyErr) {
-        // The post is published; notification failure must not lose the post.
-        console.warn("[ClubNews] notify failed", notifyErr.message);
+      try {
+        const { error } = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
+        if (error) console.warn("[ClubNews] notify failed", error.message);
+      } catch (error) {
+        console.warn("[ClubNews] notify failed", error);
       }
 
       // Share the post in the relevant chat: club chat for whole-club news,
@@ -463,437 +532,336 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
       return data.id;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["club-news"] });
-      queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
-      toast(
-        editPost
-          ? { title: "News updated", description: "Members see the changes now." }
-          : { title: "News published", description: "Members can see it now." },
-      );
-      reset();
-      onOpenChange(false);
+    onSuccess: (id) => {
+      void queryClient.invalidateQueries({ queryKey: ["club-news"] });
+      void queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
+      queryClient.removeQueries({ queryKey: draftKey, exact: true });
+      if (editPost) {
+        reset();
+        toast({ title: "News updated", description: "Members see the changes now." });
+        onOpenChange(false);
+      } else {
+        setPublished({ id, title, audienceLabel });
+        setStep("published");
+      }
     },
-    onError: (e: unknown) => {
-      toast({
-        title: editPost ? "Couldn't save changes" : "Couldn't publish",
-        description: e instanceof Error && /NotReadable|could not be read/i.test(`${e.name} ${e.message}`) ? "A photo or file could no longer be read from your phone. Remove it, pick it again and publish." : e instanceof Error ? e.message : "Please try again.",
-        variant: "destructive",
-      });
+    onError: (error: unknown) => {
+      if (submissionStarted.current) {
+        setOutcomeUnknown(true);
+        setPublishError("We couldn’t confirm the result. Check Club news before posting again.");
+      } else {
+        setPublishError(error instanceof Error ? error.message : "Couldn’t prepare this post. Please try again.");
+      }
     },
+    onSettled: () => { publishing.current = false; },
   });
 
+
+  const draft = (): NewsDraft => ({
+    clubId: effectiveClubId, title, content, audience, teamIds, targetId, important,
+    sendPush, imageFile, extraImages: extraImages.map(({ id, file }) => ({ id, file })),
+    docFiles: docFiles.map(({ id, file }) => ({ id, file })), existingImageUrl, existingAttachments, outcomeUnknown,
+  });
+  const keepDraft = () => {
+    queryClient.setQueryDefaults(draftPrefix, { meta: { persist: false }, gcTime: Infinity });
+    queryClient.setQueryData(draftKey, draft());
+    onOpenChange(false);
+  };
+  const discardDraft = () => {
+    queryClient.removeQueries({ queryKey: draftKey, exact: true });
+    reset();
+    onOpenChange(false);
+  };
+  const requestClose = () => {
+    if (publishing.current || step === "leave") return;
+    if (published || (!editPost && !title.trim() && !content.trim() && !attachmentCount && audience === "club" && !important && !sendPush)) {
+      discardDraft();
+    } else {
+      setPreviousStep(step);
+      setStep("leave");
+    }
+  };
+  const newAttachments = [...extraImages.map(item => ({ ...item, kind: "image" as const })),
+    ...docFiles.map(item => ({ ...item, kind: "file" as const }))];
+  const previewAttachments: NewsAttachment[] = [
+    ...existingAttachments,
+    ...newAttachments.map(({ id, file, preview, kind }) => ({
+      url: preview, name: file.name, size: file.size, mimeType: file.type || null, kind,
+      anchor: content.includes(attachmentToken(id)) ? id : null,
+    })),
+  ];
+  const cover = imagePreview || existingImageUrl;
+  const manageAudience = () => {
+    audienceBeforeEdit.current = { audience, teamIds, targetId };
+    setStep("audience");
+  };
+  const back = () => {
+    if (step === "audience" && audienceBeforeEdit.current) {
+      setAudience(audienceBeforeEdit.current.audience);
+      setTeamIds(audienceBeforeEdit.current.teamIds);
+      setTargetId(audienceBeforeEdit.current.targetId);
+    }
+    if (step === "write" || step === "published") requestClose();
+    else if (step === "add" || step === "attachments") setStep(step === "add" && attachmentCount ? "attachments" : "write");
+    else setStep(step === "audience" ? "review" : step === "leave" ? previousStep : "write");
+  };
+  const submit = () => {
+    if (publishing.current || outcomeUnknown || !title.trim() || !audienceReady) return;
+    setPublishError("");
+    submissionStarted.current = false;
+    publishing.current = true;
+    publish.mutate();
+  };
+  const finishPicking = (input: HTMLInputElement, kind: "cover" | "image" | "file") => {
+    const selected = Array.from(input.files ?? []);
+    input.value = "";
+    const scope = seededRef.current;
+    if (!selected.length) return;
+    void materializePickedFiles(selected).then(files => {
+      if (scope !== seededRef.current) return;
+      if (kind === "cover") pickImage(files[0] ?? null);
+      else if (kind === "image") addExtraImages(files);
+      else addDocFiles(files);
+      setStep("attachments");
+    }).catch(error => toast({
+      title: "Couldn’t add attachment",
+      description: error instanceof Error ? error.message : "Pick the file again.",
+      variant: "destructive",
+    }));
+  };
+
+  const actionClass = "min-h-11 w-full text-base sm:w-auto";
+  const mediaChoices = [
+    { label: "Cover photo", detail: "Top of the post", icon: ImagePlus, input: fileInputRef },
+    { label: "Photos", detail: "Below the article", icon: ImagePlus, input: extraImagesInputRef, full: existingImages.length + extraImages.length >= NEWS_MAX_IMAGES },
+    { label: "Files", detail: "PDFs and documents", icon: Paperclip, input: docsInputRef, full: existingFiles.length + docFiles.length >= NEWS_MAX_FILES },
+  ];
+
   return (
-    <ResponsiveDialog keyboardSafe open={open} onOpenChange={onOpenChange}>
-      <ResponsiveDialogContent className="sm:max-w-lg sm:max-h-[90dvh] sm:flex sm:flex-col">
-        <ResponsiveDialogHeader>
-          <ResponsiveDialogTitle>{editPost ? "Edit club news" : "New club news"}</ResponsiveDialogTitle>
-        </ResponsiveDialogHeader>
-
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 pb-2 pt-1 sm:px-1">
-          {clubs.length > 1 && (
-            <MobileCardSelect
-              label="Club"
-              value={effectiveClubId}
-              onValueChange={setClubId}
-              options={clubs.map((c) => ({ value: c.id, label: c.name }))}
-              placeholder="Select club"
-            />
-          )}
-
-          <div className="space-y-1.5">
-            <Label htmlFor="news-title">Title</Label>
-            <Input
-              id="news-title"
-              value={title}
-              maxLength={TITLE_MAX}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. Wicket Keeping 2026–27"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="news-content">Content</Label>
-            <Textarea
-              ref={contentRef}
-              id="news-content"
-              value={content}
-              onChange={(e) => {
-                setContent(e.target.value);
-                caretRef.current = e.target.selectionStart;
-              }}
-              onSelect={rememberCaret}
-              onKeyUp={rememberCaret}
-              onClick={rememberCaret}
-              onBlur={rememberCaret}
-              rows={6}
-              placeholder="What do members need to know?"
-            />
-            <p className="text-xs text-muted-foreground">
-              Add images or files below, then tap their <span className="font-medium text-foreground">Insert here</span> button to place them where your cursor is in the content.
-            </p>
-          </div>
-
-
-          <div className="space-y-1.5">
-            <Label>Header image (optional)</Label>
-            {(imagePreview || existingImageUrl) && (
-              <div className="relative w-full overflow-hidden rounded-lg border">
-                {imagePreview ? (
-                  <img src={imagePreview} alt="News image preview" className="h-32 w-full object-cover" />
-                ) : (
-                  <SecureImage
-                    src={existingImageUrl ?? ""}
-                    alt="News image preview"
-                    className="h-32 w-full object-cover"
-                  />
-                )}
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="secondary"
-                  className="absolute right-2 top-2 h-9 w-9"
-                  onClick={() => {
-                    pickImage(null);
-                    setExistingImageUrl(null);
-                  }}
-                  aria-label="Remove image"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
-            {!imagePreview && !isIcpMediaUploadUnavailable() && (
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <ImagePlus className="mr-2 h-4 w-4" /> {existingImageUrl ? "Replace image" : "Add image"}
-              </Button>
-            )}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => { const f = e.target.files?.[0]; if (!f) { pickImage(null); return; } void materializePickedFile(f).then(pickImage, (err) => toast({ title: "Couldn't add file", description: (err as Error).message, variant: "destructive" })); }}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label>More images (optional)</Label>
-            {existingImages.length > 0 && (
-              <div className="grid grid-cols-3 gap-2">
-                {existingImages.map((item) => {
-                  const placed = !!item.anchor && content.includes(attachmentToken(item.anchor));
-                  return (
-                    <div key={item.url} className="space-y-1">
-                      <div className="relative overflow-hidden rounded-lg border">
-                        <SecureImage src={item.url} alt="" className="h-20 w-full object-cover" />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="secondary"
-                          className="absolute right-1 top-1 h-8 w-8"
-                          onClick={() => dropExistingAttachment(item)}
-                          aria-label={`Remove ${item.name}`}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={placed ? "secondary" : "outline"}
-                        className="h-9 w-full px-1 text-xs"
-                        onClick={() =>
-                          placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
-                        }
-                      >
-                        {placed ? "Unplace" : "Insert here"}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {extraImages.length > 0 && (
-              <div className="grid grid-cols-3 gap-2">
-                {extraImages.map((item, i) => {
-                  const placed = content.includes(attachmentToken(item.id));
-                  return (
-                    <div key={item.id} className="space-y-1">
-                      <div className="relative overflow-hidden rounded-lg border">
-                        <img src={item.preview} alt="" className="h-20 w-full object-cover" />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="secondary"
-                          className="absolute right-1 top-1 h-8 w-8"
-                          onClick={() => {
-                            removeToken(item.id);
-                            setExtraImages((prev) => prev.filter((_, idx) => idx !== i));
-                          }}
-                          aria-label={`Remove ${item.file.name}`}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={placed ? "secondary" : "outline"}
-                        className="h-9 w-full px-1 text-xs"
-                        onClick={() =>
-                          placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
-                        }
-                      >
-                        {placed ? "Unplace" : "Insert here"}
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {!isIcpMediaUploadUnavailable() && (
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              disabled={extraImages.length >= NEWS_MAX_IMAGES}
-              onClick={() => extraImagesInputRef.current?.click()}
-            >
-              <ImagePlus className="mr-2 h-4 w-4" />
-              {extraImages.length >= NEWS_MAX_IMAGES ? "Image limit reached" : "Add more images"}
+    <ResponsiveDialog keyboardSafe open={open} onOpenChange={next => { if (!next) requestClose(); }}>
+      <ResponsiveDialogContent fullScreen scrollWithoutDragging className="flex h-[min(49rem,calc(100dvh-3rem))] max-w-xl flex-col gap-0 overflow-hidden p-0 sm:p-0">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <header className="flex shrink-0 items-center gap-2 border-b px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top,0px))]">
+            <Button type="button" variant="ghost" size="icon" className="shrink-0"
+              aria-label={step === "write" || step === "published" ? "Close composer" : "Back"}
+              disabled={publish.isPending} onClick={back}>
+              <ArrowLeft className="size-5" aria-hidden="true" />
             </Button>
-            )}
-            {extraImages.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                Uploaded images will show an <span className="font-medium text-foreground">Insert here</span> option.
-              </p>
-            )}
-            <input
-              ref={extraImagesInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                void materializePickedFiles(e.target.files ?? []).then(addExtraImages, (err) => toast({ title: "Couldn't add file", description: (err as Error).message, variant: "destructive" }));
-                e.currentTarget.value = "";
-              }}
-            />
-          </div>
+            <ResponsiveDialogTitle className="text-xl">
+              {step === "write" && editPost ? "Edit club news" : stepTitles[step]}
+            </ResponsiveDialogTitle>
+            <ResponsiveDialogDescription className="sr-only">Write and review a club news post.</ResponsiveDialogDescription>
+            {step === "review" && <Button type="button" variant="ghost" className="ml-auto" disabled={publish.isPending} onClick={() => setStep("write")}>Edit</Button>}
+          </header>
 
-          <div className="space-y-1.5">
-            <Label>Attachments (optional)</Label>
-            {existingFiles.length > 0 && (
+          <div ref={bodyRef} className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6" data-vaul-no-drag data-news-scroll>
+            {step === "write" && <>
+              {clubs.length > 1 && !editPost ? (
+                <MobileCardSelect label="Club" value={effectiveClubId} onValueChange={next => {
+                  setClubId(next);
+                  setAudience("club");
+                  setTeamIds([]);
+                  setTargetId("");
+                }} options={clubs.map(item => ({ value: item.id, label: item.name }))} placeholder="Select club" />
+              ) : clubLabel && <p className="w-fit rounded-full bg-primary/10 px-3 py-1.5 text-sm font-medium">{clubLabel}</p>}
               <div className="space-y-2">
-                {existingFiles.map((item) => {
-                  const placed = !!item.anchor && content.includes(attachmentToken(item.anchor));
-                  return (
-                    <div key={item.url} className="flex items-center gap-2 rounded-lg border px-3 py-2">
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm">{item.name}</p>
-                        {formatFileSize(item.size) && (
-                          <p className="text-xs text-muted-foreground">{formatFileSize(item.size)}</p>
-                        )}
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={placed ? "secondary" : "outline"}
-                        className="h-9 px-3 text-xs"
-                        onClick={() =>
-                          placed ? unplaceExistingAttachment(item) : placeExistingAttachment(item)
-                        }
-                      >
-                        {placed ? "Unplace" : "Insert here"}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-9 w-9 shrink-0"
-                        onClick={() => dropExistingAttachment(item)}
-                        aria-label={`Remove ${item.name}`}
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  );
-                })}
+                <Label htmlFor="news-title">Title</Label>
+                <Input id="news-title" className="min-h-11 text-base" maxLength={TITLE_MAX}
+                  value={title} onChange={event => setTitle(event.target.value)} placeholder="Give your post a title" />
               </div>
-            )}
-            {docFiles.length > 0 && (
               <div className="space-y-2">
-                {docFiles.map((item, i) => {
-                  const placed = content.includes(attachmentToken(item.id));
-                  return (
-                    <div key={item.id} className="flex items-center gap-2 rounded-lg border px-3 py-2">
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm">{item.file.name}</p>
-                        {formatFileSize(item.file.size) && (
-                          <p className="text-xs text-muted-foreground">
-                            {formatFileSize(item.file.size)}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={placed ? "secondary" : "outline"}
-                        className="h-9 px-3 text-xs"
-                        onClick={() =>
-                          placed ? removeToken(item.id) : insertAtCaret(item.id, item.file.name)
-                        }
-                      >
-                        {placed ? "Unplace" : "Insert here"}
-                      </Button>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-9 w-9 shrink-0"
-                        onClick={() => {
-                          removeToken(item.id);
-                          setDocFiles((prev) => prev.filter((_, idx) => idx !== i));
-                        }}
-                        aria-label={`Remove ${item.file.name}`}
-                      >
-                        <X className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {!isIcpMediaUploadUnavailable() && (
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full"
-              disabled={docFiles.length >= NEWS_MAX_FILES}
-              onClick={() => docsInputRef.current?.click()}
-            >
-              <Paperclip className="mr-2 h-4 w-4" />
-              {docFiles.length >= NEWS_MAX_FILES ? "File limit reached" : "Attach files"}
-            </Button>
-            )}
-            <p className="text-xs text-muted-foreground">
-              PDFs, documents or spreadsheets up to {formatFileSize(NEWS_ATTACHMENT_MAX_BYTES)} each.
-            </p>
-            {docFiles.length === 0 && (
-              <p className="text-xs text-muted-foreground">
-                Uploaded files will show an <span className="font-medium text-foreground">Insert here</span> option.
-              </p>
-            )}
-            <input
-              ref={docsInputRef}
-              type="file"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                void materializePickedFiles(e.target.files ?? []).then(addDocFiles, (err) => toast({ title: "Couldn't add file", description: (err as Error).message, variant: "destructive" }));
-                e.currentTarget.value = "";
-              }}
-            />
-          </div>
-
-
-          <div className="space-y-2">
-            <Label>Who's this for?</Label>
-            <div className={`grid gap-2 ${audienceGrid}`}>
-              {audienceOptions.map((o) => (
-                <button
-                  key={o.key}
-                  type="button"
-                  onClick={() => {
-                    setAudience(o.key);
-                    setTargetId("");
+                <Label htmlFor="news-content">Article</Label>
+                <Textarea id="news-content" className="min-h-36 text-base" rows={5} ref={contentRef}
+                  placeholder="What do members need to know?" value={content} onChange={event => {
+                    setContent(event.target.value);
+                    caretRef.current = event.target.selectionStart;
                   }}
-                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
-                    audience === o.key
-                      ? "border-primary bg-primary/5 text-foreground"
-                      : "border-border text-muted-foreground hover:bg-muted/40"
-                  }`}
-                >
-                  {o.label}
+                  onSelect={rememberCaret} onBlur={rememberCaret} />
+              </div>
+              {(mediaAvailable || attachmentCount > 0) && <Button type="button" variant="outline" className={actionClass}
+                onClick={() => setStep(attachmentCount ? "attachments" : "add")}>
+                <Paperclip aria-hidden="true" /> {attachmentCount ? `Attachments (${attachmentCount})` : "Add photo or file"}
+              </Button>}
+            </>}
+
+            {step === "add" && <div className="space-y-3">
+              {mediaChoices.map(({ label, detail, icon: Icon, input, full }) => (
+                <button key={label} type="button" disabled={!mediaAvailable || full} onClick={() => input.current?.click()}
+                  className="flex min-h-16 w-full items-center gap-3 rounded-xl border p-3 text-left disabled:opacity-50">
+                  <Icon className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">{label}</span>
+                    <span className="block text-sm text-muted-foreground">{full ? "Limit reached" : detail}</span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
                 </button>
               ))}
-            </div>
-            {(audience === "competition" || audience === "mini_league") && (
-              <MobileCardSelect
-                label={audience === "competition" ? "Competition" : "Mini league"}
-                value={targetId}
-                onValueChange={setTargetId}
-                options={(audience === "competition" ? competitions : miniLeagues).map((x) => ({
-                  value: x.id,
-                  label: x.name,
-                }))}
-                placeholder={audience === "competition" ? "Select competition" : "Select mini league"}
-              />
-            )}
-            {audience === "teams" && (
-              <div className="max-h-40 space-y-2 overflow-y-auto rounded-lg border p-3">
-                {teams.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No teams in this club.</p>
-                ) : (
-                  teams.map((t) => (
-                    <label key={t.id} className="flex min-h-9 cursor-pointer items-center gap-3 text-sm">
-                      <Checkbox
-                        checked={teamIds.includes(t.id)}
-                        onCheckedChange={() =>
-                          setTeamIds((prev) =>
-                            prev.includes(t.id) ? prev.filter((x) => x !== t.id) : [...prev, t.id],
-                          )
-                        }
-                      />
-                      <span>{t.name}</span>
-                    </label>
-                  ))
-                )}
+            </div>}
+
+            {step === "attachments" && <>
+              {cover && <section aria-label="Cover photo" className="flex items-center gap-3 rounded-xl border p-3">
+                <SecureImage src={cover} alt="Cover preview" className="size-16 shrink-0 rounded-lg object-cover" />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">Cover photo</p>
+                  {mediaAvailable && <Button type="button" variant="link" className="px-0" onClick={() => fileInputRef.current?.click()}>Replace</Button>}
+                </div>
+                <Button type="button" variant="ghost" size="icon" aria-label="Remove cover photo" onClick={() => {
+                  pickImage(null);
+                  setExistingImageUrl(null);
+                }}><X aria-hidden="true" /></Button>
+              </section>}
+              {(["image", "file"] as const).map(kind => {
+                const saved = existingAttachments.filter(item => item.kind === kind);
+                const picked = newAttachments.filter(item => item.kind === kind);
+                if (!saved.length && !picked.length) return null;
+                return <section className="space-y-2" key={kind}>
+                  <h3 className="font-semibold">{kind === "image" ? "Photos" : "Files"}</h3>
+                  {saved.map((item, index) => attachmentRow({
+                    key: `saved-${item.url}-${index}`, name: item.name, kind,
+                    url: item.url, size: item.size,
+                    showPlacement,
+                    placed: !!item.anchor && content.includes(attachmentToken(item.anchor)),
+                    remove: () => dropExistingAttachment(item),
+                    place: () => placeExistingAttachment(item), unplace: () => unplaceExistingAttachment(item),
+                  }))}
+                  {picked.map(item => attachmentRow({
+                    key: item.id, name: item.file.name, kind, url: item.preview, size: item.file.size,
+                    showPlacement,
+                    placed: content.includes(attachmentToken(item.id)),
+                    remove: () => {
+                      removeToken(item.id);
+                      if (kind === "image") setExtraImages(prev => prev.filter(file => file.id !== item.id));
+                      else setDocFiles(prev => prev.filter(file => file.id !== item.id));
+                    },
+                    place: () => insertAtCaret(item.id, item.file.name), unplace: () => removeToken(item.id),
+                  }))}
+                </section>;
+              })}
+              {mediaAvailable && <Button type="button" variant="outline" className={actionClass} onClick={() => setStep("add")}>
+                <ImagePlus aria-hidden="true" /> Add more
+              </Button>}
+              {previewAttachments.length > 0 && <Button type="button" variant="link" className="px-0" aria-expanded={showPlacement}
+                onClick={() => setShowPlacement(current => !current)}>{showPlacement ? "Hide placement options" : "Placement options"}</Button>}
+            </>}
+
+            {step === "audience" && <>
+              {clubLabel && <p className="text-sm font-medium text-muted-foreground">{clubLabel}</p>}
+              <div className="space-y-2">
+                {audienceOptions.map(option => <button key={option.key} type="button" aria-pressed={audience === option.key}
+                  className={`flex min-h-11 w-full items-center justify-between rounded-lg border px-3 text-left text-base ${audience === option.key ? "border-primary bg-primary/10 font-semibold" : ""}`}
+                  onClick={() => { setAudience(option.key); setTargetId(""); }}>
+                  {option.label === "Entire club" ? "Whole club" : option.label}
+                  {audience === option.key && <Check className="size-4 text-primary" aria-hidden="true" />}
+                </button>)}
               </div>
-            )}
+              {audience === "teams" && <div className="rounded-lg border px-3">
+                {teams.length === 0 && <p className="py-3 text-sm text-muted-foreground">No teams are available in this club.</p>}
+                {teams.map(team => <label key={team.id} className="flex min-h-11 items-center gap-3 border-b last:border-0">
+                  <Checkbox checked={teamIds.includes(team.id)} onCheckedChange={checked => setTeamIds(prev => checked
+                    ? [...prev, team.id] : prev.filter(id => id !== team.id))} />
+                  {team.name}
+                </label>)}
+              </div>}
+              {(audience === "competition" || audience === "mini_league") && <MobileCardSelect
+                label={audience === "competition" ? "Competition" : "Mini league"} value={targetId} onValueChange={setTargetId}
+                options={(audience === "competition" ? competitions : miniLeagues).map(item => ({ value: item.id, label: item.name }))}
+                placeholder={audience === "competition" ? "Select competition" : "Select mini league"} />}
+            </>}
+
+            {step === "review" && <>
+              <button type="button" disabled={publish.isPending} onClick={manageAudience}
+                className="flex min-h-12 w-full items-center gap-3 rounded-lg bg-primary/10 px-3 text-left">
+                <span className="shrink-0 font-semibold">Audience</span>
+                <span className="min-w-0 flex-1 break-words py-2 text-sm">{audienceLabel}</span>
+                <span className="font-medium text-primary">Change</span>
+              </button>
+              {!editPost && <label className="flex min-h-14 items-center justify-between gap-3 rounded-lg border p-3">
+                <span><span className="block font-medium">Send push notification</span>
+                  <span className="block text-sm text-muted-foreground">{sendPush ? `Notify ${audienceLabel.toLowerCase() === "whole club" ? "the whole club" : audienceLabel}.` : "Members can still see the post."}</span></span>
+                <Switch checked={sendPush} disabled={publish.isPending} onCheckedChange={setSendPush} aria-label="Send push notification" />
+              </label>}
+              <label className="flex min-h-11 items-center justify-between gap-3 rounded-lg border px-3">
+                <span>Mark as important</span>
+                <Switch checked={important} disabled={publish.isPending} onCheckedChange={setImportant} aria-label="Mark as important" />
+              </label>
+              {publishError && <div className="rounded-lg bg-destructive/10 p-3">
+                <p role="alert" className="text-sm text-destructive">{publishError}</p>
+                {attachmentCount > 0 && !outcomeUnknown && <Button type="button" variant="link" className="px-0" onClick={() => setStep("attachments")}>Edit attachments</Button>}
+              </div>}
+              {outcomeUnknown && !publishError && <p role="status" className="text-sm">Check Club news for the result of the previous attempt.</p>}
+              <article aria-label="Post preview" className="space-y-3 overflow-hidden rounded-xl border p-3">
+                {cover && <SecureImage src={cover} alt="Post cover" className="aspect-video w-full rounded-lg object-cover" />}
+                <h3 className="break-words text-xl font-semibold">{title.trim()}</h3>
+                <NewsArticleBody content={content} attachments={previewAttachments} />
+              </article>
+            </>}
+
+            {step === "leave" && <p className="text-sm text-muted-foreground">Keep your text and attachments while this app session stays open, or discard the draft.</p>}
+
+            {step === "published" && published && <div className="space-y-4 py-8 text-center">
+              <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-primary/15 text-primary">
+                <Check className="size-7" aria-hidden="true" />
+              </div>
+              <h3 role="status" className="text-2xl font-semibold">News published</h3>
+              <p className="text-muted-foreground">Audience: {published.audienceLabel}</p>
+              <div className="flex items-center gap-3 rounded-xl border p-3 text-left">
+                {cover && <SecureImage src={cover} alt="" className="size-14 shrink-0 rounded-lg object-cover" />}
+                <p className="break-words font-semibold">{published.title}</p>
+              </div>
+            </div>}
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">Mark as important</p>
-              <p className="text-xs text-muted-foreground">Shows an Important badge</p>
-            </div>
-            <Switch checked={important} onCheckedChange={setImportant} aria-label="Mark as important" />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-lg border p-3">
-            <div className="min-w-0">
-              <p className="text-sm font-medium">Send push notification</p>
-              <p className="text-xs text-muted-foreground">Notify the selected audience</p>
-            </div>
-            <Switch
-              checked={sendPush}
-              onCheckedChange={setSendPush}
-              aria-label="Send push notification"
-            />
-          </div>
+          <footer className="grid shrink-0 gap-2 border-t bg-background px-4 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom,0px))] sm:flex sm:justify-end" data-news-footer>
+            {step === "write" && <Button type="button" className={actionClass} disabled={!title.trim()} onClick={() => {
+              setStep("review");
+            }}>Review</Button>}
+            {(step === "attachments" || step === "add") && <Button type="button" className={actionClass}
+              onClick={() => setStep(step === "add" && attachmentCount ? "attachments" : "write")}>Done</Button>}
+            {step === "audience" && <Button type="button" className={actionClass} disabled={!audienceReady} onClick={() => setStep("review")}>Apply audience</Button>}
+            {step === "review" && (outcomeUnknown ? (
+              <Button type="button" className={actionClass} onClick={() => { keepDraft(); navigate("/news"); }}>Check Club news</Button>
+            ) : (
+              <Button type="button" className={actionClass} disabled={publish.isPending || !title.trim()}
+                onClick={audienceReady ? submit : manageAudience}>
+                {publish.isPending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                {!audienceReady ? "Choose audience" : publish.isPending ? (editPost ? "Saving…" : "Publishing…") : editPost ? "Save changes" : "Publish"}
+              </Button>
+            ))}
+            {step === "leave" && <>
+              <Button type="button" variant="outline" onClick={discardDraft}>Discard draft</Button>
+              <Button type="button" className={actionClass} onClick={keepDraft}>Keep draft</Button>
+            </>}
+            {step === "published" && published && <>
+              <Button type="button" variant="outline" onClick={() => { discardDraft(); navigate("/news"); }}>Back to News</Button>
+              <Button type="button" className={actionClass} onClick={() => { discardDraft(); navigate(`/news/${published.id}`); }}>View post</Button>
+            </>}
+          </footer>
+          <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={event => finishPicking(event.currentTarget, "cover")} />
+          <input ref={extraImagesInputRef} type="file" accept="image/*" multiple hidden onChange={event => finishPicking(event.currentTarget, "image")} />
+          <input ref={docsInputRef} type="file" multiple hidden onChange={event => finishPicking(event.currentTarget, "file")} />
         </div>
-
-        <ResponsiveDialogFooter className="grid grid-cols-2 gap-2 border-t pt-3 sm:flex sm:gap-2 sm:border-0 sm:pt-0">
-          <Button variant="outline" className="h-11 sm:h-10" onClick={() => onOpenChange(false)} disabled={publish.isPending}>
-            Cancel
-          </Button>
-          <Button className="h-11 sm:h-10" onClick={() => publish.mutate()} disabled={publish.isPending || !title.trim()}>
-            {publish.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {editPost ? "Save changes" : "Publish"}
-          </Button>
-        </ResponsiveDialogFooter>
       </ResponsiveDialogContent>
     </ResponsiveDialog>
+  );
+}
+
+function attachmentRow(item: {
+  key: string; name: string; kind: "image" | "file"; url: string; size?: number | null;
+  showPlacement: boolean; placed: boolean; remove: () => void; place: () => void; unplace: () => void;
+}) {
+  return (
+    <div key={item.key} className="flex items-center gap-3 rounded-lg border p-2">
+      {item.kind === "image"
+        ? <SecureImage src={item.url} alt="" className="size-14 shrink-0 rounded object-cover" />
+        : <FileText className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-sm font-medium">{item.name}</p>
+        {formatFileSize(item.size) && <p className="text-xs text-muted-foreground">{formatFileSize(item.size)}</p>}
+        {item.showPlacement && <Button type="button" variant="link" className="min-h-9 px-0 text-xs" onClick={item.placed ? item.unplace : item.place}>
+          {item.placed ? "Move below article" : "Place in article"}
+        </Button>}
+      </div>
+      <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={`Remove ${item.name}`} onClick={item.remove}><X aria-hidden="true" /></Button>
+    </div>
   );
 }
