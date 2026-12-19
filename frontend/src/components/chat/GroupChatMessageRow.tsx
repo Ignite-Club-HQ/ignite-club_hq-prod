@@ -1,3 +1,4 @@
+import { GALLERY_CARD_TOKEN_PATTERN } from "@/lib/messagePreview";
 import { EVENT_TOKEN_PATTERN, EVENT_URL_PATTERN } from "@/lib/chatEventToken";
 import { isVaultOnlyMessage } from "@/lib/chatVaultLinks";
 import { memo, useState, useRef, useCallback, useEffect } from "react";
@@ -406,16 +407,24 @@ export const GroupChatMessageRow = memo(function GroupChatMessageRow({
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1")
     .replace(new RegExp(EVENT_URL_PATTERN, "gi"), "")
     .replace(new RegExp(EVENT_TOKEN_PATTERN, "gi"), "")
+    .replace(new RegExp(GALLERY_CARD_TOKEN_PATTERN, "gi"), "")
     .replace(/\[(event|poll|board|vault|vaultfolder|vaultroot|gallery|galleryprompt|news)(:[0-9a-f-]{36}){1,2}\]/gi, "")
     .trim();
   const isCardOnlyMessage =
     !msg.image_url &&
     (!visibleCaptionText || isVaultOnlyMessage(msg.text)) &&
     !msg.forwarded_from_user_id &&
-    (isVaultOnlyMessage(msg.text) || new RegExp(EVENT_TOKEN_PATTERN, "i").test(msg.text || "") || /\[(event|poll|board|vault|vaultfolder|vaultroot|gallery|galleryprompt|news):[0-9a-f-]{36}(?::(?:team|club))?\]/i.test(msg.text || ""));
+    (isVaultOnlyMessage(msg.text) || new RegExp(`${EVENT_TOKEN_PATTERN}|${GALLERY_CARD_TOKEN_PATTERN}`, "i").test(msg.text || "") || /\[(event|poll|board|vault|vaultfolder|vaultroot|gallery|galleryprompt|news):[0-9a-f-]{36}(?::(?:team|club))?\]/i.test(msg.text || ""));
 
   // System messages (e.g. "Alex joined as Coach") render as a centered grey pill,
   // WhatsApp-style: no avatar, no actions, no reactions.
+  if (msg.is_system_message && new RegExp(String.raw`^\s*${GALLERY_CARD_TOKEN_PATTERN}\s*$`, "i").test(msg.text || "")) {
+    return (
+      <div ref={rowRef} id={`message-${msg.id}`} className="flex justify-center my-2 px-3">
+        <MessageContent text={msg.text} previewsOnly />
+      </div>
+    );
+  }
   if (msg.is_system_message || isMembershipSystemText(msg.text)) {
     return (
       <div ref={rowRef} id={`message-${msg.id}`} className="flex justify-center my-2 px-4">
