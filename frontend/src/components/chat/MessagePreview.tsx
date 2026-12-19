@@ -1,7 +1,7 @@
 import { ImageIcon } from "lucide-react";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { readThreadPreview, requestVisibleThreadUnlock, subscribeThreadPreviews, type ThreadPreviewRef } from "@/live/threadPreviewMemory";
-import { formatMessagePreview as stripMentionFormatting } from "@/lib/messagePreview";
+import { getMessagePreviewText } from "@/lib/messagePreview";
 import {
   abbreviateClubName,
   getFirstName,
@@ -57,12 +57,10 @@ export const MessagePreview = ({
   const isImageOnly = !hasText && imageUrl;
   const hasTextAndImage = hasText && imageUrl;
 
-  const displayText = hasText
-    ? stripMentionFormatting(previewText!, { eventTitles, vaultFolderNames, vaultFileNames })
-    : null;
+  const displayText = getMessagePreviewText(previewText, imageUrl, { eventTitles, vaultFolderNames, vaultFileNames });
 
   if (encryptedThreadPreview && !hasText && !imageUrl) {
-    return <span ref={pendingText} className="text-muted-foreground">{encryptedThreadPreview.cacheOnly ? "Encrypted message" : ""}</span>;
+    return <span ref={pendingText} className="text-muted-foreground">Encrypted message</span>;
   }
 
   if (!hasText && !imageUrl && !author) {
@@ -81,7 +79,7 @@ export const MessagePreview = ({
           {isAnnouncement ? abbreviateClubName(author) : getFirstName(author)}:{" "}
         </span>
       )}
-      {displayText ?? (isImageOnly ? "Image" : "No messages yet")}
+      {displayText || fallback || "No messages yet"}
     </span>
   );
 };

@@ -1,3 +1,4 @@
+import { GALLERY_CARD_TOKEN_PATTERN } from "@/lib/messagePreview";
 import { useState, useRef, useEffect, useCallback, memo } from "react";
 import { createPortal } from "react-dom";
 import { currentChatScope, chatWrite } from "@/live/chatScope";
@@ -852,7 +853,7 @@ function ChatMessageInner({
   if (!isOwn && isBlocked(authorId)) return null;
 
   // Gallery upload cards: rendered centered as a card (not a pill).
-  const galleryCardMatch = isSystemMessage ? text.match(/^\s*\[(?:gallery|galleryprompt):([0-9a-f-]{36})\]\s*$/i) : null;
+  const galleryCardMatch = isSystemMessage ? new RegExp(String.raw`^\s*${GALLERY_CARD_TOKEN_PATTERN}\s*$`, "i").test(text) : null;
   if (galleryCardMatch) {
     return (
       <div ref={rowRef} className="flex justify-center my-2 px-3">
@@ -898,13 +899,14 @@ function ChatMessageInner({
   // typed caption): the token renders as an empty inline span, so a padded,
   // coloured bubble would show as a weird blank bubble next to the card.
   // Detect this and strip the bubble chrome — the card renders outside.
-  const CARD_TOKEN_REGEX = new RegExp(String.raw`${EVENT_TOKEN_PATTERN}|${POLL_TOKEN_PATTERN}|\[(?:(event|board|vault|vaultfolder|gallery|galleryprompt|news):[0-9a-f-]{36}(?::(?:team|club))?|vaultroot:(?:team|club):[0-9a-f-]{36})\]`, "i");
+  const CARD_TOKEN_REGEX = new RegExp(String.raw`${EVENT_TOKEN_PATTERN}|${POLL_TOKEN_PATTERN}|${GALLERY_CARD_TOKEN_PATTERN}|\[(?:(event|board|vault|vaultfolder|news):[0-9a-f-]{36}(?::(?:team|club))?|vaultroot:(?:team|club):[0-9a-f-]{36})\]`, "i");
   const visibleCaptionText = displayText
     .replace(/@\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1")
     .replace(new RegExp(EVENT_URL_PATTERN, "gi"), "")
     .replace(new RegExp(EVENT_TOKEN_PATTERN, "gi"), "")
     .replace(new RegExp(POLL_TOKEN_PATTERN, "gi"), "")
+    .replace(new RegExp(GALLERY_CARD_TOKEN_PATTERN, "gi"), "")
     .replace(/\[(?:(?:event|poll|board|vault|vaultfolder|gallery|galleryprompt|news)(?::[0-9a-f-]{36}){1,2}|vaultroot:(?:team|club):[0-9a-f-]{36})\]/gi, "")
     .trim();
   const isCardOnlyMessage =

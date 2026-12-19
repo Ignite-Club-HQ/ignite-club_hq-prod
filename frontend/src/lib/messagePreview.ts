@@ -10,11 +10,25 @@ const MENTION_RE = /@\[([^\]]+)\]\(([^)]+)\)/g;
 const EVENT_TOKEN_RE = new RegExp(EVENT_TOKEN_PATTERN, "gi");
 const POLL_TOKEN_RE = new RegExp(POLL_TOKEN_PATTERN, "gi");
 const BOARD_TOKEN_RE = /\[board:([0-9a-f-]{36})\]/gi;
+
+export function splitBoardDraft(draft: string): { text: string; boardIds: string[] } {
+  const ids = new Set<string>();
+  const text = draft.replace(/ ?\[board:([0-9a-f-]{36})\]/gi, (_, id: string) => {
+    ids.add(id.toLowerCase());
+    return "";
+  });
+  return { text, boardIds: [...ids] };
+}
+
+export function joinBoardDraft(text: string, boardIds: readonly string[]): string {
+  if (!boardIds.length) return text;
+  return [text, ...boardIds.map(id => `[board:${id}]`)].filter(part => part.length > 0).join(" ");
+}
 // News shares can carry an owning-club hint before the news ID.
 const NEWS_TOKEN_RE = /\[news:(?:[A-Za-z0-9-]+:)?([A-Za-z0-9-]+)\]/gi;
 // ICP card IDs include a gallery-card prefix and sequence, not just a UUID.
-const GALLERY_TOKEN_RE = /\[gallery:([A-Za-z0-9-]+)\]/gi;
-const GALLERY_PROMPT_TOKEN_RE = /\[galleryprompt:([0-9a-f-]{36})\]/gi;
+export const GALLERY_CARD_TOKEN_PATTERN = String.raw`\[(?:gallery|galleryprompt):([A-Za-z0-9-]{1,120})\]`;
+const GALLERY_CARD_TOKEN_RE = new RegExp(GALLERY_CARD_TOKEN_PATTERN, "gi");
 const PUBLISH_TOKEN_RE = /\[publish:([0-9a-f-]{36})\]/gi;
 const VAULT_FILE_TOKEN_RE = /\[vault:([0-9a-f-]{36})\]/gi;
 const VAULT_FOLDER_TOKEN_RE = /\[vaultfolder:([0-9a-f-]{36})\]/gi;
@@ -123,10 +137,10 @@ export function formatMessagePreview(
     return title ? ` 📅 ${title} ` : " 📅 Event ";
   });
   out = out.replace(POLL_TOKEN_RE, " 📊 Poll ");
-  out = out.replace(BOARD_TOKEN_RE, " 🏟️ Live board ");
+  out = out.replace(BOARD_TOKEN_RE, " 🏟️ Shared a live board ");
   out = out.replace(NEWS_TOKEN_RE, " 📰 Club news ");
-  out = out.replace(GALLERY_PROMPT_TOKEN_RE, " 📸 Reminder: add team photos ");
-  out = out.replace(GALLERY_TOKEN_RE, " 📸 New team photos ");
+  out = out.replace(GALLERY_CARD_TOKEN_RE, token => /^\[galleryprompt:/i.test(token)
+    ? " 📸 Reminder: add team photos " : " 📸 Team gallery update ");
   out = out.replace(PUBLISH_TOKEN_RE, " ");
   out = out.replace(VAULT_ROOT_TOKEN_RE, (_m, scope: string) =>
     scope?.toLowerCase() === "team" ? " 🗂️ Team vault " : " 🗂️ Club vault ",
@@ -147,7 +161,7 @@ export function formatMessagePreview(
 }
 
 /**
- * Returns a preview string, falling back to "Image" if the message is image-only.
+ * Returns a preview string, falling back to "Photo" if the message is image-only.
  */
 export function getMessagePreviewText(
   text: string | null | undefined,
@@ -156,6 +170,6 @@ export function getMessagePreviewText(
 ): string {
   const formatted = formatMessagePreview(text, optionsOrEventTitles);
   if (formatted) return formatted;
-  if (imageUrl) return isVideoUrl(imageUrl) ? "🎬 Video" : "Image";
+  if (imageUrl) return isVideoUrl(imageUrl) ? "🎬 Video" : "Photo";
   return "";
 }

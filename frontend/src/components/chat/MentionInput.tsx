@@ -1,4 +1,6 @@
 import { EVENT_TOKEN_PATTERN } from "@/lib/chatEventToken";
+import { joinBoardDraft, splitBoardDraft } from "@/lib/messagePreview";
+import { BoardLinkCard } from "./BoardLinkCard";
 import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -304,8 +306,8 @@ function getRawFrom(segments: RawSegment[], rawPos: number): string {
 }
 
 export function MentionInput({
-  value,
-  onChange,
+  value: draftValue,
+  onChange: onDraftChange,
   onKeyPress,
   onInputChange,
   disabled,
@@ -330,6 +332,13 @@ export function MentionInput({
   const touchYRef = useRef<number | null>(null);
   const isComposingRef = useRef(false);
   const isNativeIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
+
+  // Keep board tokens in the saved draft and send payload. The text editor
+  // works on the caption alone so mentions, emoji and cursor edits stay aligned.
+  const { text: value, boardIds } = useMemo(() => splitBoardDraft(draftValue), [draftValue]);
+  const onChange = useCallback((text: string) => {
+    onDraftChange(joinBoardDraft(text, boardIds));
+  }, [onDraftChange, boardIds]);
 
   // Parse segments from raw value
   const segments = useMemo(() => parseRawValue(value), [value]);
@@ -921,6 +930,27 @@ export function MentionInput({
               compact
               onRemove={() => onChange(value.replace(url, "").trim())}
             />
+          ))}
+        </div>
+      )}
+
+      {boardIds.length > 0 && (
+        <div className="w-full min-w-0 max-h-44 space-y-2 overflow-y-auto">
+          {boardIds.map((gameId) => (
+            <div key={gameId} className="flex min-w-0 items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <BoardLinkCard gameId={gameId} />
+              </div>
+              <button
+                type="button"
+                disabled={disabled}
+                onClick={() => onDraftChange(joinBoardDraft(value, boardIds.filter(id => id !== gameId)))}
+                aria-label="Remove live board"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           ))}
         </div>
       )}
