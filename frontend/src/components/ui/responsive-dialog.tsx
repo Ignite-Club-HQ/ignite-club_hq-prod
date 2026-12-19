@@ -31,6 +31,7 @@ interface ResponsiveDialogContentProps {
   children: React.ReactNode;
   className?: string;
   fullScreen?: boolean;
+  scrollWithoutDragging?: boolean;
 }
 
 interface ResponsiveDialogHeaderProps {
@@ -109,6 +110,7 @@ export function ResponsiveDialogContent({
   children,
   className,
   fullScreen = false,
+  scrollWithoutDragging = false,
 }: ResponsiveDialogContentProps) {
   const { isMobile, keyboardSafe } = React.useContext(ResponsiveDialogContext);
   const visualHeight = useVisualViewportHeight();
@@ -142,7 +144,7 @@ export function ResponsiveDialogContent({
             // browsers may then drop `bottom` and place the action footer below
             // the viewport. `mt-0` also cancels DrawerContent's default offset.
             ? "mt-0"
-            : keyboardSafe ? `mt-0 ${className ?? ''}` : className
+            : `${keyboardSafe ? 'mt-0 ' : ''}${className ?? ''}${scrollWithoutDragging ? ' overflow-hidden' : ''}`
         }
         style={
           fullScreen
@@ -167,9 +169,10 @@ export function ResponsiveDialogContent({
 
       >
         <div
+          data-vaul-no-drag={scrollWithoutDragging || undefined}
           className={fullScreen
             ? "flex flex-1 min-h-0 flex-col w-full overflow-hidden"
-            : `mx-auto w-full max-w-lg px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] max-h-[85vh] overflow-y-auto ${keyboardSafe ? 'min-h-0 overscroll-contain' : ''}`
+            : `mx-auto w-full max-w-lg px-4 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] max-h-[85vh] overflow-y-auto ${keyboardSafe || scrollWithoutDragging ? 'min-h-0 overscroll-contain' : ''}`
           }
           style={
             !fullScreen && visualHeight
