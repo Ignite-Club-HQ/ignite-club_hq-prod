@@ -204,7 +204,7 @@ describe("Club News composer editing", () => {
     expect(screen.getByLabelText("Post preview")).toHaveTextContent("Bring gloves.");
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("News published")).toBeInTheDocument();
-    expect(screen.getByText("Audience: U12 Lions")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Audience" })).toHaveTextContent("U12 Lions");
     expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
       title: "Training update", target_team_ids: ["lions"],
     }));
