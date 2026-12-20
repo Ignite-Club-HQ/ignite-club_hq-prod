@@ -22,6 +22,7 @@ import { getLiveMyRoleGrants, listLiveMembershipClubs } from "@/live/features/me
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { newsPostKey, NEWS_POST_FRESH_MS } from "./newsQueryKeys";
 import type { NewsAttachment } from "./newsAttachments";
+import { newsMediaUploading } from "@/features/news/newsAttachments";
 
 const opt = <T,>(v: [] | [T] | null | undefined): T | null =>
   v && v.length ? v[0] : null;
@@ -277,6 +278,10 @@ export function useClubNewsPost(newsId?: string | null, clubIdHint?: string | nu
     initialData: freshFeed?.post,
     initialDataUpdatedAt: freshFeed?.updatedAt,
     staleTime: NEWS_POST_FRESH_MS,
+    refetchInterval: query => {
+      const post = query.state.data;
+      return post && newsMediaUploading(post.content, post.published_at) ? 8000 : false;
+    },
   });
 }
 
@@ -552,31 +557,39 @@ export interface ClubNewsEditPayload {
 export async function saveClubNewsPostEdit(
   post: ClubNewsRow,
   payload: ClubNewsEditPayload,
+  mediaCompletion?: { checkSession: () => void },
 ): Promise<string> {
   let wentToCanister = false;
   const data = await withFeatureBackend(
     "news",
     {
       supabase: async () => {
-        const { data, error } = await supabase
-          .from("club_news")
-          .update({
-            title: payload.title,
-            content: payload.content,
-            image_url: payload.imageUrl,
-            target_team_ids: payload.targetTeamIds,
-            target_mini_league_id: payload.targetMiniLeagueId,
-            target_competition_id: payload.targetCompetitionId,
-            is_important: payload.isImportant,
-            attachments: payload.attachments as unknown as never,
-          })
-          .eq("id", post.id)
-          .select("id")
-          .single();
+        mediaCompletion?.checkSession();
+        const media = {
+          content: payload.content,
+          image_url: payload.imageUrl,
+          attachments: payload.attachments as unknown as never,
+        };
+        const update = supabase.from("club_news").update(mediaCompletion ? media : {
+          ...media,
+          title: payload.title,
+          target_team_ids: payload.targetTeamIds,
+          target_mini_league_id: payload.targetMiniLeagueId,
+          target_competition_id: payload.targetCompetitionId,
+          is_important: payload.isImportant,
+        }).eq("id", post.id);
+        if (mediaCompletion) {
+          update.eq("club_id", post.club_id).eq("title", post.title).eq("content", post.content)
+            .eq("attachments", JSON.stringify(post.attachments ?? []));
+          if (post.image_url) update.eq("image_url", post.image_url);
+          else update.is("image_url", null);
+        }
+        const { data, error } = await update.select("id").single();
         if (error) throw error;
         return data;
       },
       icp: async (ctx) => {
+        mediaCompletion?.checkSession();
         wentToCanister = true;
         const updated = await updateLiveNewsPost(
           ctx,
@@ -604,9 +617,9 @@ export async function saveClubNewsPostEdit(
         );
         // Keep the audience registry in step with the stored post, exactly as
         // the create path does.
-        if (payload.targetCompetitionId) {
+        if (!mediaCompletion && payload.targetCompetitionId) {
           await setLiveNewsPostTarget(ctx, post.id, "competition", payload.targetCompetitionId);
-        } else if (payload.targetMiniLeagueId) {
+        } else if (!mediaCompletion && payload.targetMiniLeagueId) {
           await setLiveNewsPostTarget(ctx, post.id, "mini_league", payload.targetMiniLeagueId);
         }
         return { id: updated.id };

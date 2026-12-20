@@ -45,6 +45,13 @@ export function parseNewsAttachments(raw: unknown): NewsAttachment[] {
 /** Inline placement token, e.g. `{{attachment:9f3c...}}`. */
 export const attachmentToken = (anchor: string) => `{{attachment:${anchor}}}`;
 
+export const NEWS_MEDIA_PENDING_TOKEN = attachmentToken("club-news-media-uploading");
+const NEWS_MEDIA_PENDING_WINDOW_MS = 15 * 60_000;
+
+export function newsMediaUploading(content: string, publishedAt: string) {
+  return content.includes(NEWS_MEDIA_PENDING_TOKEN) && Date.now() - Date.parse(publishedAt) < NEWS_MEDIA_PENDING_WINDOW_MS;
+}
+
 const TOKEN_RE = /\{\{attachment:([A-Za-z0-9._-]+)\}\}/g;
 
 export type NewsBodySegment =

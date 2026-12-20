@@ -53,11 +53,12 @@ export default function PendingClubNewsArticle({
             <p role={post.status === "failed" || post.status === "unconfirmed" ? "alert" : "status"} className="break-words text-sm font-medium">
               {post.message}
             </p>
-            {post.status === "publishing" && <p className="text-xs text-muted-foreground">Only you can see this preview while the files upload. You can go back and keep using the app.</p>}
+            {post.status === "publishing" && <p className="text-xs text-muted-foreground">{post.postId ? "Members can read the article now. You can keep using the app while the attachments upload." : "This preview is private until the article is saved."}</p>}
           </div>
         </div>
-        {post.status === "failed" && <Button size="sm" variant="outline" onClick={onEdit}>Edit draft</Button>}
-        {post.status === "unconfirmed" && <Button size="sm" variant="outline" onClick={onBack}>Check Club News</Button>}
+        {post.status === "failed" && !post.postId && <Button size="sm" variant="outline" onClick={onEdit}>Edit draft</Button>}
+        {post.retryMedia && <Button size="sm" variant="outline" onClick={post.retryMedia}>Retry uploads</Button>}
+        {post.status === "unconfirmed" && !post.postId && <Button size="sm" variant="outline" onClick={onBack}>Check Club News</Button>}
         {post.postId && <Button size="sm" onClick={() => onViewPublished(post.postId!)}>View published post</Button>}
       </div>
       <article className="space-y-3" aria-label="Club News article">

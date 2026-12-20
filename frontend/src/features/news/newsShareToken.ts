@@ -1,6 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ClubNewsRow } from "@/features/news/useClubNews";
 
+// Match both standalone and club-routed news tokens, including ICP post IDs.
+export const NEWS_SHARE_TOKEN_PATTERN = String.raw`\[news:([A-Za-z0-9:-]+)\]`;
+
 /**
  * Build the [news:...] token for an outgoing chat message. When the picked
  * post is cached (NewsPickerSheet seeds it), embed the owning club as a
