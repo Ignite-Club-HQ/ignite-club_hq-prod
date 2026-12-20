@@ -203,6 +203,7 @@ describe("Club News composer editing", () => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
     const input = document.querySelector('input[type="file"][accept="image/*"]')!;
     fireEvent.change(input, { target: { files: [new File(["photo"], "training.jpg", { type: "image/jpeg" })] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(await screen.findByAltText("Post cover")).toBeInTheDocument();
 
