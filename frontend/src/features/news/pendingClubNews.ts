@@ -20,7 +20,8 @@ export type NewsDraft = {
   outcomeUnknown: boolean;
 };
 
-export type NewsUploadCache = WeakMap<File, Map<string, Promise<{ url: string; size: number; mimeType: string | null }>>>;
+export type UploadedNewsAttachment = { url: string; size: number; mimeType: string | null };
+export type NewsUploadCache = WeakMap<File, Map<string, Promise<UploadedNewsAttachment>>>;
 
 export type PendingClubNews = {
   id: string;

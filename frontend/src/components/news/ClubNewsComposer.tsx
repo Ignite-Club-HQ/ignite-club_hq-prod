@@ -37,7 +37,7 @@ import { resolveNewsAudienceTarget, type NewsAudience } from "@/features/news/ne
 import { useNewsAudienceTargets } from "@/features/news/useNewsAudienceTargets";
 import {
   dropPendingClubNews, hasPendingClubNews, pendingClubNewsPath, recordPendingClubNews, updatePendingClubNews,
-  type NewsDraft, type NewsDraftFile, type PendingClubNews, type NewsUploadCache,
+  type NewsDraft, type NewsDraftFile, type PendingClubNews, type NewsUploadCache, type UploadedNewsAttachment,
 } from "@/features/news/pendingClubNews";
 import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { setLiveNewsPostTarget } from "@/live/features/club";
@@ -375,7 +375,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const uploadToBucket = (file: File, destination: string, cache: typeof uploadedFiles.current, checkSession: () => void) => {
     let uploads = cache.get(file);
     if (!uploads) {
-      uploads = new Map<string, Promise<UploadedAttachment>>();
+      uploads = new Map<string, Promise<UploadedNewsAttachment>>();
       cache.set(file, uploads);
     }
     const uploadsForClub = uploads;
@@ -467,7 +467,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     const filesToUpload = items.map(item => item.file);
     if (imageFile) filesToUpload.unshift(imageFile);
 
-    const results: UploadedAttachment[] = [];
+    const results: UploadedNewsAttachment[] = [];
     for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
       const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
       const first = offset + 1;
