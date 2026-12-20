@@ -35,6 +35,10 @@ import {
 } from "@/features/news/useClubNews";
 import { resolveNewsAudienceTarget, type NewsAudience } from "@/features/news/newsAudience";
 import { useNewsAudienceTargets } from "@/features/news/useNewsAudienceTargets";
+import {
+  dropPendingClubNews, hasPendingClubNews, pendingClubNewsPath, recordPendingClubNews, updatePendingClubNews,
+  type NewsDraft, type NewsDraftFile, type PendingClubNews, type NewsUploadCache, type UploadedNewsAttachment,
+} from "@/features/news/pendingClubNews";
 import { MINI_LEAGUES_ENABLED } from "@/lib/miniLeaguesFeature";
 import { setLiveNewsPostTarget } from "@/live/features/club";
 import {
@@ -78,18 +82,10 @@ async function withPublishDeadline<T>(
 }
 
 const draftPrefix = ["club-news-composer-draft"] as const;
-type Step = "write" | "add" | "attachments" | "review" | "audience" | "leave" | "published";
-type FileItem = { id: string; file: File };
-type UploadedAttachment = { url: string; size: number; mimeType: string | null };
-type NewsDraft = {
-  clubId: string; title: string; content: string; audience: NewsAudience;
-  teamIds: string[]; targetId: string; important: boolean; sendPush: boolean;
-  imageFile: File | null; extraImages: FileItem[]; docFiles: FileItem[];
-  existingImageUrl: string | null; existingAttachments: NewsAttachment[]; outcomeUnknown: boolean;
-};
+type Step = "write" | "add" | "attachments" | "review" | "audience" | "leave";
 const stepTitles: Record<Step, string> = {
   write: "New club news", add: "Add photo or file", attachments: "Attachments",
-  review: "Review post", audience: "Choose audience", leave: "Keep this draft?", published: "Club news",
+  review: "Review post", audience: "Choose audience", leave: "Keep this draft?",
 };
 
 interface Props {
@@ -99,6 +95,7 @@ interface Props {
   defaultClubId?: string | null;
   /** When set, the composer edits this existing post instead of publishing a new one. */
   editPost?: ClubNewsRow | null;
+  recovery?: PendingClubNews;
 }
 
 /**
@@ -107,7 +104,7 @@ interface Props {
  * existing notifications pipeline (`notify_club_news`) for the optional push —
  * no new notification infrastructure.
  */
-export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, editPost }: Props) {
+export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, editPost, recovery }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -135,15 +132,14 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const [step, setStep] = useState<Step>("write");
   const [previousStep, setPreviousStep] = useState<Step>("write");
   const [showPlacement, setShowPlacement] = useState(false);
-  const [published, setPublished] = useState<{ id: string; title: string; audienceLabel: string }>();
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [publishError, setPublishError] = useState("");
   const [uploadProgress, setUploadProgress] = useState("");
   const audienceBeforeEdit = useRef<Pick<NewsDraft, "audience" | "teamIds" | "targetId">>();
-  const draftKey = [...draftPrefix, user?.id, editPost?.id ?? defaultClubId ?? null];
+  const draftKey = [...draftPrefix, user?.id, editPost?.id ?? recovery?.id ?? defaultClubId ?? null];
   const bodyRef = useRef<HTMLDivElement>(null);
   const objectUrls = useRef(new Set<string>());
-  const uploadedFiles = useRef(new WeakMap<File, Map<string, Promise<UploadedAttachment>>>());
+  const uploadedFiles = useRef<NewsUploadCache>(new WeakMap());
   const preparedPhotos = useRef(new WeakMap<File, Promise<File>>());
   const photoPreparationQueue = useRef(Promise.resolve());
   const submissionStarted = useRef(false);
@@ -168,7 +164,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const [extraImages, setExtraImages] = useState<Array<{ id: string; file: File; preview: string }>>(
     [],
   );
-  const [docFiles, setDocFiles] = useState<Array<FileItem & { preview: string }>>([]);
+  const [docFiles, setDocFiles] = useState<Array<NewsDraftFile & { preview: string }>>([]);
   const [existingImageUrl, setExistingImageUrl] = useState<string | null>(null);
   const [existingAttachments, setExistingAttachments] = useState<NewsAttachment[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -241,8 +237,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     seededRef.current = draftScope;
     reset();
     setStep("write");
-    setPublished(undefined);
-    const saved = user?.id ? queryClient.getQueryData<NewsDraft>(draftKey) : undefined;
+    const saved = user?.id ? queryClient.getQueryData<NewsDraft>(draftKey) ?? recovery?.draft : undefined;
     if (saved) {
       setClubId(saved.clubId);
       setTitle(saved.title);
@@ -275,7 +270,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     setExistingAttachments(parseNewsAttachments(editPost.attachments));
     // Seed once per account/post and leave edits intact when query data refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, draftScope, editPost, initialClub]);
+  }, [open, draftScope, editPost, initialClub, recovery]);
 
   useEffect(() => {
     if (!open) return;
@@ -377,11 +372,11 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
 
-  const uploadToBucket = (file: File, destination: string) => {
-    let uploads = uploadedFiles.current.get(file);
+  const uploadToBucket = (file: File, destination: string, cache: typeof uploadedFiles.current, checkSession: () => void) => {
+    let uploads = cache.get(file);
     if (!uploads) {
-      uploads = new Map<string, Promise<UploadedAttachment>>();
-      uploadedFiles.current.set(file, uploads);
+      uploads = new Map<string, Promise<UploadedNewsAttachment>>();
+      cache.set(file, uploads);
     }
     const uploadsForClub = uploads;
     const cached = uploadsForClub.get(destination);
@@ -393,6 +388,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
       const photo = prepared
         ? await withPublishDeadline(() => prepared, NEWS_PHOTO_PREPARATION_WAIT_MS, "Photo preparation pending").catch(() => file)
         : file;
+      checkSession();
       const url = await withPublishDeadline(
         () => sendMedia(photo, destination),
         NEWS_ATTACHMENT_TIMEOUT_MS,
@@ -437,175 +433,181 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const mediaAvailable = !isIcpMediaUploadUnavailable();
   const attachmentCount = Number(!!(imagePreview || existingImageUrl)) + extraImages.length + docFiles.length + existingAttachments.length;
 
+  const publishNews = async (
+    onProgress: (message: string) => void,
+    onWriteStarted: () => void,
+    checkSession: () => void,
+  ) => {
+    const uploadCache = uploadedFiles.current;
+    const miniLeagueId = audience === "mini_league" ? targetId : "";
+    const competitionId = audience === "competition" ? targetId : "";
+    const selectedCompetition = competitions.find((item) => item.id === competitionId);
+    const target = resolveNewsAudienceTarget({
+      audience,
+      clubId: effectiveClubId,
+      teamIds,
+      miniLeagueId,
+      competitionId,
+      competitionClubId: selectedCompetition?.organizer_club_id,
+    });
+    const postClubId = target.clubId;
+    if (!title.trim()) throw new Error("Add a title");
+    if (audience === "teams" && teamIds.length === 0) {
+      throw new Error("Select at least one team");
+    }
+    if ((audience === "competition" || audience === "mini_league") && !targetId) {
+      throw new Error(audience === "competition" ? "Select a competition" : "Select a mini league");
+    }
+
+    const body = content.trim();
+    const items = [
+      ...extraImages.map(item => ({ ...item, kind: "image" as const })),
+      ...docFiles.map(item => ({ ...item, kind: "file" as const })),
+    ];
+    const filesToUpload = items.map(item => item.file);
+    if (imageFile) filesToUpload.unshift(imageFile);
+
+    const results: UploadedNewsAttachment[] = [];
+    for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
+      const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
+      const first = offset + 1;
+      const last = offset + batch.length;
+      onProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
+      results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId, uploadCache, checkSession))));
+    }
+    // Preserve cover, gallery and document order even when uploads finish out of order.
+    const imageUrl = imageFile ? results.shift()?.url ?? null : existingImageUrl;
+    const attachments: NewsAttachment[] = items.map((item, index) => ({
+      ...results[index],
+      kind: item.kind,
+      name: item.file.name,
+      anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
+    }));
+
+    checkSession();
+    onProgress("");
+    // Editing writes the same post in place instead of publishing a new one.
+    if (editPost) {
+      onWriteStarted();
+      await withPublishDeadline(() => saveClubNewsPostEdit(editPost, {
+        title: title.trim().slice(0, TITLE_MAX),
+        content: body,
+        imageUrl,
+        targetTeamIds: target.targetTeamIds,
+        targetMiniLeagueId: target.targetMiniLeagueId,
+        targetCompetitionId: target.targetCompetitionId,
+        isImportant: important,
+        sendPush: false,
+        attachments: [...existingAttachments, ...attachments],
+      }), NEWS_WRITE_TIMEOUT_MS, "The save took too long.");
+      return editPost.id;
+    }
+
+    // Capture the routing decision so post-publish Supabase-only steps can
+    // be skipped when the post went to the canister.
+    let isIcpBackend = false;
+    const data = await withPublishDeadline(signal => withFeatureBackend("news", {
+      supabase: async () => {
+        if (signal.aborted) throw new Error("The publish request expired.");
+        checkSession();
+        onWriteStarted();
+        const { data, error } = await supabase
+          .from("club_news")
+          .insert({
+            club_id: postClubId,
+            title: title.trim().slice(0, TITLE_MAX),
+            content: content.trim(),
+            image_url: imageUrl,
+            author_id: user?.id ?? null,
+            target_team_ids: target.targetTeamIds,
+            target_mini_league_id: target.targetMiniLeagueId,
+            target_competition_id: target.targetCompetitionId,
+            is_important: important,
+            attachments: attachments as unknown as never,
+          })
+          .select("id")
+
+          .single();
+        if (error) throw error;
+        return data;
+      },
+      icp: async (ctx) => {
+        if (signal.aborted) throw new Error("The publish request expired.");
+        checkSession();
+        onWriteStarted();
+        isIcpBackend = true;
+        // The canister news post carries the full Supabase shape —
+        // header image, team targeting, importance and attachments.
+        // Push notifications and the chat share below stay Supabase-only.
+        const post = await createLiveNewsPost(
+          ctx,
+          postClubId,
+          title.trim().slice(0, TITLE_MAX),
+          content.trim(),
+          "published",
+          {
+            targetTeamIds: target.targetTeamIds,
+            targetMiniLeagueId: target.targetMiniLeagueId,
+            targetCompetitionId: target.targetCompetitionId,
+            sendPush,
+            isImportant: important,
+            imageUrl,
+            attachments: attachments.map((a) => ({
+              kind: a.kind,
+              url: a.url,
+              name: a.name,
+              size: a.size ?? 0,
+              mimeType: a.mimeType ?? null,
+              anchor: a.anchor ?? null,
+            })),
+          },
+        );
+        if (audience === "competition" || audience === "mini_league") {
+          await setLiveNewsPostTarget(ctx, post.id, audience, targetId);
+        }
+        return { id: post.id };
+      },
+    }, writeOnce({ clubId: postClubId })), NEWS_WRITE_TIMEOUT_MS, "The publish took too long. Please try again.");
+
+    // The post is saved. Supabase-only notifications and chat sharing
+    // run independently of the confirmation screen and of each other.
+    checkSession();
+    if (!isIcpBackend) {
+      void (async () => {
+        try {
+          const { error } = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
+          if (error) console.warn("[ClubNews] notify failed", error.message);
+        } catch (error) {
+          console.warn("[ClubNews] notify failed", error);
+        }
+      })();
+      if (audience === "club" || audience === "teams") void (async () => {
+        try {
+          const { error } = await supabase.functions.invoke(
+            "auto-post-news-to-chat",
+            { body: { newsId: data.id } },
+          );
+          if (error) console.warn("[ClubNews] chat post failed", error.message);
+        } catch (error) {
+          console.warn("[ClubNews] chat post failed", error);
+        }
+      })();
+    }
+
+    return data.id;
+  };
+
   const publish = useMutation({
     retry: false,
     networkMode: "always",
-    mutationFn: async () => {
-      const miniLeagueId = audience === "mini_league" ? targetId : "";
-      const competitionId = audience === "competition" ? targetId : "";
-      const selectedCompetition = competitions.find((item) => item.id === competitionId);
-      const target = resolveNewsAudienceTarget({
-        audience,
-        clubId: effectiveClubId,
-        teamIds,
-        miniLeagueId,
-        competitionId,
-        competitionClubId: selectedCompetition?.organizer_club_id,
-      });
-      const postClubId = target.clubId;
-      if (!title.trim()) throw new Error("Add a title");
-      if (audience === "teams" && teamIds.length === 0) {
-        throw new Error("Select at least one team");
-      }
-      if ((audience === "competition" || audience === "mini_league") && !targetId) {
-        throw new Error(audience === "competition" ? "Select a competition" : "Select a mini league");
-      }
-
-      const body = content.trim();
-      const items = [
-        ...extraImages.map(item => ({ ...item, kind: "image" as const })),
-        ...docFiles.map(item => ({ ...item, kind: "file" as const })),
-      ];
-      const filesToUpload = items.map(item => item.file);
-      if (imageFile) filesToUpload.unshift(imageFile);
-
-      const results: UploadedAttachment[] = [];
-      for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
-        const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
-        const first = offset + 1;
-        const last = offset + batch.length;
-        setUploadProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
-        results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId))));
-      }
-      // Preserve cover, gallery and document order even when uploads finish out of order.
-      const imageUrl = imageFile ? results.shift()?.url ?? null : existingImageUrl;
-      const attachments: NewsAttachment[] = items.map((item, index) => ({
-        ...results[index],
-        kind: item.kind,
-        name: item.file.name,
-        anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-      }));
-
-      setUploadProgress("");
-      // Editing writes the same post in place instead of publishing a new one.
-      if (editPost) {
-        submissionStarted.current = true;
-        await withPublishDeadline(() => saveClubNewsPostEdit(editPost, {
-          title: title.trim().slice(0, TITLE_MAX),
-          content: body,
-          imageUrl,
-          targetTeamIds: target.targetTeamIds,
-          targetMiniLeagueId: target.targetMiniLeagueId,
-          targetCompetitionId: target.targetCompetitionId,
-          isImportant: important,
-          sendPush: false,
-          attachments: [...existingAttachments, ...attachments],
-        }), NEWS_WRITE_TIMEOUT_MS, "The save took too long.");
-        return editPost.id;
-      }
-
-      // Capture the routing decision so post-publish Supabase-only steps can
-      // be skipped when the post went to the canister.
-      let isIcpBackend = false;
-      const data = await withPublishDeadline(signal => withFeatureBackend("news", {
-        supabase: async () => {
-          if (signal.aborted) throw new Error("The publish request expired.");
-          submissionStarted.current = true;
-          const { data, error } = await supabase
-            .from("club_news")
-            .insert({
-              club_id: postClubId,
-              title: title.trim().slice(0, TITLE_MAX),
-              content: content.trim(),
-              image_url: imageUrl,
-              author_id: user?.id ?? null,
-              target_team_ids: target.targetTeamIds,
-              target_mini_league_id: target.targetMiniLeagueId,
-              target_competition_id: target.targetCompetitionId,
-              is_important: important,
-              attachments: attachments as unknown as never,
-            })
-            .select("id")
-
-            .single();
-          if (error) throw error;
-          return data;
-        },
-        icp: async (ctx) => {
-          if (signal.aborted) throw new Error("The publish request expired.");
-          submissionStarted.current = true;
-          isIcpBackend = true;
-          // The canister news post carries the full Supabase shape —
-          // header image, team targeting, importance and attachments.
-          // Push notifications and the chat share below stay Supabase-only.
-          const post = await createLiveNewsPost(
-            ctx,
-            postClubId,
-            title.trim().slice(0, TITLE_MAX),
-            content.trim(),
-            "published",
-            {
-              targetTeamIds: target.targetTeamIds,
-              targetMiniLeagueId: target.targetMiniLeagueId,
-              targetCompetitionId: target.targetCompetitionId,
-              sendPush,
-              isImportant: important,
-              imageUrl,
-              attachments: attachments.map((a) => ({
-                kind: a.kind,
-                url: a.url,
-                name: a.name,
-                size: a.size ?? 0,
-                mimeType: a.mimeType ?? null,
-                anchor: a.anchor ?? null,
-              })),
-            },
-          );
-          if (audience === "competition" || audience === "mini_league") {
-            await setLiveNewsPostTarget(ctx, post.id, audience, targetId);
-          }
-          return { id: post.id };
-        },
-      }, writeOnce({ clubId: postClubId })), NEWS_WRITE_TIMEOUT_MS, "The publish took too long. Please try again.");
-
-      // The post is saved. Supabase-only notifications and chat sharing
-      // run independently of the confirmation screen and of each other.
-      if (!isIcpBackend) {
-        void (async () => {
-          try {
-            const { error } = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
-            if (error) console.warn("[ClubNews] notify failed", error.message);
-          } catch (error) {
-            console.warn("[ClubNews] notify failed", error);
-          }
-        })();
-        if (audience === "club" || audience === "teams") void (async () => {
-          try {
-            const { error } = await supabase.functions.invoke(
-              "auto-post-news-to-chat",
-              { body: { newsId: data.id } },
-            );
-            if (error) console.warn("[ClubNews] chat post failed", error.message);
-          } catch (error) {
-            console.warn("[ClubNews] chat post failed", error);
-          }
-        })();
-      }
-
-      return data.id;
-    },
-    onSuccess: (id) => {
+    mutationFn: () => publishNews(setUploadProgress, () => { submissionStarted.current = true; }, () => {}),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["club-news"] });
       void queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
       queryClient.removeQueries({ queryKey: draftKey, exact: true });
-      if (editPost) {
-        reset();
-        toast({ title: "News updated", description: "Members see the changes now." });
-        onOpenChange(false);
-      } else {
-        setPublished({ id, title, audienceLabel });
-        setStep("published");
-      }
+      reset();
+      toast({ title: "News updated", description: "Members see the changes now." });
+      onOpenChange(false);
     },
     onError: (error: unknown) => {
       if (submissionStarted.current) {
@@ -628,18 +630,22 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     docFiles: docFiles.map(({ id, file }) => ({ id, file })), existingImageUrl, existingAttachments, outcomeUnknown,
   });
   const keepDraft = () => {
-    queryClient.setQueryDefaults(draftPrefix, { meta: { persist: false }, gcTime: Infinity });
-    queryClient.setQueryData(draftKey, draft());
+    if (recovery && user?.id) updatePendingClubNews(queryClient, user.id, recovery.id, { draft: draft(), audienceLabel });
+    else {
+      queryClient.setQueryDefaults(draftPrefix, { meta: { persist: false }, gcTime: Infinity });
+      queryClient.setQueryData(draftKey, draft());
+    }
     onOpenChange(false);
   };
   const discardDraft = () => {
+    if (recovery && user?.id) dropPendingClubNews(queryClient, user.id, recovery.id);
     queryClient.removeQueries({ queryKey: draftKey, exact: true });
     reset();
     onOpenChange(false);
   };
   const requestClose = () => {
     if (publishing.current || step === "leave") return;
-    if (published || (!editPost && !title.trim() && !content.trim() && !attachmentCount && audience === "club" && !important && !sendPush)) {
+    if (!recovery && !editPost && !title.trim() && !content.trim() && !attachmentCount && audience === "club" && !important && !sendPush) {
       discardDraft();
     } else {
       setPreviousStep(step);
@@ -666,7 +672,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
       setTeamIds(audienceBeforeEdit.current.teamIds);
       setTargetId(audienceBeforeEdit.current.targetId);
     }
-    if (step === "write" || step === "published") requestClose();
+    if (step === "write") requestClose();
     else if (step === "add" || step === "attachments") setStep(step === "add" && attachmentCount ? "attachments" : "write");
     else setStep(step === "audience" ? "review" : step === "leave" ? previousStep : "write");
   };
@@ -675,7 +681,49 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     setPublishError("");
     submissionStarted.current = false;
     publishing.current = true;
-    publish.mutate();
+    if (editPost) {
+      publish.mutate();
+      return;
+    }
+
+    const ownerId = user?.id;
+    if (!ownerId) {
+      publishing.current = false;
+      setPublishError("Sign in again to publish this post.");
+      return;
+    }
+    const id = recovery?.id ?? crypto.randomUUID();
+    uploadedFiles.current = recovery?.uploads ?? uploadedFiles.current;
+    const snapshot = draft();
+    recordPendingClubNews(queryClient, ownerId, {
+      id, draft: { ...snapshot, title: title.trim().slice(0, TITLE_MAX), content: content.trim() },
+      audienceLabel, status: "publishing", message: "Publishing…", uploads: uploadedFiles.current,
+    });
+    queryClient.removeQueries({ queryKey: draftKey, exact: true });
+
+    const checkSession = () => {
+      if (!hasPendingClubNews(queryClient, ownerId, id)) throw new Error("The publish session ended.");
+    };
+    let writeStarted = false;
+    void publishNews(
+      message => updatePendingClubNews(queryClient, ownerId, id, { message: message || "Publishing…" }),
+      () => { writeStarted = true; },
+      checkSession,
+    ).then(postId => {
+      updatePendingClubNews(queryClient, ownerId, id, { status: "published", message: "News published", postId, uploads: undefined });
+      void queryClient.invalidateQueries({ queryKey: ["club-news"] });
+      void queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
+    }, (error: unknown) => {
+      updatePendingClubNews(queryClient, ownerId, id, {
+        status: writeStarted ? "unconfirmed" : "failed",
+        message: writeStarted
+          ? "We couldn’t confirm the result. Check Club News before posting again."
+          : error instanceof Error ? error.message : "Couldn’t prepare this post. Please try again.",
+      });
+    }).finally(() => { publishing.current = false; });
+
+    onOpenChange(false);
+    navigate(pendingClubNewsPath(id));
   };
   const finishPicking = (input: HTMLInputElement, kind: "cover" | "image" | "file") => {
     const selected = Array.from(input.files ?? []);
@@ -708,7 +756,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
         <div className="flex min-h-0 flex-1 flex-col">
           <header className="flex shrink-0 items-center gap-2 border-b px-3 pb-2 pt-[max(.5rem,env(safe-area-inset-top,0px))]">
             <Button type="button" variant="ghost" size="icon" className="shrink-0"
-              aria-label={step === "write" || step === "published" ? "Close composer" : "Back"}
+              aria-label={step === "write" ? "Close composer" : "Back"}
               disabled={publish.isPending} onClick={back}>
               <ArrowLeft className="size-5" aria-hidden="true" />
             </Button>
@@ -858,17 +906,6 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
             {step === "leave" && <p className="text-sm text-muted-foreground">Keep your text and attachments while this app session stays open, or discard the draft.</p>}
 
-            {step === "published" && published && <div className="space-y-4 py-8 text-center">
-              <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-primary/15 text-primary">
-                <Check className="size-7" aria-hidden="true" />
-              </div>
-              <h3 role="status" className="text-2xl font-semibold">News published</h3>
-              <p className="text-muted-foreground">Audience: {published.audienceLabel}</p>
-              <div className="flex items-center gap-3 rounded-xl border p-3 text-left">
-                {cover && <SecureImage src={cover} alt="" className="size-14 shrink-0 rounded-lg object-cover" />}
-                <p className="break-words font-semibold">{published.title}</p>
-              </div>
-            </div>}
           </div>
 
           <footer className="grid shrink-0 gap-2 border-t bg-background px-4 pt-3 pb-[max(.75rem,env(safe-area-inset-bottom,0px))] sm:flex sm:justify-end" data-news-footer>
@@ -897,10 +934,6 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
             {step === "leave" && <>
               <Button type="button" variant="outline" onClick={discardDraft}>Discard draft</Button>
               <Button type="button" className={actionClass} onClick={keepDraft}>Keep draft</Button>
-            </>}
-            {step === "published" && published && <>
-              <Button type="button" variant="outline" onClick={() => { discardDraft(); navigate("/news"); }}>Back to News</Button>
-              <Button type="button" className={actionClass} onClick={() => { discardDraft(); navigate(`/news/${published.id}`); }}>View post</Button>
             </>}
           </footer>
           <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={event => finishPicking(event.currentTarget, "cover")} />
