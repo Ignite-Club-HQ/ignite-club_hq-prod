@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName } from "./inboxAvailability";
+import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName, selectProgressiveInboxRows } from "./inboxAvailability";
 import type { InboxConversation } from "./inboxReadModel";
 
 const row = (type: InboxConversation["type"], name: string): InboxConversation => ({
@@ -39,17 +39,40 @@ describe("progressive inbox availability", () => {
   });
 });
 
-describe("complete native inbox", () => {
-  it("waits during cold resume when only some categories have loaded", () => {
-    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: false })).toBe("waiting");
+describe("native inbox presentation", () => {
+  it("waits when no live category has loaded and there is no saved inbox", () => {
+    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: false, hasReadySource: false })).toBe("waiting");
+  });
+
+  it("shows four successful categories while the direct-message query is pending", () => {
+    const ready = new Set(["teams", "clubs", "groups", "admin"]);
+    const team = row("team", "U12 Lions");
+    const club = row("club", "Ignite Test Demo Club");
+    const group = row("group", "Coaches");
+    const admin = row("admin_group", "Club admins");
+    const dm = row("dm", "Alex Smith");
+    const rows = [team, dm, club, group, admin];
+    expect(getNativeInboxPresentation({
+      accountReady: true, sourcesComplete: false, hasCompleteSnapshot: false, hasReadySource: true,
+    })).toBe("partial");
+    expect(selectProgressiveInboxRows(rows, ready)).toEqual([team, club, group, admin]);
+    ready.add("dms");
+    expect(selectProgressiveInboxRows(rows, ready)).toEqual(rows);
+  });
+
+  it("keeps rows from unsettled or failed sources out of the partial list", () => {
+    const team = row("team", "U12 Lions");
+    const staleGroup = row("group", "Old group");
+    const staleDm = row("dm", "Old direct message");
+    expect(selectProgressiveInboxRows([team, staleGroup, staleDm], new Set(["teams"]))).toEqual([team]);
   });
 
   it("uses the complete snapshot while refreshing, then replaces it with the live result", () => {
-    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: true })).toBe("saved");
+    expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: false, hasCompleteSnapshot: true, hasReadySource: true })).toBe("saved");
     expect(getNativeInboxPresentation({ accountReady: true, sourcesComplete: true, hasCompleteSnapshot: true })).toBe("live");
   });
 
   it("waits for account and scope readiness, even if a snapshot has been read", () => {
-    expect(getNativeInboxPresentation({ accountReady: false, sourcesComplete: false, hasCompleteSnapshot: true })).toBe("waiting");
+    expect(getNativeInboxPresentation({ accountReady: false, sourcesComplete: false, hasCompleteSnapshot: true, hasReadySource: true })).toBe("waiting");
   });
 });
