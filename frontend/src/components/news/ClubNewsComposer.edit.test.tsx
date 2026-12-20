@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   notify: vi.fn(),
   share: vi.fn(),
   upload: vi.fn(),
+  compress: vi.fn(),
   toast: vi.fn(),
   targets: {
     competitions: [] as Array<{ id: string; name: string }>,
@@ -46,6 +47,7 @@ vi.mock("@/components/SecureImage", () => ({
   SecureImage: ({ src }: { src: string }) => <img src={src} alt="" />,
 }));
 
+vi.mock("@/lib/imageCompression", () => ({ compressImage: mocks.compress }));
 vi.mock("@/lib/pickedFiles", () => ({
   materializePickedFiles: async (files: File[]) => files,
 }));
@@ -89,6 +91,7 @@ describe("Club News composer editing", () => {
     mocks.notify.mockResolvedValue({ error: null });
     mocks.share.mockResolvedValue({ error: null });
     mocks.upload.mockResolvedValue({ url: "https://files.test/cover.jpg" });
+    mocks.compress.mockImplementation(async (file: File) => ({ file }));
     mocks.targets.competitions = [];
     mocks.targets.miniLeagues = [];
   });
@@ -191,6 +194,45 @@ describe("Club News composer editing", () => {
     expect(await screen.findByText("News published")).toBeInTheDocument();
     expect(mocks.notify).toHaveBeenCalledOnce();
     expect(mocks.share).toHaveBeenCalledOnce();
+  });
+
+  it("prepares large photos locally and uploads two attachments together in display order", async () => {
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:training-photo";
+      static revokeObjectURL = () => {};
+    });
+    const largePhoto = new File([new Uint8Array(700_000)], "first.jpg", { type: "image/jpeg" });
+    const otherPhoto = new File(["photo"], "second.jpg", { type: "image/jpeg" });
+    const preparedPhoto = new File(["smaller"], "first.jpg", { type: "image/jpeg" });
+    mocks.compress.mockResolvedValueOnce({ file: preparedPhoto });
+    let finishFirst!: (result: { url: string }) => void;
+    const firstUpload = new Promise<{ url: string }>(resolve => { finishFirst = resolve; });
+    mocks.upload.mockImplementation(({ file }: { file: File }) => file === preparedPhoto
+      ? firstUpload
+      : Promise.resolve({ url: "https://files.test/second.jpg" }));
+
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    const input = document.querySelector('input[type="file"][multiple][accept="image/*"]')!;
+    fireEvent.change(input, { target: { files: [largePhoto, otherPhoto] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(mocks.compress).toHaveBeenCalledWith(largePhoto, expect.any(Object)));
+    expect(mocks.upload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
+    expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: preparedPhoto }));
+    expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: otherPhoto }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    await act(async () => { finishFirst({ url: "https://files.test/first.jpg" }); });
+    expect(await screen.findByText("News published")).toBeInTheDocument();
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [
+        expect.objectContaining({ name: "first.jpg", size: preparedPhoto.size, url: "https://files.test/first.jpg" }),
+        expect.objectContaining({ name: "second.jpg", url: "https://files.test/second.jpg" }),
+      ],
+    }));
   });
 
   it("returns a stalled photo upload to the author with the draft still intact", async () => {

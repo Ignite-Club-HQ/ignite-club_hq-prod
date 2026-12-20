@@ -1,5 +1,6 @@
 import { writeOnce } from "@/live/clubScope";
 import { materializePickedFiles } from "@/lib/pickedFiles";
+import { compressImage } from "@/lib/imageCompression";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronRight, FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
@@ -52,6 +53,9 @@ import { SecureImage } from "@/components/SecureImage";
 const TITLE_MAX = 120;
 const NEWS_ATTACHMENT_TIMEOUT_MS = 60_000;
 const NEWS_WRITE_TIMEOUT_MS = 45_000;
+const NEWS_UPLOAD_BATCH_SIZE = 2;
+const NEWS_PHOTO_PREPARATION_WAIT_MS = 500;
+const NEWS_PHOTO_COMPRESSION_MIN_BYTES = 512 * 1024;
 
 async function withPublishDeadline<T>(
   run: (signal: AbortSignal) => Promise<T>,
@@ -76,6 +80,7 @@ async function withPublishDeadline<T>(
 const draftPrefix = ["club-news-composer-draft"] as const;
 type Step = "write" | "add" | "attachments" | "review" | "audience" | "leave" | "published";
 type FileItem = { id: string; file: File };
+type UploadedAttachment = { url: string; size: number; mimeType: string | null };
 type NewsDraft = {
   clubId: string; title: string; content: string; audience: NewsAudience;
   teamIds: string[]; targetId: string; important: boolean; sendPush: boolean;
@@ -138,7 +143,9 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const draftKey = [...draftPrefix, user?.id, editPost?.id ?? defaultClubId ?? null];
   const bodyRef = useRef<HTMLDivElement>(null);
   const objectUrls = useRef(new Set<string>());
-  const uploadedFiles = useRef(new WeakMap<File, { clubId: string; url: string }>());
+  const uploadedFiles = useRef(new WeakMap<File, Map<string, Promise<UploadedAttachment>>>());
+  const preparedPhotos = useRef(new WeakMap<File, Promise<File>>());
+  const photoPreparationQueue = useRef(Promise.resolve());
   const submissionStarted = useRef(false);
   const publishing = useRef(false);
   const createPreview = (file: File) => {
@@ -270,6 +277,21 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draftScope, editPost, initialClub]);
 
+  useEffect(() => {
+    if (!open) return;
+    const photos = imageFile ? [imageFile, ...extraImages.map(item => item.file)] : extraImages.map(item => item.file);
+    for (const photo of photos) {
+      if (photo.type !== "image/jpeg" || photo.size < NEWS_PHOTO_COMPRESSION_MIN_BYTES || preparedPhotos.current.has(photo)) continue;
+      // Decode one large phone photo at a time to avoid holding several full-size canvases.
+      const prepared = photoPreparationQueue.current.then(async () => {
+        const result = await compressImage(photo, { maxWidth: 1600, maxHeight: 1600, quality: 0.82 });
+        return result.file.size < photo.size ? result.file : photo;
+      }).catch(() => photo);
+      preparedPhotos.current.set(photo, prepared);
+      photoPreparationQueue.current = prepared.then(() => {});
+    }
+  }, [open, imageFile, extraImages]);
+
   const dropExistingAttachment = (item: NewsAttachment) => {
     if (item.anchor) removeToken(item.anchor);
     setExistingAttachments((prev) => prev.filter((a) => a !== item));
@@ -355,21 +377,35 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
 
-  const uploadToBucket = async (file: File, destination: string) => {
-    const cached = uploadedFiles.current.get(file);
-    if (cached?.clubId === destination) return cached.url;
-    try {
+  const uploadToBucket = (file: File, destination: string) => {
+    let uploads = uploadedFiles.current.get(file);
+    if (!uploads) {
+      uploads = new Map<string, Promise<UploadedAttachment>>();
+      uploadedFiles.current.set(file, uploads);
+    }
+    const uploadsForClub = uploads;
+    const cached = uploadsForClub.get(destination);
+    if (cached) return cached;
+    const pending = (async () => {
+      const prepared = preparedPhotos.current.get(file);
+      // Reuse preparation while the author writes or reviews. If it is still
+      // queued, start the upload promptly with the original file.
+      const photo = prepared
+        ? await withPublishDeadline(() => prepared, NEWS_PHOTO_PREPARATION_WAIT_MS, "Photo preparation pending").catch(() => file)
+        : file;
       const url = await withPublishDeadline(
-        () => sendMedia(file, destination),
+        () => sendMedia(photo, destination),
         NEWS_ATTACHMENT_TIMEOUT_MS,
         "The upload took too long. Try again or remove this attachment.",
       );
-      uploadedFiles.current.set(file, { clubId: destination, url });
-      return url;
-    } catch (error) {
+      return { url, size: photo.size, mimeType: photo.type || null };
+    })().catch(error => {
+      uploadsForClub.delete(destination);
       const reason = error instanceof Error ? error.message : "Please try again.";
       throw new Error(`${file.name}: ${reason}`);
-    }
+    });
+    uploadsForClub.set(destination, pending);
+    return pending;
   };
 
   const existingImages = existingAttachments.filter((a) => a.kind === "image");
@@ -425,43 +461,30 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
         throw new Error(audience === "competition" ? "Select a competition" : "Select a mini league");
       }
 
-      const totalUploads = Number(!!imageFile) + extraImages.length + docFiles.length;
-      let uploadIndex = 0;
-      const uploadAttachment = (file: File) => {
-        uploadIndex += 1;
-        setUploadProgress(`Uploading ${uploadIndex} of ${totalUploads}…`);
-        return uploadToBucket(file, postClubId);
-      };
-
-      // An edit keeps the saved header unless the author picks a new one.
-      let imageUrl: string | null = existingImageUrl;
-      if (imageFile) {
-        imageUrl = await uploadAttachment(imageFile);
-      }
-
       const body = content.trim();
-      const attachments: NewsAttachment[] = [];
-      for (const item of extraImages) {
-        attachments.push({
-          kind: "image",
-          url: await uploadAttachment(item.file),
-          name: item.file.name,
-          size: item.file.size,
-          mimeType: item.file.type || null,
-          anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-        });
-      }
-      for (const item of docFiles) {
-        attachments.push({
-          kind: "file",
-          url: await uploadAttachment(item.file),
-          name: item.file.name,
-          size: item.file.size,
-          mimeType: item.file.type || null,
-          anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-        });
-      }
+      const items = [
+        ...extraImages.map(item => ({ ...item, kind: "image" as const })),
+        ...docFiles.map(item => ({ ...item, kind: "file" as const })),
+      ];
+      const filesToUpload = items.map(item => item.file);
+      if (imageFile) filesToUpload.unshift(imageFile);
 
+      const results: UploadedAttachment[] = [];
+      for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
+        const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
+        const first = offset + 1;
+        const last = offset + batch.length;
+        setUploadProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
+        results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId))));
+      }
+      // Preserve cover, gallery and document order even when uploads finish out of order.
+      const imageUrl = imageFile ? results.shift()?.url ?? null : existingImageUrl;
+      const attachments: NewsAttachment[] = items.map((item, index) => ({
+        ...results[index],
+        kind: item.kind,
+        name: item.file.name,
+        anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
+      }));
 
       setUploadProgress("");
       // Editing writes the same post in place instead of publishing a new one.
