@@ -1,5 +1,5 @@
 import { isChatJumpActive } from "./chatJumpActive";
-import { isViewportUserActive } from "./chatScrollIntent";
+import { isViewportTouching, isViewportUserActive } from "./chatScrollIntent";
 import { markChatScrollWrite } from "./chatScrollWriteLock";
 
 const BOTTOM_TOLERANCE_PX = 24;
@@ -18,8 +18,11 @@ export function observeChatViewportBottom(viewport: HTMLElement, initialComposer
     previousHeight = height;
     previousBottom = bottom;
 
-    if ((!heightChanged && composerGrowth <= 4) || height <= 0 ||
-      isChatJumpActive() || isViewportUserActive(viewport)) return;
+    if ((!heightChanged && composerGrowth <= 4) || height <= 0 || isChatJumpActive()) return;
+    const adjustsHistory = !wasAtBottom && composerGrowth > 4;
+    // Selecting Reply after a long press leaves the scroll-intent cooldown
+    // active. The measured history adjustment may still run after touch ends.
+    if (isViewportUserActive(viewport) && (!adjustsHistory || isViewportTouching(viewport))) return;
 
     // A reply or edit banner covers additional history. Move by its measured
     // growth once, even if the keyboard generated a separate viewport resize.

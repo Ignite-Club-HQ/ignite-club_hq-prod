@@ -4,10 +4,14 @@ import { observeChatViewportBottom } from "./chatViewportBottom";
 const mocks = vi.hoisted(() => ({
   jump: vi.fn(() => false),
   userActive: vi.fn(() => false),
+  touching: vi.fn(() => false),
   markWrite: vi.fn(),
 }));
 vi.mock("./chatJumpActive", () => ({ isChatJumpActive: mocks.jump }));
-vi.mock("./chatScrollIntent", () => ({ isViewportUserActive: mocks.userActive }));
+vi.mock("./chatScrollIntent", () => ({
+  isViewportUserActive: mocks.userActive,
+  isViewportTouching: mocks.touching,
+}));
 vi.mock("./chatScrollWriteLock", () => ({ markChatScrollWrite: mocks.markWrite }));
 
 let notifyResize: () => void;
@@ -29,6 +33,7 @@ describe("chat keyboard viewport resize", () => {
     vi.clearAllMocks();
     mocks.jump.mockReturnValue(false);
     mocks.userActive.mockReturnValue(false);
+    mocks.touching.mockReturnValue(false);
     vi.stubGlobal("ResizeObserver", class {
       constructor(callback: () => void) { notifyResize = callback; }
       observe() {}
@@ -84,6 +89,23 @@ describe("chat keyboard viewport resize", () => {
     anchor.updateComposerHeight(100);
     expect(view.scrollTop).toBe(284);
     expect(mocks.markWrite).toHaveBeenCalledOnce();
+  });
+
+  it("still adjusts for Reply when a long press just ended", () => {
+    const view = viewportAt(240);
+    const anchor = observeChatViewportBottom(view as unknown as HTMLElement, 56);
+    mocks.userActive.mockReturnValue(true);
+    anchor.updateComposerHeight(100);
+    expect(view.scrollTop).toBe(284);
+  });
+
+  it("does not reposition history if a touch gesture is still active", () => {
+    const view = viewportAt(240);
+    const anchor = observeChatViewportBottom(view as unknown as HTMLElement, 56);
+    mocks.userActive.mockReturnValue(true);
+    mocks.touching.mockReturnValue(true);
+    anchor.updateComposerHeight(100);
+    expect(view.scrollTop).toBe(240);
   });
 
   it("leaves an active notification or search jump alone", () => {
