@@ -34,6 +34,7 @@ export function ClubAICatchUpSettings({ clubId }: Props) {
 
   const { data: club, isLoading, error: clubError } = useQuery({
     queryKey: ["club-ai-catchup", clubId, backend, user?.id],
+    enabled: backend !== "icp",
     queryFn: () => withFeatureBackend("messaging", {
       icp: async ctx => {
         const { getLiveClubDmSettings } = await import("@/live/features/messaging");
@@ -54,6 +55,7 @@ export function ClubAICatchUpSettings({ clubId }: Props) {
 
   const { data: hasJuniorTeams } = useQuery({
     queryKey: ["club-has-junior-teams", clubId, backend, user?.id],
+    enabled: backend !== "icp",
     queryFn: () => withFeatureBackend("membership", {
       icp: async ctx => {
         const { listLiveTeams } = await import("@/live/features/club");
@@ -119,6 +121,8 @@ export function ClubAICatchUpSettings({ clubId }: Props) {
     },
     onError: (e: Error) => toast.error("Failed: " + e.message),
   });
+
+  if (backend === "icp") return null;
 
   if (isLoading) {
     return (

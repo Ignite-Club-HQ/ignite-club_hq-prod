@@ -282,7 +282,9 @@ export default function MessagesPage() {
       changed = true;
     }
     if (params.get("recap") === "1") {
-      if (hasAICatchUpClub) {
+      if (useIcpLab) {
+        toast({ title: "Chat Recap paused", description: "Chat Recap is paused for Internet Identity accounts." });
+      } else if (hasAICatchUpClub) {
         setShowGlobalRecap(true);
       } else {
         toast({ title: "Pro feature", description: "Chat Recap is a Pro feature. Upgrade your club to unlock AI summaries." });
@@ -293,7 +295,7 @@ export default function MessagesPage() {
     if (changed) {
       navigate({ pathname: location.pathname, search: params.toString() ? `?${params.toString()}` : "" }, { replace: true });
     }
-  }, [location.search, location.pathname, navigate, hasAICatchUpClub]);
+  }, [location.search, location.pathname, navigate, hasAICatchUpClub, useIcpLab, toast]);
 
   const adminInboxQuery = inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab, queryClient);
   const { data: fetchedClubAdminConversations, isFetched: clubAdminFetched, isFetching: clubAdminFetching, isError: clubAdminError } = useQuery({
