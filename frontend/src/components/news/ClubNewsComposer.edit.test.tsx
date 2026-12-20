@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
+  create: vi.fn(),
+  notify: vi.fn(),
   toast: vi.fn(),
   targets: {
     competitions: [] as Array<{ id: string; name: string }>,
@@ -13,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/features/news/useClubNews", () => ({
   saveClubNewsPostEdit: mocks.save,
-  useClubTeamsForNews: () => ({ data: [] }),
+  useClubTeamsForNews: () => ({ data: [{ id: "lions", name: "U12 Lions" }] }),
   useNewsPublishableClubs: () => ({ data: [{ id: "club-1", name: "Club One" }] }),
 }));
 vi.mock("@/features/news/useNewsAudienceTargets", () => ({
@@ -27,7 +30,16 @@ vi.mock("@/live/features/club", () => ({ setLiveNewsPostTarget: vi.fn() }));
 vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => "supabase" }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => ({ user: { id: "editor" } }) }));
 vi.mock("@/hooks/use-toast", () => ({ toast: mocks.toast }));
-vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
+vi.mock("@/live/featureRouter", () => ({
+  withFeatureBackend: (_feature: string, providers: { supabase: () => unknown }) => providers.supabase(),
+}));
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: {
+    from: () => ({ insert: mocks.create }),
+    rpc: mocks.notify,
+    functions: { invoke: async () => ({ error: null }) },
+  },
+}));
 vi.mock("@/components/SecureImage", () => ({
   SecureImage: ({ src }: { src: string }) => <img src={src} alt="" />,
 }));
@@ -56,7 +68,7 @@ function setup(editPost: ClubNewsRow | null = savedPost) {
   const onOpenChange = vi.fn();
   render(
     <QueryClientProvider client={client}>
-      <ClubNewsComposer open defaultClubId="club-1" editPost={editPost} onOpenChange={onOpenChange} />
+      <MemoryRouter><ClubNewsComposer open defaultClubId="club-1" editPost={editPost} onOpenChange={onOpenChange} /></MemoryRouter>
     </QueryClientProvider>,
   );
   return { onOpenChange };
@@ -64,6 +76,9 @@ function setup(editPost: ClubNewsRow | null = savedPost) {
 
 describe("Club News composer editing", () => {
   beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.create.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: "new-post" }, error: null }) }) });
+    mocks.notify.mockResolvedValue({ error: null });
     mocks.targets.competitions = [];
     mocks.targets.miniLeagues = [];
   });
@@ -72,6 +87,7 @@ describe("Club News composer editing", () => {
     setup();
     expect(screen.getByDisplayValue("Wicket Keeping 2026–27")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Sessions start next week.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
     expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
     expect(screen.getByText("plan.pdf")).toBeInTheDocument();
@@ -79,10 +95,8 @@ describe("Club News composer editing", () => {
 
   it("does not re-notify people who have already seen the post", () => {
     setup();
-    expect(screen.getByRole("switch", { name: /send push notification/i })).toHaveAttribute(
-      "aria-checked",
-      "false",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.queryByRole("switch", { name: /send push notification/i })).not.toBeInTheDocument();
   });
 
   it("saves the edit against the same post, keeping its photos and files", async () => {
@@ -91,6 +105,7 @@ describe("Club News composer editing", () => {
     fireEvent.change(screen.getByDisplayValue("Wicket Keeping 2026–27"), {
       target: { value: "Wicket Keeping moved to Fridays" },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
@@ -112,8 +127,12 @@ describe("Club News composer editing", () => {
 
   it("still publishes a brand new post when nothing is being edited", async () => {
     setup(null);
-    expect(screen.getByRole("button", { name: "Publish" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New post" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(screen.getByRole("button", { name: "Publish" }).closest("[data-news-footer]")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: /send push notification/i })).toHaveAttribute("aria-checked", "false");
     expect(screen.queryByDisplayValue("Wicket Keeping 2026–27")).not.toBeInTheDocument();
   });
 
@@ -121,9 +140,44 @@ describe("Club News composer editing", () => {
     mocks.targets.miniLeagues = [{ id: "ml-1", name: "Summer Sixes" }];
     mocks.targets.competitions = [{ id: "comp-1", name: "Friday League" }];
     setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New post" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: /Audience Whole club Change/ }));
     expect(screen.queryByRole("button", { name: "Mini league" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Entire club" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Whole club" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Selected teams" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Competition" })).toBeInTheDocument();
+  });
+
+  it("reviews a team-only post and confirms publication with push off", async () => {
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    fireEvent.change(screen.getByLabelText("Article"), { target: { value: "Bring gloves." } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: /Audience Whole club Change/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Selected teams" }));
+    expect(screen.getByRole("button", { name: "Apply audience" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "U12 Lions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply audience" }));
+    expect(screen.getByRole("button", { name: /Audience U12 Lions Change/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("Post preview")).toHaveTextContent("Bring gloves.");
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("News published")).toBeInTheDocument();
+    expect(screen.getByText("Audience: U12 Lions")).toBeInTheDocument();
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Training update", target_team_ids: ["lions"],
+    }));
+    expect(mocks.notify).toHaveBeenCalledWith("notify_club_news", { _news_id: "new-post", _send_push: false });
+  });
+
+  it("does not offer a repeat publish when the write outcome is unknown", async () => {
+    mocks.create.mockImplementationOnce(() => { throw new Error("Connection lost"); });
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByRole("button", { name: "Check Club news" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
 });
