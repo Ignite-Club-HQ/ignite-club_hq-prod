@@ -3,6 +3,8 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NewsImageButton } from "./NewsAttachments";
 import NewsArticleBody from "./NewsArticleBody";
+import NewsAudienceTags from "./NewsAudienceTags";
+import { getPendingNewsAudienceTags } from "@/features/news/newsAudienceTags";
 import { attachmentToken } from "@/features/news/newsAttachments";
 import type { PendingClubNews } from "@/features/news/pendingClubNews";
 
@@ -65,7 +67,9 @@ export default function PendingClubNewsArticle({
         {cover && <NewsImageButton url={cover} alt="Post cover" className="max-h-64 w-full rounded-lg object-cover" />}
         <div className="space-y-1.5">
           <h2 className="text-xl font-bold leading-tight">{draft.title}</h2>
-          <p className="text-xs text-muted-foreground">Audience: {post.audienceLabel}</p>
+          {draft.audience === "club"
+            ? <p className="text-xs text-muted-foreground">Audience: {post.audienceLabel}</p>
+            : <NewsAudienceTags tags={getPendingNewsAudienceTags(post)} />}
         </div>
         <NewsArticleBody content={draft.content} attachments={[...draft.existingAttachments, ...localAttachments]} />
       </article>
