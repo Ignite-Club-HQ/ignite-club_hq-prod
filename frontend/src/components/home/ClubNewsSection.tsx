@@ -3,8 +3,10 @@ import { SecureImage } from "@/components/SecureImage";
 import { format, parseISO } from "date-fns";
 import { ChevronRight, Newspaper } from "lucide-react";
 import { useClubTheme } from "@/hooks/useClubTheme";
+import { useAuth } from "@/hooks/useAuth";
+import { pendingClubNewsPath, usePendingClubNews } from "@/features/news/pendingClubNews";
 import { useClubNewsFeed, useNewsPublishableClubs } from "@/features/news/useClubNews";
-import { stripAttachmentTokens } from "@/features/news/newsAttachments";
+import { newsMediaUploading, stripAttachmentTokens } from "@/features/news/newsAttachments";
 
 const HOME_NEWS_LIMIT = 1;
 
@@ -19,11 +21,14 @@ export default function ClubNewsSection() {
   const { data: publishableClubs = [] } = useNewsPublishableClubs();
   const canPublish = publishableClubs.length > 0;
 
-  if (posts.length === 0 && !canPublish) return null;
-
+  const { user } = useAuth();
+  const pendingPosts = usePendingClubNews(user?.id);
   const latest = posts[0];
+  const pending = pendingPosts.find(post => (!activeClubFilter || post.draft.clubId === activeClubFilter)
+    && (post.status === "publishing" || (post.status !== "published" && post.postId === latest?.id && !!post.postId)));
+  if (!latest && !pending && !canPublish) return null;
 
-  if (!latest) {
+  if (!latest && !pending) {
     return (
       <section>
         <button
@@ -39,7 +44,9 @@ export default function ClubNewsSection() {
     );
   }
 
-  const preview = stripAttachmentTokens(latest.content).replace(/\s+/g, " ").trim();
+  const title = pending?.draft.title ?? latest?.title;
+  const preview = stripAttachmentTokens(pending?.draft.content ?? latest?.content ?? "").replace(/\s+/g, " ").trim();
+  const status = pending?.message || (latest && newsMediaUploading(latest.content, latest.published_at) ? "Attachments uploading…" : null);
   return (
     <section className="space-y-2.5">
       <div className="flex items-center justify-between px-1">
@@ -54,10 +61,10 @@ export default function ClubNewsSection() {
       </div>
       <button
         type="button"
-        onClick={() => navigate(`/news/${latest.id}`)}
+        onClick={() => navigate(pending ? pendingClubNewsPath(pending.id) : `/news/${latest?.id}`)}
         className="flex w-full items-center gap-3 rounded-2xl border border-border/60 bg-card p-3 text-left transition-colors hover:border-border"
       >
-        {latest.image_url && (
+        {!pending && latest?.image_url && (
           <SecureImage
             src={latest.image_url}
             alt=""
@@ -65,13 +72,13 @@ export default function ClubNewsSection() {
           />
         )}
         <div className="min-w-0 flex-1">
-          <p className="line-clamp-1 text-[15px] font-semibold leading-snug text-foreground">{latest.title}</p>
+          <p className="line-clamp-1 text-[15px] font-semibold leading-snug text-foreground">{title}</p>
           {preview && (
             <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{preview}</p>
           )}
           <p className="mt-1 text-[11px] font-medium text-muted-foreground">
-            {format(parseISO(latest.published_at), "d MMM yyyy")}
-            {latest.is_important && <span className="ml-2 text-destructive">Important</span>}
+            {status ?? (latest ? format(parseISO(latest.published_at), "d MMM yyyy") : null)}
+            {(pending?.draft.important ?? latest?.is_important) && <span className="ml-2 text-destructive">Important</span>}
           </p>
         </div>
         <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />

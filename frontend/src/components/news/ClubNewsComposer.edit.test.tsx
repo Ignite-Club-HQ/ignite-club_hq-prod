@@ -112,6 +112,10 @@ describe("Club News composer editing", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.create.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: "new-post" }, error: null }) }) });
+    mocks.save.mockImplementation(async (post, _payload, completion) => {
+      completion?.checkSession();
+      return post.id;
+    });
     mocks.notify.mockResolvedValue({ error: null });
     mocks.share.mockResolvedValue({ error: null });
     mocks.upload.mockResolvedValue({ url: "https://files.test/cover.jpg" });
@@ -252,15 +256,18 @@ describe("Club News composer editing", () => {
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
     expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: preparedPhoto }));
     expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: otherPhoto }));
-    expect(mocks.create).not.toHaveBeenCalled();
+    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ title: "Training update", attachments: [] }));
+    expect(mocks.share).toHaveBeenCalledWith("auto-post-news-to-chat", { body: { newsId: "new-post" } });
+    expect(mocks.save).not.toHaveBeenCalled();
     await act(async () => { finishFirst({ url: "https://files.test/first.jpg" }); });
     expect(await screen.findByText("News published")).toBeInTheDocument();
-    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ id: "new-post" }), expect.objectContaining({
       attachments: [
         expect.objectContaining({ name: "first.jpg", size: preparedPhoto.size, url: "https://files.test/first.jpg" }),
         expect.objectContaining({ name: "second.jpg", url: "https://files.test/second.jpg" }),
       ],
-    }));
+    }), expect.objectContaining({ checkSession: expect.any(Function) }));
   });
 
   it("returns a stalled photo upload to the author with the draft still intact", async () => {
@@ -287,12 +294,14 @@ describe("Club News composer editing", () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(screen.getByRole("alert")).toHaveTextContent("training.jpg: The upload took too long");
       expect(screen.getByAltText("Post cover")).toBeInTheDocument();
-      expect(mocks.create).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
-      expect(screen.getByDisplayValue("Training update")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Review" }));
-      expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
-      expect(screen.getByAltText("Post cover")).toBeInTheDocument();
+      expect(mocks.create).toHaveBeenCalledOnce();
+      expect(mocks.save).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "View published post" })).toBeEnabled();
+      fireEvent.click(screen.getByRole("button", { name: "Retry uploads" }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText("News published")).toBeInTheDocument();
+      expect(mocks.create).toHaveBeenCalledOnce();
+      expect(mocks.save).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
     }

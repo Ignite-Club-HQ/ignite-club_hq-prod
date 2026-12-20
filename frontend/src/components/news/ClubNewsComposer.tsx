@@ -45,6 +45,7 @@ import {
   attachmentToken,
   formatFileSize,
   NEWS_ATTACHMENT_MAX_BYTES,
+  NEWS_MEDIA_PENDING_TOKEN,
   NEWS_MAX_FILES,
   NEWS_MAX_IMAGES,
   parseNewsAttachments,
@@ -264,7 +265,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     setTargetId(editPost.target_competition_id ?? editPost.target_mini_league_id ?? "");
     setTeamIds(selectedTeams);
     setTitle(editPost.title);
-    setContent(editPost.content || "");
+    setContent((editPost.content || "").replace(NEWS_MEDIA_PENDING_TOKEN, ""));
     setImportant(editPost.is_important);
     setExistingImageUrl(editPost.image_url ?? null);
     setExistingAttachments(parseNewsAttachments(editPost.attachments));
@@ -468,40 +469,64 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     if (imageFile) filesToUpload.unshift(imageFile);
 
     const results: UploadedNewsAttachment[] = [];
-    for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
-      const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
-      const first = offset + 1;
-      const last = offset + batch.length;
-      onProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
-      results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId, uploadCache, checkSession))));
-    }
-    // Preserve cover, gallery and document order even when uploads finish out of order.
-    const imageUrl = imageFile ? results.shift()?.url ?? null : existingImageUrl;
-    const attachments: NewsAttachment[] = items.map((item, index) => ({
-      ...results[index],
-      kind: item.kind,
-      name: item.file.name,
-      anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-    }));
+    const uploadedMedia = () => ({
+      imageUrl: imageFile ? results[0]?.url ?? null : existingImageUrl,
+      attachments: items.flatMap((item, index): NewsAttachment[] => {
+        const uploaded = results[index + Number(!!imageFile)];
+        return uploaded ? [{
+          ...uploaded,
+          kind: item.kind,
+          name: item.file.name,
+          anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
+        }] : [];
+      }),
+    });
+    const uploadMedia = async (commitBatch?: (final: boolean) => Promise<void>) => {
+      for (let offset = results.length; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
+        const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
+        const first = offset + 1;
+        const last = offset + batch.length;
+        onProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
+        results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId, uploadCache, checkSession))));
+        checkSession();
+        try {
+          await commitBatch?.(last === filesToUpload.length);
+        } catch (error) {
+          results.splice(offset);
+          throw error;
+        }
+      }
+      checkSession();
+      return uploadedMedia();
+    };
+    const headline = title.trim().slice(0, TITLE_MAX);
+    const details = {
+      title: headline,
+      content: body,
+      targetTeamIds: target.targetTeamIds,
+      targetMiniLeagueId: target.targetMiniLeagueId,
+      targetCompetitionId: target.targetCompetitionId,
+      isImportant: important,
+      sendPush: false,
+    };
 
     checkSession();
     onProgress("");
-    // Editing writes the same post in place instead of publishing a new one.
+    // Existing-post edits keep their normal single-save behavior.
     if (editPost) {
+      const media = await uploadMedia();
       onWriteStarted();
       await withPublishDeadline(() => saveClubNewsPostEdit(editPost, {
-        title: title.trim().slice(0, TITLE_MAX),
-        content: body,
-        imageUrl,
-        targetTeamIds: target.targetTeamIds,
-        targetMiniLeagueId: target.targetMiniLeagueId,
-        targetCompetitionId: target.targetCompetitionId,
-        isImportant: important,
-        sendPush: false,
-        attachments: [...existingAttachments, ...attachments],
+        ...details, ...media, attachments: [...existingAttachments, ...media.attachments],
       }), NEWS_WRITE_TIMEOUT_MS, "The save took too long.");
-      return editPost.id;
+      return { postId: editPost.id };
     }
+
+    const hasUploads = filesToUpload.length > 0;
+    const storedBody = hasUploads && Array.from(body).length + NEWS_MEDIA_PENDING_TOKEN.length <= 8000
+      ? `${NEWS_MEDIA_PENDING_TOKEN}${body}`
+      : body;
+    let createdRevision: number | undefined;
 
     // Capture the routing decision so post-publish Supabase-only steps can
     // be skipped when the post went to the canister.
@@ -515,15 +540,15 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           .from("club_news")
           .insert({
             club_id: postClubId,
-            title: title.trim().slice(0, TITLE_MAX),
-            content: content.trim(),
-            image_url: imageUrl,
+            title: headline,
+            content: storedBody,
+            image_url: null,
             author_id: user?.id ?? null,
             target_team_ids: target.targetTeamIds,
             target_mini_league_id: target.targetMiniLeagueId,
             target_competition_id: target.targetCompetitionId,
             is_important: important,
-            attachments: attachments as unknown as never,
+            attachments: [],
           })
           .select("id")
 
@@ -542,8 +567,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
         const post = await createLiveNewsPost(
           ctx,
           postClubId,
-          title.trim().slice(0, TITLE_MAX),
-          content.trim(),
+          headline,
+          storedBody,
           "published",
           {
             targetTeamIds: target.targetTeamIds,
@@ -551,20 +576,14 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
             targetCompetitionId: target.targetCompetitionId,
             sendPush,
             isImportant: important,
-            imageUrl,
-            attachments: attachments.map((a) => ({
-              kind: a.kind,
-              url: a.url,
-              name: a.name,
-              size: a.size ?? 0,
-              mimeType: a.mimeType ?? null,
-              anchor: a.anchor ?? null,
-            })),
+            imageUrl: null,
+            attachments: [],
           },
         );
         if (audience === "competition" || audience === "mini_league") {
           await setLiveNewsPostTarget(ctx, post.id, audience, targetId);
         }
+        createdRevision = Number(post.revision ?? 1);
         return { id: post.id };
       },
     }, writeOnce({ clubId: postClubId })), NEWS_WRITE_TIMEOUT_MS, "The publish took too long. Please try again.");
@@ -594,7 +613,34 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
       })();
     }
 
-    return data.id;
+    if (!hasUploads) return { postId: data.id };
+    let post: ClubNewsRow = {
+      id: data.id, club_id: postClubId, title: headline, content: storedBody, image_url: null,
+      author_id: user?.id ?? null, target_team_ids: target.targetTeamIds,
+      target_mini_league_id: target.targetMiniLeagueId, target_competition_id: target.targetCompetitionId,
+      is_important: important, published_at: new Date().toISOString(), revision: createdRevision, attachments: [],
+    };
+    return {
+      postId: data.id,
+      completeMedia: async (setWriting: (writing: boolean) => void) => {
+        await uploadMedia(async final => {
+          const media = uploadedMedia();
+          const nextBody = final ? body : storedBody;
+          await withPublishDeadline(signal => saveClubNewsPostEdit(post, { ...details, ...media, content: nextBody }, {
+            checkSession: () => {
+              if (signal.aborted) throw new Error("The media update expired.");
+              checkSession();
+              setWriting(true);
+            },
+          }), NEWS_WRITE_TIMEOUT_MS, "The media update took too long.");
+          post = {
+            ...post, content: nextBody, image_url: media.imageUrl, attachments: media.attachments,
+            revision: post.revision === undefined ? undefined : post.revision + 1,
+          };
+          setWriting(false);
+        });
+      },
+    };
   };
 
   const publish = useMutation({
@@ -704,21 +750,57 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     const checkSession = () => {
       if (!hasPendingClubNews(queryClient, ownerId, id)) throw new Error("The publish session ended.");
     };
-    let writeStarted = false;
-    void publishNews(
-      message => updatePendingClubNews(queryClient, ownerId, id, { message: message || "Publishing…" }),
-      () => { writeStarted = true; },
-      checkSession,
-    ).then(postId => {
-      updatePendingClubNews(queryClient, ownerId, id, { status: "published", message: "News published", postId, uploads: undefined });
+    const refreshNews = () => {
       void queryClient.invalidateQueries({ queryKey: ["club-news"] });
       void queryClient.invalidateQueries({ queryKey: ["club-news-post"] });
+    };
+    const updatePending = (patch: Partial<PendingClubNews>) => updatePendingClubNews(queryClient, ownerId, id, patch);
+    const progress = (message: string) => updatePending({ message: message || "Publishing…" });
+    let writeStarted = false;
+    void publishNews(progress, () => { writeStarted = true; }, checkSession).then(({ postId, completeMedia }) => {
+      const finish = () => {
+        updatePending({ status: "published", message: "News published", postId, uploads: undefined, retryMedia: undefined });
+        refreshNews();
+      };
+      if (!completeMedia) {
+        finish();
+        return;
+      }
+
+      updatePending({ postId, message: "Article published. Preparing photos and files…" });
+      refreshNews();
+      let running = false;
+      const upload = async () => {
+        if (running || !hasPendingClubNews(queryClient, ownerId, id)) return;
+        running = true;
+        let updating = false;
+        updatePending({ status: "publishing", retryMedia: undefined });
+        try {
+          await completeMedia(writing => {
+            updating = writing;
+            if (!writing) refreshNews();
+          });
+          finish();
+        } catch (error) {
+          updatePending({
+            status: updating ? "unconfirmed" : "failed",
+            message: updating
+              ? "The article is published. Check the article for its attachment update."
+              : `The article is published. ${error instanceof Error ? error.message : "An attachment couldn’t be uploaded."}`,
+            retryMedia: updating ? undefined : () => { void upload(); },
+          });
+          refreshNews();
+        } finally {
+          running = false;
+        }
+      };
+      void upload();
     }, (error: unknown) => {
-      updatePendingClubNews(queryClient, ownerId, id, {
+      updatePending({
         status: writeStarted ? "unconfirmed" : "failed",
         message: writeStarted
           ? "We couldn’t confirm the result. Check Club News before posting again."
-          : error instanceof Error ? error.message : "Couldn’t prepare this post. Please try again.",
+          : error instanceof Error ? error.message : "Couldn’t publish this post. Please try again.",
       });
     }).finally(() => { publishing.current = false; });
 

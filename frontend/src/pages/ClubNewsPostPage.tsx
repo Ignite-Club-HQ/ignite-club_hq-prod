@@ -23,7 +23,7 @@ import {
   useClubTeamsForNews,
   useTeamNamesByIds,
 } from "@/features/news/useClubNews";
-import { parseNewsAttachments } from "@/features/news/newsAttachments";
+import { NEWS_MEDIA_PENDING_TOKEN, newsMediaUploading, parseNewsAttachments } from "@/features/news/newsAttachments";
 import ClubNewsComposer from "@/components/news/ClubNewsComposer";
 import NewsArticleBody from "@/components/news/NewsArticleBody";
 import { SecureImage } from "@/components/SecureImage";
@@ -40,6 +40,7 @@ export default function ClubNewsPostPage() {
   const isLocalLab = resolveLocalAuthMode(window.location.search, true);
   const { data: post, isLoading, isError, refetch } = useClubNewsPost(newsId);
   const canManage = useCanManageNewsPost(post);
+  const uploading = !!post && newsMediaUploading(post.content, post.published_at);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const { data: teams = [] } = useClubTeamsForNews(post?.target_team_ids?.length ? post.club_id : null);
@@ -174,6 +175,11 @@ export default function ClubNewsPostPage() {
             {author && <p className="text-xs text-muted-foreground">By {author}</p>}
             {audienceLabel && <p className="text-xs text-muted-foreground">{audienceLabel}</p>}
           </div>
+          {post.content.includes(NEWS_MEDIA_PENDING_TOKEN) && (
+            <p role="status" className="rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
+              {uploading ? "Photos and files are still uploading." : "Some attachments may still be unavailable."}
+            </p>
+          )}
           <NewsArticleBody
             content={post.content || ""}
             attachments={parseNewsAttachments(post.attachments)}
