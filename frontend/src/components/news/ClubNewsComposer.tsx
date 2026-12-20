@@ -1,5 +1,6 @@
 import { writeOnce } from "@/live/clubScope";
 import { materializePickedFiles } from "@/lib/pickedFiles";
+import { compressImage } from "@/lib/imageCompression";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronRight, FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
@@ -50,9 +51,36 @@ import { SecureImage } from "@/components/SecureImage";
 
 
 const TITLE_MAX = 120;
+const NEWS_ATTACHMENT_TIMEOUT_MS = 60_000;
+const NEWS_WRITE_TIMEOUT_MS = 45_000;
+const NEWS_UPLOAD_BATCH_SIZE = 2;
+const NEWS_PHOTO_PREPARATION_WAIT_MS = 500;
+const NEWS_PHOTO_COMPRESSION_MIN_BYTES = 512 * 1024;
+
+async function withPublishDeadline<T>(
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  message: string,
+): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error(message));
+        controller.abort();
+      }, timeoutMs);
+    });
+    return await Promise.race([run(controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const draftPrefix = ["club-news-composer-draft"] as const;
 type Step = "write" | "add" | "attachments" | "review" | "audience" | "leave" | "published";
 type FileItem = { id: string; file: File };
+type UploadedAttachment = { url: string; size: number; mimeType: string | null };
 type NewsDraft = {
   clubId: string; title: string; content: string; audience: NewsAudience;
   teamIds: string[]; targetId: string; important: boolean; sendPush: boolean;
@@ -110,11 +138,14 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   const [published, setPublished] = useState<{ id: string; title: string; audienceLabel: string }>();
   const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const [publishError, setPublishError] = useState("");
+  const [uploadProgress, setUploadProgress] = useState("");
   const audienceBeforeEdit = useRef<Pick<NewsDraft, "audience" | "teamIds" | "targetId">>();
   const draftKey = [...draftPrefix, user?.id, editPost?.id ?? defaultClubId ?? null];
   const bodyRef = useRef<HTMLDivElement>(null);
   const objectUrls = useRef(new Set<string>());
-  const uploadedFiles = useRef(new WeakMap<File, { clubId: string; url: string }>());
+  const uploadedFiles = useRef(new WeakMap<File, Map<string, Promise<UploadedAttachment>>>());
+  const preparedPhotos = useRef(new WeakMap<File, Promise<File>>());
+  const photoPreparationQueue = useRef(Promise.resolve());
   const submissionStarted = useRef(false);
   const publishing = useRef(false);
   const createPreview = (file: File) => {
@@ -246,6 +277,21 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, draftScope, editPost, initialClub]);
 
+  useEffect(() => {
+    if (!open) return;
+    const photos = imageFile ? [imageFile, ...extraImages.map(item => item.file)] : extraImages.map(item => item.file);
+    for (const photo of photos) {
+      if (photo.type !== "image/jpeg" || photo.size < NEWS_PHOTO_COMPRESSION_MIN_BYTES || preparedPhotos.current.has(photo)) continue;
+      // Decode one large phone photo at a time to avoid holding several full-size canvases.
+      const prepared = photoPreparationQueue.current.then(async () => {
+        const result = await compressImage(photo, { maxWidth: 1600, maxHeight: 1600, quality: 0.82 });
+        return result.file.size < photo.size ? result.file : photo;
+      }).catch(() => photo);
+      preparedPhotos.current.set(photo, prepared);
+      photoPreparationQueue.current = prepared.then(() => {});
+    }
+  }, [open, imageFile, extraImages]);
+
   const dropExistingAttachment = (item: NewsAttachment) => {
     if (item.anchor) removeToken(item.anchor);
     setExistingAttachments((prev) => prev.filter((a) => a !== item));
@@ -331,17 +377,35 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
 
-  const uploadToBucket = async (file: File, destination: string) => {
-    const cached = uploadedFiles.current.get(file);
-    if (cached?.clubId === destination) return cached.url;
-    try {
-      const url = await sendMedia(file, destination);
-      uploadedFiles.current.set(file, { clubId: destination, url });
-      return url;
-    } catch (error) {
+  const uploadToBucket = (file: File, destination: string) => {
+    let uploads = uploadedFiles.current.get(file);
+    if (!uploads) {
+      uploads = new Map<string, Promise<UploadedAttachment>>();
+      uploadedFiles.current.set(file, uploads);
+    }
+    const uploadsForClub = uploads;
+    const cached = uploadsForClub.get(destination);
+    if (cached) return cached;
+    const pending = (async () => {
+      const prepared = preparedPhotos.current.get(file);
+      // Reuse preparation while the author writes or reviews. If it is still
+      // queued, start the upload promptly with the original file.
+      const photo = prepared
+        ? await withPublishDeadline(() => prepared, NEWS_PHOTO_PREPARATION_WAIT_MS, "Photo preparation pending").catch(() => file)
+        : file;
+      const url = await withPublishDeadline(
+        () => sendMedia(photo, destination),
+        NEWS_ATTACHMENT_TIMEOUT_MS,
+        "The upload took too long. Try again or remove this attachment.",
+      );
+      return { url, size: photo.size, mimeType: photo.type || null };
+    })().catch(error => {
+      uploadsForClub.delete(destination);
       const reason = error instanceof Error ? error.message : "Please try again.";
       throw new Error(`${file.name}: ${reason}`);
-    }
+    });
+    uploadsForClub.set(destination, pending);
+    return pending;
   };
 
   const existingImages = existingAttachments.filter((a) => a.kind === "image");
@@ -375,6 +439,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
 
   const publish = useMutation({
     retry: false,
+    networkMode: "always",
     mutationFn: async () => {
       const miniLeagueId = audience === "mini_league" ? targetId : "";
       const competitionId = audience === "competition" ? targetId : "";
@@ -396,40 +461,36 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
         throw new Error(audience === "competition" ? "Select a competition" : "Select a mini league");
       }
 
-      // An edit keeps the saved header unless the author picks a new one.
-      let imageUrl: string | null = existingImageUrl;
-      if (imageFile) {
-        imageUrl = await uploadToBucket(imageFile, postClubId);
-      }
-
       const body = content.trim();
-      const attachments: NewsAttachment[] = [];
-      for (const item of extraImages) {
-        attachments.push({
-          kind: "image",
-          url: await uploadToBucket(item.file, postClubId),
-          name: item.file.name,
-          size: item.file.size,
-          mimeType: item.file.type || null,
-          anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-        });
-      }
-      for (const item of docFiles) {
-        attachments.push({
-          kind: "file",
-          url: await uploadToBucket(item.file, postClubId),
-          name: item.file.name,
-          size: item.file.size,
-          mimeType: item.file.type || null,
-          anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
-        });
-      }
+      const items = [
+        ...extraImages.map(item => ({ ...item, kind: "image" as const })),
+        ...docFiles.map(item => ({ ...item, kind: "file" as const })),
+      ];
+      const filesToUpload = items.map(item => item.file);
+      if (imageFile) filesToUpload.unshift(imageFile);
 
+      const results: UploadedAttachment[] = [];
+      for (let offset = 0; offset < filesToUpload.length; offset += NEWS_UPLOAD_BATCH_SIZE) {
+        const batch = filesToUpload.slice(offset, offset + NEWS_UPLOAD_BATCH_SIZE);
+        const first = offset + 1;
+        const last = offset + batch.length;
+        setUploadProgress(`Uploading ${first === last ? first : `${first}–${last}`} of ${filesToUpload.length}…`);
+        results.push(...await Promise.all(batch.map(file => uploadToBucket(file, postClubId))));
+      }
+      // Preserve cover, gallery and document order even when uploads finish out of order.
+      const imageUrl = imageFile ? results.shift()?.url ?? null : existingImageUrl;
+      const attachments: NewsAttachment[] = items.map((item, index) => ({
+        ...results[index],
+        kind: item.kind,
+        name: item.file.name,
+        anchor: body.includes(attachmentToken(item.id)) ? item.id : null,
+      }));
 
-      submissionStarted.current = true;
+      setUploadProgress("");
       // Editing writes the same post in place instead of publishing a new one.
       if (editPost) {
-        await saveClubNewsPostEdit(editPost, {
+        submissionStarted.current = true;
+        await withPublishDeadline(() => saveClubNewsPostEdit(editPost, {
           title: title.trim().slice(0, TITLE_MAX),
           content: body,
           imageUrl,
@@ -439,15 +500,17 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           isImportant: important,
           sendPush: false,
           attachments: [...existingAttachments, ...attachments],
-        });
+        }), NEWS_WRITE_TIMEOUT_MS, "The save took too long.");
         return editPost.id;
       }
 
       // Capture the routing decision so post-publish Supabase-only steps can
       // be skipped when the post went to the canister.
       let isIcpBackend = false;
-      const data = await withFeatureBackend("news", {
+      const data = await withPublishDeadline(signal => withFeatureBackend("news", {
         supabase: async () => {
+          if (signal.aborted) throw new Error("The publish request expired.");
+          submissionStarted.current = true;
           const { data, error } = await supabase
             .from("club_news")
             .insert({
@@ -469,6 +532,8 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           return data;
         },
         icp: async (ctx) => {
+          if (signal.aborted) throw new Error("The publish request expired.");
+          submissionStarted.current = true;
           isIcpBackend = true;
           // The canister news post carries the full Supabase shape —
           // header image, team targeting, importance and attachments.
@@ -501,33 +566,30 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
           }
           return { id: post.id };
         },
-      }, writeOnce({ clubId: postClubId }));
+      }, writeOnce({ clubId: postClubId })), NEWS_WRITE_TIMEOUT_MS, "The publish took too long. Please try again.");
 
-      // Notification fan-out and the chat share are Supabase-only (the
-      // notification canister handles ICP fan-out separately); skip them when
-      // the post went to the canister to avoid Supabase RPCs on canister ids.
-      if (isIcpBackend) return data.id;
-
-      // notify_club_news resolves club, team, mini-league and competition
-      // audiences server-side from the stored post targets.
-      try {
-        const { error } = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
-        if (error) console.warn("[ClubNews] notify failed", error.message);
-      } catch (error) {
-        console.warn("[ClubNews] notify failed", error);
-      }
-
-      // Share the post in the relevant chat: club chat for whole-club news,
-      // each targeted team's chat for team-specific news. Idempotent server
-      // side, and a failure here must never lose the published post.
-      if (audience === "club" || audience === "teams") try {
-        const { error: chatErr } = await supabase.functions.invoke(
-          "auto-post-news-to-chat",
-          { body: { newsId: data.id } },
-        );
-        if (chatErr) console.warn("[ClubNews] chat post failed", chatErr.message);
-      } catch (chatErr) {
-        console.warn("[ClubNews] chat post failed", chatErr);
+      // The post is saved. Supabase-only notifications and chat sharing
+      // run independently of the confirmation screen and of each other.
+      if (!isIcpBackend) {
+        void (async () => {
+          try {
+            const { error } = await supabase.rpc("notify_club_news", { _news_id: data.id, _send_push: sendPush });
+            if (error) console.warn("[ClubNews] notify failed", error.message);
+          } catch (error) {
+            console.warn("[ClubNews] notify failed", error);
+          }
+        })();
+        if (audience === "club" || audience === "teams") void (async () => {
+          try {
+            const { error } = await supabase.functions.invoke(
+              "auto-post-news-to-chat",
+              { body: { newsId: data.id } },
+            );
+            if (error) console.warn("[ClubNews] chat post failed", error.message);
+          } catch (error) {
+            console.warn("[ClubNews] chat post failed", error);
+          }
+        })();
       }
 
       return data.id;
@@ -553,7 +615,10 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
         setPublishError(error instanceof Error ? error.message : "Couldn’t prepare this post. Please try again.");
       }
     },
-    onSettled: () => { publishing.current = false; },
+    onSettled: () => {
+      publishing.current = false;
+      setUploadProgress("");
+    },
   });
 
 
@@ -784,11 +849,6 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                 <span>Mark as important</span>
                 <Switch checked={important} disabled={publish.isPending} onCheckedChange={setImportant} aria-label="Mark as important" />
               </label>
-              {publishError && <div className="rounded-lg bg-destructive/10 p-3">
-                <p role="alert" className="text-sm text-destructive">{publishError}</p>
-                {attachmentCount > 0 && !outcomeUnknown && <Button type="button" variant="link" className="px-0" onClick={() => setStep("attachments")}>Edit attachments</Button>}
-              </div>}
-              {outcomeUnknown && !publishError && <p role="status" className="text-sm">Check Club news for the result of the previous attempt.</p>}
               <article aria-label="Post preview" className="space-y-3 overflow-hidden rounded-xl border p-3">
                 {cover && <SecureImage src={cover} alt="Post cover" className="aspect-video w-full rounded-lg object-cover" />}
                 <h3 className="break-words text-xl font-semibold">{title.trim()}</h3>
@@ -818,13 +878,20 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
             {(step === "attachments" || step === "add") && <Button type="button" className={actionClass}
               onClick={() => setStep(step === "add" && attachmentCount ? "attachments" : "write")}>Done</Button>}
             {step === "audience" && <Button type="button" className={actionClass} disabled={!audienceReady} onClick={() => setStep("review")}>Apply audience</Button>}
+            {step === "review" && publishError && <div className="min-w-0 self-center rounded-lg bg-destructive/10 p-3 sm:mr-auto">
+              <p role="alert" className="break-words text-sm text-destructive">{publishError}</p>
+              {attachmentCount > 0 && !outcomeUnknown && <Button type="button" variant="link" className="px-0" onClick={() => setStep("attachments")}>Edit attachments</Button>}
+            </div>}
+            {step === "review" && outcomeUnknown && !publishError && (
+              <p role="status" className="self-center text-sm sm:mr-auto">Check Club news for the result of the previous attempt.</p>
+            )}
             {step === "review" && (outcomeUnknown ? (
               <Button type="button" className={actionClass} onClick={() => { keepDraft(); navigate("/news"); }}>Check Club news</Button>
             ) : (
               <Button type="button" className={actionClass} disabled={publish.isPending || !title.trim()}
                 onClick={audienceReady ? submit : manageAudience}>
                 {publish.isPending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
-                {!audienceReady ? "Choose audience" : publish.isPending ? (editPost ? "Saving…" : "Publishing…") : editPost ? "Save changes" : "Publish"}
+                {!audienceReady ? "Choose audience" : publish.isPending ? (uploadProgress || (editPost ? "Saving…" : "Publishing…")) : editPost ? "Save changes" : "Publish"}
               </Button>
             ))}
             {step === "leave" && <>
