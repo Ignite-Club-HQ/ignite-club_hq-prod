@@ -3,38 +3,49 @@ import { ExternalLink, FileText } from "lucide-react";
 import { formatFileSize, type NewsAttachment } from "@/features/news/newsAttachments";
 import { SecureImage } from "@/components/SecureImage";
 import { FullscreenImageViewer } from "@/components/chat/FullscreenImageViewer";
-import { presentFileAction } from "@/lib/safeOpenFile";
+import { guessMimeFromName, presentFileAction } from "@/lib/safeOpenFile";
+import NewsPdfPreview from "./NewsPdfPreview";
+
+export function NewsImageButton({ url, alt, className }: { url: string; alt: string; className: string }) {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="block w-full text-left" aria-label={`View ${alt}`} onClick={() => setIsOpen(true)}>
+        <SecureImage src={url} alt={alt} className={className} />
+      </button>
+      {isOpen && <FullscreenImageViewer src={url} alt={alt} onClose={() => setIsOpen(false)} />}
+    </>
+  );
+}
 
 export function NewsAttachmentItem({ attachment }: { attachment: NewsAttachment }) {
-  const [showImage, setShowImage] = useState(false);
+  const [showPdf, setShowPdf] = useState(false);
   const { url, name, kind, mimeType, size } = attachment;
+  const isPdf = mimeType?.split(";")[0].trim().toLowerCase() === "application/pdf" || guessMimeFromName(name) === "application/pdf";
 
-  if (kind === "image") {
-    return (
-      <>
-        <button type="button" className="block w-full text-left" aria-label={`View ${name}`} onClick={() => setShowImage(true)}>
-          <SecureImage src={url} alt={name} className="w-full rounded-lg border object-cover" />
-        </button>
-        {showImage && <FullscreenImageViewer src={url} alt={name} onClose={() => setShowImage(false)} />}
-      </>
-    );
-  }
+  if (kind === "image") return <NewsImageButton url={url} alt={name} className="w-full rounded-lg border object-cover" />;
 
   const sizeLabel = formatFileSize(size);
   return (
-    <button
-      type="button"
-      aria-label={`Open ${name}`}
-      className="flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/40"
-      onClick={() => { void presentFileAction("open", url, { fileName: name, mimeType: mimeType ?? undefined }); }}
-    >
-      <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium">{name}</span>
-        {sizeLabel && <span className="block text-xs text-muted-foreground">{sizeLabel}</span>}
-      </span>
-      <ExternalLink className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-    </button>
+    <>
+      <button
+        type="button"
+        aria-label={`Open ${name}`}
+        className="flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors hover:bg-muted/40"
+        onClick={() => {
+          if (isPdf) setShowPdf(true);
+          else void presentFileAction("open", url, { fileName: name, mimeType: mimeType ?? undefined });
+        }}
+      >
+        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium">{name}</span>
+          {sizeLabel && <span className="block text-xs text-muted-foreground">{sizeLabel}</span>}
+        </span>
+        <ExternalLink className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
+      {showPdf && <NewsPdfPreview key={url} url={url} name={name} onClose={() => setShowPdf(false)} />}
+    </>
   );
 }
 

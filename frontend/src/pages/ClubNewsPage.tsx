@@ -13,10 +13,11 @@ import { dropPendingClubNews, pendingClubNewsPath, usePendingClubNews } from "@/
 import PendingClubNewsArticle from "@/components/news/PendingClubNewsArticle";
 import {
   useClubNewsFeed,
-  useClubTeamsForNews,
   useNewsPublishableClubs,
-  useTeamNamesByIds,
 } from "@/features/news/useClubNews";
+import NewsAudienceTags from "@/components/news/NewsAudienceTags";
+import { getNewsAudienceTags, getPendingNewsAudienceTags } from "@/features/news/newsAudienceTags";
+import { useNewsAudienceNames } from "@/features/news/useNewsAudienceNames";
 import ClubNewsComposer from "@/components/news/ClubNewsComposer";
 import { SecureImage } from "@/components/SecureImage";
 
@@ -29,18 +30,7 @@ export default function ClubNewsPage() {
   const { activeClubFilter } = useClubTheme();
   const { data: posts = [], isLoading } = useClubNewsFeed(activeClubFilter);
   const { data: publishableClubs = [] } = useNewsPublishableClubs();
-  const { data: teams = [] } = useClubTeamsForNews(activeClubFilter ?? null);
-  const targetIds = useMemo(
-    () => posts.flatMap((p) => p.target_team_ids || []),
-    [posts],
-  );
-  const { data: targetTeams = [] } = useTeamNamesByIds(targetIds);
-  const teamNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    teams.forEach((t) => map.set(t.id, t.name));
-    targetTeams.forEach((t) => map.set(t.id, t.name));
-    return map;
-  }, [teams, targetTeams]);
+  const { teams, competitions } = useNewsAudienceNames(posts);
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [recoveryId, setRecoveryId] = useState<string>();
@@ -106,6 +96,7 @@ export default function ClubNewsPage() {
             >
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-2 text-sm font-semibold">{post.draft.title}</p>
+                <NewsAudienceTags tags={getPendingNewsAudienceTags(post)} />
                 <p className="text-xs text-muted-foreground">{post.status === "failed" ? (post.postId ? "Attachments need attention" : "Draft needs attention") : post.status === "unconfirmed" ? (post.postId ? "Attachment update unconfirmed" : "Publication unconfirmed") : post.message}</p>
               </div>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -162,21 +153,8 @@ export default function ClubNewsPage() {
                       Important
                     </Badge>
                   )}
-                  {(() => {
-                    const ids = post.target_team_ids || [];
-                    if (ids.length === 0) return null;
-                    const names = ids
-                      .map((id) => teamNameMap.get(id))
-                      .filter(Boolean) as string[];
-                    if (names.length === 0) return null;
-                    return (
-                      <Badge variant="secondary" className="h-4 max-w-[60%] truncate px-1.5 text-[10px]">
-                        {names.join(", ")}
-                      </Badge>
-                    );
-                  })()}
-
                 </div>
+                <NewsAudienceTags tags={getNewsAudienceTags(post, teams, competitions)} />
               </div>
               <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
             </Card>

@@ -1,4 +1,7 @@
 import { useNavigate } from "react-router-dom";
+import NewsAudienceTags from "@/components/news/NewsAudienceTags";
+import { getNewsAudienceTags, getPendingNewsAudienceTags } from "@/features/news/newsAudienceTags";
+import { useNewsAudienceNames } from "@/features/news/useNewsAudienceNames";
 import { SecureImage } from "@/components/SecureImage";
 import { format, parseISO } from "date-fns";
 import { ChevronRight, Newspaper } from "lucide-react";
@@ -24,6 +27,7 @@ export default function ClubNewsSection() {
   const { user } = useAuth();
   const pendingPosts = usePendingClubNews(user?.id);
   const latest = posts[0];
+  const { teams, competitions } = useNewsAudienceNames(posts);
   const pending = pendingPosts.find(post => (!activeClubFilter || post.draft.clubId === activeClubFilter)
     && (post.status === "publishing" || (post.status !== "published" && post.postId === latest?.id && !!post.postId)));
   if (!latest && !pending && !canPublish) return null;
@@ -45,6 +49,7 @@ export default function ClubNewsSection() {
   }
 
   const title = pending?.draft.title ?? latest?.title;
+  const audienceTags = pending ? getPendingNewsAudienceTags(pending) : latest ? getNewsAudienceTags(latest, teams, competitions) : [];
   const preview = stripAttachmentTokens(pending?.draft.content ?? latest?.content ?? "").replace(/\s+/g, " ").trim();
   const status = pending?.message || (latest && newsMediaUploading(latest.content, latest.published_at) ? "Attachments uploading…" : null);
   return (
@@ -76,6 +81,7 @@ export default function ClubNewsSection() {
           {preview && (
             <p className="mt-0.5 line-clamp-2 text-[13px] leading-snug text-muted-foreground">{preview}</p>
           )}
+          {audienceTags.length > 0 && <div className="mt-1"><NewsAudienceTags tags={audienceTags} /></div>}
           <p className="mt-1 text-[11px] font-medium text-muted-foreground">
             {status ?? (latest ? format(parseISO(latest.published_at), "d MMM yyyy") : null)}
             {(pending?.draft.important ?? latest?.is_important) && <span className="ml-2 text-destructive">Important</span>}

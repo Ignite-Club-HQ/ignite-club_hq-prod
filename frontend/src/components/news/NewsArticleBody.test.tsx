@@ -2,9 +2,20 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { attachmentToken, type NewsAttachment } from "@/features/news/newsAttachments";
 import NewsArticleBody from "./NewsArticleBody";
+import { NewsImageButton } from "./NewsAttachments";
 
 const present = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/lib/safeOpenFile", () => ({ presentFileAction: present }));
+vi.mock("@/lib/safeOpenFile", () => ({
+  presentFileAction: present,
+  guessMimeFromName: (name: string) => name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream",
+}));
+vi.mock("./NewsPdfPreview", () => ({
+  default: ({ url, name, onClose }: { url: string; name: string; onClose: () => void }) => (
+    <div role="dialog" aria-label={name} data-pdf-url={url}>
+      <button type="button" onClick={onClose}>Close PDF</button>
+    </div>
+  ),
+}));
 vi.mock("@/components/SecureImage", () => ({
   SecureImage: ({ src, alt }: { src: string; alt: string }) => <img src={src} alt={alt} />,
 }));
@@ -31,15 +42,31 @@ describe("Club News attachment opening", () => {
     expect(screen.getByRole("img", { name: "Full image" })).toHaveAttribute("src", local.url);
   });
 
-  it("hands published and still-uploading documents to the shared file opener from the tap", () => {
+  it("opens the cover in the same viewer as gallery images", () => {
+    render(<NewsImageButton url="https://example.test/cover.jpg" alt="Post cover" className="rounded-lg" />);
+    fireEvent.click(screen.getByRole("button", { name: "View Post cover" }));
+    expect(screen.getByRole("img", { name: "Full image" })).toHaveAttribute("src", "https://example.test/cover.jpg");
+  });
+
+  it("previews published and uploading PDFs inside Ignite", () => {
     present.mockClear();
     const embedded: NewsAttachment = { kind: "file", name: "Club rules.pdf", url: "https://example.test/file", mimeType: "application/pdf", anchor: "file-1" };
-    const local: NewsAttachment = { kind: "file", name: "Itinerary.pdf", url: "blob:https://example.test/file", mimeType: "application/pdf" };
+    const local: NewsAttachment = { kind: "file", name: "Itinerary.PDF", url: "blob:https://example.test/file" };
     render(<NewsArticleBody content={attachmentToken("file-1")} attachments={[embedded, local]} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Open Club rules.pdf" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open Itinerary.pdf" }));
-    expect(present).toHaveBeenNthCalledWith(1, "open", embedded.url, { fileName: embedded.name, mimeType: embedded.mimeType });
-    expect(present).toHaveBeenNthCalledWith(2, "open", local.url, { fileName: local.name, mimeType: local.mimeType });
+    expect(screen.getByRole("dialog", { name: "Club rules.pdf" })).toHaveAttribute("data-pdf-url", embedded.url);
+    fireEvent.click(screen.getByRole("button", { name: "Close PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Itinerary.PDF" }));
+    expect(screen.getByRole("dialog", { name: "Itinerary.PDF" })).toHaveAttribute("data-pdf-url", local.url);
+    expect(present).not.toHaveBeenCalled();
+  });
+
+  it("uses the document opener for other file formats", () => {
+    present.mockClear();
+    const document: NewsAttachment = { kind: "file", name: "Sign-up.docx", url: "https://example.test/word" };
+    render(<NewsArticleBody content="" attachments={[document]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Sign-up.docx" }));
+    expect(present).toHaveBeenCalledWith("open", document.url, { fileName: document.name, mimeType: undefined });
   });
 });
