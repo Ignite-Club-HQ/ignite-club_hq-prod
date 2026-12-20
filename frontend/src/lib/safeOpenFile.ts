@@ -115,8 +115,27 @@ async function performFileAction(
         });
       } } });
     } else {
+      // Decrypted object URLs often have no MIME type. Rewrap a PDF for the
+      // browser viewer, and download other local documents with their names.
+      if (resolvedUrl.startsWith("blob:") && documentType !== "application/pdf") {
+        tab?.close();
+        const { downloadResolvedFile } = await import("./downloadStoredFile");
+        await downloadResolvedFile(resolvedUrl, displayName, documentType || undefined);
+        return;
+      }
       if (!tab) throw new Error("Your browser blocked the file window. Allow pop-ups for Ignite and try Open again.");
       try {
+        if (resolvedUrl.startsWith("blob:")) {
+          const response = await fetch(resolvedUrl);
+          if (!response.ok) throw fileFetchError(response.status);
+          const bytes = await response.blob();
+          if (!bytes.size) throw new DocumentFileError("This file is empty. Ask the organiser to upload it again.");
+          const pdfUrl = URL.createObjectURL(bytes.slice(0, bytes.size, "application/pdf"));
+          tab.opener = null;
+          tab.location.href = pdfUrl;
+          setTimeout(() => URL.revokeObjectURL(pdfUrl), 120_000);
+          return;
+        }
         const response = await fetch(resolvedUrl, { headers: { Range: "bytes=0-0" } });
         if (!response.ok) throw fileFetchError(response.status);
         await response.body?.cancel();
