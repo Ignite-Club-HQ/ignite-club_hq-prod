@@ -134,6 +134,37 @@ describe("Club News composer editing", () => {
     expect(screen.getByText("plan.pdf")).toBeInTheDocument();
   });
 
+  it.each([
+    ["Replace cover photo", savedPost],
+    ["Add cover photo", { ...savedPost, image_url: null }],
+  ] as const)("opens the matching pickers with cover action %s", (coverAction, post) => {
+    setup(post);
+    fireEvent.click(screen.getByRole("button", { name: /^Attachments/ }));
+
+    const pickCover = vi.fn();
+    const pickPhotos = vi.fn();
+    const pickFiles = vi.fn();
+    document.querySelector<HTMLInputElement>('input[type="file"][accept="image/*"]:not([multiple])')!.click = pickCover;
+    document.querySelector<HTMLInputElement>('input[type="file"][accept="image/*"][multiple]')!.click = pickPhotos;
+    document.querySelector<HTMLInputElement>('input[type="file"][multiple]:not([accept])')!.click = pickFiles;
+
+    expect(screen.queryByRole("button", { name: "Add more" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: coverAction }));
+    expect(pickCover).toHaveBeenCalledTimes(1);
+    expect(pickPhotos).not.toHaveBeenCalled();
+    expect(pickFiles).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add photos" }));
+    expect(pickCover).toHaveBeenCalledTimes(1);
+    expect(pickPhotos).toHaveBeenCalledTimes(1);
+    expect(pickFiles).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    expect(pickCover).toHaveBeenCalledTimes(1);
+    expect(pickPhotos).toHaveBeenCalledTimes(1);
+    expect(pickFiles).toHaveBeenCalledTimes(1);
+  });
+
   it("does not re-notify people who have already seen the post", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
