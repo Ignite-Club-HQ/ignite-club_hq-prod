@@ -6,28 +6,17 @@ import { appSettingSourceKey } from "@/live/appSettingSource";
 
 const QUERY_KEY = ["app-setting", "chat_recap_enabled"] as const;
 
-/**
- * App-admin master kill-switch for the AI Chat Recap feature.
- *
- * Reads the `chat_recap_enabled` row from `public.app_settings` and subscribes
- * to realtime changes so toggles in /admin/settings propagate to active
- * sessions within ~1s.
- *
- * Defaults to ENABLED when the row is missing or the fetch fails, so a
- * transient error never turns the feature off unexpectedly.
- */
+/** Email-account rollout setting. ICP recaps are paused in the canister and UI. */
 export function useChatRecapGloballyEnabled(): boolean {
   const queryClient = useQueryClient();
   const source = appSettingSourceKey();
+  const isIcp = resolveAuthBackend() === "icp";
 
   const { data } = useQuery({
     queryKey: [...QUERY_KEY, source],
+    enabled: !isIcp,
     queryFn: async () => {
-      if (resolveAuthBackend() === "icp") {
-        const { readLiveAppConfig } = await import("@/live/appConfig");
-        const { decodeAppSettingBool } = await import("@/live/features/appSettings");
-        return decodeAppSettingBool(await readLiveAppConfig("chat_recap_enabled"), true);
-      }
+      if (resolveAuthBackend() === "icp") return false;
       const { data: row } = await supabase
         .from("app_settings")
         .select("value")
@@ -42,8 +31,7 @@ export function useChatRecapGloballyEnabled(): boolean {
   });
 
   useEffect(() => {
-    // Realtime is Supabase-only; II users rely on the query's staleTime.
-    if (resolveAuthBackend() === "icp") return;
+    if (isIcp) return;
     // Unique channel name per hook instance: multiple components mount this
     // hook, and reusing one channel name makes the second `.on()` land after
     // the shared channel already subscribed, which throws.
@@ -70,8 +58,7 @@ export function useChatRecapGloballyEnabled(): boolean {
         /* ignore */
       }
     };
-  }, [queryClient, source]);
+  }, [isIcp, queryClient, source]);
 
-
-  return data !== false;
+  return !isIcp && data !== false;
 }

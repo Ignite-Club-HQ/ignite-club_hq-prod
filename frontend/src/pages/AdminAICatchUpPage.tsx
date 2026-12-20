@@ -160,8 +160,8 @@ function IcpAdminAICatchUpPage() {
             AI Chat Recap Rollout
           </CardTitle>
           <CardDescription>
-            Global rollout flag for AI Chat Recap on the Internet Computer backend. Per-club
-            enablement and member opt-out remain available from each club's own settings.
+            Chat Recap is paused for Internet Identity accounts. The controls below update
+            saved rollout preferences. They do not make summaries available during the pause.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
