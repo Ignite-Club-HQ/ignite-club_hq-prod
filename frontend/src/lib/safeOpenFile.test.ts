@@ -372,3 +372,37 @@ describe("safeOpenFile — encrypted spreadsheets", () => {
     expect(safeOpenUrlMock).not.toHaveBeenCalled();
   });
 });
+
+describe("safeOpenFile — web object URLs", () => {
+  it("opens an untyped decrypted PDF as a PDF, using the tab reserved at the tap", async () => {
+    capacitorMock.isNativePlatform.mockReturnValue(false);
+    const local = "blob:https://example.test/decrypted";
+    const preview = "blob:https://example.test/pdf";
+    const tab = { opener: window, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
+    const makeUrl = vi.fn(() => preview);
+    const revokeUrl = vi.fn();
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = makeUrl;
+      static revokeObjectURL = revokeUrl;
+    });
+    vi.useFakeTimers();
+    try {
+      resolveSignedUrlMock.mockResolvedValueOnce(local);
+      fetchMock.mockResolvedValueOnce(okResponse(""));
+      const opening = safeOpenFile(RAW_PRIVATE, { fileName: "Club rules.pdf" });
+      expect(open).toHaveBeenCalledWith("", "_blank");
+      await opening;
+      expect(fetchMock).toHaveBeenCalledWith(local);
+      expect(makeUrl).toHaveBeenCalledWith(expect.objectContaining({ type: "application/pdf" }));
+      expect(tab.location.href).toBe(preview);
+      expect(tab.opener).toBeNull();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(revokeUrl).toHaveBeenCalledWith(preview);
+    } finally {
+      vi.useRealTimers();
+      open.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
