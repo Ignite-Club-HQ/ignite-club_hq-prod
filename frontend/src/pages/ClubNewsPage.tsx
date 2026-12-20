@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { ArrowLeft, ChevronRight, Newspaper, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,9 @@ import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClubTheme } from "@/hooks/useClubTheme";
+import { useAuth } from "@/hooks/useAuth";
+import { dropPendingClubNews, pendingClubNewsPath, usePendingClubNews } from "@/features/news/pendingClubNews";
+import PendingClubNewsArticle from "@/components/news/PendingClubNewsArticle";
 import {
   useClubNewsFeed,
   useClubTeamsForNews,
@@ -19,6 +23,9 @@ import { SecureImage } from "@/components/SecureImage";
 /** Club News archive — newest first. */
 export default function ClubNewsPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const { activeClubFilter } = useClubTheme();
   const { data: posts = [], isLoading } = useClubNewsFeed(activeClubFilter);
   const { data: publishableClubs = [] } = useNewsPublishableClubs();
@@ -36,8 +43,41 @@ export default function ClubNewsPage() {
   }, [teams, targetTeams]);
 
   const [composerOpen, setComposerOpen] = useState(false);
+  const [recoveryId, setRecoveryId] = useState<string>();
+  const pendingPosts = usePendingClubNews(user?.id);
+  const selectedPending = pendingPosts.find(post => post.id === searchParams.get("publishing"));
+  const recovery = pendingPosts.find(post => post.id === recoveryId && post.status === "failed");
+  const publishedIds = useMemo(() => new Set(posts.map(post => post.id)), [posts]);
+  const visiblePending = pendingPosts.filter(post => (!post.postId || !publishedIds.has(post.postId))
+    && (!activeClubFilter || post.draft.clubId === activeClubFilter));
+
+  useEffect(() => {
+    if (!user?.id) return;
+    for (const post of pendingPosts) {
+      if (post.id !== selectedPending?.id && post.postId && publishedIds.has(post.postId)) {
+        dropPendingClubNews(queryClient, user.id, post.id);
+      }
+    }
+  }, [pendingPosts, publishedIds, queryClient, selectedPending?.id, user?.id]);
 
   const canPublish = publishableClubs.length > 0;
+
+  if (selectedPending) return (
+    <PendingClubNewsArticle
+      key={selectedPending.id}
+      post={selectedPending}
+      onBack={() => navigate("/news", { replace: true })}
+      onEdit={() => {
+        setRecoveryId(selectedPending.id);
+        setComposerOpen(true);
+        navigate("/news", { replace: true });
+      }}
+      onViewPublished={newsId => {
+        if (user?.id) dropPendingClubNews(queryClient, user.id, selectedPending.id);
+        navigate(`/news/${newsId}`, { replace: true });
+      }}
+    />
+  );
 
   return (
     <div className="container mx-auto max-w-2xl space-y-4 px-4 py-4">
@@ -53,13 +93,32 @@ export default function ClubNewsPage() {
         )}
       </div>
 
+      {visiblePending.length > 0 && (
+        <div className="space-y-3" aria-label="Your recent publishing activity">
+          {visiblePending.map(post => (
+            <button
+              key={post.id}
+              type="button"
+              onClick={() => navigate(pendingClubNewsPath(post.id))}
+              className="flex w-full items-center gap-3 rounded-lg border bg-card p-3 text-left hover:bg-accent/50"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="line-clamp-2 text-sm font-semibold">{post.draft.title}</p>
+                <p className="text-xs text-muted-foreground">{post.status === "failed" ? "Draft needs attention" : post.status === "unconfirmed" ? "Publication unconfirmed" : post.message}</p>
+              </div>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </button>
+          ))}
+        </div>
+      )}
+
       {isLoading ? (
         <div className="space-y-3">
           {[0, 1, 2].map((i) => (
             <Skeleton key={i} className="h-20 w-full rounded-lg" />
           ))}
         </div>
-      ) : posts.length === 0 ? (
+      ) : posts.length === 0 && visiblePending.length === 0 ? (
         <Card className="flex flex-col items-center gap-2 p-8 text-center">
           <Newspaper className="h-6 w-6 text-muted-foreground" />
           <p className="text-sm font-medium">No club news yet</p>
@@ -125,8 +184,12 @@ export default function ClubNewsPage() {
 
       <ClubNewsComposer
         open={composerOpen}
-        onOpenChange={setComposerOpen}
+        onOpenChange={open => {
+          setComposerOpen(open);
+          if (!open) setRecoveryId(undefined);
+        }}
         defaultClubId={activeClubFilter}
+        recovery={recovery}
       />
     </div>
   );

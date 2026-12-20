@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { useState } from "react";
+import { MemoryRouter, useNavigate, useSearchParams } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -53,6 +54,8 @@ vi.mock("@/lib/pickedFiles", () => ({
 }));
 
 import ClubNewsComposer from "./ClubNewsComposer";
+import PendingClubNewsArticle from "./PendingClubNewsArticle";
+import { usePendingClubNews, type PendingClubNews } from "@/features/news/pendingClubNews";
 import type { ClubNewsRow } from "@/features/news/useClubNews";
 
 const savedPost: ClubNewsRow = {
@@ -74,9 +77,30 @@ const savedPost: ClubNewsRow = {
 function setup(editPost: ClubNewsRow | null = savedPost) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onOpenChange = vi.fn();
+  function PublishingFlow() {
+    const [open, setOpen] = useState(true);
+    const [recovery, setRecovery] = useState<PendingClubNews>();
+    const [params] = useSearchParams();
+    const navigate = useNavigate();
+    const pending = usePendingClubNews("editor").find(post => post.id === params.get("publishing"));
+    if (pending) return <PendingClubNewsArticle
+      post={pending}
+      onBack={() => navigate("/news")}
+      onEdit={() => {
+        setRecovery(pending);
+        setOpen(true);
+        navigate("/news");
+      }}
+      onViewPublished={() => {}}
+    />;
+    return <ClubNewsComposer open={open} defaultClubId="club-1" editPost={editPost} recovery={recovery} onOpenChange={next => {
+      onOpenChange(next);
+      setOpen(next);
+    }} />;
+  }
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter><ClubNewsComposer open defaultClubId="club-1" editPost={editPost} onOpenChange={onOpenChange} /></MemoryRouter>
+      <MemoryRouter><PublishingFlow /></MemoryRouter>
     </QueryClientProvider>,
   );
   return { onOpenChange };
@@ -221,6 +245,10 @@ describe("Club News composer editing", () => {
     expect(mocks.upload).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    const optimisticArticle = await screen.findByRole("article", { name: "Club News article" });
+    expect(optimisticArticle).toHaveTextContent("Training update");
+    expect(await screen.findByAltText("first.jpg")).toBeInTheDocument();
+    expect(screen.queryByText("News published")).not.toBeInTheDocument();
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
     expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: preparedPhoto }));
     expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: otherPhoto }));
@@ -253,12 +281,18 @@ describe("Club News composer editing", () => {
     try {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-      expect(screen.getByRole("button", { name: "Uploading 1 of 1…" })).toBeDisabled();
+      expect(screen.getByRole("status")).toHaveTextContent("Uploading 1 of 1…");
+      expect(screen.getByRole("article", { name: "Club News article" })).toHaveTextContent("Training update");
+      expect(screen.getByRole("button", { name: "Back to Club News" })).toBeEnabled();
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(screen.getByRole("alert")).toHaveTextContent("training.jpg: The upload took too long");
-      expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
       expect(screen.getByAltText("Post cover")).toBeInTheDocument();
       expect(mocks.create).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Edit draft" }));
+      expect(screen.getByDisplayValue("Training update")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+      expect(screen.getByAltText("Post cover")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -274,7 +308,7 @@ describe("Club News composer editing", () => {
     try {
       await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(45_001); });
-      expect(screen.getByRole("button", { name: "Check Club news" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Check Club News" })).toBeEnabled();
       expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
       expect(mocks.create).toHaveBeenCalledOnce();
     } finally {
@@ -288,7 +322,7 @@ describe("Club News composer editing", () => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
-    expect(await screen.findByRole("button", { name: "Check Club news" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Check Club News" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledTimes(1);
   });
