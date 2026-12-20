@@ -1,12 +1,15 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   create: vi.fn(),
   notify: vi.fn(),
+  share: vi.fn(),
+  upload: vi.fn(),
+  compress: vi.fn(),
   toast: vi.fn(),
   targets: {
     competitions: [] as Array<{ id: string; name: string }>,
@@ -23,7 +26,7 @@ vi.mock("@/features/news/useNewsAudienceTargets", () => ({
   useNewsAudienceTargets: () => ({ data: mocks.targets }),
 }));
 vi.mock("@/live/mediaUpload", () => ({
-  tryUploadMediaToBlobStore: vi.fn(),
+  tryUploadMediaToBlobStore: mocks.upload,
   isIcpMediaUploadUnavailable: () => false,
 }));
 vi.mock("@/live/features/club", () => ({ setLiveNewsPostTarget: vi.fn() }));
@@ -37,11 +40,16 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: () => ({ insert: mocks.create }),
     rpc: mocks.notify,
-    functions: { invoke: async () => ({ error: null }) },
+    functions: { invoke: mocks.share },
   },
 }));
 vi.mock("@/components/SecureImage", () => ({
   SecureImage: ({ src }: { src: string }) => <img src={src} alt="" />,
+}));
+
+vi.mock("@/lib/imageCompression", () => ({ compressImage: mocks.compress }));
+vi.mock("@/lib/pickedFiles", () => ({
+  materializePickedFiles: async (files: File[]) => files,
 }));
 
 import ClubNewsComposer from "./ClubNewsComposer";
@@ -75,10 +83,15 @@ function setup(editPost: ClubNewsRow | null = savedPost) {
 }
 
 describe("Club News composer editing", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.create.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: "new-post" }, error: null }) }) });
     mocks.notify.mockResolvedValue({ error: null });
+    mocks.share.mockResolvedValue({ error: null });
+    mocks.upload.mockResolvedValue({ url: "https://files.test/cover.jpg" });
+    mocks.compress.mockImplementation(async (file: File) => ({ file }));
     mocks.targets.competitions = [];
     mocks.targets.miniLeagues = [];
   });
@@ -168,6 +181,105 @@ describe("Club News composer editing", () => {
       title: "Training update", target_team_ids: ["lions"],
     }));
     expect(mocks.notify).toHaveBeenCalledWith("notify_club_news", { _news_id: "new-post", _send_push: false });
+  });
+
+  it("confirms a saved post while chat sharing and notifications are still pending", async () => {
+    mocks.notify.mockReturnValueOnce(new Promise(() => {}));
+    mocks.share.mockReturnValueOnce(new Promise(() => {}));
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+
+    expect(await screen.findByText("News published")).toBeInTheDocument();
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    expect(mocks.share).toHaveBeenCalledOnce();
+  });
+
+  it("prepares large photos locally and uploads two attachments together in display order", async () => {
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:training-photo";
+      static revokeObjectURL = () => {};
+    });
+    const largePhoto = new File([new Uint8Array(700_000)], "first.jpg", { type: "image/jpeg" });
+    const otherPhoto = new File(["photo"], "second.jpg", { type: "image/jpeg" });
+    const preparedPhoto = new File(["smaller"], "first.jpg", { type: "image/jpeg" });
+    mocks.compress.mockResolvedValueOnce({ file: preparedPhoto });
+    let finishFirst!: (result: { url: string }) => void;
+    const firstUpload = new Promise<{ url: string }>(resolve => { finishFirst = resolve; });
+    mocks.upload.mockImplementation(({ file }: { file: File }) => file === preparedPhoto
+      ? firstUpload
+      : Promise.resolve({ url: "https://files.test/second.jpg" }));
+
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    const input = document.querySelector('input[type="file"][multiple][accept="image/*"]')!;
+    fireEvent.change(input, { target: { files: [largePhoto, otherPhoto] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(mocks.compress).toHaveBeenCalledWith(largePhoto, expect.any(Object)));
+    expect(mocks.upload).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(2));
+    expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: preparedPhoto }));
+    expect(mocks.upload).toHaveBeenCalledWith(expect.objectContaining({ file: otherPhoto }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    await act(async () => { finishFirst({ url: "https://files.test/first.jpg" }); });
+    expect(await screen.findByText("News published")).toBeInTheDocument();
+    expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({
+      attachments: [
+        expect.objectContaining({ name: "first.jpg", size: preparedPhoto.size, url: "https://files.test/first.jpg" }),
+        expect.objectContaining({ name: "second.jpg", url: "https://files.test/second.jpg" }),
+      ],
+    }));
+  });
+
+  it("returns a stalled photo upload to the author with the draft still intact", async () => {
+    mocks.upload.mockReturnValueOnce(new Promise(() => {}));
+    vi.stubGlobal("URL", class extends URL {
+      static createObjectURL = () => "blob:training-photo";
+      static revokeObjectURL = () => {};
+    });
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    const input = document.querySelector('input[type="file"][accept="image/*"]')!;
+    fireEvent.change(input, { target: { files: [new File(["photo"], "training.jpg", { type: "image/jpeg" })] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByAltText("Post cover")).toBeInTheDocument();
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByRole("button", { name: "Uploading 1 of 1…" })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(screen.getByRole("alert")).toHaveTextContent("training.jpg: The upload took too long");
+      expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
+      expect(screen.getByAltText("Post cover")).toBeInTheDocument();
+      expect(mocks.create).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers to check Club news after a stalled write without submitting twice", async () => {
+    mocks.create.mockReturnValueOnce({ select: () => ({ single: () => new Promise(() => {}) }) });
+    setup(null);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_001); });
+      expect(screen.getByRole("button", { name: "Check Club news" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
+      expect(mocks.create).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not offer a repeat publish when the write outcome is unknown", async () => {
