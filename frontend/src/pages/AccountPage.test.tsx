@@ -123,6 +123,19 @@ it.runIf(!supabaseMode)('opens the DEV device panel only after an explicit accou
 });
 
 describe.runIf(!supabaseMode)("AccountPage — ICP erasure", () => {
+  it.each(["opencloud-prod", "opencloud-dev"] as const)("offers a privacy deletion request on %s", environment => {
+    encryption.env = environment;
+    renderPage();
+
+    expect(screen.getByRole("link", { name: "Email a deletion request" })).toHaveAttribute(
+      "href", "mailto:privacy@igniteclubhq.app?subject=Internet%20Identity%20account%20deletion",
+    );
+    expect(screen.queryByRole("button", { name: /^Delete My Account$/ })).not.toBeInTheDocument();
+    expect(icp.erase).not.toHaveBeenCalled();
+    expect(invokeFn).not.toHaveBeenCalled();
+    expect(signOutFn).not.toHaveBeenCalled();
+  });
+
   async function confirmDeletion() {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: /^Delete My Account$/ }));
@@ -157,8 +170,17 @@ describe.runIf(!supabaseMode)("AccountPage — ICP erasure", () => {
 describe.runIf(!supabaseMode)("AccountPage — ICP data export", () => {
   async function clickExport() {
     renderPage();
-    fireEvent.click(screen.getByRole("button", { name: /download my data/i }));
+    fireEvent.click(screen.getByRole("button", { name: /download account data/i }));
   }
+
+  it("describes the limited download and offers a fuller privacy request", () => {
+    renderPage();
+    expect(screen.getByRole("button", { name: "Download account data" })).toBeInTheDocument();
+    expect(screen.queryByText("Download a copy of all your personal data")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "privacy@igniteclubhq.app" })).toHaveAttribute(
+      "href", "mailto:privacy@igniteclubhq.app",
+    );
+  });
 
   it("writes the caller's JSON to a phone file and offers that file for saving", async () => {
     nativeExport.native = true;

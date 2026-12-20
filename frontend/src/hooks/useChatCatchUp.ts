@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { scopeForChat } from "@/live/chatScope";
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
-import { withFeatureBackend } from "@/live/featureRouter";
-import { generateLiveChatRecap } from "@/live/features/messaging";
 
 export type ChatScopeType = "team" | "club" | "group" | "club_admin" | "direct";
 
@@ -241,36 +239,8 @@ export function useChatCatchUp({
       };
 
       const fetchTier = async (hours: number, force: boolean): Promise<{ result: ChatSummaryResult | null; error: string | null }> => {
-        // Internet Identity users: generate_chat_recap runs canister-side via
-        // DFINITY's free on-chain LLM canister — no Supabase call fires.
-        if (isFeatureRoutedToIcp("messaging")) {
-          try {
-            const sinceMs = BigInt(Date.now() - hours * 60 * 60 * 1000);
-            const text = await withFeatureBackend("messaging", {
-              supabase: async () => {
-                throw new Error("unreachable");
-              },
-              icp: (ctx) => generateLiveChatRecap(ctx, scope_id, sinceMs),
-            }, scopeForChat(scope_type, scope_id));
-            // The on-chain LLM returns a plain-text/markdown recap.
-            const lines = String(text).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-            const bullets: string[] = [];
-            let headline = "";
-            for (const line of lines) {
-              const m = line.match(/^(?:[-*•]|\d+\.)\s+(.*)$/);
-              if (m) bullets.push(m[1]);
-              else if (!headline) headline = line.replace(/^#+\s*/, "");
-            }
-            const parsed = {
-              summary: { headline, since_last_visit: { today: bullets, yesterday: [], earlier: [] } },
-              message_count: bullets.length,
-              last_message_id: null,
-              cached: false,
-            } as unknown as ChatSummaryResult;
-            return { result: { ...parsed, lookback_hours: hours }, error: null };
-          } catch (e: any) {
-            return { result: null, error: e?.message ?? "unknown" };
-          }
+        if (resolveAuthBackend() === "icp" || isFeatureRoutedToIcp("messaging")) {
+          return { result: null, error: "Chat Recap is paused for Internet Identity accounts" };
         }
         const lastOpenedMs = getLastOpened(scope_type, scope_id);
         const last_opened_at = lastOpenedMs ? new Date(lastOpenedMs).toISOString() : null;

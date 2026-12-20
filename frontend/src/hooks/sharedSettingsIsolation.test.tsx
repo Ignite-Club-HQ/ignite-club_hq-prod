@@ -26,7 +26,6 @@ beforeEach(() => {
 describe("shared settings never reuse email values in ICP", () => {
   it.each([
     ["virtualisation", useChatVirtualizationEnabled, false, true],
-    ["recap", useChatRecapGloballyEnabled, false, true],
     ["free polling", useFreeClubPollingEnabled, false, true],
     ["message chunk", useChatBasicChunkSize, 25, 80],
   ] as const)("%s reads the new source after switching modes", async (_name, hook, emailValue, icpValue) => {
@@ -41,4 +40,25 @@ describe("shared settings never reuse email values in ICP", () => {
     expect(m.from).not.toHaveBeenCalled(); expect(m.channel).not.toHaveBeenCalled();
     unmount(); client.clear();
   });
+});
+
+it("keeps ICP chat recap paused when switching from an enabled email account", async () => {
+  m.value = true;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result, rerender, unmount } = renderHook(useChatRecapGloballyEnabled, { wrapper });
+  await waitFor(() => expect(m.from).toHaveBeenCalledWith("app_settings"));
+  expect(result.current).toBe(true);
+
+  m.backend = "icp";
+  m.from.mockClear();
+  m.channel.mockClear();
+  rerender();
+
+  expect(result.current).toBe(false);
+  expect(m.read).not.toHaveBeenCalled();
+  expect(m.from).not.toHaveBeenCalled();
+  expect(m.channel).not.toHaveBeenCalled();
+  unmount();
+  client.clear();
 });
