@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
@@ -20,13 +20,14 @@ import {
   deleteClubNewsPost,
   useCanManageNewsPost,
   useClubNewsPost,
-  useClubTeamsForNews,
-  useTeamNamesByIds,
 } from "@/features/news/useClubNews";
 import { NEWS_MEDIA_PENDING_TOKEN, newsMediaUploading, parseNewsAttachments } from "@/features/news/newsAttachments";
 import ClubNewsComposer from "@/components/news/ClubNewsComposer";
 import NewsArticleBody from "@/components/news/NewsArticleBody";
-import { SecureImage } from "@/components/SecureImage";
+import NewsAudienceTags from "@/components/news/NewsAudienceTags";
+import { getNewsAudienceTags } from "@/features/news/newsAudienceTags";
+import { useNewsAudienceNames } from "@/features/news/useNewsAudienceNames";
+import { NewsImageButton } from "@/components/news/NewsAttachments";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
@@ -43,24 +44,8 @@ export default function ClubNewsPostPage() {
   const uploading = !!post && newsMediaUploading(post.content, post.published_at);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const { data: teams = [] } = useClubTeamsForNews(post?.target_team_ids?.length ? post.club_id : null);
-  const { data: targetTeams = [] } = useTeamNamesByIds(post?.target_team_ids, post?.club_id);
-  const teamNameMap = useMemo(() => {
-    const map = new Map<string, string>();
-    teams.forEach((t) => map.set(t.id, t.name));
-    targetTeams.forEach((t) => map.set(t.id, t.name));
-    return map;
-  }, [teams, targetTeams]);
-
-  const audienceLabel = useMemo(() => {
-    if (!post) return null;
-    const ids = post.target_team_ids || [];
-    if (ids.length === 0) return "Sent to the whole club";
-    const names = ids.map((id) => teamNameMap.get(id)).filter(Boolean) as string[];
-    if (names.length === 0) return null;
-    if (names.length === 1) return `Sent to ${names[0]}`;
-    return `Sent to ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  }, [post, teamNameMap]);
+  const { teams, competitions } = useNewsAudienceNames(post ? [post] : []);
+  const audienceTags = post ? getNewsAudienceTags(post, teams, competitions) : [];
 
   const { data: author } = useQuery({
     queryKey: ["club-news-author", post?.author_id],
@@ -154,9 +139,9 @@ export default function ClubNewsPostPage() {
       ) : (
         <article className="space-y-3">
           {post.image_url && (
-            <SecureImage
-              src={post.image_url}
-              alt=""
+            <NewsImageButton
+              url={post.image_url}
+              alt="Post cover"
               className="max-h-64 w-full rounded-lg object-cover"
             />
           )}
@@ -173,7 +158,8 @@ export default function ClubNewsPostPage() {
             </div>
             <h2 className="text-xl font-bold leading-tight">{post.title}</h2>
             {author && <p className="text-xs text-muted-foreground">By {author}</p>}
-            {audienceLabel && <p className="text-xs text-muted-foreground">{audienceLabel}</p>}
+            {audienceTags.length > 0 ? <NewsAudienceTags tags={audienceTags} />
+              : <p className="text-xs text-muted-foreground">Sent to the whole club</p>}
           </div>
           {post.content.includes(NEWS_MEDIA_PENDING_TOKEN) && (
             <p role="status" className="rounded-lg bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
