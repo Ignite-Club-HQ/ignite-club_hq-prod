@@ -8,27 +8,31 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
-import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { requireAccessToken, SessionExpiredError, SESSION_EXPIRED_MESSAGE } from "@/lib/requireAccessToken";
 import { isIcpProviderMounted, isSignedInWithEmail, resolveAuthBackend } from "@/live/authBackendMode";
 import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { Capacitor } from "@capacitor/core";
 import { downloadTextReport } from "@/lib/reportExport";
 
+const PRIVACY_EMAIL = "privacy@igniteclubhq.app";
+const ICP_DELETE_REQUEST = `mailto:${PRIVACY_EMAIL}?subject=Internet%20Identity%20account%20deletion`;
+
 const EncryptionDevicesPanel = lazy(() => import("@/components/account/EncryptionDevicesPanel"));
 
 export default function AccountPage() {
   const { user, signOut } = useAuth();
   const useIcpLab = resolveAuthBackend() === "icp";
+  const opencloud = opencloudEnvironment();
+  const usesPrivacyDeletionRequest = useIcpLab && opencloud !== null;
   const navigate = useNavigate();
   const { toast } = useToast();
   const [deletingAccount, setDeletingAccount] = useState(false);
   const [exportingData, setExportingData] = useState(false);
   const [encryptionDevicePrincipal, setEncryptionDevicePrincipal] = useState<string>();
-  const canOpenEncryptionDevices = useIcpLab && isIcpProviderMounted() && !isSignedInWithEmail() && opencloudEnvironment() === "opencloud-dev";
+  const canOpenEncryptionDevices = useIcpLab && isIcpProviderMounted() && !isSignedInWithEmail() && opencloud === "opencloud-dev";
 
   const handleDeleteAccountIcp = async () => {
-    if (deletingAccount) return;
+    if (usesPrivacyDeletionRequest || deletingAccount) return;
     setDeletingAccount(true);
     try {
       const { getCurrentInternetIdentity } = await import("@/live/internetIdentityAuth");
@@ -310,16 +314,27 @@ export default function AccountPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <DatabaseBackup className="h-5 w-5" />
-            Export Your Data
+            {useIcpLab ? "Account data" : "Export Your Data"}
           </CardTitle>
           <CardDescription>
-            Download a copy of all your personal data
+            {useIcpLab ? "Download a copy of your basic account records" : "Download a copy of all your personal data"}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <p className="text-sm text-muted-foreground mb-4">
-            Export includes your profile, roles, RSVPs, uploaded photos, comments, feedback, and more.
-          </p>
+          {useIcpLab ? (
+            <div className="mb-4 space-y-2 text-sm text-muted-foreground">
+              <p>The download includes account details, profile records, roles, recorded terms acceptance and subscription entitlements.</p>
+              <p>
+                For a fuller copy of your personal information, including records such as RSVPs, media or messages,
+                or to request a correction, contact{" "}
+                <a className="font-medium text-primary underline" href={`mailto:${PRIVACY_EMAIL}`}>{PRIVACY_EMAIL}</a>.
+              </p>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground mb-4">
+              Export includes your profile, roles, RSVPs, uploaded photos, comments, feedback, and more.
+            </p>
+          )}
           <Button 
             variant="outline" 
             onClick={handleExportData}
@@ -333,79 +348,99 @@ export default function AccountPage() {
             ) : (
               <>
                 <Download className="h-4 w-4 mr-2" />
-                Download My Data
+                {useIcpLab ? "Download account data" : "Download My Data"}
               </>
             )}
           </Button>
         </CardContent>
       </Card>
 
-      {/* Delete Account Card — Supabase edge function for email users, identity_access erase_account for Internet Identity */}
-      <Card className="border-destructive/50">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-destructive">
-            <Trash2 className="h-5 w-5" />
-            Delete Account
-          </CardTitle>
-          <CardDescription>
-            {useIcpLab ? "Erase your account immediately" : "Schedule your account for deletion with a 30-day recovery period"}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="text-sm space-y-2">
-            <p>When you delete your account:</p>
-            {useIcpLab ? (
-              <ul className="list-disc list-inside text-muted-foreground space-y-1">
-                <li>Erasure is immediate and cannot be undone — there is no 30-day recovery window</li>
-                <li>Your identity_access profile, role grants, terms acceptance, and entitlements are deleted</li>
-                <li>Your club/team role access is revoked; shared club records and parent-owned children are retained</li>
-                <li>Vault, events and messaging records are not automatically purged yet</li>
-              </ul>
-            ) : (
-              <ul className="list-disc list-inside text-muted-foreground space-y-1">
-                <li>Your account will be scheduled for deletion in 30 days</li>
-                <li>You can recover your account by logging back in within 30 days</li>
-                <li>After 30 days, all your data will be permanently deleted</li>
-                <li>This includes profile, roles, RSVPs, photos, and messages</li>
-              </ul>
-            )}
-          </div>
+      {usesPrivacyDeletionRequest ? (
+        <Card className="border-destructive/50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Trash2 className="h-5 w-5" />
+              Request account deletion
+            </CardTitle>
+            <CardDescription>Contact our privacy team to request deletion of your Ignite account.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              We may need to verify your request. We’ll explain what can be removed, any records that need to be kept
+              and the expected timing. Keep passkeys and recovery phrases out of your email.
+            </p>
+            <Button asChild variant="outline">
+              <a href={ICP_DELETE_REQUEST}>Email a deletion request</a>
+            </Button>
+            <p className="text-sm text-muted-foreground">{PRIVACY_EMAIL}</p>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="border-destructive/50">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-destructive">
+              <Trash2 className="h-5 w-5" />
+              Delete Account
+            </CardTitle>
+            <CardDescription>
+              {useIcpLab ? "Erase your Ignite account" : "Schedule your account for deletion with a 30-day recovery period"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="text-sm space-y-2">
+              <p>When you delete your account:</p>
+              {useIcpLab ? (
+                <ul className="list-disc list-inside text-muted-foreground space-y-1">
+                  <li>Successful erasure is permanent and has no recovery window.</li>
+                  <li>Your Ignite account records are erased and your club and team role access is revoked.</li>
+                  <li>Shared club records, parent-owned child records and some historical service records may remain.</li>
+                </ul>
+              ) : (
+                <ul className="list-disc list-inside text-muted-foreground space-y-1">
+                  <li>Your account will be scheduled for deletion in 30 days</li>
+                  <li>You can recover your account by logging back in within 30 days</li>
+                  <li>After 30 days, all your data will be permanently deleted</li>
+                  <li>This includes profile, roles, RSVPs, photos, and messages</li>
+                </ul>
+              )}
+            </div>
           
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="destructive" disabled={deletingAccount}>
-                {deletingAccount ? (
-                  <>
-                    <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                    Deleting...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Delete My Account
-                  </>
-                )}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Are you sure?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  {useIcpLab
-                    ? "Your Internet Identity account data will be erased immediately and cannot be recovered."
-                    : "Your account will be scheduled for permanent deletion. You have 30 days to recover it by logging back in."}
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={handleDeleteAccount} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                  Yes, delete my account
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        </CardContent>
-      </Card>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="destructive" disabled={deletingAccount}>
+                  {deletingAccount ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Deleting...
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="h-4 w-4 mr-2" />
+                      Delete My Account
+                    </>
+                  )}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    {useIcpLab
+                      ? "Successful erasure permanently removes your Ignite account. You will keep your separate Internet Identity sign-in."
+                      : "Your account will be scheduled for permanent deletion. You have 30 days to recover it by logging back in."}
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction onClick={handleDeleteAccount} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+                    Yes, delete my account
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
