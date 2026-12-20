@@ -1,15 +1,16 @@
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
-import { Newspaper, Search } from "lucide-react";
+import { Newspaper, Search, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+  ResponsiveDialog,
+  ResponsiveDialogContent,
+  ResponsiveDialogDescription,
+  ResponsiveDialogTitle,
+} from "@/components/ui/responsive-dialog";
 import { useClubNewsFeed } from "@/features/news/useClubNews";
 import { useAuth } from "@/hooks/useAuth";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -47,25 +48,30 @@ export function NewsPickerSheet({ open, onOpenChange, onSelectNews, clubId }: Ne
   }, [posts, search]);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md p-0 overflow-hidden">
-        <DialogHeader className="px-4 pt-4 pb-2">
-          <DialogTitle>Share club news</DialogTitle>
-        </DialogHeader>
+    <ResponsiveDialog open={open} onOpenChange={onOpenChange} keyboardSafe>
+      <ResponsiveDialogContent fullScreen scrollWithoutDragging className="flex max-h-[85dvh] max-w-md flex-col gap-0 overflow-hidden p-0 sm:p-0 [&>button]:hidden">
+        <header className="flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-[max(.75rem,env(safe-area-inset-top,0px))]">
+          <ResponsiveDialogTitle className="text-lg">Share club news</ResponsiveDialogTitle>
+          <ResponsiveDialogDescription className="sr-only">Choose a published post to attach to your message.</ResponsiveDialogDescription>
+          <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0" aria-label="Close news picker" onClick={() => onOpenChange(false)}>
+            <X className="size-5" aria-hidden="true" />
+          </Button>
+        </header>
 
-        <div className="px-4 pb-2">
+        <div className="shrink-0 px-4 pb-3">
           <div className="relative">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search news"
               placeholder="Search news"
-              className="pl-9"
+              className="min-h-11 pl-9 text-base"
             />
           </div>
         </div>
 
-        <div className="max-h-[60vh] overflow-y-auto px-2 pb-4 space-y-1.5">
+        <div role="region" aria-label="News results" className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))]" data-vaul-no-drag>
           {isLoading ? (
             <>
               <Skeleton className="h-16 w-full rounded-lg" />
@@ -91,7 +97,7 @@ export function NewsPickerSheet({ open, onOpenChange, onSelectNews, clubId }: Ne
                   onSelectNews(post.id);
                   onOpenChange(false);
                 }}
-                className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/60 active:bg-muted"
+                className="flex min-h-14 w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/60 active:bg-muted"
               >
                 <div className="flex items-center justify-center rounded-lg bg-primary/15 p-2 shrink-0">
                   <Newspaper className="h-4 w-4 text-primary" />
@@ -100,7 +106,7 @@ export function NewsPickerSheet({ open, onOpenChange, onSelectNews, clubId }: Ne
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-medium text-foreground">{post.title}</span>
                     {post.is_important && (
-                      <span className="rounded-full bg-destructive/15 px-1.5 text-[10px] font-semibold text-destructive">
+                      <span className="shrink-0 rounded-full bg-destructive/15 px-1.5 text-[10px] font-semibold text-destructive">
                         Important
                       </span>
                     )}
@@ -116,7 +122,7 @@ export function NewsPickerSheet({ open, onOpenChange, onSelectNews, clubId }: Ne
             ))
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </ResponsiveDialogContent>
+    </ResponsiveDialog>
   );
 }
