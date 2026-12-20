@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SecureImage } from "@/components/SecureImage";
+import { NewsImageButton } from "./NewsAttachments";
 import NewsArticleBody from "./NewsArticleBody";
 import { attachmentToken } from "@/features/news/newsAttachments";
 import type { PendingClubNews } from "@/features/news/pendingClubNews";
@@ -62,7 +62,7 @@ export default function PendingClubNewsArticle({
         {post.postId && <Button size="sm" onClick={() => onViewPublished(post.postId!)}>View published post</Button>}
       </div>
       <article className="space-y-3" aria-label="Club News article">
-        {cover && <SecureImage src={cover} alt="Post cover" className="max-h-64 w-full rounded-lg object-cover" />}
+        {cover && <NewsImageButton url={cover} alt="Post cover" className="max-h-64 w-full rounded-lg object-cover" />}
         <div className="space-y-1.5">
           <h2 className="text-xl font-bold leading-tight">{draft.title}</h2>
           <p className="text-xs text-muted-foreground">Audience: {post.audienceLabel}</p>
