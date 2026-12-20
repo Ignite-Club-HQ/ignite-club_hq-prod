@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronRight, FileText, ImagePlus, Loader2, Paperclip, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import NewsArticleBody from "./NewsArticleBody";
+import { NewsImageButton } from "./NewsAttachments";
 
 import {
   ResponsiveDialog,
@@ -980,7 +981,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                 <Switch checked={important} disabled={publish.isPending} onCheckedChange={setImportant} aria-label="Mark as important" />
               </label>
               <article aria-label="Post preview" className="space-y-3 overflow-hidden rounded-xl border p-3">
-                {cover && <SecureImage src={cover} alt="Post cover" className="aspect-video w-full rounded-lg object-cover" />}
+                {cover && <NewsImageButton url={cover} alt="Post cover" className="aspect-video w-full rounded-lg object-cover" />}
                 <h3 className="break-words text-xl font-semibold">{title.trim()}</h3>
                 <NewsArticleBody content={content} attachments={previewAttachments} />
               </article>

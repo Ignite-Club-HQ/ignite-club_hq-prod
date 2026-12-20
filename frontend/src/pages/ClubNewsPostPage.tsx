@@ -26,7 +26,7 @@ import {
 import { NEWS_MEDIA_PENDING_TOKEN, newsMediaUploading, parseNewsAttachments } from "@/features/news/newsAttachments";
 import ClubNewsComposer from "@/components/news/ClubNewsComposer";
 import NewsArticleBody from "@/components/news/NewsArticleBody";
-import { SecureImage } from "@/components/SecureImage";
+import { NewsImageButton } from "@/components/news/NewsAttachments";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { listLiveProfilesByIds } from "@/live/features/identityAccessClient";
@@ -154,9 +154,9 @@ export default function ClubNewsPostPage() {
       ) : (
         <article className="space-y-3">
           {post.image_url && (
-            <SecureImage
-              src={post.image_url}
-              alt=""
+            <NewsImageButton
+              url={post.image_url}
+              alt="Post cover"
               className="max-h-64 w-full rounded-lg object-cover"
             />
           )}
