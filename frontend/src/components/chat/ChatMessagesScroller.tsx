@@ -5,9 +5,10 @@ import {
 } from "@/components/chat/VirtualizedChatMessageList";
 import { useViewportHeightSettled } from "@/hooks/useViewportHeightSettled";
 import { markChatScrollWrite } from "@/lib/chatScrollWriteLock";
-import { isChatJumpActive, setChatJumpActive } from "@/lib/chatJumpActive";
+import { isChatJumpActive } from "@/lib/chatJumpActive";
 import { resolveChatScrollViewport } from "@/lib/chatScroll";
 import { isViewportUserActive } from "@/lib/chatScrollIntent";
+import { observeChatViewportBottom } from "@/lib/chatViewportBottom";
 import { debugLogEvent } from "@/components/chat/chatVirtDebug";
 import { ChatPrivateProfileRevision, JumpHydrationSkeleton } from "./chatVirtuosoRows";
 import { useVisibleChatMessageIds } from "@/hooks/useVisibleChatMessageIds";
@@ -196,7 +197,6 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
   // source of truth is the rendered geometry: the distance from the message
   // area's bottom edge to the actual fixed composer's top edge.
   const LAST_MESSAGE_GAP = 32;
-  const mountedAtRef = useRef<number>(performance.now());
   const INITIAL_MOUNT_QUIET_MS = 600;
   const [initialLayoutSettled, setInitialLayoutSettled] = useState(false);
   useEffect(() => {
@@ -289,11 +289,14 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
   const internalVirtualHandleRef = useRef<VirtualizedChatMessageListHandle>(null);
   const virtualHandleRef = externalVirtualHandleRef ?? internalVirtualHandleRef;
   const virtualScrollerElRef = useRef<HTMLElement | null>(null);
+  const [virtualScroller, setVirtualScroller] = useState<HTMLElement | null>(null);
 
   // Virtuoso owns its own scroller; no external ref handover (legacy chat
   // hooks that mutated `scrollTop` directly are gone).
   const setVirtualScrollerRef = useCallback((element: HTMLElement | Window | null) => {
-    virtualScrollerElRef.current = element instanceof HTMLElement ? element : null;
+    const viewport = element instanceof HTMLElement ? element : null;
+    virtualScrollerElRef.current = viewport;
+    setVirtualScroller(viewport);
   }, []);
 
   // Wait for real data, visual viewport height, wrapper size, and composer
@@ -383,181 +386,29 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
     prevMessagesLenRef.current = messages.length;
   }, [messages.length]);
 
-  // Open-time auto-adjustment is intentionally OFF. Virtuoso's own
-  // `initialTopMostItemIndex={LAST}` + initialBottomPinned already lands the
-  // chat at the bottom on first paint, and `ChatMessagesScroller` holds the
-  // wrapper at opacity:0 until the visual viewport + composer height have
-  // settled. Any parent-driven `scrollToBottom` after that just re-pins
-  // against an already-pinned list and reads as content bouncing.
-  //
-  // We still react to POST-MOUNT transitions of `isKeyboardOpen` and to a
-  // reply/edit composer growth, because in those cases the viewport shrinks
-  // out from under the latest message and the user expects it to stay
-  // visible. Mount-time changes to these values are ignored via the quiet
-  // window. We do NOT re-pin on `lastMessageId` / `virtualReady` / `bottomPad`
-  // changes — Virtuoso's `followOutput` covers new appends when at-bottom.
-  const prevKeyboardOpenRef = useRef(isKeyboardOpen);
-  const prevComposerHeightRef = useRef(composerHeight);
-  const prevBottomClearanceRef = useRef(scrollerBottomClearance);
-  const wasNearBottomBeforeLayoutRef = useRef(initialBottomPinned);
-  useEffect(() => {
-    // NOTE: do NOT early-return on `!virtualReady` here. On Android the
-    // keyboard can open (focus the composer / tap Reply) while Virtuoso is
-    // still in its initial settle window. Silently updating the prev refs
-    // and bailing would swallow the false→true keyboard transition and the
-    // composer-grew transition, so no re-pin ever fires and the latest
-    // message stays clipped behind the composer. We rely on the
-    // `virtualHandleRef.current` null check below to skip work safely until
-    // the list has mounted.
-    
-    const handle = virtualHandleRef.current;
-    if (!handle) return;
-    // Initial-mount quiet window: let Virtuoso's own bottom pin own first
-    // paint without ANY parent-driven re-snaps — UNLESS the user has already
-    // activated the composer (focus → soft keyboard, or reply/edit pill
-    // grew the composer). On Android the keyboard can open within the same
-    // 600ms window (e.g. composer auto-focus on entry), and silently
-    // updating the prev refs here would swallow the false→true transition,
-    // so the latest message would stay clipped behind the composer with no
-    // re-pin ever firing.
-    const withinMountQuiet = performance.now() - mountedAtRef.current < INITIAL_MOUNT_QUIET_MS;
-    const keyboardJustOpened = !prevKeyboardOpenRef.current && isKeyboardOpen;
-    const composerJustGrew = composerHeight - prevComposerHeightRef.current > 4;
-    if (withinMountQuiet && !keyboardJustOpened && !composerJustGrew) {
-      prevKeyboardOpenRef.current = isKeyboardOpen;
-      prevComposerHeightRef.current = composerHeight;
-      return;
-    }
+  // The viewport observer handles keyboard resizing; measured composer growth
+  // uses the same anchor so a reply banner can preserve the reading area.
+  const viewportAnchor = useRef<ReturnType<typeof observeChatViewportBottom> | null>(null);
+  const anchorComposerHeight = useRef(composerHeight);
+  useLayoutEffect(() => {
+    anchorComposerHeight.current = composerHeight;
+    viewportAnchor.current?.updateComposerHeight(composerHeight);
+  }, [composerHeight]);
 
-    const keyboardChanged = prevKeyboardOpenRef.current !== isKeyboardOpen;
-    const previousComposerHeight = prevComposerHeightRef.current;
-    const previousBottomClearance = prevBottomClearanceRef.current;
-    const composerGrew = composerHeight - previousComposerHeight > 4;
-    const bottomClearanceChanged = Math.abs(scrollerBottomClearance - previousBottomClearance) > 4;
-    const bottomClearanceGrew = scrollerBottomClearance - previousBottomClearance > 4;
-    prevKeyboardOpenRef.current = isKeyboardOpen;
-    prevComposerHeightRef.current = composerHeight;
-    prevBottomClearanceRef.current = scrollerBottomClearance;
-
-    if (!keyboardChanged && !composerGrew && !bottomClearanceChanged) return;
-
-    // When the user activates the composer (keyboard opens) or the composer
-    // grows (reply pill, multi-line input), they have signalled intent to
-    // reply — release any in-flight notification/search jump so the keyboard
-    // compensator can pin the latest message above the input area. The jump
-    // landing has already served its purpose by this point.
-    if ((keyboardChanged && isKeyboardOpen) || composerGrew) {
-      if (isChatJumpActive()) setChatJumpActive(false);
-    }
-
-    // A notification/search deep-link owns the viewport until the user
-    // explicitly activates the composer/reply UI. Before that, never issue a
-    // generic `scrollToBottom()` because it races the target-message
-    // `scrollToIndex`; after activation, the user's intent has changed to
-    // replying, so the latest message should be pinned above the keyboard.
-    const composerActivated = (keyboardChanged && isKeyboardOpen) || composerGrew;
-
-    // When the user is scrolled UP reading history and the composer grows
-    // (multi-line typing, reply pill), the fixed composer covers more of the
-    // visible content. The scroll viewport itself doesn't resize (composer is
-    // position: fixed and overlays the scroller), so the bottommost visible
-    // message slides UNDER the composer. Compensate by shifting scrollTop
-    // down by the same delta — the content the user was reading stays put
-    // above the composer's new top edge. Don't do this when at/near bottom:
-    // the pin-to-bottom branch below already handles that case.
-    if ((composerGrew || bottomClearanceGrew) && previousComposerHeight > 0) {
-      const delta = Math.max(
-        composerHeight - previousComposerHeight,
-        scrollerBottomClearance - previousBottomClearance,
-      );
-      const handleNearBottom = handle.isNearBottom(180);
-      if (!handleNearBottom) {
-        const viewport = virtualScrollerElRef.current ?? resolveChatScrollViewport(mountBoxRef.current);
-        if (viewport) {
-          viewport.scrollTop = viewport.scrollTop + delta;
-          markChatScrollWrite();
-        }
-      }
-    }
-
-
-
-
-    if (!initialBottomPinned && !composerActivated) return;
-
-    const wasNearBottom = handle.isNearBottom(180);
-    const shouldPreserveBottom =
-      wasNearBottom ||
-      wasNearBottomBeforeLayoutRef.current ||
-      (keyboardChanged && handle.isNearBottom(720)) ||
-      (bottomClearanceChanged && handle.isNearBottom(720)) ||
-      composerActivated;
-    if (!composerGrew && !shouldPreserveBottom) return;
-    // The scroll compensation above already keeps the visible content stable
-    // for users scrolled up reading history; skip the pin-to-bottom branch in
-    // that case so we don't yank them to the latest message.
-    if ((composerGrew || bottomClearanceGrew) && !wasNearBottom && !wasNearBottomBeforeLayoutRef.current && !keyboardChanged) return;
-
-    const pin = () => {
-      if (isChatJumpActive()) return;
-      handle.scrollToBottom("auto", { force: composerActivated });
-      markChatScrollWrite();
+  useLayoutEffect(() => {
+    if (!virtualScroller || searchOpen) return;
+    const anchor = observeChatViewportBottom(virtualScroller, anchorComposerHeight.current);
+    viewportAnchor.current = anchor;
+    return () => {
+      viewportAnchor.current = null;
+      anchor.disconnect();
     };
-    pin();
-    // Reply banners and mobile keyboards both resize the fixed composer in
-    // stages; keep re-pinning while that animation settles so the latest
-    // bubble remains above the input instead of underneath it.
-    const timers = [120, 280, 520].map((delay) =>
-      window.setTimeout(() => {
-        if (handle.isNearBottom(240) || composerGrew) pin();
-      }, delay),
-    );
-    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [virtualScroller, searchOpen]);
 
-  }, [virtualReady, isKeyboardOpen, composerHeight, scrollerBottomClearance, virtualHandleRef, initialBottomPinned]);
-
-  // Belt-and-braces: re-pin to bottom on ANY composer height change (even
-  // sub-4px growths) while the user is near the bottom. The main effect above
-  // only fires on >4px growths and can miss the case where the composer grows
-  // in small steps during typing (mid-line wrap reflows, predictive-text bar
-  // toggles), letting the latest message drift behind the input.
-  const lastPinComposerHeightRef = useRef(composerHeight);
-  useEffect(() => {
-    if (!virtualReady) return;
-    const handle = virtualHandleRef.current;
-    if (!handle) return;
-    const prev = lastPinComposerHeightRef.current;
-    lastPinComposerHeightRef.current = composerHeight;
-    if (composerHeight <= prev) return; // only react to growth
-    if (!handle.isNearBottom(240)) return;
-    // Two rAFs: let Virtuoso apply the new bottomPadding (Footer height) before
-    // we ask it to re-align LAST to "end", otherwise we scroll against stale
-    // layout and the last bubble still lands under the composer.
-    const r1 = requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        if (isChatJumpActive()) return;
-        handle.scrollToBottom("auto", { force: true });
-        markChatScrollWrite();
-      });
-    });
-    return () => cancelAnimationFrame(r1);
-  }, [composerHeight, virtualReady, virtualHandleRef]);
-
-  // Belt-and-braces #2: when the keyboard opens OR a new last message arrives
-  // while near the bottom, force a re-pin using the CURRENT bottomPadding.
-  // Virtuoso's `followOutput` can miss the append if the atBottom check reads
-  // stale scrollTop the moment the visual viewport shrinks (keyboard opening
-  // and message arrival in the same frame on Android). This effect covers
-  // the case where the main pin effect updated its prev-refs during the
-  // mount-quiet window and no re-pin ever fires — the report symptom being
-  // the newest incoming bubble body sitting behind the composer after tap.
-  // Seed with the current tail. The first populated render establishes the
-  // baseline; it is not a newly-arrived message and must not schedule the
-  // 120/280/520/900ms post-reveal pin sequence.
+  // Let real message appends retain their existing bottom-follow behavior.
   const lastKnownLastIdRef = useRef<string | null>(
     messages.length > 0 ? messages[messages.length - 1]?.id ?? null : null,
   );
-  const lastKnownKbRef = useRef(isKeyboardOpen);
   useEffect(() => {
     if (!virtualReady) return;
     const handle = virtualHandleRef.current;
@@ -565,10 +416,8 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
     const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
     const lastId = lastMessage?.id ?? null;
     const lastChanged = lastId !== lastKnownLastIdRef.current;
-    const kbChanged = lastKnownKbRef.current !== isKeyboardOpen;
     lastKnownLastIdRef.current = lastId;
-    lastKnownKbRef.current = isKeyboardOpen;
-    if (!lastChanged && !kbChanged) return;
+    if (!lastChanged) return;
     // Distinguish the user's OWN optimistic append (an explicit intent change —
     // they just hit send) from an INCOMING message written by someone else.
     // Only the own-send case may use the generous tolerance + `force`. On a
@@ -585,12 +434,10 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
     // timestamp hydrate, which can push `isNearBottom` past the tight 360px
     // threshold for a frame. Missing the pin in that window leaves the sent
     // bubble behind the composer (user report 2026-07-10).
-    const tolerance = lastChanged ? (ownAppend ? 800 : 240) : 360;
+    const tolerance = ownAppend ? 800 : 240;
     if (!handle.isNearBottom(tolerance)) return;
-    // Incoming messages and mere keyboard toggles must never override a live
-    // user scroll: drop `force` so the handle uses the wheel-aware,
-    // 600ms-cooldown `isViewportUserActive` guard.
-    const force = ownAppend || kbChanged;
+    // Incoming messages must respect the wheel-aware user-scroll guard.
+    const force = ownAppend;
     const userIsScrolling = () => {
       if (force) return false;
       const viewport = virtualScrollerElRef.current ?? resolveChatScrollViewport(mountBoxRef.current);
@@ -618,7 +465,7 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
       cancelAnimationFrame(r1);
       timers.forEach((t) => window.clearTimeout(t));
     };
-  }, [messages, isKeyboardOpen, virtualReady, virtualHandleRef, currentUserId]);
+  }, [messages, virtualReady, virtualHandleRef, currentUserId]);
 
 
 
@@ -669,9 +516,6 @@ export function ChatMessagesScroller<TMessage extends { id: string }>(
           renderItem={renderVirtualRow}
           topPadding={0}
           bottomPadding={bottomPad}
-          onAtBottomChange={(atBottom) => {
-            wasNearBottomBeforeLayoutRef.current = atBottom;
-          }}
           scrollerRef={setVirtualScrollerRef}
           initialBottomPinned={initialBottomPinned && (virtualReady || isPinned)}
           initialTargetMessageId={initialTargetMessageId}
