@@ -46,15 +46,17 @@ export default function ClubNewsPage() {
   const [recoveryId, setRecoveryId] = useState<string>();
   const pendingPosts = usePendingClubNews(user?.id);
   const selectedPending = pendingPosts.find(post => post.id === searchParams.get("publishing"));
-  const recovery = pendingPosts.find(post => post.id === recoveryId && post.status === "failed");
+  const recovery = pendingPosts.find(post => post.id === recoveryId && post.status === "failed" && !post.postId);
   const publishedIds = useMemo(() => new Set(posts.map(post => post.id)), [posts]);
-  const visiblePending = pendingPosts.filter(post => (!post.postId || !publishedIds.has(post.postId))
+  const visiblePending = pendingPosts.filter(post => (post.status !== "published" || !post.postId || !publishedIds.has(post.postId))
     && (!activeClubFilter || post.draft.clubId === activeClubFilter));
+  const pendingIds = new Set(visiblePending.map(post => post.postId));
+  const archivePosts = posts.filter(post => !pendingIds.has(post.id));
 
   useEffect(() => {
     if (!user?.id) return;
     for (const post of pendingPosts) {
-      if (post.id !== selectedPending?.id && post.postId && publishedIds.has(post.postId)) {
+      if (post.id !== selectedPending?.id && post.status === "published" && post.postId && publishedIds.has(post.postId)) {
         dropPendingClubNews(queryClient, user.id, post.id);
       }
     }
@@ -73,7 +75,7 @@ export default function ClubNewsPage() {
         navigate("/news", { replace: true });
       }}
       onViewPublished={newsId => {
-        if (user?.id) dropPendingClubNews(queryClient, user.id, selectedPending.id);
+        if (user?.id && selectedPending.status === "published") dropPendingClubNews(queryClient, user.id, selectedPending.id);
         navigate(`/news/${newsId}`, { replace: true });
       }}
     />
@@ -104,7 +106,7 @@ export default function ClubNewsPage() {
             >
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-2 text-sm font-semibold">{post.draft.title}</p>
-                <p className="text-xs text-muted-foreground">{post.status === "failed" ? "Draft needs attention" : post.status === "unconfirmed" ? "Publication unconfirmed" : post.message}</p>
+                <p className="text-xs text-muted-foreground">{post.status === "failed" ? (post.postId ? "Attachments need attention" : "Draft needs attention") : post.status === "unconfirmed" ? (post.postId ? "Attachment update unconfirmed" : "Publication unconfirmed") : post.message}</p>
               </div>
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
@@ -118,7 +120,7 @@ export default function ClubNewsPage() {
             <Skeleton key={i} className="h-20 w-full rounded-lg" />
           ))}
         </div>
-      ) : posts.length === 0 && visiblePending.length === 0 ? (
+      ) : archivePosts.length === 0 && visiblePending.length === 0 ? (
         <Card className="flex flex-col items-center gap-2 p-8 text-center">
           <Newspaper className="h-6 w-6 text-muted-foreground" />
           <p className="text-sm font-medium">No club news yet</p>
@@ -128,7 +130,7 @@ export default function ClubNewsPage() {
         </Card>
       ) : (
         <div className="space-y-3">
-          {posts.map((post) => (
+          {archivePosts.map((post) => (
             <Card
               key={post.id}
               role="button"

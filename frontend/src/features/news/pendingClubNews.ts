@@ -31,6 +31,7 @@ export type PendingClubNews = {
   message: string;
   postId?: string;
   uploads?: NewsUploadCache;
+  retryMedia?: () => void;
 };
 
 const pendingNewsPrefix = ["pending-club-news"] as const;
