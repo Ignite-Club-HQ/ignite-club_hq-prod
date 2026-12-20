@@ -26,11 +26,23 @@ export function getInboxAvailability<T extends { id: string; ready: boolean }>(
   };
 }
 
-/** A native inbox is shown as one coherent result for the current account and scope. */
+/** Prefer a complete result, with a progressive fallback for a cold device start. */
 export function getNativeInboxPresentation({
-  accountReady, sourcesComplete, hasCompleteSnapshot,
-}: { accountReady: boolean; sourcesComplete: boolean; hasCompleteSnapshot: boolean }): "live" | "saved" | "waiting" {
+  accountReady, sourcesComplete, hasCompleteSnapshot, hasReadySource,
+}: { accountReady: boolean; sourcesComplete: boolean; hasCompleteSnapshot: boolean; hasReadySource?: boolean }): "live" | "saved" | "partial" | "waiting" {
   if (!accountReady) return "waiting";
   if (sourcesComplete) return "live";
-  return hasCompleteSnapshot ? "saved" : "waiting";
+  if (hasCompleteSnapshot) return "saved";
+  return hasReadySource ? "partial" : "waiting";
+}
+
+/** Partial inboxes use rows only from categories whose current query has succeeded. */
+export function selectProgressiveInboxRows(
+  rows: readonly InboxConversation[],
+  readySources: ReadonlySet<string>,
+): InboxConversation[] {
+  return rows.filter(row => {
+    const source = categoryForType[row.type];
+    return !!source && readySources.has(source);
+  });
 }
