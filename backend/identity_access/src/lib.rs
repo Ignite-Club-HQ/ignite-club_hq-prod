@@ -135,6 +135,10 @@ const MEM_FRESH_DEV: u8 = 39;
 // Existing-account OpenCloud PROD admission receipt; additive and disjoint
 // from fresh DEV, signed recovery, accounts, profiles and encrypted PII.
 const MEM_OPENCLOUD_PROD_ADMISSION: u8 = 40;
+const MEM_INITIAL_INVITE_TERMS: u8 = 42;
+// Owner-approved Terms and Privacy release. Publish this exact release in the
+// deployment's club groups before activating the corresponding source build.
+const INITIAL_INVITE_TERMS_VERSION: u32 = 20261221;
 // Directory-specific additive storage: never share lifecycle/admission maps.
 const MEM_DIRECTORY_POOL_META:u8=18;
 const MEM_DIRECTORY_POOL_BLOCKS:u8=19;
@@ -624,6 +628,8 @@ thread_local! {
     static STATE: RefCell<StableCell<Vec<u8>, Memory>> = RefCell::new(StableCell::init(memory(MEM_STATE), Vec::new()));
     static ACCOUNTS: RefCell<StableBTreeMap<String, Vec<u8>, Memory>> =
         RefCell::new(StableBTreeMap::init(memory(MEM_ACCOUNTS)));
+    static INITIAL_INVITE_TERMS: RefCell<StableBTreeMap<String, u8, Memory>> =
+        RefCell::new(StableBTreeMap::init(memory(MEM_INITIAL_INVITE_TERMS)));
     static PRINCIPAL_INDEX: RefCell<StableBTreeMap<String, String, Memory>> =
         RefCell::new(StableBTreeMap::init(memory(MEM_PRINCIPAL_INDEX)));
     static PROFILES: RefCell<StableBTreeMap<String, Vec<u8>, Memory>> =
@@ -2576,6 +2582,7 @@ fn put_account(account: &Account) {
 }
 fn remove_account(id: &str) -> Option<Account> {
     bump_profile_search_revision();
+    INITIAL_INVITE_TERMS.with(|m| m.borrow_mut().remove(&id.to_string()));
     ACCOUNTS.with(|m| m.borrow_mut().remove(&id.to_string())).map(|b| decode(&b))
 }
 fn account_count() -> u64 {
@@ -3138,6 +3145,9 @@ fn ensure_account(principal: Principal) -> Outcome<String> {
         version: 0,
         status: AccountStatus::Active,
     });
+    if engine_admission_enabled() || initial_invite_terms_rehearsal() {
+        INITIAL_INVITE_TERMS.with(|m| m.borrow_mut().insert(id.clone(), 1));
+    }
     index_principal(principal, &id);
     Ok(id)
 }
@@ -4072,6 +4082,41 @@ fn set_privacy_consent(
     Ok(consent)
 }
 
+fn initial_invite_terms_rehearsal() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        account_group_rehearsal_enabled()
+            && ic_cdk::api::env_var_name_exists("IGNITE_INITIAL_INVITE_TERMS_REHEARSAL")
+            && ic_cdk::api::env_var_value("IGNITE_INITIAL_INVITE_TERMS_REHEARSAL") == "1"
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    { false }
+}
+
+fn initial_invite_terms_version(account_id: &str) -> Option<u32> {
+    INITIAL_INVITE_TERMS.with(|m| {
+        m.borrow().contains_key(&account_id.to_string()).then_some(INITIAL_INVITE_TERMS_VERSION)
+    })
+}
+
+#[ic_cdk::query]
+fn my_initial_invite_terms_version() -> Outcome<Option<u32>> {
+    let account = account_for_write(ic_cdk::api::msg_caller())?;
+    Ok(initial_invite_terms_version(&account.id))
+}
+
+/// Give a commissioned membership service only the pending requirement for
+/// its authenticated subject. Do not expose receipts or account metadata.
+#[ic_cdk::update]
+async fn read_initial_invite_terms_version(subject: Principal) -> Outcome<Option<u32>> {
+    let eligibility = read_principal_eligibility(subject).await?;
+    if eligibility.decision != EligibilityDecision::Eligible {
+        return Err("Account admission denied".into());
+    }
+    let account = account_for_write(subject)?;
+    Ok(initial_invite_terms_version(&account.id))
+}
+
 /// Sets (records) the caller's acceptance of the current terms/privacy
 /// version. Monotonic per-account: a version lower than (or equal to) the
 /// caller's currently recorded version is rejected, so a stale client can
@@ -4085,6 +4130,9 @@ fn set_terms_acceptance(terms_version: u32) -> Outcome<TermsAcceptance> {
     let account_id = account_for_write(caller)?.id;
     if terms_version == 0 {
         return Err("terms_version must be positive".into());
+    }
+    if initial_invite_terms_version(&account_id).is_some_and(|required| terms_version != required) {
+        return Err("Accept the current Terms of Service and Privacy Policy".into());
     }
     if let Some(existing) = state
         .terms_acceptances
@@ -4105,6 +4153,7 @@ fn set_terms_acceptance(terms_version: u32) -> Outcome<TermsAcceptance> {
         .retain(|entry| entry.account_id != account_id);
     state.terms_acceptances.push(record.clone());
     store(&state);
+    INITIAL_INVITE_TERMS.with(|m| m.borrow_mut().remove(&account_id));
     Ok(record)
 }
 

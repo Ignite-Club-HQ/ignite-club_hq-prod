@@ -32,6 +32,7 @@ export function createIdentityAccessClient(actor: _SERVICE) {
       call(() => actor.read_club_linked_profile_refs(authority, clubId, subjects)),
     getProfilesByIds: (ids: string[]) => actor.get_profiles_by_ids(ids),
     myTermsAcceptance: () => call(() => actor.my_terms_acceptance()),
+    myInitialInviteTermsVersion: () => call(() => actor.my_initial_invite_terms_version()),
     getTermsAcceptance: (accountId: string) => call(() => actor.get_terms_acceptance(accountId)),
     setTermsAcceptance: (termsVersion: number) => call(() => actor.set_terms_acceptance(termsVersion)),
     setThemePreference: (theme: string | null) => call(() => actor.set_theme_preference(theme ? [theme] : [])),

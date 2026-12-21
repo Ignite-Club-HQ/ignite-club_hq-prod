@@ -1,6 +1,7 @@
 import type { Identity } from "@icp-sdk/core/agent";
 import { connectLiveIdentityAccessClientWithIdentity, isLiveIdentityAccessConfigured } from "./identityAccess";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
+import { readLiveAppConfig } from "./appConfig";
 
 /**
  * Typed wrapper around identity_access's caller-scoped terms-acceptance
@@ -15,6 +16,21 @@ export interface IcpTermsAcceptance {
   accountId: string;
   termsVersion: number;
   acceptedAtMs: number;
+}
+
+export async function fetchInitialInviteTermsVersion(identity: Identity, target: IcpTargetConfig): Promise<number | null> {
+  const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
+  try {
+    const [version] = await client.myInitialInviteTermsVersion();
+    if (version === undefined) return null;
+    const release = await readLiveAppConfig("legal_document_release", target);
+    if (!release || !/^\d{4}-\d{2}-\d{2}$/.test(release) || Number(release.replaceAll("-", "")) !== version) {
+      throw new Error("The current legal documents could not be verified. Please try again.");
+    }
+    return version;
+  } finally {
+    client.dispose();
+  }
 }
 
 function mapTermsAcceptance(raw: { account_id: string; terms_version: number; accepted_at_ms: bigint }): IcpTermsAcceptance {

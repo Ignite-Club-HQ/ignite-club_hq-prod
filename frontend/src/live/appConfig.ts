@@ -17,9 +17,9 @@ import { getActiveIcpTarget } from "./targetRegistry";
  * entry chunk — until canister IDs are configured the call below returns
  * null from the target check without ever loading the SDK.
  */
-export async function readLiveAppConfig(key: string): Promise<string | null> {
+export async function readLiveAppConfig(key: string, targetOverride?: ReturnType<typeof getActiveIcpTarget>): Promise<string | null> {
   try {
-    const target = getActiveIcpTarget();
+    const target = targetOverride ?? getActiveIcpTarget();
     const [{ AnonymousIdentity }, { connectLiveClubDomain }] = await Promise.all([
       import("@icp-sdk/core/agent"),
       import("./domains"),

@@ -1,4 +1,5 @@
 import Principal "mo:core/Principal";
+import Error "mo:core/Error";
 
 /// Explicit admission protection. Evidence is never a resource grant or a
 /// global fencing token; callers still enforce their own current permissions.
@@ -21,6 +22,25 @@ module {
   };
   public class Gate(enabled : Bool, authority : ?Principal) {
     public func active() : Bool { enabled };
+    public func requireInviteTerms(subject : Principal) : async* () {
+      if (not enabled) return;
+      if (Principal.isAnonymous(subject)) throw Error.reject("Sign in to accept this invitation");
+      let id = switch (authority) {
+        case null throw Error.reject("Could not verify invitation terms");
+        case (?id) id;
+      };
+      let identity : actor { read_initial_invite_terms_version : shared (Principal) -> async { #Ok : ?Nat32; #Err : Text } } = actor(id.toText());
+      let decision = try {
+        await (with timeout = 10) identity.read_initial_invite_terms_version(subject)
+      } catch (_) {
+        throw Error.reject("Could not verify invitation terms");
+      };
+      switch (decision) {
+        case (#Ok(null)) {};
+        case (#Ok(?_)) throw Error.reject("Accept the current Terms of Service and Privacy Policy before joining");
+        case (#Err(_)) throw Error.reject("Could not verify invitation terms");
+      };
+    };
     public func eligible(subject : Principal) : async Bool {
       if (not enabled) return true;
       if (Principal.isAnonymous(subject) or subject == Principal.fromText("aaaaa-aa")) return false;

@@ -800,6 +800,7 @@ service : (Init) -> {
   // The caller's own terms acceptance record, or `None` when they have never
   // accepted (used by the legal re-acceptance gate for Internet Identity
   // users).
+  my_initial_invite_terms_version : () -> (variant { Ok : opt nat32; Err : text }) query;
   my_terms_acceptance : () -> (Result_24) query;
   open_private_name_writer_window : (Request_1) -> (Result_2);
   // Separate governor-only trust pin for the already-released deletion timing
@@ -844,6 +845,7 @@ service : (Init) -> {
   // existing member-reader inventory verification. Construct after the final
   // await so suspensions, deletion tickets and unlink fences remain current.
   // Missing account aliases never turn a denied eligibility into an admission.
+  read_initial_invite_terms_version : (principal) -> (variant { Ok : opt nat32; Err : text });
   read_member_admission : (principal) -> (Result_36);
   read_membership_directory_configuration : () -> (Result_37);
   read_my_encryption_devices : () -> (Result_38);
