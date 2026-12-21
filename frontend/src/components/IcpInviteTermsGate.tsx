@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import { Navigate, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/useAuth";
-import { LEGAL_URLS } from "@/lib/legalLinks";
+import { readIcpInviteProfileReturn } from "@/lib/authRedirectStorage";
 import { getActiveIcpTarget, type IcpTargetConfig } from "@/live/targetRegistry";
 
 function targetKey(target: IcpTargetConfig) {
@@ -33,6 +33,8 @@ export function IcpInviteTermsGate({ children }: { children: ReactNode }) {
 }
 
 function SignedInInviteTerms({ principal, source, children }: { principal: string; source: string; children: ReactNode }) {
+  const location = useLocation();
+  const inviteReturn = readIcpInviteProfileReturn(location.pathname);
   const requirement = useQuery({
     queryKey: ["icp-initial-invite-terms", principal, source],
     queryFn: async () => {
@@ -43,7 +45,7 @@ function SignedInInviteTerms({ principal, source, children }: { principal: strin
     retry: 1,
   });
 
-  if (requirement.isPending) {
+  if (requirement.isPending || (requirement.isFetching && requirement.data !== null)) {
     return <main className="p-6 text-center" role="status">Checking invitation requirements…</main>;
   }
   if (requirement.isError) {
@@ -55,62 +57,7 @@ function SignedInInviteTerms({ principal, source, children }: { principal: strin
     );
   }
   if (requirement.data === null) return <>{children}</>;
-  const version = requirement.data;
+  if (!inviteReturn) return <main className="p-6 text-center" role="alert">This invitation link is invalid.</main>;
 
-  return <InviteTermsAgreement key={version} version={version} onConfirm={async () => {
-    const { identity, target, terms } = await invitationTermsContext(principal, source);
-    const current = await terms.fetchInitialInviteTermsVersion(identity, target);
-    if (current !== null) {
-      if (current !== version) {
-        await requirement.refetch();
-        throw new Error("The invitation requirements changed. Review the documents again.");
-      }
-      const currentSession = await invitationTermsContext(principal, source);
-      const receipt = await terms.setIcpTermsAcceptance(currentSession.identity, version, target);
-      if (receipt.termsVersion !== version || await terms.fetchInitialInviteTermsVersion(identity, target) !== null) {
-        throw new Error("The receipt could not be verified. Please try again.");
-      }
-    }
-    await requirement.refetch();
-  }} />;
-}
-
-function InviteTermsAgreement({ version, onConfirm }: { version: number; onConfirm: () => Promise<void> }) {
-  const [sawTerms, setSawTerms] = useState(false);
-  const [sawPrivacy, setSawPrivacy] = useState(false);
-  const [agreed, setAgreed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const label = String(version).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
-  const canConfirm = sawTerms && sawPrivacy && agreed && !saving;
-
-  async function confirm() {
-    if (!canConfirm) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await onConfirm();
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "We couldn't save your confirmation. Please try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <main className="mx-auto max-w-md space-y-5 p-6">
-      <h1 className="text-xl font-semibold">Review the Terms and Privacy Policy</h1>
-      <p className="text-sm text-muted-foreground">Confirm both documents to continue to your invitation. Version {label}.</p>
-      <div className="space-y-3">
-        <a className="block text-primary underline" href={LEGAL_URLS.terms} target="_blank" rel="noopener noreferrer" onClick={() => setSawTerms(true)}>Terms of Service</a>
-        <a className="block text-primary underline" href={LEGAL_URLS.privacy} target="_blank" rel="noopener noreferrer" onClick={() => setSawPrivacy(true)}>Privacy Policy</a>
-      </div>
-      <div className="flex items-start gap-3">
-        <Checkbox id="invite-legal-agreement" checked={agreed} onCheckedChange={checked => setAgreed(checked === true)} />
-        <label htmlFor="invite-legal-agreement" className="text-sm">I accept the Terms of Service and acknowledge the Privacy Policy.</label>
-      </div>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button className="w-full" disabled={!canConfirm} onClick={() => void confirm()}>{saving ? "Saving…" : "Confirm and continue"}</Button>
-    </main>
-  );
+  return <Navigate to="/complete-profile" state={{ icpInviteReturn: inviteReturn }} replace />;
 }

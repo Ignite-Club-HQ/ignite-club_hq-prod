@@ -2,6 +2,7 @@ import type { Identity } from "@icp-sdk/core/agent";
 import { connectLiveIdentityAccessClientWithIdentity, isLiveIdentityAccessConfigured } from "./identityAccess";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
 import { readLiveAppConfig } from "./appConfig";
+import { icpTermsVersionFromRelease } from "@/lib/legalLinks";
 
 /**
  * Typed wrapper around identity_access's caller-scoped terms-acceptance
@@ -24,13 +25,24 @@ export async function fetchInitialInviteTermsVersion(identity: Identity, target:
     const [version] = await client.myInitialInviteTermsVersion();
     if (version === undefined) return null;
     const release = await readLiveAppConfig("legal_document_release", target);
-    if (!release || !/^\d{4}-\d{2}-\d{2}$/.test(release) || Number(release.replace(/-/g, "")) !== version) {
+    if (icpTermsVersionFromRelease(release) !== version) {
       throw new Error("The current legal documents could not be verified. Please try again.");
     }
     return version;
   } finally {
     client.dispose();
   }
+}
+
+/** The release offered during profile setup and the caller's existing receipt. */
+export async function readIcpProfileTerms(identity: Identity, target: IcpTargetConfig) {
+  const [release, receipt] = await Promise.all([
+    readLiveAppConfig("legal_document_release", target),
+    fetchMyIcpTermsAcceptance(identity, target),
+  ]);
+  const version = icpTermsVersionFromRelease(release);
+  if (!release || !version) throw new Error("No valid published legal document release is configured.");
+  return { release, version, alreadyAccepted: (receipt?.termsVersion ?? 0) >= version };
 }
 
 function mapTermsAcceptance(raw: { account_id: string; terms_version: number; accepted_at_ms: bigint }): IcpTermsAcceptance {

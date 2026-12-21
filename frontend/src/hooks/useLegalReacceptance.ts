@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import { icpTermsVersionFromRelease } from "@/lib/legalLinks";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 import { appSettingSourceKey } from "@/live/appSettingSource";
 
@@ -76,16 +77,9 @@ export async function fetchLegalReacceptanceSetting(): Promise<LegalReacceptance
  */
 export function icpTermsVersionFromSetting(setting: LegalReacceptanceSetting): number {
   if (!setting.required || !setting.effective_at || !setting.version) return 0;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(setting.version);
-  if (!match) return 0;
-  const date = new Date(setting.version + "T00:00:00.000Z");
-  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== setting.version) return 0;
   const effective = new Date(setting.effective_at).getTime();
   if (!Number.isFinite(effective)) return 0;
-  // Version labels identify a document release, not the time of the admin click.
-  // A release may be enabled later than its document's published date.
-  const version = Number(match[1] + match[2] + match[3]);
-  return Number.isSafeInteger(version) && version > 0 && version <= 0xffffffff ? version : 0;
+  return icpTermsVersionFromRelease(setting.version);
 }
 
 export interface UseLegalReacceptanceResult {
