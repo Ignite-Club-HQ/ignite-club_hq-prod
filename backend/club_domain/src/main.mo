@@ -8629,9 +8629,28 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok(null)
   };
 
+  // Ad eligibility can be configured without starting media expiry.
+  transient let advertisingPaymentsKey = "commercial_ads_payments_canister";
+
+  func readAdvertisingPaymentSource() : ?Text {
+    switch (readAppConfig(advertisingPaymentsKey)) {
+      case (?source) ?source;
+      case null readAppConfig(MediaRetentionEntitlement.configKey);
+    }
+  };
+
   // Only expose the authenticated club member's active/inactive decision.
-  // Payment lookups use the same governor-pinned source as media retention.
   public shared ({ caller }) func read_club_website_payment_active(club_id : Text) : async { #Ok : Bool; #Err : Text } {
+    // A governor can verify the route using a scope the payment canister never sells.
+    if (club_id == "" and isGovernor(caller)) {
+      let source = readAppConfig(advertisingPaymentsKey);
+      if (source == ?"none") return #Err("Advertising payment authority unavailable");
+      let result = await* MediaRetentionEntitlement.websitePaymentActive(source, "");
+      if (source != readAppConfig(advertisingPaymentsKey) or result != ?false) {
+        return #Err("Advertising payment authority could not be verified");
+      };
+      return #Ok(false);
+    };
     if (caller.isAnonymous() or club_id == "" or club_id.size() > 128) return #Err("Invalid club scope");
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
@@ -8642,10 +8661,10 @@ persistent actor class Main(governorInit : Principal) = this {
           return #Err("Club membership unavailable");
         };
         let revision = membershipEpoch();
-        let source = readAppConfig(MediaRetentionEntitlement.configKey);
+        let source = readAdvertisingPaymentSource();
         let paid = await* MediaRetentionEntitlement.websitePaymentActive(source, club_id);
         if (revision != membershipEpoch() or removalReceiver.denied(caller) or nameCleanup.locked() or
-          source != readAppConfig(MediaRetentionEntitlement.configKey)) return #Err("Payment scope changed");
+          source != readAdvertisingPaymentSource()) return #Err("Payment scope changed");
         switch paid {
           case (?active) #Ok(active);
           case null #Err("Club payment status unavailable");
@@ -9467,9 +9486,9 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not isGovernor(caller)) await admitAccount(caller);
     auth(caller);
     if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("Only governor or app admin can set app config");
-    if (key == MediaRetentionEntitlement.configKey) {
-      if (not isGovernor(caller)) return #Err("Only the governor can configure the media retention payment authority");
-      if (not MediaRetentionEntitlement.validConfig(value)) return #Err("Invalid media retention payment authority");
+    if (key == MediaRetentionEntitlement.configKey or key == advertisingPaymentsKey) {
+      if (not isGovernor(caller)) return #Err("Only the governor can configure this payment authority");
+      if (not MediaRetentionEntitlement.validConfig(value)) return #Err("Invalid payment authority");
     };
     if (key.size() == 0 or key.size() > 128) return #Err("Key must be 1-128 chars");
     if (value.size() > 65_536) return #Err("Value must be at most 64KiB");
