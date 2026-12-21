@@ -128,6 +128,9 @@ const ManageFeedbackPage = lazyWithRetry(() => import("./pages/ManageFeedbackPag
 const ManageUsersPage = lazyWithRetry(() => import("./pages/ManageUsersPage"));
 const ManageBackupsPage = lazyWithRetry(() => import("./pages/ManageBackupsPage"));
 const JoinTeamPage = lazyWithRetry(() => import("./pages/JoinTeamPage"));
+const IcpInviteTermsGate = lazyWithRetry(() =>
+  import("./components/IcpInviteTermsGate").then((module) => ({ default: module.IcpInviteTermsGate })),
+);
 const CompetitionOfficialJoinPage = lazyWithRetry(() => import("./pages/CompetitionOfficialJoinPage"));
 const JoinClubPage = lazyWithRetry(() => import("./pages/JoinClubPage"));
 const TermsOfServicePage = lazyWithRetry(() => import("./pages/TermsOfServicePage"));
@@ -588,11 +591,11 @@ const App = () => {
                 <Route path="/verify-reset-code" element={<VerifyResetCodePage />} />
                 <Route path="/complete-profile" element={<CompleteProfilePage />} />
                 <Route path="/competitions/officials/join" element={<NativeOnlyGate><WithDeepLinkGate><CompetitionOfficialJoinPage /></WithDeepLinkGate></NativeOnlyGate>} />
-                <Route path="/join/:token" element={<JoinTeamPage />} />
-                <Route path="/join/p/:token" element={<JoinTeamPage />} />
+                <Route path="/join/:token" element={<IcpInviteTermsGate><JoinTeamPage /></IcpInviteTermsGate>} />
+                <Route path="/join/p/:token" element={<IcpInviteTermsGate><JoinTeamPage /></IcpInviteTermsGate>} />
                 <Route path="/j/:code" element={<ShortInviteRedirect />} />
                 <Route path="/i/:code" element={<ShortInviteRedirect />} />
-                <Route path="/join-club/:token" element={<WithDeepLinkGate><JoinClubPage /></WithDeepLinkGate>} />
+                <Route path="/join-club/:token" element={<WithDeepLinkGate><IcpInviteTermsGate><JoinClubPage /></IcpInviteTermsGate></WithDeepLinkGate>} />
                 <Route path="/signup-pro" element={<SignupProPage />} />
                 <Route path="/terms" element={<TermsOfServicePage />} />
                 <Route path="/privacy" element={<PrivacyPolicyPage />} />

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   myTermsAcceptance: vi.fn(),
+  myInitialInviteTermsVersion: vi.fn(),
+  readLiveAppConfig: vi.fn(),
   setTermsAcceptance: vi.fn(),
   getTermsAcceptance: vi.fn(),
   dispose: vi.fn(),
@@ -11,6 +13,7 @@ vi.mock("./identityAccess", () => ({
   connectLiveIdentityAccessClientWithIdentity: vi.fn(async () => ({
     client: {
       myTermsAcceptance: mocks.myTermsAcceptance,
+      myInitialInviteTermsVersion: mocks.myInitialInviteTermsVersion,
       setTermsAcceptance: mocks.setTermsAcceptance,
       getTermsAcceptance: mocks.getTermsAcceptance,
       dispose: mocks.dispose,
@@ -22,8 +25,10 @@ vi.mock("./identityAccess", () => ({
 vi.mock("./targetRegistry", () => ({
   getActiveIcpTarget: () => ({ alias: "test", canisterIds: {} }),
 }));
+vi.mock("./appConfig", () => ({ readLiveAppConfig: mocks.readLiveAppConfig }));
 
-import { fetchIcpTermsAcceptanceFor, fetchMyIcpTermsAcceptance, setIcpTermsAcceptance } from "./legalTerms";
+import { fetchIcpTermsAcceptanceFor, fetchInitialInviteTermsVersion, fetchMyIcpTermsAcceptance, setIcpTermsAcceptance } from "./legalTerms";
+import { getActiveIcpTarget } from "./targetRegistry";
 
 const identity = {} as never;
 
@@ -33,6 +38,27 @@ describe("legalTerms", () => {
     const result = await fetchMyIcpTermsAcceptance(identity);
     expect(result).toBeNull();
     expect(mocks.dispose).toHaveBeenCalled();
+  });
+
+  it("does not need to load the release for a returning invitee", async () => {
+    mocks.myInitialInviteTermsVersion.mockResolvedValueOnce([]);
+    mocks.readLiveAppConfig.mockClear();
+    await expect(fetchInitialInviteTermsVersion(identity, getActiveIcpTarget())).resolves.toBeNull();
+    expect(mocks.readLiveAppConfig).not.toHaveBeenCalled();
+  });
+
+  it("requires the approved version to match the target's published documents", async () => {
+    const target = getActiveIcpTarget();
+    mocks.myInitialInviteTermsVersion.mockResolvedValueOnce([20261221]);
+    mocks.readLiveAppConfig.mockResolvedValueOnce("2026-12-21");
+    await expect(fetchInitialInviteTermsVersion(identity, target)).resolves.toBe(20261221);
+    expect(mocks.readLiveAppConfig).toHaveBeenCalledWith("legal_document_release", target);
+  });
+
+  it.each(["2026-11-13", null])("refuses to show an unverified release %s", async release => {
+    mocks.myInitialInviteTermsVersion.mockResolvedValueOnce([20261221]);
+    mocks.readLiveAppConfig.mockResolvedValueOnce(release);
+    await expect(fetchInitialInviteTermsVersion(identity, getActiveIcpTarget())).rejects.toThrow(/could not be verified/);
   });
 
   it("maps an existing acceptance", async () => {

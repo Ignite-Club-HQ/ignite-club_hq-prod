@@ -2380,6 +2380,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    await* accountAdmission.requireInviteTerms(caller);
     await admitAccount(caller);
     auth(caller);
     switch (parentInvites.find(func(i) = i.id == token)) {
@@ -5485,6 +5486,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    await* accountAdmission.requireInviteTerms(caller);
     await admitAccount(caller);
     auth(caller);
     switch (teamInvites.find(func(i) = i.id == id)) {
@@ -5784,6 +5786,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    await* accountAdmission.requireInviteTerms(caller);
     await admitAccount(caller);
     auth(caller);
     switch (teamInviteLinks.find(func(l) = l.token == token)) {
@@ -6162,6 +6165,7 @@ persistent actor class Main(governorInit : Principal) = this {
 
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
+    await* accountAdmission.requireInviteTerms(caller);
     await admitAccount(caller);
     auth(caller);
     switch (pendingInvites.find(func(i) = i.id == id)) {
