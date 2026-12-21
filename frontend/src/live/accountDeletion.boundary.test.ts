@@ -17,12 +17,17 @@ vi.mock('./identityAccess', () => ({ isLiveIdentityAccessConfigured: () => true,
   connectLiveIdentityAccessClientWithIdentity: (...args: any[]) => seam.identity(...args) }));
 vi.mock('./groupSessionLive', () => ({ openLiveGroupReadSession: (...args: any[]) => seam.session(...args) }));
 vi.mock('./domains', () => {
-  const purge = (name: string) => async () => ({ actor: { purge_my_data: async () => {
-    seam.purges.push(name); return { Ok: 0 };
-  } } });
+  const purge = (name: string) => async () => ({ actor: {
+    prepare_my_broadcast_erasure: async () => ({ Ok: null }),
+    check_my_broadcast_erasure: async () => ({ Ok: null }),
+    purge_my_data: async () => {
+      seam.purges.push(name); return { Ok: 0 };
+    },
+  } });
   return { connectLiveClubDomain: (...args: any[]) => seam.connect(...args),
     connectLiveVaultDomain: purge('vault'), connectLiveEventsDomain: purge('events'),
-    connectLiveMessagingDomain: purge('messaging') };
+    connectLiveMessagingDomain: purge('messaging'),
+    connectLiveCompetitionDomain: purge('competitions'), connectLiveNotificationQueue: purge('notifications') };
 });
 import { eraseMyIcpAccount } from './accountData';
 import { eraseIcpAccountAsAdmin } from './adminAccountDeletion';
@@ -102,7 +107,12 @@ describe.skipIf(!enabled)('local deletion activation boundary (real club/identit
       if (index === 1 && unavailable) throw new Error('Authority unavailable');
       const actor = clubs[index].actor;
       actor.setPrincipal(human.getPrincipal());
-      return { actor: { erase_account_membership: async (a: string) => {
+      // This fixture exercises membership and identity. Broadcast cleanup is
+      // acknowledged at the transport seam, like the other content purges.
+      return { actor: {
+        prepare_my_broadcast_erasure: async () => ({ Ok: null }),
+        purge_my_broadcast_data: async () => ({ Ok: null }),
+        erase_account_membership: async (a: string) => {
         const r = await actor.erase_account_membership(a);
         if (index === 0 && mutateAfterRevoke) registry.revision += 1n;
         return r;
@@ -181,7 +191,10 @@ describe.skipIf(!enabled)('local deletion activation boundary (real club/identit
       for (let i = 0; i < 2; i++) expect(await f.roles(i, principal)).toEqual([]);
       f.id.setPrincipal(principal); expect(await f.id.register_account()).toHaveProperty('Err');
     }
-    expect(seam.purges).toHaveLength(6); // Purge transports are stubs, not content-erasure evidence.
+    expect([...seam.purges].sort()).toEqual([
+      'competitions', 'competitions', 'events', 'events', 'messaging', 'messaging',
+      'notifications', 'notifications', 'vault', 'vault',
+    ]);
   }, 60000);
 
   it('discovery outage preserves identity; resumed self deletion denies fresh role access', async () => {
