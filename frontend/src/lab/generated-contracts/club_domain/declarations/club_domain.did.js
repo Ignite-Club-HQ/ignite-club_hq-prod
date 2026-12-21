@@ -2522,6 +2522,11 @@ export const idlFactory = ({ IDL }) => {
         ],
         [],
       ),
+    'read_club_website_payment_active' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Bool, 'Err' : IDL.Text })],
+        [],
+      ),
     'read_competition_team_access' : IDL.Func(
         [IDL.Text, IDL.Principal],
         [

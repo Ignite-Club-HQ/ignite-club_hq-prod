@@ -1728,6 +1728,11 @@ export interface Main {
     { 'Ok' : { 'pending' : bigint, 'finalized' : bigint } } |
       { 'Err' : string }
   >,
+  'read_club_website_payment_active' : ActorMethod<
+    [string],
+    { 'Ok' : boolean } |
+      { 'Err' : string }
+  >,
   'read_competition_team_access' : ActorMethod<
     [string, Principal],
     { 'can_manage' : boolean, 'is_member' : boolean, 'club_id' : [] | [string] }

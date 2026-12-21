@@ -1972,6 +1972,11 @@ type Main =
              pending: nat;
            };
      });
+   read_club_website_payment_active: (club_id: text) ->
+    (variant {
+       Err: text;
+       Ok: bool;
+     });
    read_competition_team_access: (team_id: text, user: principal) ->
     (record {
        can_manage: bool;

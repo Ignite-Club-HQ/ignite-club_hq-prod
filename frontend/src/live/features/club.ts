@@ -112,6 +112,12 @@ export async function getLiveClubSubscription(
   );
 }
 
+/** The owning club canister resolves the verified website payment without returning a receipt. */
+export async function getLiveClubWebsitePaymentActive(ctx: FeatureBackendContext, clubId: string): Promise<boolean> {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.read_club_website_payment_active(clubId), "Get club website payment status");
+}
+
 /** Governor/app-admin only canister-side; club admins cannot self-upgrade. */
 export async function saveLiveClubSubscription(
   ctx: FeatureBackendContext,
