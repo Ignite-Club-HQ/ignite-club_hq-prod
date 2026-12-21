@@ -2,13 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { beforeEach, expect, it, vi } from "vitest";
 import { AdMobPrivacyProvider, useAdMobPrivacy } from "./AdMobPrivacy";
 
-const sdk = vi.hoisted(() => ({ remote: vi.fn(), request: vi.fn(), form: vi.fn() }));
+const sdk = vi.hoisted(() => ({ remote: vi.fn(), request: vi.fn(), form: vi.fn(), privacyOptions: vi.fn(), access: vi.fn() }));
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: sdk.remote }));
+vi.mock("@/lib/adMobFreeClub", () => ({ readAdPlacementAccess: sdk.access }));
 vi.mock("@capacitor/app", () => ({
   App: { addListener: async () => ({ remove: async () => undefined }), getState: async () => ({ isActive: true }) },
 }));
 vi.mock("@capacitor-community/admob", () => ({
-  AdMob: { requestConsentInfo: sdk.request, showConsentForm: sdk.form },
+  AdMob: { requestConsentInfo: sdk.request, showConsentForm: sdk.form, showPrivacyOptionsForm: sdk.privacyOptions },
   AdmobConsentStatus: { REQUIRED: "REQUIRED", OBTAINED: "OBTAINED", NOT_REQUIRED: "NOT_REQUIRED" },
 }));
 
@@ -17,6 +18,8 @@ function Fixture({ visible }: { visible: boolean }) {
   return (
     <>
       <button onClick={() => { privacy.watchFree(); if (visible) privacy.offer(); }}>Open eligible placement</button>
+      <button onClick={privacy.manage}>Manage options</button>
+      <span>{privacy.active ? "Active" : "Inactive"}</span>
       <span>{privacy.allowed ? "Ads allowed" : "Ads blocked"}</span>
     </>
   );
@@ -94,4 +97,19 @@ it("rejects Google’s unresolved consent even when canRequestAds is true", asyn
   openEligiblePlacement();
   await waitFor(() => expect(sdk.request).toHaveBeenCalledOnce());
   expect(screen.getByText("Ads blocked")).toBeVisible();
+});
+
+it.each(["pro", "blocked"])("keeps the privacy options path off Google when eligibility is %s", async access => {
+  localStorage.setItem("ignite-ad-privacy-v1:test:age", "adult");
+  sdk.access.mockResolvedValue(access);
+  render(
+    <AdMobPrivacyProvider config={{ platform: "android", mode: "test", chatThreadMode: "independent", adUnits: {} }} account="test" scope="test">
+      <Fixture visible={false} />
+    </AdMobPrivacyProvider>,
+  );
+  await screen.findByText("Active");
+  await act(async () => fireEvent.click(screen.getByText("Manage options")));
+  expect(sdk.access).toHaveBeenCalledWith("test", null);
+  expect(sdk.privacyOptions).not.toHaveBeenCalled();
+  expect(sdk.request).not.toHaveBeenCalled();
 });

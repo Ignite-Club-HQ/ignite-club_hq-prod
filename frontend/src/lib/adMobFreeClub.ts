@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSubscription, getLiveTeam, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
+import { getLiveClubSubscription, getLiveClubWebsitePaymentActive, getLiveTeam, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
 import { fetchLiveCallerIapPro, liveHasAnyPro } from "@/live/features/proAccess";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 
@@ -70,8 +70,11 @@ async function readClubAdAccess(account: string, clubId: string, teamId: string 
         Promise.all(activeTeams.map((team) => getLiveTeamSubscription(ctx, team.id))),
       ]);
       if (iap) return "pro";
-      if (subscriptions.some(isProSubscription)) return teamId ? "pro" : "blocked";
-      return "free";
+      const hasPaidTeam = subscriptions.some(isProSubscription);
+      if (teamId && hasPaidTeam) return "pro";
+      const websitePaid = await getLiveClubWebsitePaymentActive(ctx, clubId).catch(() => null);
+      if (websitePaid === true) return "pro";
+      return websitePaid === false && !hasPaidTeam ? "free" : "blocked";
     },
   }, { clubId });
 }
