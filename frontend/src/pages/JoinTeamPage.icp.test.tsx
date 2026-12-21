@@ -297,6 +297,15 @@ describe("JoinTeamPage team-invite acceptance routing", () => {
     expect(getLiveClubProfileMock).toHaveBeenCalledWith(expect.anything(), "club-1");
     expect(acceptLiveTeamInviteLinkMock).not.toHaveBeenCalled();
     expect(rpcMock).not.toHaveBeenCalled();
+
+    const join = screen.getByRole("button", { name: "Join as Parent" });
+    expect(join).toBeDisabled();
+    expect(screen.getByText(/Joining gives no permission to share photos/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /I am authorised to act for the child/ }));
+    await waitFor(() => expect(join).toBeEnabled());
+    fireEvent.click(join);
+    await waitFor(() => expect(acceptLiveTeamInviteLinkMock).toHaveBeenCalledWith(expect.anything(), token));
+    expect(screen.queryByText("Team Photo Consent")).not.toBeInTheDocument();
   });
 
   it("does not display unrelated team names when an invite's team/club ownership mismatches", async () => {

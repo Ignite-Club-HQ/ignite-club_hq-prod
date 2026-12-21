@@ -149,6 +149,7 @@ function SupabaseJoinTeamPage() {
   const [selectedRoles, setSelectedRoles] = useState<AppRole[]>([]);
   const [showPhotoConsent, setShowPhotoConsent] = useState(false);
   const [pendingJoinRoles, setPendingJoinRoles] = useState<AppRole[]>([]);
+  const [guardianConfirmation, setGuardianConfirmation] = useState<{ token: string; userId: string } | null>(null);
   const [nameValidationError, setNameValidationError] = useState<string | null>(null);
   const [showChildStep, setShowChildStep] = useState(false);
   const [childName, setChildName] = useState("");
@@ -503,6 +504,10 @@ function SupabaseJoinTeamPage() {
         }
       : null
     : teamInvite;
+
+  const isIcpInvitation = isIcpShareableLink || pendingInviteData?.backend === "icp";
+  const needsGuardianConfirmation = isIcpInvitation && (invite?.role === "parent" || invite?.role === "guardian");
+  const guardianConfirmed = Boolean(guardianConfirmation && guardianConfirmation.token === token && guardianConfirmation.userId === user?.id);
 
   const isLoading = isPendingInvite ? pendingInviteLoading : teamInviteLoading;
   const inviteError = isPendingInvite ? pendingInviteError : teamInviteError;
@@ -1599,6 +1604,9 @@ function SupabaseJoinTeamPage() {
   const joinMutation = useMutation({
     mutationFn: async () => {
       if (!invite || !user) throw new Error("Missing data");
+      if (needsGuardianConfirmation && !guardianConfirmed) {
+        throw new Error("Confirm that you are authorised to act for the child before accepting this invitation.");
+      }
 
       const membershipIcpRouted = isFeatureRoutedToIcp("membership");
       // Mini-league joins (league-admin grants, parent join-links, or a
@@ -1680,16 +1688,11 @@ function SupabaseJoinTeamPage() {
         throw new Error("You already have all selected roles in this team");
       }
 
-      // If parent role is selected, check if we need to show consent dialog
-      if (rolesToAdd.includes("parent")) {
-        const hasConsent = membershipIcpRouted
-          ? await (await import("@/features/membership/invitePhotoConsent")).icpInvitePhotoConsent()
-          : await (async () => {
-              const { data: profile, error } = await supabase.from("profiles").select("photo_consent_given_at").eq("id", user.id).single();
-              if (error) throw error;
-              return !!profile?.photo_consent_given_at;
-            })();
-        if (!hasConsent) {
+      // The legacy profile-wide photo consent is used by email membership only.
+      if (!membershipIcpRouted && rolesToAdd.includes("parent")) {
+        const { data: profile, error } = await supabase.from("profiles").select("photo_consent_given_at").eq("id", user.id).single();
+        if (error) throw error;
+        if (!profile?.photo_consent_given_at) {
           setPendingJoinRoles(rolesToAdd);
           setShowPhotoConsent(true);
           return null;
@@ -1759,6 +1762,7 @@ function SupabaseJoinTeamPage() {
 
     // Wait for invite data to load before attempting auto-join
     if (isLoading) return;
+    if (needsGuardianConfirmation) return;
 
     // Club-level invites (committee_member etc.) must not run the role insert
     // until the club id has resolved, or the role lands with no club scope.
@@ -1818,18 +1822,13 @@ function SupabaseJoinTeamPage() {
         joinMutation.mutate();
       }, 500);
     }
-  }, [shouldAutoJoin, user, invite, inviteClubId, existingRoles, selectedRoles, joined, joinMutation, nameValidationError, toast, userProfile, location.pathname, navigate, profileLoading, isLoading, pendingInviteData]);
+  }, [shouldAutoJoin, user, invite, inviteClubId, existingRoles, selectedRoles, joined, joinMutation, nameValidationError, toast, userProfile, location.pathname, navigate, profileLoading, isLoading, pendingInviteData, needsGuardianConfirmation]);
 
   // Handle photo consent given
   const handlePhotoConsentGiven = async () => {
-    if (!user) return;
-    
-    if (isFeatureRoutedToIcp("membership")) {
-      await (await import("@/features/membership/invitePhotoConsent")).icpInvitePhotoConsent(true);
-    } else {
-      const { error } = await supabase.from("profiles").update({ photo_consent_given_at: new Date().toISOString() }).eq("id", user.id);
-      if (error) throw error;
-    }
+    if (!user || isIcpAccount || isFeatureRoutedToIcp("membership")) return;
+    const { error } = await supabase.from("profiles").update({ photo_consent_given_at: new Date().toISOString() }).eq("id", user.id);
+    if (error) throw error;
 
     setShowPhotoConsent(false);
 
@@ -2617,8 +2616,12 @@ function SupabaseJoinTeamPage() {
           otherMembershipClubName={otherMembershipClubName}
           addedClubName={invite?.teams?.clubs?.name || inviteEntityName}
           roleLabel={roleLabels[invite.role as AppRole]}
-          showJuniorPrivacy={invite.role === "parent" && (isIcpAccount || isIcpShareableLink || pendingInviteData?.backend === "icp")}
-          joinButtonDisabled={joinMutation.isPending || (user && profileLoading) || (user && selectedRoles.length === 0 && !needsProfileCompletion) || (user && !!nameValidationError && !emailMatches)}
+          showJuniorPrivacy={needsGuardianConfirmation}
+          guardianAuthority={needsGuardianConfirmation && user && token ? {
+            confirmed: guardianConfirmed,
+            onChange: confirmed => setGuardianConfirmation(confirmed ? { token, userId: user.id } : null),
+          } : undefined}
+          joinButtonDisabled={joinMutation.isPending || (user && profileLoading) || (user && selectedRoles.length === 0 && !needsProfileCompletion) || (user && !!nameValidationError && !emailMatches) || !!(user && needsGuardianConfirmation && !guardianConfirmed)}
           joinButtonLoading={joinMutation.isPending || !!(user && profileLoading)}
           joinButtonLabel={
             nameValidationError && !emailMatches
@@ -2637,7 +2640,7 @@ function SupabaseJoinTeamPage() {
 
       {/* Photo Consent Dialog for Parents */}
       <PhotoConsentDialog
-        open={showPhotoConsent}
+        open={showPhotoConsent && !isIcpAccount}
         onConsentGiven={handlePhotoConsentGiven}
         onDecline={handlePhotoConsentDeclined}
       />
