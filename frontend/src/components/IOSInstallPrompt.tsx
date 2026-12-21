@@ -7,6 +7,7 @@ import { APP_STORE_URL, PLAY_STORE_URL } from "@/components/AppStoreDownloadGuid
 
 const STORAGE_KEY = "ios-install-prompt-dismissed";
 const DISMISS_DURATION_DAYS = 7;
+const ACCOUNT_ENTRY_PATH = /^\/(auth|complete-profile|join|join-club|i|j)(\/|$)/i;
 
 function detectPlatform(): "ios" | "android" | "unknown" {
   const ua = navigator.userAgent;
@@ -59,8 +60,8 @@ export function IOSInstallPrompt() {
     setShowPrompt(false);
   };
 
-  // Sign-in must have one obvious action, not an app-store overlay.
-  if (!showPrompt || pathname === "/auth") return null;
+  // Keep sign-in, invitation review and profile setup accessible in the browser.
+  if (!showPrompt || ACCOUNT_ENTRY_PATH.test(pathname)) return null;
 
   return (
     <>
