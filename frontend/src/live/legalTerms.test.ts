@@ -27,7 +27,7 @@ vi.mock("./targetRegistry", () => ({
 }));
 vi.mock("./appConfig", () => ({ readLiveAppConfig: mocks.readLiveAppConfig }));
 
-import { fetchIcpTermsAcceptanceFor, fetchInitialInviteTermsVersion, fetchMyIcpTermsAcceptance, setIcpTermsAcceptance } from "./legalTerms";
+import { fetchIcpTermsAcceptanceFor, fetchInitialInviteTermsVersion, fetchMyIcpTermsAcceptance, readIcpProfileTerms, setIcpTermsAcceptance } from "./legalTerms";
 import { getActiveIcpTarget } from "./targetRegistry";
 
 const identity = {} as never;
@@ -59,6 +59,27 @@ describe("legalTerms", () => {
     mocks.myInitialInviteTermsVersion.mockResolvedValueOnce([20261221]);
     mocks.readLiveAppConfig.mockResolvedValueOnce(release);
     await expect(fetchInitialInviteTermsVersion(identity, getActiveIcpTarget())).rejects.toThrow(/could not be verified/);
+  });
+
+  it.each([
+    [null, false],
+    [20260801, false],
+    [20261221, true],
+  ])("checks whether receipt %s already covers the profile setup release", async (receipt, alreadyAccepted) => {
+    const target = getActiveIcpTarget();
+    mocks.readLiveAppConfig.mockResolvedValueOnce("2026-12-21");
+    mocks.myTermsAcceptance.mockResolvedValueOnce(receipt === null ? [] : [
+      { account_id: "acct-1", terms_version: receipt, accepted_at_ms: 1000n },
+    ]);
+    await expect(readIcpProfileTerms(identity, target)).resolves.toEqual({
+      release: "2026-12-21", version: 20261221, alreadyAccepted,
+    });
+  });
+
+  it("blocks profile confirmation when the published version is invalid", async () => {
+    mocks.readLiveAppConfig.mockResolvedValueOnce("2026-02-31");
+    mocks.myTermsAcceptance.mockResolvedValueOnce([]);
+    await expect(readIcpProfileTerms(identity, getActiveIcpTarget())).rejects.toThrow(/No valid published/);
   });
 
   it("maps an existing acceptance", async () => {

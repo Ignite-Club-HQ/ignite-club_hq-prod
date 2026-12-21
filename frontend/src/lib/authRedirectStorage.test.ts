@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   buildAuthPathWithRedirect,
+  readIcpInviteProfileReturn,
   readRedirectParam,
   safeSessionGet,
   safeSessionSet,
@@ -24,6 +25,15 @@ describe("authRedirectStorage", () => {
   it("reads the redirect param back", () => {
     expect(readRedirectParam("?redirect=%2Fjoin%2Fp%2Fabc123")).toBe("/join/p/abc123");
     expect(readRedirectParam("")).toBeNull();
+  });
+
+  it("only resumes app invitation paths after ICP profile setup", () => {
+    expect(readIcpInviteProfileReturn("/join/shared-token")).toBe("/join/shared-token");
+    expect(readIcpInviteProfileReturn("/join/p/pinv-example?ignored=1")).toBe("/join/p/pinv-example");
+    expect(readIcpInviteProfileReturn("/join-club/pinv-example")).toBe("/join-club/pinv-example");
+    for (const path of ["//example.invalid/join/token", "/profile", "/join/..", "/join/%2Fexample.invalid", "/join/example\n"]) {
+      expect(readIcpInviteProfileReturn(path)).toBeNull();
+    }
   });
 
   it("never throws when storage is blocked", () => {

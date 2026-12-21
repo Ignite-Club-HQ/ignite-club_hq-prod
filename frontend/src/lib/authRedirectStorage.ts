@@ -102,3 +102,11 @@ export function readAuthIntent(search: string): {
   }
 }
 
+
+/** Only resume a same-origin invitation route after saving an ICP profile. */
+export function readIcpInviteProfileReturn(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const path = value.split("?")[0];
+  const match = /^\/(?:join(?:\/p)?|join-club)\/[A-Za-z0-9_-]{1,160}$/.exec(path);
+  return match?.[0] === path ? path : null;
+}

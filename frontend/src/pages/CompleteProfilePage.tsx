@@ -1,7 +1,7 @@
 import { writeOnce } from "@/live/clubScope";
 import { useState, useEffect, useLayoutEffect } from "react";
 import { Capacitor } from "@capacitor/core";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Flame, User, Camera, Loader2, Bell, Download, Fingerprint, UserPlus, Building2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,14 +15,14 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
-import { safeSessionGet } from "@/lib/authRedirectStorage";
+import { readIcpInviteProfileReturn, safeSessionGet, safeSessionRemove } from "@/lib/authRedirectStorage";
 import { ProfilePolicyLinks } from "@/components/ProfilePolicyLinks";
 import { fetchWelcomeDmMessage } from "@/lib/welcomeMessage";
 import { subscribeToPushNotifications } from "@/lib/pushNotifications";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
 import { usePasskey, isPlatformAuthenticatorAvailable } from "@/hooks/usePasskey";
 import { InviteFlowProgress, getInviteFlowContext, clearInviteFlowContext, markProfileCompleted } from "@/components/InviteFlowProgress";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { NativeNotificationPrompt } from "@/components/NativeNotificationPrompt";
 import { useClubTheme } from "@/hooks/useClubTheme";
 import { applyInviteClubSwitch } from "@/lib/inviteClubSwitch";
@@ -40,6 +40,7 @@ import { getLocalLabProfile } from "@/lab/fixtureDataLayer";
 import { connectLocalIdentityAccessClient } from "@/lab/localIdentityAccess";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { resolveAuthBackend } from "@/live/authBackendMode";
+import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { sendLiveWelcomeMessage } from "@/live/features/messaging";
 import type { IcpIdentityProfile } from "@/live/identityProfileCache";
 
@@ -193,11 +194,41 @@ function SupabaseCompleteProfilePage() {
   const [pendingInvites, setPendingInvites] = useState<PendingInvite[]>([]);
   const [acceptInvites, setAcceptInvites] = useState(true);
   const [invitesLoading, setInvitesLoading] = useState(true);
-  const [policiesAccepted, setPoliciesAccepted] = useState(false);
+  const [acceptedPolicyKey, setAcceptedPolicyKey] = useState<string | null>(null);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { canPrompt, isInstalled, installApp, isReady: pwaReady, isIOS } = usePWAInstall();
   const { registerPasskey } = usePasskey();
+  const location = useLocation();
+  const inviteReturn = readIcpInviteProfileReturn(location.state?.icpInviteReturn);
+  const policyTarget = isIcpAccount ? getActiveIcpTarget() : null;
+  const versionedPolicy = Boolean(
+    policyTarget?.networkKind === "cloud_engine" &&
+    (import.meta.env.IGNITE_LIVE_OPENCLOUD_ENV === "opencloud-dev" || inviteReturn),
+  );
+  const policySource = policyTarget && [policyTarget.host, policyTarget.canisterIds.identity_access, policyTarget.canisterIds.club_domain];
+  const policy = useQuery({
+    queryKey: ["icp-profile-terms", user?.id, policySource],
+    enabled: versionedPolicy && Boolean(user),
+    queryFn: async () => {
+      const [{ getCurrentInternetIdentity }, { readIcpProfileTerms }] = await Promise.all([
+        import("@/live/internetIdentityAuth"),
+        import("@/live/legalTerms"),
+      ]);
+      const identity = await getCurrentInternetIdentity();
+      if (!identity || identity.getPrincipal().toText() !== user?.id || !policyTarget) {
+        throw new Error("Your sign-in session changed. Please sign in again.");
+      }
+      return readIcpProfileTerms(identity, policyTarget);
+    },
+    retry: 1,
+  });
+  const policyKey = versionedPolicy
+    ? JSON.stringify([user?.id, policySource, policy.data?.version])
+    : JSON.stringify([user?.id, "profile"]);
+  const policiesAccepted = versionedPolicy
+    ? policy.isSuccess && (policy.data.alreadyAccepted || acceptedPolicyKey === policyKey)
+    : acceptedPolicyKey === policyKey;
 
   // Check if we're in an invite flow
   const inviteFlowContext = getInviteFlowContext();
@@ -364,7 +395,7 @@ function SupabaseCompleteProfilePage() {
   // Fresh signups (< 10 min old) without an avatar stay on this page to add one.
   const createdAt = user.created_at ? new Date(user.created_at).getTime() : 0;
   const isFreshSignup = createdAt > 0 && (Date.now() - createdAt) < 10 * 60 * 1000;
-  if (profile?.display_name && (!isFreshSignup || profile?.avatar_url)) {
+  if (profile?.display_name && (!isFreshSignup || profile?.avatar_url) && !inviteReturn) {
     // Mark this user's profile as completed - prevents dots from appearing for them
     markProfileCompleted(user.id);
     // Clear any stale invite flow context
@@ -447,6 +478,8 @@ function SupabaseCompleteProfilePage() {
       return;
     }
 
+    if (!policiesAccepted) return;
+
     // Internet Identity members have no Supabase session, so the Supabase
     // session check + profiles-table write below must not run for them —
     // they save to the identity_access canister instead (same pattern as
@@ -465,26 +498,37 @@ function SupabaseCompleteProfilePage() {
           import("@/live/identityProfile"),
         ]);
         const identity = await getCurrentInternetIdentity();
-        if (!identity) {
+        if (!identity || identity.getPrincipal().toText() !== user.id) {
           throw new Error("Your sign-in session could not be verified. Please sign in again.");
         }
-        if (import.meta.env.IGNITE_LIVE_OPENCLOUD_ENV === "opencloud-dev") {
+        if (versionedPolicy && policyTarget) {
           devStage = "legal-acceptance";
-          if (!policiesAccepted) throw new Error("Policy acceptance is required.");
-          const [{ readLiveAppConfig }, { fetchMyIcpTermsAcceptance, setIcpTermsAcceptance }, { icpTermsVersionFromSetting }] = await Promise.all([
-            import("@/live/appConfig"),
-            import("@/live/legalTerms"),
-            import("@/hooks/useLegalReacceptance"),
-          ]);
-          const release = await readLiveAppConfig("legal_document_release");
-          const version = release ? icpTermsVersionFromSetting({ required: true, version: release, effective_at: release + "T00:00:00.000Z", summary: null }) : 0;
-          if (!version) throw new Error("No valid published legal document release is configured.");
-          const previous = await fetchMyIcpTermsAcceptance(identity);
-          if (!previous || previous.termsVersion < version) {
-            await setIcpTermsAcceptance(identity, version);
+          const { fetchMyIcpTermsAcceptance, readIcpProfileTerms, setIcpTermsAcceptance } = await import("@/live/legalTerms");
+          const current = await readIcpProfileTerms(identity, policyTarget);
+          if (!current.alreadyAccepted) {
+            if (current.version !== policy.data?.version || acceptedPolicyKey !== policyKey) {
+              void policy.refetch();
+              toast({
+                title: "Legal documents updated",
+                description: "Review the current Terms of Service and Privacy Policy to continue.",
+                variant: "destructive",
+              });
+              setSaving(false);
+              return;
+            }
+            try {
+              await setIcpTermsAcceptance(identity, current.version, policyTarget);
+            } catch (error) {
+              // A retry or another tab may already have saved this receipt.
+              const receipt = await fetchMyIcpTermsAcceptance(identity, policyTarget);
+              if (!receipt || receipt.termsVersion < current.version) throw error;
+            }
+            const receipt = await fetchMyIcpTermsAcceptance(identity, policyTarget);
+            if (!receipt || receipt.termsVersion < current.version) {
+              throw new Error("Legal acceptance could not be verified.");
+            }
           }
-          const verified = await fetchMyIcpTermsAcceptance(identity);
-          if (!verified || verified.termsVersion < version) throw new Error("Legal acceptance could not be verified.");
+          void policy.refetch();
         }
         // A photo picked on this screen is a base64 data URL; the canister
         // profile stores it as the avatar reference directly. Skip only
@@ -1223,17 +1267,17 @@ function SupabaseCompleteProfilePage() {
       clearInviteFlowContext();
       localStorage.removeItem("pwa_pending_invite");
       
-      // ICP named invitations are redeemed on the invite screen after profile setup.
-      const pendingRedirect = isIcpLive ? safeSessionGet("redirectAfterAuth") : null;
-      const pendingIcpInvite = pendingRedirect?.match(/^\/(?:join-club|join\/p)\/pinv-[a-f0-9]{32}$/)?.[0];
+      // Return to the original invitation once the ICP profile is saved.
+      const pendingIcpInvite = isIcpLive
+        ? inviteReturn ?? readIcpInviteProfileReturn(safeSessionGet("redirectAfterAuth"))
+        : null;
 
-      // IMPORTANT: Clear ALL redirect-related session storage since invites were already processed
-      // This prevents the "Invite Already Used" error when returning to the app
-      sessionStorage.removeItem("redirectAfterAuth");
-      sessionStorage.removeItem("inviteLabel");
-      sessionStorage.removeItem("autoJoinAfterAuth");
-      sessionStorage.removeItem("authDefaultTab");
-      
+      // The completed profile consumes the sign-in handoff.
+      safeSessionRemove("redirectAfterAuth");
+      safeSessionRemove("inviteLabel");
+      safeSessionRemove("autoJoinAfterAuth");
+      safeSessionRemove("authDefaultTab");
+
       // Mark this user's profile as completed (prevents invite flow dots from reappearing)
       markProfileCompleted(user.id);
       clearInviteFlowContext();
@@ -1519,18 +1563,34 @@ function SupabaseCompleteProfilePage() {
               </div>
             )}
 
-            {/* Policy Acceptance Checkbox */}
-            <div className="flex items-start gap-3">
-              <Checkbox
-                id="policies"
-                checked={policiesAccepted}
-                onCheckedChange={(checked) => setPoliciesAccepted(checked === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="policies" className="text-sm text-muted-foreground leading-relaxed cursor-pointer">
-                <ProfilePolicyLinks />
-              </Label>
-            </div>
+            {versionedPolicy && policy.isPending && (
+              <p role="status" className="text-sm text-muted-foreground">Loading the current Terms and Privacy Policy…</p>
+            )}
+            {versionedPolicy && policy.isError && (
+              <div className="space-y-2">
+                <p role="alert" className="text-sm text-destructive">We couldn't load the current Terms and Privacy Policy.</p>
+                <Button variant="outline" onClick={() => void policy.refetch()} disabled={policy.isFetching}>Try again</Button>
+              </div>
+            )}
+            {(!versionedPolicy || (policy.isSuccess && !policy.data.alreadyAccepted)) && (
+              <div className="flex items-start gap-3">
+                <Checkbox
+                  id="policies"
+                  checked={policiesAccepted}
+                  onCheckedChange={(checked) => setAcceptedPolicyKey(checked === true ? policyKey : null)}
+                  disabled={saving}
+                  className="mt-0.5"
+                />
+                <div>
+                  <Label htmlFor="policies" className="text-sm text-muted-foreground leading-relaxed cursor-pointer">
+                    <ProfilePolicyLinks />
+                  </Label>
+                  {versionedPolicy && policy.data && (
+                    <p className="text-xs text-muted-foreground">Version {policy.data.release}</p>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Show "Open App" message after successful install */}
             {showOpenAppMessage ? (

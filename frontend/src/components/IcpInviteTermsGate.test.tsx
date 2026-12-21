@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IcpInviteTermsGate } from "./IcpInviteTermsGate";
 
 const mocks = vi.hoisted(() => ({
   provider: "icp",
-  version: 20261221 as number | null,
   fetchVersion: vi.fn(),
   saveReceipt: vi.fn(),
 }));
@@ -27,60 +27,61 @@ vi.mock("@/live/legalTerms", () => ({
   setIcpTermsAcceptance: mocks.saveReceipt,
 }));
 
-function renderInvite() {
+function ProfileSetup() {
+  const { state } = useLocation();
+  return <h1>Complete Your Profile for {state?.icpInviteReturn}</h1>;
+}
+
+function renderInvite(path = "/join-club/pinv-example") {
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <IcpInviteTermsGate><button type="button">Accept invitation</button></IcpInviteTermsGate>
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } })}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/complete-profile" element={<ProfileSetup />} />
+          <Route path="*" element={
+            <IcpInviteTermsGate><button type="button">Accept invitation</button></IcpInviteTermsGate>
+          } />
+        </Routes>
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-async function reviewDocuments() {
-  fireEvent.click(await screen.findByRole("link", { name: "Terms of Service" }));
-  fireEvent.click(screen.getByRole("link", { name: "Privacy Policy" }));
-  fireEvent.click(screen.getByRole("checkbox"));
-  return screen.getByRole("button", { name: "Confirm and continue" });
-}
-
-describe("first-time ICP invitation terms", () => {
+describe("ICP invitation profile handoff", () => {
   beforeEach(() => {
     mocks.provider = "icp";
-    mocks.version = 20261221;
-    mocks.fetchVersion.mockReset().mockImplementation(async () => mocks.version);
-    mocks.saveReceipt.mockReset().mockImplementation(async (_identity, version) => {
-      mocks.version = null;
-      return { termsVersion: version };
-    });
+    mocks.fetchVersion.mockReset().mockResolvedValue(20261221);
+    mocks.saveReceipt.mockReset();
   });
 
-  it("makes both documents and an explicit confirmation precede the invitation", async () => {
-    renderInvite();
-    const button = await screen.findByRole("button", { name: "Confirm and continue" });
-    expect(button).toBeDisabled();
+  it.each([
+    "/join-club/pinv-example",
+    "/join/p/pinv-example",
+    "/join/example-team-token",
+  ])("sends a first-time account back to profile setup with its return path %s", async (path) => {
+    renderInvite(path);
+    expect(await screen.findByRole("heading", { name: `Complete Your Profile for ${path}` })).toBeVisible();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Accept invitation" })).not.toBeInTheDocument();
-    fireEvent.click(await reviewDocuments());
-    expect(await screen.findByRole("button", { name: "Accept invitation" })).toBeEnabled();
-    expect(mocks.saveReceipt).toHaveBeenCalledWith(expect.anything(), 20261221, expect.anything());
-  });
-
-  it("does not reuse confirmation for a different release", async () => {
-    renderInvite();
-    const button = await reviewDocuments();
-    mocks.version = 20261222;
-    fireEvent.click(button);
-    expect(await screen.findByText(/version 2026-12-22/i)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Confirm and continue" })).toBeDisabled();
     expect(mocks.saveReceipt).not.toHaveBeenCalled();
   });
 
-  it("shows the original invitation for a returning ICP account without writing a receipt", async () => {
-    mocks.version = null;
+  it("opens the invitation directly when the account has no pending requirement", async () => {
+    mocks.fetchVersion.mockResolvedValue(null);
     renderInvite();
     expect(await screen.findByRole("button", { name: "Accept invitation" })).toBeEnabled();
     expect(mocks.saveReceipt).not.toHaveBeenCalled();
   });
 
-  it("does not query ICP or require terms for an email invite session", () => {
+  it("keeps acceptance unavailable when the receipt check fails", async () => {
+    mocks.fetchVersion.mockRejectedValue(new Error("Unavailable"));
+    renderInvite();
+    expect(await screen.findByRole("alert")).toHaveTextContent("couldn't check your invitation");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Accept invitation" })).not.toBeInTheDocument();
+  });
+
+  it("does not query ICP for an email invite session", () => {
     mocks.provider = "email";
     renderInvite();
     expect(screen.getByRole("button", { name: "Accept invitation" })).toBeEnabled();
