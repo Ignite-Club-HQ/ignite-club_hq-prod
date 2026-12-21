@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readAdPlacementAccess } from "./adMobFreeClub";
 
 const mocks = vi.hoisted(() => ({
-  getClub: vi.fn(), getTeam: vi.fn(), getTeamSubscription: vi.fn(), listTeams: vi.fn(),
+  getClub: vi.fn(), getWebsitePayment: vi.fn(), getTeam: vi.fn(), getTeamSubscription: vi.fn(), listTeams: vi.fn(),
   getRoles: vi.fn(), getIap: vi.fn(), identity: vi.fn(),
   backend: "icp" as "icp" | "supabase",
   legacyRows: {} as Record<string, Record<string, unknown>[]>,
@@ -30,6 +30,7 @@ vi.mock("@/live/featureRouter", () => ({
 }));
 vi.mock("@/live/features/club", () => ({
   getLiveClubSubscription: mocks.getClub,
+  getLiveClubWebsitePaymentActive: mocks.getWebsitePayment,
   getLiveTeam: mocks.getTeam,
   getLiveTeamSubscription: mocks.getTeamSubscription,
   listLiveTeams: mocks.listTeams,
@@ -49,6 +50,7 @@ beforeEach(() => {
   mocks.backend = "icp";
   mocks.identity.mockReturnValue("account");
   mocks.getClub.mockResolvedValue(null);
+  mocks.getWebsitePayment.mockResolvedValue(false);
   mocks.getTeamSubscription.mockResolvedValue(null);
   mocks.getTeam.mockImplementation(async (_ctx, id) => [id === "sibling" ? siblingTeam : activeTeam]);
   mocks.listTeams.mockResolvedValue([activeTeam, siblingTeam]);
@@ -104,4 +106,23 @@ it("handles the ICP paid plan and account-level purchase and propagates an unres
   await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("pro");
   mocks.getTeamSubscription.mockRejectedValue(new Error("unavailable"));
   await expect(readAdPlacementAccess("account", "club")).rejects.toThrow("unavailable");
+});
+
+it("protects website-paid clubs and mixed feeds even when the app subscription is missing", async () => {
+  mocks.getRoles.mockResolvedValue([{ club: ["club"], team: [] }, { club: ["paid"], team: [] }]);
+  mocks.getTeam.mockResolvedValue([{ ...activeTeam, club_id: "paid" }]);
+  mocks.getWebsitePayment.mockImplementation(async (_ctx, clubId) => clubId === "paid");
+  await expect(readAdPlacementAccess("account", "paid")).resolves.toBe("pro");
+  await expect(readAdPlacementAccess("account", "paid", "team")).resolves.toBe("pro");
+  await expect(readAdPlacementAccess("account", null)).resolves.toBe("pro");
+  await expect(readAdPlacementAccess("account", "club")).resolves.toBe("free");
+});
+
+it("blocks unknown website payment status without masking existing Pro benefits", async () => {
+  mocks.getWebsitePayment.mockRejectedValue(new Error("unavailable"));
+  await expect(readAdPlacementAccess("account", "club")).resolves.toBe("blocked");
+  await expect(readAdPlacementAccess("account", "club", "team")).resolves.toBe("blocked");
+  await expect(readAdPlacementAccess("account", null)).resolves.toBe("blocked");
+  mocks.getIap.mockResolvedValue(true);
+  await expect(readAdPlacementAccess("account", "club")).resolves.toBe("pro");
 });

@@ -8629,6 +8629,31 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok(null)
   };
 
+  // Only expose the authenticated club member's active/inactive decision.
+  // Payment lookups use the same governor-pinned source as media retention.
+  public shared ({ caller }) func read_club_website_payment_active(club_id : Text) : async { #Ok : Bool; #Err : Text } {
+    if (caller.isAnonymous() or club_id == "" or club_id.size() > 128) return #Err("Invalid club scope");
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+      try {
+        await admitAccount(caller);
+        if (not isMember(caller, club_id) or not profiles.any(func(c) = c.id == club_id and c.deleted_at_ms == null)) {
+          return #Err("Club membership unavailable");
+        };
+        let revision = membershipEpoch();
+        let source = readAppConfig(MediaRetentionEntitlement.configKey);
+        let paid = await* MediaRetentionEntitlement.websitePaymentActive(source, club_id);
+        if (revision != membershipEpoch() or removalReceiver.denied(caller) or nameCleanup.locked() or
+          source != readAppConfig(MediaRetentionEntitlement.configKey)) return #Err("Payment scope changed");
+        switch paid {
+          case (?active) #Ok(active);
+          case null #Err("Club payment status unavailable");
+        }
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
   // Server-derived allowance; a team cannot borrow another club's entitlement.
   public query func get_media_allowance(club_id : Text, team_id : ?Text) : async { #Ok : { limit_bytes : Nat; base_bytes : Nat; team_scoped : Bool; premium : Bool }; #Err : Text } {
     if (not profiles.any(func(c) = c.id == club_id)) return #Err("Club not found");
@@ -9418,11 +9443,15 @@ persistent actor class Main(governorInit : Principal) = this {
   // Public reads (anonymous allowed — the backend routing config must be
   // fetchable before sign-in); writes are governor-only. Values are plain
   // text; never store secrets here — canister state is replica-visible.
-  public query func get_app_config(key : Text) : async ?Text {
+  func readAppConfig(key : Text) : ?Text {
     switch (appConfig.find(func((k, _)) = k == key)) {
       case (?(_, v)) ?v;
       case null null;
     }
+  };
+
+  public query func get_app_config(key : Text) : async ?Text {
+    readAppConfig(key)
   };
 
   public shared ({ caller }) func set_app_config(key : Text, value : Text) : async { #Ok; #Err : Text } {

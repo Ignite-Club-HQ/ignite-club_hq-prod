@@ -2495,6 +2495,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    read_club_website_payment_active(club_id: string): Promise<{
+        __kind__: "Ok";
+        Ok: boolean;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     read_competition_team_access(team_id: string, user: Principal): Promise<{
         can_manage: boolean;
         is_member: boolean;
@@ -6675,6 +6682,16 @@ export class Club_domain implements club_domainInterface {
     }> {
         const result = await this.actor.read_club_retained_media_bytes(arg0);
         return from_candid_variant_n305(result);
+    }
+    async read_club_website_payment_active(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: boolean;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_club_website_payment_active(arg0);
+        return from_candid_variant_n48(result);
     }
     async read_competition_team_access(arg0: string, arg1: Principal): Promise<{
         can_manage: boolean;
