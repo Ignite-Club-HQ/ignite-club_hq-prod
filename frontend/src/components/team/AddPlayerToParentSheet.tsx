@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useDebounce } from "@/hooks/useDebounce";
@@ -404,6 +405,7 @@ export default function AddPlayerToParentSheet({
           </div>
 
           <div className="space-y-2">
+            {isIcp && <JuniorPrivacyNotice forClubStaff />}
             <Label htmlFor="child-name">Player name</Label>
             <Input
               id="child-name"

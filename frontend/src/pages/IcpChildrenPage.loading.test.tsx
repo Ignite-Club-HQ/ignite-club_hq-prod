@@ -86,6 +86,9 @@ it('allows an explicitly opened Add child dialog to load teams while names are p
   await waitFor(() => expect(add).toBeEnabled());
   expect(state.grants).not.toHaveBeenCalled();
   fireEvent.click(add);
+  expect(await screen.findByRole('complementary', { name: 'Junior privacy' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'privacy@igniteclubhq.app' }))
+    .toHaveAttribute('href', 'mailto:privacy@igniteclubhq.app');
   await waitFor(() => expect(state.grants).toHaveBeenCalledTimes(1));
 });
 
