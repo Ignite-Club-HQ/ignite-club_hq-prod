@@ -22,6 +22,7 @@ vi.mock("@/hooks/useLegalReacceptance", () => ({
     isLoading: false,
     refresh: mocks.refresh,
     acceptCurrentTerms: mocks.acceptCurrentTerms,
+    reviewKey: JSON.stringify([mocks.setting.version, mocks.setting.effective_at]),
   }),
 }));
 vi.mock("sonner", () => ({
@@ -63,9 +64,13 @@ describe("LegalReacceptanceGate", () => {
     const accept = screen.getByRole("button", { name: "Accept and continue" });
     expect(accept).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("link", { name: "Read Terms of Service" }));
+    const terms = screen.getByRole("link", { name: "Read Terms of Service" });
+    const privacy = screen.getByRole("link", { name: "Read Privacy Policy" });
+    expect(terms).toHaveAttribute("href", "https://igniteclubhq.com/terms");
+    expect(privacy).toHaveAttribute("href", "https://igniteclubhq.com/privacy");
+    fireEvent.click(terms);
     expect(accept).toBeDisabled();
-    fireEvent.click(screen.getByRole("link", { name: "Read Privacy Policy" }));
+    fireEvent.click(privacy);
     expect(accept).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", {
       name: "I have read and accept the Terms of Service and Privacy Policy",
@@ -76,6 +81,23 @@ describe("LegalReacceptanceGate", () => {
     await waitFor(() => expect(mocks.acceptCurrentTerms).toHaveBeenCalledOnce());
     expect(mocks.successToast).toHaveBeenCalledWith("Thanks — your acceptance has been recorded.");
     expect(mocks.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("requires the new release's links and confirmation after the displayed release changes", () => {
+    mocks.mustAccept = true;
+    mocks.setting = { required: true, version: "2026-08-01", effective_at: "2026-08-01T00:00:00.000Z", summary: null };
+    const { rerender } = render(<LegalReacceptanceGate />);
+    fireEvent.click(screen.getByRole("link", { name: "Read Terms of Service" }));
+    fireEvent.click(screen.getByRole("link", { name: "Read Privacy Policy" }));
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: "Accept and continue" })).toBeEnabled();
+
+    mocks.setting = { ...mocks.setting, version: "2026-08-02", effective_at: "2026-08-02T00:00:00.000Z" };
+    rerender(<LegalReacceptanceGate />);
+    expect(screen.getByText(/version 2026-08-02/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Accept and continue" })).toBeDisabled();
+    expect(mocks.acceptCurrentTerms).not.toHaveBeenCalled();
   });
 
   it("keeps the gate active and shows friendly wording when acceptance cannot be saved", async () => {

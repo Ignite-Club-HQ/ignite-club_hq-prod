@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   acceptances: new Map<string, { terms_accepted_at: string | null; privacy_accepted_at: string | null }>(),
   reads: [] as string[],
   backend: "supabase" as "supabase" | "icp",
-  icpIdentity: { principal: "principal-a" } as unknown,
+  icpIdentity: { getPrincipal: () => ({ toText: () => "principal-a" }) } as unknown,
   icpAcceptance: null as { termsVersion: number } | null,
   setIcpTermsAcceptance: vi.fn(async (_identity?: unknown, _termsVersion?: number, _target?: unknown) => ({})),
 }));
@@ -89,7 +89,7 @@ describe("useLegalReacceptance", () => {
     mocks.acceptances.clear();
     mocks.reads.length = 0;
     mocks.backend = "supabase";
-    mocks.icpIdentity = { principal: "principal-a" };
+    mocks.icpIdentity = { getPrincipal: () => ({ toText: () => "principal-a" }) };
     mocks.icpAcceptance = null;
     mocks.setIcpTermsAcceptance.mockClear();
     mocks.setIcpTermsAcceptance.mockResolvedValue({});
@@ -214,7 +214,7 @@ describe("useLegalReacceptance (ICP branch)", () => {
     mocks.acceptances.clear();
     mocks.reads.length = 0;
     mocks.backend = "icp";
-    mocks.icpIdentity = { principal: "principal-a" };
+    mocks.icpIdentity = { getPrincipal: () => ({ toText: () => "principal-a" }) };
     mocks.icpAcceptance = null;
     mocks.setIcpTermsAcceptance.mockClear();
     mocks.setIcpTermsAcceptance.mockResolvedValue({});
@@ -290,6 +290,25 @@ describe("useLegalReacceptance (ICP branch)", () => {
     await waitFor(() => expect(result.current.isLoading).toBe(false));
     await result.current.acceptCurrentTerms();
     expect(mocks.setIcpTermsAcceptance).toHaveBeenCalledWith(mocks.icpIdentity, requiredVersion);
+  });
+
+  it("refuses to write acceptance if the release changed after the dialog loaded", async () => {
+    mocks.setting = firstActivation;
+    const { result } = renderHook(() => useLegalReacceptance(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.mustAccept).toBe(true));
+    mocks.setting = { ...firstActivation, version: "2026-08-02" };
+    await expect(result.current.acceptCurrentTerms()).rejects.toThrow("legal documents changed");
+    expect(mocks.setIcpTermsAcceptance).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.setting.version).toBe("2026-08-02"));
+  });
+
+  it("refuses to write acceptance for a replacement Internet Identity session", async () => {
+    mocks.setting = firstActivation;
+    const { result } = renderHook(() => useLegalReacceptance(), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.mustAccept).toBe(true));
+    mocks.icpIdentity = { getPrincipal: () => ({ toText: () => "principal-b" }) };
+    await expect(result.current.acceptCurrentTerms()).rejects.toThrow("Internet Identity session changed");
+    expect(mocks.setIcpTermsAcceptance).not.toHaveBeenCalled();
   });
 });
 
