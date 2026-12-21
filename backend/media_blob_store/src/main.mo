@@ -2,10 +2,12 @@ import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
 import OpeningConfiguration "../../shared/OpeningConfiguration";
+import MediaRetentionEntitlement "../../shared/MediaRetentionEntitlement";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Error "mo:core/Error";
 import PrimMem "mo:⛔";
 import Cycles "mo:core/Cycles";
+import Debug "mo:core/Debug";
 import Array "mo:core/Array";
 import Blob "mo:core/Blob";
 import Nat "mo:core/Nat";
@@ -753,6 +755,13 @@ persistent actor MediaBlobStore {
     try { switch (await domain.get_media_allowance(club, mediaTeam(path))) { case (#Ok(a)) ?a; case _ null } } catch (_) { null }
   };
 
+  func pathRetentionPremium(path : Text) : async ?Bool {
+    let ?club = clubIdFromPath(path) else return null;
+    let ?authority = club_domain_canister else return null;
+    let premium = await MediaRetentionEntitlement.premium(authority, club, mediaTeam(path));
+    if (club_domain_canister == ?authority) premium else null
+  };
+
   /// Returns an error message when a free club is over its cap.
   func checkFreeCap(path : Text, size : Nat64, isPro : Bool) : ?Text {
     let ?category = categoryForPath(path) else return null;
@@ -1404,9 +1413,9 @@ persistent actor MediaBlobStore {
         if (r.content_hash != expected_hash) return #Err("Expired file hash changed");
         let stamp = switch (stable_blobs.get(path)) { case (?s) s.uploaded_at; case null { switch (blob_uploaded_at.find(func e = e.0 == path)) { case (?e) e.1; case null return #Err("File age unavailable") } } };
         if (Time.now() - stamp <= RETENTION_NS) return #Err("File retention not expired");
-        let allowance = await pathAllowance(path);
+        let premium = await pathRetentionPremium(path);
         if (vaultAuthority != authority or club_domain_canister != clubAuthority or metadata(path) != record or mediaFenced(path) or retainedBlocked() or quota_mode == #frozen or pathMutationPending(path)) return #Err("Retention scope changed");
-        switch allowance { case (?a) if (a.premium) return #Err("Paid media is retained"); case null return #Err("Allowance unavailable") };
+        switch premium { case (?true) return #Err("Paid media is retained"); case null return #Err("Retention entitlement unavailable"); case (?false) {} };
         // Pin a local-mode receipt too, so a lost reply cannot turn mere absence into proof.
         deletionHashes.add(path, expected_hash);
         await deleteRetained(path)
@@ -1616,6 +1625,10 @@ persistent actor MediaBlobStore {
 
   func sweepRetention() : async () {
     if (retainedBlocked() or quota_mode == #frozen) return;
+    let vault = vaultAuthority;
+    var evaluated = 0;
+    var unavailable = 0;
+    var expired = 0;
     // Indexed stable records: materialize one bounded page before any await.
     var page : [(Text, StoredRecord)] = [];
     for ((p, r) in stable_blobs.entriesFrom(retention_cursor)) {
@@ -1627,18 +1640,19 @@ persistent actor MediaBlobStore {
     for ((p, r) in page.values()) {
       if (categoryForPath(p) == ?"vault" and vaultAuthority != null) continue;
       if (not mediaFenced(p) and Time.now() - r.uploaded_at > RETENTION_NS) {
-        switch (categoryForPath(p), clubIdFromPath(p)) {
-          case (?_, ?club) {
-            if ((switch (await pathAllowance(p)) { case (?a) not a.premium; case null false })) {
-              if (mediaFenced(p) or retainedBlocked() or quota_mode == #frozen) continue;
-              switch (stable_blobs.get(p)) {
-                case (?current) { if (current.content_hash == r.content_hash and current.uploaded_at == r.uploaded_at and Time.now() - current.uploaded_at > RETENTION_NS) { ignore await deleteRetained(p) } };
-                case null {}
-              }
+        if (categoryForPath(p) == null or clubIdFromPath(p) == null) continue;
+        evaluated += 1;
+        let premium = await pathRetentionPremium(p);
+        if (premium == null) unavailable += 1;
+        if (vaultAuthority != vault or mediaFenced(p) or retainedBlocked() or quota_mode == #frozen) continue;
+        switch (stable_blobs.get(p)) {
+          case (?current) {
+            if (current.content_hash == r.content_hash and MediaRetentionPolicy.mayDelete(premium, r.uploaded_at, current.uploaded_at, Time.now(), RETENTION_NS)) {
+              switch (await deleteRetained(p)) { case (#Ok) expired += 1; case (#Err(_)) {} }
             }
           };
-          case _ {}
-        }
+          case null {}
+        };
       }
     };
     // Bound legacy work by files, not clubs: one large club must not issue
@@ -1659,15 +1673,20 @@ persistent actor MediaBlobStore {
         }
       };
       if (Time.now() - stamp <= RETENTION_NS) continue;
-      let premium = switch (await pathAllowance(p)) { case (?a) ?a.premium; case null null };
-      if (mediaFenced(p) or retainedBlocked() or quota_mode == #frozen) continue;
+      evaluated += 1;
+      let premium = await pathRetentionPremium(p);
+      if (premium == null) unavailable += 1;
+      if (vaultAuthority != vault or mediaFenced(p) or retainedBlocked() or quota_mode == #frozen) continue;
       switch (blob_uploaded_at.find(func((path, _)) = path == p)) {
         case (?(_, current)) {
-          if (MediaRetentionPolicy.mayDelete(premium, stamp, current, Time.now(), RETENTION_NS)) ignore await deleteRetained(p)
+          if (MediaRetentionPolicy.mayDelete(premium, stamp, current, Time.now(), RETENTION_NS)) {
+            switch (await deleteRetained(p)) { case (#Ok) expired += 1; case (#Err(_)) {} }
+          }
         };
         case null {}
       }
     };
+    Debug.print("media_retention_sweep " # debug_show ({ evaluated; unavailable; expired }));
   };
   transient let _retentionTimer = Timer.recurringTimer<system>(#seconds(86_400), sweepRetention);
 

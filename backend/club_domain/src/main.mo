@@ -11,6 +11,7 @@ import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Error "mo:core/Error";
 import MediaEvidence "../../shared/MediaEvidence";
+import MediaRetentionEntitlement "../../shared/MediaRetentionEntitlement";
 import Blob "mo:core/Blob";
 import PrimMem "mo:⛔";
 import Cycles "mo:core/Cycles";
@@ -9433,6 +9434,10 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not isGovernor(caller)) await admitAccount(caller);
     auth(caller);
     if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("Only governor or app admin can set app config");
+    if (key == MediaRetentionEntitlement.configKey) {
+      if (not isGovernor(caller)) return #Err("Only the governor can configure the media retention payment authority");
+      if (not MediaRetentionEntitlement.validConfig(value)) return #Err("Invalid media retention payment authority");
+    };
     if (key.size() == 0 or key.size() > 128) return #Err("Key must be 1-128 chars");
     if (value.size() > 65_536) return #Err("Value must be at most 64KiB");
     if (appConfig.size() >= 64 and appConfig.find(func((k, _)) = k == key) == null) return #Err("At most 64 app config keys");

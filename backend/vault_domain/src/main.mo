@@ -5,8 +5,10 @@ import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Error "mo:core/Error";
 import MediaEvidence "../../shared/MediaEvidence";
+import MediaRetentionEntitlement "../../shared/MediaRetentionEntitlement";
 import PrimMem "mo:⛔";
 import Cycles "mo:core/Cycles";
+import Debug "mo:core/Debug";
 import Array "mo:core/Array";
 import Int "mo:core/Int";
 import Iter "mo:core/Iter";
@@ -1207,6 +1209,9 @@ persistent actor class Main(governorInit : Principal) = this {
     if (lifecycleRunning) return;
     lifecycleRunning := true;
     try {
+      var evaluated = 0;
+      var unavailable = 0;
+      var expired = 0;
       let start = if (lifecycleFileCursor < files.size()) lifecycleFileCursor else 0;
       let end = Nat.min(files.size(), start + 20);
       let candidates = Array.tabulate<Types.VaultFile>(end - start, func i = files[start + i]);
@@ -1215,12 +1220,14 @@ persistent actor class Main(governorInit : Principal) = this {
         if (f.is_external_link or isFenced(f.club)) continue;
         let ref = switch (f.blob_ref) { case (?r) r; case null continue };
         let cid = switch club_domain_canister { case (?id) id; case null continue };
-        let cd : actor { get_media_allowance : shared query (Text, ?Text) -> async { #Ok : { premium : Bool }; #Err : Text }; read_vault_erasure_scope : shared query (Text, ?Text) -> async Bool } = actor(cid.toText());
+        let cd : actor { read_vault_erasure_scope : shared query (Text, ?Text) -> async Bool } = actor(cid.toText());
         let erased = try { await (with timeout = 10) cd.read_vault_erasure_scope(f.club, f.team) } catch (_) { false };
         if (not erased) {
           if (nowMs() <= f.created_at_ms or nowMs() - f.created_at_ms <= 15_552_000_000) continue;
-          let allowance = try { await (with timeout = 10) cd.get_media_allowance(f.club, f.team) } catch (_) { continue };
-          switch allowance { case (#Ok(a)) if (a.premium) continue; case (#Err(_)) continue }
+          evaluated += 1;
+          let premium = await MediaRetentionEntitlement.premium(cid, f.club, f.team);
+          if (premium == null) unavailable += 1;
+          if (premium != ?false) continue;
         };
         if (club_domain_canister != ?cid or isFenced(f.club) or not vaultStores.any(func s = s.toText() == ref.canister) or files.find(func row = row.id == f.id) != ?f or files.any(func other = other.id != f.id and (switch (other.blob_ref) { case (?r) r.canister == ref.canister and r.path == ref.path; case null false }))) continue;
         // Persist the path lock before the remote delete. Do not hide a paid file
@@ -1238,7 +1245,8 @@ persistent actor class Main(governorInit : Principal) = this {
         let sources = gallerySourceFiles.entries().filter(func e = e.1 == f.id).toArray();
         for ((source, _) in sources.values()) gallerySourceFiles.remove(source);
         cleanupRecords.add(f.id, { club = f.club; team = f.team; competition = f.competition_id; blob_ref = ref; state = #complete });
-        deletionIntents.add(f.id, "removed:" # ref.content_hash); mediaEvidenceRevision += 1
+        deletionIntents.add(f.id, "removed:" # ref.content_hash); mediaEvidenceRevision += 1;
+        if (not erased) expired += 1;
       };
       var page : [(Text, CleanupRecord)] = [];
       for ((id, record) in cleanupRecords.entriesFrom(lifecycleCleanupCursor)) {
@@ -1266,7 +1274,8 @@ persistent actor class Main(governorInit : Principal) = this {
         backups := backups.map(func b = { b with folders = b.folders.filter(func f = f.id != folder.id) });
         pinned_vaults := pinned_vaults.filter(func p = p.vault_folder_id != ?folder.id);
         mediaEvidenceRevision += 1
-      }
+      };
+      if (evaluated > 0) Debug.print("vault_retention_sweep " # debug_show ({ evaluated; unavailable; expired }));
     } finally { lifecycleRunning := false }
   };
   transient let _lifecycleTimer = Timer.recurringTimer<system>(#seconds(900), sweepVaultLifecycle);
