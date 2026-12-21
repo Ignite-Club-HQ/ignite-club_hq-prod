@@ -50,7 +50,7 @@ describe('authorized record-name reads with retained device keys', () => {
     ['guest:event-1:person-1', 'guest_name'],
     ['mvp:event-1', 'name'],
   ])('reuses %s keys after sign-out, but reads changed ciphertext and refuses revoked access', async (id, field) => {
-    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, ciphertext: encode('Original name') }] });
+    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, field_id: field, ciphertext: encode('Original name') }] });
     expect(await read(id, field)).toEqual(new Map([[id, 'Original name']]));
     expect(mocks.keys).toHaveBeenCalledTimes(1);
     const stored = Object.entries(localStorage).filter(([k]) => !k.startsWith('ignite_pii_verification_key:')).map(([, value]) => value).map(value => JSON.parse(value) as { exp: number });
@@ -58,7 +58,7 @@ describe('authorized record-name reads with retained device keys', () => {
     expect(stored[0]?.exp).toBe(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
     clearPiiVetKeyCache();
-    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, ciphertext: encode('Updated name') }] });
+    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, field_id: field, ciphertext: encode('Updated name') }] });
     expect(await read(id, field)).toEqual(new Map([[id, 'Updated name']]));
     expect(mocks.rows).toHaveBeenCalledTimes(2);
     expect(mocks.keys).toHaveBeenCalledTimes(1);
@@ -70,7 +70,7 @@ describe('authorized record-name reads with retained device keys', () => {
 
     clearPiiVetKeyCache();
     vi.advanceTimersByTime(CLUB_KEY_TTL_MS + 1);
-    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, ciphertext: encode('Updated name') }] });
+    mocks.rows.mockResolvedValue({ Ok: [{ pii_id: id, field_id: field, ciphertext: encode('Updated name') }] });
     expect(await read(id, field)).toEqual(new Map([[id, 'Updated name']]));
     expect(mocks.keys).toHaveBeenCalledTimes(2);
   });
