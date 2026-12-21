@@ -1,6 +1,7 @@
 import { CheckCircle, Loader2, Plus, Sparkles, UserCheck, Users } from "lucide-react";
 
 import { InviteFlowProgress } from "@/components/InviteFlowProgress";
+import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -34,6 +35,7 @@ export function JoinTeamChildStepCard({
   childName,
   childYearOfBirth,
   showYearOfBirth = true,
+  showJuniorPrivacy = false,
   canAddChild,
   addingChild,
   showSkipConfirm,
@@ -54,6 +56,7 @@ export function JoinTeamChildStepCard({
   childName: string;
   childYearOfBirth: string;
   showYearOfBirth?: boolean;
+  showJuniorPrivacy?: boolean;
   canAddChild: boolean;
   addingChild: boolean;
   showSkipConfirm: boolean;
@@ -91,6 +94,7 @@ export function JoinTeamChildStepCard({
               </p>
             </CardHeader>
             <CardContent className="space-y-4">
+              {showJuniorPrivacy && <JuniorPrivacyNotice />}
               {hasAdded && (
                 <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-medium text-primary uppercase tracking-wide">
