@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { formatDistanceToNow } from "date-fns";
 import {
   ArrowLeft,
@@ -64,15 +65,18 @@ export function ChatMediaViewer({
   competitionId,
 }: ChatMediaViewerProps) {
   const navigate = useNavigate();
-  const { data: items = [], isLoading } = useChatSharedMedia(chatType, chatId, {
+  const { data: sharedItems = [], isLoading } = useChatSharedMedia(chatType, chatId, {
     limit: 200,
     enabled: open,
     clubId, teamId, miniLeagueId, competitionId,
   });
   const [tab, setTab] = useState<TabKey>("photos");
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [lightboxId, setLightboxId] = useState<string | null>(null);
+  const availability = useIcpMediaAvailability(sharedItems.filter(item => item.kind === "photo").map(item => item.image_url), open);
+  const items = sharedItems.filter(item => item.kind !== "photo" || availability(item.image_url) === "available");
 
   const photos = useMemo(() => items.filter((i) => i.kind === "photo"), [items]);
+  const lightboxIndex = photos.findIndex(photo => photo.id === lightboxId);
   const files = useMemo(() => items.filter((i) => i.kind === "file"), [items]);
   const links = useMemo(() => items.filter((i) => i.kind === "link"), [items]);
 
@@ -184,7 +188,7 @@ export function ChatMediaViewer({
             ) : tab === "photos" ? (
               <PhotosGrid
                 items={photos}
-                onOpen={(i) => setLightboxIndex(i)}
+                onOpen={(i) => setLightboxId(photos[i]?.id ?? null)}
               />
             ) : tab === "files" ? (
               <FilesList items={files} onOpen={handleOpenFile} />
@@ -193,10 +197,7 @@ export function ChatMediaViewer({
             ) : (
               <AllList
                 items={visible}
-                onOpenPhoto={(item) => {
-                  const idx = photos.findIndex((p) => p.id === item.id);
-                  if (idx >= 0) setLightboxIndex(idx);
-                }}
+                onOpenPhoto={(item) => setLightboxId(item.id)}
                 onOpenFile={handleOpenFile}
               />
             )}
@@ -204,17 +205,17 @@ export function ChatMediaViewer({
         </SheetContent>
       </Sheet>
 
-      {lightboxIndex !== null && photos.length > 0 && (
+      {lightboxIndex >= 0 && (
         <PhotoLightbox
-          isOpen={lightboxIndex !== null}
-          onClose={() => setLightboxIndex(null)}
+          isOpen
+          onClose={() => setLightboxId(null)}
           photos={photos.map((it) => ({
             id: it.id,
             image_url: it.image_url,
             title: it.author_name ?? undefined,
           }))}
           currentIndex={lightboxIndex}
-          onNavigate={(idx) => setLightboxIndex(idx)}
+          onNavigate={(idx) => setLightboxId(photos[idx]?.id ?? null)}
         />
       )}
     </>

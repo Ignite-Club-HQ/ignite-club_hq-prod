@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -106,6 +107,10 @@ export function ChatDetailsSheet({
     // up to 8 photos even when recent messages are mostly text/links.
     { limit: 80, enabled: open || warm, clubId, teamId, miniLeagueId, competitionId },
   );
+
+  const previewPhotos = sharedMedia.filter(item => item.kind === "photo").slice(0, 8);
+  const availability = useIcpMediaAvailability(previewPhotos.map(item => item.image_url), open);
+  const visiblePreviewPhotos = previewPhotos.filter(item => availability(item.image_url) !== "missing");
 
   const close = () => onOpenChange(false);
 
@@ -372,14 +377,11 @@ export function ChatDetailsSheet({
                 <div className="flex items-center justify-center h-24">
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
-              ) : sharedMedia.filter((m) => m.kind === "photo").length === 0 ? (
+              ) : visiblePreviewPhotos.length === 0 ? (
                 <EmptyMedia />
               ) : (
                 <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 snap-x">
-                  {sharedMedia
-                    .filter((m) => m.kind === "photo")
-                    .slice(0, 8)
-                    .map((item) => {
+                  {visiblePreviewPhotos.map((item) => {
                       const isVideo = isVideoUrl(item.image_url);
                       return (
                         <button

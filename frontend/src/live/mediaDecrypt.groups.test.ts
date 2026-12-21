@@ -4,7 +4,7 @@ const state = vi.hoisted(() => ({
   shared: { host: 'https://icp-api.io', canisterIds: { media_blob_store: 'shared-store', pii_access_control: 'shared-pii' } },
   group: { host: 'https://icp-api.io', canisterIds: { media_blob_store: 'group-store', pii_access_control: 'group-pii' } },
   readAcross: vi.fn(), read: vi.fn(), cached: vi.fn(), identity: vi.fn(), decrypt: vi.fn(), saved: vi.fn(),
-  clubKey: vi.fn(), sharedEnvelope: vi.fn(), sharedKey: vi.fn(),
+  hash: vi.fn(), connectStore: vi.fn(), clubKey: vi.fn(), sharedEnvelope: vi.fn(), sharedKey: vi.fn(),
 }));
 vi.mock('./groupActivation', () => ({ SHIPPED_GATES: {}, activationStatus: () => ({ active: state.active }) }));
 vi.mock('./generalActivation', () => ({ routingActive: async () => state.active, generalRoutingStatus: async () => ({ active: state.active, missing: [] }), cachedGeneralRoutingActive: () => state.active, clearGeneralRoutingCache: () => {} }));
@@ -13,11 +13,13 @@ vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentityConfirmed: 
 vi.mock('./groupDispatch', () => ({ clubDispatch: { readAcross: state.readAcross, read: state.read } }));
 vi.mock('./piiVetKeys', () => ({ clubIdFromMediaPath: (path: string) => /^clubs\/([^/]+)\//.exec(path)?.[1] ?? null, decryptClubMediaWithSavedKey: state.saved, tryDecryptClubMedia: state.clubKey, parseSharedCiphertext: state.sharedEnvelope, tryDecryptShared: state.sharedKey, decryptPiiValue: state.decrypt }));
 vi.mock('./deviceMediaCache', () => ({ readCachedPhoto: state.cached, writeCachedPhoto: vi.fn() }));
-import { clearIcpPhotoResolutionCache, parseIcpBlobUrl, resolveIcpBlobObjectUrl } from './mediaDecrypt';
+vi.mock('./blobStoreUpload', () => ({ connectLiveBlobStore: state.connectStore }));
+import { clearIcpPhotoResolutionCache, isIcpClubMediaMissing, parseIcpBlobUrl, resolveIcpBlobObjectUrl } from './mediaDecrypt';
 describe('grouped media decryption', () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   beforeEach(() => {
     clearIcpPhotoResolutionCache(); vi.clearAllMocks(); localStorage.clear(); state.active = true;
+    state.connectStore.mockResolvedValue({ actor: { get_content_hash: state.hash } });
     state.readAcross.mockResolvedValue([state.group]); state.decrypt.mockResolvedValue(new Uint8Array([4, 5]));
     state.read.mockImplementation(async (_feature, _club, _domain, fn) => fn({ target: state.group }));
     state.cached.mockResolvedValue(null);
@@ -28,6 +30,17 @@ describe('grouped media decryption', () => {
     vi.stubGlobal('URL', URL);
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:unlocked');
   });
+  it('only reports a missing photo when its approved store returned an empty hash', async () => {
+    const url = 'https://group-store.raw.icp0.io/clubs/club-b/photo.jpg';
+    state.hash.mockResolvedValueOnce([]).mockResolvedValueOnce(['existing']).mockRejectedValueOnce(new Error('offline'));
+    await expect(isIcpClubMediaMissing(url)).resolves.toBe(true);
+    await expect(isIcpClubMediaMissing(url)).resolves.toBe(false);
+    await expect(isIcpClubMediaMissing(url)).rejects.toThrow('offline');
+    expect(state.connectStore).toHaveBeenCalledWith(state.group, expect.anything(), 'media_blob_store');
+    expect(state.hash).toHaveBeenCalledWith('clubs/club-b/photo.jpg');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it('fetches the original store while deriving the key from its own group', async () => {
     expect(await resolveIcpBlobObjectUrl('https://group-store.raw.icp0.io/clubs/club-b/photo.jpg')).toBe('blob:unlocked');
     expect(fetch).toHaveBeenCalledWith('https://group-store.raw.icp0.io/clubs/club-b/photo.jpg');
