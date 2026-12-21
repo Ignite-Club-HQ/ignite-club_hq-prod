@@ -11,6 +11,7 @@ import OpeningConfiguration "../../shared/OpeningConfiguration";
 import RemovalReceiver "../../shared/RemovalReceiver";
 import Error "mo:core/Error";
 import MediaEvidence "../../shared/MediaEvidence";
+import MediaRetentionEntitlement "../../shared/MediaRetentionEntitlement";
 import Blob "mo:core/Blob";
 import PrimMem "mo:⛔";
 import Cycles "mo:core/Cycles";
@@ -8628,6 +8629,50 @@ persistent actor class Main(governorInit : Principal) = this {
     #Ok(null)
   };
 
+  // Ad eligibility can be configured without starting media expiry.
+  transient let advertisingPaymentsKey = "commercial_ads_payments_canister";
+
+  func readAdvertisingPaymentSource() : ?Text {
+    switch (readAppConfig(advertisingPaymentsKey)) {
+      case (?source) ?source;
+      case null readAppConfig(MediaRetentionEntitlement.configKey);
+    }
+  };
+
+  // Only expose the authenticated club member's active/inactive decision.
+  public shared ({ caller }) func read_club_website_payment_active(club_id : Text) : async { #Ok : Bool; #Err : Text } {
+    // A governor can verify the route using a scope the payment canister never sells.
+    if (club_id == "" and isGovernor(caller)) {
+      let source = readAppConfig(advertisingPaymentsKey);
+      if (source == ?"none") return #Err("Advertising payment authority unavailable");
+      let result = await* MediaRetentionEntitlement.websitePaymentActive(source, "");
+      if (source != readAppConfig(advertisingPaymentsKey) or result != ?false) {
+        return #Err("Advertising payment authority could not be verified");
+      };
+      return #Ok(false);
+    };
+    if (caller.isAnonymous() or club_id == "" or club_id.size() > 128) return #Err("Invalid club scope");
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account unavailable");
+      try {
+        await admitAccount(caller);
+        if (not isMember(caller, club_id) or not profiles.any(func(c) = c.id == club_id and c.deleted_at_ms == null)) {
+          return #Err("Club membership unavailable");
+        };
+        let revision = membershipEpoch();
+        let source = readAdvertisingPaymentSource();
+        let paid = await* MediaRetentionEntitlement.websitePaymentActive(source, club_id);
+        if (revision != membershipEpoch() or removalReceiver.denied(caller) or nameCleanup.locked() or
+          source != readAdvertisingPaymentSource()) return #Err("Payment scope changed");
+        switch paid {
+          case (?active) #Ok(active);
+          case null #Err("Club payment status unavailable");
+        }
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
   // Server-derived allowance; a team cannot borrow another club's entitlement.
   public query func get_media_allowance(club_id : Text, team_id : ?Text) : async { #Ok : { limit_bytes : Nat; base_bytes : Nat; team_scoped : Bool; premium : Bool }; #Err : Text } {
     if (not profiles.any(func(c) = c.id == club_id)) return #Err("Club not found");
@@ -9417,11 +9462,19 @@ persistent actor class Main(governorInit : Principal) = this {
   // Public reads (anonymous allowed — the backend routing config must be
   // fetchable before sign-in); writes are governor-only. Values are plain
   // text; never store secrets here — canister state is replica-visible.
-  public query func get_app_config(key : Text) : async ?Text {
+  transient let legacyAdvertisingKey = "commercial_ads_enabled_v1";
+  transient let advertisingKey = "commercial_ads_enabled_v2";
+
+  func readAppConfig(key : Text) : ?Text {
+    if (key == legacyAdvertisingKey) return ?"false";
     switch (appConfig.find(func((k, _)) = k == key)) {
       case (?(_, v)) ?v;
       case null null;
     }
+  };
+
+  public query func get_app_config(key : Text) : async ?Text {
+    readAppConfig(key)
   };
 
   public shared ({ caller }) func set_app_config(key : Text, value : Text) : async { #Ok; #Err : Text } {
@@ -9433,10 +9486,20 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not isGovernor(caller)) await admitAccount(caller);
     auth(caller);
     if (not (isGovernor(caller) or isAppAdmin(caller))) return #Err("Only governor or app admin can set app config");
+    if (key == MediaRetentionEntitlement.configKey or key == advertisingPaymentsKey) {
+      if (not isGovernor(caller)) return #Err("Only the governor can configure this payment authority");
+      if (not MediaRetentionEntitlement.validConfig(value)) return #Err("Invalid payment authority");
+    };
     if (key.size() == 0 or key.size() > 128) return #Err("Key must be 1-128 chars");
     if (value.size() > 65_536) return #Err("Value must be at most 64KiB");
-    if (appConfig.size() >= 64 and appConfig.find(func((k, _)) = k == key) == null) return #Err("At most 64 app config keys");
-    appConfig := appConfig.filter(func((k, _)) = k != key).concat([(key, value)]);
+    // Old builds can still issue an emergency stop. They cannot start ads or
+    // observe an enabled value because they lack current paid-club checks.
+    if (key == legacyAdvertisingKey and value != "false") return #Err("Use the current advertising control to allow ads");
+    let storedKey = if (key == legacyAdvertisingKey) advertisingKey else key;
+    if (storedKey == advertisingKey and value != "true" and value != "false") return #Err("Advertising requires a boolean");
+    let remaining = appConfig.filter(func((k, _)) = k != storedKey and not (storedKey == advertisingKey and k == legacyAdvertisingKey));
+    if (remaining.size() >= 64) return #Err("At most 64 app config keys");
+    appConfig := remaining.concat([(storedKey, value)]);
     #Ok
   
     } finally { removalReceiver.leave(caller) };

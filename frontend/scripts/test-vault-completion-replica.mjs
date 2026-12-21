@@ -235,6 +235,16 @@ try {
   // At the boundary, not strictly expired yet.
   assert.equal((await store.actor.get_content_hash('clubs/ret-free/vault/retention.pdf')).length, 1);
   await pic.advanceTime(86_400_000);
+  // Preserve both the file and its row when billing was not configured or
+  // the configured actor cannot prove that this club has no paid period.
+  const freePath = 'clubs/ret-free/vault/retention.pdf';
+  for (const paymentsCanister of ['', vault.canisterId.toText()]) {
+    ok(await club.actor.set_app_config('media_retention_payments_canister', paymentsCanister));
+    for (let i = 0; i < 20; i++) ok(await vault.actor.sweep_vault_lifecycle());
+    assert.equal((await store.actor.get_content_hash(freePath)).length, 1);
+    assert.equal(ok(await vault.actor.read_account_get_file('ret-free'))[0].id, 'ret-free');
+  }
+  ok(await club.actor.set_app_config('media_retention_payments_canister', 'none'));
   for (let i = 0; i < 20; i++) ok(await vault.actor.sweep_vault_lifecycle());
   for (const id of ['ret-free', 'ret-expired-trial']) {
     assert.deepEqual(await store.actor.get_content_hash(`clubs/${id}/vault/retention.pdf`), []);
