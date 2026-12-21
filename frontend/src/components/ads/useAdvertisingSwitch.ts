@@ -1,8 +1,8 @@
 import { useLayoutEffect, useState } from "react";
 import { readLiveAppConfig } from "@/live/appConfig";
 
-// Both login methods read this same public, non-secret switch. No stored fallback.
-export const ADVERTISING_KEY = "commercial_ads_enabled_v1";
+// v2 is the existing commercial control for clients with the current paid-club check.
+export const ADVERTISING_KEY = "commercial_ads_enabled_v2";
 const REFRESH_MS = 30_000;
 const READ_TIMEOUT_MS = 5_000;
 

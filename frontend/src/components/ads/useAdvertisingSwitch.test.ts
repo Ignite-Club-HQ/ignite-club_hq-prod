@@ -7,6 +7,14 @@ vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: read }));
 beforeEach(() => { vi.useFakeTimers(); read.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it("ignores a true value stored for older clients", async () => {
+  read.mockImplementation(async (key: string) => key === "commercial_ads_enabled_v1" ? "true" : null);
+  const hook = renderHook(() => useAdvertisingSwitch(true));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(read).toHaveBeenCalledExactlyOnceWith("commercial_ads_enabled_v2");
+  expect(hook.result.current).toBe(false);
+});
+
 it.each([null, "false", "1", '"true"', "TRUE", "{}"])("rejects absent or malformed setting %j", async value => {
   read.mockResolvedValue(value);
   const hook = renderHook(() => useAdvertisingSwitch(true));

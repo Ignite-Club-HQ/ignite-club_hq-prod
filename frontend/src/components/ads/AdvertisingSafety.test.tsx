@@ -110,7 +110,7 @@ it("stops without retry and shows unconfirmed status on failure", async () => {
   render(<QueryClientProvider client={new QueryClient()}><AdvertisingControl /></QueryClientProvider>);
   fireEvent.click(await screen.findByText("Stop all commercial ads"));
   await screen.findByText(/State unconfirmed/);
-  expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_enabled_v1", false);
+  expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_enabled_v2", false);
 });
 
 it("does not expose a write to non-admins", () => {
@@ -124,7 +124,7 @@ const storeBuild: AdMobBuild = { ...config, mode: "live", adUnits: { home: "fixt
 it.each(["ios", "android"] as const)("uses the configured %s unit after the single commercial control and consent", async platform => {
   show("adult", "free", { ...storeBuild, platform });
   await waitFor(() => expect(mock.attach).toHaveBeenCalledOnce());
-  expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_enabled_v1");
+  expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_enabled_v2");
   expect(mock.consent).toHaveBeenCalledOnce();
   expect(mock.attach.mock.calls[0][1]).toEqual({ ...storeBuild, platform });
 });
