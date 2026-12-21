@@ -15,6 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
+import { safeSessionGet } from "@/lib/authRedirectStorage";
 import { ProfilePolicyLinks } from "@/components/ProfilePolicyLinks";
 import { fetchWelcomeDmMessage } from "@/lib/welcomeMessage";
 import { subscribeToPushNotifications } from "@/lib/pushNotifications";
@@ -1222,6 +1223,10 @@ function SupabaseCompleteProfilePage() {
       clearInviteFlowContext();
       localStorage.removeItem("pwa_pending_invite");
       
+      // ICP club invitations are redeemed on the invite screen after profile setup.
+      const pendingRedirect = isIcpLive ? safeSessionGet("redirectAfterAuth") : null;
+      const pendingIcpClubInvite = pendingRedirect?.match(/^\/join-club\/pinv-[a-f0-9]{32}$/)?.[0];
+
       // IMPORTANT: Clear ALL redirect-related session storage since invites were already processed
       // This prevents the "Invite Already Used" error when returning to the app
       sessionStorage.removeItem("redirectAfterAuth");
@@ -1272,12 +1277,11 @@ function SupabaseCompleteProfilePage() {
       devStage = "profile-refresh";
       await refreshProfile(savedIcpProfile);
       
-      // Navigate to home - all invites were already processed above
       // Flag a one-time welcome toast for HomePage to display.
       try {
         sessionStorage.setItem("ignite_show_welcome_toast", displayName.trim());
       } catch { /* sessionStorage unavailable */ }
-      navigate("/", { replace: true });
+      navigate(pendingIcpClubInvite ?? "/", { replace: true });
     } catch (err) {
       console.error("Profile update failed:", err);
       const friendlyMessage =

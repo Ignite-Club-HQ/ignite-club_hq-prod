@@ -41,7 +41,7 @@ const roleLabels: Record<AppRole, string> = {
 export default function JoinClubPage() {
   const { token } = useParams<{ token: string }>();
   const [searchParams] = useSearchParams();
-  const { user, loading: authLoading, signOut } = useAuth();
+  const { user, loading: authLoading, profile: authProfile, profileLoading: authProfileLoading, profileError, refreshProfile, signOut } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
   const useIcpLab = resolveLocalAuthMode(window.location.search, true);
@@ -229,7 +229,7 @@ export default function JoinClubPage() {
 
   // Auto-join effect: when user returns from auth and shouldAutoJoin is true
   useEffect(() => {
-    if (wrongProvider) return;
+    if (wrongProvider || isIcp) return;
     // Wait for profile to finish loading before making any decisions
     if (profileLoading) return;
     
@@ -262,7 +262,7 @@ export default function JoinClubPage() {
         joinMutation.mutate();
       }, 500);
     }
-  }, [wrongProvider, shouldAutoJoin, user, invite, userProfile, joined, joinMutation, token, navigate, profileLoading, inviteLoading]);
+  }, [wrongProvider, isIcp, shouldAutoJoin, user, invite, userProfile, joined, joinMutation, token, navigate, profileLoading, inviteLoading]);
 
   // Handle join action - redirect to auth if not logged in
   const handleJoinClick = async () => {
@@ -279,8 +279,12 @@ export default function JoinClubPage() {
       return;
     }
 
-    // Check if user needs to complete their profile first
-    if (!userProfile?.display_name) {
+    // ICP profiles come from the signed-in provider. The legacy query is disabled for ICP.
+    if (isIcp && profileError && !authProfile?.display_name) {
+      await refreshProfile();
+      return;
+    }
+    if (!(isIcp ? authProfile : userProfile)?.display_name) {
       safeSessionSet("redirectAfterAuth", `/join-club/${token}`);
       safeSessionSet("autoJoinAfterAuth", "true");
       navigate("/complete-profile");
@@ -352,8 +356,8 @@ export default function JoinClubPage() {
             <p className="text-muted-foreground mb-4">
               {user ? "Accept this invite to join the club." : "Sign in to accept this invite."}
             </p>
-            <Button onClick={handleJoinClick} disabled={joinMutation.isPending}>
-              {joinMutation.isPending ? "Joining..." : "Accept Invite"}
+            <Button onClick={handleJoinClick} disabled={joinMutation.isPending || authProfileLoading}>
+              {joinMutation.isPending ? "Joining..." : authProfileLoading ? "Checking profile…" : profileError && !authProfile?.display_name ? "Retry profile check" : "Accept Invite"}
             </Button>
           </CardContent>
         </Card>
