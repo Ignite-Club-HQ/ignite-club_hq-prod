@@ -24,7 +24,7 @@ export async function fetchInitialInviteTermsVersion(identity: Identity, target:
     const [version] = await client.myInitialInviteTermsVersion();
     if (version === undefined) return null;
     const release = await readLiveAppConfig("legal_document_release", target);
-    if (!release || !/^\d{4}-\d{2}-\d{2}$/.test(release) || Number(release.replaceAll("-", "")) !== version) {
+    if (!release || !/^\d{4}-\d{2}-\d{2}$/.test(release) || Number(release.replace(/-/g, "")) !== version) {
       throw new Error("The current legal documents could not be verified. Please try again.");
     }
     return version;
