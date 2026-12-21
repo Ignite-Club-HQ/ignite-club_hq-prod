@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Image } from "lucide-react";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { resolveIcpBlobObjectUrl, storedIcpPrincipal } from "@/live/mediaDecrypt";
 import { SecureImage } from "@/components/SecureImage";
 import { fetchMediaFeedPage } from "@/features/media/mediaReadRepository";
@@ -52,7 +53,9 @@ export function useTeamLatestPhotos(teamId: string, clubId: string, viewerId: st
 
 export function TeamLatestPhotos({ teamId, photosQuery }: TeamLatestPhotosProps) {
   const navigate = useNavigate();
-  const { data: photos = [], isLoading, isError, refetch } = photosQuery;
+  const { data = [], isLoading, isError, refetch } = photosQuery;
+  const availability = useIcpMediaAvailability(data.map(photo => photo.image_url || photo.file_url));
+  const photos = data.filter(photo => availability(photo.image_url || photo.file_url) !== "missing");
 
   if (isLoading) {
     return (

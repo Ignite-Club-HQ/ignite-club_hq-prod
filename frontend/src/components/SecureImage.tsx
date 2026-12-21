@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { useSignedPhotoUrl } from "@/hooks/useSignedPhotoUrl";
 import { cn } from "@/lib/utils";
 
@@ -19,13 +20,15 @@ export function SecureImage({
   className,
   onClick 
 }: SecureImageProps) {
-  const { signedUrl, isLoading } = useSignedPhotoUrl(src);
+  const availability = useIcpMediaAvailability([src])(src);
+  const visibleSrc = availability === "available" ? src : null;
+  const { signedUrl, isLoading } = useSignedPhotoUrl(visibleSrc);
   const [imageLoaded, setImageLoaded] = useState(false);
   
   // Use signed URL if available, otherwise fallback to original
-  const effectiveSrc = signedUrl || src || undefined;
+  const effectiveSrc = visibleSrc ? signedUrl || visibleSrc : undefined;
 
-  if (!src) return null;
+  if (!src || availability === "missing") return null;
 
   return (
     <div className={cn("relative", className)}>

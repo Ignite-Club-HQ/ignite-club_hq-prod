@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ExternalLink, FileText } from "lucide-react";
 import { formatFileSize, type NewsAttachment } from "@/features/news/newsAttachments";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { SecureImage } from "@/components/SecureImage";
 import { FullscreenImageViewer } from "@/components/chat/FullscreenImageViewer";
 import { guessMimeFromName, presentFileAction } from "@/lib/safeOpenFile";
@@ -8,6 +9,8 @@ import NewsPdfPreview from "./NewsPdfPreview";
 
 export function NewsImageButton({ url, alt, className }: { url: string; alt: string; className: string }) {
   const [isOpen, setIsOpen] = useState(false);
+  const availability = useIcpMediaAvailability([url])(url);
+  if (availability !== "available") return null;
   return (
     <>
       <button type="button" className="block w-full text-left" aria-label={`View ${alt}`} onClick={() => setIsOpen(true)}>
@@ -51,7 +54,9 @@ export function NewsAttachmentItem({ attachment }: { attachment: NewsAttachment 
 
 /** Gallery and file list for attachments placed after the article body. */
 export default function NewsAttachments({ attachments }: { attachments: NewsAttachment[] }) {
-  const images = attachments.filter(a => a.kind === "image");
+  const candidateImages = attachments.filter(a => a.kind === "image");
+  const availability = useIcpMediaAvailability(candidateImages.map(image => image.url));
+  const images = candidateImages.filter(image => availability(image.url) === "available");
   const files = attachments.filter(a => a.kind === "file");
   if (!images.length && !files.length) return null;
 

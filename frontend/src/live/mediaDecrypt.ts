@@ -2,7 +2,7 @@ import { cachedGeneralRoutingActive, routingActive } from "./generalActivation";
 import { hasOwnerTestRouting, readOwnerTestRouteCached } from './ownerTestRouting';
 import { getCurrentInternetIdentityConfirmed } from "./internetIdentityAuth";
 import { getActiveIcpTarget } from "./targetRegistry";
-import { blobAssetUrl, listBlobStoreCanisterIds } from "./mediaStorage";
+import { blobAssetUrl, listBlobStoreCanisterIds, listBlobStoreKeys } from "./mediaStorage";
 import { clubIdFromMediaPath, decryptClubMediaWithSavedKey, decryptPiiValue, parseSharedCiphertext, tryDecryptClubMedia, tryDecryptShared } from "./piiVetKeys";
 import { readCachedPhoto, writeCachedPhoto } from "./deviceMediaCache";
 import type { IcpTargetConfig } from "./targetRegistry";
@@ -141,19 +141,15 @@ export async function resolveIcpBlobObjectUrl(url: string): Promise<string | nul
   return pending;
 }
 
-async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | null> {
-  let target = getActiveIcpTarget();
-  const candidate = parseIcpBlobUrl(url, target, false);
-  // Public/Supabase images need no identity restoration or routing RPC.
-  if (!candidate) return null;
-  const storedPrincipal = storedSessionPrincipal();
-  if (storedPrincipal) {
-    const cached = await openSavedPhoto(storedPrincipal, candidate.canisterId, candidate.path);
-    if (cached) return cached;
-  }
-  const routeIdentity = await getCurrentInternetIdentityConfirmed();
-  const general = routeIdentity ? await routingActive({ target, identity: routeIdentity }) : false;
-  const owner = routeIdentity && !general ? await readOwnerTestRouteCached({ target, identity: routeIdentity }) : null;
+async function resolveBlobStoreTarget(
+  url: string,
+  candidate: NonNullable<ReturnType<typeof parseIcpBlobUrl>>,
+  initialTarget: IcpTargetConfig,
+  identity: NonNullable<Awaited<ReturnType<typeof getCurrentInternetIdentityConfirmed>>>,
+): Promise<IcpTargetConfig> {
+  let target = initialTarget;
+  const general = await routingActive({ target, identity });
+  const owner = !general ? await readOwnerTestRouteCached({ target, identity }) : null;
   if (general || owner) {
     const { clubDispatch } = await import("./groupDispatch");
     const clubId = clubIdFromMediaPath(candidate.path);
@@ -174,17 +170,57 @@ async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | nu
       target = approved;
     }
   }
+  return target;
+}
+
+async function verifyEngineStore(canisterId: string) {
+  const { opencloudEnvironment, assertOpenCloudGroupCanister } = await import("./opencloudEnvironment");
+  const engine = opencloudEnvironment();
+  if (engine) {
+    // Only the pinned engine store may be fetched; never fall back to mainnet.
+    const approved = ["base", "g2"].some(group => {
+      try { assertOpenCloudGroupCanister(group, "media_blob_store", canisterId); return true; }
+      catch { return false; }
+    });
+    if (!approved) throw new Error("Photo store is outside the pinned OpenCloud inventory");
+  }
+  return engine;
+}
+
+/** Check the same owning store used to decrypt club media. A failed query
+ * is inconclusive. Only the store's explicit empty hash means bytes are gone. */
+export async function isIcpClubMediaMissing(url: string): Promise<boolean> {
+  const target = getActiveIcpTarget();
+  const candidate = parseIcpBlobUrl(url, target, false);
+  if (!candidate || !clubIdFromMediaPath(candidate.path)) return false;
+  const identity = await getCurrentInternetIdentityConfirmed();
+  if (!identity) throw new Error("Internet Identity is unavailable");
+  const owningTarget = await resolveBlobStoreTarget(url, candidate, target, identity);
+  const storeKey = listBlobStoreKeys(owningTarget).find(key => owningTarget.canisterIds[key] === candidate.canisterId);
+  if (!storeKey) throw new Error("Photo store is outside the approved group inventory");
+  await verifyEngineStore(candidate.canisterId);
+  const { connectLiveBlobStore } = await import("./blobStoreUpload");
+  const { actor } = await connectLiveBlobStore(owningTarget, identity, storeKey);
+  const hash = await actor.get_content_hash(candidate.path);
+  return hash.length === 0;
+}
+
+async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | null> {
+  let target = getActiveIcpTarget();
+  const candidate = parseIcpBlobUrl(url, target, false);
+  // Public/Supabase images need no identity restoration or routing RPC.
+  if (!candidate) return null;
+  const storedPrincipal = storedSessionPrincipal();
+  if (storedPrincipal) {
+    const cached = await openSavedPhoto(storedPrincipal, candidate.canisterId, candidate.path);
+    if (cached) return cached;
+  }
+  const routeIdentity = await getCurrentInternetIdentityConfirmed();
+  if (!routeIdentity) throw new Error("Internet Identity sign-in required to decrypt blob-store media");
+  target = await resolveBlobStoreTarget(url, candidate, target, routeIdentity);
   const match = parseIcpBlobUrl(url, target, true);
   if (!match) return null;
-  // Photos seen before on this device open straight from the local cache.
-  // Check it BEFORE awaiting session re-confirmation: after a reconnect or
-  // tab reload the confirmed identity can take a moment to restore, and a
-  // cached photo needs no fresh proof — the bytes are already decrypted
-  // on this device, scoped to the stored principal.
   const identity = routeIdentity;
-  if (!identity) {
-    throw new Error("Internet Identity sign-in required to decrypt blob-store media");
-  }
   const principal = identity.getPrincipal().toText();
   if (principal !== storedPrincipal) {
     const cached = await openSavedPhoto(principal, match.canisterId, match.path);
@@ -193,16 +229,7 @@ async function resolveUncachedIcpBlobObjectUrl(url: string): Promise<string | nu
   // Always fetch via the routable raw subdomain, whatever form was stored.
   // Keep persisted blob references canonical for existing chat/vault contracts.
   // Engine deployments serve encrypted bytes through the icp.net gateway.
-  const { opencloudEnvironment, assertOpenCloudGroupCanister } = await import("./opencloudEnvironment");
-  const engine = opencloudEnvironment();
-  if (engine) {
-    // Only the pinned engine store may be fetched; never fall back to mainnet.
-    const approved = ["base", "g2"].some(group => {
-      try { assertOpenCloudGroupCanister(group, "media_blob_store", match.canisterId); return true; }
-      catch { return false; }
-    });
-    if (!approved) throw new Error("Photo store is outside the pinned OpenCloud inventory");
-  }
+  const engine = await verifyEngineStore(match.canisterId);
   const canonicalUrl = blobAssetUrl(match.canisterId, match.path);
   const fetchUrl = engine
     ? canonicalUrl.replace(`https://${match.canisterId}.raw.icp0.io/`, `https://${match.canisterId}.raw.icp.net/`)

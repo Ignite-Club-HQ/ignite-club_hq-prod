@@ -4,6 +4,9 @@ import { attachmentToken, type NewsAttachment } from "@/features/news/newsAttach
 import NewsArticleBody from "./NewsArticleBody";
 import { NewsImageButton } from "./NewsAttachments";
 
+vi.mock("@/hooks/useIcpMediaAvailability", () => ({
+  useIcpMediaAvailability: () => (source?: string) => source?.endsWith("/gone.jpg") ? "missing" : "available",
+}));
 const present = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("@/lib/safeOpenFile", () => ({
   presentFileAction: present,
@@ -29,6 +32,14 @@ vi.mock("@/components/chat/FullscreenImageViewer", () => ({
 }));
 
 describe("Club News attachment opening", () => {
+  it("omits the image and its viewer action after confirmed removal", () => {
+    const removed: NewsAttachment = { kind: "image", name: "Old photo", url: "https://example.test/gone.jpg", anchor: "old-photo" };
+    render(<NewsArticleBody content={`Match update\n\n${attachmentToken("old-photo")}`} attachments={[removed]} />);
+    expect(screen.getByText("Match update")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View Old photo" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
   it("opens inline and gallery images in the in-app image viewer", () => {
     const embedded: NewsAttachment = { kind: "image", name: "Embedded.jpg", url: "https://example.test/photo", anchor: "cover-1" };
     const local: NewsAttachment = { kind: "image", name: "Local.jpg", url: "blob:https://example.test/local" };

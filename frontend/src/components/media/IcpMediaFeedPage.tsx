@@ -23,6 +23,7 @@ import {
   liveAssetSource,
   removeLiveReaction,
 } from "@/live/features/media";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { icpPhotoResolutionScope, resolveIcpBlobObjectUrl, storedIcpPrincipal } from "@/live/mediaDecrypt";
 import { getLiveTeam, listLiveTeams } from "@/live/features/club";
 import { listLiveMiniLeaguesByClub } from "@/live/features/miniLeagues";
@@ -544,7 +545,7 @@ export function IcpMediaFeedPage() {
   const [commentInput, setCommentInput] = useState("");
   const [pendingComments, setPendingComments] = useState<Record<string, LiveCommentView[]>>({});
   const [commentError, setCommentError] = useState<string | null>(null);
-  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [lightboxAssetId, setLightboxAssetId] = useState<string | null>(null);
   const [actionPost, setActionPost] = useState<LiveMediaPost | null>(null);
   const pressTimerRef = useRef<number | null>(null);
 
@@ -844,38 +845,53 @@ export function IcpMediaFeedPage() {
   });
   const firstKey = orderedPosts[0] && `${orderedPosts[0].clubId}:${orderedPosts[0].id}`;
   const secondKey = orderedPosts[1] && `${orderedPosts[1].clubId}:${orderedPosts[1].id}`;
-  const lightboxAssetId = lightboxIndex === null ? undefined : orderedPosts.flatMap(post => post.assets)[lightboxIndex]?.id;
   const assetsToLoad = useMemo(() => filteredPosts.flatMap(post => {
     const key = `${post.clubId}:${post.id}`;
     if (key === firstKey || key === secondKey || nearPostKeys.has(key)) return post.assets;
     return post.assets.filter(asset => asset.id === lightboxAssetId || asset.id === link.photoId);
   }), [filteredPosts, firstKey, secondKey, nearPostKeys, lightboxAssetId, link.photoId]);
-  const resolvedUrls = useResolvedAssetUrls(assetsToLoad, active);
+  const availability = useIcpMediaAvailability(assetsToLoad.map(asset => asset.sourceUrl), active);
+  const availableIds = JSON.stringify(assetsToLoad.filter(asset => availability(asset.sourceUrl) === "available").map(asset => asset.id));
+  const availableAssets = useMemo(() => {
+    const ids = new Set<string>(JSON.parse(availableIds));
+    return assetsToLoad.filter(asset => ids.has(asset.id));
+  }, [assetsToLoad, availableIds]);
+  const resolvedUrls = useResolvedAssetUrls(availableAssets, active);
 
   // Keep local uploads until their canonical feed photos are readable.
   useEffect(() => {
     if (!principal || !pendingUploads.length) return;
     const readableIds = (feedQuery.data?.posts ?? []).flatMap(post => post.assets.filter(asset =>
-      galleryDisplayUrl(asset, resolvedUrls[asset.id]) !== null).map(asset => asset.id));
+      availability(asset.sourceUrl) !== "missing" && galleryDisplayUrl(asset, resolvedUrls[asset.id]) !== null).map(asset => asset.id));
     reconcileGalleryUploads(queryClient, principal, readableIds);
   }, [principal, queryClient, feedQuery.data?.posts, resolvedUrls, pendingUploads]);
   const localImages = useMemo(() => new Map(visibleUploads.flatMap(row => row.publication && row.assetId
     ? [[`${row.clubId}:${row.assetId}`, row.src] as const] : [])), [visibleUploads]);
-  const posts = orderedPosts.map(post => ({
-    ...post,
-    ownerAvatarUrl: post.ownerId === user?.id || post.ownerId === principal
-      ? profile?.avatar_url ?? post.ownerAvatarUrl
-      : post.ownerAvatarUrl,
-    assets: post.assets.map(asset => {
+  const posts = orderedPosts.flatMap(post => {
+    const assets = post.assets.flatMap(asset => {
+      const status = availability(asset.sourceUrl);
+      if (status === "missing") return [];
       const local = localImages.get(`${post.clubId}:${asset.id}`);
-      const url = galleryDisplayUrl(asset, resolvedUrls[asset.id]) ?? local ?? resolvedUrls[asset.id];
-      return url ? { ...asset, url, loading: false } : asset;
-    }),
-  }));
+      const url = status === "available"
+        ? galleryDisplayUrl(asset, resolvedUrls[asset.id]) ?? local ?? resolvedUrls[asset.id]
+        : local;
+      return [url ? { ...asset, url, loading: false } : asset];
+    });
+    if (!assets.length) return [];
+    return [{
+      ...post,
+      assets,
+      representativeAssetId: assets.some(asset => asset.id === post.representativeAssetId) ? post.representativeAssetId : assets[0].id,
+      ownerAvatarUrl: post.ownerId === user?.id || post.ownerId === principal
+        ? profile?.avatar_url ?? post.ownerAvatarUrl
+        : post.ownerAvatarUrl,
+    }];
+  });
 
   // Read comments from the freshest feed copy, not the snapshot taken when
   // the sheet opened, and keep just-sent comments until the canister has them.
-  const currentCommentPost = commentPost && (posts.find(post => post.id === commentPost.id && post.clubId === commentPost.clubId) ?? commentPost);
+  const currentCommentPost = commentPost && (posts.find(post => post.id === commentPost.id && post.clubId === commentPost.clubId)
+    ?? (commentPost.assets.some(asset => availability(asset.sourceUrl) !== "missing") ? commentPost : null));
   const activeComments = useMemo<LiveCommentView[]>(() => {
     if (!commentPost) return [];
     const live = feedQuery.data?.posts.find((p) => p.id === commentPost.id) ?? commentPost;
@@ -915,6 +931,7 @@ export function IcpMediaFeedPage() {
     [posts],
   );
 
+  const lightboxIndex = flatPhotos.findIndex(photo => photo.id === lightboxAssetId);
   const handledLink = useRef<string | null>(null);
   useEffect(() => {
     if (!link.photoId) { handledLink.current = null; return; }
@@ -922,7 +939,7 @@ export function IcpMediaFeedPage() {
     const index = flatPhotos.findIndex(photo => photo.id === link.photoId);
     if (index < 0) return;
     handledLink.current = `${link.photoId}:${link.comments}`;
-    if (link.comments) setCommentPost(flatPhotos[index].post); else setLightboxIndex(index);
+    if (link.comments) setCommentPost(flatPhotos[index].post); else setLightboxAssetId(flatPhotos[index].id);
   }, [link.photoId, link.comments, flatPhotos]);
   const startLongPress = (post: LiveMediaPost) => {
     pressTimerRef.current = window.setTimeout(() => setActionPost(post), 500);
@@ -946,7 +963,7 @@ export function IcpMediaFeedPage() {
   const openPostLightbox = (post: LiveMediaPost, assetIndex: number) => {
     const targetId = post.assets[assetIndex]?.id;
     const flat = flatPhotos.findIndex((p) => p.id === targetId);
-    if (flat >= 0) setLightboxIndex(flat);
+    if (flat >= 0) setLightboxAssetId(flatPhotos[flat].id);
   };
 
   // Match SupabaseMediaPage: render as page content inside the shared app
@@ -1136,19 +1153,19 @@ export function IcpMediaFeedPage() {
       />
 
       <PhotoLightbox
-        isOpen={lightboxIndex !== null}
-        onClose={() => setLightboxIndex(null)}
+        isOpen={lightboxIndex >= 0}
+        onClose={() => setLightboxAssetId(null)}
         photos={flatPhotos}
-        currentIndex={lightboxIndex ?? 0}
-        onNavigate={(i) => setLightboxIndex(i)}
+        currentIndex={Math.max(lightboxIndex, 0)}
+        onNavigate={(i) => setLightboxAssetId(flatPhotos[i]?.id ?? null)}
         canDelete={
-          lightboxIndex !== null && !!flatPhotos[lightboxIndex] && canDeletePost(flatPhotos[lightboxIndex].post)
+          lightboxIndex >= 0 && !!flatPhotos[lightboxIndex] && canDeletePost(flatPhotos[lightboxIndex].post)
         }
         onDelete={(photoId) => {
           const entry = flatPhotos.find((p) => p.id === photoId);
           if (entry) {
             setActionPost(entry.post);
-            setLightboxIndex(null);
+            setLightboxAssetId(null);
           }
         }}
       />

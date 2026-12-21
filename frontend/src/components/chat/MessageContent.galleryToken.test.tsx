@@ -3,10 +3,21 @@ import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
+vi.mock("@/hooks/useIcpMediaAvailability", () => ({
+  useIcpMediaAvailability: () => (source?: string) => source?.endsWith("/gone.jpg") ? "missing" : "available",
+}));
 vi.mock("./GalleryLinkCard", () => ({ GalleryLinkCard: ({ cardId }: { cardId: string }) => <div>gallery card {cardId}</div> }));
 import { MessageContent } from "./MessageContent";
 
 describe("team photo cards in chat", () => {
+  it("keeps the caption and removes the image when the store confirms it is gone", () => {
+    render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
+      <MessageContent text="Match caption" imageUrl="https://example.test/gone.jpg" />
+    </MemoryRouter></QueryClientProvider>);
+    expect(screen.getByText("Match caption")).toBeInTheDocument();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+
   it("shows an on-chain gallery card instead of the raw code", () => {
     render(<QueryClientProvider client={new QueryClient()}><MemoryRouter>
       <MessageContent text="[gallery:gallery-card-5472a18b-41ed-4c31-baf2-61739d1cffcd-1]" />
