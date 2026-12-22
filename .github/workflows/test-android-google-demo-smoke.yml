@@ -28,7 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - name: Prepare the standard Android emulator
+      - name: Prepare the Android build tools and emulator permissions
         run: |
           test -c /dev/kvm
           sudo chown "$USER" /dev/kvm
@@ -37,8 +37,7 @@ jobs:
           test -x "$sdkmanager"
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
           "$sdkmanager" --licenses < <(yes) > /dev/null
-          "$sdkmanager" --install 'emulator' 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36' 'system-images;android-35;google_apis;x86_64'
-          printf 'no\n' | "$(dirname "$sdkmanager")/avdmanager" create avd --name ignite-demo --package 'system-images;android-35;google_apis;x86_64'
+          "$sdkmanager" --install 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36'
       - name: Compile a signed debug fixture using Google demo inventory
         working-directory: frontend
         run: |
@@ -62,4 +61,13 @@ jobs:
             exit 1
           fi
       - name: Exercise consent, demo delivery, eligibility and stop in Android
-        run: bash frontend/.android-demo/check-native.sh
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          avd-name: ignite-demo
+          disable-animations: true
+          emulator-boot-timeout: 240
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -verbose
+          script: bash frontend/.android-demo/check-native.sh

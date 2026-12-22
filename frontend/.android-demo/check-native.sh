@@ -1,15 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-"$ANDROID_HOME/emulator/emulator" -avd ignite-demo -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/ignite-emulator.log" 2>&1 &
-trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
 adb() { "$ANDROID_HOME/platform-tools/adb" "$@"; }
-timeout 120 "$ANDROID_HOME/platform-tools/adb" -s emulator-5554 wait-for-device
-for ((attempt=0; attempt<60; attempt++)); do
-  boot=$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')
-  if [[ "$boot" == 1 ]]; then break; fi
-  sleep 3
-done
-test "$boot" = 1
 adb -s emulator-5554 shell input keyevent 82
 adb -s emulator-5554 shell svc power stayon true
 adb -s emulator-5554 install frontend/android/app/build/outputs/apk/debug/app-debug.apk
