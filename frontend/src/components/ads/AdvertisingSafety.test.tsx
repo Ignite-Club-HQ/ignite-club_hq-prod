@@ -12,7 +12,10 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: mock.remote }));
 vi.mock("@/hooks/useIsAppAdmin", () => ({ useIsAppAdmin: () => ({ isAppAdmin: mock.admin }) }));
-vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => mock.mode }));
+vi.mock("@/live/authBackendMode", () => ({
+  isIcpProviderMounted: () => mock.mode === "icp",
+  resolveAuthBackend: () => mock.mode,
+}));
 vi.mock("@/live/featureRouter", () => ({
   withFeatureBackend: (_: string, handlers: { icp: (ctx: object) => unknown }) => handlers.icp({}),
 }));
@@ -144,6 +147,16 @@ it("keeps commercial ads off on web", async () => {
 it("keeps iPhone silent when the adult Free user has only the Android scope", async () => {
   show("adult", "free", iosBuild);
   await waitFor(() => expect(mock.remote).toHaveBeenCalledWith("commercial_ads_scope_v3"));
+  expect(mock.consent).not.toHaveBeenCalled();
+  expect(mock.attach).not.toHaveBeenCalled();
+});
+
+it("keeps iPhone silent in a legacy email session even with a Free eligibility result", async () => {
+  mock.mode = "supabase";
+  mock.remote.mockResolvedValue(bothOn);
+  show("adult", "free", iosBuild);
+  await act(async () => {});
+  expect(mock.remote).not.toHaveBeenCalled();
   expect(mock.consent).not.toHaveBeenCalled();
   expect(mock.attach).not.toHaveBeenCalled();
 });

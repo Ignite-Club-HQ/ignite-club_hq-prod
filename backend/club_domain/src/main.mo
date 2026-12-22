@@ -9328,7 +9328,9 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func readAppConfig(key : Text) : ?Text {
     if (AdvertisingRollout.isAdvertisingKey(key)) {
-      return ?AdvertisingRollout.read(key, storedAppConfig(AdvertisingRollout.storageKey))
+      let stored = storedAppConfig(AdvertisingRollout.storageKey);
+      if (key == AdvertisingRollout.storageKey and stored == null) { return null };
+      return ?AdvertisingRollout.read(key, stored)
     };
     storedAppConfig(key)
   };

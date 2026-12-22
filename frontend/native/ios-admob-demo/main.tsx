@@ -5,7 +5,7 @@ import { AdMob, NativeAdPluginEvents } from "@capacitor-community/admob";
 import { AdMobPrivacyProvider } from "@/components/ads/AdMobPrivacy";
 import { AdMobPlacement } from "@/components/ads/AdMobPlacement";
 import { getNativeAdMobBuild } from "@/lib/adMobBuild";
-import { setScope, setMember } from "./fixture";
+import { setIcpSession, setScope, setMember } from "./fixture";
 
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const root = createRoot(document.getElementById("root")!);
@@ -72,6 +72,9 @@ async function run() {
   await checkBlocked("minor", "synthetic-au-free", "minor");
   await checkBlocked("paid", "synthetic-au-paid", "adult");
   await checkBlocked("outside-au", "synthetic-nz-free", "adult");
+  setIcpSession(false);
+  await checkBlocked("legacy-email", "synthetic-au-free", "adult");
+  setIcpSession(true);
   setScope('"android-au"');
   await checkBlocked("android-only", "synthetic-au-free", "adult");
   setScope('"android-ios-au"');

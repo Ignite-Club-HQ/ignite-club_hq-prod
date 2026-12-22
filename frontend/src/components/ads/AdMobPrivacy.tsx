@@ -3,6 +3,7 @@ import { App } from "@capacitor/app";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { AdMobBuild } from "@/lib/adMobBuild";
+import { isIcpProviderMounted } from "@/live/authBackendMode";
 import { advertisingSettingKey, allowsAdvertising, useAdvertisingSwitch } from "./useAdvertisingSwitch";
 
 type AgeGroup = "unknown" | "adult" | "minor" | "undisclosed";
@@ -79,7 +80,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
   }, []);
   // Only authenticated, foreground Free contexts may start a control read.
   // Never load Google to determine age, membership, or the remote setting.
-  const platform = config?.platform;
+  const platform = isIcpProviderMounted() ? config?.platform : undefined;
   const enabled = useAdvertisingSwitch(active && !paused && freeSlots > 0 &&
     (age === "unknown" || age === "adult"), platform);
   const commercial = enabled && age === "adult";

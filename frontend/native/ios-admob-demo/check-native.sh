@@ -32,7 +32,7 @@ print(json.dumps(events, indent=2))
 if not events:
     markers = ('Failed to launch', 'Unable to boot', 'Loading app at', 'WebView loaded')
     print('Simulator diagnostics:', [marker for marker in markers if marker in console])
-negative = ('unknown-age', 'minor', 'paid', 'outside-au', 'android-only', 'emergency-stop')
+negative = ('unknown-age', 'minor', 'paid', 'outside-au', 'legacy-email', 'android-only', 'emergency-stop')
 cases = {event['name']: event['bridgeCalls'] for event in events if event['event'] == 'case'}
 assert all(cases.get(name) == 0 for name in negative), 'Blocked cases must make zero consent or ad SDK calls'
 adult = [event for event in events if event.get('phase') == 'adult-au-free']
