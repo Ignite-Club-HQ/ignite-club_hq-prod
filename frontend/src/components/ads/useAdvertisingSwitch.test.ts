@@ -1,8 +1,9 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ADVERTISING_KEY, useAdvertisingSwitch } from "./useAdvertisingSwitch";
+import { ADVERTISING_KEY, ANDROID_AU_ADVERTISING, useAdvertisingSwitch } from "./useAdvertisingSwitch";
 
 const read = vi.hoisted(() => vi.fn());
+const on = JSON.stringify(ANDROID_AU_ADVERTISING);
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: read }));
 beforeEach(() => { vi.useFakeTimers(); read.mockReset(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
@@ -15,7 +16,7 @@ it("ignores a true value stored for older clients", async () => {
   expect(hook.result.current).toBe(false);
 });
 
-it.each([null, "false", "1", '"true"', "TRUE", "{}"])("rejects absent or malformed setting %j", async value => {
+it.each([null, "false", "true", '"true"', "android-au", '"ios-au"', "{}"])("rejects setting %j outside the Android rollout", async value => {
   read.mockResolvedValue(value);
   const hook = renderHook(() => useAdvertisingSwitch(true));
   await act(() => vi.advanceTimersByTimeAsync(1));
@@ -25,7 +26,7 @@ it.each([null, "false", "1", '"true"', "TRUE", "{}"])("rejects absent or malform
 
 it("requires a fresh response on foreground and ignores late replies", async () => {
   let finish!: (v: string) => void;
-  read.mockResolvedValueOnce("true").mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(null);
+  read.mockResolvedValueOnce(on).mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValue(null);
   const hook = renderHook((active: boolean) => useAdvertisingSwitch(active), { initialProps: false });
   expect(read).not.toHaveBeenCalled();
   hook.rerender(true);
@@ -33,7 +34,7 @@ it("requires a fresh response on foreground and ignores late replies", async () 
   expect(hook.result.current).toBe(true);
   await act(() => vi.advanceTimersByTimeAsync(35_000));
   expect(hook.result.current).toBe(false);
-  await act(async () => finish("true"));
+  await act(async () => finish(on));
   expect(hook.result.current).toBe(false);
   hook.rerender(false);
   hook.rerender(true);
@@ -43,8 +44,8 @@ it("requires a fresh response on foreground and ignores late replies", async () 
 });
 
 it("removes permission on remote stop or network failure", async () => {
-  read.mockResolvedValueOnce("true").mockResolvedValueOnce("false")
-    .mockResolvedValueOnce("true").mockRejectedValueOnce(new Error("offline"));
+  read.mockResolvedValueOnce(on).mockResolvedValueOnce("false")
+    .mockResolvedValueOnce(on).mockRejectedValueOnce(new Error("offline"));
   const hook = renderHook(() => useAdvertisingSwitch(true));
   for (const [delay, expected] of [[1, true], [30_000, false], [30_000, true], [30_000, false]] as const) {
     await act(() => vi.advanceTimersByTimeAsync(delay));
