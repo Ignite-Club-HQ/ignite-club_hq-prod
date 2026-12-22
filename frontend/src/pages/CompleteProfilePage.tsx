@@ -15,8 +15,10 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
-import { readIcpInviteProfileReturn, safeSessionGet, safeSessionRemove } from "@/lib/authRedirectStorage";
+import { readIcpInviteProfileReturn, readRedirectParam, sanitizeRedirectAfterAuth, safeSessionGet, safeSessionRemove } from "@/lib/authRedirectStorage";
 import { ProfilePolicyLinks } from "@/components/ProfilePolicyLinks";
+import { IcpProfileAgreement } from "@/components/IcpProfileAgreement";
+import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { fetchWelcomeDmMessage } from "@/lib/welcomeMessage";
 import { subscribeToPushNotifications } from "@/lib/pushNotifications";
 import { usePWAInstall } from "@/hooks/usePWAInstall";
@@ -65,11 +67,17 @@ interface PendingInvite {
 
 export default function CompleteProfilePage() {
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, signInProblem, confirmAdultAccount } = useAuth();
+  const location = useLocation();
   const useIcpLab = resolveLocalAuthMode(window.location.search, true);
 
   if (useIcpLab) {
     return <IcpLabCompleteProfilePage userId={user?.id ?? "icp-member"} onDone={() => navigate("/")} />;
+  }
+
+  if (!user && confirmAdultAccount &&
+      (location.state?.icpSignup === true || signInProblem === ADULT_ACCOUNT_CONFIRMATION_REQUIRED)) {
+    return <IcpProfileAgreement onContinue={confirmAdultAccount} />;
   }
 
   return <SupabaseCompleteProfilePage />;
@@ -200,11 +208,17 @@ function SupabaseCompleteProfilePage() {
   const { canPrompt, isInstalled, installApp, isReady: pwaReady, isIOS } = usePWAInstall();
   const { registerPasskey } = usePasskey();
   const location = useLocation();
-  const inviteReturn = readIcpInviteProfileReturn(location.state?.icpInviteReturn);
+  const inviteReturn = readIcpInviteProfileReturn(location.state?.icpInviteReturn) ??
+    (location.state?.icpSignup === true ? readIcpInviteProfileReturn(readRedirectParam(location.search)) : null);
+  const onboardingReturn = location.state?.icpClaimReturn === true ? "/claim-account"
+    : location.state?.icpSignup === true
+      ? sanitizeRedirectAfterAuth(location.state.icpPostProfileReturn) ??
+        sanitizeRedirectAfterAuth(readRedirectParam(location.search)) ?? inviteReturn
+      : inviteReturn;
   const policyTarget = isIcpAccount ? getActiveIcpTarget() : null;
   const versionedPolicy = Boolean(
     policyTarget?.networkKind === "cloud_engine" &&
-    (import.meta.env.IGNITE_LIVE_OPENCLOUD_ENV === "opencloud-dev" || inviteReturn),
+    (import.meta.env.IGNITE_LIVE_OPENCLOUD_ENV === "opencloud-dev" || location.state?.icpSignup === true || inviteReturn),
   );
   const policySource = policyTarget && [policyTarget.host, policyTarget.canisterIds.identity_access, policyTarget.canisterIds.club_domain];
   const policy = useQuery({
@@ -395,7 +409,7 @@ function SupabaseCompleteProfilePage() {
   // Fresh signups (< 10 min old) without an avatar stay on this page to add one.
   const createdAt = user.created_at ? new Date(user.created_at).getTime() : 0;
   const isFreshSignup = createdAt > 0 && (Date.now() - createdAt) < 10 * 60 * 1000;
-  if (profile?.display_name && (!isFreshSignup || profile?.avatar_url) && !inviteReturn) {
+  if (profile?.display_name && (!isFreshSignup || profile?.avatar_url) && !onboardingReturn) {
     // Mark this user's profile as completed - prevents dots from appearing for them
     markProfileCompleted(user.id);
     // Clear any stale invite flow context
@@ -1268,8 +1282,8 @@ function SupabaseCompleteProfilePage() {
       localStorage.removeItem("pwa_pending_invite");
       
       // Return to the original invitation once the ICP profile is saved.
-      const pendingIcpInvite = isIcpLive
-        ? inviteReturn ?? readIcpInviteProfileReturn(safeSessionGet("redirectAfterAuth"))
+      const pendingIcpDestination = isIcpLive
+        ? onboardingReturn ?? readIcpInviteProfileReturn(safeSessionGet("redirectAfterAuth"))
         : null;
 
       // The completed profile consumes the sign-in handoff.
@@ -1325,7 +1339,7 @@ function SupabaseCompleteProfilePage() {
       try {
         sessionStorage.setItem("ignite_show_welcome_toast", displayName.trim());
       } catch { /* sessionStorage unavailable */ }
-      navigate(pendingIcpInvite ?? "/", { replace: true });
+      navigate(pendingIcpDestination ?? "/", { replace: true });
     } catch (err) {
       console.error("Profile update failed:", err);
       const friendlyMessage =

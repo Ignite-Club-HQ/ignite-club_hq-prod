@@ -14,7 +14,7 @@
 import React from "react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, waitFor, fireEvent } from "@testing-library/react";
-import { MemoryRouter, Routes, Route } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 
 const useAuthMock = vi.fn();
 vi.mock("@/live/authBackendMode", () => ({
@@ -25,6 +25,10 @@ vi.mock("@/live/authBackendMode", () => ({
   authMethodEmailClubNames: () => [],
   readAuthChoice: () => null,
   setAuthMethodChoice: () => undefined,
+}));
+vi.mock("@/live/authEntryContext", async importOriginal => ({
+  ...await importOriginal<typeof import("@/live/authEntryContext")>(),
+  prepareAuthEntryContext: async () => ({ method: "icp", error: null }),
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => useAuthMock() }));
 vi.mock("@/hooks/usePasskey", () => ({
@@ -50,11 +54,17 @@ vi.mock("@/components/InviteFlowProgress", () => ({
 }));
 
 import AuthPage from "./AuthPage";
+import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 
 const authedUser = {
   id: "user-1",
   created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
 } as any;
+
+function ProfileDestination() {
+  const location = useLocation();
+  return <div>complete-profile-page{location.state?.icpInviteReturn && <p>{location.state.icpInviteReturn}</p>}</div>;
+}
 
 function renderAuthPage() {
   return render(
@@ -63,7 +73,7 @@ function renderAuthPage() {
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/events" element={<div>events-page</div>} />
         <Route path="/" element={<div>home-page</div>} />
-        <Route path="/complete-profile" element={<div>complete-profile-page</div>} />
+        <Route path="/complete-profile" element={<ProfileDestination />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -174,6 +184,16 @@ describe("AuthPage post-auth redirect", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue securely" })).toBeEnabled());
     expect(screen.getByRole("alert")).toHaveTextContent("Continue securely");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/events?invite=club-token");
+  });
+
+  it("moves a new Internet Identity user into profile setup and keeps the original invitation", async () => {
+    const provider = vi.fn().mockResolvedValue({ error: new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED) });
+    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithGoogle: provider, signInReady: true, loading: false });
+    sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
+    renderAuthPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Continue securely" }));
+    await screen.findByText("/join-club/synthetic");
+    expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/join-club/synthetic");
   });
 
   it("returns to the invite even for a new user without a display name", async () => {
