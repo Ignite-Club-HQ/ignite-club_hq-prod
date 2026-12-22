@@ -15,6 +15,7 @@ target.source_build_phase.add_file_reference(project.main_group.new_group(name, 
 target.build_configurations.each do |configuration|
   configuration.build_settings.merge!({
     'GENERATE_INFOPLIST_FILE' => 'YES',
+    'PRODUCT_NAME' => name,
     'PRODUCT_BUNDLE_IDENTIFIER' => 'app.igniteclubhq.admobdemotests',
     'SWIFT_VERSION' => '5.0',
     'TEST_TARGET_NAME' => app.name

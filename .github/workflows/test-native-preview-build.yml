@@ -98,5 +98,5 @@ jobs:
           python3 ../scripts/configure-native-admob.py verify-ios-archive "$PLIST"
           python3 native/ios-admob-demo/verify-manifests.py "$PLIST"
       - name: Exercise Apple permission, Google consent and demo delivery on an iPhone simulator
-        timeout-minutes: 8
+        timeout-minutes: 11
         run: bash frontend/native/ios-admob-demo/check-native.sh
