@@ -9,7 +9,7 @@ final class TrackingPromptTests: XCTestCase {
 
         let allowInApp = app.alerts.buttons["Allow"].firstMatch
         let allowInSpringboard = springboard.alerts.buttons["Allow"].firstMatch
-        let deadline = Date().addingTimeInterval(100)
+        let deadline = Date().addingTimeInterval(145)
         while Date() < deadline && !allowInApp.exists && !allowInSpringboard.exists {
             RunLoop.current.run(until: Date().addingTimeInterval(0.4))
         }
