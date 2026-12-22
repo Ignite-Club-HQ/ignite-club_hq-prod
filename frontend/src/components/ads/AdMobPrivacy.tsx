@@ -3,7 +3,7 @@ import { App } from "@capacitor/app";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { AdMobBuild } from "@/lib/adMobBuild";
-import { ADVERTISING_KEY, useAdvertisingSwitch } from "./useAdvertisingSwitch";
+import { ADVERTISING_KEY, isAndroidAuAdvertising, useAdvertisingSwitch } from "./useAdvertisingSwitch";
 
 type AgeGroup = "unknown" | "adult" | "minor" | "undisclosed";
 type PrivacyStatus = { allowed: boolean; options: boolean };
@@ -79,7 +79,8 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
   }, []);
   // Only authenticated, foreground Free contexts may start a control read.
   // Never load Google to determine age, membership, or the remote setting.
-  const enabled = useAdvertisingSwitch(active && !paused && freeSlots > 0 &&
+  const rolloutAvailable = config?.platform === "android";
+  const enabled = useAdvertisingSwitch(rolloutAvailable && active && !paused && freeSlots > 0 &&
     (age === "unknown" || age === "adult"));
   const commercial = enabled && age === "adult";
   const requested = commercial && !!config && nativeSlots > 0;
@@ -121,7 +122,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
   }, []);
 
   const refresh = useCallback(async (manage = false) => {
-    if (manage ? (!config || !active || age !== "adult") : !requested) return;
+    if (manage ? (!rolloutAvailable || !active || age !== "adult") : !requested) return;
     operation.current?.abort();
     const controller = new AbortController();
     operation.current = controller;
@@ -134,7 +135,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
       if (manage) {
         const { readLiveAppConfig } = await import("@/live/appConfig");
         const { readAdPlacementAccess } = await import("@/lib/adMobFreeClub");
-        if (!current() || await readLiveAppConfig(ADVERTISING_KEY) !== "true" ||
+        if (!current() || !isAndroidAuAdvertising(await readLiveAppConfig(ADVERTISING_KEY)) ||
             !current() || await readAdPlacementAccess(account, null) !== "free" || !current()) {
           if (current()) setPrivacy(blocked);
           return;
@@ -163,7 +164,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
     } finally {
       if (current()) setBusy(false);
     }
-  }, [requested, config, active, age, account, key]);
+  }, [requested, rolloutAvailable, active, age, account, key]);
 
   useLayoutEffect(() => {
     if (requested) void refresh();
@@ -215,8 +216,8 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
 
   const value = useMemo(() => ({
     config, account, age, paused, active, commercial, watchFree, allowed: requested && privacy.allowed,
-    options: !!config && optionsRequired, busy, offer, chooseAge, pause, manage: () => void refresh(true),
-  }), [config, account, age, paused, active, privacy, busy, optionsRequired, commercial, watchFree, requested, offer, chooseAge, pause, refresh]);
+    options: rolloutAvailable && optionsRequired, busy, offer, chooseAge, pause, manage: () => void refresh(true),
+  }), [config, account, age, paused, active, privacy, busy, optionsRequired, rolloutAvailable, commercial, watchFree, requested, offer, chooseAge, pause, refresh]);
 
   return (
     <PrivacyContext.Provider value={value}>
