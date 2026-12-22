@@ -641,6 +641,13 @@ export interface MainInterface {
         __kind__: "err";
         err: string;
     }>;
+    request_account_deletion(contact_email: string): Promise<{
+        __kind__: "Ok";
+        Ok: Feedback;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     resolve_admin_alert(id: string): Promise<{
         __kind__: "Ok";
         Ok: AdminAlert;
@@ -1762,6 +1769,16 @@ export class Insights_domain implements insights_domainInterface {
     }> {
         const result = await this.actor.rekey_principal(arg0, arg1, arg2);
         return from_candid_variant_n71(result);
+    }
+    async request_account_deletion(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: Feedback;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.request_account_deletion(arg0);
+        return from_candid_variant_n74(result);
     }
     async resolve_admin_alert(arg0: string): Promise<{
         __kind__: "Ok";

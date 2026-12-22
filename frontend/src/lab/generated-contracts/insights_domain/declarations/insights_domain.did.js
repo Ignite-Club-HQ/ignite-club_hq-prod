@@ -735,6 +735,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'ok' : IDL.Nat, 'err' : IDL.Text })],
         [],
       ),
+    'request_account_deletion' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : Feedback, 'Err' : IDL.Text })],
+        [],
+      ),
     'resolve_admin_alert' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : AdminAlert, 'Err' : IDL.Text })],
