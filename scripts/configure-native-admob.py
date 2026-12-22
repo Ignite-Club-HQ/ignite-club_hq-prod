@@ -121,11 +121,15 @@ def configure_ios_bridge(frontend):
         start = source.index("    private func setRequestConfiguration(")
         end = source.index("    func getRootVC()", start)
         source = source[:start] + source[end:]
-        bridge.write_text(source)
+    limited_ads = f'{marker}\n        UserDefaults.standard.set(0, forKey: "gad_has_consent_for_cookies")'
+    source = source.replace(f'{marker}\n        let configuration', f'{limited_ads}\n        let configuration', 1)
+    if limited_ads not in source:
+        raise ValueError('Could not request Limited Ads before iOS AdMob configuration')
     if 'configuration.maxAdContentRating = GADMaxAdContentRating.general' not in source or 'ConsentInformation.shared.canRequestAds' not in source:
         raise ValueError('Stale iOS ad bridge. Restore the pinned dependency before syncing.')
     if 'requestTrackingAuthorization' in source or 'ASIdentifierManager' in source:
         raise ValueError('Unexpected ATT access in the iOS AdMob bridge')
+    bridge.write_text(source)
 
 
 def verify_ios_archive(plist, expect_off=False):

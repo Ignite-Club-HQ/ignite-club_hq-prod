@@ -52,6 +52,11 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         self.assertIn('ATTrackingManager.trackingAuthorizationStatus == .authorized', source)
         self.assertIn('configuration.setPublisherFirstPartyIDEnabled(false)', source)
         self.assertIn('configuration.publisherPrivacyPersonalizationState = .disabled', source)
+        limited_ads = '        UserDefaults.standard.set(0, forKey: "gad_has_consent_for_cookies")\n'
+        self.assertIn(limited_ads + '        let configuration = MobileAds.shared.requestConfiguration', source)
+        self.bridge.write_text(source.replace(limited_ads, '', 1))
+        CONFIG.configure(self.frontend, 'ios')
+        self.assertEqual(self.bridge.read_text(), source)
         self.assertIn('extras.additionalParameters = ["npa": "1"]', source)
         self.assertLess(source.index('MobileAds.shared.disableMediationInitialization()'),
                         source.index('MobileAds.shared.start'))
