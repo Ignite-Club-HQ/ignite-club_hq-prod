@@ -12,7 +12,10 @@ const mock = vi.hoisted(() => ({
 }));
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: mock.remote }));
 vi.mock("@/hooks/useIsAppAdmin", () => ({ useIsAppAdmin: () => ({ isAppAdmin: mock.admin }) }));
-vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => mock.mode }));
+vi.mock("@/live/authBackendMode", () => ({
+  isIcpProviderMounted: () => mock.mode === "icp",
+  resolveAuthBackend: () => mock.mode,
+}));
 vi.mock("@/live/featureRouter", () => ({
   withFeatureBackend: (_: string, handlers: { icp: (ctx: object) => unknown }) => handlers.icp({}),
 }));
@@ -36,7 +39,7 @@ const queryKey = ["ad-placement-access", "account", "club", null, "icp"];
 function show(age: string, access = "free", build: AdMobBuild | null = config) {
   localStorage.setItem("ignite-ad-privacy-v1:scope:age", age);
   const client = new QueryClient();
-  client.setQueryData(queryKey, access);
+  client.setQueryData([...queryKey.slice(0, -1), mock.mode], access);
   render(<QueryClientProvider client={client}>
     <AdMobPrivacyProvider account="account" scope="scope" config={build}>
       <AdMobPlacement placement="home" clubId="club" />
@@ -130,12 +133,41 @@ it("uses the configured Android unit after the scoped commercial control and con
   expect(mock.attach.mock.calls[0][1]).toEqual(storeBuild);
 });
 
-it.each([{ ...storeBuild, platform: "ios" } as const, null])("keeps commercial ads off for iOS or web (%j)", async build => {
-  show("adult", "free", build);
+const iosBuild: AdMobBuild = { ...storeBuild, platform: "ios" };
+const bothOn = '"android-ios-au"';
+
+it("keeps commercial ads off on web", async () => {
+  show("adult", "free", null);
   await act(async () => {});
   expect(mock.remote).not.toHaveBeenCalled();
   expect(mock.consent).not.toHaveBeenCalled();
   expect(mock.attach).not.toHaveBeenCalled();
+});
+
+it("keeps iPhone silent when the adult Free user has only the Android scope", async () => {
+  show("adult", "free", iosBuild);
+  await waitFor(() => expect(mock.remote).toHaveBeenCalledWith("commercial_ads_scope_v3"));
+  expect(mock.consent).not.toHaveBeenCalled();
+  expect(mock.attach).not.toHaveBeenCalled();
+});
+
+it("keeps iPhone silent in a legacy email session even with a Free eligibility result", async () => {
+  mock.mode = "supabase";
+  mock.remote.mockResolvedValue(bothOn);
+  show("adult", "free", iosBuild);
+  await act(async () => {});
+  expect(mock.remote).not.toHaveBeenCalled();
+  expect(mock.consent).not.toHaveBeenCalled();
+  expect(mock.attach).not.toHaveBeenCalled();
+});
+
+it("uses the iPhone unit only after the combined scope and Google consent", async () => {
+  mock.remote.mockResolvedValue(bothOn);
+  show("adult", "free", iosBuild);
+  await waitFor(() => expect(mock.attach).toHaveBeenCalledOnce());
+  expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_scope_v3");
+  expect(mock.consent).toHaveBeenCalledOnce();
+  expect(mock.attach.mock.calls[0][1]).toEqual(iosBuild);
 });
 
 it("writes the Android Australia scope through the existing admin control", async () => {
@@ -144,6 +176,20 @@ it("writes the Android Australia scope through the existing admin control", asyn
   fireEvent.click(await screen.findByText("Allow Australia on Android"));
   fireEvent.click(await screen.findByText("Confirm Australia on Android"));
   await waitFor(() => expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_enabled_v2", "android-au"));
+});
+
+it("adds iPhone through the same control without replacing the Android response", async () => {
+  render(<QueryClientProvider client={new QueryClient()}><AdvertisingControl /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText("Allow Australia on iPhone"));
+  fireEvent.click(await screen.findByText("Confirm Australia on iPhone"));
+  await waitFor(() => expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_scope_v3", "android-ios-au"));
+});
+
+it("can stop iPhone while retaining the Android scope", async () => {
+  mock.remote.mockResolvedValue(bothOn);
+  render(<QueryClientProvider client={new QueryClient()}><AdvertisingControl /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText("Stop iPhone ads"));
+  await waitFor(() => expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_scope_v3", "android-au"));
 });
 
 it.each([
