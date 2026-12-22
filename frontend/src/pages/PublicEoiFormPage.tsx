@@ -534,15 +534,17 @@ function SupabasePublicEoiFormPage() {
 
           <Card>
             <CardContent className="p-4">
-              <Label htmlFor="notes">Anything else?</Label>
+              <Label htmlFor="notes">Scheduling notes (optional)</Label>
               <Textarea
                 id="notes"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Injuries, schedule notes, etc."
+                placeholder="For example, days you’re unavailable"
+                aria-describedby="notes-help"
                 maxLength={1000}
                 className="mt-1"
               />
+              <p id="notes-help" className="mt-1 text-sm text-muted-foreground">Please leave out medical or health information.</p>
             </CardContent>
           </Card>
 
