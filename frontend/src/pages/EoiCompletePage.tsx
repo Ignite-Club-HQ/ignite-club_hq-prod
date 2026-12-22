@@ -360,15 +360,17 @@ function SupabaseEoiCompletePage() {
               />
             </div>
             <div>
-              <Label htmlFor="notes">Anything else?</Label>
+              <Label htmlFor="notes">Scheduling notes (optional)</Label>
               <Textarea
                 id="notes"
                 value={extraNotes}
                 onChange={(e) => setExtraNotes(e.target.value)}
-                placeholder="Injuries, schedule notes, siblings to consider…"
+                placeholder="For example, days you’re unavailable"
+                aria-describedby="notes-help"
                 maxLength={1000}
                 className="mt-1"
               />
+              <p id="notes-help" className="mt-1 text-sm text-muted-foreground">Please leave out medical or health information.</p>
             </div>
             <Button
               className="w-full"
