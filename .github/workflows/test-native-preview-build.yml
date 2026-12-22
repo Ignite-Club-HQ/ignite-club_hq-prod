@@ -83,20 +83,15 @@ jobs:
           python3 ../scripts/configure-ios-appearance.py
           ruby ../scripts/configure-ios-preview-extension.rb --simulator
           ruby native/ios-admob-demo/configure-ui-tests.rb
-      - name: Compile the iPhone simulator app
+      - name: Compile the iPhone simulator app and its UI tests
         timeout-minutes: 12
-        working-directory: frontend
-        run: |
-          xcodebuild build -project ios/App/App.xcodeproj -scheme AdMobDemo -configuration Debug \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/ignite-privacy-simulator" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+        run: bash frontend/native/ios-admob-demo/check-native.sh build
       - name: Inspect packaged iOS privacy declarations
         working-directory: frontend
         run: |
-          PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Build/Products/Debug-iphonesimulator/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$RUNNER_TEMP/ignite-privacy-simulator")
+          PLIST="$RUNNER_TEMP/ignite-privacy-simulator/Build/Products/Debug-iphonesimulator/App.app/Info.plist"
           python3 ../scripts/configure-native-admob.py verify-ios-archive "$PLIST"
           python3 native/ios-admob-demo/verify-manifests.py "$PLIST"
       - name: Exercise Apple permission, Google consent and demo delivery on an iPhone simulator
-        timeout-minutes: 11
-        run: bash frontend/native/ios-admob-demo/check-native.sh
+        timeout-minutes: 8
+        run: bash frontend/native/ios-admob-demo/check-native.sh test
