@@ -32,9 +32,13 @@ jobs:
         run: |
           test -c /dev/kvm
           sudo chown "$USER" /dev/kvm
-          sdkmanager --licenses < <(yes) > /dev/null
-          sdkmanager --install 'emulator' 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36' 'system-images;android-35;google_apis;x86_64'
-          printf 'no\n' | avdmanager create avd --name ignite-demo --package 'system-images;android-35;google_apis;x86_64'
+          sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}
+          sdkmanager=$(find "$sdk_root/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n1)
+          test -x "$sdkmanager"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          "$sdkmanager" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --install 'emulator' 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | "$(dirname "$sdkmanager")/avdmanager" create avd --name ignite-demo --package 'system-images;android-35;google_apis;x86_64'
       - name: Compile a signed debug fixture using Google demo inventory
         working-directory: frontend
         run: |
