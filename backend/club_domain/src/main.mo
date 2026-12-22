@@ -3559,6 +3559,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
+    await admitAccount(caller);
     AccountClaims.redeem(accountClaims, claimsByPrincipal, caller, token, nowMs())
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };

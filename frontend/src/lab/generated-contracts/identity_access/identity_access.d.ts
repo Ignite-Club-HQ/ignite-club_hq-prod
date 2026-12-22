@@ -1473,6 +1473,7 @@ export interface identity_accessInterface {
      */
     redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_56>;
     register_account(): Promise<Result>;
+    register_account_as_adult(): Promise<Result>;
     /**
      * Governor-only: moves one user's sign-in ID (`old`) to a new one (`new`).
      * Everything here except entitlements and link challenges is keyed by

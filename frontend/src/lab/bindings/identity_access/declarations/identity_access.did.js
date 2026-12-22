@@ -1104,6 +1104,7 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'register_account' : IDL.Func([], [Result], []),
+    'register_account_as_adult' : IDL.Func([], [Result], []),
     'rekey_principal' : IDL.Func(
         [IDL.Principal, IDL.Principal, IDL.Bool],
         [Result_8],
