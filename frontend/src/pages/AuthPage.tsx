@@ -24,7 +24,7 @@ import {
   setAuthMethodChoice,
 } from "@/live/authBackendMode";
 import { GOOGLE_SIGN_IN_ENABLED } from "@/lib/authProviderFlags";
-import { describeIcpSignInError } from "@/lib/internetIdentitySignInHelp";
+import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED, describeIcpSignInError } from "@/lib/internetIdentitySignInHelp";
 import { IcpSignInScreen } from "@/components/IcpSignInScreen";
 import { AuthBrand } from "@/components/AuthBrand";
 import { markSecureSignInStarted, readPendingAuthMethod, readRestoredAuthHint, readSuccessfulAuthMethod, resolveAuthScreenVariant } from "@/lib/authExperience";
@@ -313,6 +313,7 @@ export default function AuthPage() {
     signInReady,
     resumingSignIn,
     signInProblem,
+    confirmAdultAccount,
     loading: authLoading,
   } = useAuth();
   const iiPreparing = useIcpLab && signInReady === false;
@@ -803,7 +804,7 @@ export default function AuthPage() {
     }
   };
 
-  const handleSecureSignIn = async () => {
+  const handleSecureSignIn = async (adultConfirmed = false) => {
     if (authInFlightRef.current) return;
     authInFlightRef.current = true;
     setAuthError(null);
@@ -812,8 +813,10 @@ export default function AuthPage() {
     try {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
-      const { error } = await signInWithGoogle();
-      if (error) setAuthError(describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
+      const { error } = await (adultConfirmed && confirmAdultAccount ? confirmAdultAccount() : signInWithGoogle());
+      if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
+        ? error.message
+        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
     } catch (error) {
       setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue securely"));
     } finally {
@@ -863,15 +866,18 @@ export default function AuthPage() {
   /> : undefined;
 
   if (useIcpLab) {
+    const error = authError ?? signInProblem ?? null;
+    const needsAdultConfirmation = error === ADULT_ACCOUNT_CONFIRMATION_REQUIRED;
     return (
       <IcpSignInScreen
         shellStyle={authShellStyle}
-        onContinue={handleSecureSignIn}
+        onContinue={() => void handleSecureSignIn(needsAdultConfirmation)}
+        needsAdultConfirmation={needsAdultConfirmation}
         busy={googleLoading || !!resumingSignIn}
         preparing={iiPreparing}
         native={isNativePlatform}
         online={isOnline}
-        error={authError ?? signInProblem ?? null}
+        error={needsAdultConfirmation ? null : error}
         methodTabs={methodTabs}
         showEmailOption={variant === "default"}
         onUseEmail={() => changeMethod("supabase")}

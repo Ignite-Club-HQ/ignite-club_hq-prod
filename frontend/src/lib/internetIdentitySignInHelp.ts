@@ -1,3 +1,5 @@
+export const ADULT_ACCOUNT_CONFIRMATION_REQUIRED = "Confirm you are 18 or older to create an Ignite account.";
+
 /**
  * Plain-language help for Internet Identity sign-in failures.
  *

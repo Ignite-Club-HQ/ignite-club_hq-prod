@@ -919,6 +919,7 @@ service : (Init) -> {
   // it (changing the principal changes the signed message).
   redeem_entitlement : (text, text, nat64, text, text) -> (Result_56);
   register_account : () -> (Result);
+  register_account_as_adult : () -> (Result);
   // Governor-only: moves one user's sign-in ID (`old`) to a new one (`new`).
   // Everything here except entitlements and link challenges is keyed by
   // account_id, so the move links `new` to the old account (same account_id,

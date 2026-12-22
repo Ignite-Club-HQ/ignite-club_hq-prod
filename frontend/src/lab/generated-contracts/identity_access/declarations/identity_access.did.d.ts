@@ -1216,6 +1216,7 @@ export interface _SERVICE {
     Result_56
   >,
   'register_account' : ActorMethod<[], Result>,
+  'register_account_as_adult' : ActorMethod<[], Result>,
   /**
    * Governor-only: moves one user's sign-in ID (`old`) to a new one (`new`).
    * Everything here except entitlements and link challenges is keyed by

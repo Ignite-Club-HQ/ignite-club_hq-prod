@@ -13,6 +13,14 @@ describe("adaptive secure sign-in controls", () => {
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     expect(props.onUseEmail).not.toHaveBeenCalled();
   });
+  it("asks a new member to confirm they are an adult before continuing", () => {
+    ua(chrome); render(<IcpSignInScreen {...props} needsAdultConfirmation />);
+    expect(screen.getByRole("heading", { name: "Confirm your age" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Continue securely" })).toBeNull();
+    expect(props.onContinue).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    expect(props.onContinue).toHaveBeenCalledOnce();
+  });
   it("offers email explicitly on an unrecognised device", () => {
     ua(chrome); render(<IcpSignInScreen {...props} showEmailOption />);
     fireEvent.click(screen.getByRole("button", { name: "Sign in with email" }));

@@ -8,6 +8,7 @@ import { AuthBrand } from "@/components/AuthBrand";
 interface IcpSignInScreenProps {
   shellStyle: React.CSSProperties;
   onContinue: () => void;
+  needsAdultConfirmation?: boolean;
   busy: boolean;
   preparing: boolean;
   native: boolean;
@@ -32,7 +33,7 @@ export function externalChromeHref(): string | null {
   return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url.href)};end`;
 }
 
-export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, native, online, error, onUseEmail, methodTabs, showEmailOption = false }: IcpSignInScreenProps) {
+export function IcpSignInScreen({ shellStyle, onContinue, needsAdultConfirmation = false, busy, preparing, native, online, error, onUseEmail, methodTabs, showEmailOption = false }: IcpSignInScreenProps) {
   const embedded = !native && isLikelyInAppBrowser();
   const browserHref = embedded ? externalChromeHref() : null;
 
@@ -42,9 +43,15 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
         <div className="my-auto w-full max-w-sm py-2 text-center">
           <AuthBrand />
           <div className="mt-6">
+            {needsAdultConfirmation && (
+              <div className="mb-4 space-y-2">
+                <h1 className="text-lg font-semibold">Confirm your age</h1>
+                <p className="text-sm text-muted-foreground">Ignite accounts are for adults. If you’re under 18, ask a parent or guardian to manage your participation with your club.</p>
+              </div>
+            )}
             <Button type="button" size="lg" className="h-12 w-full rounded-lg" onClick={onContinue} disabled={busy || preparing || !online} aria-busy={busy || preparing}>
               {(busy || preparing) ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Fingerprint className="h-5 w-5" aria-hidden="true" />}
-              {busy ? "Signing you in…" : preparing ? "Getting sign-in ready…" : "Continue securely"}
+              {busy ? "Signing you in…" : preparing ? "Getting sign-in ready…" : needsAdultConfirmation ? "I am 18 or older" : "Continue securely"}
             </Button>
             <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               {/* Official id.ai symbol, inline for native and canister hosting. */}
@@ -54,6 +61,7 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
               Powered by Internet Identity
             </p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">No password required.</p>
+            {!needsAdultConfirmation && <p className="mt-2 text-sm text-muted-foreground">New Ignite accounts are for adults aged 18 or older.</p>}
           </div>
           {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
