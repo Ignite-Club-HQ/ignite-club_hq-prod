@@ -39,7 +39,7 @@ const queryKey = ["ad-placement-access", "account", "club", null, "icp"];
 function show(age: string, access = "free", build: AdMobBuild | null = config) {
   localStorage.setItem("ignite-ad-privacy-v1:scope:age", age);
   const client = new QueryClient();
-  client.setQueryData(queryKey, access);
+  client.setQueryData([...queryKey.slice(0, -1), mock.mode], access);
   render(<QueryClientProvider client={client}>
     <AdMobPrivacyProvider account="account" scope="scope" config={build}>
       <AdMobPlacement placement="home" clubId="club" />
