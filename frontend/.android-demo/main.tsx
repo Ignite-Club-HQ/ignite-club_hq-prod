@@ -58,7 +58,10 @@ function summarizeAdError(code: number, message: string) {
     : /no fill/i.test(message) ? "no-fill"
     : /invalid|app id/i.test(message) ? "invalid-request"
     : "other";
-  log("native-demo-failed-to-load", { phase: activeCase, code, reason });
+  const detail = message.replace(/https?:\/\/[^\s]+/gi, "[URL]")
+    .replace(/[A-Za-z0-9_+/=-]{24,}/g, "[redacted]")
+    .replace(/[{}\r\n]/g, " ").slice(0, 220);
+  log("native-demo-failed-to-load", { phase: activeCase, code, reason, detail });
 }
 
 async function run() {

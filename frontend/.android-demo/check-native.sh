@@ -3,6 +3,8 @@ set -euo pipefail
 adb() { "$ANDROID_HOME/platform-tools/adb" "$@"; }
 adb -s emulator-5554 shell input keyevent 82
 adb -s emulator-5554 shell svc power stayon true
+adb -s emulator-5554 shell dumpsys webviewupdate | grep -m1 'Current WebView package' || true
+adb -s emulator-5554 shell dumpsys package com.google.android.gms | grep -m1 'versionName=' || true
 adb -s emulator-5554 install frontend/android/app/build/outputs/apk/debug/app-debug.apk
 adb -s emulator-5554 logcat -c
 adb -s emulator-5554 shell am start -W -n app.lovable.igniteteamhub/.MainActivity
@@ -13,6 +15,8 @@ for ((attempt=0; attempt<36; attempt++)); do
   if grep -qE '"event":"(done|fixture-error|invalid-demo-configuration)"' "$events"; then break; fi
   sleep 4
 done
+adb -s emulator-5554 logcat -d -s Ads:V chromium:W \
+  | python3 -c 'import re,sys; markers = ("JavaScriptEngine", "net::ERR_", "SSL handshake", "Dynamite", "Missing application ID", "privilege", "network error", "Failed to load ad response", "Ad failed to load"); patterns = {marker for line in sys.stdin for marker in markers if marker.lower() in line.lower()}; print("SDK diagnostic markers:", ", ".join(sorted(patterns)) or "none")'
 python3 - "$events" <<'PY'
 import json
 import pathlib
