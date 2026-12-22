@@ -56,7 +56,7 @@ describe("Home quick action handoffs", () => {
   });
 
   it.each([
-    ["Post Photo/Video", "/media?upload=1"],
+    [process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "Post Photo" : "Post Photo/Video", "/media?upload=1"],
     ["New Event", "/events/new"],
   ])("preserves the %s destination and closes the menu", (label, destination) => {
     setup();

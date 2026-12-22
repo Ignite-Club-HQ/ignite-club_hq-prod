@@ -1,3 +1,4 @@
+import VideoPolicy "../../media_blob_store/src/videoPolicy";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -367,6 +368,7 @@ persistent actor class Main(governorInit : Principal) = this {
     if (isFenced(club_id)) return #Err("Club is temporarily locked for a transfer");
     auth(caller);
     if (not valid(club_id) or not valid(kind) or not validMime(mime) or not valid(checksum) or not validLong(storage_path, 512) or not valid(visibility)) return #Err("Invalid asset");
+    if (VideoPolicy.videoKind(kind) or VideoPolicy.isVideo(mime, storage_path)) return #Err(VideoPolicy.refusal);
     if (assets.size() >= MAX_ASSETS) return #Err("Asset limit reached");
     let encrypted = kind == "child_photo" or kind == "minor_media";
     if (encrypted and visibility == "public") return #Err("Child-sensitive media cannot be public");

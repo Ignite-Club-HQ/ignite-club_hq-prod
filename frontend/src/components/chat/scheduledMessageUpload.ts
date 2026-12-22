@@ -1,3 +1,4 @@
+import { assertIcpUploadType } from "@/lib/icpMediaPolicy";
 import { supabase } from "@/integrations/supabase/client";
 import { uploadWithinClubMediaAllowance } from "@/features/vault/clubMediaAllowance";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
@@ -33,6 +34,7 @@ export async function uploadScheduledImage(
   file: File,
   target: ScheduledUploadTarget = {},
 ): Promise<string> {
+  if (isFeatureRoutedToIcp("messaging")) assertIcpUploadType(file);
   if (!file.type.startsWith("image/")) {
     throw new Error("Please select an image file");
   }

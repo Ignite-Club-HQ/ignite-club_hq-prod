@@ -1,3 +1,4 @@
+import { assertIcpUploadBytes, assertIcpUploadType } from "@/lib/icpMediaPolicy";
 import type { FeatureBackendContext } from "./featureRouter";
 import { readContentInScope } from "./contentRouting";
 import { writeOnce } from "./clubScope";
@@ -82,6 +83,7 @@ export async function tryUploadMediaToBlobStore(args: {
     if (requiresIcp || resolveAuthBackend() === "icp") throw new Error("Your secure session isn't ready. Please sign in again before uploading.");
     return null;
   }
+  assertIcpUploadType(args.file, args.mime, args.storagePath);
   if (args.file.size > 10 * 1024 * 1024) {
     throw new Error("This file is larger than 10 MB. Please choose a smaller file.");
   }
@@ -93,8 +95,9 @@ export async function tryUploadMediaToBlobStore(args: {
   if (!args.context && pathClub) {
     return readContentInScope(ctx, "media", writeOnce({ clubId: pathClub }), scoped => tryUploadMediaToBlobStore({ ...args, context: scoped }));
   }
-  await checkLivePhotoUpload(ctx, args.storagePath);
   const bytes = new Uint8Array(await args.file.arrayBuffer());
+  assertIcpUploadBytes(bytes);
+  await checkLivePhotoUpload(ctx, args.storagePath);
   if (versionedGalleryClub(args.storagePath)) {
     if (args.competitionId || args.lock === "own" || args.audience) throw new Error("Versioned gallery requires a shared club photo");
     let ciphertext: Uint8Array;
