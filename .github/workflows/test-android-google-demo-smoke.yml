@@ -1,0 +1,61 @@
+name: "[TEST] Android Google demo ad smoke"
+
+on:
+  push:
+    branches: [test/android-google-demo-smoke]
+    paths: ['.github/workflows/test-android-google-demo-smoke.yml', 'frontend/.android-demo/**']
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      IGNITE_ADMOB_PLATFORM: android
+      IGNITE_ADMOB_ANDROID_MODE: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare the standard Android emulator
+        run: |
+          test -c /dev/kvm
+          sudo chown "$USER" /dev/kvm
+          sdkmanager --licenses < <(yes) > /dev/null
+          sdkmanager --install 'emulator' 'platform-tools' 'build-tools;36.0.0' 'platforms;android-36' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --name ignite-demo --package 'system-images;android-35;google_apis;x86_64'
+      - name: Compile a signed debug fixture using Google demo inventory
+        working-directory: frontend
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx --no-install vite build --config .android-demo/vite.config.ts
+          npx cap add android
+          npx cap sync android
+          python3 ../scripts/configure-native-admob.py android
+          python3 ../scripts/configure-android-admob-privacy.py
+          python3 ../scripts/configure-android-status-bar.py
+          python3 ../scripts/configure-native-documents.py android
+          python3 ../scripts/configure-icp-foreground-push.py
+          cd android
+          ./gradlew assembleDebug --no-daemon
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump xmltree "$APK" --file AndroidManifest.xml > "$RUNNER_TEMP/demo-manifest.txt"
+          grep -q 'ca-app-pub-3940256099942544~3347511713' "$RUNNER_TEMP/demo-manifest.txt"
+          if grep -qE 'AD_SERVICES|ACCESS_ADSERVICES_|com\.google\.android\.gms\.permission\.AD_ID|MobileAdsInitProvider' "$RUNNER_TEMP/demo-manifest.txt"; then
+            echo 'The demo APK contains a restricted permission or automatic Ads provider.' >&2
+            exit 1
+          fi
+      - name: Exercise consent, demo delivery, eligibility and stop in Android
+        run: bash frontend/.android-demo/check-native.sh
