@@ -1,3 +1,5 @@
+import { ICP_VIDEO_DISABLED, isIcpVideo } from "@/lib/icpMediaPolicy";
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
 import { Upload, Image, FileText, Loader2, X, File as FileIcon } from "lucide-react";
@@ -81,7 +83,15 @@ export function UploadFilesDialog({
     }
   }, []);
 
+  const rejectVideo = (file: File) => {
+    if (resolveAuthBackend() !== "icp" || !isIcpVideo(file)) return false;
+    clearSelection();
+    toast.error(ICP_VIDEO_DISABLED);
+    return true;
+  };
+
   const handleFileSelect = (file: File) => {
+    if (rejectVideo(file)) return;
     setSelectedFile(file);
 
     // Create preview for images
@@ -107,7 +117,7 @@ export function UploadFilesDialog({
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
     const picked = input.files?.[0];
-    if (picked) {
+    if (picked && !rejectVideo(picked)) {
       void materializePickedFile(picked).then(
         (file) => { handleFileSelect(file); queueNativeLayoutRecovery(); },
         (err) => toast.error((err as Error).message),
@@ -225,7 +235,7 @@ export function UploadFilesDialog({
     setIsDragging(false);
     
     const file = e.dataTransfer.files?.[0];
-    if (file) {
+    if (file && !rejectVideo(file)) {
       // Update type based on dropped file
       if (file.type.startsWith("image/")) {
         setUploadType("photo");
@@ -349,7 +359,9 @@ export function UploadFilesDialog({
                       : Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios"
                         ? "application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain,text/csv,application/zip,application/x-rar-compressed,application/json,application/xml,text/xml,text/yaml,application/x-yaml,text/markdown"
                         : Capacitor.isNativePlatform()
-                          ? ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.mp4,.mp3,.wav,.mov,.json,.xml,.yaml,.md"
+                          ? resolveAuthBackend() === "icp"
+                            ? ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.mp3,.wav,.json,.xml,.yaml,.md"
+                            : ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.rar,.mp4,.mp3,.wav,.mov,.json,.xml,.yaml,.md"
                           : "*"
                   }
                   className="sr-only"

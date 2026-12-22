@@ -1,3 +1,4 @@
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -68,7 +69,7 @@ export function DesktopActionBar({
       )}
       <Button size="sm" variant="secondary" onClick={() => navigate("/media?upload=1")}>
         <ImagePlus className="h-4 w-4" />
-        Upload Photo/Video
+        {resolveAuthBackend() === "icp" ? "Upload Photo" : "Upload Photo/Video"}
       </Button>
       {hasTeams && (
         <Button size="sm" variant="outline" onClick={onInvite}>

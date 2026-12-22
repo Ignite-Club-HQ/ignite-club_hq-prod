@@ -1,3 +1,6 @@
+import { uniqueIcpPhotos } from "@/lib/uniqueIcpPhotos";
+import { ICP_VIDEO_DISABLED, isIcpVideo } from "@/lib/icpMediaPolicy";
+import { useGalleryVaultChoice } from "./useGalleryVaultChoice";
 import { writeOnce } from "@/live/clubScope";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
 import { useEffect, useRef, useState } from "react";
@@ -66,9 +69,7 @@ const preparedFiles = new WeakMap<File, Promise<{ file: File | Blob }>>();
 function prepareFile(raw: File): Promise<{ file: File | Blob }> {
   let job = preparedFiles.get(raw);
   if (!job) {
-    job = raw.type.startsWith("video/")
-      ? Promise.resolve({ file: raw })
-      : compressImage(raw).catch(() => ({ file: raw }));
+    job = compressImage(raw).catch(() => ({ file: raw }));
     preparedFiles.set(raw, job);
   }
   return job;
@@ -101,6 +102,9 @@ export function IcpUploadPhotoSheet({
   const [miniLeagueId, setMiniLeagueId] = useState<string>("");
   const [competitionId, setCompetitionId] = useState<string>("");
   const [uploading, setUploading] = useState(false);
+  const { copyToVault, option: vaultOption } = useGalleryVaultChoice(
+    open && files.length > 0 && !competitionId && !miniLeagueId, principal, clubId, teamId,
+  );
   const [progress, setProgress] = useState({ done: 0, total: 0 });
 
   useEffect(() => {
@@ -154,21 +158,23 @@ export function IcpUploadPhotoSheet({
     if (!list) return;
     let picked: File[];
     try {
-      picked = await materializePickedFiles(list);
+      const photos = Array.from(list).filter(file => !isIcpVideo(file));
+      if (photos.length < list.length) toast.error(ICP_VIDEO_DISABLED);
+      if (!photos.length) return;
+      picked = await materializePickedFiles(photos);
     } catch (err) {
       toast.error((err as Error).message);
       return;
     }
-    const next = picked.filter(
-      (f) => f.type.startsWith("image/") || f.type.startsWith("video/"),
-    );
+    const next = picked.filter(f => f.type.startsWith("image/"));
     if (next.length === 0) {
-      toast.error("Pick photos or videos");
+      toast.error("Choose photos");
       return;
     }
-    // Start shrinking photos now, not when Share is pressed.
-    for (const f of next) prepareFile(f);
-    setFiles((prev) => [...prev, ...next].slice(0, 10));
+    const unique = await uniqueIcpPhotos(next, files);
+    if (unique.length < next.length) toast.info("Skipped duplicate photos in this selection.");
+    for (const f of unique) prepareFile(f);
+    setFiles((prev) => [...prev, ...unique].slice(0, 10));
   };
 
   const removeFile = (index: number) => {
@@ -177,7 +183,7 @@ export function IcpUploadPhotoSheet({
 
   const handleUpload = async () => {
     if (files.length === 0) {
-      toast.error("Add at least one photo or video");
+      toast.error("Add at least one photo");
       return;
     }
     if (!clubId) {
@@ -215,7 +221,7 @@ export function IcpUploadPhotoSheet({
     const batchId = crypto.randomUUID();
     const previews = files.map((f, index) => ({ id: `${batchId}:${index}`, batchId,
       src: URL.createObjectURL(f), clubId, teamId: teamId || null, competitionId: competitionId || null,
-      clubName, scopeName, isVideo: f.type.startsWith('video/') }));
+      clubName, scopeName, isVideo: false }));
     beginGalleryUpload(queryClient, principal, previews);
     onPendingChange?.(previews);
     onOpenChange(false);
@@ -240,7 +246,6 @@ export function IcpUploadPhotoSheet({
           const vaultCopies: Promise<unknown>[] = [];
           const uploadOne = async (i: number) => {
             const raw = files[i];
-            const isVideo = raw.type.startsWith("video/");
             const prepared = await prepareFile(raw);
             const mime = prepared.file.type || raw.type || "application/octet-stream";
             // The clubs/<clubId>/ prefix is what grantLiveClubPiiRead matches
@@ -253,7 +258,7 @@ export function IcpUploadPhotoSheet({
               .slice(2, 10)}.${mimeToExtension(mime)}`;
             let storagePath = `clubs/${clubId}/${leaf}`;
             if (import.meta.env.IGNITE_LIVE_DEV_VERSIONED_GALLERY === '1' &&
-                !isVideo && !teamId && !miniLeagueId && !competitionId && !defaultEventId) {
+                !teamId && !miniLeagueId && !competitionId && !defaultEventId) {
               const { galleryUploadPath } = await import("@/live/versionedGallery");
               storagePath = galleryUploadPath(ctx, clubId, leaf);
             }
@@ -273,7 +278,7 @@ export function IcpUploadPhotoSheet({
             localUploadPreviews.set(uploaded.url, URL.createObjectURL(prepared.file));
             const asset = await registerLiveAsset(ctx, {
               clubId,
-              kind: isVideo ? "video" : "photo",
+              kind: "photo",
               mime,
               checksum: uploaded.blobRef.content_hash,
               storagePath: uploaded.blobRef.path,
@@ -312,7 +317,7 @@ export function IcpUploadPhotoSheet({
               // The photo is published now; show it in the feed straight away
               // and let the Vault copy finish behind the scenes.
               registeredAssetIds.push(asset.id);
-              vaultCopies.push(import('./galleryVaultCopy').then(({ copyGalleryAssetToVault }) =>
+              if (copyToVault) vaultCopies.push(import('./galleryVaultCopy').then(({ copyGalleryAssetToVault }) =>
                 copyGalleryAssetToVault(ctx, { assetId: asset.id, clubId, teamId: teamId || null,
                   file: prepared.file, name: raw.name || 'Gallery photo' })).catch(() => { vaultCopyFailed = true; }));
             }
@@ -375,7 +380,7 @@ export function IcpUploadPhotoSheet({
           <input
             ref={fileInputRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*"
             multiple
             className="hidden"
             onChange={(e) => {
@@ -389,25 +394,17 @@ export function IcpUploadPhotoSheet({
             className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-border py-8 text-muted-foreground"
           >
             <ImagePlus className="h-8 w-8" />
-            <span className="text-sm">Tap to pick photos or videos</span>
+            <span className="text-sm">Tap to pick photos</span>
           </button>
           {files.length > 0 && (
             <div className="grid grid-cols-3 gap-2">
               {files.map((file, i) => (
                 <div key={`${file.name}-${i}`} className="relative aspect-square overflow-hidden rounded-lg bg-muted">
-                  {file.type.startsWith("video/") ? (
-                    <video
-                      src={URL.createObjectURL(file)}
-                      className="h-full w-full object-cover"
-                      muted
-                    />
-                  ) : (
-                    <img
-                      src={URL.createObjectURL(file)}
-                      alt=""
-                      className="h-full w-full object-cover"
-                    />
-                  )}
+                  <img
+                    src={URL.createObjectURL(file)}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
                   <button
                     type="button"
                     onClick={() => removeFile(i)}
@@ -587,6 +584,7 @@ export function IcpUploadPhotoSheet({
             </div>
           )}
 
+          {vaultOption}
           <Button
             className="w-full"
             disabled={uploading || files.length === 0 || !clubId}

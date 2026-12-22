@@ -1,3 +1,4 @@
+import { assertIcpUploadType, ICP_VIDEO_DISABLED } from "@/lib/icpMediaPolicy";
 import { connectLiveMediaMetadata } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import {
@@ -50,6 +51,8 @@ export async function registerLiveAsset(
   ctx: FeatureBackendContext,
   input: LiveAssetRegistration,
 ) {
+  if (input.kind.trim().toLowerCase() === "video") throw new Error(ICP_VIDEO_DISABLED);
+  assertIcpUploadType({ type: input.mime, name: input.storagePath });
   const { actor } = await connectLiveMediaMetadata(ctx.target, ctx.identity);
   let asset = await unwrapCandid(
     actor.register_asset(

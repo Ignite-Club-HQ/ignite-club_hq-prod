@@ -1,3 +1,4 @@
+import { assertIcpUploadBytes, assertIcpUploadType } from "@/lib/icpMediaPolicy";
 /** Write adapters for the explicit inactive group session (not registered in
  * production dispatch). Every write targets the club's assigned group as one
  * unit: bytes, encryption records and metadata all land in that group. */
@@ -51,10 +52,12 @@ export function groupWriteFeatures(session: Session) {
     uploadClubMedia: (clubId: string, storagePath: string, file: Blob, mime: string, lock: 'club' | 'own' = 'club') => {
       if (!storagePath.startsWith(`clubs/${clubId}/`)) throw new Error('Media path outside routed club');
       return session.writeClub(clubId, 'media_metadata', storagePath, async ctx => {
+        assertIcpUploadType(file, mime, storagePath);
         const [{ uploadBytesToBlobStore }, pii, vault, { MEDIA_BLOB_PII_FIELD }, { sha256Hex }] = await Promise.all([
           import('./blobStoreUpload'), import('./piiVetKeys'), import('./features/vault'), import('./mediaDecrypt'), import('./blobStoreProtocol')]);
         if (file.size > 10 * 1024 * 1024) throw new Error('This file is larger than 10 MB. Please choose a smaller file.');
         const bytes = new Uint8Array(await file.arrayBuffer());
+        assertIcpUploadBytes(bytes);
         if (lock === 'club' && await pii.isClubMediaLockSupported(ctx)) {
           return uploadBytesToBlobStore(ctx.target, ctx.identity, storagePath, await pii.encryptClubMedia(ctx, clubId, bytes), mime);
         }

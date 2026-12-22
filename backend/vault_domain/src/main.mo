@@ -1,3 +1,4 @@
+import VideoPolicy "../../media_blob_store/src/videoPolicy";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -620,6 +621,7 @@ persistent actor class Main(governorInit : Principal) = this {
       switch allowance { case (#Ok(s)) { if (not s.premium) return #Err("Scoped Pro required") }; case (#Err(e)) return #Err(e) };
       if (club_domain_canister != ?clubId or isFenced(a.club_id) or removalReceiver.denied(caller)) return #Err("Gallery copy access changed");
       if (not validLong(name, 160) or not validLong(file_url, 2048) or not validBlobRef(blob_ref) or size > 10_485_760 or not Text.startsWith(blob_ref.path, #text ("clubs/" # a.club_id # "/vault/"))) return #Err("Invalid private gallery copy");
+      if (VideoPolicy.isVideo(mime, name) or VideoPolicy.isVideo(a.mime, a.storage_path) or VideoPolicy.isVideo(mime, blob_ref.path)) return #Err(VideoPolicy.refusal);
       if (switch (a.blob_ref) { case (?ref) ref.path == blob_ref.path and ref.canister == blob_ref.canister; case null false }) return #Err("Vault copy requires separate encrypted bytes");
       let original = a.blob_ref ?? return #Err("Gallery source has no configured store");
       if (blob_ref.canister != original.canister) return #Err("Gallery copy store mismatch");
@@ -696,6 +698,7 @@ persistent actor class Main(governorInit : Principal) = this {
         case null {}
       };
       if (files.any(func f = f.id == file.id or (switch (f.blob_ref) { case (?r) r.canister == ref.canister and r.path == ref.path; case null false })) or uploadIntents.entries().any(func e = switch (e.1.file.blob_ref) { case (?r) r.canister == ref.canister and r.path == ref.path; case null false })) return #Err("Upload path already reserved");
+      if (VideoPolicy.isVideo(file.mime, file.name) or VideoPolicy.isVideo(file.mime, ref.path)) return #Err(VideoPolicy.refusal);
       if (uploadIntents.size() >= 10_000 or uploadIntents.entries().filter(func e = e.1.file.uploaded_by.equal(caller) and not files.any(func f = f.id == e.0)).toArray().size() >= 32) return #Err("Upload recovery capacity reached");
       uploadIntents.add(file.id, { file = { file with created_at_ms = nowMs() }; ready = false }); mediaEvidenceRevision += 1; #Ok
     } finally { removalReceiver.leave(caller) }
@@ -818,6 +821,8 @@ persistent actor class Main(governorInit : Principal) = this {
     if (not is_external_link) {
       let registrationRevision = mediaEvidenceRevision;
       let ref = blob_ref ?? return #Err("Encrypted file provenance required");
+      // Preserve idempotent recovery of previously accepted private upload intents.
+      if (uploadIntents.get(id) == null and (VideoPolicy.isVideo(mime, name) or VideoPolicy.isVideo(mime, ref.path))) return #Err(VideoPolicy.refusal);
       if (not Text.startsWith(ref.path, #text ("clubs/" # club # "/vault/")) or file_url != "https://" # ref.canister # ".raw.icp0.io/" # ref.path) return #Err("Private Vault bytes required");
       if (not (await verifyFileBytes(caller, ref, size))) return #Err("File byte evidence unavailable or mismatched");
       if (not (await canWrite(caller, club, team, competition_id)) or files.any(func f = f.id == id) or mediaEvidenceRevision != registrationRevision or deletionIntents.get(id) != null or isFenced(club)) return #Err("Registration scope changed");

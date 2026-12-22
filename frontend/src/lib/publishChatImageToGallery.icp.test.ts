@@ -81,7 +81,8 @@ describe("publishChatImageToGallery (ICP)", () => {
 
     expect(result.alreadyPublished).toBe(false);
     expect(result.photoId).toBe("asset-1");
-    expect(secure.copy).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ assetId: "asset-1", clubId: "c1", teamId: "t1" }));
+    expect(secure.copy).not.toHaveBeenCalled();
+    expect(secure.upload).toHaveBeenCalledTimes(1);
 
     expect(state.registered).toHaveLength(1);
     expect(state.registered[0]).toMatchObject({

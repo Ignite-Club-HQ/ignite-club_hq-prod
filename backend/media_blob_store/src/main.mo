@@ -1,3 +1,4 @@
+import VideoPolicy "videoPolicy";
 import AccountAdmission "../../shared/AccountAdmission";
 import AccountProtection "../../shared/AccountProtection";
 import AccountProtectionEndpoints "../../shared/AccountProtectionEndpoints";
@@ -1021,6 +1022,7 @@ persistent actor MediaBlobStore {
     if (retainedBlocked()) return #Err("Retained store frozen or unavailable");
     if (quota_mode == #frozen) return #Err("Uploads temporarily frozen for quota cutover");
     if ((retained_mode != #local and not RetainedProtocol.validPath(path)) or path == "" or path.size() > 1_024 or mime.size() > 256) return #Err("Invalid path or MIME");
+    if (VideoPolicy.isVideo(mime, path)) return #Err(VideoPolicy.refusal);
     if (total_size > UploadPolicy.maxWireBytes) return #Err("FileTooLarge");
     if (not UploadPolicy.validDeclaration(total_size, chunk_count.toNat())) return #Err("Invalid chunk declaration");
     try { await requireHomeBannerAdmin(caller, path) } catch (e) { return #Err(Error.message(e)) };

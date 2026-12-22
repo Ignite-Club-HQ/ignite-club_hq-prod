@@ -1,3 +1,4 @@
+import { VaultSourcePhotos } from "./VaultSourcePhotos";
 import { ChevronRight, FolderOpen, Loader2, Lock, Search, X } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -366,6 +367,10 @@ export function VaultMainContent({
     <>
       {/* Search bar — filter folders, files, and photos in the current view */}
       {currentView.type !== "root" && !showTrash && <VaultSearchBar search={search} />}
+
+      {!showTrash && !searchQuery && (currentView.type === "club" || currentView.type === "team") && (
+        <VaultSourcePhotos key={JSON.stringify([currentView.type, currentView.clubId, currentView.type === "team" && currentView.teamId, currentView.folderId])} view={currentView} />
+      )}
 
       {currentView.type === "root" && <VaultRootClubPicker rootPicker={rootPicker} />}
 
