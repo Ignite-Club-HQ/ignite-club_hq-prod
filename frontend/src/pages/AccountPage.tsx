@@ -13,9 +13,9 @@ import { isIcpProviderMounted, isSignedInWithEmail, resolveAuthBackend } from "@
 import { opencloudEnvironment } from "@/live/opencloudEnvironment";
 import { Capacitor } from "@capacitor/core";
 import { downloadTextReport } from "@/lib/reportExport";
+import { OpenCloudDeletionRequest } from "@/components/account/OpenCloudDeletionRequest";
 
 const PRIVACY_EMAIL = "privacy@igniteclubhq.app";
-const ICP_DELETE_REQUEST = `mailto:${PRIVACY_EMAIL}?subject=Internet%20Identity%20account%20deletion`;
 
 const EncryptionDevicesPanel = lazy(() => import("@/components/account/EncryptionDevicesPanel"));
 
@@ -356,25 +356,7 @@ export default function AccountPage() {
       </Card>
 
       {usesPrivacyDeletionRequest ? (
-        <Card className="border-destructive/50">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Trash2 className="h-5 w-5" />
-              Request account deletion
-            </CardTitle>
-            <CardDescription>Contact our privacy team to request deletion of your Ignite account.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              We may need to verify your request. We’ll explain what can be removed, any records that need to be kept
-              and the expected timing. Keep passkeys and recovery phrases out of your email.
-            </p>
-            <Button asChild variant="outline">
-              <a href={ICP_DELETE_REQUEST}>Email a deletion request</a>
-            </Button>
-            <p className="text-sm text-muted-foreground">{PRIVACY_EMAIL}</p>
-          </CardContent>
-        </Card>
+        user && <OpenCloudDeletionRequest key={user.id} principal={user.id} privacyEmail={PRIVACY_EMAIL} />
       ) : (
         <Card className="border-destructive/50">
           <CardHeader>

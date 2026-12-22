@@ -561,6 +561,11 @@ export interface Main {
     { 'ok' : bigint } |
       { 'err' : string }
   >,
+  'request_account_deletion' : ActorMethod<
+    [string],
+    { 'Ok' : Feedback } |
+      { 'Err' : string }
+  >,
   'resolve_admin_alert' : ActorMethod<
     [string],
     { 'Ok' : AdminAlert } |

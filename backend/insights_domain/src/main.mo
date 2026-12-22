@@ -597,13 +597,40 @@ persistent actor class Main(governorInit : Principal) = this {
 
   // ================= Feedback =================
 
+  transient let deletionRequestKind = "account_deletion_request";
+  transient let deletionResponseSent = "privacy_response_sent";
+
+  public shared ({ caller }) func request_account_deletion(contact_email : Text) : async { #Ok : Types.Feedback; #Err : Text } {
+    if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
+    try {
+      await admitAccount(caller);
+      auth(caller);
+      if (contact_email.size() > 254 or contact_email.contains(#predicate(func character = character <= ' ' or character == '\u{7f}'))) {
+        return #Err("Invalid deletion request contact email");
+      };
+      let address = Array.fromIter(contact_email.split(#char '@'));
+      if (address.size() != 2 or address[0] == "" or not address[1].contains(#char '.')) {
+        return #Err("Invalid deletion request contact email");
+      };
+      // Admission may await. Deduplicate after it returns, with no await before saving.
+      switch (feedback.find(func item = item.kind == deletionRequestKind and item.user.equal(caller) and item.status != #Resolved)) {
+        case (?pending) return #Ok(pending);
+        case null {};
+      };
+      let now = nowMs();
+      let value : Types.Feedback = { id = freshId("deletion"); user = caller; kind = deletionRequestKind; title = null; message = contact_email; page_url = null; status = #Open; admin_notes = null; created_at_ms = now; updated_at_ms = now };
+      feedback := feedback.concat([value]);
+      #Ok(value)
+    } finally { removalReceiver.leave(caller) };
+  };
+
   public shared ({ caller }) func submit_feedback(kind : Text, title : ?Text, message : Text, page_url : ?Text) : async { #Ok : Types.Feedback; #Err : Text } {
     if (not removalReceiver.enter(caller)) throw Error.reject("Account removal fenced or operation capacity reached");
     try {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     auth(caller);
-    if (not valid(kind) or message == "" or message.size() > 4000) return #Err("Invalid feedback");
+    if (not valid(kind) or kind == deletionRequestKind or message == "" or message.size() > 4000) return #Err("Invalid feedback");
     let now = nowMs();
     let value : Types.Feedback = { id = freshId("fb"); user = caller; kind; title; message; page_url; status = #Open; admin_notes = null; created_at_ms = now; updated_at_ms = now };
     feedback := feedback.concat([value]);
@@ -637,7 +664,15 @@ persistent actor class Main(governorInit : Principal) = this {
     switch (feedback.find(func(item) = item.id == id)) {
       case null { #Err("Feedback not found") };
       case (?current) {
-        let updated = { current with status; admin_notes; updated_at_ms = nowMs() };
+        let deletionRequest = current.kind == deletionRequestKind;
+        if (deletionRequest) {
+          if (current.status == #Resolved) return #Err("Deletion request already closed");
+          if (status == #Resolved and admin_notes != ?deletionResponseSent) return #Err("Confirm the privacy outcome was sent before closing the request");
+        };
+        let closed = deletionRequest and status == #Resolved;
+        let message = if (closed) "" else current.message;
+        let notes = if (deletionRequest and not closed) null else admin_notes;
+        let updated = { current with message; status; admin_notes = notes; updated_at_ms = nowMs() };
         feedback := feedback.map(func(item) = if (item.id == id) updated else item);
         #Ok(updated)
       };
@@ -653,7 +688,12 @@ persistent actor class Main(governorInit : Principal) = this {
 
     do { let removalReply = await admitAccount(caller); if (removalReceiver.denied(caller)) throw Error.reject("Account removal fenced after callback"); removalReply };
     auth(caller); if (not isAppAdmin(caller)) return #Err("App admin required");
-    if (not feedback.any(func(item) = item.id == id)) return #Err("Feedback not found");
+    switch (feedback.find(func item = item.id == id)) {
+      case null return #Err("Feedback not found");
+      case (?item) {
+        if (item.kind == deletionRequestKind and item.status != #Resolved) return #Err("An open deletion request cannot be removed");
+      };
+    };
     feedback := feedback.filter(func(item) = item.id != id);
     #Ok
   
