@@ -1,3 +1,4 @@
+import { ICP_VIDEO_DISABLED, isIcpVideo } from "@/lib/icpMediaPolicy";
 import { useState, useRef, useEffect } from "react";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
 import { useNavigate } from "react-router-dom";
@@ -295,6 +296,7 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
   ) => {
     const { skipCompression = false, isVideo = false } = options ?? {};
 
+    if (isIcp && (isVideo || isIcpVideo(blob))) throw new Error(ICP_VIDEO_DISABLED);
     const originalMimeType = blob.type || (isVideo ? "video/mp4" : "image/jpeg");
     let fileToUpload: Blob | File = blob;
     let contentType = originalMimeType;
@@ -417,6 +419,11 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
   const handleDocumentSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
     if (!picked) return;
+    if (isIcp && isIcpVideo(picked)) {
+      e.target.value = "";
+      toast.error(ICP_VIDEO_DISABLED);
+      return;
+    }
     let file: File;
     try { file = await materializePickedFile(picked); } catch (err) { toast.error((err as Error).message); if (docInputRef.current) docInputRef.current.value = ""; return; }
     if (file.size > MAX_UPLOAD_SIZE_BYTES) {
@@ -683,13 +690,18 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
   const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
     if (!picked) return;
+    if (isIcp && isIcpVideo(picked)) {
+      e.target.value = "";
+      toast.error(ICP_VIDEO_DISABLED);
+      return;
+    }
     let file: File;
     try { file = await materializePickedFile(picked); } catch (err) { toast.error((err as Error).message); return; }
 
     const isVideo = isVideoFile(file);
 
     if (!isVideo && !file.type.startsWith("image/")) {
-      toast.error("Please select an image or video file");
+      toast.error(isIcp ? "Please select a photo" : "Please select an image or video file");
       return;
     }
 
@@ -861,7 +873,7 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*,video/*"
+          accept={isIcp ? "image/*" : "image/*,video/*"}
           onChange={handleFileSelect}
           className="sr-only"
           disabled={disabled || uploading}
@@ -935,7 +947,7 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*,video/*"
+        accept={isIcp ? "image/*" : "image/*,video/*"}
         onChange={handleFileSelect}
         className="sr-only"
         disabled={disabled || uploading}
@@ -1145,7 +1157,7 @@ export function ChatImageInput({ onImageUploaded, imageUrl, disabled, clubId, te
               const actions: Action[] = [];
               actions.push({
                 key: "photo",
-                label: "Photo / Video",
+                label: isIcp ? "Photo" : "Photo / Video",
                 hint: "Camera roll",
                 icon: <ImagePlus className="h-[17px] w-[17px]" strokeWidth={2} />,
                 tone: "primary",

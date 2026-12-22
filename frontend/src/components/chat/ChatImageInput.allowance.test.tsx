@@ -18,7 +18,7 @@ import { ChatImageInput } from './ChatImageInput';
 function mount(clubId?: string, teamId?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<MemoryRouter><QueryClientProvider client={client}><ChatImageInput clubId={clubId} teamId={teamId} imageUrl={null} onImageUploaded={vi.fn()} /></QueryClientProvider></MemoryRouter>);
-  const input = view.container.querySelector('input[type="file"][accept="image/*,video/*"]');
+  const input = view.container.querySelector('input[type="file"][accept="image/*"]');
   if (!input) throw new Error('Image picker missing');
   return input;
 }
@@ -31,6 +31,13 @@ beforeEach(() => {
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:preview') }));
 });
 describe('ICP chat photo allowance integration', () => {
+  it('rejects video before preparing an optimistic chat attachment', () => {
+    fireEvent.change(mount('club-a'), { target: { files: [new File(['video'], 'clip.MOV', { type: 'application/octet-stream' })] } });
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringMatching(/Video uploads are disabled/));
+    expect(mocks.pending).not.toHaveBeenCalled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
   it('keeps a rejected upload pending promise failed and never falls back to email storage', async () => {
     mocks.upload.mockRejectedValueOnce(new Error("You've used your 10 free chat photos this cycle. Upgrade to Pro for unlimited chat photos."));
     fireEvent.change(mount('club-a'), { target: { files: [new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })] } });

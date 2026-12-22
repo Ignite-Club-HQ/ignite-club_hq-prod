@@ -71,6 +71,32 @@ describe("tryUploadMediaToBlobStore competition scope", () => {
     mocks.sha256Hex.mockResolvedValue("hash");
   });
 
+  it.each([
+    ["clubs/c/photo.jpg", "video/mp4", new Blob(["clip"])],
+    ["clubs/c/chat/video.MOV", "application/octet-stream", new Blob(["clip"])],
+    ["clubs/c/vault/clip", "image/jpeg", new File(["clip"], "movie.webm")],
+    ["clubs/c/chat/clip", "image/jpeg", new Blob(["clip"], { type: "video/quicktime" })],
+    ["clubs/c/vault/photo.jpg", "image/jpeg", new Blob(["0000ftypmp42"])],
+  ] as const)("refuses a video at %s before encryption or storage", async (storagePath, mime, file) => {
+    const beforeUpload = vi.fn();
+    await expect(tryUploadMediaToBlobStore({
+      context: { target, identity: identity as never }, storagePath, file, mime, beforeUpload,
+    })).rejects.toThrow("Video uploads are disabled");
+    expect(mocks.encryptClubMedia).not.toHaveBeenCalled();
+    expect(mocks.encryptPiiValue).not.toHaveBeenCalled();
+    expect(mocks.registerLivePii).not.toHaveBeenCalled();
+    expect(beforeUpload).not.toHaveBeenCalled();
+    expect(mocks.uploadBytesToBlobStore).not.toHaveBeenCalled();
+  });
+
+  it("keeps the email video fallback when there is no ICP identity", async () => {
+    mocks.resolveAuthBackend.mockReturnValue("supabase");
+    mocks.getCurrentInternetIdentity.mockResolvedValue(null);
+    await expect(tryUploadMediaToBlobStore({
+      storagePath: "clubs/c/video.mp4", mime: "video/mp4", file: new Blob(["clip"]),
+    })).resolves.toBeNull();
+  });
+
   it("keeps bytes and PII registration on the supplied club group", async () => {
     const groupTarget = { alias: "club-b-group" } as never;
     const context = { target: groupTarget, identity: identity as never };

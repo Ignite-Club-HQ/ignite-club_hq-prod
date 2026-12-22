@@ -1,3 +1,4 @@
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Users, Calendar, ImagePlus, Newspaper } from "lucide-react";
@@ -51,7 +52,7 @@ export function HomeQuickActionsFab({
   // Primary — highest-frequency actions (weekly / monthly use)
   const primary: ActionItem[] = [
     {
-      label: "Post Photo/Video",
+      label: resolveAuthBackend() === "icp" ? "Post Photo" : "Post Photo/Video",
       icon: ImagePlus,
       onClick: () => go("/media?upload=1"),
     },

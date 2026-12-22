@@ -42,6 +42,7 @@ try {
   ok(await vault.actor.set_vault_stores([store.canisterId]));
   ok(await club.actor.set_notification_queue_canister(queue.canisterId));
   ok(await queue.actor.set_club_domain_canister(club.canisterId));
+  assert.match((await media.actor.register_asset('club-a', 'video', 'image/jpeg', 'hash', 'clubs/club-a/gallery/photo', 'club', 99_999_999_999_999n)).Err, /Video uploads are disabled/);
   const asset = ok(await media.actor.register_asset('club-a', 'photo', 'image/jpeg', 'hash', 'clubs/club-a/gallery/photo', 'club', 99_999_999_999_999n));
   ok(await media.actor.set_blob_ref(asset.id, [{ canister: store.canisterId.toText(), path: 'clubs/club-a/gallery/photo', content_hash: 'hash' }]));
   ok(await media.actor.announce_gallery_asset(asset.id));
@@ -90,6 +91,7 @@ try {
   }
   club.actor.setPrincipal(governor); ok(await club.actor.save_club_subscription(sub));
   assert.ok('Err' in await vault.actor.register_gallery_copy(asset.id, 'photo.jpg', 'https://private.example/photo', 5n, 'image/jpeg', { ...copy, content_hash: 'wrong' }));
+  assert.match((await vault.actor.register_gallery_copy(asset.id, 'clip.MOV', 'https://private.example/photo', 5n, 'image/jpeg', copy)).Err, /Video uploads are disabled/);
   const registered = ok(await vault.actor.register_gallery_copy(asset.id, 'photo.jpg', 'https://private.example/photo', 5n, 'image/jpeg', copy));
   assert.equal(ok(await vault.actor.register_gallery_copy(asset.id, 'photo.jpg', 'https://private.example/photo', 5n, 'image/jpeg', copy)).id, registered.id);
   media.actor.setPrincipal(member);
