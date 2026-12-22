@@ -9,6 +9,19 @@ import { advertisingSettingKey, allowsAdvertising, useAdvertisingSwitch } from "
 type AgeGroup = "unknown" | "adult" | "minor" | "undisclosed";
 type PrivacyStatus = { allowed: boolean; options: boolean };
 const blocked = { allowed: false, options: false };
+let iosTrackingRequest: Promise<void> | undefined;
+
+async function allowsIosAds(adMob: typeof import("@capacitor-community/admob").AdMob,
+  mayPrompt: boolean, current: () => boolean) {
+  const { status } = await adMob.trackingAuthorizationStatus();
+  if (!current()) return false;
+  if (status !== "notDetermined" || !mayPrompt) return status === "authorized";
+  iosTrackingRequest ??= adMob.requestTrackingAuthorization().finally(() => { iosTrackingRequest = undefined; });
+  await iosTrackingRequest;
+  if (!current()) return false;
+  const latest = await adMob.trackingAuthorizationStatus();
+  return current() && latest.status === "authorized";
+}
 
 interface AdMobPrivacyContext {
   config: AdMobBuild | null;
@@ -87,6 +100,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
   const requested = commercial && !!config && nativeSlots > 0;
   const [deferred, setDeferred] = useState(false);
   const [privacy, setPrivacy] = useState<PrivacyStatus>(blocked);
+  const [trackingAllowed, setTrackingAllowed] = useState<boolean | null>(null);
   const [optionsRequired, setOptionsRequired] = useState(() => readPreference(`${key}:options`) === "true");
   const [busy, setBusy] = useState(false);
   const operation = useRef<AbortController | null>(null);
@@ -101,6 +115,7 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
       if (!visible) {
         operation.current?.abort();
         setPrivacy(blocked);
+        setTrackingAllowed(null);
         setBusy(false);
       }
       setActive(visible);
@@ -144,6 +159,12 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
       }
       const sdk = await import("@capacitor-community/admob");
       if (!current()) return;
+      if (platform === "ios") {
+        const allowed = await allowsIosAds(sdk.AdMob, !manage, current);
+        if (!current()) return;
+        setTrackingAllowed(allowed);
+        if (!allowed) return;
+      }
       if (manage) await sdk.AdMob.showPrivacyOptionsForm();
       if (!current()) return;
       const { AdMob, AdmobConsentStatus } = sdk;
@@ -217,8 +238,9 @@ export function AdMobPrivacyProvider({ config, account, scope, children }: {
 
   const value = useMemo(() => ({
     config, account, age, paused, active, commercial, watchFree, allowed: requested && privacy.allowed,
-    options: !!platform && optionsRequired, busy, offer, chooseAge, pause, manage: () => void refresh(true),
-  }), [config, account, age, paused, active, privacy, busy, optionsRequired, platform, commercial, watchFree, requested, offer, chooseAge, pause, refresh]);
+    options: !!platform && optionsRequired && (platform !== "ios" || trackingAllowed !== false),
+    busy, offer, chooseAge, pause, manage: () => void refresh(true),
+  }), [config, account, age, paused, active, privacy, busy, optionsRequired, platform, trackingAllowed, commercial, watchFree, requested, offer, chooseAge, pause, refresh]);
 
   return (
     <PrivacyContext.Provider value={value}>
@@ -249,15 +271,20 @@ export function AdMobPrivacyPreferences() {
       ) : privacy.age !== "adult" ? (
         <AgeChoices choose={privacy.chooseAge} />
       ) : (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => privacy.pause(!privacy.paused)}>
-            {privacy.paused ? "Allow commercial ads" : "Pause commercial ads"}
-          </Button>
-          <Button variant="outline" onClick={() => privacy.chooseAge("minor")}>I’m under 18</Button>
-          {privacy.options && <Button disabled={!privacy.active || privacy.busy} variant="outline" onClick={privacy.manage}>
-            Google privacy choices
-          </Button>}
-        </div>
+        <>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => privacy.pause(!privacy.paused)}>
+              {privacy.paused ? "Allow commercial ads" : "Pause commercial ads"}
+            </Button>
+            <Button variant="outline" onClick={() => privacy.chooseAge("minor")}>I’m under 18</Button>
+            {privacy.options && <Button disabled={!privacy.active || privacy.busy} variant="outline" onClick={privacy.manage}>
+              Google privacy choices
+            </Button>}
+          </div>
+          {privacy.config?.platform === "ios" && <p className="text-sm text-muted-foreground">
+            Manage ad tracking permission in iPhone Settings under Privacy &amp; Security, then Tracking.
+          </p>}
+        </>
       )}
     </section>
   );

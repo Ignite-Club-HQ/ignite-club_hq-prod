@@ -8,10 +8,11 @@ plist = Path(sys.argv[1])
 with plist.open('rb') as file:
     info = plistlib.load(file)
 assert info.get('GADApplicationIdentifier') == 'ca-app-pub-3940256099942544~1458002511'
+assert info.get('NSUserTrackingUsageDescription'), 'The demo requires the iOS ATT purpose string'
 
 with plist.with_name('PrivacyInfo.xcprivacy').open('rb') as file:
     app = plistlib.load(file)
-assert not app.get('NSPrivacyTracking') and not app.get('NSPrivacyTrackingDomains')
+assert app.get('NSPrivacyAccessedAPITypes'), 'Missing app privacy manifest entries'
 
 names = ('GoogleMobileAds', 'UserMessagingPlatform')
 manifests = {name: [] for name in names}

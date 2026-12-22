@@ -11,20 +11,32 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }
 const root = createRoot(document.getElementById("root")!);
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const log = (event: string, fields = {}) => console.log(`IGNITE_IOS_DEMO ${JSON.stringify({ event, ...fields })}`);
+const status = document.createElement("p");
+document.body.append(status);
 const bridge = (window as unknown as { Capacitor: { nativePromise: (plugin: string, method: string, input: unknown) => Promise<unknown> } }).Capacitor;
 const nativePromise = bridge.nativePromise.bind(bridge);
 const observed = new Map<string, number>();
 let activeCase = "setup";
 let demoLoaded = false;
 let loadFailures = 0;
+let trackingAuthorized = false;
+let googleCalledWithoutAuthorization = false;
+let trackingPrompted = false;
+let googleConsentResolved = false;
 bridge.nativePromise = (plugin, method, input) => {
-  if (plugin !== "AdMob" || !/Consent|initialize|startNativeAdFeed|requestNativeAd|loadNativeAd/.test(method)) {
+  const tracking = /^(trackingAuthorizationStatus|requestTrackingAuthorization)$/.test(method);
+  const google = /Consent|initialize|startNativeAdFeed|requestNativeAd|loadNativeAd/.test(method);
+  if (plugin !== "AdMob" || !(tracking || google)) {
     return nativePromise(plugin, method, input);
   }
   const phase = activeCase;
   observed.set(phase, (observed.get(phase) ?? 0) + 1);
+  if (method === "requestTrackingAuthorization") trackingPrompted = true;
+  if (google && !trackingAuthorized) googleCalledWithoutAuthorization = true;
   log("bridge-call", { phase, method });
   return nativePromise(plugin, method, input).then(result => {
+    if (method === "trackingAuthorizationStatus") trackingAuthorized = (result as { status?: string })?.status === "authorized";
+    if (method === "requestConsentInfo") googleConsentResolved = true;
     log("bridge-resolved", { phase, method });
     return result;
   }, error => {
@@ -50,6 +62,7 @@ async function checkBlocked(name: string, club: string, age = "") {
   show(name, club, age);
   await delay(6500);
   log("case", { name, bridgeCalls: observed.get(name) ?? 0 });
+  if (observed.get(name)) throw new Error(`${name} reached the ATT or Google bridge`);
 }
 
 function summarizeAdError(code: number, message: string) {
@@ -65,9 +78,9 @@ function summarizeAdError(code: number, message: string) {
 }
 
 async function run() {
-  if (build?.mode !== "test" || build.platform !== "ios") { log("invalid-demo-configuration"); return; }
+  if (build?.mode !== "test" || build.platform !== "ios") throw new Error("Invalid demo configuration");
   for (let attempt = 0; attempt < 15 && !(await App.getState()).isActive; attempt++) await delay(1000);
-  if (!(await App.getState()).isActive) { log("inactive"); return; }
+  if (!(await App.getState()).isActive) throw new Error("Demo app did not become active");
   await checkBlocked("unknown-age", "synthetic-au-free");
   await checkBlocked("minor", "synthetic-au-free", "minor");
   await checkBlocked("paid", "synthetic-au-paid", "adult");
@@ -86,12 +99,19 @@ async function run() {
   for (let attempt = 1; attempt <= 2 && !demoLoaded; attempt++) {
     const failuresBefore = loadFailures;
     show("adult-au-free", "synthetic-au-free", "adult", attempt);
-    for (let second = 0; second < 35 && !demoLoaded && loadFailures === failuresBefore; second++) await delay(1000);
+    for (let second = 0; second < 50 && !demoLoaded && loadFailures === failuresBefore; second++) await delay(1000);
     if (!demoLoaded && attempt === 1) await delay(5000);
   }
   log("case", { name: "adult-au-free", bridgeCalls: observed.get("adult-au-free") ?? 0 });
   setScope("false");
   await checkBlocked("emergency-stop", "synthetic-au-free", "adult");
+  if (!trackingPrompted || !trackingAuthorized || googleCalledWithoutAuthorization || !googleConsentResolved || !demoLoaded) {
+    throw new Error(`ATT ${trackingPrompted}/${trackingAuthorized}, early Google ${googleCalledWithoutAuthorization}, consent ${googleConsentResolved}, demo ${demoLoaded}`);
+  }
   log("done", { demoLoaded });
+  status.textContent = "ATT and Google demo checks passed";
 }
-void run().catch(() => log("fixture-error"));
+void run().catch((error: Error) => {
+  log("fixture-error", { message: error.message });
+  status.textContent = `Demo failed. ${error.message}`;
+});
