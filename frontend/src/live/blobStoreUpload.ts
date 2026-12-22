@@ -1,3 +1,4 @@
+import { assertIcpUploadType } from "@/lib/icpMediaPolicy";
 import type { Identity } from "@icp-sdk/core/agent";
 import { idlFactory as blobStoreIdl } from "../lab/bindings/media_blob_store/declarations/media_blob_store.did.js";
 import type { _SERVICE as BlobStoreActor } from "../lab/bindings/media_blob_store/declarations/media_blob_store.did.js";
@@ -163,6 +164,7 @@ export async function uploadBytesToBlobStore(
   mime: string,
   beforeUpload?: (ref: LiveBlobRef) => Promise<void>,
 ): Promise<BlobStoreUploadResult> {
+  assertIcpUploadType({ type: mime, name: path });
   const keys = orderBlobStoresForPath(target, path);
   if (keys.length === 0) throw new Error("No photo store is configured.");
   // Journaled private uploads never change their pinned store, even after a full refusal.

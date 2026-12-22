@@ -1,3 +1,7 @@
+import { uniqueIcpPhotos } from "@/lib/uniqueIcpPhotos";
+import { ICP_VIDEO_DISABLED, isIcpVideo } from "@/lib/icpMediaPolicy";
+import { useGalleryVaultChoice } from "./media/useGalleryVaultChoice";
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import { writeOnce } from "@/live/clubScope";
 import { materializePickedFile, materializePickedFiles } from "@/lib/pickedFiles";
 import { readMembershipInScope } from "@/live/membershipRouting";
@@ -113,6 +117,11 @@ export function UploadPhotoSheet({
   const [caption, setCaption] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const [selectedPhotos, setSelectedPhotos] = useState<SelectedPhoto[]>([]);
+  const icpPhotosOnly = resolveAuthBackend() === "icp" || isFeatureRoutedToIcp("media");
+  const { copyToVault, option: vaultOption } = useGalleryVaultChoice(
+    icpPhotosOnly && open && selectedPhotos.length > 0 && !selectedCompetitionId && !selectedMiniLeagueId,
+    user?.id, selectedClubId, selectedTeamId,
+  );
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isPickingNativePhoto, setIsPickingNativePhoto] = useState(false);
   const recoveryCleanupRef = useRef<(() => void) | null>(null);
@@ -550,9 +559,11 @@ export function UploadPhotoSheet({
           });
           await setLiveAssetScope(ctx, registered.id, { competitionId: competitionId || null, teamId: teamId || null,
             miniLeagueId: miniLeagueId || null, eventId: eventId || null, caption: photoCaption || null, albumId });
-          const { copyGalleryAssetToVault } = await import('./media/galleryVaultCopy');
-          await copyGalleryAssetToVault(ctx, { assetId: registered.id, clubId, teamId: teamId || null, file, name: file.name })
-            .catch(() => toast.warning('Photo published; its Vault copy could not be saved.'));
+          if (copyToVault) {
+            const { copyGalleryAssetToVault } = await import('./media/galleryVaultCopy');
+            await copyGalleryAssetToVault(ctx, { assetId: registered.id, clubId, teamId: teamId || null, file, name: file.name })
+              .catch(() => toast.warning('Photo published but its Vault copy could not be saved.'));
+          }
           return { url: blobUpload.url, photoId: registered.id };
         },
       }, writeOnce({ clubId }));
@@ -651,6 +662,10 @@ export function UploadPhotoSheet({
     // Validate videos up-front (size + duration); skip invalid ones with a toast
     const acceptedFiles: File[] = [];
     for (const file of files) {
+      if (icpPhotosOnly && isIcpVideo(file)) {
+        toast.error(ICP_VIDEO_DISABLED);
+        continue;
+      }
       if (isVideoFile(file)) {
         const validation = await validateVideo(file);
         if (!validation.ok) {
@@ -663,7 +678,12 @@ export function UploadPhotoSheet({
     if (acceptedFiles.length === 0) return;
 
     // Create initial entries; videos go straight to 'pending' (no client compression)
-    const newPhotos: SelectedPhoto[] = acceptedFiles.map(file => ({
+    const unique = icpPhotosOnly
+      ? await uniqueIcpPhotos(acceptedFiles, selectedPhotos.map(photo => photo.originalFile))
+      : acceptedFiles;
+    if (unique.length < acceptedFiles.length) toast.info("Skipped duplicate photos in this selection.");
+    if (!unique.length) return;
+    const newPhotos: SelectedPhoto[] = unique.map(file => ({
       id: `${Date.now()}-${Math.random().toString(36).substring(7)}`,
       file,
       originalFile: file,
@@ -731,7 +751,9 @@ export function UploadPhotoSheet({
     // selection (NotReadableError at upload). Copy bytes into memory now.
     let picked: File[];
     try {
-      picked = await materializePickedFiles(files);
+      const allowed = icpPhotosOnly ? Array.from(files).filter(file => !isIcpVideo(file)) : files;
+      if (allowed.length < files.length) toast.error(ICP_VIDEO_DISABLED);
+      picked = await materializePickedFiles(allowed);
     } catch (err) {
       console.error("[UploadPhotoSheet] could not read picked file", err);
       toast.error("That photo couldn't be opened. Please pick it again.");
@@ -835,24 +857,26 @@ export function UploadPhotoSheet({
       return;
     }
 
-    // Free-tier cap check (Pro returns isPro=true and bypasses).
-    try {
-      const { data: usageRow } = await supabase.rpc("get_club_free_usage", {
-        _club_id: selectedClubId,
-      });
-      const usage = Array.isArray(usageRow) ? usageRow[0] : usageRow;
-      if (usage && !usage.is_pro) {
-        const FREE_PHOTOS = 10;
-        const usedCount = Number(usage.photo_uploads_this_cycle ?? 0);
-        if (usedCount + selectedPhotos.length > FREE_PHOTOS) {
-          toast.error(
-            "You've used your 10 free photo uploads this cycle. Upgrade to Pro for unlimited uploads.",
-          );
-          return;
+    // ICP enforces its own allowance during upload.
+    if (!icpPhotosOnly) {
+      try {
+        const { data: usageRow } = await supabase.rpc("get_club_free_usage", {
+          _club_id: selectedClubId,
+        });
+        const usage = Array.isArray(usageRow) ? usageRow[0] : usageRow;
+        if (usage && !usage.is_pro) {
+          const FREE_PHOTOS = 10;
+          const usedCount = Number(usage.photo_uploads_this_cycle ?? 0);
+          if (usedCount + selectedPhotos.length > FREE_PHOTOS) {
+            toast.error(
+              "You've used your 10 free photo uploads this cycle. Upgrade to Pro for unlimited uploads.",
+            );
+            return;
+          }
         }
+      } catch (e) {
+        console.warn("[UploadPhotoSheet] cap check failed, continuing", e);
       }
-    } catch (e) {
-      console.warn("[UploadPhotoSheet] cap check failed, continuing", e);
     }
 
     
@@ -1201,12 +1225,12 @@ export function UploadPhotoSheet({
                       <p className="font-medium">
                         {isPickingNativePhoto
                           ? "Opening photo library..."
-                          : isNativeApp
+                          : (isNativeApp || icpPhotosOnly)
                             ? "Tap to add photos"
                             : "Tap to select photos or videos"}
                       </p>
                       <p className="text-sm text-muted-foreground mt-1">
-                        {isNativeApp
+                        {isNativeApp || icpPhotosOnly
                           ? "Choose one or more photos from your library"
                           : "Photos (multi-select) or short videos up to 30s"}
                       </p>
@@ -1215,14 +1239,14 @@ export function UploadPhotoSheet({
                   <input
                     ref={primaryFileInputRef}
                     type="file"
-                    accept="image/*,video/*"
+                    accept={icpPhotosOnly ? "image/*" : "image/*,video/*"}
                     multiple
                     className="sr-only"
                     onChange={handleFileSelect}
                     disabled={uploading || isPickingNativePhoto}
                   />
                   </label>
-                  {isNativeApp && (
+                  {isNativeApp && !icpPhotosOnly && (
                     <div className="mt-3">
                       <label className={cn(
                         "flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/25 bg-muted/30 py-3 text-sm font-medium cursor-pointer hover:border-muted-foreground/50 hover:bg-muted transition-colors",
@@ -1367,7 +1391,7 @@ export function UploadPhotoSheet({
                         <input
                           ref={addMoreFileInputRef}
                           type="file"
-                          accept="image/*,video/*"
+                          accept={icpPhotosOnly ? "image/*" : "image/*,video/*"}
                           multiple
                           className="sr-only"
                           onChange={handleFileSelect}
@@ -1377,7 +1401,7 @@ export function UploadPhotoSheet({
                      )}
                    </div>
 
-                  {isNativeApp && !uploading && (
+                  {isNativeApp && !icpPhotosOnly && !uploading && (
                     <label className={cn(
                       "flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-muted-foreground/25 bg-muted/30 py-3 text-sm font-medium cursor-pointer hover:border-muted-foreground/50 hover:bg-muted transition-colors",
                       isPickingNativePhoto && "pointer-events-none opacity-70"
@@ -1422,6 +1446,7 @@ export function UploadPhotoSheet({
               )}
             </div>
 
+            {vaultOption}
             {/* Caption */}
             {selectedPhotos.length > 0 && (
               <div className="px-4">

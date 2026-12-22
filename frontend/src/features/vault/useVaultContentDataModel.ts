@@ -125,7 +125,7 @@ export function useVaultContentDataModel({
   });
 
   // Vault now reads all content from vault_files table only
-  // Photos uploaded via Media page are also added to vault_files
+  // Only separately saved copies belong here. Linked ICP originals use their source permissions.
   // Photos uploaded directly to Vault stay in vault_files only (not in photos table)
   const { data: vaultItems } = useQuery({
     queryKey: [...vaultKeys.filesForView(currentView, isClubAdmin, isCoachOrTeamAdmin), userId, useIcpVault],

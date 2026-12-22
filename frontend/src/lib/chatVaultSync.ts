@@ -10,7 +10,7 @@ import {
 import type { FeatureBackendContext } from "@/live/featureRouter";
 
 /**
- * Auto-sync chat attachments (images and external links) to the relevant file vault.
+ * Sync external links to the relevant Vault. Only email mode also mirrors images.
  *
  * Folder strategy (highest priority first):
  *   1. Role-restricted group chat (e.g. "Coaches", "Team Admins", "Committee") →
@@ -66,17 +66,9 @@ export async function syncChatAttachmentToVault({
   isClubAdminChat?: boolean;
 }) {
   if (isFeatureRoutedToIcp("vault")) {
-    await syncChatAttachmentToVaultIcp({
-      imageUrl,
-      text,
-      userId,
-      clubId,
-      teamId,
-      chatGroupId,
-      chatGroupName,
-      chatGroupAllowedRoles,
-      isClubAdminChat,
-    });
+    // Media already has its own encrypted chat attachment. Only external links
+    // belong in the automatic ICP sync, never a second upload of the bytes.
+    await syncChatLinksToVaultIcp({ text, clubId, teamId, chatGroupName, chatGroupAllowedRoles, isClubAdminChat });
     return;
   }
   try {
@@ -530,43 +522,15 @@ function guessFileType(url: string): string | null {
  * folders are matched by name since vault_domain has no chat_group_id column
  * — a provisional mapping until verified against a live canister.
  */
-async function syncChatAttachmentToVaultIcp({
-  imageUrl,
-  text,
-  userId: _userId,
-  clubId,
-  teamId,
-  chatGroupName,
-  chatGroupAllowedRoles,
-  isClubAdminChat,
-}: {
-  imageUrl: string | null;
-  text: string;
-  userId: string;
-  clubId: string;
-  teamId?: string | null;
-  chatGroupId?: string | null;
-  chatGroupName?: string | null;
-  chatGroupAllowedRoles?: string[] | null;
-  isClubAdminChat?: boolean;
-}): Promise<void> {
+async function syncChatLinksToVaultIcp({
+  text, clubId, teamId, chatGroupName, chatGroupAllowedRoles, isClubAdminChat,
+}: Pick<Parameters<typeof syncChatAttachmentToVault>[0],
+  "text" | "clubId" | "teamId" | "chatGroupName" | "chatGroupAllowedRoles" | "isClubAdminChat"
+>): Promise<void> {
   try {
-    const entries: { url: string; name: string; isExternalLink: boolean }[] = [];
-    if (imageUrl) {
-      entries.push({ url: imageUrl, name: extractFileName(imageUrl) || `chat-attachment-${Date.now()}`, isExternalLink: false });
-    }
-    for (const url of extractFileUrls(text)) {
-      entries.push({ url, name: extractFileName(url) || url, isExternalLink: true });
-    }
-    if (entries.length === 0 || !clubId) return;
-
-    const folderName = chatGroupName
-      ? chatGroupName
-      : isClubAdminChat
-        ? "Club Admin Chat"
-        : imageUrl
-          ? "Chat Images"
-          : "Chat Links";
+    const links = new Set(extractFileUrls(text));
+    if (!links.size || !clubId) return;
+    const folderName = chatGroupName || (isClubAdminChat ? "Club Admin Chat" : "Chat Links");
 
     await withFeatureBackend("vault", {
       supabase: async () => {
@@ -587,36 +551,10 @@ async function syncChatAttachmentToVaultIcp({
             restrictions,
           );
         }
-        for (const entry of entries) {
-          let blobRef = null;
-          let savedUrl = entry.url;
-          let size = 0;
-          if (!entry.isExternalLink) {
-            const { resolveIcpBlobObjectUrl } = await import("@/live/mediaDecrypt");
-            const { tryUploadMediaToBlobStore } = await import("@/live/mediaUpload");
-            const unlocked = await resolveIcpBlobObjectUrl(entry.url);
-            if (!unlocked) throw new Error("Chat attachment could not be unlocked");
-            const response = await fetch(unlocked);
-            if (!response.ok) throw new Error("Chat attachment could not be read");
-            const bytes = await response.blob();
-            const uploaded = await tryUploadMediaToBlobStore({ context: ctx, storagePath: `clubs/${clubId}/vault/${teamId ? `teams/${teamId}/` : ""}chat-${crypto.randomUUID()}`, file: bytes, mime: bytes.type || "application/octet-stream", lock: "own" });
-            if (!uploaded) throw new Error("Private Vault copy could not be saved");
-            blobRef = uploaded.blobRef;
-            savedUrl = uploaded.url;
-            size = bytes.size;
-          }
+        for (const url of links) {
           await registerLiveVaultFile(
-            ctx,
-            crypto.randomUUID(),
-            folder.id,
-            clubId,
-            teamId || null,
-            entry.name,
-            savedUrl,
-            size,
-            entry.isExternalLink ? "link/external" : "application/octet-stream",
-            entry.isExternalLink,
-            blobRef,
+            ctx, crypto.randomUUID(), folder.id, clubId, teamId || null,
+            extractFileName(url) || url, url, 0, "link/external", true, null,
           );
         }
       },

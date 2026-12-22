@@ -41,6 +41,13 @@ try {
   ok(await actor.set_club_domain_canister(club.canisterId));
   actor.setPrincipal(owner);
 
+  // Even a previous client cannot reserve bytes by claiming a video is a photo.
+  const beforeVideo = await actor.get_club_media_bytes('club-pro');
+  for (const [name, mime] of [['clip.MOV', 'application/octet-stream'], ['clip.jpg', 'video/mp4']]) {
+    assert.match((await actor.begin_upload('clubs/club-pro/photos/' + name, mime, 1_000n, 1)).Err, /Video uploads are disabled/);
+  }
+  assert.deepEqual(await actor.get_club_media_bytes('club-pro'), beforeVideo);
+
   async function reserve(path, size) {
     const chunks = Math.max(1, Math.ceil(Number(size) / 1_000_000));
     return actor.begin_upload(path, 'image/jpeg', size, chunks);
@@ -146,6 +153,9 @@ try {
   const freeUpload = ok(await reserve(freePath, 1_000n));
   ok(await actor.put_chunk(freeUpload, 0, framedBytes(1_000)));
   ok(await actor.finalize_upload(freeUpload));
+  // This disposable fixture has no website payment provider. An unconfigured
+  // authority is deliberately inconclusive and must preserve every file.
+  ok(await clubActor.set_app_config('media_retention_payments_canister', 'none'));
   await pic.advanceTime(181 * 86_400_000);
   await pic.tick(100);
   const readStatus = async path => (await actor.http_request({ url: `/${path}`, method: 'GET', headers: [], body: [] })).status_code;
