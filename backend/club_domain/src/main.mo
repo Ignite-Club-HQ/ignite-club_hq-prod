@@ -38,6 +38,7 @@ import Time "mo:core/Time";
 import Timer "mo:core/Timer";
 import Types "types";
 import HomeBannerPolicy "lib/homeBannerPolicy";
+import AdvertisingRollout "lib/advertisingRollout";
 import CountryAvailabilityPolicy "lib/countryAvailabilityPolicy";
 import AccountErasure "accountErasure";
 import AccountClaims "accountClaims";
@@ -9462,16 +9463,20 @@ persistent actor class Main(governorInit : Principal) = this {
   // Public reads (anonymous allowed — the backend routing config must be
   // fetchable before sign-in); writes are governor-only. Values are plain
   // text; never store secrets here — canister state is replica-visible.
-  transient let legacyAdvertisingKey = "commercial_ads_enabled_v1";
-  transient let advertisingKey = "commercial_ads_enabled_v2";
-  transient let androidAustralianClubs = "\"android-au\"";
-
-  func readAppConfig(key : Text) : ?Text {
-    if (key == legacyAdvertisingKey) return ?"false";
+  func storedAppConfig(key : Text) : ?Text {
     switch (appConfig.find(func((k, _)) = k == key)) {
-      case (?(_, v)) if (key == advertisingKey and v != androidAustralianClubs) ?"false" else ?v;
+      case (?(_, v)) { ?v };
       case null null;
     }
+  };
+
+  func readAppConfig(key : Text) : ?Text {
+    if (AdvertisingRollout.isAdvertisingKey(key)) {
+      let stored = storedAppConfig(AdvertisingRollout.storageKey);
+      if (key == AdvertisingRollout.storageKey and stored == null) { return null };
+      return ?AdvertisingRollout.read(key, stored)
+    };
+    storedAppConfig(key)
   };
 
   public query func get_app_config(key : Text) : async ?Text {
@@ -9493,15 +9498,17 @@ persistent actor class Main(governorInit : Principal) = this {
     };
     if (key.size() == 0 or key.size() > 128) return #Err("Key must be 1-128 chars");
     if (value.size() > 65_536) return #Err("Value must be at most 64KiB");
-    // Old builds can still issue an emergency stop. They cannot start ads or
-    // observe an enabled value because they lack current paid-club checks.
-    if (key == legacyAdvertisingKey and value != "false") return #Err("Use the current advertising control to allow ads");
-    let storedKey = if (key == legacyAdvertisingKey) advertisingKey else key;
-    // A bare true would release older clients across all platforms and countries.
-    if (storedKey == advertisingKey and value != androidAustralianClubs and value != "false") return #Err("Advertising requires the Australian Android scope or false");
-    let remaining = appConfig.filter(func((k, _)) = k != storedKey and not (storedKey == advertisingKey and k == legacyAdvertisingKey));
+    let advertising = AdvertisingRollout.isAdvertisingKey(key);
+    let storedKey = if (advertising) { AdvertisingRollout.storageKey } else { key };
+    let storedValue = if (advertising) {
+      let ?next = AdvertisingRollout.next(key, value, storedAppConfig(storedKey)) else {
+        return #Err("Advertising requires an Australian rollout scope. Refresh the current setting before applying an iOS change.")
+      };
+      next
+    } else { value };
+    let remaining = appConfig.filter(func((k, _)) = k != storedKey and not (advertising and AdvertisingRollout.isAdvertisingKey(k)));
     if (remaining.size() >= 64) return #Err("At most 64 app config keys");
-    appConfig := remaining.concat([(storedKey, value)]);
+    appConfig := remaining.concat([(storedKey, storedValue)]);
     #Ok
   
     } finally { removalReceiver.leave(caller) };
