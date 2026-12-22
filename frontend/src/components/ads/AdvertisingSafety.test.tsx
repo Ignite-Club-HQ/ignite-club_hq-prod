@@ -30,9 +30,10 @@ vi.mock("@capacitor-community/admob", () => ({
 }));
 vi.mock("@/lib/adMobNativeFeed", () => ({ attachAdMobSlot: mock.attach, updateAdMobOverlayVisibility: vi.fn() }));
 
-const config = { platform: "ios", mode: "test", chatThreadMode: "independent", adUnits: {} } as const;
+const config = { platform: "android", mode: "test", chatThreadMode: "independent", adUnits: {} } as const;
+const androidOn = '"android-au"';
 const queryKey = ["ad-placement-access", "account", "club", null, "icp"];
-function show(age: string, access = "free", build: AdMobBuild = config) {
+function show(age: string, access = "free", build: AdMobBuild | null = config) {
   localStorage.setItem("ignite-ad-privacy-v1:scope:age", age);
   const client = new QueryClient();
   client.setQueryData(queryKey, access);
@@ -48,7 +49,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mock.admin = true;
   mock.mode = "icp";
-  mock.remote.mockResolvedValue("true");
+  mock.remote.mockResolvedValue(androidOn);
   mock.consent.mockResolvedValue({ canRequestAds: true, status: "OBTAINED", privacyOptionsRequirementStatus: "NOT_REQUIRED" });
   mock.attach.mockReturnValue(mock.detach);
   vi.stubGlobal("IntersectionObserver", class {
@@ -121,17 +122,34 @@ it("does not expose a write to non-admins", () => {
 });
 
 const storeBuild: AdMobBuild = { ...config, mode: "live", adUnits: { home: "fixture" } };
-it.each(["ios", "android"] as const)("uses the configured %s unit after the single commercial control and consent", async platform => {
-  show("adult", "free", { ...storeBuild, platform });
+it("uses the configured Android unit after the scoped commercial control and consent", async () => {
+  show("adult", "free", storeBuild);
   await waitFor(() => expect(mock.attach).toHaveBeenCalledOnce());
   expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_enabled_v2");
   expect(mock.consent).toHaveBeenCalledOnce();
-  expect(mock.attach.mock.calls[0][1]).toEqual({ ...storeBuild, platform });
+  expect(mock.attach.mock.calls[0][1]).toEqual(storeBuild);
+});
+
+it.each([{ ...storeBuild, platform: "ios" } as const, null])("keeps commercial ads off for iOS or web (%j)", async build => {
+  show("adult", "free", build);
+  await act(async () => {});
+  expect(mock.remote).not.toHaveBeenCalled();
+  expect(mock.consent).not.toHaveBeenCalled();
+  expect(mock.attach).not.toHaveBeenCalled();
+});
+
+it("writes the Android Australia scope through the existing admin control", async () => {
+  mock.remote.mockResolvedValue("false");
+  render(<QueryClientProvider client={new QueryClient()}><AdvertisingControl /></QueryClientProvider>);
+  fireEvent.click(await screen.findByText("Allow Australia on Android"));
+  fireEvent.click(await screen.findByText("Confirm Australia on Android"));
+  await waitFor(() => expect(mock.save).toHaveBeenCalledExactlyOnceWith({}, "commercial_ads_enabled_v2", "android-au"));
 });
 
 it.each([
-  ["minor", "free", "true"], ["unknown", "free", "true"], ["undisclosed", "free", "true"],
-  ["adult", "pro", "true"], ["adult", "blocked", "true"], ["adult", "free", "false"], ["adult", "free", null],
+  ["minor", "free", androidOn], ["unknown", "free", androidOn], ["undisclosed", "free", androidOn],
+  ["adult", "pro", androidOn], ["adult", "blocked", androidOn], ["adult", "free", "false"],
+  ["adult", "free", null], ["adult", "free", "true"],
 ])("keeps configured store units silent for %s / %s / %s", async (age, plan, control) => {
   mock.remote.mockResolvedValue(control);
   show(age!, plan!, storeBuild);

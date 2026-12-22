@@ -3,6 +3,8 @@ import { readLiveAppConfig } from "@/live/appConfig";
 
 // v2 is the existing commercial control for clients with the current paid-club check.
 export const ADVERTISING_KEY = "commercial_ads_enabled_v2";
+export const ANDROID_AU_ADVERTISING = "android-au";
+export const isAndroidAuAdvertising = (raw: string | null) => raw === JSON.stringify(ANDROID_AU_ADVERTISING);
 const REFRESH_MS = 30_000;
 const READ_TIMEOUT_MS = 5_000;
 
@@ -24,7 +26,7 @@ export function useAdvertisingSwitch(observe: boolean) {
       void readLiveAppConfig(ADVERTISING_KEY).then(raw => {
         if (generation !== current) return;
         window.clearTimeout(timeout);
-        setEnabled(raw === "true");
+        setEnabled(isAndroidAuAdvertising(raw));
       }, stop);
     };
     check();

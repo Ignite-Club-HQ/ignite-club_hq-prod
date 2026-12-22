@@ -28,7 +28,7 @@ function Fixture({ visible }: { visible: boolean }) {
 beforeEach(() => {
   localStorage.clear();
   vi.resetAllMocks();
-  sdk.remote.mockResolvedValue("true");
+  sdk.remote.mockResolvedValue('"android-au"');
 });
 
 function openEligiblePlacement(visible = true) {

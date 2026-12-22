@@ -9464,11 +9464,12 @@ persistent actor class Main(governorInit : Principal) = this {
   // text; never store secrets here — canister state is replica-visible.
   transient let legacyAdvertisingKey = "commercial_ads_enabled_v1";
   transient let advertisingKey = "commercial_ads_enabled_v2";
+  transient let androidAustralianClubs = "\"android-au\"";
 
   func readAppConfig(key : Text) : ?Text {
     if (key == legacyAdvertisingKey) return ?"false";
     switch (appConfig.find(func((k, _)) = k == key)) {
-      case (?(_, v)) ?v;
+      case (?(_, v)) if (key == advertisingKey and v != androidAustralianClubs) ?"false" else ?v;
       case null null;
     }
   };
@@ -9496,7 +9497,8 @@ persistent actor class Main(governorInit : Principal) = this {
     // observe an enabled value because they lack current paid-club checks.
     if (key == legacyAdvertisingKey and value != "false") return #Err("Use the current advertising control to allow ads");
     let storedKey = if (key == legacyAdvertisingKey) advertisingKey else key;
-    if (storedKey == advertisingKey and value != "true" and value != "false") return #Err("Advertising requires a boolean");
+    // A bare true would release older clients across all platforms and countries.
+    if (storedKey == advertisingKey and value != androidAustralianClubs and value != "false") return #Err("Advertising requires the Australian Android scope or false");
     let remaining = appConfig.filter(func((k, _)) = k != storedKey and not (storedKey == advertisingKey and k == legacyAdvertisingKey));
     if (remaining.size() >= 64) return #Err("At most 64 app config keys");
     appConfig := remaining.concat([(storedKey, value)]);
