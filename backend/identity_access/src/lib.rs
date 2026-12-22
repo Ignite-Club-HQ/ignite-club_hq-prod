@@ -3073,7 +3073,14 @@ fn is_bare_duplicate(state: &CoreState, account: &Account, principal: Principal)
         && !DELETION_TICKETS.with(|m| m.borrow().contains_key(id))
         && !link_lifecycle().pending.iter().any(|job| &job.account_id == id)
 }
+const ADULT_ACCOUNT_CONFIRMATION_REQUIRED: &str = "Confirm you are 18 or older to create an Ignite account.";
+
+#[cfg(test)]
 fn ensure_account(principal: Principal) -> Outcome<String> {
+    ensure_registered_account(principal, false, false)
+}
+
+fn ensure_registered_account(principal: Principal, require_adult: bool, adult_confirmed: bool) -> Outcome<String> {
     authenticated(principal)?;
     if principal_is_denied(principal) { return Err("Identity revoked; surviving-account relink required".into()); }
     if let Some(account) = find_account_by_principal(principal) {
@@ -3132,6 +3139,9 @@ fn ensure_account(principal: Principal) -> Outcome<String> {
         }
         chosen.ok_or("Account ID collision")?
     };
+    if require_adult && !adult_confirmed {
+        return Err(ADULT_ACCOUNT_CONFIRMATION_REQUIRED.into());
+    }
     put_account(&Account {
         id: id.clone(),
         principals: vec![principal],
@@ -3345,12 +3355,21 @@ fn whoami() -> Outcome<Account> {
 
 #[ic_cdk::update]
 async fn register_account() -> Outcome<Account> {
+    register_signed_account(false).await
+}
+
+#[ic_cdk::update]
+async fn register_account_as_adult() -> Outcome<Account> {
+    register_signed_account(true).await
+}
+
+async fn register_signed_account(adult_confirmed: bool) -> Outcome<Account> {
     let _private_writer_lease = private_name_writer_window::enter().unwrap_or_else(|reason| ic_cdk::trap(reason));
 
     let caller = ic_cdk::api::msg_caller();
     authenticated(caller)?;
     verify_engine_admission_lifecycle(&[]).await?;
-    let account_id = ensure_account(caller)?;
+    let account_id = ensure_registered_account(caller, engine_admission_enabled(), adult_confirmed)?;
     get_account(&account_id).ok_or("Account unavailable".into())
 }
 
@@ -4995,6 +5014,26 @@ mod tests {
         assert!(principal_denial(Principal::from_slice(&0u32.to_be_bytes())).is_some());
         assert!(ERASED_ACCOUNTS.with(|m| m.borrow().contains_key(&"retained-0".to_string())));
     }
+    #[test]
+    fn new_opencloud_accounts_require_confirmation_without_affecting_existing_accounts() {
+        let returning = Principal::self_authenticating(b"returning-adult");
+        let new_account = Principal::self_authenticating(b"new-account");
+        let existing_id = ensure_account(returning).unwrap();
+        let count = account_count();
+        assert_eq!(
+            ensure_registered_account(new_account, true, false),
+            Err(ADULT_ACCOUNT_CONFIRMATION_REQUIRED.into())
+        );
+        assert_eq!(account_count(), count);
+        assert!(find_account_by_principal(new_account).is_none());
+        assert_eq!(ensure_registered_account(returning, true, false), Ok(existing_id));
+
+        let new_id = ensure_registered_account(new_account, true, true).unwrap();
+        assert_eq!(ensure_registered_account(new_account, true, false), Ok(new_id));
+        assert!(ensure_registered_account(Principal::anonymous(), true, true).is_err());
+        assert_eq!(account_count(), count + 1);
+    }
+
     #[test]
     fn actual_account_registration_crosses_10000_and_keeps_first_identity() {
         let principal_at = |i: u32| Principal::self_authenticating(i.to_be_bytes());

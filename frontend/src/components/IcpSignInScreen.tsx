@@ -54,6 +54,7 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
               Powered by Internet Identity
             </p>
             <p className="mt-2 text-sm leading-relaxed text-muted-foreground">No password required.</p>
+            <p className="mt-2 text-sm text-muted-foreground">New Ignite accounts are for adults aged 18 or older.</p>
           </div>
           {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}

@@ -9,6 +9,10 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 const state = vi.hoisted(() => ({
   status: "signed-in" as string,
   getIdentityThrows: false,
+  principal: "test-principal-aaaa",
+  registerAccount: vi.fn(),
+  readLegalRelease: vi.fn(),
+  recordTerms: vi.fn(),
 }));
 
 vi.mock("@/lib/perfStages", () => ({ markStage: vi.fn(), restartSignInStages: vi.fn() }));
@@ -19,10 +23,18 @@ vi.mock("./privateProfileSession", () => ({
 vi.mock("./targetRegistry", () => ({
   getActiveIcpTarget: () => ({ alias: "test-target", host: "https://icp0.io", canisterIds: {} }),
 }));
+vi.mock("./legalTerms", () => ({
+  readIcpProfileLegalRelease: state.readLegalRelease,
+  recordIcpProfileTerms: state.recordTerms,
+}));
+vi.mock("./identityAccess", () => ({
+  isLiveIdentityAccessConfigured: () => true,
+  connectLiveIdentityAccessClientWithIdentity: async () => ({ client: { registerAccount: state.registerAccount } }),
+}));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false } }));
 
 const fakeIdentity = {
-  getPrincipal: () => ({ isAnonymous: () => false, toText: () => "test-principal-aaaa" }),
+  getPrincipal: () => ({ isAnonymous: () => false, toText: () => state.principal }),
 };
 
 vi.mock("@icp-sdk/auth/client", () => ({
@@ -116,5 +128,67 @@ describe("revoked DEV delegation recovery policy", () => {
     for (const message of ["Account authority changed; retry", "Unlinked identity", "Account suspended", "Connection closed"]) {
       expect(auth.shouldClearRevokedDevInternetIdentitySession(dev, new Error(message))).toBe(false);
     }
+  });
+});
+
+describe("adult account confirmation", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    state.status = "signed-in";
+    state.getIdentityThrows = false;
+    state.principal = "test-principal-adult";
+    state.registerAccount.mockReset();
+    state.readLegalRelease.mockReset().mockResolvedValue({ release: "2026-12-21", version: 20261221 });
+    state.recordTerms.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("waits for explicit confirmation after a new account is refused and resumes the same identity", async () => {
+    const { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } = await import("@/lib/internetIdentitySignInHelp");
+    const auth = await fresh();
+    state.registerAccount.mockRejectedValueOnce(new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED));
+    await expect(auth.resumeInternetIdentitySession()).rejects.toThrow(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+    expect(state.registerAccount).toHaveBeenCalledExactlyOnceWith(undefined);
+
+    await expect(auth.signInWithInternetIdentity("/invite/synthetic", "2026-12-21")).resolves.toMatchObject({
+      principal: "test-principal-adult",
+    });
+    expect(state.registerAccount).toHaveBeenLastCalledWith(true);
+    await auth.resumeInternetIdentitySession();
+    expect(state.registerAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a stale release before provisioning the account", async () => {
+    const { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } = await import("@/lib/internetIdentitySignInHelp");
+    const auth = await fresh();
+    state.registerAccount.mockRejectedValueOnce(new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED));
+    await expect(auth.resumeInternetIdentitySession()).rejects.toThrow(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+    await expect(auth.signInWithInternetIdentity(undefined, "2026-12-20")).rejects.toThrow("documents have changed");
+    expect(state.registerAccount).toHaveBeenCalledTimes(1);
+    expect(state.recordTerms).not.toHaveBeenCalled();
+  });
+
+  it("records the accepted release before completing sign-in and retries a failed receipt", async () => {
+    const { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } = await import("@/lib/internetIdentitySignInHelp");
+    const auth = await fresh();
+    state.registerAccount.mockRejectedValueOnce(new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED));
+    await expect(auth.resumeInternetIdentitySession()).rejects.toThrow(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+    state.recordTerms.mockRejectedValueOnce(new Error("Receipt unavailable"));
+    await expect(auth.signInWithInternetIdentity(undefined, "2026-12-21")).rejects.toThrow("Receipt unavailable");
+    await expect(auth.resumeInternetIdentitySession()).rejects.toThrow(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+    await expect(auth.signInWithInternetIdentity(undefined, "2026-12-21")).resolves.toMatchObject({
+      principal: "test-principal-adult",
+    });
+    expect(state.registerAccount).toHaveBeenCalledTimes(2);
+    expect(state.recordTerms).toHaveBeenCalledWith(expect.anything(), 20261221, expect.anything());
+  });
+
+  it("does not apply a confirmation to a different Internet Identity", async () => {
+    const { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } = await import("@/lib/internetIdentitySignInHelp");
+    const auth = await fresh();
+    state.registerAccount.mockRejectedValueOnce(new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED));
+    await expect(auth.resumeInternetIdentitySession()).rejects.toThrow(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+    state.principal = "different-principal";
+    await expect(auth.signInWithInternetIdentity("/invite/synthetic", "2026-12-21")).rejects.toThrow("session changed");
+    expect(state.registerAccount).toHaveBeenCalledTimes(1);
   });
 });

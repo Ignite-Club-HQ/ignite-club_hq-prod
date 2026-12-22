@@ -102,3 +102,26 @@ export function readAuthIntent(search: string): {
   }
 }
 
+
+/** Only resume a same-origin invitation route after saving an ICP profile. */
+export function readIcpInviteProfileReturn(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const path = value.split("?")[0];
+  const match = /^\/(?:join(?:\/p)?|join-club)\/[A-Za-z0-9_-]{1,160}$/.exec(path);
+  return match?.[0] === path ? path : null;
+}
+
+/**
+ * Sanitize a stored `redirectAfterAuth` value. Only permit same-origin,
+ * single-slash-prefixed paths. Rejects external URLs (`https://…`,
+ * `//evil.example`), non-string values, and empty/`/`/`/auth` destinations
+ * that would either loop or leak away from the app origin.
+ */
+export function sanitizeRedirectAfterAuth(raw: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  if (!raw.startsWith("/")) return null;
+  if (raw.startsWith("//")) return null; // protocol-relative
+  if (raw.startsWith("/\\")) return null;
+  if (raw === "/" || raw === "/auth" || raw.startsWith("/auth?") || raw.startsWith("/auth#")) return null;
+  return raw;
+}

@@ -1,6 +1,8 @@
 import type { Identity } from "@icp-sdk/core/agent";
 import { connectLiveIdentityAccessClientWithIdentity, isLiveIdentityAccessConfigured } from "./identityAccess";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
+import { readLiveAppConfig } from "./appConfig";
+import { icpTermsVersionFromRelease } from "@/lib/legalLinks";
 
 /**
  * Typed wrapper around identity_access's caller-scoped terms-acceptance
@@ -15,6 +17,35 @@ export interface IcpTermsAcceptance {
   accountId: string;
   termsVersion: number;
   acceptedAtMs: number;
+}
+
+/** Public release metadata can be read before an Ignite account exists. */
+export async function readIcpProfileLegalRelease(target: IcpTargetConfig) {
+  const release = await readLiveAppConfig("legal_document_release", target);
+  const version = icpTermsVersionFromRelease(release);
+  if (!release || !version) throw new Error("No valid published legal document release is configured.");
+  return { release, version };
+}
+
+/** The release offered during profile setup and the caller's existing receipt. */
+export async function readIcpProfileTerms(identity: Identity, target: IcpTargetConfig) {
+  const [published, receipt] = await Promise.all([
+    readIcpProfileLegalRelease(target),
+    fetchMyIcpTermsAcceptance(identity, target),
+  ]);
+  return { ...published, alreadyAccepted: (receipt?.termsVersion ?? 0) >= published.version };
+}
+
+export async function recordIcpProfileTerms(identity: Identity, version: number, target: IcpTargetConfig) {
+  const hasReceipt = async () => ((await fetchMyIcpTermsAcceptance(identity, target))?.termsVersion ?? 0) >= version;
+  if (await hasReceipt()) return;
+  try {
+    await setIcpTermsAcceptance(identity, version, target);
+  } catch (error) {
+    if (!await hasReceipt()) throw error;
+    return;
+  }
+  if (!await hasReceipt()) throw new Error("Legal acceptance could not be verified.");
 }
 
 function mapTermsAcceptance(raw: { account_id: string; terms_version: number; accepted_at_ms: bigint }): IcpTermsAcceptance {

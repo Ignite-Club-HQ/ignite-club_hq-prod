@@ -1303,6 +1303,7 @@ export interface identity_accessInterface {
     reconcile_pending_recovery_records(arg0: number): Promise<Result_55>;
     redeem_entitlement(arg0: string, arg1: string, arg2: bigint, arg3: string, arg4: string): Promise<Result_56>;
     register_account(): Promise<Result>;
+    register_account_as_adult(): Promise<Result>;
     rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<Result_8>;
     remove_verifier(arg0: Principal): Promise<Result_2>;
     reset_disposable_dev_membership_directory(arg0: bigint, arg1: bigint, arg2: string): Promise<Result_2>;
@@ -1806,6 +1807,10 @@ export class Identity_access implements identity_accessInterface {
     }
     async register_account(): Promise<Result> {
         const result = await this.actor.register_account();
+        return from_candid_Result_n1(result);
+    }
+    async register_account_as_adult(): Promise<Result> {
+        const result = await this.actor.register_account_as_adult();
         return from_candid_Result_n1(result);
     }
     async rekey_principal(arg0: Principal, arg1: Principal, arg2: boolean): Promise<Result_8> {

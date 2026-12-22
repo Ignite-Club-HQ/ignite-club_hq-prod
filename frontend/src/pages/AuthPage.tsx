@@ -24,7 +24,7 @@ import {
   setAuthMethodChoice,
 } from "@/live/authBackendMode";
 import { GOOGLE_SIGN_IN_ENABLED } from "@/lib/authProviderFlags";
-import { describeIcpSignInError } from "@/lib/internetIdentitySignInHelp";
+import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED, describeIcpSignInError } from "@/lib/internetIdentitySignInHelp";
 import { IcpSignInScreen } from "@/components/IcpSignInScreen";
 import { AuthBrand } from "@/components/AuthBrand";
 import { markSecureSignInStarted, readPendingAuthMethod, readRestoredAuthHint, readSuccessfulAuthMethod, resolveAuthScreenVariant } from "@/lib/authExperience";
@@ -38,6 +38,8 @@ import {
   safeSessionGet,
   safeSessionRemove,
   readRedirectParam,
+  readIcpInviteProfileReturn,
+  sanitizeRedirectAfterAuth,
   readAuthIntent,
 } from "@/lib/authRedirectStorage";
 
@@ -114,21 +116,6 @@ function buildInviteBannerText(context: NonNullable<ReturnType<typeof readInvite
   const scope = parts.join(" — ");
   const role = context.roleLabel || "member";
   return scope ? `You're joining ${scope} as a ${role}.` : `You're joining as a ${role}.`;
-}
-
-/**
- * Sanitize a stored `redirectAfterAuth` value. Only permit same-origin,
- * single-slash-prefixed paths. Rejects external URLs (`https://…`,
- * `//evil.example`), non-string values, and empty/`/`/`/auth` destinations
- * that would either loop or leak away from the app origin.
- */
-function sanitizeRedirectAfterAuth(raw: string | null): string | null {
-  if (!raw || typeof raw !== "string") return null;
-  if (!raw.startsWith("/")) return null;
-  if (raw.startsWith("//")) return null; // protocol-relative
-  if (raw.startsWith("/\\")) return null;
-  if (raw === "/" || raw === "/auth" || raw.startsWith("/auth?") || raw.startsWith("/auth#")) return null;
-  return raw;
 }
 
 export default function AuthPage() {
@@ -813,7 +800,9 @@ export default function AuthPage() {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
       const { error } = await signInWithGoogle();
-      if (error) setAuthError(describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
+      if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
+        ? error.message
+        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
     } catch (error) {
       setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue securely"));
     } finally {
@@ -863,6 +852,12 @@ export default function AuthPage() {
   /> : undefined;
 
   if (useIcpLab) {
+    const error = authError ?? signInProblem ?? null;
+    if (error === ADULT_ACCOUNT_CONFIRMATION_REQUIRED) {
+      const destination = sanitizeRedirectAfterAuth(safeSessionGet("redirectAfterAuth")) ?? sanitizeRedirectAfterAuth(redirectParam);
+      return <Navigate to={`/complete-profile${searchParams.size ? `?${searchParams}` : ""}`} replace
+        state={{ icpSignup: true, icpInviteReturn: readIcpInviteProfileReturn(destination), icpPostProfileReturn: destination }} />;
+    }
     return (
       <IcpSignInScreen
         shellStyle={authShellStyle}
@@ -871,7 +866,7 @@ export default function AuthPage() {
         preparing={iiPreparing}
         native={isNativePlatform}
         online={isOnline}
-        error={authError ?? signInProblem ?? null}
+        error={error}
         methodTabs={methodTabs}
         showEmailOption={variant === "default"}
         onUseEmail={() => changeMethod("supabase")}

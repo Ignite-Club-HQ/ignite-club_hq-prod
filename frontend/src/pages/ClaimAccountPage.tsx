@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Navigate } from "react-router-dom";
 import { CheckCircle2, KeyRound, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { getCurrentInternetIdentity, signInWithInternetIdentity } from "@/live/internetIdentityAuth";
+import { getCurrentInternetIdentity, resumeInternetIdentitySession, signInWithInternetIdentity } from "@/live/internetIdentityAuth";
+import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { clearPendingClaim, parseClaimLink, readPendingClaim, redeemAccountClaim, savePendingClaim, type PendingClaim } from "@/live/accountClaim";
 
 type State = { kind: "ready" } | { kind: "working" } | { kind: "done" } | { kind: "error"; message: string } | { kind: "invalid" };
@@ -15,7 +17,12 @@ export default function ClaimAccountPage() {
   const redeem = async (c: PendingClaim, signIn: boolean) => {
     setState({ kind: "working" });
     try {
-      if (signIn) await signInWithInternetIdentity(`${window.location.pathname}${window.location.search}`);
+      if (signIn) {
+        await signInWithInternetIdentity(`${window.location.pathname}${window.location.search}`);
+      } else if (!await resumeInternetIdentitySession()) {
+        setState({ kind: "ready" });
+        return;
+      }
       const identity = await getCurrentInternetIdentity();
       if (!identity) { setState({ kind: "ready" }); return; }
       await redeemAccountClaim(identity, c);
@@ -42,6 +49,10 @@ export default function ClaimAccountPage() {
     // Returning from Internet Identity sign-in: finish without another tap.
     void getCurrentInternetIdentity().then((id) => { if (id && !fromLink) void redeem(c, false); });
   }, []);
+
+  if (state.kind === "error" && state.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED) {
+    return <Navigate to="/complete-profile" replace state={{ icpSignup: true, icpClaimReturn: true }} />;
+  }
 
   return (
     <main className="min-h-screen bg-background flex items-center justify-center p-4">
