@@ -87,7 +87,7 @@ jobs:
         timeout-minutes: 12
         working-directory: frontend
         run: |
-          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+          xcodebuild build -project ios/App/App.xcodeproj -scheme AdMobDemo -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/ignite-privacy-simulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
