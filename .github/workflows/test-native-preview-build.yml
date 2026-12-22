@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'frontend/native/**'
+      - 'frontend/src/components/ads/**'
       - 'frontend/capacitor.config.ts'
       - 'frontend/package-lock.json'
       - 'scripts/configure-native-admob.py'
@@ -17,7 +18,7 @@ on:
 permissions:
   contents: read
 
-# The fixture uses demo app IDs with static HTML and makes no ad requests.
+# All native checks use Google's demo app IDs and synthetic accounts.
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -53,6 +54,7 @@ jobs:
           python3 ../../scripts/configure-android-admob-privacy.py --verify "$MANIFEST"
   ios:
     runs-on: macos-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,15 +62,19 @@ jobs:
           node-version: '22.12.0'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Compile unsigned iOS app with AdMob and notification service extension
-        env:
-          IGNITE_ADMOB_IOS_MODE: test
+      - name: Install iOS demo dependencies
+        timeout-minutes: 6
         working-directory: frontend
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           gem list -i xcodeproj || gem install xcodeproj --no-document
-          mkdir -p dist-live
-          printf '<!doctype html><title>Native preview compile fixture</title>\n' > dist-live/index.html
+      - name: Scaffold the iPhone demo with Google sample IDs
+        env:
+          IGNITE_ADMOB_PLATFORM: ios
+          IGNITE_ADMOB_IOS_MODE: test
+        working-directory: frontend
+        run: |
+          npx --no-install vite build --config native/ios-admob-demo/vite.config.ts
           npx cap add ios
           npx cap sync ios
           python3 ../scripts/configure-native-admob.py ios
@@ -76,9 +82,23 @@ jobs:
           python3 ../scripts/configure-native-documents.py ios
           python3 ../scripts/configure-ios-appearance.py
           ruby ../scripts/configure-ios-preview-extension.rb --simulator
+      - name: Compile the iPhone simulator app
+        timeout-minutes: 12
+        working-directory: frontend
+        run: |
           xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/ignite-privacy-simulator" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Inspect packaged iOS privacy declarations
+        id: ios_demo
+        working-directory: frontend
+        run: |
           PLIST=$(python3 -c 'import glob,sys; files=glob.glob(sys.argv[1]+"/Build/Products/Debug-iphonesimulator/*.app/Info.plist"); assert len(files)==1; print(files[0])' "$RUNNER_TEMP/ignite-privacy-simulator")
           python3 ../scripts/configure-native-admob.py verify-ios-archive "$PLIST"
+          python3 native/ios-admob-demo/verify-manifests.py "$PLIST"
+          echo "app=$(dirname "$PLIST")" >> "$GITHUB_OUTPUT"
+      - name: Exercise Google consent and demo delivery on an iPhone simulator
+        env:
+          DEMO_APP: ${{ steps.ios_demo.outputs.app }}
+        run: bash frontend/native/ios-admob-demo/check-native.sh

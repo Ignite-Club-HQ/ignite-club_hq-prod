@@ -4,6 +4,7 @@ import { AdMobPrivacyProvider, useAdMobPrivacy } from "./AdMobPrivacy";
 
 const sdk = vi.hoisted(() => ({ remote: vi.fn(), request: vi.fn(), form: vi.fn(), privacyOptions: vi.fn(), access: vi.fn() }));
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: sdk.remote }));
+vi.mock("@/live/authBackendMode", () => ({ isIcpProviderMounted: () => true }));
 vi.mock("@/lib/adMobFreeClub", () => ({ readAdPlacementAccess: sdk.access }));
 vi.mock("@capacitor/app", () => ({
   App: { addListener: async () => ({ remove: async () => undefined }), getState: async () => ({ isActive: true }) },
