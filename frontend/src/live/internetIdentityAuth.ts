@@ -295,11 +295,19 @@ function markAccountProvisioned(principal: string, target: IcpTargetConfig): voi
 }
 
 let pendingAdultConfirmation: string | null = null;
+let completingProfileAgreement = false;
 
 async function provisionInternetIdentityAccount(identity: Identity, principal: string, target: IcpTargetConfig, adultConfirmed?: true): Promise<void> {
   if (accountProvisionerOverride) {
     await accountProvisionerOverride(identity, principal, target);
     return;
+  }
+  const key = JSON.stringify([target.alias, target.host, target.canisterIds.identity_access, principal]);
+  if (!adultConfirmed && (completingProfileAgreement || pendingAdultConfirmation === key)) {
+    throw new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED);
+  }
+  if (adultConfirmed && pendingAdultConfirmation !== key) {
+    throw new Error("Your Internet Identity session changed. Sign in again before confirming your age.");
   }
   if (isAccountProvisioned(principal, target)) return;
 
@@ -314,10 +322,6 @@ async function provisionInternetIdentityAccount(identity: Identity, principal: s
     return;
   }
   const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
-  const key = provisionedKey(principal, target);
-  if (adultConfirmed && pendingAdultConfirmation !== key) {
-    throw new Error("Your Internet Identity session changed. Sign in again before confirming your age.");
-  }
   try {
     await client.registerAccount(adultConfirmed);
   } catch (error) {
@@ -326,7 +330,7 @@ async function provisionInternetIdentityAccount(identity: Identity, principal: s
     }
     throw error;
   }
-  if (pendingAdultConfirmation === key) pendingAdultConfirmation = null;
+  if (!completingProfileAgreement && pendingAdultConfirmation === key) pendingAdultConfirmation = null;
   markAccountProvisioned(principal, target);
 }
 
@@ -545,11 +549,11 @@ async function provisionWithRevokedDevRecovery(
   }
 }
 
-export async function signInWithInternetIdentity(returnTo?: string, adultConfirmed?: true): Promise<InternetIdentitySession> {
+export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string): Promise<InternetIdentitySession> {
   // An explicit tap always re-arms the silent resume path.
   signOutRequested = false;
   const { client, target } = getWarmedAuthClient() ?? (await getAuthClient());
-  if (adultConfirmed && !client.isAuthenticated()) {
+  if (acceptedRelease !== undefined && !client.isAuthenticated()) {
     throw new Error("Your Internet Identity session ended. Sign in again before confirming your age.");
   }
   if (!client.isAuthenticated() && prefersRedirectSignIn()) {
@@ -564,7 +568,34 @@ export async function signInWithInternetIdentity(returnTo?: string, adultConfirm
   }
   const principalText = principal.toText();
   markStage("identity_complete");
-  await provisionWithRevokedDevRecovery(identity, principalText, target, adultConfirmed);
+  if (acceptedRelease !== undefined) {
+    if (completingProfileAgreement) throw new Error("Profile setup is already in progress.");
+    completingProfileAgreement = true;
+    try {
+      const { readIcpProfileLegalRelease, recordIcpProfileTerms } = await import("./legalTerms");
+      const current = await readIcpProfileLegalRelease(target);
+      if (current.release !== acceptedRelease) {
+        throw new Error("The legal documents have changed. Review the current version to continue.");
+      }
+      const requireSameIdentity = async () => {
+        const currentIdentity = await client.getIdentity();
+        if (signOutRequested || activeClient !== client || !client.isAuthenticated() ||
+            currentIdentity.getPrincipal().toText() !== principalText) {
+          throw new Error("Your Internet Identity session changed. Please sign in again.");
+        }
+      };
+      await requireSameIdentity();
+      await provisionWithRevokedDevRecovery(identity, principalText, target, true);
+      await requireSameIdentity();
+      await recordIcpProfileTerms(identity, current.version, target);
+      await requireSameIdentity();
+      pendingAdultConfirmation = null;
+    } finally {
+      completingProfileAgreement = false;
+    }
+  } else {
+    await provisionWithRevokedDevRecovery(identity, principalText, target);
+  }
   markStage("account_ready");
   observePrivateProfilePrincipal(principalText);
   return { principal: principalText, provider: "internet-identity" };
@@ -584,7 +615,7 @@ export async function signInWithInternetIdentity(returnTo?: string, adultConfirm
 export async function resumeInternetIdentitySession(): Promise<InternetIdentitySession | null> {
   // The member tapped sign out and hasn't explicitly signed back in —
   // never undo that by adopting the still-stored delegation.
-  if (signOutRequested) return null;
+  if (signOutRequested || completingProfileAgreement) return null;
   const { client, target } = getWarmedAuthClient() ?? (await getAuthClient());
   // getIdentity() waits for the client's async restore from storage.
   const identity = await client.getIdentity();
@@ -745,6 +776,8 @@ export async function signOutInternetIdentity(): Promise<void> {
 
 export function resetInternetIdentityAuthForTests(): void {
   signOutRequested = false;
+  pendingAdultConfirmation = null;
+  completingProfileAgreement = false;
   activeClient?.dispose?.();
   activeClient = undefined;
   activeTarget = undefined;

@@ -90,7 +90,7 @@ interface AuthContextType {
    * pickup failed, so the sign-in screen never silently reappears.
    */
   signInProblem?: string | null;
-  confirmAdultAccount?: () => Promise<{ error: Error | null }>;
+  confirmAdultAccount?: (acceptedRelease: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   refreshProfile: (savedIcpProfile?: IcpIdentityProfile) => Promise<void>;
   refreshUnreadCount: () => Promise<void>;
@@ -1786,7 +1786,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   useEffect(() => {
     if (icpProfileResolved && icpProfile) markStage("profile_resolved");
   }, [icpProfileResolved, icpProfile]);
-  const signInWithIcp = async (adultConfirmed?: true): Promise<{ error: Error | null }> => {
+  const signInWithIcp = async (acceptedRelease?: string): Promise<{ error: Error | null }> => {
     if (signingOutRef.current) return { error: new Error("Sign-out is in progress. Please wait.") };
     // Must stay synchronous before signIn() (iOS/popup gesture rules).
     restartSignInStages();
@@ -1802,7 +1802,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       const mod = internetIdentityModuleRef.current ?? (await import("@/live/internetIdentityAuth"));
       const nextSession = await mod.signInWithInternetIdentity(
         typeof window !== "undefined" ? `${location.pathname}${location.search}${location.hash}` : undefined,
-        adultConfirmed,
+        acceptedRelease,
       );
       await adoptVerifiedIcpSession(nextSession);
       return { error: null };
@@ -1827,7 +1827,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     signIn: async () => signInWithIcp(),
     signInWithGoogle: async () => signInWithIcp(),
     signInReady: iiSignInReady,
-    confirmAdultAccount: () => signInWithIcp(true),
+    confirmAdultAccount: (acceptedRelease: string) => signInWithIcp(acceptedRelease),
     // Only show "Signing you in…" once the sign-in client is actually ready
     // to check for a finished sign-in; before that the button shows its
     // "Getting sign-in ready…" state, so a flaky connection never strands
