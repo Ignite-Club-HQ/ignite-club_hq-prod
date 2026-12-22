@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { withFeatureBackend } from "@/live/featureRouter";
-import { getLiveClubSubscription, getLiveClubWebsitePaymentActive, getLiveTeam, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
+import { getLiveClubHomeCountries, getLiveClubSubscription, getLiveClubWebsitePaymentActive, getLiveTeam, getLiveTeamSubscription, listLiveTeams } from "@/live/features/club";
 import { fetchLiveCallerIapPro, liveHasAnyPro } from "@/live/features/proAccess";
 import { getLiveMyRoleGrants } from "@/live/features/membership";
 
@@ -41,11 +41,11 @@ async function readLegacyClubAdAccess(account: string, clubId: string, teamId: s
   // A mixed club feed must stay ad-free without granting club-level sponsorship for Team Pro.
   const paidTeamAccess = teamId ? "pro" : "blocked";
   if (teams.data.some(team => team.is_pro)) return paidTeamAccess;
-  if (!teams.data.length) return "free";
+  if (!teams.data.length) return "blocked";
   const subscriptions = await supabase.from("team_subscriptions").select(subscriptionFlags)
     .in("team_id", teams.data.map((team) => team.id));
   if (subscriptions.error) throw subscriptions.error;
-  return subscriptions.data.some(isProSubscription) ? paidTeamAccess : "free";
+  return subscriptions.data.some(isProSubscription) ? paidTeamAccess : "blocked";
 }
 
 async function readClubAdAccess(account: string, clubId: string, teamId: string | null, clubIds?: string[]): Promise<AdPlacementAccess> {
@@ -74,7 +74,9 @@ async function readClubAdAccess(account: string, clubId: string, teamId: string 
       if (teamId && hasPaidTeam) return "pro";
       const websitePaid = await getLiveClubWebsitePaymentActive(ctx, clubId).catch(() => null);
       if (websitePaid === true) return "pro";
-      return websitePaid === false && !hasPaidTeam ? "free" : "blocked";
+      if (websitePaid !== false || hasPaidTeam) return "blocked";
+      const countries = await getLiveClubHomeCountries(ctx, [clubId]);
+      return countries[clubId] === "AU" ? "free" : "blocked";
     },
   }, { clubId });
 }
