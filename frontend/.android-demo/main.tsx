@@ -16,6 +16,7 @@ const nativePromise = bridge.nativePromise.bind(bridge);
 const observed = new Map<string, number>();
 let activeCase = "setup";
 let demoLoaded = false;
+let loadFailures = 0;
 bridge.nativePromise = (plugin, method, input) => {
   if (plugin !== "AdMob" || !/Consent|initialize|startNativeAdFeed|requestNativeAd|loadNativeAd/.test(method)) {
     return nativePromise(plugin, method, input);
@@ -33,33 +34,55 @@ bridge.nativePromise = (plugin, method, input) => {
 };
 
 const build = getNativeAdMobBuild();
-async function show(name: string, club: string, age: string, wait = 6500) {
+function show(name: string, club: string, age: string, attempt = 1) {
   activeCase = name;
   setMember(name, club);
   if (age) localStorage.setItem(`ignite-ad-privacy-v1:${name}:age`, age);
   root.render(<QueryClientProvider client={client}>
     <p>{name}</p>
-    <AdMobPrivacyProvider key={name} config={build} account={name} scope={name}>
+    <AdMobPrivacyProvider key={`${name}:${attempt}`} config={build} account={name} scope={name}>
       <AdMobPlacement placement="home" clubId={club} />
     </AdMobPrivacyProvider>
   </QueryClientProvider>);
-  await delay(wait);
+}
+
+async function checkBlocked(name: string, club: string, age = "") {
+  show(name, club, age);
+  await delay(6500);
   log("case", { name, bridgeCalls: observed.get(name) ?? 0 });
+}
+
+function summarizeAdError(code: number, message: string) {
+  const reason = /template.*video/i.test(message) ? "video-in-small-template"
+    : /network|resolve host|timeout/i.test(message) ? "network"
+    : /no fill/i.test(message) ? "no-fill"
+    : /invalid|app id/i.test(message) ? "invalid-request"
+    : "other";
+  log("native-demo-failed-to-load", { phase: activeCase, code, reason });
 }
 
 async function run() {
   if (build?.mode !== "test" || build.platform !== "android") { log("invalid-demo-configuration"); return; }
   for (let attempt = 0; attempt < 15 && !(await App.getState()).isActive; attempt++) await delay(1000);
   if (!(await App.getState()).isActive) { log("inactive"); return; }
-  await show("unknown-age", "synthetic-au-free", "");
-  await show("minor", "synthetic-au-free", "minor");
-  await show("paid", "synthetic-au-paid", "adult");
-  await show("outside-au", "synthetic-nz-free", "adult");
+  await checkBlocked("unknown-age", "synthetic-au-free");
+  await checkBlocked("minor", "synthetic-au-free", "minor");
+  await checkBlocked("paid", "synthetic-au-paid", "adult");
+  await checkBlocked("outside-au", "synthetic-nz-free", "adult");
   await AdMob.addListener(NativeAdPluginEvents.Loaded, () => { demoLoaded = true; log("native-demo-loaded", { phase: activeCase }); });
-  await AdMob.addListener(NativeAdPluginEvents.FailedToLoad, () => log("native-demo-failed-to-load", { phase: activeCase }));
-  await show("adult-au-free", "synthetic-au-free", "adult", 45_000);
+  await AdMob.addListener(NativeAdPluginEvents.FailedToLoad, ({ code, message }) => {
+    loadFailures++;
+    summarizeAdError(code, message ?? "");
+  });
+  for (let attempt = 1; attempt <= 2 && !demoLoaded; attempt++) {
+    const failuresBefore = loadFailures;
+    show("adult-au-free", "synthetic-au-free", "adult", attempt);
+    for (let second = 0; second < 35 && !demoLoaded && loadFailures === failuresBefore; second++) await delay(1000);
+    if (!demoLoaded && attempt === 1) await delay(5000);
+  }
+  log("case", { name: "adult-au-free", bridgeCalls: observed.get("adult-au-free") ?? 0 });
   setEnabled(false);
-  await show("emergency-stop", "synthetic-au-free", "adult");
+  await checkBlocked("emergency-stop", "synthetic-au-free", "adult");
   log("done", { demoLoaded });
 }
 void run().catch(() => log("fixture-error"));
