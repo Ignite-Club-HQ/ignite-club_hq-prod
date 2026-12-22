@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 ANDROID = 'http://schemas.android.com/apk/res/android'
 APP_ID = 'com.google.android.gms.ads.APPLICATION_ID'
 DELAY_INIT = 'com.google.android.gms.ads.DELAY_APP_MEASUREMENT_INIT'
+ATT_PURPOSE = 'Allow Ignite to use your device identifier to measure ads shown by Google. You can keep using Ignite if you decline.'
 
 
 def configure_ios_bridge(frontend):
@@ -23,9 +24,10 @@ def configure_ios_bridge(frontend):
                 raise ValueError('Unexpected iOS AdMob bridge. Review privacy controls before using this SDK.')
             source = source.replace(old, new, 1)
 
-        replace('import GoogleMobileAds\n', 'import GoogleMobileAds\nimport UserMessagingPlatform\n')
+        replace('import GoogleMobileAds\n', 'import GoogleMobileAds\nimport UIKit\nimport UserMessagingPlatform\n')
         # Expose only the native feed and consent APIs Ignite uses on iOS.
-        allowed = ('initialize', 'requestConsentInfo', 'showPrivacyOptionsForm', 'showConsentForm',
+        allowed = ('initialize', 'requestTrackingAuthorization', 'trackingAuthorizationStatus',
+                   'requestConsentInfo', 'showPrivacyOptionsForm', 'showConsentForm',
                    'startNativeAdFeed', 'destroyNativeAdFeed', 'loadNativeAd',
                    'updateNativeAdPlacements', 'removeNativeAd')
         methods = re.search(r'(public let pluginMethods: \[CAPPluginMethod\] = \[\n)(.*?)(^    \])',
@@ -35,8 +37,7 @@ def configure_ios_bridge(frontend):
         declarations = ',\n'.join(f'        CAPPluginMethod(name: "{name}", returnType: CAPPluginReturnPromise)'
                                   for name in allowed)
         replace(methods[2], declarations + '\n')
-        for name in ('requestTrackingAuthorization', 'trackingAuthorizationStatus',
-                     'loadAppOpen', 'showAppOpen', 'isAppOpenLoaded'):
+        for name in ('loadAppOpen', 'showAppOpen', 'isAppOpenLoaded'):
             method = re.search(rf'^    @objc func {name}\(_ call: CAPPluginCall\) \{{\n'
                                r'.*?^    \}\n', source, re.MULTILINE | re.DOTALL)
             if method is None:
@@ -47,15 +48,37 @@ def configure_ios_bridge(frontend):
      * DEPRECATED: It's now ship with Admob UMP Consent
      */
 """, '')
-        replace('    private func GADRequestWithOption(_ npa: Bool) -> Request {', """    private func allowsIgniteAdRequest(_ call: CAPPluginCall) -> Bool {
-        #if canImport(AppTrackingTransparency)
-        // An earlier app version could have been granted ATT. Do not use that grant.
-        if ATTrackingManager.trackingAuthorizationStatus == .authorized {
-            call.reject("Ads are unavailable while this app has tracking permission")
-            return false
+        original_prompt = re.search(r'^    @objc func requestTrackingAuthorization\(_ call: CAPPluginCall\) \{\n'
+                                    r'.*?^    \}\n', source, re.MULTILINE | re.DOTALL)
+        if original_prompt is None:
+            raise ValueError('Missing iOS tracking authorization bridge')
+        replace(original_prompt.group(), """    @objc func requestTrackingAuthorization(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            #if canImport(AppTrackingTransparency)
+            guard UIApplication.shared.applicationState == .active else {
+                call.reject("Tracking permission requires an active app")
+                return
+            }
+            guard ATTrackingManager.trackingAuthorizationStatus == .notDetermined else {
+                call.resolve()
+                return
+            }
+            ATTrackingManager.requestTrackingAuthorization { _ in call.resolve() }
+            #else
+            call.reject("Tracking permission is unavailable")
+            #endif
         }
+    }
+""")
+        replace('    private func GADRequestWithOption(_ npa: Bool) -> Request {', """    @MainActor
+    private func allowsIgniteAdRequest(_ call: CAPPluginCall) -> Bool {
+        #if canImport(AppTrackingTransparency)
+        if ATTrackingManager.trackingAuthorizationStatus == .authorized &&
+            UIApplication.shared.applicationState == .active { return true }
         #endif
-        return true
+        nativeAdExecutor.destroyAll()
+        call.reject("Ignite requires tracking permission before requesting ads")
+        return false
     }
 
 """ + marker + """
@@ -82,6 +105,17 @@ def configure_ios_bridge(frontend):
         for method in ('showConsentForm', 'showPrivacyOptionsForm'):
             call = f'            self.consentExecutor.{method}(call)'
             replace(call, '            guard self.allowsIgniteAdRequest(call) else { return }\n' + call)
+        for method in ('startFeed', 'updatePlacements'):
+            replace(f'        DispatchQueue.main.async {{ self.nativeAdExecutor.{method}(call) }}',
+                    '        DispatchQueue.main.async {\n'
+                    '            guard self.allowsIgniteAdRequest(call) else { return }\n'
+                    '            guard ConsentInformation.shared.canRequestAds else {\n'
+                    '                self.nativeAdExecutor.destroyAll()\n'
+                    '                call.reject("Google consent does not allow ad requests")\n'
+                    '                return\n'
+                    '            }\n'
+                    f'            self.nativeAdExecutor.{method}(call)\n'
+                    '        }')
         replace('            self.nativeAdExecutor.load(call, request: request)',
                 '            guard self.allowsIgniteAdRequest(call) else { return }\n'
                 '            self.nativeAdExecutor.load(call, request: request)')
@@ -122,10 +156,13 @@ def configure_ios_bridge(frontend):
         end = source.index("    func getRootVC()", start)
         source = source[:start] + source[end:]
         bridge.write_text(source)
-    if 'configuration.maxAdContentRating = GADMaxAdContentRating.general' not in source or 'ConsentInformation.shared.canRequestAds' not in source:
+    if ('configuration.maxAdContentRating = GADMaxAdContentRating.general' not in source
+            or 'ConsentInformation.shared.canRequestAds' not in source
+            or 'Ignite requires tracking permission before requesting ads' not in source
+            or source.count('ATTrackingManager.requestTrackingAuthorization') != 1):
         raise ValueError('Stale iOS ad bridge. Restore the pinned dependency before syncing.')
-    if 'requestTrackingAuthorization' in source or 'ASIdentifierManager' in source:
-        raise ValueError('Unexpected ATT access in the iOS AdMob bridge')
+    if 'ASIdentifierManager' in source:
+        raise ValueError('Unexpected direct advertising ID access in the iOS AdMob bridge')
 
 
 def verify_ios_archive(plist, expect_off=False):
@@ -135,8 +172,11 @@ def verify_ios_archive(plist, expect_off=False):
             raise ValueError('AdMob off requires no app ID and disabled analytics')
         if any(path.name.startswith(('GoogleMobileAds', 'CapacitorCommunityAdmob', 'AdMobPlugin')) for path in plist.parent.rglob('*')):
             raise ValueError('AdMob off forbids bundled AdMob resources')
-    if 'NSUserTrackingUsageDescription' in info:
-        raise ValueError('Unexpected ATT purpose string in the iOS archive')
+    if info.get('GADApplicationIdentifier'):
+        if info.get('NSUserTrackingUsageDescription') != ATT_PURPOSE:
+            raise ValueError('Missing or unexpected ATT purpose string in the iOS archive')
+    elif 'NSUserTrackingUsageDescription' in info:
+        raise ValueError('The iOS archive without AdMob must not declare an ATT purpose')
     if info.get('GADApplicationIdentifier') and (
             info.get('GADDelayAppMeasurementInit') is not True
             or info.get('FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED') is not True):
@@ -199,15 +239,16 @@ def configure(frontend, platform):
     else:
         path = app / 'Info.plist'
         info = plistlib.loads(path.read_bytes())
-        if 'NSUserTrackingUsageDescription' in info:
-            raise ValueError('The iOS build must not include an ATT purpose string')
         info['FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED'] = True
         info.pop('GADApplicationIdentifier', None)
         info.pop('GADDelayAppMeasurementInit', None)
+        if info.get('NSUserTrackingUsageDescription', ATT_PURPOSE) != ATT_PURPOSE:
+            raise ValueError('Unexpected ATT purpose string from another iOS integration')
+        info.pop('NSUserTrackingUsageDescription', None)
         if app_id:
             configure_ios_bridge(frontend)
             info.update(GADApplicationIdentifier=app_id, GADDelayAppMeasurementInit=True,
-                        FIREBASE_ANALYTICS_COLLECTION_DEACTIVATED=True)
+                        NSUserTrackingUsageDescription=ATT_PURPOSE)
         path.write_bytes(plistlib.dumps(info, sort_keys=False))
 
 

@@ -43,11 +43,19 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         source = self.bridge.read_text()
         CONFIG.configure(self.frontend, 'ios')
         self.assertEqual(self.bridge.read_text(), source)
-        self.assertNotIn('requestTrackingAuthorization', source)
+        self.assertEqual(source.count('ATTrackingManager.requestTrackingAuthorization'), 1)
+        self.assertIn('ATTrackingManager.trackingAuthorizationStatus == .notDetermined', source)
+        self.assertIn('UIApplication.shared.applicationState == .active', source)
         self.assertNotIn('ASIdentifierManager', source)
         self.assertIn('configuration.maxAdContentRating = GADMaxAdContentRating.general', source)
         self.assertNotIn('GADMaxAdContentRating.matureAudience', source)
-        self.assertEqual(source.count('guard ConsentInformation.shared.canRequestAds'), 2)
+        self.assertEqual(source.count('guard ConsentInformation.shared.canRequestAds'), 4)
+        for method in ('requestConsentInfo', 'showConsentForm', 'showPrivacyOptionsForm', 'initialize',
+                       'startNativeAdFeed', 'loadNativeAd', 'updateNativeAdPlacements'):
+            body = source.split(f'@objc func {method}(', 1)[1].split('\n    }', 1)[0]
+            self.assertIn('guard self.allowsIgniteAdRequest(call) else { return }', body, method)
+            if 'ConsentInformation.shared.canRequestAds' in body:
+                self.assertLess(body.index('allowsIgniteAdRequest'), body.index('ConsentInformation'))
         self.assertNotIn('name: "loadAppOpen"', source)
         self.assertIn('ATTrackingManager.trackingAuthorizationStatus == .authorized', source)
         self.assertIn('configuration.setPublisherFirstPartyIDEnabled(false)', source)
@@ -56,7 +64,7 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         self.assertLess(source.index('MobileAds.shared.disableMediationInitialization()'),
                         source.index('MobileAds.shared.start'))
         self.assertIn('self.configureIgniteAdPrivacy()\n            self.consentExecutor.requestConsentInfo', source)
-        self.assertNotIn('NSUserTrackingUsageDescription', plistlib.loads(self.plist.read_bytes()))
+        self.assertEqual(plistlib.loads(self.plist.read_bytes())['NSUserTrackingUsageDescription'], CONFIG.ATT_PURPOSE)
 
     def test_archive_flags_vendor_manifest_without_rewriting_it(self):
         CONFIG.configure(self.frontend, 'ios')
@@ -120,12 +128,21 @@ class IOSAdMobPrivacyTest(unittest.TestCase):
         (self.app.parent / 'CapApp-SPM/Package.swift').write_text('Capacitor')
         (self.app / 'capacitor.config.json').write_text('{}')
         CONFIG.configure(self.frontend, 'ios')
+        self.assertNotIn('NSUserTrackingUsageDescription', plistlib.loads(self.plist.read_bytes()))
         CONFIG.verify_ios_archive(self.plist, expect_off=True)
 
-    def test_refuses_an_att_prompt_description(self):
+    def test_refuses_an_unexpected_att_prompt_description(self):
         self.plist.write_bytes(plistlib.dumps({'NSUserTrackingUsageDescription': 'fixture'}))
         with self.assertRaisesRegex(ValueError, 'ATT purpose'):
             CONFIG.configure(self.frontend, 'ios')
+
+    def test_admob_archive_requires_the_reviewed_att_purpose(self):
+        CONFIG.configure(self.frontend, 'ios')
+        info = plistlib.loads(self.plist.read_bytes())
+        del info['NSUserTrackingUsageDescription']
+        self.plist.write_bytes(plistlib.dumps(info))
+        with self.assertRaisesRegex(ValueError, 'ATT purpose'):
+            CONFIG.verify_ios_archive(self.plist)
 
 
 if __name__ == '__main__':

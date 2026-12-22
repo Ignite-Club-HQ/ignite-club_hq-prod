@@ -8,6 +8,7 @@ import { AdvertisingControl } from "./AdvertisingControl";
 
 const mock = vi.hoisted(() => ({
   remote: vi.fn(), consent: vi.fn(), form: vi.fn(), attach: vi.fn(), detach: vi.fn(),
+  trackingStatus: vi.fn(), trackingPrompt: vi.fn(),
   admin: true, mode: "icp", save: vi.fn(), active: (_state: { isActive: boolean }) => {},
 }));
 vi.mock("@/live/appConfig", () => ({ readLiveAppConfig: mock.remote }));
@@ -28,7 +29,10 @@ vi.mock("@capacitor/app", () => ({ App: {
   },
 } }));
 vi.mock("@capacitor-community/admob", () => ({
-  AdMob: { requestConsentInfo: mock.consent, showConsentForm: mock.form },
+  AdMob: {
+    requestConsentInfo: mock.consent, showConsentForm: mock.form,
+    trackingAuthorizationStatus: mock.trackingStatus, requestTrackingAuthorization: mock.trackingPrompt,
+  },
   AdmobConsentStatus: { REQUIRED: "REQUIRED", OBTAINED: "OBTAINED", NOT_REQUIRED: "NOT_REQUIRED" },
 }));
 vi.mock("@/lib/adMobNativeFeed", () => ({ attachAdMobSlot: mock.attach, updateAdMobOverlayVisibility: vi.fn() }));
@@ -54,6 +58,7 @@ beforeEach(() => {
   mock.mode = "icp";
   mock.remote.mockResolvedValue(androidOn);
   mock.consent.mockResolvedValue({ canRequestAds: true, status: "OBTAINED", privacyOptionsRequirementStatus: "NOT_REQUIRED" });
+  mock.trackingStatus.mockResolvedValue({ status: "authorized" });
   mock.attach.mockReturnValue(mock.detach);
   vi.stubGlobal("IntersectionObserver", class {
     constructor(private callback: (entries: Array<{ isIntersecting: boolean }>) => void) {}
@@ -161,13 +166,27 @@ it("keeps iPhone silent in a legacy email session even with a Free eligibility r
   expect(mock.attach).not.toHaveBeenCalled();
 });
 
-it("uses the iPhone unit only after the combined scope and Google consent", async () => {
+it("uses the iPhone unit only after the combined scope, Apple authorization and Google consent", async () => {
   mock.remote.mockResolvedValue(bothOn);
   show("adult", "free", iosBuild);
   await waitFor(() => expect(mock.attach).toHaveBeenCalledOnce());
   expect(mock.remote).toHaveBeenCalledExactlyOnceWith("commercial_ads_scope_v3");
   expect(mock.consent).toHaveBeenCalledOnce();
+  expect(mock.trackingStatus).toHaveBeenCalledOnce();
+  expect(mock.trackingPrompt).not.toHaveBeenCalled();
   expect(mock.attach.mock.calls[0][1]).toEqual(iosBuild);
+});
+
+it("keeps an eligible iPhone placement off after the user declines Apple tracking", async () => {
+  mock.remote.mockResolvedValue(bothOn);
+  mock.trackingStatus.mockResolvedValueOnce({ status: "notDetermined" }).mockResolvedValue({ status: "denied" });
+  mock.trackingPrompt.mockResolvedValue(undefined);
+  show("adult", "free", iosBuild);
+  await waitFor(() => expect(mock.trackingStatus).toHaveBeenCalledTimes(2));
+  expect(mock.trackingPrompt).toHaveBeenCalledOnce();
+  expect(mock.consent).not.toHaveBeenCalled();
+  expect(mock.attach).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText("Advertisement")).toBeNull();
 });
 
 it("writes the Android Australia scope through the existing admin control", async () => {
