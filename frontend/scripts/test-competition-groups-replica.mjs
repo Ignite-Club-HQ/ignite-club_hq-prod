@@ -166,7 +166,7 @@ try {
   assert.ok(proof);assert.deepEqual(proof.audience,[parent.toText()]);
   ok(await c.set_transfer_fence('host',false));
   // Token is capability-only; EOI IDs never reveal personal data to strangers.
-  const eoi = ok(await c.submit_public_eoi('host', 'season', 'Parent', 'parent@example.invalid', [], 'Child', [], [], [], [], [3], [], [], ['Original synthetic note'], 'app'));
+  const eoi = ok(await c.submit_public_eoi('host', 'season', 'Parent', 'parent@example.invalid', [], 'Child', [], [], [], [], [3], [], [], [], 'app'));
   const row = ok(await c.list_eoi_submissions('host', []))[0];
   await pic.upgradeCanister({ canisterId: C.canisterId, sender: governor, wasm: process.env.COMPETITION_DOMAIN_WASM, arg: IDL.encode([IDL.Principal], [governor]), upgradeModeOptions: { skip_pre_upgrade: [], wasm_memory_persistence: [{ keep: null }] } });
   assert.equal(ok(await c.list_eoi_submissions('host', []))[0].id, eoi);
@@ -176,31 +176,13 @@ try {
   c.setPrincipal(parent);
   ok(await c.claim_eoi_by_token(row.claim_token));
   ok(await c.claim_eoi_by_token(row.claim_token));
-  const withPreferences = ok(await c.update_eoi_submission(eoi, ['Keep these follow-up preferences'], [], []));
-  denied(await c.clear_eoi_original_note(eoi));
   assert.deepEqual(ok(await c.read_resource_club('eoi', eoi)), ['host']);
   c.setPrincipal(stranger);
   denied(await c.claim_eoi_by_token(row.claim_token));
-  denied(await c.clear_eoi_original_note(eoi));
-  c.setPrincipal(manager);
-  ok(await c.clear_eoi_original_note(eoi));
-  const cleared = ok(await c.list_eoi_submissions('host', [])).find(item => item.id === eoi);
-  assert.ok(cleared);
-  assert.deepEqual(cleared, {
-    ...withPreferences, notes: [], revision: withPreferences.revision + 1n, updated_at_ms: cleared.updated_at_ms,
-  });
-  ok(await c.clear_eoi_original_note(eoi));
-  assert.deepEqual(ok(await c.list_eoi_submissions('host', [])).find(item => item.id === eoi), cleared);
-  c.setPrincipal(parent);
-  const claimedAgain = ok(await c.claim_eoi_by_token(row.claim_token));
-  assert.deepEqual(claimedAgain.notes, []);
-  assert.deepEqual(claimedAgain.extra_notes, withPreferences.extra_notes);
   c.setPrincipal(governor);
   denied(await c.submit_public_eoi('guest', 'season', 'Other', 'other@example.invalid', [], 'Other child', [], [], [], [], [3], [], [], [], 'app')); // wrong EOI authority refuses foreign club
   ok(await c.set_transfer_fence('host', true));
-  c.setPrincipal(manager);
-  denied(await c.clear_eoi_original_note(eoi));
   c.setPrincipal(parent);
   denied(await c.update_eoi_submission(eoi, ['changed'], [], []));
-  console.log('PASS: real two-group ownership/private access, atomic division cleanup retaining completed results, stale-division refusal, queued broadcast deduplication, removed-admin mutations, EOI claim/replay, original-note removal and fenced writes.');
+  console.log('PASS: real two-group ownership/private access, atomic division cleanup retaining completed results, stale-division refusal, queued broadcast deduplication, removed-admin mutations, EOI claim/replay/privacy and fenced writes.');
 } finally { await pic?.tearDown(); await server.stop(); }

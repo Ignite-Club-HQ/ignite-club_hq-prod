@@ -2974,6 +2974,7 @@ persistent actor class Main(governorInit : Principal) = this {
         if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
         auth(caller);
         let submission = eoiSubmissions.find(func row = row.id == id) ?? return #Err("EOI submission not found");
+        if (isFenced(submission.club_id)) return #Err("Club is temporarily locked for a transfer");
         await syncClubAdmin(caller, submission.club_id);
         if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
         if (isFenced(submission.club_id)) return #Err("Club is temporarily locked for a transfer");
