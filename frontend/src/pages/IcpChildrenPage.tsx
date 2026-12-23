@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { NzPrivacyNotice } from "@/components/NzPrivacyNotice";
 import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import {
   ResponsiveDialog,
@@ -542,6 +543,7 @@ export default function IcpChildrenPage() {
                     )}
                   </div>
                 </div>
+                {c.isPrimary && <NzJuniorNoticeForChild child={c} accountId={user?.id} />}
                 <div className="flex flex-wrap gap-2">
                   {c.teams.map((tid) => {
                     const t = teamBySource.get(childSourceKey({ id: tid, sourceClubCanisterId: c.sourceClubCanisterId }));
@@ -693,6 +695,47 @@ export default function IcpChildrenPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </div>
+  );
+}
+
+function NzJuniorNoticeForChild({ child, accountId }: { child: IcpChild; accountId?: string }) {
+  const cache = useQueryClient();
+  const key = ["nz-junior-privacy-notice", accountId, childSourceKey(child)];
+  const notice = useQuery({
+    queryKey: key,
+    enabled: !!accountId,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async () => {
+      const { readLiveNzJuniorNotice } = await loadClubRead();
+      return withVerifiedChildGroup(child, ctx => readLiveNzJuniorNotice(ctx, child.id));
+    },
+  });
+  const acknowledge = useMutation({
+    mutationFn: async (version: string) => {
+      const { acknowledgeLiveNzJuniorNotice } = await loadClubRead();
+      return withVerifiedChildGroup(child, ctx => acknowledgeLiveNzJuniorNotice(ctx, child.id, version));
+    },
+    onSuccess: (saved) => cache.setQueryData(key, saved),
+  });
+  if (notice.isError) {
+    return <Button variant="link" size="sm" onClick={() => void notice.refetch()}>Retry privacy notice</Button>;
+  }
+  if (!notice.data) return null;
+  const current = notice.data;
+  return (
+    <div className="space-y-2">
+      <NzPrivacyNotice notice={current} kind="junior" />
+      {current.proof[0] ? (
+        <p className="text-sm text-muted-foreground" role="status">Privacy notice acknowledged.</p>
+      ) : (
+        <Button size="sm" variant="outline" disabled={acknowledge.isPending}
+          onClick={() => acknowledge.mutate(current.version)}>
+          {acknowledge.isPending ? "Recording…" : "Acknowledge privacy notice"}
+        </Button>
+      )}
+      {acknowledge.isError && <p className="text-sm text-destructive" role="alert">The acknowledgement could not be saved. Try again.</p>}
     </div>
   );
 }

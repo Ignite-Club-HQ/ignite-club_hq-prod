@@ -39,7 +39,8 @@ import { membershipKeys } from "@/lab/membershipQueryKeys";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { getLiveTeamInvite, acceptLiveTeamInvite } from "@/live/features/membership";
 import { getLivePlayerInvitePreview, claimLiveInvite, getLiveJoinLinkByToken, getLiveMiniLeague, claimLiveAdminJoinLink, joinLiveMiniLeagueByToken } from "@/live/features/miniLeagues";
-import { getLivePendingInvite, getLiveTeamInviteLinkByToken, acceptLiveTeamInviteLink, getLiveClubProfile, getLiveTeam } from "@/live/features/club";
+import type { NzPrivacyNoticeData } from "@/components/NzPrivacyNotice";
+import { getLiveNzInviteNotice, getLivePendingInvite, getLiveTeamInviteLinkByToken, acceptLiveTeamInviteLink, getLiveClubProfile, getLiveTeam } from "@/live/features/club";
 import { acceptIcpInviteAndWelcome } from "@/features/membership/acceptIcpInviteAndWelcome";
 import { needsInviteChildEntry } from "@/features/membership/inviteFlowRules";
 import { assertShareableInvitePrincipal, shareableInviteJoinErrorMessage } from "@/live/acceptShareableInviteWithRetry";
@@ -252,6 +253,7 @@ function SupabaseJoinTeamPage() {
               invited_email: pinv.email || null,
               invited_by_user_id: null,
               status: pinv.status,
+              nzPrivacyNotice: await getLiveNzInviteNotice(ctx, pinv.id),
               backend: "icp" as const,
               metadata: {
                 kind: pinv.kind,
@@ -508,6 +510,8 @@ function SupabaseJoinTeamPage() {
   const inviteError = isPendingInvite ? pendingInviteError : teamInviteError;
   const pendingInviteMeta = (pendingInviteData?.metadata as { mini_league_id?: string } | null) ?? null;
   const inviteMiniLeagueId = isPendingInvite ? pendingInviteMeta?.mini_league_id ?? null : null;
+  const nzPrivacyNotice = pendingInviteData && "nzPrivacyNotice" in pendingInviteData
+    ? pendingInviteData.nzPrivacyNotice as NzPrivacyNoticeData | null : null;
   const inviteClubId = invite?.teams?.club_id || pendingInviteData?.club_id || null;
   const { setActiveClubTheme } = useClubTheme();
   const clubFilterSeededRef = useRef(false);
@@ -1656,7 +1660,9 @@ function SupabaseJoinTeamPage() {
           return withFeatureBackend("membership", {
             supabase: async () => [] as AppRole[],
             icp: async (ctx) => {
-              const receipt = await acceptIcpInviteAndWelcome(token ?? "");
+              const receipt = nzPrivacyNotice
+                ? await acceptIcpInviteAndWelcome(token ?? "", nzPrivacyNotice.version)
+                : await acceptIcpInviteAndWelcome(token ?? "");
               if (inviteClubId) setDevClubNameReadiness(lastConfirmedDevOwnerNameReadiness(ctx,inviteClubId));
               provisionedChildIdsRef.current = receipt.child_ids;
               return [(pendingInviteData?.role ?? "player") as AppRole];
@@ -2606,6 +2612,7 @@ function SupabaseJoinTeamPage() {
           entityLogoUrl={invite.teams?.logo_url || invite.teams?.clubs?.logo_url || undefined}
           entityInitial={(invite.teams?.name || invite.teams?.clubs?.name)?.charAt(0)?.toUpperCase() || "T"}
           isPendingInvite={isPendingInvite}
+          nzPrivacyNotice={nzPrivacyNotice}
           invitedLabel={pendingInviteData?.invited_label}
           invitedEmail={pendingInviteData?.invited_email}
           isSignedIn={!!user}
