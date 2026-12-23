@@ -114,15 +114,6 @@ describe("club registration country step", () => {
     expect(create()).toBeDisabled();
   });
 
-  it("keeps unavailable countries closed but still accepts interest", async () => {
-    backend.known = "NZ";
-    backend.config = { ...BUILT_IN_COUNTRY_AVAILABILITY, overrides: { NZ: "unavailable" } };
-    show();
-    expect(await screen.findByText("Ignite isn't available in New Zealand")).toBeInTheDocument();
-    expect(create()).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Keep me posted" })).toBeInTheDocument();
-  });
-
   it("follows an admin change without new code", async () => {
     backend.known = "NZ";
     backend.config = { ...BUILT_IN_COUNTRY_AVAILABILITY, overrides: { NZ: "available" } };

@@ -93,6 +93,12 @@ export async function getIcpNotificationRoute(
     if (!conversationId) return "/messages";
     return resolveChatRoute(ctx, conversationId, messageId);
   }
+  if (kind === "fee_reminder" || kind === "payment_reminder") return club ? `/pay-fees/${encodeURIComponent(club)}` : FALLBACK;
+  if (kind === "role_assigned" || kind === "role_removed" || kind.startsWith("membership")) return "/roles";
+  if (kind === "team_rejected" || kind === "guardian_added") return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
+  if (kind.startsWith("join_request")) {
+    return club ? `/clubs/${encodeURIComponent(club)}` : FALLBACK;
+  }
   switch (kind) {
     case "points_awarded":
     case "early_rsvp_points":
@@ -100,6 +106,7 @@ export async function getIcpNotificationRoute(
     case "duty_points":
     case "reward_redeemed":
     case "reward_claimed":
+    case "reward_available":
     case "player_of_match":
       return "/profile?section=points-history";
     case "leaderboard_update":
@@ -128,6 +135,28 @@ export async function getIcpNotificationRoute(
     return FALLBACK;
   }
   if (!relatedId) return FALLBACK;
+  if (kind === "team_approved") return `/teams/${encodeURIComponent(relatedId)}`;
+  if (kind === "competition_broadcast") return `/competitions/${encodeURIComponent(relatedId)}`;
+  if (kind === "season_published" || kind === "season_archived") return club ? `/clubs/${encodeURIComponent(club)}/seasons/${encodeURIComponent(relatedId)}` : FALLBACK;
+  if (kind.startsWith("pitch_board")) {
+    const [board, match] = relatedId.split("\u001f");
+    if (match) return `/events/${encodeURIComponent(match)}`;
+    if (relatedId.startsWith("evt-")) return `/events/${encodeURIComponent(relatedId)}`;
+    if (relatedId.startsWith("event-group-")) {
+      const groupId = relatedId.slice("event-group-".length);
+      try {
+        const { getLiveEventGroup } = await import("@/live/features/events");
+        const { withFeatureBackend } = await import("@/live/featureRouter");
+        const group = await withFeatureBackend("events", {
+          supabase: async () => { throw new Error("ICP event group required"); },
+          icp: scoped => getLiveEventGroup(scoped, groupId),
+        }, { eventGroupId: groupId });
+        if (group) return `/events/${encodeURIComponent(group.event_id)}/groups/${encodeURIComponent(groupId)}/pitch`;
+      } catch { return FALLBACK; }
+      return FALLBACK;
+    }
+    return `/teams/${encodeURIComponent(board)}?pitchBoard=1`;
+  }
 
   switch (kind) {
     case "pitch_board_full_time":
@@ -148,6 +177,9 @@ export async function getIcpNotificationRoute(
     case "event_updated":
     case "event_reminder":
     case "event_view_reminder":
+    case "event_note":
+    case "event_points_reminder":
+    case "duty_reminder":
     case "duty_assigned":
     case "duty_completed":
     case "rsvp":
@@ -173,14 +205,11 @@ export async function getIcpNotificationRoute(
     }
     case "club_news":
       return `/news/${relatedId}`;
+    case "club_invite":
     case "club_join":
       return `/clubs/${relatedId}`;
-    case "role_assigned":
-    case "role_removed":
-    case "membership":
-      // Role notices open My Roles: related_id may be a club, not a team.
-      return "/roles";
     case "invite_accepted":
+    case "team_invite":
     case "team_join":
       return `/teams/${relatedId}`;
     default:

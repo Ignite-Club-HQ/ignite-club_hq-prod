@@ -86,15 +86,10 @@ describe.skipIf(!enabled)('real local admin deletion registry reservation',()=>{
     expect(f.attempted).toHaveLength(2);for(const result of f.attempted)expect(result).toEqual({Err:'Deletion registry locked'});
     for(const subject of [user,linked]){for(let i=0;i<2;i++)expect(await f.roles(i,subject)).toEqual([]);f.id.setPrincipal(subject);expect(await f.id.register_account()).toHaveProperty('Err');}
     for(let i=0;i<2;i++)expect(await f.roles(i,bystander)).toHaveLength(1);
-    f.router.actor.setPrincipal(governor);
-    expect(ok(await f.router.actor.register_group({...f.groups[1],accepting:false},f.revision))).toBe(f.revision+1n);
+    f.router.actor.setPrincipal(governor);expect(ok(await f.router.actor.record_group_health('new',1n,2n,f.revision))).toBe(f.revision+1n);
   },60000);
   it('rejects registry drift before reservation without deleting any membership',async()=>{
-    const f=await fixture();
-    f.beforePrepare(async()=>{
-      f.router.actor.setPrincipal(governor);
-      expect(ok(await f.router.actor.register_group({...f.groups[1],accepting:false},f.revision))).toBe(f.revision+1n);
-    });
+    const f=await fixture();f.beforePrepare(async()=>{f.router.actor.setPrincipal(governor);ok(await f.router.actor.record_group_health('new',1n,2n,f.revision));});
     await expect(eraseIcpAccountAsAdmin({getPrincipal:()=>governor} as Identity,f.targets[0],f.account.id)).rejects.toThrow('revision changed');
     for(let i=0;i<2;i++)expect(await f.roles(i,user)).toHaveLength(1);
     f.id.setPrincipal(user);expect(ok(await f.id.whoami()).id).toBe(f.account.id);
@@ -142,7 +137,7 @@ describe.skipIf(!enabled)('real local admin deletion registry reservation',()=>{
     expect(await f.id.cancel_account_deletion(f.account.id)).toEqual({Err:'Missing deletion ticket'});
     f.id.setPrincipal(user);expect(ok(await f.id.whoami()).id).toBe(f.account.id);
     for(let i=0;i<2;i++)expect(await f.roles(i,user)).toHaveLength(1);
-    // After cancellation the operator may check the revision and delete normally.
+    // After cancellation the operator may repin to the advanced revision and delete normally.
     f.id.setPrincipal(governor);const manifest=ok(await f.id.read_removal_history_manifest());
     ok(await f.id.set_group_inventory_binding({registry:f.router.canisterId,registry_revision:bumped,target_alias:'mainnet',deployment_id:'boundary',deployment_revision:1n,host:'https://icp-api.io',network_kind:'public_mainnet'},manifest.revision));
     ok(await f.id.prepare_account_deletion(f.account.id,bumped));
@@ -165,8 +160,7 @@ describe.skipIf(!enabled)('real local admin deletion registry reservation',()=>{
     // The router is still at the old revision, so the reservation fails AFTER the ticket persists.
     expect(await f.id.prepare_account_deletion(f.account.id,f.revision+1n)).toEqual({Err:'Deletion registry revision changed'});
     // No lock was acquired: the registry stays writable and may drift.
-    f.router.actor.setPrincipal(governor);
-    const bumped=ok(await f.router.actor.register_group({...f.groups[1],accepting:false},f.revision));
+    f.router.actor.setPrincipal(governor);const bumped=ok(await f.router.actor.record_group_health('new',1n,2n,f.revision));
     expect(bumped).toBe(f.revision+1n);
     // Retrying the exact same ticket now acquires the reservation.
     f.id.setPrincipal(governor);ok(await f.id.prepare_account_deletion(f.account.id,f.revision+1n));

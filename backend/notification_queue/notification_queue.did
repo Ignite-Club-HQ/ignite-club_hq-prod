@@ -380,11 +380,11 @@ type Main =
        memory_bytes: nat;
        stable_bytes: nat;
      }) query;
-   merge_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   merge_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    native_push_configuration: () ->
     (record {
        enabled: bool;
@@ -451,6 +451,8 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_peer_preference_decisions: (users: vec text, kind: text) ->
+    (vec text);
    read_trusted_dev_test2_event_delivery: (event_id: text, recipient:
     principal) ->
     (variant {
@@ -492,11 +494,11 @@ type Main =
                                   Err: text;
                                   Ok;
                                 });
-   rekey_principal: (old: principal, new_principal: principal, dry_run: bool) ->
-    (variant {
-       err: text;
-       ok: nat;
-     });
+   rekey_principal: (old: principal, new_principal: principal, dry_run:
+    bool) -> (variant {
+                err: text;
+                ok: nat;
+              });
    relay_pitch_sub_push: (owner: principal, scope: Scope, audience: vec text,
     request: Request__1) -> (Result);
    remove_device_tokens: (user: text, tokens: vec text) ->
@@ -532,10 +534,11 @@ type Main =
     related: text, alerts: vec record {
                                  due_ms: nat64;
                                  key: text;
-                               }) -> (variant {
-                                        Err: text;
-                                        Ok: nat;
-                                      });
+                               }, event_id: opt text) ->
+    (variant {
+       Err: text;
+       Ok: nat;
+     });
    seal_account_removal: (request: Request) ->
     (variant {
        Err: text;

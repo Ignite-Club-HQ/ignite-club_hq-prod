@@ -7,9 +7,7 @@ import { nativeChatCacheGeneration, nativeChatVaultScope, serializeChatVault, wi
 
 const encoder = new TextEncoder();
 const capacity = 64;
-const dayMs = 24 * 60 * 60 * 1000;
-const defaultLifetimeMs = 30 * dayMs;
-const devDmLifetimeMs = 60 * dayMs;
+const lifetimeMs = 30 * 24 * 60 * 60 * 1000;
 const keyBytes = 48;
 const verifierBytes = 96;
 const wrapBytes = 12 + keyBytes + 16;
@@ -162,7 +160,6 @@ export function nativeChatKeyCache(ctx: FeatureBackendContext) {
         wrap.set(iv);
         wrap.set(new Uint8Array(ciphertext), iv.length);
         current.rows = current.rows.filter(row => row.slot !== slot).slice(-(capacity - 1));
-        const lifetimeMs = kind === 'dm' && store.environment === 'opencloud-dev' ? devDmLifetimeMs : defaultLifetimeMs;
         const expiresAt = Math.min(Date.now() + lifetimeMs, expiresBy);
         if (expiresAt <= Date.now()) return;
         current.rows.push({ slot, wrap: encode(wrap), expiresAt });

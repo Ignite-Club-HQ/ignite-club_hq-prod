@@ -108,6 +108,12 @@ BEGIN
   INSERT INTO public.club_subscriptions (club_id, is_pro, plan, team_limit) VALUES (legacy_club, true, 'starter', 7);
   INSERT INTO public.teams (club_id) SELECT legacy_club FROM generate_series(1, 7);
   PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
+  UPDATE public.club_subscriptions SET expires_at = now() - interval '1 day' WHERE club_id = legacy_club;
+  UPDATE public.teams SET name = 'Retained legacy team' WHERE club_id = legacy_club;
+  IF (SELECT count(*) FROM public.teams WHERE club_id = legacy_club AND deleted_at IS NULL) <> 7 THEN
+    RAISE EXCEPTION 'Expired legacy club lost existing teams';
+  END IF;
+  PERFORM pg_temp.assert_team_limit(format('INSERT INTO public.teams (club_id) VALUES (%L)', legacy_club));
 END;
 $$;
 ROLLBACK;

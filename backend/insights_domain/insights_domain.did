@@ -524,11 +524,6 @@ type Main =
        err: text;
        ok: nat;
      });
-   request_account_deletion: (contact_email: text) ->
-    (variant {
-       Err: text;
-       Ok: Feedback;
-     });
    resolve_admin_alert: (id: text) -> (variant {
                                          Err: text;
                                          Ok: AdminAlert;

@@ -1,3 +1,4 @@
+import ProdRewardAuthorities "../../shared/ProdRewardAuthorities";
 import Iter "mo:core/Iter";
 import RewardEvents "../../shared/RewardEvents";
 import Queue "mo:core/Queue";
@@ -92,8 +93,8 @@ persistent actor class Main(governorInit : Principal) = this {
   var pendingRewardNotices : Queue.Queue<Text>;
   var hiddenLeaderboardMembers : Map.Map<Text, Bool>;
 
-  transient let rewardsQueue = Runtime.envVar<system>("IGNITE_REWARDS_QUEUE_CANISTER");
-  transient let rewardsEvents = Runtime.envVar<system>("IGNITE_REWARDS_EVENTS_CANISTER");
+  transient let rewardsQueue = switch (ProdRewardAuthorities.peerForPoints(Principal.fromActor(this).toText(), #Queue)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_QUEUE_CANISTER") };
+  transient let rewardsEvents = switch (ProdRewardAuthorities.peerForPoints(Principal.fromActor(this).toText(), #Events)) { case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_EVENTS_CANISTER") };
   transient var sweepingRewardNotices = false;
 
   func newId(prefix : Text) : Text {
@@ -485,6 +486,7 @@ persistent actor class Main(governorInit : Principal) = this {
     } else null;
     let access = (await* rewardAccess(caller, club_id, subject, team)) ?? return #Err("Reward scope unavailable");
     if (not access.subject_member or not access.team_member) return #Err("Subject is outside the eligible club or team");
+    if (engagementMessaging != null and (isEngagement(action_type) or action_type == "chat_message")) return #Err("Trusted engagement producer required");
     let isStreak = action_type == "weekly_chat_streak";
     let (actualAmount, actualDescription) = if (isStreak) {
       if (not ownsSubject(caller, subject, access) or subject != #User(caller.toText()) or not access.premium or disabled(club_id))
@@ -599,7 +601,7 @@ persistent actor class Main(governorInit : Principal) = this {
           case ("weekly_chat_streak") ("streak_bonus", description # "! +" # gained # " bonus reward points!");
           case (_) ("points_awarded", "You earned " # gained # " reward points!");
         };
-        recordNotice(entry.id, club_id, p, kind, body);
+        if (not isEngagement(action_type)) recordNotice(entry.id, club_id, p, kind, body);
         switch (priorRank, if (priorRank == null) null else rankFor(club_id, p.toText())) {
           case (?before, ?after) {
             if (after < before and after <= 20) {
@@ -619,6 +621,75 @@ persistent actor class Main(governorInit : Principal) = this {
       case null {};
     };
     entry
+  };
+
+  transient let engagementMessaging = switch (ProdRewardAuthorities.peerForPoints(Principal.fromActor(this).toText(), #Messaging)) {
+    case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_MESSAGING_CANISTER");
+  };
+  transient let engagementMedia = switch (ProdRewardAuthorities.peerForPoints(Principal.fromActor(this).toText(), #Media)) {
+    case (?id) ?id; case null Runtime.envVar<system>("IGNITE_REWARDS_MEDIA_CANISTER");
+  };
+
+  // Called by the canister that committed the action. Points never depend on
+  // browser-supplied amounts, membership, timestamps or notification text.
+  public shared ({ caller }) func record_engagement(
+    club : Text, recipient : Principal, action : RewardEvents.Engagement, scope : Text, eventId : Text, happenedAt : Nat64
+  ) : async { #Ok; #Err : Text } {
+    let (authority, rule, amount, dailyCap, description) : (?Text, Text, Int32, Nat32, Text) = switch action {
+      case (#Chat) (engagementMessaging, "chat_engagement", 2, 6, "Chat engagement bonus");
+      case (#PhotoUpload) (engagementMedia, "photo_upload", 3, 6, "Photo upload bonus");
+      case (#PhotoComment) (engagementMedia, "photo_comment", 1, 3, "Photo comment bonus");
+    };
+    if (authority != ?caller.toText() or not valid(club) or scope == "" or scope.size() > 256 or eventId == "" or eventId.size() > 256)
+      return #Err("Trusted engagement producer required");
+    if (Principal.isAnonymous(recipient) or not removalReceiver.enter(recipient)) return #Err("Unavailable recipient");
+    try {
+      let user = recipient.toText();
+      let subject = #User(user);
+      let ts = nowMs();
+      if (happenedAt > ts or ts - happenedAt > 3_600_000 or dayKey(happenedAt) != dayKey(ts)) return #Err("Expired engagement");
+      let today = dayKey(happenedAt);
+      let eligible = func() : Bool {
+        var earned : Nat32 = 0;
+        for (entry in cooldowns.values()) {
+          if (entry.user_id == user and entry.club_id == club and entry.action_type == rule and entry.awarded_date == today) {
+            if (entry.scope_id == scope) return false;
+            earned += entry.points_awarded;
+            if (earned >= dailyCap) return false;
+          };
+        };
+        findAward(club, subject, rule, eventId) == null
+      };
+      if (disabled(club) or isFenced(club) or not eligible()) return #Ok;
+      let access = (await* rewardAccess(recipient, club, subject, null)) ?? return #Err("Reward scope unavailable");
+      if (not access.member or not access.subject_member or not access.premium or removalReceiver.denied(recipient) or disabled(club) or isFenced(club)) return #Ok;
+      if (dayKey(nowMs()) != today or not eligible()) return #Ok;
+
+      // Keep the cap and award atomic after the authority check.
+      let newDay = not pointsHistory.any(func row = row.club_id == club and row.user_id == ?user
+        and isEngagement(row.source_type) and dayKey(row.created_at_ms) == today);
+      cooldowns := cooldowns.concat([{ id = newId("cd"); user_id = user; club_id = club; action_type = rule;
+        scope_id = scope; awarded_date = today; points_awarded = Nat32.fromIntWrap(Int32.toInt(amount)); created_at_ms = ts }]);
+      let entry = recordAward(caller, club, subject, rule, amount, description, ?eventId, null, ?recipient);
+      if (newDay and dayKey(nowMs()) == today) {
+        let streak = engagementStreak(club, user);
+        if (streak == 2) recordNotice(entry.id, club, recipient, "streak_progress", "🔥 2-day streak! Come back tomorrow for bonus points!");
+        if (streak >= 3) {
+          let day = nowMs() / 86_400_000;
+          let monday = (day - ((day + 3) % 7)) * 86_400_000;
+          let source = "week:" # Nat64.toText(monday);
+          if (findAward(club, subject, "weekly_chat_streak", source) == null) {
+            let (tier, bonus) : (Text, Int32) = if (streak >= 7) ("7", 5) else if (streak >= 5) ("5", 3) else ("3", 2);
+            ignore recordAward(caller, club, subject, "weekly_chat_streak", bonus, tier # "-day engagement streak bonus", ?source, null, ?recipient);
+          };
+        };
+      };
+      #Ok
+    } finally { removalReceiver.leave(recipient) }
+  };
+
+  func isEngagement(action : Text) : Bool {
+    action == "chat_engagement" or action == "photo_upload" or action == "photo_comment"
   };
 
   public shared ({ caller }) func award_points_once(
@@ -664,7 +735,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var days : [Nat64] = [];
     for (item in pointsHistory.values()) {
       if (item.club_id == club_id and item.user_id == ?user_id and
-          (item.source_type == "chat_engagement" or item.source_type == "photo_upload" or item.source_type == "photo_comment")) {
+          isEngagement(item.source_type)) {
         let d = item.created_at_ms / 86_400_000;
         if (not days.any(func(x) = x == d)) { days := days.concat([d]) };
       };
@@ -1380,7 +1451,7 @@ persistent actor class Main(governorInit : Principal) = this {
     var days : [Nat64] = [];
     for (item in pointsHistory.values()) {
       if (item.club_id == club_id and item.user_id == ?user_id and
-          (item.source_type == "chat_engagement" or item.source_type == "photo_upload" or item.source_type == "photo_comment")) {
+          isEngagement(item.source_type)) {
         let d = item.created_at_ms / 86_400_000;
         if (not days.any(func(x) = x == d)) { days := days.concat([d]) };
       };

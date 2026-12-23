@@ -7,6 +7,8 @@ import { PocketIc } from '@dfinity/pic';
 import { Principal } from '@icp-sdk/core/principal';
 import { IDL } from '@icp-sdk/core/candid';
 import { idlFactory } from '../src/lab/bindings/notification_queue/declarations/notification_queue.did.js';
+import { idlFactory as clubIdl } from '../src/lab/bindings/club_domain/declarations/club_domain.did.js';
+import { idlFactory as competitionIdl } from '../src/lab/bindings/competition_domain/declarations/competition_domain.did.js';
 import { removalHostPreflight } from './removal-host-preflight.mjs';
 import { startRemovalLocalServer, finishRemovalLocalTest } from './removal-local-supervisor.mjs';
 
@@ -24,6 +26,7 @@ try {
   // Refuse this sandbox's incompatible memory tracker before any installation.
   report.host = removalHostPreflight();
   assert.ok(process.env.NOTIFICATION_QUEUE_WASM, 'Exact queue Wasm required; no skipped proof');
+  assert.ok(process.env.NATIVE_PUSH_PROD_POLICY_WASM, 'Production policy fixture Wasm required');
   const wasm = readFileSync(process.env.NOTIFICATION_QUEUE_WASM);
   report.wasmSha256 = createHash('sha256').update(wasm).digest('hex');
   server = await startRemovalLocalServer({ binary: process.env.POCKET_IC_BIN, hardTtlSeconds: 300 });
@@ -176,7 +179,7 @@ try {
   const targetType = IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text });
   const pitchAction = IDL.Variant({ Targets: IDL.Null, Schedule: IDL.Vec(pitchAlert), Previews: IDL.Vec(pitchAlert), Queue: pitchAlert });
   const pitchReply = IDL.Variant({ Ok: IDL.Variant({ Targets: IDL.Vec(targetType), Scheduled: IDL.Nat, Queued: IDL.Nat }), Err: IDL.Text });
-  const previewRelay = await pic.setupCanister({ wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM), idlFactory: () => IDL.Service({
+  const previewRelayIdl = () => IDL.Service({
     pitch_relay: IDL.Func([IDL.Principal, IDL.Principal, pitchScope, IDL.Vec(IDL.Text), pitchAction], [pitchReply], []),
     set_pitch_preview_access: IDL.Func([IDL.Bool], [], []),
     hold_membership: IDL.Func([], [], []),
@@ -185,7 +188,8 @@ try {
     release_membership: IDL.Func([], [], []),
     targets: IDL.Func([IDL.Principal, IDL.Text], [IDL.Vec(IDL.Record({ recipient: IDL.Text, public_key: IDL.Text, auth_secret: IDL.Text }))], []),
     send: IDL.Func([IDL.Principal, IDL.Text, IDL.Text, sealed], [IDL.Variant({ Ok: IDL.Nat16, Err: IDL.Text })], []),
-  }) });
+  });
+  const previewRelay = await pic.setupCanister({ wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM), idlFactory: previewRelayIdl });
   l.setPrincipal(governor);
   ok(await l.set_messaging_domain_canister(previewRelay.canisterId));
   l.setPrincipal(member);
@@ -437,7 +441,7 @@ try {
   assert.equal(authorizedRetry?.notification_id, `${retryKey}-${member.toText()}`);
   assert.deepEqual(authorizedRetry.private_preview, [{ binding: retryKey, payload: attachment.payload }]);
   ok(await l.settle_native_push(authorizedRetry.receipt, 'accepted'));
-  assert.equal(ok(await l.reserve_native_push())[0]?.notification_id, undefined);
+  empty(await l.reserve_native_push());
   report.checks.push('a temporary push permission lookup failure gets a fresh reservation after backoff despite inbox history');
   for (const half of [1, 2]) {
     const start = BigInt(await pic.getTime());
@@ -459,13 +463,254 @@ try {
     }
     empty(await l.reserve_native_push());
   }
-  report.checks.push('two closed-board windows per half retain encrypted previews through a delayed DEV timer');
+  report.checks.push('two closed-board windows per half retain encrypted previews through a delayed timer');
   assert.equal((await l.native_push_rollout())[0].started_at_ms, boundary);
   l.setPrincipal(governor);
   ok(await l.configure_native_push_rollout(false, worker));
   l.setPrincipal(member);
   assert.ok('Err' in await l.queue_my_native_test_alert());
   report.checks.push('LIVE-address ordinary member pilot refusal; governor/worker activation; no old-alert flood; activation survives upgrade; disabling re-closes ordinary users');
+
+  // PocketIC cannot allocate the OpenCloud address range. A second replica
+  // uses a fixture compiled from the same source with only the G1 ID replaced.
+  {
+    const policyReplica = await PocketIc.create(server.url, { processingTimeoutMs: 60000 });
+    try {
+      const prod = await policyReplica.setupCanister({
+        wasm: readFileSync(process.env.NATIVE_PUSH_PROD_POLICY_WASM), idlFactory, sender: governor, controllers: [governor],
+        arg: IDL.encode([IDL.Principal], [governor]),
+        targetCanisterId: Principal.fromText('w263o-3aaaa-aaaai-ayesq-cai'),
+        environmentVariables: [{ name: 'IGNITE_ACCOUNT_SERVICE_IDENTITY', value: 'fyeax-jqaaa-aaac5-aaeaq-cai' }],
+      });
+      const queue = prod.actor;
+      const clubAuthority = p(7);
+      const clubId = 'fixture-club';
+      const recipient = member.toText();
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(clubAuthority));
+      ok(await queue.grant_worker(worker));
+      ok(await queue.configure_native_push_worker(worker));
+      ok(await queue.configure_native_push_rollout(true, worker));
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('android', 'fixture-android', [], []));
+      ok(await queue.register_device_token('web', 'fixture-web', [], []));
+      const pitchAuthority = await policyReplica.setupCanister({
+        wasm: readFileSync(process.env.NATIVE_PREVIEW_RELAY_WASM),
+        idlFactory: previewRelayIdl,
+      });
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(pitchAuthority.canisterId));
+      const pitchClub = 'pitch-fixture-club', pitchTeam = 'pitch-fixture-team', pitchMatch = ['pitch-fixture-match'];
+      const schedulePitch = rows => queue.schedule_pitch_sub_alerts(pitchTeam, pitchClub,
+        [recipient, stranger.toText()], pitchTeam, rows, pitchMatch);
+      const dueWindow = { key: 'pitch-sub-release-due', due_ms: BigInt(await policyReplica.getTime()) };
+      const futureWindow = { key: 'pitch-sub-release-future', due_ms: dueWindow.due_ms + 120_000n };
+      queue.setPrincipal(stranger);
+      assert.ok('Err' in await schedulePitch([dueWindow]), 'An unrelated user cannot schedule a pitch alert');
+      queue.setPrincipal(member);
+      assert.equal(ok(await schedulePitch([dueWindow, futureWindow])), 2n);
+      assert.equal(ok(await schedulePitch([futureWindow])), 1n);
+      const dueId = `${dueWindow.key}-${recipient}`;
+      const [dueNotice] = await queue.get_notification(dueId);
+      assert.equal(dueNotice?.body, 'A planned substitution is due', 'Replacing a schedule must keep its due window');
+      assert.deepEqual(dueNotice.related_id, [`${pitchTeam}\u001f${pitchMatch[0]}`]);
+      queue.setPrincipal(worker);
+      const duePush = ok(await queue.reserve_native_push())[0];
+      assert.equal(duePush?.notification_id, dueId);
+      assert.equal(duePush.token, 'fixture-android');
+      ok(await queue.settle_native_push(duePush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(stranger);
+      assert.deepEqual(await queue.get_notification(`${dueWindow.key}-${stranger.toText()}`), []);
+      queue.setPrincipal(member);
+      const cancelledDue = { key: 'pitch-sub-release-cancel-due', due_ms: BigInt(await policyReplica.getTime()) };
+      const staleWindow = { key: 'pitch-sub-release-stale', due_ms: cancelledDue.due_ms - 60_001n };
+      assert.equal(ok(await schedulePitch([cancelledDue, futureWindow, staleWindow])), 2n);
+      assert.equal(ok(await queue.schedule_pitch_sub_alerts(pitchTeam, 'none', [], pitchTeam, [], pitchMatch)), 0n);
+      await policyReplica.advanceTime(10_001);
+      for (let i = 0; i < 12; i += 1) await policyReplica.tick();
+      assert.equal((await queue.get_notification(`${cancelledDue.key}-${recipient}`)).length, 1);
+      assert.deepEqual(await queue.get_notification(`${staleWindow.key}-${recipient}`), []);
+      assert.deepEqual(await queue.get_notification(`${futureWindow.key}-${recipient}`), []);
+      queue.setPrincipal(worker);
+      const cancelPush = ok(await queue.reserve_native_push())[0];
+      assert.equal(cancelPush?.notification_id, `${cancelledDue.key}-${recipient}`);
+      ok(await queue.settle_native_push(cancelPush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('android', 'fixture-android', [publicKey], [`native-preview-v2:${auth}`]));
+      const productionScope = { club: pitchClub, board: pitchTeam, event: pitchMatch };
+      const namedWindow = { key: 'pitch-sub-12345678-1234-1234-1234-123456789abc-1-300',
+        due_ms: BigInt(await policyReplica.getTime()), sealed: [attachment], players: pairs };
+      const productionRelay = request => pitchAuthority.actor.pitch_relay(prod.canisterId, member, productionScope, [recipient], request);
+      assert.deepEqual(ok(await productionRelay({ Targets: null })), { Targets: [{ ...target, auth_secret: auth }] });
+      assert.deepEqual(ok(await productionRelay({ Schedule: [namedWindow] })), { Scheduled: 1n });
+      assert.deepEqual(ok(await productionRelay({ Schedule: [] })), { Scheduled: 0n });
+      const [namedNotice] = await queue.get_notification(`${namedWindow.key}-${recipient}`);
+      assert.equal(namedNotice?.body, 'A planned substitution is due');
+      assert.equal(namedNotice.related_id[0], [pitchTeam, pitchMatch[0], 'sub-v1', 'roster-a', 'roster-b'].join('\u001f'));
+      queue.setPrincipal(worker);
+      const namedPush = ok(await queue.reserve_native_push())[0];
+      assert.equal(namedPush?.notification_id, namedNotice.id);
+      assert.deepEqual(namedPush.private_preview, [{ binding: namedWindow.key, payload: attachment.payload }]);
+      ok(await queue.settle_native_push(namedPush.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('PROD named schedule replacement preserves one generic inbox row and an encrypted preview on the capable phone');
+      // The operator starts each half, then never calls into the app or board
+      // for either due window. The timer alone must enqueue both notices.
+      for (const half of [1, 2]) {
+        const start = BigInt(await policyReplica.getTime());
+        const windows = [15, 45].map(seconds => ({
+          key: `pitch-sub-23456789-1234-1234-1234-123456789abc-${half}-${seconds}-self`,
+          due_ms: start + BigInt(seconds * 1000), sealed: [], players: personalPairs,
+        }));
+        assert.deepEqual(ok(await productionRelay({ Schedule: windows })), { Scheduled: 2n });
+        assert.deepEqual(ok(await productionRelay({ Previews: windows.map(row => ({ ...row, sealed: [attachment] })) })),
+          { Scheduled: 2n });
+        for (const [index, window] of windows.entries()) {
+          await policyReplica.advanceTime(index === 0 ? 25_000 : 30_000);
+          for (let i = 0; i < 15; i++) await policyReplica.tick();
+          const push = ok(await queue.reserve_native_push())[0];
+          assert.equal(push?.notification_id, `${window.key}-${recipient}`, 'The server timer enqueues each closed-board window');
+          assert.deepEqual(push.private_preview, [{ binding: window.key, payload: attachment.payload }]);
+          ok(await queue.settle_native_push(push.receipt, 'accepted'));
+        }
+        empty(await queue.reserve_native_push());
+      }
+      report.checks.push('two mock windows in each half reach the inbox and native sender with no open-board producer');
+
+      const outageStart = BigInt(await policyReplica.getTime());
+      const outageDue = { key: namedWindow.key.replace('-300', '-330'), due_ms: outageStart + 5_000n,
+        sealed: [attachment], players: pairs };
+      const cancelledDuringOutage = { ...outageDue, key: outageDue.key.replace('-330', '-350'), due_ms: outageStart + 120_000n };
+      assert.deepEqual(ok(await productionRelay({ Schedule: [outageDue, cancelledDuringOutage] })), { Scheduled: 2n });
+      await pitchAuthority.actor.set_membership_available(false);
+      await policyReplica.advanceTime(16_000);
+      await policyReplica.tick(15);
+      assert.deepEqual(ok(await productionRelay({ Schedule: [] })), { Scheduled: 0n });
+      await policyReplica.advanceTime(65_000);
+      await policyReplica.tick(15);
+      const outageId = `${outageDue.key}-${recipient}`;
+      queue.setPrincipal(member);
+      assert.deepEqual(await queue.get_notification(outageId), []);
+      await pitchAuthority.actor.set_membership_available(true);
+      await policyReplica.advanceTime(12_000);
+      await policyReplica.tick(15);
+      const [recoveredOutageNotice] = await queue.get_notification(outageId);
+      assert.equal(recoveredOutageNotice?.id, outageId, 'A due window remains recoverable after more than a minute without audience authority');
+      queue.setPrincipal(worker);
+      const outagePush = ok(await queue.reserve_native_push())[0];
+      assert.equal(outagePush?.notification_id, outageId);
+      assert.deepEqual(outagePush.private_preview, [{ binding: outageDue.key, payload: attachment.payload }]);
+      ok(await queue.settle_native_push(outagePush.receipt, 'accepted'));
+      await policyReplica.advanceTime(40_000);
+      await policyReplica.tick(15);
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      assert.deepEqual(await queue.get_notification(`${cancelledDuringOutage.key}-${recipient}`), []);
+      report.checks.push('an authority outage over one minute preserves exactly one due notice and a pause still cancels the future window');
+
+      const expiresDuringOutage = { ...outageDue, key: outageDue.key.replace('-330', '-340'),
+        due_ms: BigInt(await policyReplica.getTime()) + 5_000n };
+      assert.deepEqual(ok(await productionRelay({ Schedule: [expiresDuringOutage] })), { Scheduled: 1n });
+      await pitchAuthority.actor.set_membership_available(false);
+      await policyReplica.advanceTime(196_000);
+      await policyReplica.tick(15);
+      await pitchAuthority.actor.set_membership_available(true);
+      await policyReplica.advanceTime(12_000);
+      await policyReplica.tick(15);
+      assert.deepEqual(await queue.get_notification(`${expiresDuringOutage.key}-${recipient}`), []);
+      queue.setPrincipal(worker);
+      empty(await queue.reserve_native_push());
+      report.checks.push('an expired window does not replay when authority returns after the three-minute delivery limit');
+
+
+
+
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(clubAuthority));
+      report.checks.push('PROD pitch replacement and cancellation preserve fresh due rows once; wrong recipients, future and stale windows are excluded');
+
+      queue.setPrincipal(stranger);
+      for (const kind of ['team_rejected', 'guardian_added', 'season_published', 'join_request_declined', 'player_of_match', 'update_reminder']) {
+        const key = `forged-${kind}`;
+        assert.ok('Err' in await queue.fan_out([recipient], clubId, kind, 'Forged alert', key, []), kind);
+        assert.ok('Err' in await queue.enqueue(key, recipient, clubId, kind, 'Forged alert', key), kind);
+      }
+      assert.ok('Err' in await queue.fan_out([recipient], clubId, 'membership', 'Wrong source', 'trusted-membership:forged', []));
+      queue.setPrincipal(clubAuthority);
+      const decisionKey = 'trusted-membership:team-rejected:fixture';
+      const enqueueDecision = () => queue.fan_out([recipient], clubId, 'team_rejected', 'Team request declined', decisionKey, [clubId]);
+      assert.equal(ok(await enqueueDecision()), 1);
+      assert.equal(ok(await enqueueDecision()), 0);
+      assert.equal(ok(await queue.fan_out([recipient], clubId, 'team_rejected', 'Legacy inbox entry', 'legacy-rejected', [clubId])), 1);
+      queue.setPrincipal(worker);
+      const decision = ok(await queue.reserve_native_push())[0];
+      assert.equal(decision.notification_id, `${decisionKey}-${recipient}`);
+      assert.equal(decision.token, 'fixture-android', 'A nonmember decision can reach a native phone only');
+      ok(await queue.settle_native_push(decision.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      queue.setPrincipal(member);
+      ok(await queue.upsert_preferences(recipient, { ...prefs, membership_enabled: false }));
+      queue.setPrincipal(clubAuthority);
+      assert.equal(ok(await queue.fan_out([recipient], clubId, 'guardian_added', 'Guardian access', 'trusted-membership:guardian-fixture', [clubId])), 0);
+      report.checks.push('production policy rejects browser-origin privileged kinds; an exact trusted team decision queues and reserves once for a nonmember on native only; membership opt-out suppresses guardian notice');
+
+      const setupAuthority = (wasmPath, factory) => policyReplica.setupCanister({
+        wasm: readFileSync(wasmPath), idlFactory: factory, sender: governor, controllers: [governor],
+        arg: IDL.encode([IDL.Principal], [governor]),
+      });
+      const club = await setupAuthority(process.env.NATIVE_PUSH_CLUB_WASM, clubIdl);
+      const competition = await setupAuthority(process.env.NATIVE_PUSH_COMPETITION_WASM, competitionIdl);
+      club.actor.setPrincipal(governor);
+      competition.actor.setPrincipal(governor);
+      queue.setPrincipal(governor);
+      ok(await queue.set_club_domain_canister(club.canisterId));
+      ok(await club.actor.set_notification_queue_canister(prod.canisterId));
+      ok(await club.actor.set_competition_authorities([competition.canisterId]));
+      ok(await competition.actor.set_club_domain_canister(club.canisterId));
+      const comp = ok(await competition.actor.create_competition(clubId, 'Fixture competition', 'Fixture season'));
+      ok(await competition.actor.grant_role(member, 'referee', comp.id, []));
+      ok(await competition.actor.grant_role(stranger, 'committee', comp.id, []));
+      assert.equal(await club.actor.read_has_club_membership(member, clubId), false);
+      assert.ok(!(await club.actor.read_broadcast_official_push_access(member, clubId, comp.id, 'forged')));
+      queue.setPrincipal(stranger);
+      ok(await queue.register_device_token('ios', 'fixture-ios', [], []));
+      assert.equal(ok(await competition.actor.queue_competition_broadcast('fixture-broadcast', comp.id, [], 'Reminder', 'Fixture competition alert')), 2n);
+      ok(await competition.actor.remove_competition_role(comp.id, stranger, 'committee', []));
+      queue.setPrincipal(worker);
+      const official = ok(await queue.reserve_native_push())[0];
+      assert.equal(official.user, recipient, 'An official without club membership may receive their authorized broadcast');
+      assert.equal(official.kind, 'competition_broadcast');
+      assert.deepEqual(official.related_id, [comp.id]);
+      ok(await queue.settle_native_push(official.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('three-canister competition broadcast: nonmember official allowed; role removed while queued is denied; ordinary caller cannot assert proof');
+
+      const updatesClub = 'fixture-updates';
+      club.actor.setPrincipal(member);
+      ok(await club.actor.create_club(updatesClub, 'Fixture updates', 'fixture-updates', [], []));
+      queue.setPrincipal(member);
+      ok(await queue.register_device_token('ios', 'fixture-member-ios', [], []));
+      ok(await queue.register_device_version('ios', ['1.2.3'], []));
+      ok(await queue.register_device_version('android', [], ['42']));
+      const queueUpdate = (key, related) => queue.fan_out([recipient], updatesClub, 'update_reminder', 'Please update', key, related);
+      const iosTarget = ['update-reminder\u001fios\u001f1.2.3'];
+      assert.ok('Err' in await queueUpdate('club-admin-update', iosTarget));
+      queue.setPrincipal(governor);
+      assert.equal(ok(await queueUpdate('verified-update', iosTarget)), 1);
+      assert.equal(ok(await queueUpdate('stale-version-update', ['update-reminder\u001fios\u001f1.0'])), 1);
+      assert.equal(ok(await queueUpdate('legacy-update', [])), 1);
+      queue.setPrincipal(worker);
+      const update = ok(await queue.reserve_native_push())[0];
+      assert.equal(update.token, 'fixture-member-ios');
+      assert.equal(update.kind, 'update_reminder');
+      ok(await queue.settle_native_push(update.receipt, 'accepted'));
+      empty(await queue.reserve_native_push());
+      report.checks.push('app-update authorization denies club-only admins; a scoped reminder reaches only the matching iOS version and no Android, web or unscoped legacy device');
+    } finally { await policyReplica.tearDown(); }
+  }
+
   report.passed = true;
 } catch (error) { primaryError = error; }
 finally { await finishRemovalLocalTest({ pic, server, report, primaryError, writeReport: save }); }

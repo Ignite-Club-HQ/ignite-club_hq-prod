@@ -3,6 +3,7 @@ type State =
    albums: vec Album;
    assets: vec Asset;
    capabilities: vec Capability;
+   comment_reactions: opt vec CommentReaction;
    comments: vec Comment;
    galleryChatCards: vec GalleryChatCard;
    governor: principal;
@@ -146,6 +147,11 @@ type Main =
    list_assets: (club_id: text) -> (vec Asset) query;
    list_assets_page: (club_id: text, cursor: opt Cursor, limit: nat) ->
     (Result) query;
+   list_comment_reactions: (comment_id: text) ->
+    (variant {
+       Err: text;
+       Ok: vec CommentReaction;
+     });
    list_comments: (asset_id: text) -> (vec Comment) query;
    list_gallery_chat_cards: (club_id: text, team_id: text) ->
     (vec GalleryChatCard) query;
@@ -264,6 +270,11 @@ type Main =
        Err: text;
        Ok: Asset;
      });
+   set_comment_reaction: (comment_id: text, kind: opt text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    set_gallery_authorities: (club: principal, vault: principal) ->
     (variant {
        Err: text;
@@ -311,6 +322,13 @@ type Configuration =
    receiver: principal;
    rehearsal: bool;
    removal_enabled: bool;
+ };
+type CommentReaction = 
+ record {
+   asset_id: text;
+   comment_id: text;
+   kind: text;
+   user: principal;
  };
 type Comment = 
  record {

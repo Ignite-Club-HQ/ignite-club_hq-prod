@@ -8,7 +8,7 @@ import { batched, groupBy } from "./batching";
 import { isEncryptedThreadBody, threadEncryptionBuild } from "../threadEncryptionMode";
 import type { ChatRecord, ThreadReadMode } from "../threadEncryption";
 import { isAutomaticDevTarget, isAutomaticProdTarget } from "../chatAuthorities";
-import { opencloudEnvironment } from "../opencloudEnvironment";
+import { opencloudEnvironment, prodVetKeyRecoveryEnabled } from "../opencloudEnvironment";
 import { INITIAL_CHAT_SENDER_ROWS } from "@/lib/chatProfileWorkset";
 import type { MessagePage } from "@/lab/bindings/messaging_domain/declarations/messaging_domain.did.js";
 import { capturePrivateProfileSession } from "../privateProfileSession";
@@ -323,7 +323,8 @@ export async function readLiveInboxMessagePreview(ctx: FeatureBackendContext, co
 function formatInboxPreview(ctx: FeatureBackendContext, message: MessagePage["messages"][number], active: () => void) {
   if (!threadEncryptionBuild() || !isEncryptedThreadBody(message.body)) return { message };
   const ref = threadPreviewRef(ctx, message);
-  const mode = opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target)
+  const mode = (opencloudEnvironment() === "opencloud-dev" && isAutomaticDevTarget(ctx.target))
+    || (prodVetKeyRecoveryEnabled() && isAutomaticProdTarget(ctx.target))
     ? "device-preview" : "open";
   rememberVisibleThreadUnlock(ref, async () => {
     active();

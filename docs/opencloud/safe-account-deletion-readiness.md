@@ -6,14 +6,6 @@ Recoverable administrator deletion remains the default. It holds the account Sus
 
 Permanent deletion is **not commissioned** on OpenCloud. This is not resolved by setting `IGNITE_BOUND_DELETION_RELEASE=1`: `deferred_account_operations_clear` also refuses engine admission-only mode or ordinary-member-access mode. The OpenCloud stagers intentionally pin infrastructure removal off. Admission receipts and the 24 member readers/28 receiver admission checks establish ordinary access, not destructive authority, receiver drain or recovery readiness.
 
-## In-app deletion requests
-
-On OpenCloud, Account & Privacy submits the signed-in member’s request to the environment’s existing ICP admin feedback queue. The member supplies a contact email for the outcome and receives a request reference. Repeating submission while a case is open returns the same receipt. A request keeps the account active while the case is reviewed.
-
-The privacy inbox owner reviews **Platform Admin → Manage Feedback** for items labelled **Privacy**, records the reference in the restricted privacy case record and replies using `privacy@igniteclubhq.app`. Keep the request open while any store, club record or erasure step is unresolved. Close the request after verifying the outcome and communicating it to the requester. Closing removes the contact email from the app’s active queue and retains the reference and status for follow-up under the case retention schedule. The existing mailbox remains available for people who cannot sign in. The form does not send an email automatically.
-
-When the updated insights canister and frontend are available in hosted DEV, submit from a synthetic member, retry for the same receipt, and read it again after reload. Confirm an unrelated user cannot read it. With a platform-admin session, verify the request appears in Manage Feedback. Simulate the outcome and close the synthetic case without sending an external email or changing a member’s account. Verify the email disappears from the active queue and the member can read the closed status. This tests intake separately from the permanent-deletion procedure below.
-
 ## Corrections in this follow-up
 
 - Administrator engine erasure refuses before any club membership change when no revision-pinned deletion inventory is available. Both DEV and PROD use the same check, selected by the target's engine kind, not a hardcoded principal.

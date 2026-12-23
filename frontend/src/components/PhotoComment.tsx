@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect, memo } from "react";
+import { useState, useRef, useCallback, useEffect, useMemo, memo } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveAuthBackend } from "@/live/authBackendMode";
-import { deleteMediaComment, listMediaCommentReactions } from "@/features/media/mediaEngagementRepository";
+import { deleteMediaComment, listMediaCommentReactions, setIcpMediaCommentReaction } from "@/features/media/mediaEngagementRepository";
 import { toast } from "sonner";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { BlockUserDialog } from "@/components/BlockUserDialog";
@@ -44,6 +44,8 @@ interface CommentReaction {
   user_id: string;
   reaction_type: string;
 }
+
+const NO_COMMENT_REACTIONS: CommentReaction[] = [];
 
 interface PhotoCommentProps {
   id: string;
@@ -106,14 +108,14 @@ export const PhotoComment = memo(function PhotoComment({
     preventIfGuarded,
   } = useLongPressDismissGuard();
 
-  // The ICP media canister has no reactions-on-comments API, so ICP mode
-  // skips the reactions query and hides the reaction UI entirely.
   const isIcp = resolveAuthBackend() === "icp";
+  const canReact = !isIcp || Boolean(clubId);
+  const reactionQueryKey = useMemo(() => ["comment-reactions", isIcp ? "icp" : "email", clubId ?? null, currentUserId ?? null, id] as const, [isIcp, clubId, currentUserId, id]);
 
-  const { data: reactions = [] } = useQuery({
-    queryKey: ["comment-reactions", id],
-    queryFn: () => listMediaCommentReactions(id),
-    enabled: !isIcp,
+  const { data: reactions = NO_COMMENT_REACTIONS } = useQuery({
+    queryKey: reactionQueryKey,
+    queryFn: () => listMediaCommentReactions(id, supabase, clubId),
+    enabled: canReact,
   });
 
   const isInteracting = showMenu || showReactionPicker || showActionSheet;
@@ -121,8 +123,8 @@ export const PhotoComment = memo(function PhotoComment({
   const writeReactions = useCallback((next: CommentReaction[]) => {
     optimisticReactionsRef.current = next;
     setOptimisticReactions(next);
-    queryClient.setQueryData(["comment-reactions", id], next);
-  }, [id, queryClient]);
+    queryClient.setQueryData(reactionQueryKey, next);
+  }, [reactionQueryKey, queryClient]);
 
   useEffect(() => {
     if (isReactionMutatingRef.current) return;
@@ -131,10 +133,10 @@ export const PhotoComment = memo(function PhotoComment({
 
   const getLatestReactions = useCallback(() => {
     return (
-      queryClient.getQueryData<CommentReaction[]>(["comment-reactions", id]) ??
+      queryClient.getQueryData<CommentReaction[]>(reactionQueryKey) ??
       optimisticReactionsRef.current
     );
-  }, [id, queryClient]);
+  }, [reactionQueryKey, queryClient]);
 
   const reactionMutation = useMutation({
     mutationFn: async ({
@@ -146,6 +148,15 @@ export const PhotoComment = memo(function PhotoComment({
     }) => {
       if (!currentUserId) {
         throw new Error("Not authenticated");
+      }
+
+      if (isIcp) {
+        if (!clubId) throw new Error("Missing club for comment reaction");
+        const removing = existingReaction?.reaction_type === reactionType;
+        await setIcpMediaCommentReaction(clubId, id, removing ? null : reactionType);
+        const reactionId = `${id}:${currentUserId}`;
+        if (removing) return { action: "delete" as const, reactionId };
+        return { action: "update" as const, reaction: { id: reactionId, user_id: currentUserId, reaction_type: reactionType } };
       }
 
       if (existingReaction) {
@@ -211,7 +222,7 @@ export const PhotoComment = memo(function PhotoComment({
     },
     onMutate: async ({ reactionType, existingReaction }) => {
       isReactionMutatingRef.current = true;
-      await queryClient.cancelQueries({ queryKey: ["comment-reactions", id] });
+      await queryClient.cancelQueries({ queryKey: reactionQueryKey });
 
       const previousReactions = getLatestReactions();
 
@@ -260,7 +271,7 @@ export const PhotoComment = memo(function PhotoComment({
       ]);
     },
     onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["comment-reactions", id] });
+      await queryClient.invalidateQueries({ queryKey: reactionQueryKey });
       isReactionMutatingRef.current = false;
     },
   });
@@ -529,7 +540,7 @@ export const PhotoComment = memo(function PhotoComment({
                 </span>
               )}
             </p>
-            {!isIcp && (
+            {canReact && (
               <MessageReactionsPopover
                 reactions={optimisticReactions}
                 currentUserId={currentUserId}
@@ -551,7 +562,7 @@ export const PhotoComment = memo(function PhotoComment({
               />
             )}
           </div>
-          {!isIcp && (
+          {canReact && (
             <CommentReactionsDisplay
               reactions={optimisticReactions}
               currentUserId={currentUserId}

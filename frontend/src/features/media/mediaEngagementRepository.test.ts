@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "@/integrations/supabase/types";
-import { createMediaComment, deleteMediaComment, listMediaCommentReactions, removeMediaReaction, replaceMediaReaction } from "./mediaEngagementRepository";
+import { createMediaComment, deleteMediaComment, listMediaCommentReactions, removeMediaReaction, replaceMediaReaction, setIcpMediaCommentReaction } from "./mediaEngagementRepository";
 
 const mediaMocks = vi.hoisted(() => ({
   backend: (process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase") as "supabase" | "icp",
@@ -10,6 +10,8 @@ const mediaMocks = vi.hoisted(() => ({
   removeReaction: vi.fn(),
   addComment: vi.fn(),
   deleteComment: vi.fn(),
+  listCommentReactions: vi.fn(),
+  setCommentReaction: vi.fn(),
 }));
 
 const supabaseMode = process.env.IGNITE_TEST_BACKEND_MODE !== "icp";
@@ -29,6 +31,8 @@ vi.mock("@/live/features/media", () => ({
   removeLiveReaction: (...args: unknown[]) => mediaMocks.removeReaction(...args),
   addLiveComment: (...args: unknown[]) => mediaMocks.addComment(...args),
   deleteLiveComment: (...args: unknown[]) => mediaMocks.deleteComment(...args),
+  listLiveCommentReactions: (...args: unknown[]) => mediaMocks.listCommentReactions(...args),
+  setLiveCommentReaction: (...args: unknown[]) => mediaMocks.setCommentReaction(...args),
 }));
 
 type Client = SupabaseClient<Database>;
@@ -201,9 +205,20 @@ describe.runIf(!supabaseMode)("Media engagement repository — ICP", () => {
     expect(calls).toEqual([]);
   });
 
-  it("returns no comment reactions in ICP mode without touching Supabase", async () => {
+  it("reads and updates comment reactions through ICP without touching Supabase", async () => {
     const { client, calls } = scriptedClient({});
-    await expect(listMediaCommentReactions("comment-a", client)).resolves.toEqual([]);
+    mediaMocks.listCommentReactions.mockResolvedValueOnce([{ user: icpContext.identity.getPrincipal(), kind: "like" }]);
+    await expect(listMediaCommentReactions("comment-a", client, "club-a")).resolves.toEqual([
+      { id: "comment-a:principal-a", user_id: "principal-a", reaction_type: "like" },
+    ]);
+    expect(mediaMocks.listCommentReactions).toHaveBeenCalledWith(icpContext, "comment-a");
+    await setIcpMediaCommentReaction("club-a", "comment-a", "like");
+    await setIcpMediaCommentReaction("club-a", "comment-a", null);
+    expect(mediaMocks.setCommentReaction).toHaveBeenCalledWith(icpContext, "comment-a", "like");
+    expect(mediaMocks.setCommentReaction).toHaveBeenCalledWith(icpContext, "comment-a", null);
+    const denied = new Error("Comment access denied");
+    mediaMocks.listCommentReactions.mockRejectedValueOnce(denied);
+    await expect(listMediaCommentReactions("comment-a", client, "club-a")).rejects.toBe(denied);
     expect(calls).toEqual([]);
   });
 
