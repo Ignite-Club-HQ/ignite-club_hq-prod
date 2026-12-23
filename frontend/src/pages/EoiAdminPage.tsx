@@ -208,13 +208,13 @@ function SupabaseEoiAdminPage() {
     if (!club || exporting || clearNote.isPending) return;
     setExporting(true);
     try {
-      // An open tab may still have notes another club admin has since removed.
+      // Fetch current registrations before exporting.
       const rows = isIcp ? filterSubmissions((await refetch({ throwOnError: true })).data ?? []) : filtered;
       if (!rows.length) {
         toast.info("Nothing to export");
         return;
       }
-      exportEoisCSV(rows, seasonNameById, club.name);
+      exportEoisCSV(rows, seasonNameById, club.name, { includeLegacyNotes: !isIcp });
       toast.success(`Exported ${rows.length} row${rows.length === 1 ? "" : "s"}`);
     } catch {
       toast.error("Could not load current submissions for export. Try again.");

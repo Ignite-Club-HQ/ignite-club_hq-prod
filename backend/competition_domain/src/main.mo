@@ -154,6 +154,13 @@ persistent actor class Main(governorInit : Principal) = this {
 
   func eoiClip(t : Text, max : Nat) : Text { if (t.size() > max) "" else t };
 
+  func isEoiWeekday(day : Text) : Bool {
+    switch (day) {
+      case ("mon" or "tue" or "wed" or "thu" or "fri" or "sat" or "sun") true;
+      case (_) false;
+    }
+  };
+
   // Public (anonymous allowed) expression-of-interest submission — parity
   // with the Supabase anon insert on eoi_submissions. Size-capped and
   // capped per season to bound spam; club/season existence is checked by
@@ -171,7 +178,9 @@ persistent actor class Main(governorInit : Principal) = this {
     let pe = eoiClip(parent_email.trim(#char ' ').toLower(), 200);
     let pl = eoiClip(player_name.trim(#char ' '), 120);
     if (club_id == "" or season_id == "" or pn == "" or pl == "" or not pe.contains(#char '@')) return #Err("Missing required fields");
-    if (training_days.size() > 7 or game_days.size() > 7) return #Err("Invalid days");
+    if (training_days.size() > 7 or game_days.size() > 7 or not training_days.all(isEoiWeekday) or not game_days.all(isEoiWeekday)) return #Err("Invalid days");
+    // Keep the Candid argument for cached clients. Public registrations no longer store it.
+    ignore notes;
     let authority = clubDomainCanister ?? return #Err("EOI authority not configured");
     let club : actor { can_accept_public_eoi : shared (Text, Text) -> async Bool } = actor(authority.toText());
     if (not (await club.can_accept_public_eoi(club_id, season_id)) or isFenced(club_id)) return #Err("EOI form is not accepting registrations");
@@ -194,7 +203,7 @@ persistent actor class Main(governorInit : Principal) = this {
       player_name = pl; player_dob = small(player_dob); player_gender = small(player_gender);
       age_group = null; preferred_position = small(preferred_position); preferred_teammates = small(preferred_teammates);
       skill_level; returning_player = false; game_days; training_days;
-      extra_notes = null; notes = small(notes); child_id = null; assigned_team_id = null;
+      extra_notes = null; notes = null; child_id = null; assigned_team_id = null;
       invite_sent_count = 0; invite_sent_at_ms = null;
       submitted_at_ms = now; created_at_ms = now; updated_at_ms = now;
       allocated_at_ms = null; confirmed_at_ms = null; registered_at_ms = null; withdrawn_at_ms = null;

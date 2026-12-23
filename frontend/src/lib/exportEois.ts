@@ -13,6 +13,7 @@ export function exportEoisCSV(
   rows: EoiSubmission[],
   seasonNameById: Map<string, string>,
   clubName: string,
+  { includeLegacyNotes = false } = {},
 ) {
   const header = [
     "Player",
@@ -32,7 +33,7 @@ export function exportEoisCSV(
     "Game days",
     "Source",
     "Submitted",
-    "Notes",
+    ...(includeLegacyNotes ? ["Notes"] : []),
   ].join(",");
 
   const lines = rows.map((r) =>
@@ -54,7 +55,7 @@ export function exportEoisCSV(
       (r.game_days ?? []).join("; "),
       r.source,
       r.submitted_at ? format(new Date(r.submitted_at), "yyyy-MM-dd HH:mm") : "",
-      r.notes ?? "",
+      ...(includeLegacyNotes ? [r.notes ?? ""] : []),
     ]
       .map(csvEscape)
       .join(","),
