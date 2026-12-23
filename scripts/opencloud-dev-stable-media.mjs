@@ -6,21 +6,29 @@ import { identityFromPem } from './prod-connection-check.mjs';
 
 const root = new URL('../', import.meta.url);
 const load = file => JSON.parse(readFileSync(new URL(file, root)));
-const canisterId = 'glatt-niaaa-aaac5-aadvq-cai';
+const canisterIds = new Map([
+  ['g1', 'glatt-niaaa-aaac5-aadvq-cai'],
+  ['g2', 'fsqsj-haaaa-aaac5-aad4a-cai'],
+]);
 
-export function target(config, peer, branch) {
+export function target(config, peer, branch, group) {
+  const canisterId = canisterIds.get(group);
+  if (!canisterId) throw Error('Choose DEV group g1 or g2');
   const rows = guard({ config, peer, branch });
-  const store = rows.find(row => row.scope === 'g1' && row.service === 'media_blob_store');
+  const store = rows.find(row => row.scope === group && row.service === 'media_blob_store');
   if (store?.id !== canisterId || config.apiHost !== `https://${config.operatorId}.icp.net`) {
-    throw Error('Unexpected DEV Group 1 store or engine host');
+    throw Error('Unexpected DEV media store or engine host');
   }
   return store.id;
 }
 
-export async function switchStorage(store, apply) {
+export async function switchStorage(store, apply, group) {
   const [before, status] = await Promise.all([store.get_usage(), store.stable_storage_status()]);
   if (!apply || status.enabled) return { usage: before, status };
 
+  if (group === 'g2' && (before.total_bytes !== 0n || status.legacy_count !== 0n || status.indexed_count !== 0n)) {
+    throw Error('DEV Group 2 must be empty before enabling stable storage');
+  }
   if (status.legacy_count > 100n) throw Error('DEV store has more than 100 legacy files');
   let copiedBytes = 0n;
   for (let remaining = status.legacy_count; remaining > 0n; remaining--) {
@@ -44,10 +52,10 @@ export async function switchStorage(store, apply) {
 }
 
 async function main() {
-  const [mode, ...extra] = process.argv.slice(2);
-  if (extra.length || !['check', 'migrate'].includes(mode)) throw Error('Choose check or migrate');
+  const [mode, group, ...extra] = process.argv.slice(2);
+  if (extra.length || !['check', 'migrate'].includes(mode)) throw Error('Choose check or migrate, then g1 or g2');
   const config = load('deploy/opencloud/dev.json');
-  const id = target(config, load('deploy/opencloud/prod.json'), process.env.GITHUB_REF_NAME);
+  const id = target(config, load('deploy/opencloud/prod.json'), process.env.GITHUB_REF_NAME, group);
   const require = createRequire(new URL('frontend/package.json', root));
   const { Actor, HttpAgent } = require('@icp-sdk/core/agent');
   let identity;
@@ -67,8 +75,8 @@ async function main() {
     migrate_legacy_blob: i.Func([], [i.Variant({ Ok: i.Record({ remaining: i.Nat, copied_bytes: i.Nat }), Err: i.Text })], []),
     enable_stable_media_storage: i.Func([], [i.Variant({ Ok: i.Null, Err: i.Text })], []),
   }), { agent, canisterId: id });
-  const state = await switchStorage(store, mode === 'migrate');
-  console.log(`DEV Group 1 ${id} ${JSON.stringify(state, (_, value) => typeof value === 'bigint' ? value.toString() : value)}`);
+  const state = await switchStorage(store, mode === 'migrate', group);
+  console.log(`DEV ${group} ${id} ${JSON.stringify(state, (_, value) => typeof value === 'bigint' ? value.toString() : value)}`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
