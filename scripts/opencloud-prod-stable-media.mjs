@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { identityFromPem } from './prod-connection-check.mjs';
 
-async function switchStorage(store, group, apply) {
+async function switchStorage(store, group, apply, drain = false) {
+  if (drain && (!apply || group !== 'g1')) throw Error('Only a PROD Group 1 migration can drain pending uploads');
   async function read() {
     const [usage, status] = await Promise.all([store.get_usage(), store.stable_storage_status()]);
     return { usage, status };
@@ -15,6 +16,16 @@ async function switchStorage(store, group, apply) {
     throw Error('PROD Group 2 must be empty for direct enable');
   }
   if (before.status.legacy_count > 100n) throw Error('Unexpected PROD legacy inventory');
+
+  if (drain) {
+    const pending = await store.read_pending_uploads();
+    if (!('Ok' in pending)) throw Error(`Drain refused: ${pending.Err}`);
+    for (const upload of pending.Ok) {
+      const result = await store.abort_upload(upload.id);
+      if (!('Ok' in result)) throw Error(`Drain paused: ${result.Err}`);
+    }
+    console.log(`Cancelled ${pending.Ok.length} unfinished PROD Group 1 uploads`);
+  }
 
   let copiedBytes = 0n;
   for (let remaining = before.status.legacy_count; remaining > 0n; remaining--) {
@@ -45,8 +56,9 @@ const config = load('prod');
 const dev = load('dev');
 const targets = new Map([['g1', 'eopy4-4aaaa-aaac5-aaefq-cai'], ['g2', 'hx7zg-wiaaa-aaac5-aaema-cai']]);
 const [mode, group] = process.argv.slice(2);
-if (!['check', 'migrate'].includes(mode) || !targets.has(group) || process.env.GITHUB_REF_NAME !== 'prod') {
-  throw Error('Select a known PROD group and check or migrate on the prod branch');
+if (!['check', 'migrate', 'drain-migrate'].includes(mode) || !targets.has(group) ||
+    (mode === 'drain-migrate' && group !== 'g1') || process.env.GITHUB_REF_NAME !== 'prod') {
+  throw Error('Select a PROD media operation on the prod branch. Drain is only for Group 1.');
 }
 const id = targets.get(group);
 if (config.environment !== 'opencloud-prod' || config.applicationKey !== 'ignite_prod_v2' ||
@@ -59,7 +71,7 @@ if (config.environment !== 'opencloud-prod' || config.applicationKey !== 'ignite
 const require = createRequire(new URL('frontend/package.json', root));
 const { Actor, HttpAgent } = require('@icp-sdk/core/agent');
 let identity;
-if (mode === 'migrate') {
+if (mode !== 'check') {
   const { Ed25519KeyIdentity } = require('@icp-sdk/core/identity');
   const { Secp256k1KeyIdentity } = require('@icp-sdk/core/identity/secp256k1');
   identity = identityFromPem(readFileSync(process.env.GOVERNOR_PEM_FILE, 'utf8'), { Ed25519KeyIdentity, Secp256k1KeyIdentity });
@@ -71,14 +83,18 @@ const agent = HttpAgent.createSync({
 const store = Actor.createActor(({ IDL: i }) => i.Service({
   get_usage: i.Func([], [i.Record({ total_bytes: i.Nat64, capacity_limit_bytes: i.Nat64 })], ['query']),
   stable_storage_status: i.Func([], [i.Record({ enabled: i.Bool, legacy_count: i.Nat, indexed_count: i.Nat })], ['query']),
+  read_pending_uploads: i.Func([], [i.Variant({
+    Ok: i.Vec(i.Record({ id: i.Text })), Err: i.Text,
+  })], []),
+  abort_upload: i.Func([i.Text], [i.Variant({ Ok: i.Null, Err: i.Text })], []),
   migrate_legacy_blob: i.Func([], [i.Variant({ Ok: i.Record({ remaining: i.Nat, copied_bytes: i.Nat }), Err: i.Text })], []),
   enable_stable_media_storage: i.Func([], [i.Variant({ Ok: i.Null, Err: i.Text })], []),
 }), { agent, canisterId: id });
 try {
-  const report = await switchStorage(store, group, mode === 'migrate');
+  const report = await switchStorage(store, group, mode !== 'check', mode === 'drain-migrate');
   console.log(`OpenCloud PROD ${group} ${id} ${JSON.stringify(report, (_, v) => typeof v === 'bigint' ? v.toString() : v)}`);
 } catch (error) {
-  if (error.message.startsWith('Copy paused:') || error.message.startsWith('Switch refused:')) {
+  if (error.message.startsWith('Copy paused:') || error.message.startsWith('Switch refused:') || error.message.startsWith('Drain ')) {
     console.error(error.message);
   }
   console.error('PROD media operation stopped. Check the live counts before another write.');
