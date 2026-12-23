@@ -51,6 +51,16 @@ describe("acceptIcpInviteAndWelcome", () => {
     expect(mocks.calls).toEqual(["accepted"]);
   });
 
+  it("sends the NZ notice version with the accepted invitation", async () => {
+    await acceptIcpInviteAndWelcome("invite-nz", "2026-12-23");
+
+    expect(mocks.acceptPendingLiveInvite).toHaveBeenCalledWith(
+      { identity: {}, target: {} },
+      "invite-nz",
+      "2026-12-23",
+    );
+  });
+
   it("keeps the accepted invite successful when Edge Function delivery fails", async () => {
     const logError = vi.spyOn(console, "error").mockImplementation(() => undefined);
     mocks.invoke.mockRejectedValueOnce(new Error("mail service unavailable"));

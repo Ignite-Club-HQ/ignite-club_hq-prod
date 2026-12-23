@@ -340,6 +340,11 @@ export interface Main {
     { 'Ok' : PendingInvite } |
       { 'Err' : string }
   >,
+  'accept_pending_invite_with_nz_notice' : ActorMethod<
+    [string, string],
+    { 'Ok' : PendingInvite } |
+      { 'Err' : string }
+  >,
   'accept_team_invite' : ActorMethod<
     [string],
     { 'Ok' : TeamInvite } |
@@ -353,6 +358,11 @@ export interface Main {
   'acknowledge_directory_membership_source' : ActorMethod<
     [Binding, bigint],
     { 'Ok' : null } |
+      { 'Err' : string }
+  >,
+  'acknowledge_nz_junior_notice' : ActorMethod<
+    [string, string],
+    { 'Ok' : [] | [NzNotice] } |
       { 'Err' : string }
   >,
   'acknowledge_retained_media' : ActorMethod<
@@ -844,6 +854,7 @@ export interface Main {
     { 'Ok' : [] | [string] } |
       { 'Err' : string }
   >,
+  'get_nz_invite_notice' : ActorMethod<[string], [] | [NzNotice]>,
   'get_parent_invite' : ActorMethod<
     [string],
     { 'Ok' : ParentInvite } |
@@ -1881,6 +1892,16 @@ export interface Main {
       } |
       { 'Err' : string }
   >,
+  'read_nz_junior_notice' : ActorMethod<
+    [string],
+    { 'Ok' : [] | [NzNotice] } |
+      { 'Err' : string }
+  >,
+  'read_nz_notice_receipt' : ActorMethod<
+    [string, string, string],
+    { 'Ok' : [] | [NzNoticeProof] } |
+      { 'Err' : string }
+  >,
   'read_pitch_notice_audience' : ActorMethod<
     [Principal, string, string, [] | [string], Array<string>],
     { 'Ok' : Array<string> } |
@@ -2707,6 +2728,15 @@ export interface NewsPost {
   'club_id' : string,
   'attachments' : Array<NewsAttachment>,
   'target_competition_id' : [] | [string],
+}
+export interface NzNotice {
+  'version' : string,
+  'proof' : [] | [NzNoticeProof],
+  'club_name' : string,
+}
+export interface NzNoticeProof {
+  'acknowledged_at_ms' : bigint,
+  'version' : string,
 }
 export interface Object {
   'club' : string,

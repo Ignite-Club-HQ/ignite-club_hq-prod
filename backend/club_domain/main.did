@@ -536,6 +536,17 @@ type Object =
    revision: nat;
    store: principal;
  };
+type NzNoticeProof =
+ record {
+   acknowledged_at_ms: nat64;
+   version: text;
+ };
+type NzNotice =
+ record {
+   club_name: text;
+   proof: opt NzNoticeProof;
+   version: text;
+ };
 type NewsPost =
  record {
    attachments: vec NewsAttachment;
@@ -597,6 +608,11 @@ type Main =
        Err: text;
        Ok: PendingInvite;
      });
+   accept_pending_invite_with_nz_notice: (id: text, notice_version: text) ->
+    (variant {
+       Err: text;
+       Ok: PendingInvite;
+     });
    accept_team_invite: (id: text) -> (variant {
                                         Err: text;
                                         Ok: TeamInvite;
@@ -611,6 +627,11 @@ type Main =
                Err: text;
                Ok;
              });
+   acknowledge_nz_junior_notice: (child_id: text, version: text) ->
+    (variant {
+       Err: text;
+       Ok: opt NzNotice;
+     });
    acknowledge_retained_media: (token: text) -> (variant {
                                                    Err: text;
                                                    Ok;
@@ -1083,6 +1104,7 @@ type Main =
                                      Err: text;
                                      Ok: opt text;
                                    }) query;
+   get_nz_invite_notice: (id: text) -> (opt NzNotice) query;
    get_parent_invite: (token: text) ->
     (variant {
        Err: text;
@@ -2126,6 +2148,16 @@ type Main =
              clubs: vec text;
              next: opt text;
            };
+     });
+   read_nz_junior_notice: (child_id: text) ->
+    (variant {
+       Err: text;
+       Ok: opt NzNotice;
+     });
+   read_nz_notice_receipt: (club_id: text, kind: text, id: text) ->
+    (variant {
+       Err: text;
+       Ok: opt NzNoticeProof;
      });
    read_pitch_notice_audience: (subject: principal, club: text, board:
     text, event_id: opt text, users: vec text) ->

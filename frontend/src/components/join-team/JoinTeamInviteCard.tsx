@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
+import { NzPrivacyNotice, type NzPrivacyNoticeData } from "@/components/NzPrivacyNotice";
 import { InviteAppPrompt } from "./InviteAppPrompt";
 
 export function JoinTeamInviteCard({
@@ -24,6 +25,7 @@ export function JoinTeamInviteCard({
   addedClubName,
   roleLabel,
   showJuniorPrivacy = false,
+  nzPrivacyNotice,
   inviterName,
   appPromptPath,
   joinButtonDisabled,
@@ -50,6 +52,7 @@ export function JoinTeamInviteCard({
   addedClubName?: string | null;
   roleLabel: string;
   showJuniorPrivacy?: boolean;
+  nzPrivacyNotice?: NzPrivacyNoticeData | null;
   /** Shown only when the invitation preview supplies it. */
   inviterName?: string | null;
   /** The invitation's own address; set when opened outside the Ignite app. */
@@ -135,6 +138,7 @@ export function JoinTeamInviteCard({
         )}
 
         {showJuniorPrivacy && <JuniorPrivacyNotice />}
+        {nzPrivacyNotice && <NzPrivacyNotice notice={nzPrivacyNotice} kind="invite" />}
 
         {!isSignedIn && appPromptPath && <InviteAppPrompt path={appPromptPath} />}
 

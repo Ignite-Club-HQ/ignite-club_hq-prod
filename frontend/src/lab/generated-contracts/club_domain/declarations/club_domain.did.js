@@ -71,6 +71,15 @@ export const idlFactory = ({ IDL }) => {
     'identity' : IDL.Principal,
     'router' : IDL.Principal,
   });
+  const NzNoticeProof = IDL.Record({
+    'acknowledged_at_ms' : IDL.Nat64,
+    'version' : IDL.Text,
+  });
+  const NzNotice = IDL.Record({
+    'version' : IDL.Text,
+    'proof' : IDL.Opt(NzNoticeProof),
+    'club_name' : IDL.Text,
+  });
   const Request = IDL.Record({
     'inventory_digest' : IDL.Vec(IDL.Nat8),
     'generation' : IDL.Nat64,
@@ -830,6 +839,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : PendingInvite, 'Err' : IDL.Text })],
         [],
       ),
+    'accept_pending_invite_with_nz_notice' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : PendingInvite, 'Err' : IDL.Text })],
+        [],
+      ),
     'accept_team_invite' : IDL.Func(
         [IDL.Text],
         [IDL.Variant({ 'Ok' : TeamInvite, 'Err' : IDL.Text })],
@@ -843,6 +857,11 @@ export const idlFactory = ({ IDL }) => {
     'acknowledge_directory_membership_source' : IDL.Func(
         [Binding, IDL.Nat],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
+    'acknowledge_nz_junior_notice' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Opt(NzNotice), 'Err' : IDL.Text })],
         [],
       ),
     'acknowledge_retained_media' : IDL.Func(
@@ -1425,6 +1444,11 @@ export const idlFactory = ({ IDL }) => {
     'get_my_theme_preference' : IDL.Func(
         [],
         [IDL.Variant({ 'Ok' : IDL.Opt(IDL.Text), 'Err' : IDL.Text })],
+        ['query'],
+      ),
+    'get_nz_invite_notice' : IDL.Func(
+        [IDL.Text],
+        [IDL.Opt(NzNotice)],
         ['query'],
       ),
     'get_parent_invite' : IDL.Func(
@@ -2747,6 +2771,16 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'read_nz_junior_notice' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Opt(NzNotice), 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_nz_notice_receipt' : IDL.Func(
+        [IDL.Text, IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Opt(NzNoticeProof), 'Err' : IDL.Text })],
         [],
       ),
     'read_pitch_notice_audience' : IDL.Func(
