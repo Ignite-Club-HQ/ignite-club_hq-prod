@@ -19,6 +19,8 @@ vi.mock("@/live/authBackendMode", () => ({ resolveAuthBackend: () => mocks.mode 
 vi.mock("sonner", () => ({ toast: { success: mocks.success, error: mocks.error } }));
 
 import { ReportMessageDialog } from "./ReportMessageDialog";
+import { ReportCommentDialog } from "../ReportCommentDialog";
+import { ReportPhotoDialog } from "../ReportPhotoDialog";
 
 function renderDialog(onClose = vi.fn()) {
   const rendered = render(<ReportMessageDialog isOpen onClose={onClose} messageId="message-42" messageType="team" />);
@@ -101,11 +103,18 @@ describe.runIf(mocks.mode === "supabase")("ReportMessageDialog characterization 
 });
 
 describe.runIf(mocks.mode === "icp")("ReportMessageDialog ICP boundary", () => {
-  it("does not expose the Supabase report form or call its Edge Function", () => {
-    const onClose = vi.fn();
-    const { container } = renderDialog(onClose);
-    expect(container).toBeEmptyDOMElement();
+  it.each([
+    { subject: "message", renderReport: () => renderDialog() },
+    { subject: "comment", renderReport: () => render(<ReportCommentDialog isOpen onClose={vi.fn()} commentId="private-comment-id" />) },
+    { subject: "photo", renderReport: () => render(<ReportPhotoDialog isOpen onClose={vi.fn()} photoId="private-photo-id" />) },
+  ])("offers email to the monitored mailbox for a $subject without including private data", ({ subject, renderReport }) => {
+    renderReport();
+    expect(screen.getByRole("link", { name: "Email safety report" })).toHaveAttribute(
+      "href", `mailto:privacy@igniteclubhq.app?subject=Safety%20report%3A%20${subject}`,
+    );
+    expect(screen.getByRole("button", { name: "Save in-app report" })).toBeInTheDocument();
+    expect(screen.queryByText(/within 24 hours/i)).not.toBeInTheDocument();
     expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(onClose).not.toHaveBeenCalled();
+    expect(mocks.getSession).not.toHaveBeenCalled();
   });
 });

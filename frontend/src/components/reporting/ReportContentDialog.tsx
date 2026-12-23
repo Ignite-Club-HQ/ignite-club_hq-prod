@@ -16,6 +16,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { resolveAuthBackend } from "@/live/authBackendMode";
 
+const SAFETY_REPORT_EMAIL = "privacy@igniteclubhq.app";
+
 export interface ReportReason {
   value: string;
   label: string;
@@ -104,7 +106,7 @@ export function ReportContentDialog({
             await submitLiveContentReport(ctx, subjectKind, subjectId, conversationId ?? null, reasonLabel, details);
           },
         }, conversationId ? writeOnce({ conversationId }) : subjectKind === "photo" ? writeOnce({ photoId: subjectId }) : { shared: "app" });
-        toast.success("Report submitted successfully. Our team will review it.");
+        toast.success(`Report saved in-app. To contact Ignite, email ${SAFETY_REPORT_EMAIL}.`);
         handleClose();
         return;
       }
@@ -144,6 +146,20 @@ export function ReportContentDialog({
         </ResponsiveDialogHeader>
 
         <div className="space-y-4 py-2 px-4">
+          {isIcp && (
+            <div className="space-y-2 text-sm">
+              <Button asChild className="w-full">
+                <a href={`mailto:${SAFETY_REPORT_EMAIL}?subject=${encodeURIComponent(`Safety report: ${subject.toLowerCase()}`)}`}>
+                  Email safety report
+                </a>
+              </Button>
+              <p>
+                Send your report to {SAFETY_REPORT_EMAIL}. Briefly describe what happened and where.
+                Leave private messages, photos and other sensitive material out of the initial email.
+              </p>
+              <p className="text-muted-foreground">You can also save the report in-app.</p>
+            </div>
+          )}
           <div className="space-y-3">
             <Label className="text-sm font-medium">{question}</Label>
             <RadioGroup value={reason} onValueChange={setReason} className="space-y-2">
@@ -180,7 +196,7 @@ export function ReportContentDialog({
 
         <ResponsiveDialogFooter className="flex-col gap-2 px-4 pb-4">
           <Button
-            variant="destructive"
+            variant={isIcp ? "outline" : "destructive"}
             onClick={handleSubmit}
             disabled={!reason || submitting}
             className="w-full"
@@ -193,7 +209,7 @@ export function ReportContentDialog({
             ) : (
               <>
                 <Flag className="h-4 w-4" />
-                Submit Report
+                {isIcp ? "Save in-app report" : "Submit Report"}
               </>
             )}
           </Button>
