@@ -45,7 +45,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 vi.mock("@/components/SecureImage", () => ({
-  SecureImage: ({ src }: { src: string }) => <img src={src} alt="" />,
+  SecureImage: ({ src, alt }: { src: string; alt?: string }) => <img src={src} alt={alt ?? ""} />,
 }));
 
 vi.mock("@/lib/imageCompression", () => ({ compressImage: mocks.compress }));
@@ -214,7 +214,7 @@ describe("Club News composer editing", () => {
     setup(null);
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "New post" } });
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    fireEvent.click(screen.getByRole("button", { name: /Audience Whole club Change/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Audience\s*Whole club\s*Change/ }));
     expect(screen.queryByRole("button", { name: "Mini league" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Whole club" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Selected teams" })).toBeInTheDocument();
@@ -226,12 +226,12 @@ describe("Club News composer editing", () => {
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Training update" } });
     fireEvent.change(screen.getByLabelText("Article"), { target: { value: "Bring gloves." } });
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
-    fireEvent.click(screen.getByRole("button", { name: /Audience Whole club Change/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Audience\s*Whole club\s*Change/ }));
     fireEvent.click(screen.getByRole("button", { name: "Selected teams" }));
     expect(screen.getByRole("button", { name: "Apply audience" })).toBeDisabled();
     fireEvent.click(screen.getByRole("checkbox", { name: "U12 Lions" }));
     fireEvent.click(screen.getByRole("button", { name: "Apply audience" }));
-    expect(screen.getByRole("button", { name: /Audience U12 Lions Change/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Audience\s*U12 Lions\s*Change/ })).toBeInTheDocument();
     expect(screen.getByLabelText("Post preview")).toHaveTextContent("Bring gloves.");
     fireEvent.click(screen.getByRole("button", { name: "Publish" }));
     expect(await screen.findByText("News published")).toBeInTheDocument();
