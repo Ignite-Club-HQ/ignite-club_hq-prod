@@ -40,6 +40,7 @@ export default function PublicEoiFormPage() {
 
 function SupabasePublicEoiFormPage() {
   const { clubSlug, seasonSlug } = useParams<{ clubSlug: string; seasonSlug: string }>();
+  const isIcp = isFeatureRoutedToIcp("membership");
 
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<EoiConfig | null>(null);
@@ -128,7 +129,7 @@ function SupabasePublicEoiFormPage() {
     }
 
     setSubmitting(true);
-    if (isFeatureRoutedToIcp("membership")) {
+    if (isIcp) {
       try {
         const isEmbed = typeof window !== "undefined" && window.parent !== window;
         await submitIcpPublicEoi(config.icpTarget, {
@@ -143,9 +144,8 @@ function SupabasePublicEoiFormPage() {
           preferred_teammates: preferredTeammates.trim() || null,
           preferred_position: preferredPosition.trim() || null,
           skill_level: skillLevel,
-          training_days: trainingDays,
-          game_days: gameDays,
-          notes: notes.trim() || null,
+          training_days: config.ask_availability ? trainingDays : [],
+          game_days: config.ask_availability ? gameDays : [],
           source: isEmbed ? "embed" : "website",
         });
       } catch (err) {
@@ -492,10 +492,11 @@ function SupabasePublicEoiFormPage() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Availability</CardTitle>
+                {isIcp && <CardDescription>Select the days the player can attend, if known.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
-                <div>
-                  <p className="text-sm font-medium mb-2">Training days</p>
+                <fieldset>
+                  <legend className="text-sm font-medium mb-2">Training days</legend>
                   <div className="grid grid-cols-4 gap-2">
                     {WEEKDAYS.map((d) => (
                       <label
@@ -503,6 +504,7 @@ function SupabasePublicEoiFormPage() {
                         className="flex items-center gap-1.5 text-sm cursor-pointer"
                       >
                         <Checkbox
+                          aria-label={d.label}
                           checked={trainingDays.includes(d.value)}
                           onCheckedChange={() =>
                             toggleDay(trainingDays, setTrainingDays, d.value)
@@ -512,9 +514,9 @@ function SupabasePublicEoiFormPage() {
                       </label>
                     ))}
                   </div>
-                </div>
-                <div>
-                  <p className="text-sm font-medium mb-2">Game days</p>
+                </fieldset>
+                <fieldset>
+                  <legend className="text-sm font-medium mb-2">Game days</legend>
                   <div className="grid grid-cols-4 gap-2">
                     {WEEKDAYS.map((d) => (
                       <label
@@ -522,6 +524,7 @@ function SupabasePublicEoiFormPage() {
                         className="flex items-center gap-1.5 text-sm cursor-pointer"
                       >
                         <Checkbox
+                          aria-label={d.label}
                           checked={gameDays.includes(d.value)}
                           onCheckedChange={() => toggleDay(gameDays, setGameDays, d.value)}
                         />
@@ -529,26 +532,28 @@ function SupabasePublicEoiFormPage() {
                       </label>
                     ))}
                   </div>
-                </div>
+                </fieldset>
               </CardContent>
             </Card>
           )}
 
-          <Card>
-            <CardContent className="p-4">
-              <Label htmlFor="notes">Scheduling notes (optional)</Label>
-              <Textarea
-                id="notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="For example, days you’re unavailable"
-                aria-describedby="notes-help"
-                maxLength={1000}
-                className="mt-1"
-              />
-              <p id="notes-help" className="mt-1 text-sm text-muted-foreground">Please leave out medical or health information.</p>
-            </CardContent>
-          </Card>
+          {!isIcp && (
+            <Card>
+              <CardContent className="p-4">
+                <Label htmlFor="notes">Scheduling notes (optional)</Label>
+                <Textarea
+                  id="notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="For example, days you’re unavailable"
+                  aria-describedby="notes-help"
+                  maxLength={1000}
+                  className="mt-1"
+                />
+                <p id="notes-help" className="mt-1 text-sm text-muted-foreground">Please leave out medical or health information.</p>
+              </CardContent>
+            </Card>
+          )}
 
           <Button type="submit" className="w-full" size="lg" disabled={submitting}>
             {submitting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
@@ -611,7 +616,7 @@ async function loadIcpPublicEoiConfig(clubSlug: string, seasonSlug: string): Pro
     require_dob: !!c.eoi_require_dob,
     require_gender: !!c.eoi_require_gender,
     ask_preferences: !!c.eoi_ask_preferences,
-    ask_availability: !!c.eoi_ask_availability,
+    ask_availability: c.eoi_ask_availability !== false,
     ask_skill_level: !!c.eoi_ask_skill_level,
     ask_position: !!c.eoi_ask_position,
   };
@@ -621,7 +626,7 @@ async function submitIcpPublicEoi(owner: import("@/live/targetRegistry").IcpTarg
   club_id: string; season_id: string; parent_name: string; parent_email: string; parent_mobile: string | null;
   player_name: string; player_dob: string | null; player_gender: string | null; preferred_teammates: string | null;
   preferred_position: string | null; skill_level: number | null; training_days: string[]; game_days: string[];
-  notes: string | null; source: string;
+  source: string;
 }) {
   const { identity, domains } = await anonActors();
   const { unwrapCandid } = await import("@/live/features/candid");
@@ -632,7 +637,7 @@ async function submitIcpPublicEoi(owner: import("@/live/targetRegistry").IcpTarg
     actor.submit_public_eoi(
       f.club_id, f.season_id, f.parent_name, f.parent_email, o(f.parent_mobile), f.player_name,
       o(f.player_dob), o(f.player_gender), o(f.preferred_teammates), o(f.preferred_position),
-      f.skill_level == null ? [] : [f.skill_level], f.training_days, f.game_days, o(f.notes), f.source,
+      f.skill_level == null ? [] : [f.skill_level], f.training_days, f.game_days, [], f.source,
     ),
     "Submit",
   );
