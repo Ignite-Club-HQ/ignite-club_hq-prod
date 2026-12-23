@@ -340,6 +340,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    clear_eoi_original_note(id: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     compact_email_jobs(cursor: string | null, limit: bigint): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1798,6 +1805,16 @@ export class Competition_domain implements competition_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.claim_playhq_player(arg0, arg1, arg2);
+        return from_candid_variant_n9(result);
+    }
+    async clear_eoi_original_note(arg0: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.clear_eoi_original_note(arg0);
         return from_candid_variant_n9(result);
     }
     async compact_email_jobs(arg0: string | null, arg1: bigint): Promise<{

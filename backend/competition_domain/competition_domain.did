@@ -274,6 +274,10 @@ type Main =
                 Err: text;
                 Ok;
               });
+   clear_eoi_original_note: (id: text) -> (variant {
+                                             Err: text;
+                                             Ok;
+                                           });
    compact_email_jobs: (cursor: opt text, limit: nat) ->
     (variant {
        Err: text;

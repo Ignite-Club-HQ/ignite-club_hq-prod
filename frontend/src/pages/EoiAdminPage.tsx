@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -40,7 +40,9 @@ import {
   useEoiStats,
   useUpdateEoiStatus,
   useDeleteEoi,
+  useClearEoiOriginalNote,
   type EoiStatus,
+  type EoiSubmission,
 } from "@/hooks/useEoiAdmin";
 import { useResendEoiInvite, useBulkResendEoiInvites } from "@/hooks/useEoiPolish";
 import { EOI_STATUS_LABELS, calculateAgeGroup, buildPublicEoiUrl } from "@/lib/eoiUtils";
@@ -153,13 +155,15 @@ function SupabaseEoiAdminPage() {
   });
 
   const activeSeasonId = seasonId === "all" ? null : seasonId;
-  const { data: submissions = [], isLoading } = useEoiSubmissions(clubId, activeSeasonId);
+  const { data: submissions = [], isLoading, refetch } = useEoiSubmissions(clubId, activeSeasonId);
   const { data: stats } = useEoiStats(clubId, activeSeasonId);
+  const [exporting, setExporting] = useState(false);
 
   const updateStatus = useUpdateEoiStatus();
   const deleteEoi = useDeleteEoi();
+  const clearNote = useClearEoiOriginalNote(clubId);
 
-  const filtered = useMemo(() => {
+  const filterSubmissions = useCallback((submissions: EoiSubmission[]) => {
     let rows = submissions;
     if (statusFilter !== "all") rows = rows.filter((r) => r.status === statusFilter);
     if (returningFilter === "new") rows = rows.filter((r) => !r.returning_player);
@@ -174,7 +178,8 @@ function SupabaseEoiAdminPage() {
       );
     }
     return rows;
-  }, [submissions, statusFilter, returningFilter, search]);
+  }, [statusFilter, returningFilter, search]);
+  const filtered = useMemo(() => filterSubmissions(submissions), [filterSubmissions, submissions]);
 
   const seasonNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -190,14 +195,32 @@ function SupabaseEoiAdminPage() {
     [submissions],
   );
 
-  const handleExport = () => {
-    if (!club) return;
-    if (filtered.length === 0) {
-      toast.info("Nothing to export");
-      return;
+  const removeOriginalNote = (id: string) => {
+    if (!confirm("Remove the original note? The registration and follow-up notes will stay. Previously downloaded CSVs keep their copy.")) return;
+    clearNote.mutate(id, {
+      onSuccess: () => toast.success("Original note removed"),
+      onError: () => toast.error("Could not remove the original note. Try again."),
+    });
+  };
+  const submissionsWithNotes = isIcp ? submissions.filter(row => row.notes) : [];
+
+  const handleExport = async () => {
+    if (!club || exporting || clearNote.isPending) return;
+    setExporting(true);
+    try {
+      // An open tab may still have notes another club admin has since removed.
+      const rows = isIcp ? filterSubmissions((await refetch({ throwOnError: true })).data ?? []) : filtered;
+      if (!rows.length) {
+        toast.info("Nothing to export");
+        return;
+      }
+      exportEoisCSV(rows, seasonNameById, club.name);
+      toast.success(`Exported ${rows.length} row${rows.length === 1 ? "" : "s"}`);
+    } catch {
+      toast.error("Could not load current submissions for export. Try again.");
+    } finally {
+      setExporting(false);
     }
-    exportEoisCSV(filtered, seasonNameById, club.name);
-    toast.success(`Exported ${filtered.length} row${filtered.length === 1 ? "" : "s"}`);
   };
 
   const handleBulkRemind = () => {
@@ -241,11 +264,32 @@ function SupabaseEoiAdminPage() {
       </div>
 
       {!proLoading && !hasPro ? (
-        <ProFeatureLock
-          title="EOIs is a Pro feature"
-          description="Collect expressions of interest from new and returning players. Upgrade your club to Pro to unlock."
-          clubId={clubId ?? null}
-        />
+        <>
+          <ProFeatureLock
+            title="EOIs is a Pro feature"
+            description="Collect expressions of interest from new and returning players. Upgrade your club to Pro to unlock."
+            clubId={clubId ?? null}
+          />
+          {submissionsWithNotes.length > 0 && (
+            <section className="space-y-2" aria-label="Existing submission notes">
+              <h2 className="font-semibold">Manage existing submission notes</h2>
+              {submissionsWithNotes.map(row => (
+                <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+                  <div>
+                    <p className="font-medium">{row.player_name}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {seasonNameById.get(row.season_id)} {row.submitted_at && `· ${format(new Date(row.submitted_at), "MMM d, yyyy")}`}
+                    </p>
+                  </div>
+                  <Button type="button" variant="outline" size="sm" disabled={clearNote.isPending}
+                    aria-label={`Remove original note for ${row.player_name}`} onClick={() => removeOriginalNote(row.id)}>
+                    Remove original note
+                  </Button>
+                </div>
+              ))}
+            </section>
+          )}
+        </>
       ) : (<>
 
       {/* Filters */}
@@ -297,7 +341,7 @@ function SupabaseEoiAdminPage() {
           variant="outline"
           size="sm"
           onClick={handleExport}
-          disabled={filtered.length === 0}
+          disabled={filtered.length === 0 || exporting || clearNote.isPending}
         >
           <Download className="h-4 w-4 mr-1.5" />
           Export CSV ({filtered.length})
@@ -458,6 +502,14 @@ function SupabaseEoiAdminPage() {
                           </span>
                         )}
                       </DropdownMenuItem>
+                      {isIcp && r.notes && (
+                        <DropdownMenuItem
+                          disabled={clearNote.isPending || exporting}
+                          onClick={() => removeOriginalNote(r.id)}
+                        >
+                          Remove original note
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem
                         className="text-destructive"
                         onClick={() => {

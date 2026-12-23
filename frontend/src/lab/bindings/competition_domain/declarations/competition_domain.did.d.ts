@@ -283,6 +283,11 @@ export interface Main {
     { 'Ok' : null } |
       { 'Err' : string }
   >,
+  'clear_eoi_original_note' : ActorMethod<
+    [string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'compact_email_jobs' : ActorMethod<
     [[] | [string], bigint],
     { 'Ok' : { 'scanned' : bigint, 'next_cursor' : [] | [string] } } |
