@@ -15,7 +15,7 @@ import { ScrollToTop } from "@/components/ScrollToTop";
 import { AuthProvider, IcpAuthProvider } from "@/hooks/useAuth";
 import { DmDeletionDialogHost } from "@/components/chat/DmDeletionActions";
 import { ClubBackendEnforcement } from "@/components/ClubBackendEnforcement";
-import { canResumeOpenCloudWithoutCountry, useIcpAuthScreen, subscribeAuthChoice, markAuthEntryReady } from "@/live/authBackendMode";
+import { canResumeOpenCloudWithoutCountry, isOpenCloudPublicEntryWithoutCountry, useIcpAuthScreen, subscribeAuthChoice, markAuthEntryReady } from "@/live/authBackendMode";
 import { markStage } from "@/lib/perfStages";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ThemeProvider } from "next-themes";
@@ -423,11 +423,12 @@ function loadPlacementOnce(): Promise<void> {
       import("./live/loadBackendRouting"),
       import("./live/userCountry"),
     ]);
-    const countryRead = country.detectCountryByIp();
+    const pathname = window.location.pathname;
+    const countryRead = isOpenCloudPublicEntryWithoutCountry(pathname) ? undefined : country.detectCountryByIp();
     await Promise.all([
       overrides.loadIcpAdminOverrides(),
       routing.loadBackendRoutingConfig(),
-      ...(canResumeOpenCloudWithoutCountry(window.location.pathname) ? [] : [countryRead]),
+      ...(countryRead && !canResumeOpenCloudWithoutCountry(pathname) ? [countryRead] : []),
     ]);
     if (window.location.pathname === "/auth") {
       await (await import("./live/authEntryContext")).prepareAuthEntryContext();

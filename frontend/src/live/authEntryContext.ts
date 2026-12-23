@@ -2,6 +2,7 @@ import { getBackendRoutingConfig, type BackendProvider } from "./backendRouting"
 import { isIcpProviderMounted, setAuthMethodChoice } from "./authBackendMode";
 import { readAuthIntent } from "@/lib/authRedirectStorage";
 import { readEmailSignupInviteToken } from "@/lib/emailSignupPolicy";
+import { isIcpInviteToken } from "./icpInviteToken";
 
 export type AuthEntryContext = { method: BackendProvider | null; error: string | null };
 let entry: { key: string; result: AuthEntryContext } | null = null;
@@ -45,7 +46,7 @@ export async function prepareAuthEntryContext(): Promise<AuthEntryContext> {
     if (readAuthIntent(search).next === "/clubs/new") return { method: "icp", error: null };
     const token = readEmailSignupInviteToken(search);
     if (!token) return { method: null, error: null };
-    const onChain = token.startsWith("pinv-") || /^tok-[a-f0-9]{32}$/.test(token);
+    const onChain = isIcpInviteToken(token);
     // Token format only selects the existing preview transport, not authority.
     // Boot calls this before provider mount. No session/credentials are erased.
     setAuthMethodChoice(onChain ? "icp" : "supabase");
@@ -54,11 +55,16 @@ export async function prepareAuthEntryContext(): Promise<AuthEntryContext> {
         const [{ readInvitePreview }, club] = await Promise.all([
           import("./invitePreview"), import("./features/club"),
         ]);
-        const row = await readInvitePreview(token, {
+        const row = await readInvitePreview<unknown>(token, {
           supabase: async () => null,
-          icp: ctx => token.startsWith("pinv-")
-            ? club.getLivePendingInvite(ctx, token)
-            : club.getLiveTeamInviteLinkByToken(ctx, token),
+          icp: async ctx => {
+            if (token.startsWith("pinv-")) return club.getLivePendingInvite(ctx, token);
+            if (token.startsWith("tinv-")) {
+              const { getLiveTeamInvite } = await import("./features/membership");
+              return getLiveTeamInvite(ctx, token);
+            }
+            return club.getLiveTeamInviteLinkByToken(ctx, token);
+          },
         });
         if (!row) throw new Error("Unavailable invitation");
         return "icp" as const;
