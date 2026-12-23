@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
+import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import { Loader2, CheckCircle2, ClipboardList } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
@@ -337,6 +338,7 @@ function SupabasePublicEoiFormPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {config.icpTarget && <JuniorPrivacyNotice forExpressionOfInterest />}
           {/* Parent */}
           <Card>
             <CardHeader className="pb-2">

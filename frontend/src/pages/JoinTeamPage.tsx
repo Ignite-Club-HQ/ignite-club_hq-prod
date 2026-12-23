@@ -2507,6 +2507,7 @@ function SupabaseJoinTeamPage() {
         childName={childName}
         childYearOfBirth={childYearOfBirth}
         showYearOfBirth={!isIcpAccount}
+        showJuniorPrivacy={isIcpAccount}
         canAddChild={canAddChild}
         addingChild={addingChild}
         showSkipConfirm={showSkipConfirm}
@@ -2616,6 +2617,10 @@ function SupabaseJoinTeamPage() {
           otherMembershipClubName={otherMembershipClubName}
           addedClubName={invite?.teams?.clubs?.name || inviteEntityName}
           roleLabel={roleLabels[invite.role as AppRole]}
+          showJuniorPrivacy={
+            (invite.role === "parent" || invite.role === "guardian") &&
+            (isIcpAccount || isIcpShareableLink || pendingInviteData?.backend === "icp")
+          }
           joinButtonDisabled={joinMutation.isPending || (user && profileLoading) || (user && selectedRoles.length === 0 && !needsProfileCompletion) || (user && !!nameValidationError && !emailMatches)}
           joinButtonLoading={joinMutation.isPending || !!(user && profileLoading)}
           joinButtonLabel={

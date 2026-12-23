@@ -4,6 +4,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import { InviteAppPrompt } from "./InviteAppPrompt";
 
 export function JoinTeamInviteCard({
@@ -22,6 +23,7 @@ export function JoinTeamInviteCard({
   otherMembershipClubName,
   addedClubName,
   roleLabel,
+  showJuniorPrivacy = false,
   inviterName,
   appPromptPath,
   joinButtonDisabled,
@@ -47,6 +49,7 @@ export function JoinTeamInviteCard({
   otherMembershipClubName?: string | null;
   addedClubName?: string | null;
   roleLabel: string;
+  showJuniorPrivacy?: boolean;
   /** Shown only when the invitation preview supplies it. */
   inviterName?: string | null;
   /** The invitation's own address; set when opened outside the Ignite app. */
@@ -130,6 +133,8 @@ export function JoinTeamInviteCard({
             Invited by <span className="font-medium text-foreground">{inviterName}</span>
           </p>
         )}
+
+        {showJuniorPrivacy && <JuniorPrivacyNotice />}
 
         {!isSignedIn && appPromptPath && <InviteAppPrompt path={appPromptPath} />}
 

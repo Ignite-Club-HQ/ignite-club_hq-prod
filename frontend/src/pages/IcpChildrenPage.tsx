@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import {
   ResponsiveDialog,
   ResponsiveDialogContent,
@@ -585,9 +586,9 @@ export default function IcpChildrenPage() {
         <ResponsiveDialogContent>
           <ResponsiveDialogHeader><ResponsiveDialogTitle>Add child</ResponsiveDialogTitle></ResponsiveDialogHeader>
           <div className="space-y-2 py-2">
+            <JuniorPrivacyNotice />
             <Label htmlFor="icp-child-name">Name</Label>
             <Input id="icp-child-name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="Child's name" />
-            <p className="text-xs text-muted-foreground">The name is stored privately and only shown to you, other guardians and their clubs.</p>
             <Label htmlFor="icp-new-child-team">Team (required to choose the correct group)</Label>
             <Select value={newChildTeamKey} onValueChange={setNewChildTeamKey}>
               <SelectTrigger id="icp-new-child-team"><SelectValue placeholder="Select your club team" /></SelectTrigger>

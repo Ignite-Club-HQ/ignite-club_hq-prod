@@ -291,6 +291,7 @@ describe("JoinTeamPage team-invite acceptance routing", () => {
     renderAt("/join/" + token);
 
     expect(await screen.findByRole("heading", { name: "Join ChatGPT Plugin Test U10" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Junior privacy" })).toBeInTheDocument();
     expect(screen.getByText("Group 2 test")).toBeInTheDocument();
     expect(getLiveTeamMock).toHaveBeenCalledWith(expect.anything(), "team-1");
     expect(getLiveClubProfileMock).toHaveBeenCalledWith(expect.anything(), "club-1");
