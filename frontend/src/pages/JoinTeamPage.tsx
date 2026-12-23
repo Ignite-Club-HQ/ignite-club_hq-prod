@@ -32,6 +32,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { resolveAuthBackend, setAuthMethodChoice } from "@/live/authBackendMode";
 import { publicEmailInviteRpc } from "@/live/publicEmailInviteRead";
+import { isIcpInviteToken } from "@/live/icpInviteToken";
 import { inviteProblem, missingInviteProblem } from "@/lib/inviteStatusMessage";
 import { resolveLocalAuthMode } from "@/lab/localRuntimeMode";
 import { getLocalLabClaimableTeam } from "@/lab/fixtureDataLayer";
@@ -316,7 +317,7 @@ function SupabaseJoinTeamPage() {
     },
     // ICP pending invites (pinv-/join-link tokens) have no Supabase row, so
     // the check would be meaningless there — skip the off-chain lookup.
-    enabled: !!token && isPendingInvite && !user && resolveAuthBackend() !== "icp" && !token.startsWith("pinv-"),
+    enabled: !!token && isPendingInvite && !user && !isIcpInviteToken(token) && resolveAuthBackend() !== "icp",
     retry: false,
     staleTime: 5 * 60 * 1000,
   });

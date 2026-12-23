@@ -228,6 +228,13 @@ export function canResumeOpenCloudWithoutCountry(pathname: string): boolean {
     hasInternetIdentitySessionStored() && resolveAuthBackend() === "icp";
 }
 
+/** These public OpenCloud routes resolve forms or invitations by their own
+ * identifiers. The visitor's IP country is not needed to choose their owner. */
+export function isOpenCloudPublicEntryWithoutCountry(pathname: string): boolean {
+  if (!opencloudEnvironment()) return false;
+  return /^\/(?:eoi(?:-embed)?\/[^/]+\/[^/]+|eoi-complete\/[^/]+|join\/(?:p\/)?[^/]+|join-club\/[^/]+|i\/[^/]+)\/?$/i.test(pathname);
+}
+
 /** True when `/auth` should show the Internet Identity passkey screen. */
 export function useIcpAuthScreen(): boolean {
   return resolveAuthBackend() === "icp";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { canResumeOpenCloudWithoutCountry, markMountedAuthProvider, resolveAuthBackend } from "./authBackendMode";
+import { canResumeOpenCloudWithoutCountry, isOpenCloudPublicEntryWithoutCountry, markMountedAuthProvider, resolveAuthBackend } from "./authBackendMode";
 import { applyBackendRoutingConfig } from "./backendRouting";
 import { applyIcpAdminOverrides } from "./icpAdminOverrides";
 
@@ -65,5 +65,23 @@ describe("restored Internet Identity account routing", () => {
     restore();
     localStorage.setItem("ignite.authChoice", "supabase");
     expect(resolveAuthBackend()).toBe("supabase");
+  });
+});
+
+describe("country lookup on public OpenCloud entry routes", () => {
+  it.each(["opencloud-dev", "opencloud-prod"])("omits the lookup on %s forms and invitations", environment => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", environment);
+    for (const path of ["/eoi/club/season", "/eoi-embed/club/season/", "/eoi-complete/token", "/join/token", "/join/p/token", "/join-club/token", "/i/code"]) {
+      expect(isOpenCloudPublicEntryWithoutCountry(path), path).toBe(true);
+    }
+    for (const path of ["/auth", "/clubs/new", "/messages", "/join/token/unrelated", "/eoi/club"]) {
+      expect(isOpenCloudPublicEntryWithoutCountry(path), path).toBe(false);
+    }
+  });
+
+  it("preserves the existing lookup for non-OpenCloud site builds", () => {
+    vi.stubEnv("IGNITE_LIVE_OPENCLOUD_ENV", "");
+    expect(isOpenCloudPublicEntryWithoutCountry("/join/token")).toBe(false);
+    expect(isOpenCloudPublicEntryWithoutCountry("/eoi/club/season")).toBe(false);
   });
 });

@@ -30,11 +30,11 @@ describe("verified authentication entry", () => {
     expect((await prepareAuthEntryContext()).method).toBeNull();
     expect(state.preview).not.toHaveBeenCalled();
   });
-  it("verifies ICP invites using existing anonymous cross-group preview only", async () => {
-    open("pinv-test");
+  it.each(["pinv-test", "tok-0123456789abcdef0123456789abcdef", "tinv-0123456789abcdef0123456789abcdef"])("verifies %s through anonymous ICP preview only", async token => {
+    open(token);
     expect((await prepareAuthEntryContext()).method).toBe("icp");
     expect(state.rpc).not.toHaveBeenCalled();
-    expect(state.preview).toHaveBeenCalledWith("pinv-test", expect.anything());
+    expect(state.preview).toHaveBeenCalledWith(token, expect.anything());
   });
   it("does not trust a fabricated ICP token", async () => {
     open("pinv-missing"); state.preview.mockResolvedValue(null);
