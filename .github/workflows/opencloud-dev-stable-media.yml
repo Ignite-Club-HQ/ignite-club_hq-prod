@@ -1,0 +1,41 @@
+name: "[TEST] OpenCloud DEV Group 1 stable media"
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [check, migrate]
+        default: check
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: opencloud-dev-deployment
+  cancel-in-progress: false
+jobs:
+  canary:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - name: Check DEV Group 1 media store
+        run: node scripts/opencloud-dev-stable-media.mjs check
+      - name: Migrate the DEV Group 1 media store
+        if: inputs.mode == 'migrate'
+        env:
+          PEM_IN: ${{ secrets.GOVERNOR_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/opencloud-dev-media.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          node scripts/normalize-dev-engine-publisher-pem.mjs > "$key"
+          unset PEM_IN
+          GOVERNOR_PEM_FILE="$key" node scripts/opencloud-dev-stable-media.mjs migrate
