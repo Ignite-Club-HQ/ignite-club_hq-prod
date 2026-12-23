@@ -2964,6 +2964,31 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { privateNameWriterGate.leave(privateWriterLease) };
   };
 
+  // Remove only the original form note. Follow-up preferences and the registration stay intact.
+  public shared ({ caller }) func clear_eoi_original_note(id : Text) : async { #Ok; #Err : Text } {
+    let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
+        auth(caller);
+        let submission = eoiSubmissions.find(func row = row.id == id) ?? return #Err("EOI submission not found");
+        if (isFenced(submission.club_id)) return #Err("Club is temporarily locked for a transfer");
+        await syncClubAdmin(caller, submission.club_id);
+        if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
+        if (isFenced(submission.club_id)) return #Err("Club is temporarily locked for a transfer");
+        if (not canManageClub(caller, submission.club_id)) return #Err("Club admin required");
+        let current = eoiSubmissions.find(func row = row.id == id) ?? return #Err("EOI submission not found");
+        if (current.club_id != submission.club_id) return #Err("EOI submission scope changed");
+        if (current.notes == null) return #Ok;
+        let updated = { current with notes = null; updated_at_ms = nowMs(); revision = current.revision + 1 };
+        eoiSubmissions := eoiSubmissions.map(func row = if (row.id == id) updated else row);
+        #Ok
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
   public shared ({ caller }) func delete_eoi(id : Text) : async { #Ok; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {

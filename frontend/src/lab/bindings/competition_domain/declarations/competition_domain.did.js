@@ -457,6 +457,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
+    'clear_eoi_original_note' : IDL.Func(
+        [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'compact_email_jobs' : IDL.Func(
         [IDL.Opt(IDL.Text), IDL.Nat],
         [

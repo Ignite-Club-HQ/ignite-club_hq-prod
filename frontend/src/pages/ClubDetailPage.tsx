@@ -1682,6 +1682,12 @@ export default function ClubDetailPage() {
                 <Sparkles className="h-4 w-4 mr-2" />
                 Manage Seasons
               </DropdownMenuItem>
+              {id && userRole === "club_admin" && isFeatureRoutedToIcp("competitions") && (
+                <DropdownMenuItem onClick={() => navigate(`/clubs/${id}/eois`)}>
+                  <FileSpreadsheet className="h-4 w-4 mr-2" />
+                  Expressions of interest
+                </DropdownMenuItem>
+              )}
               {!isIcpAccount && userRole === "club_admin" && (
                 <DropdownMenuItem onClick={() => navigate(`/clubs/${id}/score-review`)}>
                   <FileSpreadsheet className="h-4 w-4 mr-2" />

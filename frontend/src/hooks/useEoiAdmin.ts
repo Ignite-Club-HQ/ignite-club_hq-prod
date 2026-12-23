@@ -8,6 +8,7 @@ import {
   getLiveEoiStats,
   updateLiveEoiStatus,
   assignLiveEoiTeam,
+  clearLiveEoiOriginalNote,
   deleteLiveEoi,
   mapLiveEoiSubmission,
 } from "@/live/features/competitions";
@@ -144,6 +145,22 @@ export function useDeleteEoi() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["eoi-submissions"] });
       qc.invalidateQueries({ queryKey: ["eoi-stats"] });
+    },
+  });
+}
+
+export function useClearEoiOriginalNote(clubId?: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => withFeatureBackend("competitions", {
+      supabase: async () => { throw new Error("Internet Identity is required to remove the original note."); },
+      icp: (ctx) => clearLiveEoiOriginalNote(ctx, id),
+    }, writeOnce({ eoiId: id })),
+    onSuccess: async (_, id) => {
+      const scope = { queryKey: ["eoi-submissions", clubId] };
+      await qc.cancelQueries(scope);
+      qc.setQueriesData<EoiSubmission[]>(scope, rows => rows?.map(row => row.id === id ? { ...row, notes: null } : row));
+      await qc.invalidateQueries(scope);
     },
   });
 }
