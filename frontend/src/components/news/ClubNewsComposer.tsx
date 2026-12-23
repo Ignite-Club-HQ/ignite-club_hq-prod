@@ -827,10 +827,12 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
   };
 
   const actionClass = "min-h-11 w-full text-base sm:w-auto";
+  const photosFull = existingImages.length + extraImages.length >= NEWS_MAX_IMAGES;
+  const filesFull = existingFiles.length + docFiles.length >= NEWS_MAX_FILES;
   const mediaChoices = [
     { label: "Cover photo", detail: "Top of the post", icon: ImagePlus, input: fileInputRef },
-    { label: "Photos", detail: "Below the article", icon: ImagePlus, input: extraImagesInputRef, full: existingImages.length + extraImages.length >= NEWS_MAX_IMAGES },
-    { label: "Files", detail: "PDFs and documents", icon: Paperclip, input: docsInputRef, full: existingFiles.length + docFiles.length >= NEWS_MAX_FILES },
+    { label: "Photos", detail: "Below the article", icon: ImagePlus, input: extraImagesInputRef, full: photosFull },
+    { label: "Files", detail: "PDFs and documents", icon: Paperclip, input: docsInputRef, full: filesFull },
   ];
 
   return (
@@ -899,7 +901,7 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                 <SecureImage src={cover} alt="Cover preview" className="size-16 shrink-0 rounded-lg object-cover" />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium">Cover photo</p>
-                  {mediaAvailable && <Button type="button" variant="link" className="px-0" onClick={() => fileInputRef.current?.click()}>Replace</Button>}
+                  {mediaAvailable && <Button type="button" variant="link" className="px-0" onClick={() => fileInputRef.current?.click()}>Replace cover photo</Button>}
                 </div>
                 <Button type="button" variant="ghost" size="icon" aria-label="Remove cover photo" onClick={() => {
                   pickImage(null);
@@ -933,9 +935,19 @@ export default function ClubNewsComposer({ open, onOpenChange, defaultClubId, ed
                   }))}
                 </section>;
               })}
-              {mediaAvailable && <Button type="button" variant="outline" className={actionClass} onClick={() => setStep("add")}>
-                <ImagePlus aria-hidden="true" /> Add more
-              </Button>}
+              {mediaAvailable && <div className="grid gap-2">
+                {!cover && <Button type="button" variant="outline" className={actionClass} onClick={() => fileInputRef.current?.click()}>
+                  <ImagePlus aria-hidden="true" /> Add cover photo
+                </Button>}
+                <Button type="button" variant="outline" className={actionClass} disabled={photosFull}
+                  onClick={() => extraImagesInputRef.current?.click()}>
+                  <ImagePlus aria-hidden="true" /> {photosFull ? "Photo limit reached" : "Add photos"}
+                </Button>
+                <Button type="button" variant="outline" className={actionClass} disabled={filesFull}
+                  onClick={() => docsInputRef.current?.click()}>
+                  <Paperclip aria-hidden="true" /> {filesFull ? "File limit reached" : "Add files"}
+                </Button>
+              </div>}
               {previewAttachments.length > 0 && <Button type="button" variant="link" className="px-0" aria-expanded={showPlacement}
                 onClick={() => setShowPlacement(current => !current)}>{showPlacement ? "Hide placement options" : "Placement options"}</Button>}
             </>}

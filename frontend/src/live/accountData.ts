@@ -1,6 +1,7 @@
 import type { Identity } from "@icp-sdk/core/agent";
 import { connectLiveIdentityAccessClientWithIdentity, isLiveIdentityAccessConfigured } from "./identityAccess";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
+import { capturePrivateProfileSession } from "./privateProfileSession";
 
 /**
  * Caller-scoped "export my data" for Internet Identity accounts — the ICP
@@ -19,15 +20,29 @@ export async function exportMyIcpAccountData(
   if (!isLiveIdentityAccessConfigured(target)) {
     throw new Error(`Identity access canister is not configured for ICP target ${target.alias}.`);
   }
+  const activeSession = capturePrivateProfileSession();
   const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
   try {
     const [account, profile, roles, terms, entitlements] = await Promise.all([
       client.whoami(),
-      client.getProfile().catch(() => null),
+      client.getProfile().catch((error: unknown) => {
+        if (error instanceof Error && error.message === "Profile not set") return null;
+        throw error;
+      }),
       client.myRoles(),
       client.myTermsAcceptance(),
       client.getMyEntitlements(),
     ]);
+    activeSession();
+    let displayName = profile?.display_name;
+    if (displayName?.startsWith("pii-display-name:")) {
+      const { readPrivateOwnProfileName } = await import("./privateProfileNames");
+      activeSession();
+      displayName = await readPrivateOwnProfileName({ identity, target }, displayName, {
+        scheduleBackfill: false,
+      });
+    }
+    activeSession();
     return {
       exportedAt: new Date().toISOString(),
       backend: "icp",
@@ -37,7 +52,7 @@ export async function exportMyIcpAccountData(
         version: account.version.toString(),
       },
       profile: profile
-        ? { displayName: profile.display_name, avatarRef: profile.avatar_ref[0] ?? null }
+        ? { displayName, avatarRef: profile.avatar_ref[0] ?? null }
         : null,
       roles: roles.map((r) => ({
         role: r.role,

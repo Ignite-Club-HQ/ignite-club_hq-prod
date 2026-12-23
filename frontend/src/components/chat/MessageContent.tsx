@@ -10,6 +10,7 @@ import { VaultFileCard } from "./VaultFileCard";
 import { GalleryLinkCard } from "./GalleryLinkCard";
 import { highlightText } from "./ChatSearch";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { useSignedPhotoUrl } from "@/hooks/useSignedPhotoUrl";
 import { safeOpenUrl } from "@/lib/safeOpenUrl";
 import { NewsLinkCard } from "@/components/chat/NewsLinkCard";
@@ -90,8 +91,10 @@ const clampAspectRatio = (r: number) =>
 
 export const MessageContent = memo(function MessageContent({ text, imageUrl, searchQuery, showPreviews = true, previewsOnly = false, onReportImage, onBlockImageAuthor, onForwardImage, showImageActions = false }: MessageContentProps) {
   // Get signed URL for private chat attachments
-  const { signedUrl, isLoading: isLoadingSignedUrl } = useSignedPhotoUrl(imageUrl);
-  const effectiveImageUrl = signedUrl || imageUrl;
+  const mediaAvailability = useIcpMediaAvailability([imageUrl])(imageUrl);
+  const visibleImageUrl = mediaAvailability === "available" ? imageUrl : null;
+  const { signedUrl, isLoading: isLoadingSignedUrl } = useSignedPhotoUrl(visibleImageUrl);
+  const effectiveImageUrl = visibleImageUrl ? signedUrl || visibleImageUrl : null;
 
   // Initialise from the decoded-cache so a remounted row that has already
   // loaded this image once does NOT flash the skeleton again. We check BOTH
@@ -435,7 +438,7 @@ export const MessageContent = memo(function MessageContent({ text, imageUrl, sea
             Avoid per-image paint containment / compositor promotion here:
             Android WebView can flash newly mounted paint-contained image layers
             during fast upward virtualized scrolls before the layer rasterises. */}
-      {imageUrl && !imageError && (
+      {mediaAvailability !== "missing" && imageUrl && !imageError && (
         <div
           className="w-full"
           style={{ width: 300, maxWidth: '100%', touchAction: 'pan-y', overflowAnchor: 'none' }}
@@ -447,7 +450,7 @@ export const MessageContent = memo(function MessageContent({ text, imageUrl, sea
             className="relative w-full bg-muted/40 overflow-hidden rounded-md"
             style={{ aspectRatio: String(aspectRatio ?? DEFAULT_ASPECT_RATIO), contain: 'layout' }}
           >
-            {(!imageLoaded || isLoadingSignedUrl) && (
+            {(!imageLoaded || isLoadingSignedUrl || mediaAvailability === "checking") && (
               <Skeleton className="absolute inset-0 w-full h-full pointer-events-none rounded-none animate-none" />
             )}
             {!isLoadingSignedUrl && effectiveImageUrl && (

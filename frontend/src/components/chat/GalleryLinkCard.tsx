@@ -13,6 +13,7 @@ import { resolveSignedUrl } from "@/hooks/useSignedPhotoUrl";
 import { withReadDeadline } from "@/live/readDeadline";
 import { Skeleton } from "@/components/ui/skeleton";
 import { chatVaultLocation, readChatVaultCard } from "@/features/messaging/thread/chatVaultCardRead";
+import { useIcpMediaAvailability } from "@/hooks/useIcpMediaAvailability";
 import { isIcpBlobUrl } from "@/hooks/useResolvedIcpBlobSrc";
 import { Button } from "@/components/ui/button";
 import { chatScopeFromPath } from "@/live/chatScope";
@@ -120,9 +121,10 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
   });
 
   const originalHero = card?.hero_image_url ?? null;
+  const heroAvailability = useIcpMediaAvailability([originalHero])(originalHero);
   const imageQuery = useQuery({
     queryKey: ["gallery-card-image", user?.id, isIcp, originalHero],
-    enabled: !!originalHero && !!user && sessionRestoration === "authenticated",
+    enabled: heroAvailability === "available" && !!originalHero && !!user && sessionRestoration === "authenticated",
     queryFn: ({ signal }) => originalHero
       ? withReadDeadline(resolveSignedUrl(originalHero), "Photo unlock", 20_000, signal)
       : Promise.resolve(null),
@@ -130,7 +132,9 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
     gcTime: 5 * 60_000,
     retry: false,
   });
-  const heroSrc = imageQuery.data || (originalHero && !isIcpBlobUrl(originalHero) ? originalHero : null);
+  const heroSrc = heroAvailability === "available"
+    ? imageQuery.data || (originalHero && !isIcpBlobUrl(originalHero) ? originalHero : null)
+    : null;
   const imgLoaded = !!heroSrc && loadedSrc === heroSrc;
   const imgError = !!heroSrc && failedSrc === heroSrc;
 
@@ -166,6 +170,8 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
   const teamName = teamLabel || (card as { teams?: { name?: string } | null }).teams?.name || "Team";
   const isPrompt = card.is_prompt;
   const count = card.photo_count;
+  const hideHero = !isPrompt && heroAvailability === "missing";
+  if (hideHero && count <= 1) return null;
   const promptHeadline = (() => {
     const ref = (card as { eventStart?: string | null }).eventStart || card.created_at;
     if (!ref) return "Got photos from the game?";
@@ -183,6 +189,7 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
   })();
   const headline = isPrompt
     ? promptHeadline
+    : hideHero ? `${teamName} gallery`
     : card.opponentLabel
       ? `📸 ${count} photo${count === 1 ? "" : "s"} from vs ${card.opponentLabel}`
       : `📸 ${count} new ${teamName} photo${count === 1 ? "" : "s"}`;
@@ -194,11 +201,11 @@ export const GalleryLinkCard = memo(function GalleryLinkCard({ cardId, isPromptH
 
   return (
     <div
-      className={`group block w-full max-w-[320px] overflow-hidden rounded-2xl border border-border/60 bg-card text-left shadow-[0_1px_2px_hsl(var(--foreground)/0.04)] transition-colors hover:border-primary/30 hover:shadow-[0_2px_8px_hsl(var(--foreground)/0.06)] active:bg-primary/[0.04] touch-manipulation dark:border-border/40 dark:bg-card/80 dark:hover:border-primary/40 ${isPrompt ? "h-[76px]" : "h-[240px]"}`}
+      className={`group block w-full max-w-[320px] overflow-hidden rounded-2xl border border-border/60 bg-card text-left shadow-[0_1px_2px_hsl(var(--foreground)/0.04)] transition-colors hover:border-primary/30 hover:shadow-[0_2px_8px_hsl(var(--foreground)/0.06)] active:bg-primary/[0.04] touch-manipulation dark:border-border/40 dark:bg-card/80 dark:hover:border-primary/40 ${(isPrompt || hideHero) ? "min-h-[76px]" : "h-[240px]"}`}
     >
       {/* Fixed hero slot for all non-prompt cards so image URL/signing/error
           state never changes the row height after Virtuoso has measured it. */}
-      {!isPrompt && (
+      {!isPrompt && !hideHero && (
         <div className="relative w-full aspect-video bg-muted overflow-hidden">
           {heroSrc && !imgError ? (
             <>

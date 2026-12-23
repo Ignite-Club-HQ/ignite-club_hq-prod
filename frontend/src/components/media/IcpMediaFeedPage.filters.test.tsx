@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   club: 'winter-cats' as string | null, reads: vi.fn(), pending: [] as any[], posts: [] as any[],
   comments: vi.fn(), reconcile: vi.fn(), resolvePhoto: vi.fn(), lightbox: vi.fn(),
-  params: new URLSearchParams(), queryOptions: new Map<string, unknown>(), memberTeamIds: ['peanut', 'hawks'],
+  missingPhoto: '' as string, params: new URLSearchParams(), queryOptions: new Map<string, unknown>(), memberTeamIds: ['peanut', 'hawks'],
 }));
 vi.mock('./pendingGalleryUploads', () => ({ usePendingGalleryUploads: () => state.pending, reconcileGalleryUploads: state.reconcile }));
 vi.mock('@/live/featureRouter', () => ({ withFeatureBackend: vi.fn(async () => []) }));
@@ -12,6 +12,9 @@ vi.mock('@/components/AlbumCarousel', () => ({ AlbumCarousel: ({ photos }: { pho
 vi.mock('@/hooks/useClubTheme', () => ({ useClubTheme: () => ({ activeClubFilter: state.club }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'member' }, profile: null }), useOptionalAuth: () => null }));
 vi.mock('react-router-dom', () => ({ useSearchParams: () => [state.params, vi.fn()], useLocation: () => ({ key: 'gallery-test' }) }));
+vi.mock('@/hooks/useIcpMediaAvailability', () => ({
+  useIcpMediaAvailability: () => (source: string) => source === state.missingPhoto ? 'missing' : 'available',
+}));
 vi.mock('@/live/mediaDecrypt', () => ({
   storedIcpPrincipal: () => 'member',
   icpPhotoResolutionScope: () => 'test-gallery',
@@ -55,8 +58,26 @@ vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false }));
 vi.mock('@/lib/miniLeaguesFeature', () => ({ MINI_LEAGUES_ENABLED: true }));
 import { IcpMediaFeedPage } from './IcpMediaFeedPage';
 import { acknowledgedGalleryPosts } from './acknowledgedGalleryPosts';
-afterEach(() => { cleanup(); state.club = 'winter-cats'; state.reads.mockClear(); state.pending = []; state.posts = []; state.memberTeamIds = ['peanut', 'hawks']; state.comments.mockClear(); state.reconcile.mockClear(); state.params = new URLSearchParams(); state.resolvePhoto.mockReset(); state.lightbox.mockClear(); state.queryOptions.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); state.club = 'winter-cats'; state.missingPhoto = ''; state.reads.mockClear(); state.pending = []; state.posts = []; state.memberTeamIds = ['peanut', 'hawks']; state.comments.mockClear(); state.reconcile.mockClear(); state.params = new URLSearchParams(); state.resolvePhoto.mockReset(); state.lightbox.mockClear(); state.queryOptions.clear(); vi.unstubAllGlobals(); });
 describe('gallery theme club scope', () => {
+  it('omits a post when all its photos are missing and keeps other photos visible', () => {
+    const [base] = acknowledgedGalleryPosts([{
+      id: 'local', batchId: 'batch', src: 'blob:survivor', clubId: 'winter-cats', clubName: 'Winter Cats',
+      teamId: null, scopeName: null, competitionId: null, isVideo: false, assetId: 'survivor', settled: true,
+      publication: { albumId: null, miniLeagueId: null, eventId: null, caption: null, createdAtMs: 1234 },
+    }], 'member');
+    state.missingPhoto = 'https://store-cai.raw.icp0.io/clubs/winter-cats/old.jpg';
+    state.posts = [
+      { ...base, id: 'expired-post', representativeAssetId: 'expired', caption: 'Expired post caption',
+        assets: [{ ...base.assets[0], id: 'expired', sourceUrl: state.missingPhoto, url: 'blob:stale' }] },
+      { ...base, id: 'surviving-post', caption: 'Visible post caption' },
+    ];
+    render(<IcpMediaFeedPage />);
+    expect(screen.queryByText('Expired post caption')).not.toBeInTheDocument();
+    expect(screen.getByText('Visible post caption')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Gallery photo' })).toHaveAttribute('src', 'blob:survivor');
+  });
+
   it('only unlocks the first two posts, a directly opened photo and posts approaching the viewport', async () => {
     const observers = new Map<Element, IntersectionObserverCallback>();
     vi.stubGlobal('IntersectionObserver', class {
