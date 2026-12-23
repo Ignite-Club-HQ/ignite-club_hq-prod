@@ -1101,7 +1101,12 @@ export interface Main {
       { 'Err' : string }
   >,
   'send_dm_vetkeys_with_previews' : ActorMethod<
-    [string, Envelope, Array<Sealed>],
+    [string, Envelope, Array<Sealed>, [] | [string]],
+    { 'Ok' : Receipt } |
+      { 'Err' : string }
+  >,
+  'send_dm_vetkeys_with_reply' : ActorMethod<
+    [string, Envelope, string],
     { 'Ok' : Receipt } |
       { 'Err' : string }
   >,
@@ -1186,6 +1191,12 @@ export interface Main {
       { 'Err' : string }
   >,
   'set_dm_vetkeys_reaction' : ActorMethod<
+    [string, string, bigint, Uint8Array],
+    { 'Ok' : Row } |
+      { 'Err' : string } |
+      { 'Conflict' : null }
+  >,
+  'set_dm_vetkeys_reaction_with_notice' : ActorMethod<
     [string, string, bigint, Uint8Array],
     { 'Ok' : Row } |
       { 'Err' : string } |

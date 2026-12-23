@@ -44,7 +44,7 @@ function encryptedFixtureKey(input: Uint8Array, transportBytes: Uint8Array) {
 }
 
 type TestSession = { signer: string; delegation: string };
-async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = account, restored?: TestSession) {
+async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = account, group = 0, restored?: TestSession) {
   const { DelegationChain, DelegationIdentity, Ed25519KeyIdentity } = await import('@icp-sdk/core/identity');
   const signer = restored ? Ed25519KeyIdentity.fromJSON(restored.signer) : Ed25519KeyIdentity.generate();
   const chain = restored ? DelegationChain.fromJSON(restored.delegation) :
@@ -53,7 +53,7 @@ async function fixture(inventory: typeof dev | typeof prod = dev, appAccount = a
   vi.stubEnv('IGNITE_LIVE_OPENCLOUD_ENV', inventory.environment);
   const target = {
     provider: 'icp', alias: inventory.environment, networkKind: 'cloud_engine', deploymentClass: 'cloud_engine',
-    status: 'active', host: inventory.apiHost, canisterIds: { ...inventory.shared, ...inventory.groups[0].canisterIds },
+    status: 'active', host: inventory.apiHost, canisterIds: { ...inventory.shared, ...inventory.groups[group].canisterIds },
   } as const;
   const ctx: FeatureBackendContext = { identity: mock.identity, target };
   return { ...ctx, testSession: { signer: JSON.stringify(signer.toJSON()), delegation: JSON.stringify(chain.toJSON()) } };
@@ -88,6 +88,8 @@ beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto);
   vi.stubEnv('IGNITE_LIVE_DEV_THREAD_VETKEYS', '1');
   vi.stubEnv('IGNITE_LIVE_DEV_CHAT_KEY_REUSE', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', undefined);
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', undefined);
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '0');
   mock.platform = 'ios';
   localStorage.clear();
@@ -105,21 +107,33 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-it.each(['ios', 'android'])('recovers a shared chat across cold sessions on %s with one derivation in four opens', async platform => {
+const nativePlatforms = ['ios', 'android'];
+const prodCases = nativePlatforms.flatMap(platform => prod.groups.map((group, index) => ({
+  name: `${platform} PROD ${group.id}`, platform, inventory: prod, group: index,
+})));
+
+it.each([
+  ...nativePlatforms.map(platform => ({ name: `${platform} DEV`, platform, inventory: dev, group: 0 })),
+  ...prodCases,
+])('recovers a shared chat on $name with one derivation in four cold opens', async ({ platform, inventory, group }) => {
   mock.platform = platform;
-  const reader = await fixture();
+  if (inventory === prod) {
+    vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+    vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  }
+  const reader = await fixture(inventory, account, group);
   const { authority, paid, copy, verification } = await installRelay(reader, 'thread');
   let thread = await import('./threadEncryption');
   const binding = { conversation: scopeId, author: reader.identity.getPrincipal(), key: 'fixture-message' };
   const body = await thread.encryptThreadText(reader, authority, binding, 'Fixture thread history');
   expect(await thread.decryptThreadText(reader, authority, binding, body)).toBe('Fixture thread history');
-  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(1));
+  await vi.waitFor(() => expect(pendingRows(inventory.environment)).toBe(1));
   expect(mock.set).toHaveBeenCalledWith(expect.any(String), expect.any(Object), false, false, 4);
-  expect(localStorage.getItem('ignite.opencloud-dev.device-chat-keys.v1.wraps')).not.toContain(scopeId);
+  expect(localStorage.getItem(`ignite.${inventory.environment}.device-chat-keys.v1.wraps`)).not.toContain(scopeId);
   for (let restart = 0; restart < 3; restart++) {
     vi.resetModules();
     thread = await import('./threadEncryption');
-    const fresh = await fixture();
+    const fresh = await fixture(inventory, account, group);
     epoch.mockResolvedValue({ Ok: 2n });
     expect(await thread.decryptThreadText(fresh, authority, binding, body, 'memory-preview')).toBe('');
     expect(await thread.decryptThreadText(fresh, authority, binding, body)).toBe('Fixture thread history');
@@ -131,7 +145,8 @@ it.each(['ios', 'android'])('recovers a shared chat across cold sessions on %s w
   vi.resetModules();
   thread = await import('./threadEncryption');
   epoch.mockResolvedValue({ Err: 'Current membership required' });
-  await expect(thread.decryptThreadText(await fixture(), authority, binding, body)).rejects.toThrow('Current membership required');
+  await expect(thread.decryptThreadText(await fixture(inventory, account, group), authority, binding, body))
+    .rejects.toThrow('Current membership required');
   expect(paid).toHaveBeenCalledOnce();
 });
 
@@ -170,7 +185,7 @@ it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-
 
   vi.resetModules();
   thread = await import('./threadEncryption');
-  const restarted = await fixture(prod, account, initial.testSession);
+  const restarted = await fixture(prod, account, 0, initial.testSession);
   expect(await thread.decryptThreadText(restarted, authority, binding, body)).toBe('Fixture thread history');
   expect(paid).toHaveBeenCalledOnce();
   vi.resetModules();
@@ -197,10 +212,15 @@ it.each(['ios', 'android'])('counts cold, returning, expired and rotated shared-
   expect(copy).not.toHaveBeenCalled();
 });
 
-it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbox previews on %s', async platform => {
+it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as const)(
+  'uses only a verified stored thread key for inbox previews on %s', async (platform, inventory) => {
   mock.platform = platform;
-  vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
-  const ctx = await fixture();
+  if (inventory === prod) {
+    vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+    vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+    vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  }
+  const ctx = await fixture(inventory);
   const { authority, paid, copy } = await installRelay(ctx, 'thread');
   const binding = { conversation: scopeId, author: ctx.identity.getPrincipal(), key: 'message' };
   const thread = await import('./threadEncryption');
@@ -222,11 +242,11 @@ it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbo
   // Opening the actual conversation still unlocks history on demand.
   await expect(thread.decryptThreadRecord(ctx, authority, row)).resolves.toMatchObject({ body: 'Fixture message' });
   expect(paid).toHaveBeenCalledOnce();
-  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(1));
+  await vi.waitFor(() => expect(pendingRows(inventory.environment)).toBe(1));
   copy.mockClear();
 
   vi.resetModules();
-  const restarted = await fixture();
+  const restarted = await fixture(inventory);
   const messaging = await import('./features/messaging');
   const warm = await messaging.readLiveInboxMessagePreview(restarted, scopeId);
   await warm?.unlock?.();
@@ -237,7 +257,7 @@ it.each(['ios', 'android'])('uses only a verified stored thread key for DEV inbo
 
   vi.resetModules();
   epoch.mockResolvedValue({ Err: 'Current membership required' });
-  const denied = await (await import('./features/messaging')).readLiveInboxMessagePreview(await fixture(), scopeId);
+  const denied = await (await import('./features/messaging')).readLiveInboxMessagePreview(await fixture(inventory), scopeId);
   await expect(denied?.unlock?.()).rejects.toThrow('Current membership required');
   expect((await import('./threadPreviewMemory')).readThreadPreview(denied?.encrypted_thread_preview)).toBeUndefined();
   expect(paid).toHaveBeenCalledOnce();
@@ -313,11 +333,14 @@ it.each(['thread', 'dm'] as const)('authorizes a saved %s key while its public v
   expect(paid).not.toHaveBeenCalled();
 });
 
-it.each(['ios', 'android'])('keeps a failed public verification read from spending a PII recovery derivation on %s', async platform => {
+it.each([['ios', dev], ['android', dev], ['ios', prod], ['android', prod]] as const)(
+  'keeps a failed public verification read from spending a PII recovery derivation on %s', async (platform, inventory) => {
   mock.platform = platform;
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+  const connect = () => fixture(inventory);
   const { AccountWrappingKey } = await import('./accountWrappingKey');
   const { devNativeVetKeySlot } = await import('./devNativeVetKeyCache');
-  const first = await fixture();
+  const first = await connect();
   const relayId = first.target.canisterIds.pii_access_control;
   const owner = first.identity.getPrincipal();
   const input = encoder.encode(owner.toText() + '\u001f1');
@@ -333,21 +356,21 @@ it.each(['ios', 'android'])('keeps a failed public verification read from spendi
   expect(derive).toHaveBeenCalledOnce();
 
   publicKey.mockClear().mockRejectedValueOnce(Error('Public verification read failed'));
-  const renewed = open(await fixture());
+  const renewed = open(await connect());
   expect((await renewed.unlock()).serialize()).toEqual(original.serialize());
   expect(publicKey).toHaveBeenCalledTimes(2);
   expect(derive).toHaveBeenCalledOnce();
 
   publicKey.mockClear().mockRejectedValueOnce(Error('Public verification read failed'))
     .mockRejectedValueOnce(Error('Public verification retry failed'));
-  const offline = open(await fixture());
+  const offline = open(await connect());
   await expect(offline.unlock()).rejects.toThrow('Public verification retry failed');
   expect(publicKey).toHaveBeenCalledTimes(2);
   expect(derive).toHaveBeenCalledOnce();
   expect((await offline.unlock()).serialize()).toEqual(original.serialize());
   expect(derive).toHaveBeenCalledOnce();
 
-  const retired = open(await fixture());
+  const retired = open(await connect());
   publicKey.mockClear().mockImplementationOnce(async () => {
     retired.close();
     throw Error('Connection closed while checking the public key');
@@ -359,7 +382,7 @@ it.each(['ios', 'android'])('keeps a failed public verification read from spendi
   localStorage.clear();
   mock.values.clear();
   publicKey.mockClear().mockRejectedValueOnce(Error('Cold public verification read failed'));
-  expect((await open(await fixture()).unlock()).serialize()).toEqual(original.serialize());
+  expect((await open(await connect()).unlock()).serialize()).toEqual(original.serialize());
   expect(publicKey).toHaveBeenCalledTimes(2);
   expect(derive).toHaveBeenCalledTimes(2); // Only one additional paid key on the cold device.
 });
@@ -383,10 +406,15 @@ it('allows a portable recovery read to finish after the device vault deadline', 
   }
 });
 
-it.each(['ios', 'android'])('recovers team, club and group history with one account derivation after device loss on %s', async platform => {
+it.each([['ios', dev, 0], ['android', dev, 0], ['ios', prod, 0], ['android', prod, 1]] as const)(
+  'recovers team, club and group history with one account derivation after device loss on %s', async (platform, inventory, group) => {
   mock.platform = platform;
   vi.stubEnv('IGNITE_LIVE_DEV_NATIVE_THREAD_RECOVERY', '1');
-  const first = await fixture();
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_THREAD_VETKEYS', '1');
+  vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
+  const connect = () => fixture(inventory, account, group);
+  const first = await connect();
   const authority = Principal.fromText(first.target.canisterIds.messaging_domain);
   const relay = Principal.fromText(first.target.canisterIds.pii_access_control);
   const owner = first.identity.getPrincipal().toText();
@@ -397,13 +425,14 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   const accountDerivation = vi.fn();
   const readCopy = vi.fn();
   mock.messaging.mockResolvedValue({ canisterId: authority, actor: { read_thread_encryption_epoch: epoch } });
-  mock.pii.mockImplementation(async (_target, identity: FeatureBackendContext['identity']) => {
+  mock.pii.mockImplementation(async (target: FeatureBackendContext['target'], identity: FeatureBackendContext['identity']) => {
     const caller = identity.getPrincipal().toText();
     const member = () => allowed && caller === owner;
-    return { canisterId: relay, actor: {
+    return { canisterId: Principal.fromText(target.canisterIds.pii_access_control), actor: {
       get_thread_vetkey_public_key: () => ({ Ok: publicBytes }),
       get_dev_pii_recovery_public_key: () => ({ Ok: publicBytes }),
       get_dev_pii_recovery_vetkey: (transport: Uint8Array) => {
+        expect(target.canisterIds.pii_access_control).toBe(inventory.groups[0].canisterIds.pii_access_control);
         accountDerivation(caller);
         return { Ok: encryptedFixtureKey(encoder.encode(`${caller}\u001f1`), transport) };
       },
@@ -413,6 +442,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
         return { Ok: encryptedFixtureKey(encoder.encode([authority.toText(), id, String(generation)].join('\u001f')), transport) };
       },
       read_thread_key_copy: async (_authority: Principal, id: string, generation: bigint) => {
+        expect(target.canisterIds.pii_access_control).toBe(relay.toText());
         readCopy(caller, id, generation);
         const value = copies.get(copySlot(caller, id, generation));
         if (value && !member()) return { Err: 'Current membership required' };
@@ -447,22 +477,22 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   mock.values.clear();
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await readHistory(await fixture());
-  await vi.waitFor(() => expect(pendingRows(dev.environment)).toBe(3));
+  await readHistory(await connect());
+  await vi.waitFor(() => expect(pendingRows(inventory.environment)).toBe(3));
   expect(threadDerivation).toHaveBeenCalledTimes(3);
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
   vi.resetModules();
   thread = await import('./threadEncryption');
   readCopy.mockClear();
-  await readHistory(await fixture());
+  await readHistory(await connect());
   expect(readCopy).not.toHaveBeenCalled();
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
   await (await import('./nativeChatKeyVault')).clearNativeChatKeyCache();
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await readHistory(await fixture());
+  await readHistory(await connect());
   expect(readCopy).toHaveBeenCalledTimes(3);
   expect(threadDerivation).toHaveBeenCalledTimes(3);
   expect(accountDerivation).toHaveBeenCalledTimes(2);
@@ -470,7 +500,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   const [historical] = messages;
   vi.resetModules();
   thread = await import('./threadEncryption');
-  await expect(thread.decryptThreadText(await fixture(dev, Ed25519KeyIdentity.generate()), authority,
+  await expect(thread.decryptThreadText(await fixture(inventory, Ed25519KeyIdentity.generate(), group), authority,
     historical.binding, historical.ciphertext)).rejects.toThrow('Current membership required');
   expect(accountDerivation).toHaveBeenCalledTimes(2);
 
@@ -479,7 +509,7 @@ it.each(['ios', 'android'])('recovers team, club and group history with one acco
   allowed = false;
   vi.resetModules();
   thread = await import('./threadEncryption');
-  const retainedAccount = await fixture();
+  const retainedAccount = await connect();
   await expect(thread.decryptThreadText(retainedAccount, authority, historical.binding, historical.ciphertext))
     .rejects.toThrow('Read portable chat key failed: Current membership required');
   expect(threadDerivation).toHaveBeenCalledTimes(3);
@@ -543,11 +573,12 @@ it.each(['ios', 'android'])('extends only the DEV DM cache and still checks acce
   await expect(signedInAgain.cache.restore('dm', input, async () => publicKey, authorize)).resolves.toBeUndefined();
 });
 
-it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy at 30 days', async () => {
+it.each(prodCases)('reuses a PROD DM key on $name, denies blocked access and expires the copy at 30 days', async ({ platform, group }) => {
+  mock.platform = platform;
   const start = Date.now();
   const clock = vi.spyOn(Date, 'now').mockReturnValue(start);
   vi.stubEnv('IGNITE_LIVE_PROD_CHAT_KEY_REUSE', '1');
-  const initial = await fixture(prod);
+  const initial = await fixture(prod, account, group);
   const { authority, publicKey, paid } = await installRelay(initial, 'dm');
   const authorize = vi.fn().mockResolvedValue(undefined);
   let { nativeChatKeyCache } = await import('./nativeChatKeyCache');
@@ -561,7 +592,8 @@ it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy
   vi.resetModules();
   ({ nativeChatKeyCache } = await import('./nativeChatKeyCache'));
   ({ VetKeysDmSession } = await import('./privateChat/vetkeysDmSession'));
-  session = new VetKeysDmSession(authority, sender, service, { cache: nativeChatKeyCache(await fixture(prod))!, authorize });
+  const deviceCache = nativeChatKeyCache(await fixture(prod, account, group))!;
+  session = new VetKeysDmSession(authority, sender, service, { cache: deviceCache, authorize });
   expect(await session.decryptCached(scopeId, 'message', sender, ciphertext)).toBeUndefined();
   expect(authorize).not.toHaveBeenCalled();
   const decrypted = await session.decrypt(scopeId, 'message', sender, ciphertext);
@@ -573,7 +605,7 @@ it('reuses a PROD DM key after restart, denies a blocked DM and expires the copy
   expect(paid).toHaveBeenCalledOnce();
   expect(verification).toHaveBeenCalledOnce();
   clock.mockReturnValue(start + 30 * 24 * 60 * 60 * 1000);
-  const expired = nativeChatKeyCache(await fixture(prod))!;
+  const expired = nativeChatKeyCache(await fixture(prod, account, group))!;
   const input = encoder.encode(`${authority.toText()}\u001f${scopeId}`);
   await expect(expired.restore('dm', input, async () => publicKey, authorize)).resolves.toBeUndefined();
 });

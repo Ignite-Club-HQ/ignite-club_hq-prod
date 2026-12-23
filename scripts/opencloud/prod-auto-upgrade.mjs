@@ -68,8 +68,34 @@ const clubLinks = rows.filter(row => row.service === 'club_domain').map(row => (
  actor: Actor.createActor(() => I.Service({
   read_group_opening_configuration: I.Func([], [I.Vec(I.Tuple(I.Text, I.Text))], []),
   link_display_identity_authority: I.Func([P], [I.Variant({Ok:I.Null,Err:I.Text})], []),
+  get_app_config: I.Func([I.Text], [I.Opt(I.Text)], ['query']),
+  set_app_config: I.Func([I.Text, I.Text], [I.Variant({Ok:I.Null,Err:I.Text})], []),
+  read_club_website_payment_active: I.Func([I.Text], [I.Variant({Ok:I.Bool,Err:I.Text})], []),
  }), {agent, canisterId: row.id}),
 }));
+const advertisingPaymentsKey = 'commercial_ads_payments_canister';
+const paymentCanister = config.advertisingPaymentsCanister;
+if (typeof paymentCanister !== 'string' || paymentCanister === 'aaaaa-aa' ||
+  pid(paymentCanister).isAnonymous() || pid(paymentCanister).toText() !== paymentCanister || clubLinks.length !== 2) {
+ throw Error('Invalid production advertising payment authority or group inventory');
+}
+
+async function checkAdvertisingPaymentSettings({actor, name}) {
+ const [source, legacy, current] = await Promise.all([
+  actor.get_app_config(advertisingPaymentsKey),
+  actor.get_app_config('commercial_ads_enabled_v1'),
+  actor.get_app_config('commercial_ads_enabled_v2'),
+ ]);
+ if (source.length && source[0] !== paymentCanister) throw Error('Conflicting advertising payment authority on ' + name);
+ if (!source.length && [legacy, current].some(([value]) => value !== undefined && value !== 'false')) {
+  throw Error('Keep both commercial ad controls off before binding the payment authority on ' + name);
+ }
+ return source.length > 0;
+}
+
+const advertisingPaymentBindings = await Promise.all(clubLinks.map(checkAdvertisingPaymentSettings));
+const verifyAdvertisingPaymentRoutes = advertisingPaymentBindings.includes(false) ||
+ diff.stdout.split(/\r?\n/).includes('deploy/opencloud/prod.json');
 for (const {actor, messaging} of clubLinks) {
  const wiring = await actor.read_group_opening_configuration();
  clubIdentityBinding(wiring, config.shared.identity_access);
@@ -165,4 +191,17 @@ for (const {name, actor, messaging} of clubLinks) {
 for (const {name, actor, links} of threadLinks) {
  verifyProdThreadBindings(await actor.read_group_opening_configuration(), links);
  console.log('Encrypted thread authorities verified ' + name);
+}
+
+for (const group of clubLinks) {
+ if (!await checkAdvertisingPaymentSettings(group)) {
+  const result = await group.actor.set_app_config(advertisingPaymentsKey, paymentCanister);
+  if (!('Ok' in result)) throw Error('Advertising payment binding refused on ' + group.name);
+ }
+ if (!await checkAdvertisingPaymentSettings(group)) throw Error('Advertising payment binding readback failed on ' + group.name);
+ if (verifyAdvertisingPaymentRoutes) {
+  const route = await group.actor.read_club_website_payment_active('');
+  if (!('Ok' in route) || route.Ok !== false) throw Error('Advertising payment route failed verification on ' + group.name);
+ }
+ console.log('Advertising payment authority verified on ' + group.name);
 }

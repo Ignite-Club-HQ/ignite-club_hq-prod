@@ -5,10 +5,11 @@ import { Principal } from "@icp-sdk/core/principal";
 import { idlFactory as clubIdl } from "../lab/bindings/club_domain/declarations/club_domain.did.js";
 import { idlFactory as pointsIdl } from "../lab/bindings/club_points_domain/declarations/club_points_domain.did.js";
 import { idlFactory as eventsIdl } from "../lab/bindings/events_domain/declarations/events_domain.did.js";
+import { idlFactory as mediaIdl } from "../lab/bindings/media_metadata/declarations/media_metadata.did.js";
 import { idlFactory as queueIdl } from "../lab/bindings/notification_queue/declarations/notification_queue.did.js";
 
 const services = {
-  club_domain: clubIdl, club_points_domain: pointsIdl, events_domain: eventsIdl, notification_queue: queueIdl,
+  club_domain: clubIdl, club_points_domain: pointsIdl, events_domain: eventsIdl, notification_queue: queueIdl, media_metadata: mediaIdl,
 };
 type Service = keyof typeof services;
 const run = Boolean(process.env.IGNITE_REWARDS_REPLICA_DIR && process.env.POCKET_IC_BIN);
@@ -50,7 +51,7 @@ describe.skipIf(!run)("real ICP rewards integrity", () => {
     }
     for (const [service, id] of ids) {
       const variables = service === "club_points_domain"
-        ? { IGNITE_REWARDS_EVENTS_CANISTER: ids.get("events_domain")!.toText(), IGNITE_REWARDS_QUEUE_CANISTER: ids.get("notification_queue")!.toText() }
+        ? { IGNITE_REWARDS_EVENTS_CANISTER: ids.get("events_domain")!.toText(), IGNITE_REWARDS_QUEUE_CANISTER: ids.get("notification_queue")!.toText(), IGNITE_REWARDS_MEDIA_CANISTER: ids.get("media_metadata")!.toText() }
         : { IGNITE_REWARDS_POINTS_CANISTER: ids.get("club_points_domain")!.toText() };
       await pic.updateCanisterSettings({
         canisterId: id, sender: governor,
@@ -65,6 +66,9 @@ describe.skipIf(!run)("real ICP rewards integrity", () => {
       ok(await actor(service, governor).set_club_domain_canister(ids.get("club_domain")!));
     }
     ok(await clubs.set_events_domain_canister(ids.get("events_domain")!));
+    ok(await clubs.set_notification_queue_canister(ids.get("notification_queue")!));
+    ok(await clubs.set_gallery_media_authority(ids.get("media_metadata")!));
+    ok(await actor("media_metadata", governor).set_gallery_authorities(ids.get("club_domain")!, governor));
     for (const id of [club, foreignClub]) {
       ok(await clubs.create_club(id, id, id, [], []));
       ok(await clubs.add_role_grant(admin, id, "club_admin", []));
@@ -213,4 +217,62 @@ describe.skipIf(!run)("real ICP rewards integrity", () => {
     await settle();
     expect((await notices(member)).length).toBe(before);
   });
+  it("queues a gallery comment reaction once, only for its actual author", async () => {
+    const ownerMedia = actor("media_metadata", admin);
+    const authorMedia = actor("media_metadata", parent);
+    const memberMedia = actor("media_metadata", member);
+    const outsiderMedia = actor("media_metadata", person(99));
+    const queue = actor("notification_queue", member);
+    const parentQueue = actor("notification_queue", parent);
+    const asset = ok(await ownerMedia.register_asset(club, "photo", "image/png", "fixture",
+      "clubs/reward-club/gallery/photo.png", "private", BigInt(await pic.getTime()) + 600_000n));
+    const comment = ok(await authorMedia.add_comment_reply(asset.id, "Private commentary", []));
+    expect(await outsiderMedia.set_comment_reaction(comment.id, ["like"])).toHaveProperty("Err");
+    expect(await outsiderMedia.list_comment_reactions(comment.id)).toHaveProperty("Err");
+    expect(await queue.enqueue("spoof-reaction", parent.toText(), club, "comment_reaction", "Forged", "spoof-reaction"))
+      .toHaveProperty("Err");
+    ok(await authorMedia.set_comment_reaction(comment.id, ["clap"]));
+    ok(await memberMedia.set_comment_reaction(comment.id, ["like"]));
+    ok(await memberMedia.set_comment_reaction(comment.id, ["fire"]));
+    ok(await memberMedia.set_comment_reaction(comment.id, []));
+    ok(await memberMedia.set_comment_reaction(comment.id, ["like"]));
+    const rows = ok(await memberMedia.list_comment_reactions(comment.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r: any) => r.user.toText() === member.toText()).kind).toBe("like");
+    const alerts = (await notices(parent)).filter((n: any) => n.kind === "comment_reaction");
+    expect(alerts.map((n: any) => [n.related_id[0], n.body])).toEqual([[asset.id, "Someone reacted to your gallery comment."]]);
+    expect((await notices(admin)).filter((n: any) => n.kind === "comment_reaction")).toEqual([]);
+
+    const prefs = await parentQueue.get_preferences(parent.toText());
+    ok(await parentQueue.upsert_preferences(parent.toText(), { ...prefs, media_enabled: false }));
+    const muted = ok(await authorMedia.add_comment_reply(asset.id, "Muted", []));
+    ok(await memberMedia.set_comment_reaction(muted.id, ["like"]));
+    expect((await notices(parent)).filter((n: any) => n.kind === "comment_reaction")).toHaveLength(1);
+  });
+
+  it("queues progress and a bonus from a member's saved activity across three days", async () => {
+    const participant = person(98);
+    ok(await actor("club_domain", governor).add_role_grant(participant, club, "member", []));
+    const author = actor("media_metadata", participant);
+    const owner = actor("media_metadata", admin);
+    const stamp = BigInt(await pic.getTime());
+    expect(await points(participant).record_engagement(club, participant, { PhotoComment: null }, "asset", "forged", stamp))
+      .toHaveProperty("Err");
+    const photo = ok(await owner.register_asset(club, "photo", "image/png", "fixture", "clubs/reward-club/gallery/streak.png",
+      "private", stamp + 7n * 86_400_000n));
+    const count = async (kind: string) => (await notices(participant)).filter((n: any) => n.kind === kind).length;
+    const originalProgress = await count("streak_progress");
+    const originalBonus = await count("streak_bonus");
+    for (const day of [1, 2, 3]) {
+      ok(await author.add_comment_reply(photo.id, "Engagement activity", []));
+      ok(await author.add_comment_reply(photo.id, "Same photo on the same day", []));
+      await settle();
+      if (day < 3) await settle(86_400_000);
+    }
+    expect(await count("streak_progress")).toBe(originalProgress + 1);
+    expect(await count("streak_bonus")).toBe(originalBonus + 1);
+    const earnings = (await history(participant)).filter((entry: any) => entry.source_type === "photo_comment");
+    expect(earnings.map((entry: any) => entry.amount)).toEqual([1, 1, 1]);
+  });
+
 });

@@ -208,6 +208,17 @@ describe("sponsor presentation characterization", () => {
     ]));
   });
 
+  it("leaves Pro slots empty when there are no sponsors", () => {
+    seed(["ad-placement-access", "pro"], ["messages-all-sponsors", []], ["app-ad-settings", { is_enabled: true }]);
+    const { container } = render(
+      <>
+        <SponsorOrAdCarousel location="home" activeClubFilter="club-1" />
+        <SponsorOrAdCarousel location="messages" activeClubFilter="club-1" />
+      </>,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
   it("renders existing house ads only for the resolved enabled Free tier", () => {
     const { rerender, container } = render(<SponsorOrAdCarousel location="home" activeClubFilter="club-1" />);
     expect(screen.queryByText("App ads")).not.toBeInTheDocument();

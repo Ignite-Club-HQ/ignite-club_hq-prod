@@ -2,6 +2,7 @@ import Principal "mo:core/Principal";
 import Text "mo:core/Text";
 module {
   public type Subject = { #User : Text; #Child : Text };
+  public type Engagement = { #Chat; #PhotoUpload; #PhotoComment };
   public type Notice = { id : Text; club : Text; recipient : Principal; kind : Text; body : Text };
   public type Access = {
     member : Bool;
@@ -24,7 +25,7 @@ module {
   public func receiptKind(kind : Text) : Bool {
     switch (kind) {
       case ("reward_redeemed" or "reward_claimed" or "points_awarded" or "early_rsvp_points" or
-        "duty_points" or "attendance_points" or "player_of_match" or "streak_bonus" or "leaderboard_update" or "reward_unlocked") true;
+        "duty_points" or "attendance_points" or "player_of_match" or "streak_bonus" or "streak_progress" or "leaderboard_update" or "reward_unlocked") true;
       case (_) false;
     }
   };

@@ -598,6 +598,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_peer_preference_decisions' : IDL.Func(
+        [IDL.Vec(IDL.Text), IDL.Text],
+        [IDL.Vec(IDL.Text)],
+        [],
+      ),
     'read_trusted_dev_test2_event_delivery' : IDL.Func(
         [IDL.Text, IDL.Principal],
         [
@@ -744,6 +749,7 @@ export const idlFactory = ({ IDL }) => {
           IDL.Vec(IDL.Text),
           IDL.Text,
           IDL.Vec(IDL.Record({ 'key' : IDL.Text, 'due_ms' : IDL.Nat64 })),
+          IDL.Opt(IDL.Text),
         ],
         [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
         [],

@@ -3,6 +3,7 @@ import DevDmAuthorities "DevDmAuthorities";
 
 module {
   public func prodIdentity() : Principal { Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai") };
+  public func prodRecoveryRoot() : Principal { Principal.fromText("gpwmf-yiaaa-aaac5-aaeia-cai") };
 
   public func prodThreadMessaging(service : Principal) : ?Principal {
     switch (service.toText()) {

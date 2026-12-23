@@ -18,10 +18,14 @@
 - [ ] Carrying the invite through a fresh install: only browser storage exists today, which the installed app cannot read; after installing, the person taps the link again. A true carry-over needs a store-referrer addition in a new app build — not built.
 - [ ] Not released: needs merge to prod and new store builds (phones run their bundled copy, so localhost links from older builds persist until then). Real iPhone/Android checks, fresh-install sign-up at Basket Range and existing-user tap (tests e, f) are unverified here.
 
+## DEV and PROD promotion reconciliation — 4 December 2026
+- [x] PROD already includes the ICP rewards implementation and the iOS appearance/Firebase fixes. The signed iOS workflow uses the generated Xcode project. Signed build and device verification remain pending.
+- [x] PROD applied the staff game RSVP rule through `20261204074000_staff_game_rsvp_points.sql`. It records withdrawals as signed entries and preserves existing RSVP triggers and points history. The original DEV-only migration stays on DEV.
+
 ## iOS shared status-bar appearance — 4 December 2026
 - [x] Match native status-bar/WebView backgrounds to the resolved header token, including custom themes and viewer recovery; keep Android behaviour unchanged.
 - [x] Persist WebView startup appearance and wire native iOS preparation into both Codemagic builds; hide the iOS 26 top scroll-edge effect and keep CSS as the only top-inset owner. Preserve Firebase callbacks in AppDelegate's own class.
-- [x] Passed 28 appearance/navigation tests per backend mode, 12 native preparation checks and six browser colour checks; preview compilation succeeds. Evidence and limitations: docs/ios-status-bar-appearance-check-2026-12-04.md; no PROD release.
+- [x] Passed 28 appearance/navigation tests per backend mode, 12 native preparation checks and six browser colour checks during DEV validation. See docs/ios-status-bar-appearance-check-2026-12-04.md for evidence and limitations.
 - [ ] Xcode compilation and physical-iPhone launch/resume/rotation/theme/push acceptance require the next approved Codemagic build and an owner test device; unavailable here. OS launch snapshot/launch storyboard colours are not certified by browser checks.
 
 ## ICP rewards and leaderboard deep audit — 4 December 2026

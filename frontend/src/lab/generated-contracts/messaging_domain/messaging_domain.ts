@@ -1388,7 +1388,14 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    send_dm_vetkeys_with_previews(id: string, envelope: Envelope, native_previews: Array<Sealed>): Promise<{
+    send_dm_vetkeys_with_previews(id: string, envelope: Envelope, native_previews: Array<Sealed>, reply_id: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    send_dm_vetkeys_with_reply(id: string, envelope: Envelope, reply_id: string): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
     } | {
@@ -1487,6 +1494,16 @@ export interface MainInterface {
         Err: string;
     }>;
     set_dm_vetkeys_reaction(id: string, message_id: string, revision: bigint, ciphertext: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Row;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    } | {
+        __kind__: "Conflict";
+        Conflict: null;
+    }>;
+    set_dm_vetkeys_reaction_with_notice(id: string, message_id: string, revision: bigint, ciphertext: Uint8Array): Promise<{
         __kind__: "Ok";
         Ok: Row;
     } | {
@@ -3709,14 +3726,24 @@ export class Messaging_domain implements messaging_domainInterface {
         const result = await this.actor.send_dm_vetkeys(arg0, arg1);
         return from_candid_variant_n158(result);
     }
-    async send_dm_vetkeys_with_previews(arg0: string, arg1: Envelope, arg2: Array<Sealed>): Promise<{
+    async send_dm_vetkeys_with_previews(arg0: string, arg1: Envelope, arg2: Array<Sealed>, arg3: string | null): Promise<{
         __kind__: "Ok";
         Ok: Receipt;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.send_dm_vetkeys_with_previews(arg0, arg1, arg2);
+        const result = await this.actor.send_dm_vetkeys_with_previews(arg0, arg1, arg2, to_candid_opt_n12(arg3));
+        return from_candid_variant_n158(result);
+    }
+    async send_dm_vetkeys_with_reply(arg0: string, arg1: Envelope, arg2: string): Promise<{
+        __kind__: "Ok";
+        Ok: Receipt;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_dm_vetkeys_with_reply(arg0, arg1, arg2);
         return from_candid_variant_n158(result);
     }
     async send_message(arg0: string, arg1: string, arg2: string, arg3: Attachment | null, arg4: string | null): Promise<{
@@ -3860,6 +3887,19 @@ export class Messaging_domain implements messaging_domainInterface {
         Conflict: null;
     }> {
         const result = await this.actor.set_dm_vetkeys_reaction(arg0, arg1, arg2, arg3);
+        return from_candid_variant_n159(result);
+    }
+    async set_dm_vetkeys_reaction_with_notice(arg0: string, arg1: string, arg2: bigint, arg3: Uint8Array): Promise<{
+        __kind__: "Ok";
+        Ok: Row;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    } | {
+        __kind__: "Conflict";
+        Conflict: null;
+    }> {
+        const result = await this.actor.set_dm_vetkeys_reaction_with_notice(arg0, arg1, arg2, arg3);
         return from_candid_variant_n159(result);
     }
     async set_group_join_policy(arg0: string, arg1: string, arg2: string | null): Promise<{

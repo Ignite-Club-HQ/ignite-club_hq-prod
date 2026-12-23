@@ -7,6 +7,8 @@ export function prodCutoverSettings(row, config) {
   const group = config.groups.find(group => group.id === row.scope);
   const display = { IGNITE_PRIVATE_CLUB_NAME_DISPLAY_RELEASE: '1' };
   const sharedChat = config.activation?.threadVetKeys === true ? { IGNITE_CHAT_VETKEYS_PROD: '1' } : {};
+  const recovery = config.activation?.threadVetKeys === true && config.activation?.chatKeyReuse === true &&
+    config.activation?.vetKeyRecovery === true ? { IGNITE_PII_RECOVERY_PROD: '1' } : {};
   switch (row.service) {
     case 'identity_access':
       return { ...display, IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE: '1',
@@ -16,7 +18,7 @@ export function prodCutoverSettings(row, config) {
     case 'messaging_domain':
       return { ...sharedChat, IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_PII_AUTHORITY: group.canisterIds.pii_access_control };
     case 'pii_access_control':
-      return { ...sharedChat, ...display, IGNITE_PRIVATE_PROFILE_IDENTITY: identity, IGNITE_SHARED_CLUB_NAME_ENFORCEMENT_RELEASE: '1',
+      return { ...sharedChat, ...recovery, ...display, IGNITE_PRIVATE_PROFILE_IDENTITY: identity, IGNITE_SHARED_CLUB_NAME_ENFORCEMENT_RELEASE: '1',
         IGNITE_SECURE_ADULT_NAME_SAVE_RELEASE: '1', IGNITE_SECURE_ADULT_NAME_IDENTITY: identity,
         IGNITE_DM_VETKEYS_PROD: '1', IGNITE_DM_MESSAGING_AUTHORITY: group.canisterIds.messaging_domain };
     case 'notification_queue':

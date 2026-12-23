@@ -358,6 +358,12 @@ type Main =
                      };
                };
      });
+   record_engagement: (club: text, recipient: principal, action: Engagement,
+    scope: text, eventId: text, happenedAt: nat64) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    record_event_reward: (club: text, event: text, recipient: principal,
     subject: Subject, action: text, team: opt text) ->
     (variant {
@@ -374,7 +380,7 @@ type Main =
                                              Err: text;
                                              Ok;
                                            });
-   rekey_principal: (old: principal, new_: principal, dry_run: bool) ->
+   rekey_principal: (old: principal, new: principal, dry_run: bool) ->
     (variant {
        err: text;
        ok: nat;
@@ -434,6 +440,12 @@ type HistoryPage =
  record {
    items: vec PointsHistoryEntry;
    total: nat;
+ };
+type Engagement =
+ variant {
+   Chat;
+   PhotoComment;
+   PhotoUpload;
  };
 type Configuration =
  record {

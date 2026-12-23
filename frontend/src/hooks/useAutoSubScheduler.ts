@@ -15,6 +15,7 @@
  * decisions in, side-effects (toast/beep/setState) out.
  */
 import { useCallback, useRef, useState } from "react";
+import { resolveAuthBackend } from "@/live/authBackendMode";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import type { Player, SubstitutionEvent } from "@/components/pitch/types";
 import type { GameTimerRef } from "@/components/pitch/GameTimer";
@@ -147,9 +148,10 @@ export function useAutoSubScheduler({
       if (firstAlert) {
         const playerOutName = firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`;
         const playerInName = firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`;
-        playSubAlertBeep(alertable.length > 1
+        const message = alertable.length > 1
           ? `Time for ${alertable.length} substitutions`
-          : `Time to sub: ${playerOutName} ➜ ${playerInName}`);
+          : `Time to sub: ${playerOutName} ➜ ${playerInName}`;
+        playSubAlertBeep(resolveAuthBackend() === "icp" ? "A planned substitution is due" : message);
         if (!handled) void triggerPitchCheck("pitch-board-pending-sub", getSubKey(firstAlert));
       }
 
@@ -293,9 +295,10 @@ export function useAutoSubScheduler({
         const alertable = isPersonalPitchWindow(halftimeSubs, mockMode) ? [] : halftimeSubs;
         const [firstAlert] = alertable;
         if (firstAlert) {
-          playSubAlertBeep(alertable.length > 1
+          const message = alertable.length > 1
             ? `Halftime: ${alertable.length} substitutions`
-            : `Halftime sub: ${firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`} ➜ ${firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`}`);
+            : `Halftime sub: ${firstAlert.playerOut.name || `#${firstAlert.playerOut.number}`} ➜ ${firstAlert.playerIn.name || `#${firstAlert.playerIn.number}`}`;
+          playSubAlertBeep(resolveAuthBackend() === "icp" ? "A half-time substitution is due" : message);
         }
         setPendingAutoSub(primarySub);
         setPendingBatchSubs(additionalSubs);

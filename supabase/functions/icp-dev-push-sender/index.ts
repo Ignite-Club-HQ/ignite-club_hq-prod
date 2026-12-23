@@ -21,6 +21,8 @@ const TARGETS: Record<string, Array<{ canisterId: string; host: string }>> = {
   'https://yabcfiuntwqjwvschnji.supabase.co': [
     { canisterId: 'w263o-3aaaa-aaaai-ayesq-cai', host: ICP_HOST },
     { canisterId: 'zu4gk-vqaaa-aaaal-qxp5a-cai', host: ICP_HOST },
+    { canisterId: 'eslcn-laaaa-aaac5-aaehq-cai', host: OPEN_CLOUD_DEV_HOST },
+    { canisterId: 'hl3dx-biaaa-aaac5-aaeoa-cai', host: OPEN_CLOUD_DEV_HOST },
   ],
 };
 const HOST = Deno.env.get('SUPABASE_URL') ?? '';

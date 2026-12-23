@@ -5,6 +5,7 @@ import type { VetKey } from '@icp-sdk/vetkeys';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearDevNativeVetKeyCache, devNativeVetKeySlot } from './devNativeVetKeyCache';
 import { retirePrivateProfileSession } from './privateProfileSession';
+import prod from '../../../deploy/opencloud/prod.json';
 
 const state = vi.hoisted(() => ({
   platform: 'ios',
@@ -19,7 +20,10 @@ const state = vi.hoisted(() => ({
 vi.mock('@capacitor/core', () => ({
   Capacitor: { isNativePlatform: () => state.platform !== 'web', getPlatform: () => state.platform },
 }));
-vi.mock('./opencloudEnvironment', () => ({ opencloudEnvironment: () => state.environment }));
+vi.mock('./opencloudEnvironment', () => ({
+  opencloudEnvironment: () => state.environment,
+  prodVetKeyRecoveryEnabled: () => state.environment === 'opencloud-prod' && import.meta.env.IGNITE_LIVE_PROD_VETKEY_RECOVERY === '1',
+}));
 vi.mock('./internetIdentityAuth', () => ({ getCurrentInternetIdentity: async () => state.identity }));
 vi.mock('@aparajita/capacitor-secure-storage', () => ({
   KeychainAccess: { whenPasscodeSetThisDeviceOnly: 4 },
@@ -59,10 +63,29 @@ beforeEach(() => {
 });
 afterEach(async () => {
   state.platform = 'ios';
-  state.environment = 'opencloud-dev';
   await clearDevNativeVetKeyCache();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
+});
+
+it('stores PROD roster keys in the native vault and rejects cross-group and DEV pins', async () => {
+  state.environment = 'opencloud-prod';
+  vi.stubEnv('IGNITE_LIVE_PROD_VETKEY_RECOVERY', '1');
+  const { identity } = await login();
+  const ids = { ...prod.shared, ...prod.groups[1].canisterIds };
+  const pinned = { host: prod.apiHost, provider: 'icp', networkKind: 'cloud_engine', status: 'active', canisterIds: ids } as const;
+  const child = { kind: 'legacy-child-name' as const, child: 'child-own-1-201' };
+  await devNativeVetKeySlot(identity, pinned, ids.pii_access_control, child)!.save(syntheticKey);
+  expect([...state.values.keys()]).toEqual(['ignite.opencloud-prod.device-child-name-vetkeys.v1']);
+  const { identity: renewed } = await login();
+  expect(await devNativeVetKeySlot(renewed, pinned, ids.pii_access_control, child)!.read()).toEqual(syntheticKey.serialize());
+  const foreignClub = { ...pinned, canisterIds: { ...ids, club_domain: prod.groups[0].canisterIds.club_domain } };
+  expect(devNativeVetKeySlot(renewed, foreignClub, ids.pii_access_control, child)).toBeUndefined();
+  expect(devNativeVetKeySlot(renewed, target, relay, child)).toBeUndefined();
+  expect(devNativeVetKeySlot(renewed, pinned, ids.pii_access_control, dm)).toBeUndefined();
+  await clearDevNativeVetKeyCache();
+  expect(await devNativeVetKeySlot(renewed, pinned, ids.pii_access_control, child)!.read()).toBeUndefined();
 });
 
 describe('DEV native vetKey cache', () => {

@@ -926,6 +926,11 @@ type Main =
                 Err: text;
                 Ok: nat16;
               });
+   notify_pitch_match_linked: (event_id: text, team: text) ->
+    (variant {
+       Err: text;
+       Ok;
+     });
    pitch_sub_push: (scope: Scope, request: Request__1) -> (Result__1);
    playhqTransform: (record {
                        context: blob;
@@ -1290,6 +1295,12 @@ type Main =
                                                   text;
                                                   text;
                                                 });
+   read_pitch_notice_audience: (subject: principal, club: text, board:
+    text, event_id: opt text, users: vec text) ->
+    (variant {
+       Err: text;
+       Ok: vec text;
+     });
    read_pitch_sub_push_recipient: (owner: principal, scope: Scope, recipient:
     text) -> (bool);
    read_reward_event: (club: text, id: text) ->
@@ -1447,6 +1458,11 @@ type Main =
                                                 Err: text;
                                                 Ok: nat16;
                                               });
+   send_event_view_reminders: (event_id: text, requested: opt text) ->
+    (variant {
+       Err: text;
+       Ok: nat16;
+     });
    send_individual_event_reminder: (event_id: text, account_id: opt text,
     child_id: opt text) -> (variant {
                               Err: text;

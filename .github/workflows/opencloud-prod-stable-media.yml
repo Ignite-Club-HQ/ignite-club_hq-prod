@@ -9,7 +9,7 @@ on:
         required: true
       mode:
         type: choice
-        options: [check, migrate]
+        options: [check, migrate, drain-migrate]
         default: check
         required: true
 permissions:
@@ -35,8 +35,9 @@ jobs:
       - name: Check selected PROD media store
         run: node scripts/opencloud-prod-stable-media.mjs check "$MEDIA_GROUP"
       - name: Switch selected PROD media store
-        if: inputs.mode == 'migrate'
+        if: inputs.mode != 'check'
         env:
+          MEDIA_MODE: ${{ inputs.mode }}
           PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
           PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
         run: |
@@ -50,4 +51,4 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -in "$key_dir/key.enc" -out "$key_dir/governor.pem" -pass file:"$key_dir/key.pass"
           unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
           rm -f "$key_dir/key.enc" "$key_dir/key.pass"
-          GOVERNOR_PEM_FILE="$key_dir/governor.pem" node scripts/opencloud-prod-stable-media.mjs migrate "$MEDIA_GROUP"
+          GOVERNOR_PEM_FILE="$key_dir/governor.pem" node scripts/opencloud-prod-stable-media.mjs "$MEDIA_MODE" "$MEDIA_GROUP"

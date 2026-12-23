@@ -1018,6 +1018,11 @@ export interface Main {
     { 'Ok' : number } |
       { 'Err' : string }
   >,
+  'notify_pitch_match_linked' : ActorMethod<
+    [string, string],
+    { 'Ok' : null } |
+      { 'Err' : string }
+  >,
   'pitch_sub_push' : ActorMethod<[Scope, Request__1], Result__1>,
   'playhqTransform' : ActorMethod<
     [{ 'context' : Uint8Array, 'response' : HttpRequestResult }],
@@ -1395,6 +1400,11 @@ export interface Main {
       { 'Err' : string }
   >,
   'read_group_opening_configuration' : ActorMethod<[], Array<[string, string]>>,
+  'read_pitch_notice_audience' : ActorMethod<
+    [Principal, string, string, [] | [string], Array<string>],
+    { 'Ok' : Array<string> } |
+      { 'Err' : string }
+  >,
   'read_pitch_sub_push_recipient' : ActorMethod<
     [Principal, Scope, string],
     boolean
@@ -1584,6 +1594,11 @@ export interface Main {
   >,
   'send_event_reminders' : ActorMethod<
     [string],
+    { 'Ok' : number } |
+      { 'Err' : string }
+  >,
+  'send_event_view_reminders' : ActorMethod<
+    [string, [] | [string]],
     { 'Ok' : number } |
       { 'Err' : string }
   >,
