@@ -75,3 +75,18 @@ test("ICP team player roster starts canonical canister read before optional vetK
   assert.match(page, /retry: isIcpAccount \? 0 : 3/);
   assert.match(page, /enabled: !!id && !useIcpLab && \(!isIcpAccount \|\| !!team\?\.club_id\)/);
 });
+
+test("ICP junior invite landing preserves legitimate Parent/Coach roster entries", () => {
+  const teamPage = readFileSync(new URL("../src/pages/TeamDetailPage.tsx", import.meta.url), "utf8");
+  const memberSection = readFileSync(new URL("../src/components/team/TeamMembersSection.tsx", import.meta.url), "utf8");
+  // Parent invitations land on /teams/:id?from=invite. Never switch
+  // ICP to a hidden child-only filter: child players AND scoped adult role
+  // grants must remain visible. Supabase's existing behavior is unchanged.
+  assert.match(teamPage, /const \[memberRoleFilter, setMemberRoleFilter\] = useState<string>\("all"\)/);
+  assert.match(teamPage, /if \(!isIcpAccount && tType === "junior" && fromInvite\) \{\s*setMemberRoleFilter\("child"\)/);
+  assert.match(teamPage, /\[team, hasSetInitialFilter, isIcpAccount\]/);
+  assert.match(teamPage, /listLiveTeamRoleGrants\(ctx, id \?\? ""\)/);
+  assert.match(memberSection, /parent:\s*"Parents & Coaches"/);
+  assert.match(memberSection, /const filteredMembers = Object\.entries\(members\)\.filter/);
+  assert.match(memberSection, /memberRoleFilter === "all"/);
+});
