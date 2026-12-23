@@ -11,7 +11,7 @@ const categories: Record<string, NotificationCategory> = {
   rsvp_update: 'event', rsvp_updated: 'event', event_reminder: 'event', event_view_reminder: 'event', event_points_reminder: 'event',
   duty_assigned: 'event', duty_completed: 'event', duty_reminder: 'event', pitch_board_substitution: 'event',
   club_invite: 'membership', team_invite: 'membership', membership_removed: 'membership',
-  role_assigned: 'membership', role_removed: 'membership', join_request: 'membership',
+  nz_privacy_notice: 'system', role_assigned: 'membership', role_removed: 'membership', join_request: 'membership',
   join_request_approved: 'membership', join_request_denied: 'membership', join_request_declined: 'membership',
   photo_uploaded: 'media', photo_comment: 'media', photo_reaction: 'media', comment_reply: 'media',
   comment_reaction: 'media', photo_prompt_reminder: 'media', reward_redeemed: 'reward',
