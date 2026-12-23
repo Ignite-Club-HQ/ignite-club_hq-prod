@@ -25,8 +25,8 @@ describe("public invitation preview", () => {
     expect(supabase).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["fdPnPKUArKAW36Xg", "tok-0123456789abcdef0123456789abcdef", "abc", "A_b-C9", "x".repeat(64)])(
-    "asks both places for %s, whatever its shape", async token => {
+  it.each(["fdPnPKUArKAW36Xg", "tok-short", "abc", "A_b-C9", "x".repeat(64)])(
+    "asks both places for an unmarked token such as %s", async token => {
       const supabase = vi.fn(async () => null);
       const icp = vi.fn(async () => null);
       expect(await readInvitePreview(token, { supabase, icp } as any)).toBeNull();
@@ -34,10 +34,21 @@ describe("public invitation preview", () => {
       expect(icp).toHaveBeenCalledTimes(2);
     });
 
-  it("a secure-sign-in share link is found on its owning group", async () => {
+  it.each(["tok", "tinv"])("a reserved %s link stays on its owning group", async prefix => {
     const supabase = vi.fn(async () => null);
     const icp = vi.fn(async (ctx: any) => ctx.target.canisterIds.club_domain === "g2" ? { source: "icp", role: "parent" } : null);
-    expect(await readInvitePreview("tok-0123456789abcdef0123456789abcdef", { supabase, icp } as any)).toEqual({ source: "icp", role: "parent" });
+    expect(await readInvitePreview(`${prefix}-0123456789abcdef0123456789abcdef`, { supabase, icp } as any)).toEqual({ source: "icp", role: "parent" });
+    expect(supabase).not.toHaveBeenCalled();
+  });
+
+  it("keeps a missing or unreachable ICP share link away from the legacy service", async () => {
+    const token = "tok-0123456789abcdef0123456789abcdef";
+    const supabase = vi.fn();
+    const icp = vi.fn(async () => null);
+    expect(await readInvitePreview(token, { supabase, icp } as any)).toBeNull();
+    icp.mockRejectedValue(new Error("Connection lost"));
+    await expect(readInvitePreview(token, { supabase, icp } as any)).rejects.toThrow("Connection lost");
+    expect(supabase).not.toHaveBeenCalled();
   });
 
   it("pinv- pending invitations keep their own secure-sign-in path", async () => {
