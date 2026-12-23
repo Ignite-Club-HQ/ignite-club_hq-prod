@@ -6,12 +6,13 @@ import { routingActive } from "./generalActivation";
 import { clubDispatch } from "./groupDispatch";
 import type { GroupDomain } from "./groupRouting";
 import { getActiveIcpTarget, type IcpTargetConfig } from "./targetRegistry";
-import { readOwnerTestRouteCached, nextOwnerTestClubId } from './ownerTestRouting';
+import { hasOwnerTestRouting, readOwnerTestRouteCached, nextOwnerTestClubId } from './ownerTestRouting';
 import { hasInternetIdentitySessionStored, isIcpProviderMounted, readAuthChoice } from "./authBackendMode";
 import { reportBlockedFallback } from "./strictIcpTransport";
 import { IcpSessionRequiredError } from "./icpSessionErrors";
 import { timeChatOperation } from '@/lib/chatOpenTrace';
 import { dispatchMixedMembership } from './mixedMembershipRuntime';
+import { opencloudEnvironment } from './opencloudEnvironment';
 
 /**
  * Runtime dispatcher that connects feature repositories to the hybrid
@@ -136,6 +137,10 @@ async function dispatchIcp<T>(feature: FeatureArea, providers: FeatureBackendPro
   if (mixed) return mixed.value;
   if (scope && 'newClubId' in scope && !scope.legacy) {
     scope.newClubId = await nextOwnerTestClubId(context, scope.newClubId);
+    if (opencloudEnvironment() === 'opencloud-dev' && !hasOwnerTestRouting(context)) {
+      const { createOpenCloudDevClub } = await import('./opencloudDevClubCreation');
+      return createOpenCloudDevClub(context, scope.newClubId, ctx => providers.icp(ctx));
+    }
   }
   // Group routing switch-on lock: shipped off, so every club uses the shared
   // canisters. If ever switched on without the club-scoped dispatcher, fail
