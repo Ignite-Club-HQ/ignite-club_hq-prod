@@ -24,7 +24,7 @@ export function ReportCommentDialog({ isOpen, onClose, commentId, conversationId
       subjectId={commentId}
       conversationId={conversationId}
       subject="Comment"
-      description="Help us maintain a safe community by reporting inappropriate comments. All reports are reviewed and actioned within 24 hours."
+      description="Report an inappropriate or unsafe comment."
       question="Why are you reporting this comment?"
       reasons={REPORT_REASONS}
       radioIdPrefix="comment"
