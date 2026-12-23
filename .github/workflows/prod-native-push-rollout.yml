@@ -5,12 +5,12 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "inspect reads only; enable turns alerts on for all members; disable returns to pilot only"
+        description: "inspect, commission both OpenCloud queues, enable all ICP members, or pause delivery"
         type: choice
         default: inspect
-        options: [inspect, enable, disable]
+        options: [inspect, commission, enable, disable]
       confirmation:
-        description: "enable: ENABLE PUSH FOR ALL MEMBERS; disable: DISABLE PUSH FOR ALL MEMBERS"
+        description: "commission: COMMISSION PROD OPENCLOUD PUSH; enable: ENABLE PUSH FOR ALL MEMBERS; disable: DISABLE PUSH FOR ALL MEMBERS"
         required: false
 permissions:
   contents: read
@@ -19,6 +19,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   rollout:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 15

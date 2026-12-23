@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { planRelease, selectFunctions, hash } from './supabase-structural-release.mjs';
+import { checkStaffAttendanceCatalog, planRelease, selectFunctions, hash } from './supabase-structural-release.mjs';
+
+test('staff attendance blocks missing dependencies or an existing award trigger', () => {
+  const baseline = { rsvpsPresent: true, rsvpsRls: true, pointsIncrementPresent: true, triggers: [] };
+  assert.doesNotThrow(() => checkStaffAttendanceCatalog(baseline, false));
+  assert.throws(() => checkStaffAttendanceCatalog({ ...baseline, rsvpsRls: false }, false), /RLS/);
+  assert.throws(() => checkStaffAttendanceCatalog({
+    ...baseline, triggers: [{ name: 'legacy_staff_award', writesStaffAttendance: true }],
+  }, false), /existing RSVP trigger/);
+  assert.throws(() => checkStaffAttendanceCatalog(baseline, true), /readback did not match/);
+});
 
 const file = '20261104030000_example.sql';
 const sql = 'CREATE TABLE public.example(id uuid); GRANT SELECT ON public.example TO authenticated; GRANT ALL ON public.example TO service_role; ALTER TABLE public.example ENABLE ROW LEVEL SECURITY;';

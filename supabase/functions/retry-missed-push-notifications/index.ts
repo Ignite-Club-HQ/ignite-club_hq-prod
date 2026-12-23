@@ -97,7 +97,7 @@ serve(async (req: Request): Promise<Response> => {
     const CHAT_SKIP_PUSH_TYPES = new Set(['team_message', 'club_message', 'group_message', 'broadcast']);
     const twoMinAgoMs = Date.now() - 2 * 60 * 1000;
     const missedNotifications = recentNotifications.filter(n => {
-      if (loggedIds.has(n.id)) return false;
+      if (n.type === 'schedule_refresh' || loggedIds.has(n.id)) return false;
       if (!n.skip_push) return true;
       return CHAT_SKIP_PUSH_TYPES.has(n.type) && new Date(n.created_at).getTime() <= twoMinAgoMs;
     });
@@ -175,12 +175,24 @@ serve(async (req: Request): Promise<Response> => {
 
         case 'photo_uploaded':
         case 'photo_reaction':
+          return rid ? `/media?photo=${rid}` : '/media';
+
         case 'photo_comment':
         case 'comment_reaction':
         case 'comment_reply':
-          return rid ? `/media?photo=${rid}` : '/media';
+          return rid ? `/media?photo=${rid}&comments=1` : '/media';
+
+        case 'leaderboard_position':
+        case 'leaderboard_update':
+        case 'streak_bonus':
+        case 'streak_progress':
+          return '/leaderboard';
 
         case 'points_awarded':
+        case 'duty_points':
+        case 'attendance_points':
+        case 'reward_claimed':
+        case 'reward_unlocked':
         case 'reward_redeemed':
         case 'early_rsvp_points':
         case 'player_of_match':

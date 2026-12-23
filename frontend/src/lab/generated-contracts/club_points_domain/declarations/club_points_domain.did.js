@@ -128,6 +128,11 @@ export const idlFactory = ({ IDL }) => {
     'kind' : IDL.Text,
     'recipient' : IDL.Principal,
   });
+  const Engagement = IDL.Variant({
+    'Chat' : IDL.Null,
+    'PhotoUpload' : IDL.Null,
+    'PhotoComment' : IDL.Null,
+  });
   const Main = IDL.Service({
     'addBulkAccessPrincipal' : IDL.Func(
         [IDL.Principal],
@@ -456,6 +461,11 @@ export const idlFactory = ({ IDL }) => {
             'Err' : IDL.Text,
           }),
         ],
+        [],
+      ),
+    'record_engagement' : IDL.Func(
+        [IDL.Text, IDL.Principal, Engagement, IDL.Text, IDL.Text, IDL.Nat64],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
         [],
       ),
     'record_event_reward' : IDL.Func(

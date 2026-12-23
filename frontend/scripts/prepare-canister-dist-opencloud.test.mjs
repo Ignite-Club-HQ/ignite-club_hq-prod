@@ -7,6 +7,18 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { frontendEnv, inventory } from '../../scripts/opencloud/deployment.mjs';
 const config = JSON.parse(readFileSync(new URL('../../deploy/opencloud/dev.json', import.meta.url), 'utf8'));
+test('Netlify allows encrypted photo downloads from the pinned OpenCloud PROD stores', () => {
+  const prod = JSON.parse(readFileSync(new URL('../../deploy/opencloud/prod.json', import.meta.url), 'utf8'));
+  const netlify = readFileSync(new URL('../../netlify.toml', import.meta.url), 'utf8');
+  const policy = netlify.match(/^\s*Content-Security-Policy\s*=\s*"([^"]+)"/m)?.[1];
+  assert.ok(policy);
+  const connect = policy.split(';').map(directive => directive.trim())
+    .find(directive => directive.startsWith('connect-src '));
+  assert.ok(connect);
+  const actual = connect.split(/\s+/).filter(origin => origin.endsWith('.raw.icp.net'));
+  const expected = prod.groups.map(group => `https://${group.canisterIds.media_blob_store}.raw.icp.net`);
+  assert.deepEqual(actual.sort(), expected.sort());
+});
 test('engine assistant declarations and sign-in callbacks contain only the 32-part engine deployment', () => {
   const dir = mkdtempSync(join(tmpdir(), 'opencloud-web-files-'));
   const src = join(dir, 'src'), out = join(dir, 'out'); mkdirSync(src); writeFileSync(join(src, 'index.html'), '<html></html>');

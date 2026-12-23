@@ -4,10 +4,8 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
-import { NzPrivacyNotice, type NzPrivacyNoticeData } from "@/components/NzPrivacyNotice";
 import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
+import { NzPrivacyNotice, type NzPrivacyNoticeData } from "@/components/NzPrivacyNotice";
 import { InviteAppPrompt } from "./InviteAppPrompt";
 
 export function JoinTeamInviteCard({
@@ -28,7 +26,6 @@ export function JoinTeamInviteCard({
   roleLabel,
   showJuniorPrivacy = false,
   nzPrivacyNotice,
-  guardianAuthority,
   inviterName,
   appPromptPath,
   joinButtonDisabled,
@@ -56,7 +53,6 @@ export function JoinTeamInviteCard({
   roleLabel: string;
   showJuniorPrivacy?: boolean;
   nzPrivacyNotice?: NzPrivacyNoticeData | null;
-  guardianAuthority?: { confirmed: boolean; onChange: (confirmed: boolean) => void };
   /** Shown only when the invitation preview supplies it. */
   inviterName?: string | null;
   /** The invitation's own address; set when opened outside the Ignite app. */
@@ -143,16 +139,6 @@ export function JoinTeamInviteCard({
 
         {showJuniorPrivacy && <JuniorPrivacyNotice />}
         {nzPrivacyNotice && <NzPrivacyNotice notice={nzPrivacyNotice} kind="invite" />}
-
-        {guardianAuthority && (
-          <div className="space-y-2 rounded-md border p-3 text-sm">
-            <div className="flex items-start gap-2">
-              <Checkbox id="invite-guardian-authority" checked={guardianAuthority.confirmed} onCheckedChange={checked => guardianAuthority.onChange(checked === true)} />
-              <Label htmlFor="invite-guardian-authority">I am authorised to act for the child on this invitation.</Label>
-            </div>
-            <p className="text-muted-foreground">Joining gives no permission to share photos of your child. Contact your club to give, decline or withdraw photo permission.</p>
-          </div>
-        )}
 
         {!isSignedIn && appPromptPath && <InviteAppPrompt path={appPromptPath} />}
 

@@ -1385,6 +1385,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : IDL.Nat16, 'Err' : IDL.Text })],
         [],
       ),
+    'notify_pitch_match_linked' : IDL.Func(
+        [IDL.Text, IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
+        [],
+      ),
     'pitch_sub_push' : IDL.Func([Scope, Request__1], [Result__1], []),
     'playhqTransform' : IDL.Func(
         [
@@ -1841,6 +1846,17 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Vec(IDL.Tuple(IDL.Text, IDL.Text))],
         [],
       ),
+    'read_pitch_notice_audience' : IDL.Func(
+        [
+          IDL.Principal,
+          IDL.Text,
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Vec(IDL.Text),
+        ],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Text), 'Err' : IDL.Text })],
+        [],
+      ),
     'read_pitch_sub_push_recipient' : IDL.Func(
         [IDL.Principal, Scope, IDL.Text],
         [IDL.Bool],
@@ -2052,6 +2068,11 @@ export const idlFactory = ({ IDL }) => {
       ),
     'send_event_reminders' : IDL.Func(
         [IDL.Text],
+        [IDL.Variant({ 'Ok' : IDL.Nat16, 'Err' : IDL.Text })],
+        [],
+      ),
+    'send_event_view_reminders' : IDL.Func(
+        [IDL.Text, IDL.Opt(IDL.Text)],
         [IDL.Variant({ 'Ok' : IDL.Nat16, 'Err' : IDL.Text })],
         [],
       ),

@@ -49,6 +49,9 @@ export interface Configuration {
   'receiver' : Principal,
   'rehearsal' : boolean,
 }
+export type Engagement = { 'Chat' : null } |
+  { 'PhotoUpload' : null } |
+  { 'PhotoComment' : null };
 export interface HistoryPage {
   'total' : bigint,
   'items' : Array<PointsHistoryEntry>,
@@ -323,6 +326,11 @@ export interface Main {
   'read_team_reward_scores' : ActorMethod<
     [string, string, Array<string>, Array<string>],
     { 'Ok' : Array<[string, Array<[string, number]>]> } |
+      { 'Err' : string }
+  >,
+  'record_engagement' : ActorMethod<
+    [string, Principal, Engagement, string, string, bigint],
+    { 'Ok' : null } |
       { 'Err' : string }
   >,
   'record_event_reward' : ActorMethod<

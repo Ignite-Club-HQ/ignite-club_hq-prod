@@ -307,17 +307,20 @@ export default function TeamDetailPage() {
 
   const isClassMode = !!team?.clubs?.class_mode_enabled;
 
-  // Default to "child" filter only when arriving from an invite link for junior teams
+  // Preserve the existing email/Supabase invite preference, but never hide
+  // adult Parent/Coach role grants in an ICP team's default roster. After an
+  // ICP parent invitation the page has ?from=invite, and child-only mode hides
+  // parents despite the canister returning legitimate team-scoped grants.
   useEffect(() => {
     if (team && !hasSetInitialFilter) {
       const tType = (team as any).team_type || "mixed";
       const fromInvite = new URLSearchParams(window.location.search).get("from") === "invite";
-      if (tType === "junior" && fromInvite) {
+      if (!isIcpAccount && tType === "junior" && fromInvite) {
         setMemberRoleFilter("child");
       }
       setHasSetInitialFilter(true);
     }
-  }, [team, hasSetInitialFilter]);
+  }, [team, hasSetInitialFilter, isIcpAccount]);
 
   // Auto-open the game board when arriving from a "Resume game" tap
   // (CourtBoardResumeCard / GameTimerWidget on the home screen).
@@ -1660,6 +1663,16 @@ export default function TeamDetailPage() {
     }
   };
 
+  // Keep the deep link pending while the canonical team/role data loads.
+  // Use the same launcher and access gate as the button.
+  useEffect(() => {
+    if (!showPitch || !team || new URLSearchParams(location.search).get("pitchBoard") !== "1") return;
+    const next = new URLSearchParams(location.search);
+    next.delete("pitchBoard");
+    navigate({ pathname: location.pathname, search: next.toString() }, { replace: true });
+    void launchPitchBoard();
+  }, [showPitch, team, location.search, location.pathname, navigate, launchPitchBoard]);
+
   if (isLoading || (teamQueryPaused && !team)) {
     return (
       <div className="py-6 space-y-6" role="status" aria-label="Loading team">
@@ -2384,27 +2397,8 @@ export default function TeamDetailPage() {
                   related_id: id,
                 });
               },
-              // Provisional: removeMember.userId is a principal string for
-              // Internet Identity accounts; removes every role grant the
-              // member holds in this team's club (no per-team scoping and no
-              // notification equivalent on the canister).
               icp: async (ctx) => {
                 await removeLiveMember(ctx, team!.club_id, Principal.fromText(removeMember.userId));
-                // Best-effort in-app notification via notification_queue — a
-                // notification failure must not roll back the member removal.
-                try {
-                  const { fanOutLiveNotifications } = await import("@/live/features/notifications");
-                  await fanOutLiveNotifications(ctx, {
-                    userIds: [removeMember.userId],
-                    clubId: team!.club_id,
-                    kind: "membership",
-                    body: `You have been removed from ${team?.name || "the team"}`,
-                    idempotencyKeyPrefix: `membership-removal-${removeMember.userId}-${id}-${Date.now()}`,
-                    relatedId: id,
-                  });
-                } catch (e) {
-                  console.error("Failed to send ICP notification:", e);
-                }
               },
             }, writeOnce({ clubId: team?.club_id as string }));
             refreshRemovedTeamMember(queryClient, id);

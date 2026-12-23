@@ -411,6 +411,7 @@ export interface MainInterface {
         Err: string;
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
+    read_peer_preference_decisions(users: Array<string>, kind: string): Promise<Array<string>>;
     read_trusted_dev_test2_event_delivery(event_id: string, recipient: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -502,7 +503,7 @@ export interface MainInterface {
     schedule_pitch_sub_alerts(board: string, club: string, inputUsers: Array<string>, related: string, alerts: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, event_id: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
@@ -1189,6 +1190,10 @@ export class Notification_queue implements notification_queueInterface {
         const result = await this.actor.read_group_opening_configuration();
         return result;
     }
+    async read_peer_preference_decisions(arg0: Array<string>, arg1: string): Promise<Array<string>> {
+        const result = await this.actor.read_peer_preference_decisions(arg0, arg1);
+        return result;
+    }
     async read_trusted_dev_test2_event_delivery(arg0: string, arg1: Principal): Promise<{
         __kind__: "Ok";
         Ok: {
@@ -1334,14 +1339,14 @@ export class Notification_queue implements notification_queueInterface {
     async schedule_pitch_sub_alerts(arg0: string, arg1: string, arg2: Array<string>, arg3: string, arg4: Array<{
         key: string;
         due_ms: bigint;
-    }>): Promise<{
+    }>, arg5: string | null): Promise<{
         __kind__: "Ok";
         Ok: bigint;
     } | {
         __kind__: "Err";
         Err: string;
     }> {
-        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4);
+        const result = await this.actor.schedule_pitch_sub_alerts(arg0, arg1, arg2, arg3, arg4, to_candid_opt_n30(arg5));
         return from_candid_variant_n61(result);
     }
     async seal_account_removal(arg0: Request): Promise<{

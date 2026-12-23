@@ -3,9 +3,11 @@ import { FileText, ShieldCheck, Loader2, ExternalLink } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useLegalReacceptance, type UseLegalReacceptanceResult } from "@/hooks/useLegalReacceptance";
-import { LEGAL_URLS } from "@/lib/legalLinks";
+import { useLegalReacceptance } from "@/hooks/useLegalReacceptance";
 import { toast } from "sonner";
+
+const TERMS_URL = "https://reference.invalid";
+const PRIVACY_URL = "https://reference.invalid";
 
 /**
  * Blocking gate shown after sign-in when an app admin has explicitly turned on
@@ -13,18 +15,13 @@ import { toast } from "sonner";
  * which fails closed to "not required".
  */
 export function LegalReacceptanceGate() {
-  const review = useLegalReacceptance();
-  if (!review.mustAccept) return null;
-  return <LegalReacceptanceDialog key={review.reviewKey} {...review} />;
-}
-
-function LegalReacceptanceDialog({
-  setting, refresh, acceptCurrentTerms,
-}: Pick<UseLegalReacceptanceResult, "setting" | "refresh" | "acceptCurrentTerms">) {
+  const { mustAccept, setting, refresh, acceptCurrentTerms } = useLegalReacceptance();
   const [readTerms, setReadTerms] = useState(false);
   const [readPrivacy, setReadPrivacy] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  if (!mustAccept) return null;
 
   const accept = async () => {
     setSaving(true);
@@ -65,7 +62,7 @@ function LegalReacceptanceDialog({
         <div className="space-y-3">
           <div className="rounded-lg border border-border p-3 space-y-3">
             <a
-              href={LEGAL_URLS.terms}
+              href={TERMS_URL}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setReadTerms(true)}
@@ -77,7 +74,7 @@ function LegalReacceptanceDialog({
               <ExternalLink className="h-4 w-4" />
             </a>
             <a
-              href={LEGAL_URLS.privacy}
+              href={PRIVACY_URL}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setReadPrivacy(true)}

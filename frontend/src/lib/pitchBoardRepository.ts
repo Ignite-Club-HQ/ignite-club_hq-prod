@@ -82,7 +82,7 @@ export async function notifyIcpSubstitutionDue(
       return fanOutLiveNotifications(ctx, {
         userIds, clubId: recipients.clubId, kind: 'pitch_board_substitution',
         // Child names are PII; the alert carries only the summary.
-        body: 'A planned substitution is due', relatedId: eventId ? teamId + '\u001f' + eventId : teamId,
+        body: 'A planned substitution is due', relatedId: eventId ? teamId + "\u001f" + eventId : teamId,
         idempotencyKeyPrefix: key,
       });
     },
@@ -127,6 +127,7 @@ export async function scheduleIcpSubAlerts(
           key: teamId.startsWith('event-group-') ? `pitch-${teamId.slice('event-group-'.length)}-${a.key}` : a.key,
           due_ms: BigInt(Math.max(0, Math.round(a.dueMs))),
         })),
+        eventId ? [eventId] : [],
       );
       if ('Err' in result) throw new Error(result.Err);
       return Number(result.Ok);

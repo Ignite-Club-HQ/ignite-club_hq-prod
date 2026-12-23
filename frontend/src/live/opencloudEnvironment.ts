@@ -15,6 +15,10 @@ export function opencloudDerivationOrigin(): string | undefined {
   return origin;
 }
 
+export function prodVetKeyRecoveryEnabled(): boolean {
+  return opencloudEnvironment() === 'opencloud-prod' && import.meta.env.IGNITE_LIVE_PROD_VETKEY_RECOVERY === '1';
+}
+
 export function opencloudPinnedTarget(): { host: string; canisterIds: Record<string, string> } | null {
   if (!opencloudEnvironment()) return null;
   const full = JSON.parse(import.meta.env.IGNITE_LIVE_OPENCLOUD_IDS_JSON || '{}') as Record<string, string>;

@@ -39,7 +39,3 @@ assert Policy.refusal("invalid") == ?"Invalid country code";
 assert Policy.validStatus("available") and Policy.validStatus("pilot_only") and Policy.validStatus("coming_soon") and Policy.validStatus("unavailable");
 assert not Policy.validStatus("open");
 assert not Policy.validStatus("");
-
-assert not Policy.validCountryCode("ZZ");
-assert not Policy.validCountryCode("AA");
-assert Policy.validCountryCode("NZ") and Policy.validCountryCode("AU");

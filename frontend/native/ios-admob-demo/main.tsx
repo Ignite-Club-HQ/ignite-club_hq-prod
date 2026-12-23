@@ -96,9 +96,14 @@ async function run() {
     loadFailures++;
     summarizeAdError(code, message ?? "");
   });
+  // Keep the eligible account mounted while the system prompt is visible.
+  // A slow simulator can take longer to answer than an ad load normally takes.
+  show("adult-au-free", "synthetic-au-free", "adult");
+  for (let second = 0; second < 120 && !trackingAuthorized; second++) await delay(1000);
+  if (!trackingAuthorized) throw new Error("The eligible account did not observe Apple authorization");
   for (let attempt = 1; attempt <= 2 && !demoLoaded; attempt++) {
     const failuresBefore = loadFailures;
-    show("adult-au-free", "synthetic-au-free", "adult", attempt);
+    if (attempt === 2) show("adult-au-free", "synthetic-au-free", "adult", attempt);
     for (let second = 0; second < 50 && !demoLoaded && loadFailures === failuresBefore; second++) await delay(1000);
     if (!demoLoaded && attempt === 1) await delay(5000);
   }

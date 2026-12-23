@@ -1,7 +1,6 @@
 import { connectLiveInsightsDomain } from "../domains";
 import type { FeatureBackendContext } from "../featureRouter";
 import { candidOpt, toNat64, unwrapCandid } from "./candid";
-import { capturePrivateProfileSession } from "../privateProfileSession";
 
 /**
  * Analytics/perf + admin surfaces -> insights_domain canister.
@@ -307,48 +306,6 @@ export async function listLiveAuditLogs(
 }
 
 // ---------------- Feedback ----------------
-
-export const ACCOUNT_DELETION_REQUEST = "account_deletion_request";
-export const PRIVACY_RESPONSE_SENT = "privacy_response_sent";
-
-function deletionReceipt(item: Awaited<ReturnType<typeof submitLiveFeedback>>) {
-  if (item.kind !== ACCOUNT_DELETION_REQUEST || !item.id.startsWith("deletion-")) {
-    throw new Error("The deletion request service is unavailable");
-  }
-  return {
-    reference: item.id,
-    status: "Resolved" in item.status ? "closed" as const : "InProgress" in item.status ? "in-review" as const : "received" as const,
-  };
-}
-
-export async function myOpenCloudDeletionRequest(expectedPrincipal: string, contactEmail?: string) {
-  const currentSession = capturePrivateProfileSession();
-  const [{ getCurrentInternetIdentity }, { getActiveIcpTarget }] = await Promise.all([
-    import("../internetIdentityAuth"), import("../targetRegistry"),
-  ]);
-  const target = getActiveIcpTarget();
-  const identity = await getCurrentInternetIdentity();
-  currentSession();
-  if (target.networkKind !== "cloud_engine" || !identity || identity.getPrincipal().isAnonymous() ||
-      identity.getPrincipal().toText() !== expectedPrincipal) {
-    throw new Error("A signed OpenCloud session is required");
-  }
-  const { actor } = await connectLiveInsightsDomain(target, identity);
-  currentSession();
-  if (contactEmail === undefined) {
-    const requests = (await actor.read_account_my_feedback()).filter(item =>
-      item.kind === ACCOUNT_DELETION_REQUEST && item.id.startsWith("deletion-"));
-    currentSession();
-    const latest = requests.find(item => !("Resolved" in item.status)) ?? requests.at(-1);
-    return latest ? deletionReceipt(latest) : null;
-  }
-  const saved = await unwrapCandid(
-    actor.request_account_deletion(contactEmail),
-    "Request account deletion",
-  );
-  currentSession();
-  return deletionReceipt(saved);
-}
 
 export async function submitLiveFeedback(
   ctx: FeatureBackendContext,

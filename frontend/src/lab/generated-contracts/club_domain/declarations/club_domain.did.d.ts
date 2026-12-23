@@ -1313,6 +1313,11 @@ export interface Main {
       { 'Err' : string }
   >,
   'my_role_grants' : ActorMethod<[], Array<RoleGrant>>,
+  'notify_season_members' : ActorMethod<
+    [string, boolean],
+    { 'Ok' : bigint } |
+      { 'Err' : string }
+  >,
   'open_private_name_writer_window' : ActorMethod<
     [Request],
     { 'Ok' : null } |
@@ -1707,6 +1712,10 @@ export interface Main {
     { 'Ok' : Account } |
       { 'Err' : string }
   >,
+  'read_broadcast_official_push_access' : ActorMethod<
+    [Principal, string, string, string],
+    boolean
+  >,
   'read_can_guardian_rsvp_child' : ActorMethod<
     [Principal, string, string, [] | [string], Array<string>],
     boolean
@@ -1891,6 +1900,11 @@ export interface Main {
   'read_nz_notice_receipt' : ActorMethod<
     [string, string, string],
     { 'Ok' : [] | [NzNoticeProof] } |
+      { 'Err' : string }
+  >,
+  'read_pitch_notice_audience' : ActorMethod<
+    [Principal, string, string, [] | [string], Array<string>],
+    { 'Ok' : Array<string> } |
       { 'Err' : string }
   >,
   'read_pitch_notice_flags' : ActorMethod<

@@ -1,3 +1,5 @@
+import { isOpenCloudProdPushTarget } from "@/live/icpPushMode";
+import { getActiveIcpTarget } from "@/live/targetRegistry";
 import { writeOnce } from "@/live/clubScope";
 import { supabase } from "@/integrations/supabase/client";
 import { recordPointsHistory, type PointsSourceType } from "@/lib/pointsHistory";
@@ -72,6 +74,8 @@ export async function awardEngagementPoints({
     const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
 
     if (isFeatureRoutedToIcp("points")) {
+      // OpenCloud PROD awards from the chat/gallery canisters after the activity commits.
+      if (isOpenCloudProdPushTarget(getActiveIcpTarget())) return false;
       // ICP branch: there is no per-club subscription row — the caller's own
       // identity_access entitlement is the Pro signal (same simplification
       // as useClubProAccess), and the canister enforces the daily cooldown

@@ -51,7 +51,7 @@ test('missing or malformed target ledger is refused', () => {
 test('real applied DEV migration files retain their protected fingerprints', () => {
   const real = JSON.parse(readFileSync(new URL('./auth-release-policy.json', import.meta.url), 'utf8'));
   const files = Object.fromEntries(real.migrations.map(m => [m.file, readFileSync(new URL(`../supabase/migrations/${m.file}`, import.meta.url), 'utf8')]));
-  assert.equal(real.migrations.length, 6);
+  assert.equal(real.migrations.length, 8);
   assert.deepEqual(auditAuthRelease(real, files, real.migrations.map(m => m.file.split('_')[0])), []);
-  assert.equal(auditAuthRelease(real, files, []).length, 6);
+  assert.equal(auditAuthRelease(real, files, []).length, 8);
 });

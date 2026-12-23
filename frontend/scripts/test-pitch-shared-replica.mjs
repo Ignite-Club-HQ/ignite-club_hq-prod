@@ -114,6 +114,10 @@ try {
   const key = 'pitch-' + openGroup.id + '-pitch-sub-8e80ac03-552b-41cf-be73-c4970e5f19c3-1-60';
   const due = BigInt(await pic.getTime()) + 5000n;
   assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Schedule: [{ key, due_ms: due, sealed: [], players: [] }] })), { Scheduled: 1n });
+  events.actor.setPrincipal(club.canisterId);
+  assert.deepEqual(ok(await events.actor.read_pitch_notice_audience(governor, 'club-a', scope.board, [event.id], [governor.toText(), stranger.toText()])),
+    [governor.toText()], 'PROD reauthorizes the operator even when nobody has a duty');
+  assert.ok('Err' in await events.actor.read_pitch_notice_audience(governor, 'club-a', scope.board, [match.id], [governor.toText()]));
   await pic.advanceTime(11000);
   await pic.tick(20);
   const queued = () => queue.actor.list_inbox(governor.toText(), ['club-a'], 20);
@@ -121,6 +125,14 @@ try {
   events.actor.setPrincipal(governor);
   assert.deepEqual(ok(await events.actor.pitch_sub_push(scope, { Queue: { key, due_ms: due, sealed: [], players: [] } })), { Queued: 0n });
   assert.equal(ok(await queued()).filter(row => row.idempotency_key === key).length, 1);
+
+  const firstGroupHalf = ok(await events.actor.sync_group_state(openGroup.id, openGroup.state_revision, ['{"currentHalf":1}'], []));
+  const secondGroupHalf = ok(await events.actor.sync_group_state(openGroup.id, firstGroupHalf.state_revision, ['{"currentHalf":2}'], []));
+  ok(await events.actor.sync_group_state(openGroup.id, secondGroupHalf.state_revision, ['{"currentHalf":2,"isGameFinished":true}'], []));
+  await pic.tick(20);
+  const groupInbox = ok(await queued()).filter(row => row.related_id[0] === scope.board);
+  assert.equal(groupInbox.filter(row => row.kind === 'pitch_board_half_time').length, 1, 'The operator receives the group half-time alert');
+  assert.equal(groupInbox.filter(row => row.kind === 'pitch_board_full_time').length, 1, 'The operator receives the group full-time alert');
 
   ok(await events.actor.set_duty(match.id, spectator.toText(), 'Subs Manager'));
   events.actor.setPrincipal(spectator);

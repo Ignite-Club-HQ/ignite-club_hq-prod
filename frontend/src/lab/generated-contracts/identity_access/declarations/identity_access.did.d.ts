@@ -1024,7 +1024,6 @@ export interface _SERVICE {
    * accepted (used by the legal re-acceptance gate for Internet Identity
    * users).
    */
-  'my_initial_invite_terms_version' : ActorMethod<[], { 'Ok' : [] | [number] } | { 'Err' : string }>,
   'my_terms_acceptance' : ActorMethod<[], Result_24>,
   'open_private_name_writer_window' : ActorMethod<[Request_1], Result_2>,
   /**
@@ -1112,7 +1111,6 @@ export interface _SERVICE {
    * await so suspensions, deletion tickets and unlink fences remain current.
    * Missing account aliases never turn a denied eligibility into an admission.
    */
-  'read_initial_invite_terms_version' : ActorMethod<[Principal], { 'Ok' : [] | [number] } | { 'Err' : string }>,
   'read_member_admission' : ActorMethod<[Principal], Result_36>,
   'read_membership_directory_configuration' : ActorMethod<[], Result_37>,
   'read_my_encryption_devices' : ActorMethod<[], Result_38>,

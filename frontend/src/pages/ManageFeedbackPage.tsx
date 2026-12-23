@@ -58,7 +58,7 @@ const typeColors = {
 type StatusFilter = "all" | FeedbackStatus;
 
 import { withFeatureBackend } from "@/live/featureRouter";
-import { ACCOUNT_DELETION_REQUEST, PRIVACY_RESPONSE_SENT, listLiveFeedback, updateLiveFeedbackStatus, deleteLiveFeedback } from "@/live/features/insights";
+import { listLiveFeedback, updateLiveFeedbackStatus, deleteLiveFeedback } from "@/live/features/insights";
 import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
 import { readAdminPages } from "@/live/adminPaging";
 import { decodeFeedbackFields } from "@/lib/feedbackFields";
@@ -91,7 +91,7 @@ function SupabaseManageFeedbackPage() {
   // Internet Identity app admin has no Supabase session for user_roles.
   const { isAppAdmin } = useIsAppAdmin();
 
-  const { data: feedback, isLoading, isError, refetch } = useQuery({
+  const { data: feedback, isLoading } = useQuery({
     queryKey: ["all-feedback", user?.id],
     queryFn: async () => {
       return withFeatureBackend("admin", {
@@ -101,7 +101,7 @@ function SupabaseManageFeedbackPage() {
             .select("*, profiles:user_id(display_name, avatar_url)")
             .order("created_at", { ascending: false });
           if (error) throw error;
-          return data?.map(item => ({ ...item, deletionRequest: false }));
+          return data;
         },
         icp: async (ctx) => {
           // Provisional mapping: canister has no profile join, so `profiles`
@@ -110,20 +110,14 @@ function SupabaseManageFeedbackPage() {
             const page = await listLiveFeedback(ctx, null, offset, limit);
             return { items: page.items, total: Number(page.total) };
           }, item => item.id);
-          return items.map(item => {
-            const deletionRequest = item.kind === ACCOUNT_DELETION_REQUEST && item.id.startsWith("deletion-");
-            return {
-              id: item.id,
-              type: item.kind,
-              ...(deletionRequest
-                ? { title: `Account deletion request ${item.id}`, description: item.message ? `Contact email: ${item.message}` : null }
-                : decodeFeedbackFields(item.title[0], item.message)),
-              status: fromLiveFeedbackStatus(item.status),
-              created_at: new Date(Number(item.created_at_ms)).toISOString(),
-              profiles: { display_name: item.user.toText(), avatar_url: null },
-              deletionRequest,
-            };
-          }).sort((left, right) => Number(right.deletionRequest) - Number(left.deletionRequest));
+          return items.map((item) => ({
+            id: item.id,
+            type: item.kind,
+            ...decodeFeedbackFields(item.title[0], item.message),
+            status: fromLiveFeedbackStatus(item.status),
+            created_at: new Date(Number(item.created_at_ms)).toISOString(),
+            profiles: { display_name: item.user.toText(), avatar_url: null },
+          }));
         },
       });
     },
@@ -155,15 +149,14 @@ function SupabaseManageFeedbackPage() {
   });
 
   const updateStatusMutation = useMutation({
-    mutationFn: async ({ id, status, responseSent }: { id: string; status: FeedbackStatus; responseSent?: boolean }) => {
+    mutationFn: async ({ id, status }: { id: string; status: FeedbackStatus }) => {
       await withFeatureBackend("admin", {
         supabase: async () => {
-          if (responseSent) throw new Error("A signed ICP session is required");
           const { error } = await supabase.from("feedback").update({ status }).eq("id", id);
           if (error) throw error;
         },
         icp: async (ctx) => {
-          await updateLiveFeedbackStatus(ctx, id, toLiveFeedbackStatus(status), responseSent ? PRIVACY_RESPONSE_SENT : null);
+          await updateLiveFeedbackStatus(ctx, id, toLiveFeedbackStatus(status), null);
         },
       });
     },
@@ -171,7 +164,6 @@ function SupabaseManageFeedbackPage() {
       queryClient.invalidateQueries({ queryKey: ["all-feedback"] });
       toast({ title: "Status updated" });
     },
-    onError: () => toast({ title: "Couldn’t update the status", variant: "destructive" }),
   });
 
   if (!isAppAdmin) {
@@ -250,11 +242,6 @@ function SupabaseManageFeedbackPage() {
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-24 w-full" />
           </div>
-        ) : isError ? (
-          <div className="space-y-2">
-            <p role="alert" className="text-sm">Couldn’t load the feedback and privacy requests.</p>
-            <Button variant="outline" size="sm" onClick={() => void refetch()}>Try again</Button>
-          </div>
         ) : filteredFeedback.length === 0 ? (
           <Card>
             <CardContent className="p-6 text-center text-muted-foreground">
@@ -265,7 +252,7 @@ function SupabaseManageFeedbackPage() {
           <div className="space-y-3">
             {filteredFeedback.map((item) => {
               const TypeIcon = typeIcons[item.type as keyof typeof typeIcons] || HelpCircle;
-              const typeLabel = item.deletionRequest ? "Privacy" : typeLabels[item.type as keyof typeof typeLabels] || item.type;
+              const typeLabel = typeLabels[item.type as keyof typeof typeLabels] || item.type;
               const colorClass = typeColors[item.type as keyof typeof typeColors] || typeColors.other;
               const status = (item.status as FeedbackStatus) || "open";
               const StatusIcon = statusConfig[status].icon;
@@ -300,26 +287,7 @@ function SupabaseManageFeedbackPage() {
                           From: {item.profiles?.display_name || "Unknown User"}
                         </p>
                         
-                        {item.deletionRequest && status !== "resolved" && (
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            {status === "open" && <Button variant="outline" size="sm" disabled={updateStatusMutation.isPending}
-                              onClick={() => updateStatusMutation.mutate({ id: item.id, status: "in_progress" })}>Start review</Button>}
-                            <AlertDialog>
-                              <AlertDialogTrigger asChild><Button variant="outline" size="sm" disabled={updateStatusMutation.isPending}>Close request</Button></AlertDialogTrigger>
-                              <AlertDialogContent>
-                                <AlertDialogHeader>
-                                  <AlertDialogTitle>Has the outcome been emailed?</AlertDialogTitle>
-                                  <AlertDialogDescription>Close the request only after verifying the outcome and sending it from the privacy mailbox. Closing removes the contact email from this queue.</AlertDialogDescription>
-                                </AlertDialogHeader>
-                                <AlertDialogFooter>
-                                  <AlertDialogCancel>Keep open</AlertDialogCancel>
-                                  <AlertDialogAction onClick={() => updateStatusMutation.mutate({ id: item.id, status: "resolved", responseSent: true })}>Confirm outcome sent</AlertDialogAction>
-                                </AlertDialogFooter>
-                              </AlertDialogContent>
-                            </AlertDialog>
-                          </div>
-                        )}
-                        {!item.deletionRequest && <div className="mt-3">
+                        <div className="mt-3">
                           <Select
                             value={status}
                             onValueChange={(value: FeedbackStatus) => 
@@ -350,10 +318,10 @@ function SupabaseManageFeedbackPage() {
                               </SelectItem>
                             </SelectContent>
                           </Select>
-                        </div>}
+                        </div>
                       </div>
                       
-                      {(!item.deletionRequest || status === "resolved") && <AlertDialog>
+                      <AlertDialog>
                         <AlertDialogTrigger asChild>
                           <Button variant="ghost" size="icon" className="text-destructive shrink-0">
                             <Trash2 className="h-4 w-4" />
@@ -376,7 +344,7 @@ function SupabaseManageFeedbackPage() {
                             </AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
-                      </AlertDialog>}
+                      </AlertDialog>
                     </div>
                   </CardContent>
                 </Card>

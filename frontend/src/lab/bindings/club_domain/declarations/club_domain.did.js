@@ -2005,6 +2005,11 @@ export const idlFactory = ({ IDL }) => {
         [],
       ),
     'my_role_grants' : IDL.Func([], [IDL.Vec(RoleGrant)], ['query']),
+    'notify_season_members' : IDL.Func(
+        [IDL.Text, IDL.Bool],
+        [IDL.Variant({ 'Ok' : IDL.Nat, 'Err' : IDL.Text })],
+        [],
+      ),
     'open_private_name_writer_window' : IDL.Func(
         [Request],
         [IDL.Variant({ 'Ok' : IDL.Null, 'Err' : IDL.Text })],
@@ -2489,6 +2494,11 @@ export const idlFactory = ({ IDL }) => {
         [IDL.Variant({ 'Ok' : Account, 'Err' : IDL.Text })],
         [],
       ),
+    'read_broadcast_official_push_access' : IDL.Func(
+        [IDL.Principal, IDL.Text, IDL.Text, IDL.Text],
+        [IDL.Bool],
+        [],
+      ),
     'read_can_guardian_rsvp_child' : IDL.Func(
         [
           IDL.Principal,
@@ -2771,6 +2781,17 @@ export const idlFactory = ({ IDL }) => {
     'read_nz_notice_receipt' : IDL.Func(
         [IDL.Text, IDL.Text, IDL.Text],
         [IDL.Variant({ 'Ok' : IDL.Opt(NzNoticeProof), 'Err' : IDL.Text })],
+        [],
+      ),
+    'read_pitch_notice_audience' : IDL.Func(
+        [
+          IDL.Principal,
+          IDL.Text,
+          IDL.Text,
+          IDL.Opt(IDL.Text),
+          IDL.Vec(IDL.Text),
+        ],
+        [IDL.Variant({ 'Ok' : IDL.Vec(IDL.Text), 'Err' : IDL.Text })],
         [],
       ),
     'read_pitch_notice_flags' : IDL.Func(

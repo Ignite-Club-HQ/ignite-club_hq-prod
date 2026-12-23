@@ -413,16 +413,22 @@
       "reason": "Paul approved the production banner repair 2026-12-03; release-safe Pro/club-admin structural setup tested in isolated PostgreSQL and applied on DEV. Original DEV-pinned migrations remain held."
     },
     {
-      "file": "20261204051749_51f0e8e3-b6f2-47eb-a352-59b42e14333e.sql",
-      "sha256": "fc9baf2de45b4a3cc45d3d5ca835741ffbd2614270f4e34f22e67e0cb5710acc",
-      "disposition": "hold",
-      "reason": "Previously unlisted DEV attendance rule. Production uses a separately reviewed attendance migration."
+      "file": "20261204060000_notify_photo_comment_reactions.sql",
+      "sha256": "6326153335ebf45e3213cd0f79984ae6dc1ff4d9c6bfa4c2dfe58dcac566fcc2",
+      "disposition": "candidate",
+      "reason": "Adds the authenticated photo-comment reaction notification trigger. Production dependency and target approval are separate."
+    },
+    {
+      "file": "20261204074000_staff_game_rsvp_points.sql",
+      "sha256": "985df5b8a9743ec12fb39d8c6777fc0fba2b407bf75ffed25eca697f30f9c7a2",
+      "disposition": "candidate",
+      "reason": "Promotes the DEV 10-point staff game RSVP rule with signed reversals that preserve ledger history."
     },
     {
       "file": "20261207030000_enforce_club_team_allowance.sql",
-      "sha256": "9c9783f457708f58870f2904758f7268521f64c9c98789e425d3261976356b42",
-      "disposition": "hold",
-      "reason": "Club seat enforcement passed disposable PostgreSQL checks. Hold for live DEV verification, production catalog review and explicit release approval."
+      "sha256": "8c23645838ae27bb4cbe3a9eda6e6764677d4e6a7dc91d43669bcbe14dd0c7d3",
+      "disposition": "candidate",
+      "reason": "Owner requested production release after testing. Exact DDL and authorization passed the hosted DEV rollback rehearsal; PROD catalog matched including legacy pricing compatibility. GitHub Actions run 47771810065."
     },
     {
       "file": "20261208010000_list_individual_rsvp_reminders.sql",
@@ -434,7 +440,19 @@
       "file": "20261211000000_increase_free_club_team_allowance.sql",
       "sha256": "b3f46aba8ba327bc8762ff2735cfee94b5588ebd8c47c426b575f36a69ce9cd5",
       "disposition": "candidate",
-      "reason": "Raises the Free cap to five through the existing allocation trigger. Retains the allocation lock and paid and trial allowances on both catalog versions."
+      "reason": "Production promotion requested after DEV OpenCloud and frontend deployment succeeded. Updates the existing Free allowance trigger to five and preserves paid and trial limits on both catalogs."
+    },
+    {
+      "file": "20261212090000_enforce_direct_message_eligibility.sql",
+      "sha256": "df9edc10b93f22551a671a925acb5141d117165de5c00acc0a850f8b6066e16c",
+      "disposition": "candidate",
+      "reason": "Production promotion requested for DEV PR #1900. The exact SQL passed local PostgreSQL tests for Pro eligibility, roles, club settings, history, scheduled writes and system welcome messages. No existing rows are rewritten."
+    },
+    {
+      "file": "20261216205135_d5aa702c-2b90-4c9a-9b32-a0a0e92f1232.sql",
+      "sha256": "000445589313ef5b03f8c1309040be2c8ff43cbb147c7d45052335e683dde8e7",
+      "disposition": "candidate",
+      "reason": "Adds the country-interest registration form schema and app-admin access policies. Owner approved the exact SQL after isolated PostgreSQL validation, deduplication and access checks."
     }
   ]
 }

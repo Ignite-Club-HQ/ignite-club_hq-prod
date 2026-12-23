@@ -10,8 +10,10 @@ module {
       case (?s) created >= s.started_at_ms and fresh(created, now);
     }
   };
-  public func allowed(isLive : Bool, isPilot : Bool, state : ?State) : Bool {
-    if (not isLive or isPilot) return true;
+  public func allMembersEnabled(state : ?State) : Bool {
     switch (state) { case (?s) s.enabled; case null false }
+  };
+  public func allowed(isLive : Bool, isPilot : Bool, state : ?State) : Bool {
+    not isLive or isPilot or allMembersEnabled(state)
   };
 }

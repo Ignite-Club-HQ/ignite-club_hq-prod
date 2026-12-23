@@ -317,6 +317,8 @@ export function frontendEnv(config) {
     ...(config.environment === 'opencloud-prod' && config.activation?.threadVetKeys === true ? { IGNITE_LIVE_PROD_THREAD_VETKEYS: '1' } : {}),
     ...(config.environment === 'opencloud-dev' && config.activation?.chatKeyReuse === true ? { IGNITE_LIVE_DEV_CHAT_KEY_REUSE: '1' } : {}),
     ...(config.environment === 'opencloud-prod' && config.activation?.chatKeyReuse === true ? { IGNITE_LIVE_PROD_CHAT_KEY_REUSE: '1' } : {}),
+    ...(config.environment === 'opencloud-prod' && config.activation?.threadVetKeys === true &&
+      config.activation?.chatKeyReuse === true && config.activation?.vetKeyRecovery === true ? { IGNITE_LIVE_PROD_VETKEY_RECOVERY: '1' } : {}),
     IGNITE_FRONTEND_ENV: config.environment, FRONTEND_CANISTER_ID: config.shared.frontend };
 }
 

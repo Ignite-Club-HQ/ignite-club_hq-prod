@@ -41,6 +41,7 @@ export function EventViewMemberRow({
   hasResponded = false,
 }: EventViewMemberRowProps) {
   const [sheetOpen, setSheetOpen] = useState(false);
+  const canUseReminder = !hasResponded || (usesIcpReminders && variant === "not-viewed");
 
   const handleAction = (action: () => void) => {
     setSheetOpen(false);
@@ -54,7 +55,7 @@ export function EventViewMemberRow({
           variant === "viewed" ? "bg-primary/5" : "bg-muted/50"
         }`}
         onClick={() => {
-          if (!hasResponded) setSheetOpen(true);
+          if (canUseReminder) setSheetOpen(true);
         }}
       >
         <Avatar className="h-7 w-7">
@@ -97,7 +98,7 @@ export function EventViewMemberRow({
         </div>
       </div>
 
-      {!hasResponded && (
+      {canUseReminder && (
         <Drawer open={sheetOpen} onOpenChange={setSheetOpen}>
           <DrawerContent className="max-h-[85vh]">
             <DrawerHeader className="pb-2">

@@ -19,21 +19,6 @@ export interface IcpTermsAcceptance {
   acceptedAtMs: number;
 }
 
-export async function fetchInitialInviteTermsVersion(identity: Identity, target: IcpTargetConfig): Promise<number | null> {
-  const { client } = await connectLiveIdentityAccessClientWithIdentity(target, identity);
-  try {
-    const [version] = await client.myInitialInviteTermsVersion();
-    if (version === undefined) return null;
-    const release = await readLiveAppConfig("legal_document_release", target);
-    if (icpTermsVersionFromRelease(release) !== version) {
-      throw new Error("The current legal documents could not be verified. Please try again.");
-    }
-    return version;
-  } finally {
-    client.dispose();
-  }
-}
-
 /** Public release metadata can be read before an Ignite account exists. */
 export async function readIcpProfileLegalRelease(target: IcpTargetConfig) {
   const release = await readLiveAppConfig("legal_document_release", target);

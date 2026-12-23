@@ -16,7 +16,7 @@ import type { Database } from "@/integrations/supabase/types";
 import { defaultRsvpAudienceForTeam } from "@/lib/teamAgeDefaults";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { approveLiveTeamCreationRequest, listLiveTeamCreationRequests, rejectLiveTeamCreationRequest } from "@/live/features/club";
-import { saveLiveMembershipTeam, addLiveRoleGrant } from "@/live/features/membership";
+import { addLiveRoleGrant } from "@/live/features/membership";
 import { Principal } from "@icp-sdk/core/principal";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
@@ -92,51 +92,10 @@ export function PendingTeamRequests({ clubId }: PendingTeamRequestsProps) {
     mutationFn: async (request: (typeof requests)[0]) =>
       withFeatureBackend<unknown>("membership", {
         icp: async (ctx) => {
-          await approveLiveTeamCreationRequest(ctx, request.id);
-
-          const teamId = crypto.randomUUID();
-          await saveLiveMembershipTeam(ctx, {
-            id: teamId,
-            name: request.name,
-            division: [],
-            gender: [],
-            is_active: true,
-            club_id: clubId,
-            age_group: request.level_age ? [request.level_age] : [],
-            description: [],
-            logo_url: [],
-            folder_id: [],
-            team_type: [],
-            archived: false,
-            is_shell: false,
-            shell_invited_by: [],
-            shell_contact_name: [],
-            shell_claim_token: [],
-            shell_claimed_at_ms: [],
-            shell_contact_email: [],
-            shell_claimed_by: [],
-            deleted_at_ms: [],
-            playhq_team_id: [],
-            playhq_competition_id: [],
-            playhq_auto_create_events: false,
-          } as any);
-
+          const decision = await approveLiveTeamCreationRequest(ctx, request.id);
+          const teamId = decision.team_id[0];
+          if (!teamId) throw new Error("Approved request has no team");
           await addLiveRoleGrant(ctx, Principal.fromText(request.requested_by), clubId, "team_admin", teamId);
-
-          // Notification is best-effort.
-          try {
-            const { fanOutLiveNotifications } = await import("@/live/features/notifications");
-            await fanOutLiveNotifications(ctx, {
-              userIds: [request.requested_by],
-              clubId,
-              kind: "team_approved",
-              body: `Your team "${request.name}" has been approved!`,
-              idempotencyKeyPrefix: `team-approval-${request.id}-${Date.now()}`,
-              relatedId: teamId,
-            });
-          } catch (e) {
-            console.error("Failed to send ICP notification:", e);
-          }
 
           return { id: teamId };
         },
@@ -217,21 +176,6 @@ export function PendingTeamRequests({ clubId }: PendingTeamRequestsProps) {
       withFeatureBackend("membership", {
         icp: async (ctx) => {
           await rejectLiveTeamCreationRequest(ctx, requestId);
-          const request = requests.find(r => r.id === requestId);
-          if (request) {
-            try {
-              const { fanOutLiveNotifications } = await import("@/live/features/notifications");
-              await fanOutLiveNotifications(ctx, {
-                userIds: [request.requested_by],
-                clubId,
-                kind: "team_rejected",
-                body: `Your team request "${request.name}" was declined.${reason ? ` Reason: ${reason}` : ''}`,
-                idempotencyKeyPrefix: `team-rejected-${requestId}`,
-              });
-            } catch (e) {
-              console.error("[PendingTeamRequests] failed to notify requester of rejection:", e);
-            }
-          }
         },
         supabase: async () => {
           const request = requests.find(r => r.id === requestId);

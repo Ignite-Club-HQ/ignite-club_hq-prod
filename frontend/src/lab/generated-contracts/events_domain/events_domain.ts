@@ -1018,6 +1018,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    notify_pitch_match_linked(event_id: string, team: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     pitch_sub_push(scope: Scope, request: Request__1): Promise<Result__1>;
     playhqTransform(arg0: {
         context: Uint8Array;
@@ -1491,6 +1498,13 @@ export interface MainInterface {
         Err: string;
     }>;
     read_group_opening_configuration(): Promise<Array<[string, string]>>;
+    read_pitch_notice_audience(subject: Principal, club: string, board: string, event_id: string | null, users: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: Array<string>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     read_pitch_sub_push_recipient(owner: Principal, scope: Scope, recipient: string): Promise<boolean>;
     read_reward_event(club: string, id: string): Promise<{
         winner?: string;
@@ -1690,6 +1704,13 @@ export interface MainInterface {
         Err: string;
     }>;
     send_event_reminders(event_id: string): Promise<{
+        __kind__: "Ok";
+        Ok: number;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
+    send_event_view_reminders(event_id: string, requested: string | null): Promise<{
         __kind__: "Ok";
         Ok: number;
     } | {
@@ -3670,6 +3691,16 @@ export class Events_domain implements events_domainInterface {
         const result = await this.actor.notify_group_pitch(arg0, arg1, arg2, arg3);
         return from_candid_variant_n29(result);
     }
+    async notify_pitch_match_linked(arg0: string, arg1: string): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.notify_pitch_match_linked(arg0, arg1);
+        return from_candid_variant_n1(result);
+    }
     async pitch_sub_push(arg0: Scope, arg1: Request__1): Promise<Result__1> {
         const result = await this.actor.pitch_sub_push(to_candid_Scope_n194(arg0), to_candid_Request__1_n196(arg1));
         return from_candid_Result__1_n201(result);
@@ -4373,6 +4404,16 @@ export class Events_domain implements events_domainInterface {
         const result = await this.actor.read_group_opening_configuration();
         return result;
     }
+    async read_pitch_notice_audience(arg0: Principal, arg1: string, arg2: string, arg3: string | null, arg4: Array<string>): Promise<{
+        __kind__: "Ok";
+        Ok: Array<string>;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.read_pitch_notice_audience(arg0, arg1, arg2, to_candid_opt_n3(arg3), arg4);
+        return from_candid_variant_n30(result);
+    }
     async read_pitch_sub_push_recipient(arg0: Principal, arg1: Scope, arg2: string): Promise<boolean> {
         const result = await this.actor.read_pitch_sub_push_recipient(arg0, to_candid_Scope_n194(arg1), arg2);
         return result;
@@ -4666,6 +4707,16 @@ export class Events_domain implements events_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.send_event_reminders(arg0);
+        return from_candid_variant_n29(result);
+    }
+    async send_event_view_reminders(arg0: string, arg1: string | null): Promise<{
+        __kind__: "Ok";
+        Ok: number;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.send_event_view_reminders(arg0, to_candid_opt_n3(arg1));
         return from_candid_variant_n29(result);
     }
     async send_individual_event_reminder(arg0: string, arg1: string | null, arg2: string | null): Promise<{

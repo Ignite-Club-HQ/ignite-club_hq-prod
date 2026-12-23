@@ -17,7 +17,8 @@ vi.mock("./domains", () => ({ connectLiveMessagingDomain: mocked.messaging, conn
 vi.mock("./devPiiRecovery", () => ({
   getDevPiiWrappingKey: () => ({ unlock: async () => ({ asDerivedKeyMaterial: () => ({ decryptMessage: mocked.unwrap }) }) }),
 }));
-vi.mock("./chatAuthorities", () => ({
+vi.mock("./chatAuthorities", async importOriginal => ({
+  ...await importOriginal<typeof import("./chatAuthorities")>(),
   isAutomaticDevTarget: () => true,
   isAutomaticProdTarget: () => mocked.prodTarget,
 }));

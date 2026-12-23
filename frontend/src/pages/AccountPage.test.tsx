@@ -9,7 +9,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 const icp = vi.hoisted(() => ({ identity: vi.fn(), erase: vi.fn(), export: vi.fn() }));
-const deletionRequest = vi.hoisted(() => vi.fn());
 const encryption = vi.hoisted(() => ({ mounted: false, email: false, env: null as null | 'opencloud-dev' | 'opencloud-prod', lazyPanel: vi.fn() }));
 const nativeExport = vi.hoisted(() => ({ native: false, write: vi.fn(), share: vi.fn() }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => nativeExport.native } }));
@@ -19,7 +18,6 @@ vi.mock("@capacitor/filesystem", () => ({
 vi.mock("@capacitor/share", () => ({ Share: { share: nativeExport.share } }));
 vi.mock("@/live/internetIdentityAuth", () => ({ getCurrentInternetIdentity: icp.identity }));
 vi.mock("@/live/accountData", () => ({ eraseMyIcpAccount: icp.erase, exportMyIcpAccountData: icp.export }));
-vi.mock("@/live/features/insights", () => ({ myOpenCloudDeletionRequest: deletionRequest }));
 vi.mock("@/live/authBackendMode", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/live/authBackendMode")>()), resolveAuthBackend: () => process.env.IGNITE_TEST_BACKEND_MODE === "icp" ? "icp" : "supabase",
   isIcpProviderMounted: () => encryption.mounted, isSignedInWithEmail: () => encryption.email,
 }));
@@ -92,7 +90,6 @@ beforeEach(() => {
   icp.identity.mockReset();
   icp.erase.mockReset();
   icp.export.mockReset();
-  deletionRequest.mockReset().mockResolvedValue(null);
   toastFn.mockReset();
   invokeFn.mockReset();
   signOutFn.mockReset();
@@ -126,40 +123,16 @@ it.runIf(!supabaseMode)('opens the DEV device panel only after an explicit accou
 });
 
 describe.runIf(!supabaseMode)("AccountPage — ICP erasure", () => {
-  it.each(["opencloud-prod", "opencloud-dev"] as const)("submits a signed in-app deletion request on %s", async environment => {
+  it.each(["opencloud-prod", "opencloud-dev"] as const)("offers a privacy deletion request on %s", environment => {
     encryption.env = environment;
-    deletionRequest.mockResolvedValueOnce(null).mockResolvedValueOnce({ reference: "deletion-12", status: "received" });
     renderPage();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Request account deletion" }));
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(deletionRequest).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Request account deletion" }));
-    fireEvent.change(screen.getByLabelText("Contact email"), { target: { value: "member@example.test" } });
-    fireEvent.click(screen.getByRole("button", { name: "Submit deletion request" }));
-
-    expect(await screen.findByText("Reference deletion-12")).toBeInTheDocument();
-    expect(deletionRequest).toHaveBeenCalledWith("user-1", "member@example.test");
-    expect(screen.queryByRole("button", { name: "Request account deletion" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Email a deletion request" })).toHaveAttribute(
+      "href", "mailto:privacy@igniteclubhq.app?subject=Internet%20Identity%20account%20deletion",
+    );
     expect(screen.queryByRole("button", { name: /^Delete My Account$/ })).not.toBeInTheDocument();
     expect(icp.erase).not.toHaveBeenCalled();
     expect(invokeFn).not.toHaveBeenCalled();
-    expect(signOutFn).not.toHaveBeenCalled();
-  });
-
-  it("offers retry after an uncertain request without claiming erasure", async () => {
-    encryption.env = "opencloud-dev";
-    deletionRequest.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("Reply lost"))
-      .mockResolvedValueOnce({ reference: "deletion-13", status: "received" });
-    renderPage();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Request account deletion" }));
-    fireEvent.change(screen.getByLabelText("Contact email"), { target: { value: "member@example.test" } });
-    fireEvent.click(screen.getByRole("button", { name: "Submit deletion request" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("couldn’t confirm your request");
-    expect(screen.queryByText("Request received")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Submit deletion request" }));
-    expect(await screen.findByText("Reference deletion-13")).toBeInTheDocument();
     expect(signOutFn).not.toHaveBeenCalled();
   });
 

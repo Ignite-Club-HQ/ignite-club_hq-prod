@@ -381,6 +381,13 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
+    record_engagement(club: string, recipient: Principal, action: Engagement, scope: string, eventId: string, happenedAt: bigint): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }>;
     record_event_reward(club: string, event: string, recipient: Principal, subject: Subject, action: string, team: string | null): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -405,7 +412,7 @@ export interface MainInterface {
         __kind__: "Err";
         Err: string;
     }>;
-    rekey_principal(old: Principal, new_: Principal, dry_run: boolean): Promise<{
+    rekey_principal(old: Principal, new_principal: Principal, dry_run: boolean): Promise<{
         __kind__: "ok";
         ok: bigint;
     } | {
@@ -584,13 +591,18 @@ export interface RewardRedemption {
     club_id: string;
     idempotency_key?: string;
 }
+export enum Engagement {
+    Chat = "Chat",
+    PhotoUpload = "PhotoUpload",
+    PhotoComment = "PhotoComment"
+}
 export enum Variant_User_Child {
     User = "User",
     Child = "Child"
 }
 export interface club_points_domainInterface extends MainInterface {
 }
-import type { ChildClubPoints as _ChildClubPoints, ClubPointsSettings as _ClubPointsSettings, ClubReward as _ClubReward, Configuration as _Configuration, HistoryPage as _HistoryPage, LeaderboardEntry as _LeaderboardEntry, Notice as _Notice, PointsCooldown as _PointsCooldown, PointsHistoryEntry as _PointsHistoryEntry, Receipt as _Receipt, RewardRedemption as _RewardRedemption, RoleGrant as _RoleGrant, Subject as _Subject, UserClubPoints as _UserClubPoints } from "./declarations/club_points_domain.did";
+import type { ChildClubPoints as _ChildClubPoints, ClubPointsSettings as _ClubPointsSettings, ClubReward as _ClubReward, Configuration as _Configuration, Engagement as _Engagement, HistoryPage as _HistoryPage, LeaderboardEntry as _LeaderboardEntry, Notice as _Notice, PointsCooldown as _PointsCooldown, PointsHistoryEntry as _PointsHistoryEntry, Receipt as _Receipt, RewardRedemption as _RewardRedemption, RoleGrant as _RoleGrant, Subject as _Subject, UserClubPoints as _UserClubPoints } from "./declarations/club_points_domain.did";
 export class Club_points_domain implements club_points_domainInterface {
     constructor(private actor: ActorSubclass<_SERVICE>){}
     async addBulkAccessPrincipal(arg0: Principal): Promise<{
@@ -1047,6 +1059,16 @@ export class Club_points_domain implements club_points_domainInterface {
         const result = await this.actor.read_team_reward_scores(arg0, arg1, arg2, arg3);
         return from_candid_variant_n51(result);
     }
+    async record_engagement(arg0: string, arg1: Principal, arg2: Engagement, arg3: string, arg4: string, arg5: bigint): Promise<{
+        __kind__: "Ok";
+        Ok: null;
+    } | {
+        __kind__: "Err";
+        Err: string;
+    }> {
+        const result = await this.actor.record_engagement(arg0, arg1, to_candid_Engagement_n52(arg2), arg3, arg4, arg5);
+        return from_candid_variant_n1(result);
+    }
     async record_event_reward(arg0: string, arg1: string, arg2: Principal, arg3: Subject, arg4: string, arg5: string | null): Promise<{
         __kind__: "Ok";
         Ok: null;
@@ -1058,7 +1080,7 @@ export class Club_points_domain implements club_points_domainInterface {
         Skipped: null;
     }> {
         const result = await this.actor.record_event_reward(arg0, arg1, arg2, to_candid_Subject_n8(arg3), arg4, to_candid_opt_n10(arg5));
-        return from_candid_variant_n52(result);
+        return from_candid_variant_n54(result);
     }
     async redeem_reward(arg0: string, arg1: Subject, arg2: string, arg3: string | null): Promise<{
         __kind__: "Ok";
@@ -1088,7 +1110,7 @@ export class Club_points_domain implements club_points_domainInterface {
         err: string;
     }> {
         const result = await this.actor.rekey_principal(arg0, arg1, arg2);
-        return from_candid_variant_n53(result);
+        return from_candid_variant_n55(result);
     }
     async removeBulkAccessPrincipal(arg0: Principal): Promise<{
         __kind__: "Ok";
@@ -1108,7 +1130,7 @@ export class Club_points_domain implements club_points_domainInterface {
         Err: string;
     }> {
         const result = await this.actor.save_club_points_settings(arg0, to_candid_opt_n10(arg1), arg2, to_candid_opt_n10(arg3), arg4);
-        return from_candid_variant_n54(result);
+        return from_candid_variant_n56(result);
     }
     async seal_account_removal(arg0: Request): Promise<{
         __kind__: "Ok";
@@ -1880,7 +1902,7 @@ function from_candid_variant_n51(value: {
         Err: value.Err
     } : value;
 }
-function from_candid_variant_n52(value: {
+function from_candid_variant_n54(value: {
     Ok: null;
 } | {
     Err: string;
@@ -1907,7 +1929,7 @@ function from_candid_variant_n52(value: {
         Skipped: value.Skipped
     } : value;
 }
-function from_candid_variant_n53(value: {
+function from_candid_variant_n55(value: {
     ok: bigint;
 } | {
     err: string;
@@ -1926,7 +1948,7 @@ function from_candid_variant_n53(value: {
         err: value.err
     } : value;
 }
-function from_candid_variant_n54(value: {
+function from_candid_variant_n56(value: {
     Ok: _ClubPointsSettings;
 } | {
     Err: string;
@@ -1957,6 +1979,9 @@ function from_candid_vec_n23(value: Array<_RoleGrant>): Array<RoleGrant> {
 function from_candid_vec_n26(value: Array<_PointsHistoryEntry>): Array<PointsHistoryEntry> {
     return value.map((x)=>from_candid_PointsHistoryEntry_n13(x));
 }
+function to_candid_Engagement_n52(value: Engagement): _Engagement {
+    return to_candid_variant_n53(value);
+}
 function to_candid_Subject_n8(value: Subject): _Subject {
     return to_candid_variant_n9(value);
 }
@@ -1978,6 +2003,21 @@ function to_candid_variant_n34(value: Variant_User_Child): {
         User: null
     } : value == Variant_User_Child.Child ? {
         Child: null
+    } : value;
+}
+function to_candid_variant_n53(value: Engagement): {
+    Chat: null;
+} | {
+    PhotoUpload: null;
+} | {
+    PhotoComment: null;
+} {
+    return value == Engagement.Chat ? {
+        Chat: null
+    } : value == Engagement.PhotoUpload ? {
+        PhotoUpload: null
+    } : value == Engagement.PhotoComment ? {
+        PhotoComment: null
     } : value;
 }
 function to_candid_variant_n9(value: {

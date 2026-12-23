@@ -21,7 +21,7 @@ import type { Season } from "@/hooks/useClubSeasons";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { writeOnce } from "@/live/clubScope";
 import { resolveAuthBackend } from "@/live/authBackendMode";
-import { saveLiveSeason, type LiveSeason } from "@/live/features/club";
+import { notifyLiveSeasonMembers, saveLiveSeason, type LiveSeason } from "@/live/features/club";
 import { ReturningMembersStep } from "./ReturningMembersStep";
 import { SeasonInviteStep } from "./SeasonInviteStep";
 
@@ -162,6 +162,11 @@ export function StartNewSeasonWizard({ clubId, open, onOpenChange, currentSeason
         },
         icp: async (ctx) => {
           await saveLiveSeason(ctx, liveSeasonRecord(id, clubId, seasonName.trim(), "active"));
+          try {
+            await notifyLiveSeasonMembers(ctx, id);
+          } catch {
+            toast.warning("Season published. Notifications could not be queued.");
+          }
         },
       }, writeOnce({ clubId: clubId! }));
     },

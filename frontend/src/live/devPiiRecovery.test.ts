@@ -17,7 +17,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('./domains', () => ({ connectLivePiiAccessControl: mocks.connect }));
-vi.mock('./opencloudEnvironment', () => ({ opencloudEnvironment: () => 'opencloud-dev' }));
+vi.mock('./opencloudEnvironment', () => ({
+  opencloudEnvironment: () => 'opencloud-dev', prodVetKeyRecoveryEnabled: () => false,
+}));
 vi.mock('./devNativeVetKeyCache', () => ({ devNativeVetKeySlot: mocks.slot }));
 vi.mock('./accountWrappingKey', () => ({
   AccountWrappingKey: class {

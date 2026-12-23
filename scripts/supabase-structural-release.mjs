@@ -6,10 +6,33 @@ import { fileURLToPath } from 'node:url';
 import { auditAuthMigrationPlan } from './auth-release-preflight.mjs';
 import { readSafeInputs, planSafeStaging } from './supabase-safe-staging.mjs';
 import { planSafeApply } from './supabase-safe-apply.mjs';
+import { assertTeamAllowanceCatalog, FREE_TEAM_ALLOWANCE_FILE, TEAM_ALLOWANCE_FILE, teamAllowanceCatalogSql, teamAllowanceVerificationSql } from './club-team-allowance-preflight.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PROD_REF = 'yabcfiuntwqjwvschnji';
 export const hash = value => createHash('sha256').update(value).digest('hex');
+
+export const STAFF_GAME_RSVP_POINTS_FILE = '20261204074000_staff_game_rsvp_points.sql';
+const staffGameRsvpTrigger = 'award_staff_game_rsvp_points';
+
+// Catalog evidence for the staff RSVP promotion. Never read attendee or points rows.
+const STAFF_ATTENDANCE_CATALOG = `/* staff-attendance-catalog */ SELECT json_build_object(
+  'rsvpsPresent', to_regclass('public.rsvps') IS NOT NULL,
+  'rsvpsRls', (SELECT relrowsecurity FROM pg_class WHERE oid = to_regclass('public.rsvps')),
+  'pointsIncrementPresent', to_regprocedure('public.increment_user_club_points(uuid,uuid,integer)') IS NOT NULL,
+  'triggers', (SELECT coalesce(json_agg(t), '[]'::json) FROM (
+    SELECT trigger.tgname AS name, trigger.tgenabled AS enabled, trigger.tgtype AS events,
+      ns.nspname AS schema, proc.proname AS function, md5(proc.prosrc) AS checksum,
+      proc.prosrc ~* 'game_attendance|Game attendance [(]staff[)]' AS "writesStaffAttendance",
+      proc.prosrc ~* 'coach_dut|event_dut|duty_assignment' AS "referencesDuties",
+      proc.prosrc ~* 'increment_user_club_points|points_history' AS "referencesPoints"
+    FROM pg_trigger AS trigger
+    JOIN pg_proc AS proc ON proc.oid = trigger.tgfoid
+    JOIN pg_namespace AS ns ON ns.oid = proc.pronamespace
+    WHERE trigger.tgrelid = to_regclass('public.rsvps') AND NOT trigger.tgisinternal
+    ORDER BY trigger.tgname LIMIT 32
+  ) AS t)
+);`;
 
 export const COMPETITION_UPLOAD_FILE = '20261111075407_ba34e1c2-bd8e-48f2-8993-461b53e500a9.sql';
 const competitionUploadHash = '7f622900b4c53cb3f4dd94edd9b0fdd193ed834946bf977827bc723978496418';
@@ -86,6 +109,46 @@ export function selectFunctions(changedPaths, available) {
   return names.sort();
 }
 
+export const PHOTO_COMMENT_NOTICE_FILE = '20261204060000_notify_photo_comment_reactions.sql';
+const emailPushFunctions = ['send-push-notification', 'retry-missed-push-notifications'];
+
+export function approvedEmailPushSource(approval, files, ledger) {
+  const release = approval.emailPushRelease;
+  const receipt = approval.migrations?.find(item => item.file === PHOTO_COMMENT_NOTICE_FILE);
+  if (!release || approval.projectRef !== PROD_REF || typeof release.approvedBy !== 'string' || !release.approvedBy.trim()
+      || typeof release.approvedAt !== 'string' || !Number.isFinite(Date.parse(release.approvedAt))
+      || !/^[a-f0-9]{40}$/.test(release.sourceCommit ?? '')
+      || JSON.stringify(release.functions) !== JSON.stringify(emailPushFunctions)
+      || !receipt || receipt.sha256 !== hash(files[PHOTO_COMMENT_NOTICE_FILE] ?? '')) {
+    throw new Error('Exact production email push approval required');
+  }
+  if (!ledger.some(row => row.version === PHOTO_COMMENT_NOTICE_FILE.split('_')[0])) {
+    throw new Error('Apply the approved photo-comment reaction migration before publishing its push functions');
+  }
+  return release.sourceCommit;
+}
+
+export async function publishEmailPushFunctions(readFunction, deployFunction, recordFunction) {
+  async function readExisting(slug) {
+    const state = await readFunction(slug);
+    if (state?.slug !== slug || state.status !== 'ACTIVE' || typeof state.verify_jwt !== 'boolean'
+        || !Number.isSafeInteger(state.version) || state.version < 1) {
+      throw new Error(`Could not verify the current production settings for ${slug}`);
+    }
+    return state;
+  }
+
+  const before = await Promise.all(emailPushFunctions.map(readExisting));
+  for (const state of before) {
+    await deployFunction(state.slug, `--no-verify-jwt=${!state.verify_jwt}`);
+    const after = await readExisting(state.slug);
+    if (after.verify_jwt !== state.verify_jwt || after.version <= state.version) {
+      throw new Error(`Production function readback did not match for ${state.slug}`);
+    }
+    recordFunction({ name: state.slug, version: after.version, verifyJwt: after.verify_jwt });
+  }
+}
+
 export function databaseFailureCategory(result) {
   // Inspect locally, but never publish stderr: it may contain credentials or row values.
   const diagnostic = String(result.stderr || '');
@@ -115,6 +178,38 @@ function run(command, args, options = {}) {
   return result.stdout;
 }
 
+function readStaffAttendanceCatalog(connection) {
+  return JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', STAFF_ATTENDANCE_CATALOG], {
+    releaseStage: 'read-only staff attendance catalog evidence',
+    env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
+  }));
+}
+
+function readTeamAllowanceCatalog(connection, installed) {
+  const catalog = JSON.parse(run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', teamAllowanceCatalogSql], {
+    releaseStage: installed ? 'club team allowance readback' : 'read-only club team allowance preflight',
+    env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD,
+      PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=2000' },
+  }));
+  assertTeamAllowanceCatalog(catalog, installed);
+  return catalog;
+}
+
+export function checkStaffAttendanceCatalog(catalog, installed) {
+  if (catalog?.rsvpsPresent !== true || catalog.rsvpsRls !== true ||
+      catalog.pointsIncrementPresent !== true || !Array.isArray(catalog.triggers) ||
+      catalog.triggers.length >= 32 || catalog.triggers.some(trigger => typeof trigger?.writesStaffAttendance !== 'boolean')) {
+    throw new Error('Staff attendance release requires the RSVP table with RLS, points function, and a complete trigger inventory');
+  }
+  const awarding = catalog.triggers.filter(trigger => trigger.writesStaffAttendance || trigger.name === staffGameRsvpTrigger);
+  if (!installed && awarding.length) throw new Error('Staff attendance release held because an existing RSVP trigger may already award staff game points');
+  if (installed && (awarding.length !== 1 || awarding[0].name !== staffGameRsvpTrigger ||
+      awarding[0].schema !== 'public' || awarding[0].function !== staffGameRsvpTrigger ||
+      awarding[0].events !== 29 || awarding[0].enabled !== 'O' || !awarding[0].writesStaffAttendance)) {
+    throw new Error('Staff attendance trigger readback did not match the approved deployment');
+  }
+}
+
 function checkCompetitionUpload(connection, files, pending, report, save) {
   const sql = competitionUploadPreflightSql(files, pending);
   if (!sql) return;
@@ -133,7 +228,7 @@ function checkCompetitionUpload(connection, files, pending, report, save) {
   }
 }
 
-function main() {
+async function main() {
   if (process.env.GITHUB_REF !== 'refs/heads/prod' || process.env.PROJECT_REF !== PROD_REF) throw new Error('Exact PROD branch and database required');
   for (const key of ['SUPABASE_ACCESS_TOKEN', 'SUPABASE_DB_PASSWORD', 'GITHUB_SHA']) {
     if (!process.env[key]) throw new Error(`${key} is required`);
@@ -148,8 +243,52 @@ function main() {
     releaseStage: 'migration ledger read (before any writes)',
     env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=30000' },
   }));
-  // Safe-only mode is an exact diagnostic staging path, not a filtered db push.
-  // It always returns before linking, schema writes or edge-function deployment.
+  if (process.env.RELEASE_MODE === 'email-push-functions') {
+    if (process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch') throw new Error('Manual production dispatch required');
+    const approval = JSON.parse(readFileSync(path.join(root, 'docs/release-review/safe-apply-approval.json'), 'utf8'));
+    const source = approvedEmailPushSource(approval, files, ledger);
+    run('git', ['merge-base', '--is-ancestor', source, process.env.GITHUB_SHA]);
+    run('git', ['diff', '--quiet', source, process.env.GITHUB_SHA, '--', 'supabase/config.toml',
+      'supabase/functions/_shared', ...emailPushFunctions.map(name => `supabase/functions/${name}`)]);
+    const triggerPresent = run('psql', [connection, '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', `SELECT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger AS t
+      WHERE t.tgrelid = pg_catalog.to_regclass('public.photo_comment_reactions')
+      AND t.tgname = 'notify_photo_comment_reaction' AND t.tgenabled IN ('O', 'A')
+      AND t.tgfoid = pg_catalog.to_regprocedure('public.notify_photo_comment_reaction()')
+    )`], {
+      releaseStage: 'comment-reaction trigger readback (before function deployment)',
+      env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD,
+        PGOPTIONS: '-c default_transaction_read_only=on -c statement_timeout=10000' },
+    }).trim();
+    if (triggerPresent !== 't') throw new Error('Production photo-comment reaction trigger is unavailable');
+
+    const report = { commit: process.env.GITHUB_SHA, source, project: PROD_REF,
+      phase: 'email-push-functions-checked', functions: [], dataCopy: false };
+    const save = () => writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
+    save();
+    await publishEmailPushFunctions(async name => {
+      try {
+        const result = await fetch(`https://api.supabase.com/v1/projects/${PROD_REF}/functions/${name}`, {
+          headers: { Authorization: `Bearer ${process.env.SUPABASE_ACCESS_TOKEN}` },
+          redirect: 'error', signal: AbortSignal.timeout(15_000),
+        });
+        return result.ok ? await result.json() : null;
+      } catch {
+        return null;
+      }
+    }, (name, jwtOption) => {
+      run('supabase', ['functions', 'deploy', name, '--project-ref', PROD_REF, '--use-api', jwtOption, '--yes']);
+    }, state => {
+      report.functions.push(state);
+      save();
+      console.log(`Verified ${state.name} version ${state.version} with its existing JWT setting`);
+    });
+    report.phase = 'email-push-functions-complete';
+    save();
+    return;
+  }
+
+  // Safe-apply uses the exact owner-approved SQL and leaves Edge Functions alone.
   if (process.env.RELEASE_MODE === 'safe-apply') {
     const input = readSafeInputs(root);
     const staged = planSafeStaging(input.manifest, input.files, policy, ledger);
@@ -167,14 +306,45 @@ function main() {
     const save = () => writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
     save();
     checkCompetitionUpload(connection, input.files, apply, report, save);
+    if (apply.some(item => item.file === STAFF_GAME_RSVP_POINTS_FILE)) {
+      report.staffAttendancePreflight = readStaffAttendanceCatalog(connection);
+      save();
+      checkStaffAttendanceCatalog(report.staffAttendancePreflight, false);
+    }
+    if (apply.some(item => item.file === TEAM_ALLOWANCE_FILE)) {
+      report.teamAllowancePreflight = readTeamAllowanceCatalog(connection, false);
+      save();
+    }
     for (const item of apply) {
       // One transaction per approved file: its exact SQL plus its own truthful ledger row.
-      const sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
+      let sql = `${input.files[item.file]}\n;\nINSERT INTO supabase_migrations.schema_migrations (version, name) VALUES ('${item.version}', '${item.name}');\n`;
+      if (item.file === TEAM_ALLOWANCE_FILE) {
+        sql += teamAllowanceVerificationSql();
+      } else if (item.file === FREE_TEAM_ALLOWANCE_FILE) {
+        sql += teamAllowanceVerificationSql(5);
+      }
       run('psql', [connection, '-X', '-v', 'ON_ERROR_STOP=1', '--single-transaction', '-q'], {
         releaseStage: `approved migration ${item.file}`,
         input: sql, env: { ...process.env, PGPASSWORD: process.env.SUPABASE_DB_PASSWORD, PGOPTIONS: '-c statement_timeout=60000 -c lock_timeout=5000' },
       });
       report.applied = [...(report.applied || []), item.file]; save();
+      if (item.file === TEAM_ALLOWANCE_FILE) {
+        report.teamAllowanceReadback = readTeamAllowanceCatalog(connection, true);
+        save();
+        console.log('Club team allowance trigger, private locks and migration ledger verified.');
+      }
+      if (item.file === FREE_TEAM_ALLOWANCE_FILE) {
+        console.log('Five-team Free allowance and private allocation trigger verified in the migration transaction.');
+      }
+      if (item.file === STAFF_GAME_RSVP_POINTS_FILE) {
+        report.staffAttendanceReadback = readStaffAttendanceCatalog(connection);
+        save();
+        checkStaffAttendanceCatalog(report.staffAttendanceReadback, true);
+        const existing = report.staffAttendanceReadback.triggers.filter(trigger => trigger.name !== staffGameRsvpTrigger);
+        if (JSON.stringify(existing) !== JSON.stringify(report.staffAttendancePreflight.triggers)) {
+          throw new Error('An existing RSVP trigger changed during the staff attendance rollout');
+        }
+      }
     }
     report.phase = 'safe-apply-complete'; save();
     console.log(`Safe-apply complete: ${apply.length} approved migrations applied, ${skipped.length} already present, ${staged.held.length} held untouched; no data copy.`);
@@ -191,8 +361,9 @@ function main() {
     const findings = JSON.parse(check.stdout);
     if (!Array.isArray(findings)) throw new Error('Safe-stage SQL result unreadable');
     staged.issues.push(...findings);
+    const staffAttendanceCatalog = readStaffAttendanceCatalog(connection);
     const report = { ...staged, commit: process.env.GITHUB_SHA, project: PROD_REF,
-      phase: 'safe-plan-held', dataCopy: false, functions: [] };
+      phase: 'safe-plan-held', dataCopy: false, functions: [], staffAttendanceCatalog };
     writeFileSync(path.join(output, 'release-report.json'), JSON.stringify(report, null, 2));
     console.log(`Safe-only review: ${staged.candidates.length} candidates, ${staged.held.length} held originals. No database or function writes; target acceptance still required.`);
     return;
@@ -235,5 +406,5 @@ function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+  try { await main(); } catch (error) { console.error(error.message); process.exitCode = 1; }
 }

@@ -1136,7 +1136,7 @@ export function AppHeader() {
               .select("photo_id")
               .eq("id", relatedId)
               .maybeSingle();
-            targetPhotoId = commentData?.photo_id ?? null;
+            targetPhotoId = commentData?.photo_id ?? relatedId;
           }
           if (!targetPhotoId) {
             toast.info("This photo is no longer available.");
