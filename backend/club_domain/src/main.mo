@@ -507,6 +507,13 @@ persistent actor class Main(governorInit : Principal) = this {
   // an empty list is a valid, enforced configuration. Statuses: available,
   // pilot_only, coming_soon, unavailable. App admins change it at runtime;
   // every change is appended to the audit trail.
+  type NzNoticeReceipt = { recipient : Principal; version : Text; acknowledged_at_ms : Nat64 };
+  type NzNoticeRecord = { kind : Text; id : Text; club_id : Text; team_id : ?Text; receipt : ?NzNoticeReceipt };
+  type NzNoticeProof = { version : Text; acknowledged_at_ms : Nat64 };
+  type NzNotice = { version : Text; club_name : Text; proof : ?NzNoticeProof };
+  var nzPrivacyNotices : [NzNoticeRecord];
+  transient let nzNoticeVersion = "2026-12-23";
+
   var countryAvailability : [(Text, Text)];
   var countryAvailabilityAudit : [(Text, Text, Text, Text, Text, Principal, Nat64)];
   // Accounts an app admin has approved to register clubs in a country that
@@ -678,6 +685,15 @@ persistent actor class Main(governorInit : Principal) = this {
       { i with invited_by; accepted_by };
     });
     let newTeamInviteLinks = teamInviteLinks.map(func(l : Types.TeamInviteLink) : Types.TeamInviteLink = if (pEq(l.created_by)) { changed += 1; { l with created_by = new } } else l);
+    let newNzPrivacyNotices = nzPrivacyNotices.map(func n = switch (n.receipt) {
+      case (?r) {
+        if (pEq(r.recipient)) {
+          changed += 1;
+          { n with receipt = ?{ r with recipient = new } }
+        } else n
+      };
+      case null n;
+    });
     let newPendingInvites = pendingInvites.map(func(i : Types.PendingInvite) : Types.PendingInvite {
       var touched = false;
       let invited_by = if (pEq(i.invited_by)) { touched := true; new } else i.invited_by;
@@ -749,6 +765,7 @@ persistent actor class Main(governorInit : Principal) = this {
       teamInvites := newTeamInvites;
       teamInviteLinks := newTeamInviteLinks;
       pendingInvites := newPendingInvites;
+      nzPrivacyNotices := newNzPrivacyNotices;
       familyInvites := familyInvites.map(func i = { i with created_by = if (i.created_by == old) new else i.created_by; bound_secondary = if (i.bound_secondary == ?old) ?new else i.bound_secondary });
       teamCreationRequests := newTeamCreationRequests;
       teamCaptains := newTeamCaptains;
@@ -3325,6 +3342,7 @@ persistent actor class Main(governorInit : Principal) = this {
   type CompetitionRecovery = { seasons : [Types.Season]; copies : [(Text, Text, Text)]; assignments : [Types.SeasonTeamAssignment]; clones : [(Text, SeasonCloneReceipt)]; invites : [Types.PendingInvite]; mail : [(Text, EmailOutbox.Job)]; relays : [(Text, BroadcastRelay.Receipt)] };
   type ClubSnapshot = {
     competition_recovery : ?CompetitionRecovery;
+    nz_privacy_notices : ?[NzNoticeRecord];
     profiles : [Types.ClubProfile]; settings : [Types.ClubSettings]; teams : [Types.ClubTeam];
     sponsors : [Types.ClubSponsor]; listing : Types.Listing; roles : [Types.RoleGrant];
     acl_teams : [Types.Team]; member : Bool; exclusions : [Types.Exclusion]; children : [Types.Child]; guardians : [Types.Guardian];
@@ -3347,6 +3365,7 @@ persistent actor class Main(governorInit : Principal) = this {
     let news = newsPosts.filter(func(n) = n.club_id == club);
     {
       competition_recovery = ?competitionRecovery(club);
+      nz_privacy_notices = ?nzPrivacyNotices.filter(func n = n.club_id == club);
       profiles = profiles.filter(func(p) = p.id == club);
       settings = settings.filter(func(x) = x.club_id == club);
       teams = teams.filter(func(t) = t.club_id == club);
@@ -3373,6 +3392,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // on the source, matching permanent club deletion.
   func dropClubScope(club : Text) {
     let recovery = competitionRecovery(club);
+    nzPrivacyNotices := nzPrivacyNotices.filter(func n = n.club_id != club);
     seasons := seasons.filter(func x = x.club_id != club);
     seasonTeamCopies := seasonTeamCopies.filter(func x = not recovery.seasons.any(func r = r.id == x.0));
     seasonTeamAssignments := seasonTeamAssignments.filter(func x = not recovery.seasons.any(func r = r.id == x.season_id));
@@ -3421,8 +3441,19 @@ persistent actor class Main(governorInit : Principal) = this {
     let snap = switch (decoded) { case (?x) x; case null return #Err("Invalid snapshot") };
     if (removalReceiver.snapshotDenied(snapshot)) return #Err("Snapshot references fenced account");
     let existing = competitionRecovery(club);
+    let notices = snap.nz_privacy_notices ?? [];
+    if (nzPrivacyNotices.any(func old = old.club_id == club and not notices.any(func incoming = incoming == old))) {
+      return #Err("Snapshot omits existing NZ notice evidence");
+    };
     if (snap.competition_recovery == null and (existing.seasons.size() > 0 or existing.mail.size() > 0 or existing.relays.size() > 0)) return #Err("Legacy snapshot omits competition recovery");
     let recovery : CompetitionRecovery = snap.competition_recovery ?? ({ seasons = []; copies = []; assignments = []; clones = []; invites = []; mail = []; relays = [] });
+    if (not notices.all(func n =
+      n.club_id == club and (switch (n.kind) {
+        case "junior" snap.children.any(func child = child.id == n.id and child.club_id == ?club);
+        case "invite" recovery.invites.any(func i = i.id == n.id and i.team_id == n.team_id and i.status == "accepted" and (switch (n.receipt) { case (?r) i.accepted_by == ?r.recipient; case null false }));
+        case (_) false;
+      }) and notices.filter(func other = other.kind == n.kind and other.id == n.id).size() == 1
+    )) return #Err("Invalid NZ notice snapshot");
     if (recovery.relays.any(func pair = erasedBroadcastRelays.get(pair.0) != null or subjectsInRelay(pair.1))) return #Err("Snapshot restores erased broadcast proof");
     if (recovery.mail.any(func pair = switch (Map.get(emailJobs, Text.compare, pair.0)) { case (?old) old != pair.1; case null false }) or recovery.relays.any(func pair = switch (Map.get(broadcastRelayReceipts, Text.compare, pair.0)) { case (?old) old != pair.1; case null false })) return #Err("Snapshot must not roll back delivery evidence");
     let owns = func(id : Text) : Bool = recovery.seasons.any(func x = x.id == id and x.club_id == club);
@@ -3446,6 +3477,7 @@ persistent actor class Main(governorInit : Principal) = this {
         or snap.news.any(func(n) = newsPosts.any(func(x) = x.id == n.id and x.club_id != club))) return #Err("Snapshot id collides with another club");
     // Idempotent replace: re-running an import converges to the same state.
     dropClubScope(club);
+    nzPrivacyNotices := nzPrivacyNotices.concat(notices);
     profiles := profiles.concat(snap.profiles);
     settings := settings.concat(snap.settings);
     teams := teams.concat(snap.teams);
@@ -3804,6 +3836,10 @@ persistent actor class Main(governorInit : Principal) = this {
   func eraseMembership(principals : [Principal], accountId : Text) : { #Ok; #Err : Text } {
     AccountClaims.erase(accountClaims, claimsByPrincipal, principals);
     if (principals.any(func(p) = p.equal(governor))) return #Err("Governor account cannot be erased");
+    nzPrivacyNotices := nzPrivacyNotices.filter(func n = switch (n.receipt) {
+      case (?r) not principals.any(func p = p == r.recipient);
+      case null true;
+    });
     let erasedInvites=pendingInvites.filter(func i = principals.any(func p = p==i.invited_by or i.accepted_by==?p)).map(func i = i.id);
     ignore emailOutbox.scrub(func j = erasedInvites.any(func id = id==j.resource));
     let retiredFamilies = familyInvites.filter(func f = principals.any(func p = p == f.created_by or f.bound_secondary == ?p) or erasedInvites.any(func id = id == f.primary or f.secondary == ?id));
@@ -6163,6 +6199,14 @@ persistent actor class Main(governorInit : Principal) = this {
   // (team/club scoped per the invite), and for "guardian" invites also
   // links the guardian/child the same way accept_parent_invite does.
   public shared ({ caller }) func accept_pending_invite(id : Text) : async { #Ok : Types.PendingInvite; #Err : Text } {
+    await acceptPendingInvite(caller, id, null)
+  };
+
+  public shared ({ caller }) func accept_pending_invite_with_nz_notice(id : Text, notice_version : Text) : async { #Ok : Types.PendingInvite; #Err : Text } {
+    await acceptPendingInvite(caller, id, ?notice_version)
+  };
+
+  func acceptPendingInvite(caller : Principal, id : Text, noticeVersion : ?Text) : async { #Ok : Types.PendingInvite; #Err : Text } {
     let privateWriterLease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
     try {
 
@@ -6175,17 +6219,25 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Invite not found") };
       case (?invite) {
         if (isTransferFenced(invite.club_id)) return #Err("Club is temporarily locked for a transfer");
+        let recordNzNotice = noticeVersion != null;
+        if (recordNzNotice and (noticeVersion != ?nzNoticeVersion or not isNzAdultInvite(invite))) {
+          return #Err("Invitation privacy notice changed. Reload the invite.");
+        };
         if (not validPendingInviteRole(invite.kind, invite.team_id, invite.role)) return #Err("Invalid invitation role or scope");
         if (invite.status == "accepted") {
           let retained = if (invite.kind == "guardian") (switch (invite.child_id) { case (?cid) acl.guardians.any(func g = g.child == cid and g.user == caller); case null false }) else acl.roles.any(func g = g.user == caller and g.club == ?invite.club_id and g.team == invite.team_id and ?g.role == invite.role);
           let familyRetained = switch (familyInvites.find(func f = f.primary == id or f.secondary == ?id)) { case (?f) f.children.all(func cid = parentInviteScopeValid(invite.club_id, invite.team_id, cid) and acl.guardians.any(func g = g.child == cid and g.user == caller)); case null true };
-          if (invite.accepted_by == ?caller and retained and familyRetained and not isExcluded(caller, invite.club_id)) return #Ok(invite);
+          if (invite.accepted_by == ?caller and retained and familyRetained and not isExcluded(caller, invite.club_id)) {
+            if (recordNzNotice) rememberNzInviteReceipt(invite, caller);
+            return #Ok(invite);
+          };
           return #Err("Invite already accepted");
         };
         let epoch = membershipEpoch();
         let authorized = switch (invite.team_id, invite.role) { case (?team, ?role) { if (invite.kind == "team") await canCreateTeamRosterInvite(invite.invited_by, invite.club_id, team, role) else canManageTeam(invite.invited_by, invite.club_id, invite.team_id) }; case _ canManageTeam(invite.invited_by, invite.club_id, invite.team_id) };
         let current = pendingInvites.find(func i = i.id == id) ?? return #Err("Invite not found");
         if (not authorized or epoch != membershipEpoch() or removalReceiver.denied(caller) or removalReceiver.denied(invite.invited_by) or current.status != invite.status or isTransferFenced(invite.club_id)) return #Err("Invite authorization changed");
+        if (recordNzNotice and not isNzAdultInvite(current)) return #Err("Invitation privacy notice changed. Reload the invite.");
         if (invite.status == "revoked") return #Err("Invite revoked");
         if (isExcluded(caller, invite.club_id)) return #Err("Forbidden");
         let family = familyInvites.find(func f = f.primary == id or f.secondary == ?id);
@@ -6271,6 +6323,7 @@ persistent actor class Main(governorInit : Principal) = this {
         };
         let accepted : Types.PendingInvite = { invite with status = "accepted"; accepted_at_ms = ?nowMs(); accepted_by = ?caller };
         pendingInvites := pendingInvites.map(func(i) = if (i.id == id) accepted else i);
+        if (recordNzNotice) rememberNzInviteReceipt(accepted, caller);
         if (invite.kind != "guardian") {
           ignore fanOutEnsureConversation(invite.club_id, null, clubChatParticipants(invite.club_id));
           switch (invite.team_id) {
@@ -6285,6 +6338,106 @@ persistent actor class Main(governorInit : Principal) = this {
     } finally { removalReceiver.leave(caller) };
   
     } finally { privateNameWriterGate.leave(privateWriterLease) };
+  };
+
+  func nzClubName(club_id : Text) : ?Text {
+    if (homeCountryOf(club_id) != ?"NZ") return null;
+    switch (profiles.find(func p = p.id == club_id and p.deleted_at_ms == null)) {
+      case (?club) ?club.name;
+      case null null;
+    }
+  };
+
+  func isNzAdultInvite(invite : Types.PendingInvite) : Bool {
+    (invite.kind == "club" or invite.kind == "team") and
+    not familyInvites.any(func f = f.primary == invite.id or f.secondary == ?invite.id) and
+    nzClubName(invite.club_id) != null
+  };
+
+  // The bearer preview exposes only the existing public club name and notice version.
+  public query func get_nz_invite_notice(id : Text) : async ?NzNotice {
+    let invite = pendingInvites.find(func i = i.id == id and i.status != "revoked") ?? return null;
+    if (not isNzAdultInvite(invite)) return null;
+    let name = nzClubName(invite.club_id) ?? return null;
+    ?{ version = nzNoticeVersion; club_name = name; proof = null }
+  };
+
+  func rememberNzJuniorNotice(id : Text, club_id : Text, team_id : ?Text, parent : Principal) : async* () {
+    if (nzClubName(club_id) == null) return;
+    nzPrivacyNotices := nzPrivacyNotices.concat([{ id; club_id; team_id; kind = "junior"; receipt = null }]);
+    ignore notifyClubJoin([parent.toText()], club_id, "nz_privacy_notice",
+      "Please review a privacy notice in Children.", "nz-privacy-notice:" # id, club_id);
+  };
+
+  func rememberNzInviteReceipt(invite : Types.PendingInvite, caller : Principal) {
+    if (nzPrivacyNotices.any(func n = n.kind == "invite" and n.id == invite.id)) return;
+    nzPrivacyNotices := nzPrivacyNotices.concat([{
+      id = invite.id; club_id = invite.club_id; team_id = invite.team_id; kind = "invite";
+      receipt = ?{ recipient = caller; version = nzNoticeVersion; acknowledged_at_ms = nowMs() }
+    }]);
+  };
+
+  func nzProof(receipt : ?NzNoticeReceipt) : ?NzNoticeProof {
+    switch (receipt) {
+      case (?r) ?{ version = r.version; acknowledged_at_ms = r.acknowledged_at_ms };
+      case null null;
+    }
+  };
+
+  func touchNzJuniorNotice(caller : Principal, child_id : Text, version : ?Text) : async { #Ok : ?NzNotice; #Err : Text } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
+        auth(caller);
+        let child = acl.children.find(func c = c.id == child_id) ?? return #Ok(null);
+        if (not isChildPrimary(caller, child) or not acl.guardians.any(func g = g.child == child_id and ownsMembershipPrincipal(caller, g.user))) {
+          return #Ok(null);
+        };
+        let row = nzPrivacyNotices.find(func n = n.kind == "junior" and n.id == child_id) ?? return #Ok(null);
+        let name = nzClubName(row.club_id) ?? return #Ok(null);
+        if (isExcluded(caller, row.club_id) or isTransferFenced(row.club_id)) return #Err("Club notice is unavailable");
+        if (version != null and version != ?nzNoticeVersion) return #Err("Privacy notice changed. Reload the page.");
+        let prior = switch (row.receipt) {
+          case (?r) { if (ownsMembershipPrincipal(caller, r.recipient) and r.version == nzNoticeVersion) ?r else null };
+          case null null;
+        };
+        let receipt = if (version != null and prior == null) {
+          let saved = { recipient = caller; version = nzNoticeVersion; acknowledged_at_ms = nowMs() };
+          nzPrivacyNotices := nzPrivacyNotices.map(func n = if (n.kind == "junior" and n.id == child_id) ({ n with receipt = ?saved }) else n);
+          ?saved
+        } else prior;
+        #Ok(?{ version = nzNoticeVersion; club_name = name; proof = nzProof(receipt) })
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(lease) };
+  };
+
+  public shared ({ caller }) func read_nz_junior_notice(child_id : Text) : async { #Ok : ?NzNotice; #Err : Text } {
+    await touchNzJuniorNotice(caller, child_id, null)
+  };
+
+  public shared ({ caller }) func acknowledge_nz_junior_notice(child_id : Text, version : Text) : async { #Ok : ?NzNotice; #Err : Text } {
+    await touchNzJuniorNotice(caller, child_id, ?version)
+  };
+
+  // Receipt readback never returns the recipient's principal.
+  public shared ({ caller }) func read_nz_notice_receipt(club_id : Text, kind : Text, id : Text) : async { #Ok : ?NzNoticeProof; #Err : Text } {
+    let lease = switch (privateNameWriterGate.enter()) { case (#Ok(key)) key; case (#Err(reason)) throw Error.reject(reason) };
+    try {
+      if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
+      try {
+        await admitAccount(caller);
+        if (removalReceiver.denied(caller)) return #Err("Account removal fenced");
+        auth(caller);
+        if (not isAdmin(caller, club_id) or isExcluded(caller, club_id) or isTransferFenced(club_id)) {
+          return #Err("Club admin required");
+        };
+        let row = nzPrivacyNotices.find(func n = n.club_id == club_id and n.kind == kind and n.id == id) ?? return #Ok(null);
+        #Ok(nzProof(row.receipt))
+      } finally { removalReceiver.leave(caller) };
+    } finally { privateNameWriterGate.leave(lease) };
   };
 
   func validPendingInviteRole(kind : Text, team : ?Text, role : ?Text) : Bool {
@@ -6437,6 +6590,7 @@ persistent actor class Main(governorInit : Principal) = this {
     acl := { acl with children = acl.children.concat([child]) };
     bumpMembershipDiscovery();
     acl := { acl with guardians = acl.guardians.concat([{ child = child.id; user = parent }]) };
+    await* rememberNzJuniorNotice(child.id, club_id, ?team_id, parent);
     #Ok(child)
   
     } finally { removalReceiver.leave(caller) };
@@ -6468,6 +6622,7 @@ persistent actor class Main(governorInit : Principal) = this {
     acl := { acl with children = acl.children.concat([child]) };
     bumpMembershipDiscovery();
     acl := { acl with guardians = acl.guardians.concat([{ child = child.id; user = parent }]) };
+    await* rememberNzJuniorNotice(child.id, club_id, null, parent);
     #Ok(child)
   
     } finally { removalReceiver.leave(caller) };
@@ -6543,6 +6698,7 @@ persistent actor class Main(governorInit : Principal) = this {
       case null { #Err("Child not found") };
       case (?child) {
         if (not isChildPrimary(caller, child)) return #Err("Only the primary parent can remove this child");
+        nzPrivacyNotices := nzPrivacyNotices.filter(func n = not (n.kind == "junior" and n.id == child_id));
         bumpMembershipDiscovery();
         acl := { acl with
           children = acl.children.filter(func(c) = c.id != child_id);
@@ -8190,6 +8346,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // Removes every club_domain record scoped to one team. Callers must have
   // already verified the team is soft-deleted and the caller may delete it.
   func purgeTeamLocal(teamId : Text) {
+    nzPrivacyNotices := nzPrivacyNotices.filter(func n = n.team_id != ?teamId);
     switch (teams.find(func t = t.id == teamId)) { case (?t) vaultErasedTeams.add(teamId, t.club_id); case null {} };
     bumpMembershipDiscovery();
     teams := teams.filter(func(t) = t.id != teamId);
@@ -8222,6 +8379,7 @@ persistent actor class Main(governorInit : Principal) = this {
   // events_domain) and are deliberately kept; global account records,
   // theme preferences, and app config are not club-scoped.
   func purgeClubLocal(id : Text) {
+    nzPrivacyNotices := nzPrivacyNotices.filter(func n = n.club_id != id);
     vaultErasedClubs.add(id, true);
     let clubTeamIds = teams.filter(func(t) = t.club_id == id).map(func(t) = t.id);
     let clubNewsIds = newsPosts.filter(func(post) = post.club_id == id).map(func(post) = post.id);

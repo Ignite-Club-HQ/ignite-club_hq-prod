@@ -1246,12 +1246,32 @@ export async function myLiveRoleGrants(ctx: FeatureBackendContext) {
 }
 
 /** Auto-accept a pending email invite under the ICP backend (PendingInviteWelcomeDialog). */
-export async function acceptPendingLiveInvite(ctx: FeatureBackendContext, inviteId: string) {
+export async function acceptPendingLiveInvite(ctx: FeatureBackendContext, inviteId: string, nzNoticeVersion?: string) {
   const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
-  const accepted = await afterMembershipAcknowledgement(unwrapCandid(actor.accept_pending_invite(inviteId), "Accept pending invite"));
+  const result = nzNoticeVersion
+    ? actor.accept_pending_invite_with_nz_notice(inviteId, nzNoticeVersion)
+    : actor.accept_pending_invite(inviteId);
+  const accepted = await afterMembershipAcknowledgement(unwrapCandid(result, "Accept pending invite"));
   syncAvatarClubGrantsBestEffort(ctx);
   await afterConfirmedDevMembershipNameReadiness(ctx,accepted.club_id);
   return accepted;
+}
+
+export async function getLiveNzInviteNotice(ctx: FeatureBackendContext, inviteId: string) {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  return (await actor.get_nz_invite_notice(inviteId))[0] ?? null;
+}
+
+export async function readLiveNzJuniorNotice(ctx: FeatureBackendContext, childId: string) {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  return (await unwrapCandid(actor.read_nz_junior_notice(childId), "Read junior privacy notice"))[0] ?? null;
+}
+
+export async function acknowledgeLiveNzJuniorNotice(ctx: FeatureBackendContext, childId: string, version: string) {
+  const { actor } = await connectLiveClubDomain(ctx.target, ctx.identity);
+  const notice = (await unwrapCandid(actor.acknowledge_nz_junior_notice(childId, version), "Acknowledge junior privacy notice"))[0];
+  if (!notice?.proof[0]) throw new Error("The notice is no longer available.");
+  return notice;
 }
 
 /**

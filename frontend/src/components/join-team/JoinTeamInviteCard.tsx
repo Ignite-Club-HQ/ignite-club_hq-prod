@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { NzPrivacyNotice, type NzPrivacyNoticeData } from "@/components/NzPrivacyNotice";
 import { JuniorPrivacyNotice } from "@/components/JuniorPrivacyNotice";
 import { InviteAppPrompt } from "./InviteAppPrompt";
 
@@ -26,6 +27,7 @@ export function JoinTeamInviteCard({
   addedClubName,
   roleLabel,
   showJuniorPrivacy = false,
+  nzPrivacyNotice,
   guardianAuthority,
   inviterName,
   appPromptPath,
@@ -53,6 +55,7 @@ export function JoinTeamInviteCard({
   addedClubName?: string | null;
   roleLabel: string;
   showJuniorPrivacy?: boolean;
+  nzPrivacyNotice?: NzPrivacyNoticeData | null;
   guardianAuthority?: { confirmed: boolean; onChange: (confirmed: boolean) => void };
   /** Shown only when the invitation preview supplies it. */
   inviterName?: string | null;
@@ -139,6 +142,7 @@ export function JoinTeamInviteCard({
         )}
 
         {showJuniorPrivacy && <JuniorPrivacyNotice />}
+        {nzPrivacyNotice && <NzPrivacyNotice notice={nzPrivacyNotice} kind="invite" />}
 
         {guardianAuthority && (
           <div className="space-y-2 rounded-md border p-3 text-sm">

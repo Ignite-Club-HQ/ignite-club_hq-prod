@@ -7,12 +7,13 @@ import { withFeatureBackend } from "@/live/featureRouter";
 /** Longest the accept screen waits for child access setup before moving on. */
 export const CHILD_ACCESS_WAIT_MS = 8_000;
 
-export async function acceptIcpInviteAndWelcome(inviteId: string) {
+export async function acceptIcpInviteAndWelcome(inviteId: string, nzNoticeVersion?: string) {
   return withFeatureBackend("membership", {
     supabase: async () => { throw new Error("Internet Identity required"); },
     icp: async (ctx) => {
       const { acceptPendingLiveInvite, readLiveFamilyInviteReceipt } = await import("@/live/features/club");
-      await acceptPendingLiveInvite(ctx, inviteId);
+      if (nzNoticeVersion) await acceptPendingLiveInvite(ctx, inviteId, nzNoticeVersion);
+      else await acceptPendingLiveInvite(ctx, inviteId);
       const receipt = await readLiveFamilyInviteReceipt(ctx, inviteId);
       // No child means no PII setup or extra module load at all.
       if (!receipt.child_ids.length) return receipt;
