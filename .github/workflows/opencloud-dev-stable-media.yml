@@ -1,10 +1,10 @@
-name: "[TEST] OpenCloud DEV Group 2 stable media canary"
+name: "[TEST] OpenCloud DEV Group 1 stable media"
 on:
   workflow_dispatch:
     inputs:
       mode:
         type: choice
-        options: [check, enable]
+        options: [check, migrate]
         default: check
         required: true
 permissions:
@@ -25,10 +25,10 @@ jobs:
         with:
           node-version: '22.12.0'
       - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
-      - name: Check empty DEV media store
-        run: node scripts/opencloud/dev-stable-media-canary.mjs check
-      - name: Enable stable writes on empty DEV Group 2 only
-        if: inputs.mode == 'enable'
+      - name: Check DEV Group 1 media store
+        run: node scripts/opencloud-dev-stable-media.mjs check
+      - name: Migrate the DEV Group 1 media store
+        if: inputs.mode == 'migrate'
         env:
           PEM_IN: ${{ secrets.GOVERNOR_PEM }}
         run: |
@@ -38,4 +38,4 @@ jobs:
           trap 'rm -f "$key"' EXIT
           node scripts/normalize-dev-engine-publisher-pem.mjs > "$key"
           unset PEM_IN
-          GOVERNOR_PEM_FILE="$key" node scripts/opencloud/dev-stable-media-canary.mjs enable
+          GOVERNOR_PEM_FILE="$key" node scripts/opencloud-dev-stable-media.mjs migrate
