@@ -1,0 +1,58 @@
+name: "[TEST] OpenCloud DEV media capacity"
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        type: choice
+        options: [g2, g1]
+        default: g2
+        required: true
+      mode:
+        type: choice
+        options: [check, raise]
+        default: check
+        required: true
+      artifact_run:
+        description: Source build run containing the currently deployed media module
+        type: string
+        default: '51285940566'
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: opencloud-dev-deployment
+  cancel-in-progress: false
+jobs:
+  media:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.12.0'
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        if: inputs.mode == 'raise'
+        with:
+          name: opencloud-dev-backend-source-build
+          run-id: ${{ inputs.artifact_run }}
+          github-token: ${{ github.token }}
+          path: deploy/opencloud/work/media-capacity
+      - name: Read or raise the selected DEV media store
+        env:
+          PEM_IN: ${{ secrets.GOVERNOR_PEM }}
+          MODE: ${{ inputs.mode }}
+          GROUP: ${{ inputs.group }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/opencloud-dev-media.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          node scripts/normalize-dev-engine-publisher-pem.mjs > "$key"
+          unset PEM_IN
+          GOVERNOR_PEM_FILE="$key" node scripts/opencloud-media-capacity.mjs dev "$GROUP" "$MODE" deploy/opencloud/work/media-capacity
