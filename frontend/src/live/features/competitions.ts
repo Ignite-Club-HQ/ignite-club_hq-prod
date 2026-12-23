@@ -779,6 +779,11 @@ export async function deleteLiveEoi(ctx: FeatureBackendContext, id: string) {
   return unwrapCandid(actor.delete_eoi(id), "Delete EOI submission");
 }
 
+export async function clearLiveEoiOriginalNote(ctx: FeatureBackendContext, id: string) {
+  const { actor } = await connectLiveCompetitionDomain(ctx.target, ctx.identity);
+  return unwrapCandid(actor.clear_eoi_original_note(id), "Remove original submission note");
+}
+
 export async function allocateLiveEoiToTeam(
   ctx: FeatureBackendContext,
   id: string,
