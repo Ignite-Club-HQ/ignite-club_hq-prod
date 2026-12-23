@@ -14,7 +14,7 @@ vi.mock('./domains', () => ({ connectLiveShardRouter: f.connect }));
 vi.mock('./generalActivation', () => ({ liveApprovalStatus: f.approval }));
 vi.mock('./groupSessionLive', () => ({ openLiveGroupReadSession: f.open }));
 
-const ctx = { target } as FeatureBackendContext;
+const ctx = { target } as unknown as FeatureBackendContext;
 const clubId = '2ed79b64-3005-4554-8490-1a5299acf244';
 const group = (id: string, accepting: boolean) => ({ id, accepting, domains: [],
   photo_store: [{ toText: () => `${id}-photos` }] });

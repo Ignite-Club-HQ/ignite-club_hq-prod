@@ -139,7 +139,7 @@ async function dispatchIcp<T>(feature: FeatureArea, providers: FeatureBackendPro
     scope.newClubId = await nextOwnerTestClubId(context, scope.newClubId);
     if (opencloudEnvironment() === 'opencloud-dev' && !hasOwnerTestRouting(context)) {
       const { createOpenCloudDevClub } = await import('./opencloudDevClubCreation');
-      return createOpenCloudDevClub(context, scope.newClubId, ctx => providers.icp(ctx));
+      return createOpenCloudDevClub(context, scope.newClubId, async ctx => providers.icp(ctx));
     }
   }
   // Group routing switch-on lock: shipped off, so every club uses the shared
