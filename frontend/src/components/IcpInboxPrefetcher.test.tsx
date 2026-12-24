@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   queryClient: {}, prefetch: vi.fn(), warmDm: vi.fn(), restoration: "restoring", account: "viewer", online: true,
-  routed: true, path: "/", filter: null as string | null, themeReady: false,
+  routed: true, path: "/", filter: null as string | null, themeReady: false, scopeReady: true,
 }));
 
 vi.mock("react-router-dom", () => ({ useLocation: () => ({ pathname: mocks.path }) }));
@@ -12,7 +12,7 @@ vi.mock("@/hooks/useAuth", () => ({
   useOptionalAuth: () => ({ sessionRestoration: mocks.restoration, user: mocks.account ? { id: mocks.account } : null }),
 }));
 vi.mock("@/hooks/useClubTheme", () => ({
-  useClubTheme: () => ({ activeClubFilter: mocks.filter, isThemeReady: mocks.themeReady }),
+  useClubTheme: () => ({ activeClubFilter: mocks.filter, isThemeReady: mocks.themeReady, isIcpClubScopeReady: mocks.scopeReady }),
 }));
 vi.mock("@/hooks/useOnlineStatus", () => ({ useOnlineStatus: () => ({ isOnline: mocks.online }) }));
 vi.mock("@/live/loadBackendRouting", () => ({ isFeatureRoutedToIcp: () => mocks.routed }));
@@ -22,7 +22,7 @@ vi.mock("@/live/privateChat/automaticSetup", () => ({ warmEncryptedDmSignIn: moc
 import { IcpInboxPrefetcher } from "./IcpInboxPrefetcher";
 
 beforeEach(() => {
-  Object.assign(mocks, { restoration: "restoring", account: "viewer", online: true, routed: true, path: "/", filter: null, themeReady: false });
+  Object.assign(mocks, { restoration: "restoring", account: "viewer", online: true, routed: true, path: "/", filter: null, themeReady: false, scopeReady: true });
   sessionStorage.clear();
   mocks.prefetch.mockReset().mockResolvedValue(undefined);
   mocks.warmDm.mockReset().mockResolvedValue(undefined);
@@ -90,4 +90,15 @@ it("warms on another main tab once, without competing with an open thread", asyn
   mocks.path = "/messages";
   shell.rerender(<IcpInboxPrefetcher />);
   expect(mocks.prefetch).toHaveBeenCalledOnce();
+});
+
+it("waits for the authenticated account’s scope, then warms the selected club before branding", async () => {
+  Object.assign(mocks, { restoration: "authenticated", filter: "previous-account-club", scopeReady: false });
+  const shell = render(<IcpInboxPrefetcher />);
+  expect(mocks.prefetch).not.toHaveBeenCalled();
+  Object.assign(mocks, { filter: "selected-club", scopeReady: true });
+  shell.rerender(<IcpInboxPrefetcher />);
+  await waitFor(() => expect(mocks.prefetch).toHaveBeenCalledExactlyOnceWith(
+    mocks.queryClient, "viewer", "selected-club",
+  ));
 });
