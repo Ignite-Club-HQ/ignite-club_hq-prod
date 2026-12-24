@@ -55,3 +55,11 @@ Use a private Node 24 host with @icp-sdk/core@6.1.5 and stripe@17.7.0. Run node 
 - IGNITE_DEV_RETURN_URL — fixed HTTPS DEV website URL ending in /business/preview.
 
 Run node dev-worker.mjs check. This checks provider readiness, disabled onboarding and worker queue access without issuing checkout sessions. It cannot validate the signing secret until an event arrives. Only after reviewing the synthetic queue run node dev-worker.mjs serve as a single instance. This immediately sweeps reservations and repeats every minute. Reverse proxy only POST /dev/connect over TLS to 127.0.0.1:8787 with rate limits, raw body forwarding, no request logging and a 256 KiB limit. No refund route is exposed. Stop the service and revoke the worker grant to suspend processing. Review outstanding sessions separately as stopping the worker does not cancel Stripe sessions.
+
+### Existing Ignite Stripe platform
+
+Run node connect-accounts.mjs only in the trusted production server context with the existing STRIPE_SECRET_KEY (prefer a restricted key with balance and Connect account read access) and IGNITE_CONNECT_ACCOUNTS, a reviewed JSON object mapping exact ICP club IDs to existing Stripe Connect account IDs. Do not export keys to the browser or development host. No new Stripe platform or DEV Stripe installation is needed for this check.
+
+Compare each mapping against the verified club and its website stripe_connect_account_id. The website onboarding function writes platform=ignite and club_id to Stripe metadata. Historical website IDs may differ from ICP IDs. Exclude mismatches and shared destinations pending independent ownership review. Never match by club name. The command reads mode and account readiness, prints a count only on success and exits nonzero on any failure. It does not verify webhook delivery, payment settlement or bank ownership.
+
+The isolated preview worker repeats the metadata check before session creation. It still rejects live credentials and sessions. Live connected account IDs cannot be used as synthetic test destinations. Keep production processing disabled pending a distinct release with a live order ledger, verified event routing and reconciliation. Existing member and subscription handlers do not settle ICP package orders.
