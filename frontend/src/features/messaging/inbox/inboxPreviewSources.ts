@@ -485,7 +485,9 @@ function repairStaffRooms(ctx: FeatureBackendContext, clubId: string) {
  * messaging_domain. Also self-heals the default Coaches / Team Admins / Club
  * Committee chats for clubs the user administers (idempotent, once per session).
  */
-async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: string, onRepair?: () => void) {
+type GroupInbox = { groups: any[]; latestMessages: Record<string, InboxPreview> };
+
+async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: string, onRepair?: () => void, onDirectory?: (data: GroupInbox) => void) {
   const sessionActive = capturePrivateProfileSession();
   const ctx = await getIcpFeatureBackendContext();
   const roleGrants = await readInboxRoleGrants(ctx, clubId);
@@ -495,32 +497,45 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
   const staffClubIds = new Set(roleGrants.filter(g =>
     ["coach", "team_admin", "committee_member", "club_admin"].includes(g.role),
   ).map(clubOf));
-  const groupsAndPreviews = async () => {
-    const perClub = await Promise.all(clubIds.map(clubId =>
-      readContentInScope(ctx, "messaging", { clubId }, async scoped => {
-        const bundled = await readLiveGroupInbox(scoped, clubId, (!defer || !onRepair) && staffClubIds.has(clubId));
-        if (bundled) return {
-          directory: bundled.map(({ row }) => ({ row, clubId })),
-          previews: bundled.flatMap(({ row, preview }) => preview ? [[row.conversationId, preview] as const] : []),
-        };
-        const rows = await listLiveGroupsByClub(scoped, clubId);
-        const directory = rows
-          .filter(row => row.isMember && !row.teamId && row.kind === "group" && row.conversationId !== clubId)
-          .map(row => ({ row, clubId }));
-        const previews = await readLiveInboxMessagePreviews(scoped, directory.map(({ row }) => row.conversationId));
-        return { directory, previews: [...previews] };
-      }),
-    ));
-    const memberships = perClub.flatMap(part => part.directory);
-    const previews = new Map<string, LivePreview>();
-    for (const part of perClub) {
-      for (const [id, preview] of part.previews) previews.set(id, preview);
+  const clubProfiles = readInboxClubs(ctx, clubIds);
+  const completed = new Map<string, Awaited<ReturnType<typeof readClubInbox>>>();
+  async function readClubInbox(clubId: string) {
+    return readContentInScope(ctx, "messaging", { clubId }, async scoped => {
+      const bundled = await readLiveGroupInbox(scoped, clubId, (!defer || !onRepair) && staffClubIds.has(clubId));
+      if (bundled) return {
+        directory: bundled.map(({ row }) => ({ row, clubId })),
+        previews: bundled.flatMap(({ row, preview }) => preview ? [[row.conversationId, preview] as const] : []),
+      };
+      const rows = await listLiveGroupsByClub(scoped, clubId);
+      const directory = rows
+        .filter(row => row.isMember && !row.teamId && row.kind === "group" && row.conversationId !== clubId)
+        .map(row => ({ row, clubId }));
+      const previews = await readLiveInboxMessagePreviews(scoped, directory.map(({ row }) => row.conversationId));
+      return { directory, previews: [...previews] };
+    });
+  }
+  type ClubGroupInbox = Awaited<ReturnType<typeof readClubInbox>>;
+  function mergeClubs(parts: ClubGroupInbox[]) {
+    return {
+      memberships: parts.flatMap(part => part.directory),
+      previews: new Map<string, LivePreview>(parts.flatMap(part => part.previews)),
+    };
+  }
+  const reads = clubIds.map(async id => {
+    const part = await readClubInbox(id);
+    if (onDirectory && clubIds.length > 1) {
+      const clubs = await clubProfiles;
+      sessionActive();
+      completed.set(id, part);
+      const { inbox } = buildInbox(clubs, mergeClubs([...completed.values()]));
+      rememberGroups(inbox.groups);
+      onDirectory(inbox);
     }
-    return { memberships, previews };
-  };
-  // Directory listing and message previews check the caller independently.
-  // Keep the inbox atomic and join the club metadata before returning anything.
-  const [liveClubs, { memberships, previews }] = await Promise.all([readInboxClubs(ctx, clubIds), groupsAndPreviews()]);
+    return part;
+  });
+  const [liveClubs, parts] = await Promise.all([clubProfiles, Promise.all(reads)]);
+  const data = mergeClubs(parts);
+  const { memberships } = data;
   if (defer && onRepair && staffClubIds.size) {
     defer("group_membership_repair", () => {
       try { sessionActive(); } catch { return; }
@@ -532,7 +547,6 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
       }).catch(() => undefined);
     });
   }
-  const clubById = new Map(liveClubs.map(club => [club.id, club]));
   const adminClubIds = new Set(roleGrants.filter(g => g.role === "club_admin").map(clubOf));
   const managedClubs = liveClubs.filter(club => adminClubIds.has(club.id));
   if (managedClubs.length > 0) {
@@ -548,42 +562,54 @@ async function fetchIcpChatGroupsWithMessages(defer?: DeferInboxWork, clubId?: s
     if (defer) defer("group_upkeep", upkeep);
     else upkeep();
   }
-  const groups = uniqueGroupSummaries(memberships.flatMap(({ row, clubId }) => {
-    const club = clubById.get(clubId);
-    if (!club) return [];
-    return [{
-      id: row.conversationId, name: row.name, description: row.description, avatar_url: row.avatar,
-      club_id: clubId, team_id: null, mini_league_id: null, allowed_roles: [],
-      created_at: new Date(Number(club.created_at_ms ?? 0)).toISOString(),
-      deleted_at: null, teams: null,
-      clubs: { name: club.name, logo_url: club.logo_url?.[0] ?? null, deleted_at: null, purged_at: null },
-    }];
-  }));
-  void import("@/live/groupDispatch").then(({ clubDispatch }) =>
-    clubDispatch.remember("conversation", groups.map(group => [group.id, group.club_id] as const))).catch(() => undefined);
-  const groupIds = new Set(groups.map(group => group.id));
-  const latestMessages: Record<string, InboxPreview> = {};
-  const protectedPreviews: LivePreview[] = [];
-  for (const [id, preview] of previews) {
-    if (!groupIds.has(id)) continue;
-    const { message, encrypted_thread_preview } = preview;
-    if (preview.unlock) protectedPreviews.push(preview);
-    const att = message.attachment[0];
-    latestMessages[id] = {
-      text: message.body.trim(),
-      wireVersion: inboxWireVersion(message),
-      author: "",
-      created_at: new Date(Number(message.created_at_ms)).toISOString(),
-      image_url: att?.kind === "image" ? (att.url[0] ?? att.ref_id) : null,
-      ...(encrypted_thread_preview && { encrypted_thread_preview }),
-    };
+  function buildInbox(clubs: InboxClubRows, { memberships, previews }: ReturnType<typeof mergeClubs>) {
+    const clubById = new Map(clubs.map(club => [club.id, club]));
+    const groups = uniqueGroupSummaries(memberships.flatMap(({ row, clubId }) => {
+      const club = clubById.get(clubId);
+      if (!club) return [];
+      return [{
+        id: row.conversationId, name: row.name, description: row.description, avatar_url: row.avatar,
+        club_id: clubId, team_id: null, mini_league_id: null, allowed_roles: [],
+        created_at: new Date(Number(club.created_at_ms ?? 0)).toISOString(),
+        deleted_at: null, teams: null,
+        clubs: { name: club.name, logo_url: club.logo_url?.[0] ?? null, deleted_at: null, purged_at: null },
+      }];
+    }));
+    const groupIds = new Set(groups.map(group => group.id));
+    const latestMessages: Record<string, InboxPreview> = {};
+    const protectedPreviews: LivePreview[] = [];
+    for (const [id, preview] of previews) {
+      if (!groupIds.has(id)) continue;
+      const { message, encrypted_thread_preview } = preview;
+      if (preview.unlock) protectedPreviews.push(preview);
+      const att = message.attachment[0];
+      latestMessages[id] = {
+        text: message.body.trim(),
+        wireVersion: inboxWireVersion(message),
+        author: "",
+        created_at: new Date(Number(message.created_at_ms)).toISOString(),
+        image_url: att?.kind === "image" ? (att.url[0] ?? att.ref_id) : null,
+        ...(encrypted_thread_preview && { encrypted_thread_preview }),
+      };
+    }
+    return { inbox: { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages }, protectedPreviews };
   }
+
+  function rememberGroups(groups: ReturnType<typeof buildInbox>["inbox"]["groups"]) {
+    void import("@/live/groupDispatch").then(({ clubDispatch }) => {
+      sessionActive();
+      return clubDispatch.remember("conversation", groups.map(group => [group.id, group.club_id] as const));
+    }).catch(() => undefined);
+  }
+
+  const { inbox, protectedPreviews } = buildInbox(liveClubs, data);
+  rememberGroups(inbox.groups);
   warmLatestEncryptedPreview(protectedPreviews, "group_preview", defer);
-  return { groups: hideEmptyDefaultCopies(groups, (id) => !!latestMessages[id]), latestMessages };
+  return inbox;
 }
 
-export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork, clubId?: string, onRepair?: () => void) {
-  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer, clubId, onRepair);
+export async function fetchChatGroupsWithMessages(client: InboxDataClient, userId: string, defer?: DeferInboxWork, clubId?: string, onRepair?: () => void, onDirectory?: (data: GroupInbox) => void) {
+  if (strictIcpActive()) return fetchIcpChatGroupsWithMessages(defer, clubId, onRepair, onDirectory);
   let accessibleIds: string[] | null = null;
   try {
     if (typeof window === "undefined" || window.localStorage.getItem("msg_accessible_ids_rpc") !== "0") {
