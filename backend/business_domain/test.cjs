@@ -14,7 +14,19 @@ const wasm = mo.wasm("main.mo", "ic").wasm;
 mo.write(
   "mock.mo",
   `import Principal "mo:core/Principal";
+import Time "mo:core/Time";
+import Nat64 "mo:core/Nat64";
+import Int "mo:core/Int";
 persistent actor {
+ var admins:[Principal]=[];
+ var created:Nat64=0;
+ public func create():async () {created:=Nat64.fromNat(Int.abs(Time.now())/1_000_000)};
+ public func setAdmin(p:Principal):async () {admins:=[p]};
+ public query func list_club_admins(_id:Text):async [Principal]{admins};
+ type Club={id:Text;name:Text;is_active:Bool;deleted_at_ms:?Nat64;created_at_ms:Nat64};
+ public query func get_club_profile(id:Text):async {#Ok:?Club;#Err:Text}{
+ #Ok(?{id;name=if(id=="old") "Club" else if(id=="new") "New Club" else "Unknown";is_active=true;deleted_at_ms=null;created_at_ms=if(id=="old") (0:Nat64) else created})
+ };
   var suspended = false;
   public func suspend() : async () { suspended := true };
   public shared func read_member_admission(p : Principal) : async {
@@ -57,8 +69,66 @@ const view = I.Record({
   grants: I.Vec(I.Record({ ...grant, pending: I.Bool })),
   profile: I.Opt(profile),
 });
+const target = I.Record({
+  name: t,
+  sport: t,
+  region: t,
+  club: t,
+  existing: I.Bool,
+  campaign: t,
+});
+const details = I.Record({ amountMinor: I.Nat, currency: t, renewal: t });
+const receipt = I.Record({ club: t, accepted: I.Int, acquired: I.Bool });
+const summary = I.Record({
+  key: I.Nat,
+  target,
+  details,
+  created: I.Int,
+  receipt: I.Opt(receipt),
+  status: t,
+  revision: I.Nat,
+});
+const change = I.Variant({
+  list: n,
+  add: I.Record({ target, details }),
+  update: details,
+  issue: n,
+  cancel: n,
+  archive: n,
+});
+const referrals = {
+  set_club_domains: I.Func([I.Vec(I.Principal)], [], []),
+  portfolio: I.Func(
+    [t, I.Nat, I.Nat, change],
+    [I.Record({ items: I.Vec(summary), token: t })],
+    [],
+  ),
+  respond: I.Func(
+    [t, I.Variant({ inspect: n, start: n, accept: t, decline: t })],
+    [I.Record({ sponsor: t, name: t, club: t })],
+    [],
+  ),
+  referral_report: I.Func(
+    [I.Nat],
+    [
+      I.Vec(
+        I.Record({
+          business: t,
+          campaign: t,
+          key: I.Nat,
+          status: t,
+          existing: I.Bool,
+          created: I.Int,
+          receipt: I.Opt(receipt),
+        }),
+      ),
+    ],
+    [],
+  ),
+};
 const idlFactory = () =>
   I.Service({
+    ...referrals,
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
     issue_code: I.Func([t, t], [t], []),
     can_enter: I.Func([], [I.Bool], []),
@@ -81,13 +151,18 @@ async function test() {
     const principal = (u) => u.getPrincipal();
     const { canisterId, actor: auth } = await pic.setupCanister({
       wasm: mock,
-      idlFactory: () => I.Service({ suspend: I.Func([], [], []) }),
+      idlFactory: () =>
+        I.Service({
+          create: I.Func([], [], []),
+          setAdmin: I.Func([I.Principal], [], []),
+          suspend: I.Func([], [], []),
+        }),
     });
     const arg = I.encode(
       [I.Principal, I.Principal],
       [canisterId, principal(verifier)],
     );
-    const { actor: a } = await pic.setupCanister({
+    const { actor: a, canisterId: businessId } = await pic.setupCanister({
       sender: principal(admin),
       wasm,
       idlFactory,
@@ -120,6 +195,88 @@ async function test() {
     assert.equal((await run(owner, { verify: "wrong" }, 1))[0].verified, false);
     assert.equal((await run(owner, { verify: code }, 2))[0].verified, true);
     await assert.rejects(run(owner, { verify: code }, 3));
+    await act(admin).set_club_domains([canisterId]);
+    await auth.setAdmin(principal(other));
+    const target = {
+      name: "Club",
+      sport: "Football",
+      region: "WA",
+      club: "",
+      existing: true,
+      campaign: "pilot",
+    };
+    const details = {
+      amountMinor: 50000n,
+      currency: "AUD",
+      renewal: "2027-01-01",
+    };
+    const change = (who, op, key = 1, rev = 1) =>
+      act(who).portfolio("1", BigInt(key), BigInt(rev), op);
+    await change(owner, { add: { target, details } });
+    await assert.rejects(
+      change(owner, {
+        add: { target: { ...target, name: " CLUB " }, details },
+      }),
+    );
+    await assert.rejects(change(other, { list: null }));
+    const { token } = await change(owner, { issue: null });
+    assert.equal(token.length, 96);
+    const info = await act(other).respond(token, { inspect: null });
+    assert.deepEqual(info, { sponsor: "Example", name: "Club", club: "" });
+    await assert.rejects(act(owner).respond(token, { accept: "old" }));
+    await assert.rejects(act(other).respond(token, { accept: "wrong" }));
+    await act(other).respond(token, { accept: "old" });
+    await assert.rejects(act(other).respond(token, { accept: "old" }));
+    assert.equal(
+      (await change(owner, { list: null })).items[0].receipt[0].acquired,
+      false,
+    );
+    await change(owner, {
+      add: {
+        target: { ...target, name: "New Club", existing: false },
+        details,
+      },
+    });
+    const link = await change(owner, { issue: null }, 2);
+    await act(other).respond(link.token, { start: null });
+    await pic.advanceTime(2500);
+    await pic.tick();
+    await auth.create();
+    await act(other).respond(link.token, { accept: "new" });
+    await assert.rejects(act(other).referral_report(0n));
+    const report = await act(admin).referral_report(0n);
+    assert.equal(report[1].receipt[0].acquired, true);
+    assert.equal(report[1].campaign, "pilot");
+    await change(owner, {
+      add: { target: { ...target, name: "Third" }, details },
+    });
+    const old = await change(owner, { issue: null }, 3);
+    const fresh = await change(owner, { issue: null }, 3, 2);
+    await assert.rejects(act(other).respond(old.token, { inspect: null }));
+    await change(owner, { cancel: null }, 3, 3);
+    await assert.rejects(act(other).respond(fresh.token, { inspect: null }));
+    const expiring = await change(owner, { issue: null }, 3, 4);
+    await pic.advanceTime(8 * 86400000);
+    await pic.tick();
+    await assert.rejects(act(other).respond(expiring.token, { inspect: null }));
+    await pic.upgradeCanister({
+      upgradeModeOptions: {
+        skip_pre_upgrade: [],
+        wasm_memory_persistence: [{ keep: null }],
+      },
+      canisterId: businessId,
+      wasm,
+      arg,
+      sender: principal(admin),
+    });
+    assert.equal(await act(owner).is_live(), false);
+    assert.equal((await change(owner, { list: null })).items.length, 3);
+    assert.deepEqual(
+      (await act(admin).referral_report(0n)).slice(0, 2),
+      report,
+    );
+    await assert.rejects(act(other).respond(link.token, { inspect: null }));
+    console.log("Referral and upgrade tests passed");
     const account = principal(manager).toText();
     await run(owner, { invite: { account, role: { manager: null } } }, 3);
     assert.deepEqual((await run(manager))[0].profile, []);
