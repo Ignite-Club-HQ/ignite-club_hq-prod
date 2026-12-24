@@ -340,5 +340,121 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     let challenge = {code; expires = Time.now() + 900_000_000_000; tries = 5; generation = epoch};
     companies := companies.map(func(x) = if (x.id == id) ({x with challenge = ?challenge}) else x);
     c.profile.contact
-  }
+  };
+  // Fixed-term, single-slot package preview. No subscription or entitlement fields.
+  type Offer = { title : Text; benefits : Text; region : Text; sport : Text; days : Nat; gross : Nat };
+  type Listing = { id : Nat; club : Text; name : Text; offer : Offer; fee : Nat; revision : Nat; state : Text };
+  type Order = { listing : Listing; business : Text; created : Int; reference : ?Text };
+  type PackageAction = { #create : Offer; #edit : Offer; #withdraw };
+  var listings : [Listing] = [];
+  var orders : [Order] = [];
+  var sandboxWorker : ?Principal = null;
+
+  func pilot(p : Principal) : Bool {
+    not p.isAnonymous() and preview.any(func(x) = x == p)
+  };
+  func getListing(id : Nat, revision : Nat) : ?Listing {
+    listings.find(func(l) = l.id == id and l.revision == revision)
+  };
+  func writeListing(l : Listing) {
+    listings := listings.map(func(x) = if (x.id == l.id) l else x)
+  };
+  func quote(offer : Offer) : ?Nat {
+    if (normal(offer.title) == "" or offer.title.size() > 100 or normal(offer.benefits) == "" or
+        offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
+        offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
+    // Preview only. Inclusive fee rounded half up in AUD cents.
+    ?((offer.gross * 1000 + 5000) / 10000)
+  };
+
+  public shared ({caller}) func club_package(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let start = epoch;
+    let profile = await* adminClub(club,caller);
+    ignore await* admitted(caller);
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    let next = switch action {
+      case (#create(offer)) {
+        let ?fee = quote(offer) else throw Error.reject("Invalid package");
+        if (listings.size() >= 100 or listings.any(func(l) = l.club == club and l.state != "Withdrawn" and
+          normal(l.offer.title) == normal(offer.title))) throw Error.reject("Duplicate or full");
+        {id=listings.size()+1; revision=1; club; name=profile.name; offer; fee; state="Review"}
+      };
+      case _ {
+        let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+        if (l.club != club or (l.state != "Review" and l.state != "Available")) throw Error.reject("Unavailable");
+        switch action {
+          case (#edit(offer)) {
+            let ?fee = quote(offer) else throw Error.reject("Invalid package");
+            {l with offer; fee; name=profile.name; revision=revision+1; state="Review"}
+          };
+          case _ ({l with revision=revision+1;state="Withdrawn"})
+        }
+      }
+    };
+    if (id == 0 and revision == 0 and next.revision == 1) listings := listings.concat([next])
+    else if (next.revision > 1) writeListing(next)
+    else throw Error.reject("Invalid creation");
+    next
+  };
+
+  public shared ({caller}) func package_catalog(club : Text) : async [Listing] {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let start = epoch;
+    if (club != "") ignore await* adminClub(club,caller);
+    ignore await* admitted(caller);
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    listings.filter(func(l) = if (club == "") l.state == "Available" else l.club == club)
+  };
+
+  public shared ({caller}) func review_queue() : async [Listing] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    listings.filter(func(l) = l.state == "Review")
+  };
+  public shared ({caller}) func review_package(id : Nat, revision : Nat, approve : Bool) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (l.state != "Review" and (approve or l.state != "Available")) throw Error.reject("Unavailable");
+    writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
+  };
+
+  public shared ({caller}) func reserve_package(id : Nat, revision : Nat, business : Text) : async Order {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    let ?c = companies.find(func(x) = x.id == business and x.verified and x.owner == user)
+      else throw Error.reject("Verified owner required");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (l.state != "Available" or not pilot(caller)) throw Error.reject("Unavailable");
+    let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
+    orders := orders.concat([order]);
+    writeListing({l with state="Reserved";revision=revision+1});
+    order
+  };
+
+  public shared ({caller}) func package_orders(business : Text) : async [Order] {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    if (not companies.any(func(c) = c.id == business and c.owner == user)) throw Error.reject("Owner required");
+    orders.filter(func(o) = o.business == business)
+  };
+
+  public shared ({caller}) func set_sandbox_worker(worker : ?Principal) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    sandboxWorker := worker
+  };
+  public shared ({caller}) func sandbox_order(id : Nat) : async Order {
+    if (caller.isAnonymous() or sandboxWorker != ?caller or preview.size() == 0) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    o
+  };
+  public shared ({caller}) func sandbox_receipt(id : Nat, ref : Text, gross : Nat, fee : Nat) : async () {
+    if (caller.isAnonymous() or sandboxWorker != ?caller or preview.size() == 0) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    if (o.listing.offer.gross != gross or o.listing.fee != fee or ref.size() > 128 or not ref.startsWith(#text "cs_test_"))
+      throw Error.reject("Mismatch");
+    if (o.reference == ?ref) return;
+    if (o.reference != null or orders.any(func(x) = x.reference == ?ref)) throw Error.reject("Duplicate");
+    orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
+    writeListing({o.listing with state="Test paid"; revision=o.listing.revision+2})
+  };
 }
