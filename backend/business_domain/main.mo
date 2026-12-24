@@ -350,6 +350,113 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
   var orders : [Order] = [];
   var sandboxWorker : ?Principal = null;
 
+  // Stable side ledger keyed by listing and revision. Existing orders remain quarantined
+  // until reviewed, since they predate account binding.
+  type Settlement = {
+    id : Nat; revision : Nat; version : Nat; account : Text; session : Text; url : Text;
+    state : Text; refunded : Nat; feeReturned : Nat; updated : Int
+  };
+  type Journal = {id : Nat; revision : Nat; state : Text; updated : Int; gross : Nat; fee : Nat; refunded : Nat; feeReturned : Nat};
+  var settlements : [Settlement] = [];
+  var journal : [Journal] = [];
+  var sellers : [(Nat, Principal)] = [];
+  var buyers : [(Nat, Principal)] = [];
+
+  func worker(p : Principal) : Bool {not p.isAnonymous() and sandboxWorker == ?p and preview.size() > 0};
+  func payment(id : Nat) : ?Settlement { settlements.find(func(s) = s.id == id) };
+  func record(o : Order, s : Settlement) {
+    let next = {s with version=s.version+1;updated=Time.now()};
+    settlements := settlements.filter(func(x) = x.id != s.id).concat([next]);
+    journal := journal.concat([{id=s.id;revision=s.revision;state=s.state;updated=next.updated;
+      gross=o.listing.offer.gross;fee=o.listing.fee;refunded=s.refunded;feeReturned=s.feeReturned}])
+  };
+  func release(o : Order, s : Settlement) {
+    record(o,{s with state="Expired";url=""});
+    orders := orders.filter(func(x) = x.listing.id != s.id);
+    buyers := buyers.filter(func(x) = x.0 != s.id);
+    writeListing({o.listing with state="Review";revision=s.revision+2})
+  };
+  public shared ({caller}) func settlement_log(offset : Nat) : async [Journal] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    if (offset >= journal.size()) return [];
+    journal.sliceToArray(offset, Nat.min(offset+50,journal.size()))
+  };
+  public shared ({caller}) func checkout_status(id : Nat) : async {state:Text;url:Text;refunded:Nat} {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Review required");
+    if (not companies.any(func(c) = c.id == o.business and c.owner == user and c.verified)) throw Error.reject("Owner required");
+    {state=s.state;url=if (s.state == "Open") s.url else "";refunded=s.refunded}
+  };
+  public shared ({caller}) func sandbox_status(id : Nat) : async Settlement {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    s
+  };
+  public shared ({caller}) func sandbox_queue() : async [Nat] {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    orders.map(func(o) = o.listing.id)
+  };
+  public shared ({caller}) func begin_checkout(id : Nat, revision : Nat, account : Text) : async Settlement {
+    if (not worker(caller) or not account.startsWith(#text "acct_") or account.size() > 100) throw Error.reject("Worker required");
+    let start = epoch;
+    let ?(_,seller) = sellers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
+    let ?(_,buyer) = buyers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
+    let ?o = orders.find(func(x) = x.listing.id == id and x.listing.revision == revision) else throw Error.reject("Unavailable");
+    let club = await* adminClub(o.listing.club,seller);
+    ignore await* admitted(seller);
+    let user = await* admitted(buyer);
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
+        not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and c.verified))
+      throw Error.reject("Refresh required");
+    if (s.state == "Creating" and s.account == account) return s;
+    if (s.state != "Reserved" or Time.now() >= o.created + 900_000_000_000) throw Error.reject("Reservation unavailable");
+    record(o,{s with account;state="Creating"});
+    let ?next = payment(id) else throw Error.reject("Unavailable");
+    next
+  };
+  public shared ({caller}) func bind_checkout(id : Nat, revision : Nat, session : Text, url : Text) : async () {
+    if (not worker(caller) or not session.startsWith(#text "cs_test_") or session.size() > 128 or
+      not url.startsWith(#text "https://checkout.stripe.com/c/pay/cs_test_") or url.size() > 4096) throw Error.reject("Test checkout required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.revision != revision or s.state != "Creating" or settlements.any(func(x) = x.session == session))
+      throw Error.reject("Conflict");
+    record(o,{s with state="Open";session;url})
+  };
+  public shared ({caller}) func expire_checkout(id : Nat, revision : Nat, session : Text) : async () {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    // An issued link can only be released after provider-confirmed expiry.
+    if (s.revision != revision or s.session != session or o.reference != null or
+      (s.state != "Open" and not (s.state == "Reserved" and Time.now() >= o.created + 900_000_000_000)))
+      throw Error.reject("Cannot release");
+    release(o,s)
+  };
+  public shared ({caller}) func approve_test_refund(id : Nat, revision : Nat, session : Text) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.state != "Paid" or s.session != session or s.revision != revision) throw Error.reject("Not refundable");
+    record(o,{s with state="Refund approved"})
+  };
+  public shared ({caller}) func reconcile_adjustment(id : Nat, version : Nat, session : Text,
+    refunded : Nat, feeReturned : Nat, disputed : Bool) : async () {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.version != version or o.reference != ?session or s.session != session or
+        refunded < s.refunded or refunded > o.listing.offer.gross or feeReturned < s.feeReturned or feeReturned > o.listing.fee)
+      throw Error.reject("Stale or invalid adjustment");
+    let state = if (disputed) "Disputed" else if (refunded == o.listing.offer.gross and feeReturned == o.listing.fee) "Refunded"
+      else if (refunded > 0 or feeReturned > 0) "Review refund" else if (s.state == "Refund approved") s.state else "Paid";
+    if (state == s.state and refunded == s.refunded and feeReturned == s.feeReturned) return;
+    record(o,{s with state;refunded;feeReturned})
+  };
+
   func pilot(p : Principal) : Bool {
     not p.isAnonymous() and preview.any(func(x) = x == p)
   };
@@ -395,6 +502,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     if (id == 0 and revision == 0 and next.revision == 1) listings := listings.concat([next])
     else if (next.revision > 1) writeListing(next)
     else throw Error.reject("Invalid creation");
+    sellers := sellers.filter(func(x) = x.0 != next.id).concat([(next.id,caller)]);
     next
   };
 
@@ -427,6 +535,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     if (l.state != "Available" or not pilot(caller)) throw Error.reject("Unavailable");
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
     orders := orders.concat([order]);
+    buyers := buyers.filter(func(x) = x.0 != id).concat([(id,caller)]);
+    record(order,{id;revision;version=0;account="";session="";url="";state="Reserved";refunded=0;feeReturned=0;updated=Time.now()});
     writeListing({l with state="Reserved";revision=revision+1});
     order
   };
@@ -452,8 +562,12 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
     if (o.listing.offer.gross != gross or o.listing.fee != fee or ref.size() > 128 or not ref.startsWith(#text "cs_test_"))
       throw Error.reject("Mismatch");
+    let ?s = payment(id) else throw Error.reject("No checkout");
+    if (s.session != ref) throw Error.reject("Session mismatch");
     if (o.reference == ?ref) return;
+    if (s.state != "Open") throw Error.reject("Checkout unavailable");
     if (o.reference != null or orders.any(func(x) = x.reference == ?ref)) throw Error.reject("Duplicate");
+    record(o,{s with state="Paid";url=""});
     orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
     writeListing({o.listing with state="Test paid"; revision=o.listing.revision+2})
   };
