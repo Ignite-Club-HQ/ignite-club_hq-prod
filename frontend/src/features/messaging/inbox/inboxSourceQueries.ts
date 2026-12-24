@@ -19,6 +19,7 @@ const INBOX_FRESH_MS = 30_000;
 type PartialSources = {
   clubs?: Awaited<ReturnType<typeof fetchMemberClubsWithMessages>>;
   teams?: Awaited<ReturnType<typeof fetchTeamsWithMessages>>;
+  groups?: Awaited<ReturnType<typeof fetchChatGroupsWithMessages>>;
   dms?: Awaited<ReturnType<typeof fetchDirectMessageConversations>>;
   admin?: Awaited<ReturnType<typeof fetchClubAdminConversations>>;
 };
@@ -89,9 +90,9 @@ export function inboxSourceQueries(queryClient: QueryClient, userId: string | un
     groups: {
       queryKey: key("my-chat-groups-with-messages"),
       staleTime: INBOX_FRESH_MS, retry: 3,
-      queryFn: read("inbox_groups", account => fetchChatGroupsWithMessages(supabase, account, defer, clubScope, icp && defer
+      queryFn: read("inbox_groups", (account, publish) => fetchChatGroupsWithMessages(supabase, account, defer, clubScope, icp && defer
         ? () => { void queryClient.invalidateQueries({ queryKey: key("my-chat-groups-with-messages"), exact: true }); }
-        : undefined)),
+        : undefined, publish), "groups"),
     },
     dms: {
       queryKey: dmKey, staleTime: INBOX_FRESH_MS,
