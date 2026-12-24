@@ -8,10 +8,35 @@ type View =
    role: text;
    verified: bool;
  };
+type Target = 
+ record {
+   campaign: text;
+   club: text;
+   existing: bool;
+   name: text;
+   region: text;
+   sport: text;
+ };
+type Summary = 
+ record {
+   created: int;
+   details: Details;
+   key: nat;
+   receipt: opt Receipt;
+   revision: nat;
+   status: text;
+   target: Target;
+ };
 type Role = 
  variant {
    manager;
    viewer;
+ };
+type Receipt = 
+ record {
+   accepted: int;
+   acquired: bool;
+   club: text;
  };
 type Profile = 
  record {
@@ -27,18 +52,64 @@ type Grant =
    pending: bool;
    role: Role;
  };
+type Details = 
+ record {
+   amountMinor: nat;
+   currency: text;
+   renewal: text;
+ };
+type Change = 
+ variant {
+   add: record {
+          details: Details;
+          target: Target;
+        };
+   archive;
+   cancel;
+   issue;
+   list;
+   update: Details;
+ };
 type Businesses = 
  service {
    can_enter: () -> (bool);
    configure: (live: bool, testers: vec principal) -> ();
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
+   portfolio: (business: text, key: nat, revision: nat, change: Change) ->
+    (record {
+       items: vec Summary;
+       token: text;
+     });
+   referral_report: (offset: nat) -> (vec Attribution);
+   respond: (token: text, action:
+    variant {
+      accept: text;
+      decline: text;
+      inspect;
+      start;
+    }) -> (record {
+             club: text;
+             name: text;
+             sponsor: text;
+           });
+   set_club_domains: (ids: vec principal) -> ();
    workspace: (id: text, revision: nat, action: Action) ->
     (record {
        account: text;
        businesses: vec View;
        notice: text;
      });
+ };
+type Attribution = 
+ record {
+   business: text;
+   campaign: text;
+   created: int;
+   existing: bool;
+   key: nat;
+   receipt: opt Receipt;
+   status: text;
  };
 type Action = 
  variant {
