@@ -1,3 +1,4 @@
+import Nat64 "mo:core/Nat64";
 import Iter "mo:core/Iter";
 import Array "mo:core/Array";
 import Principal "mo:core/Principal";
@@ -77,10 +78,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     companies := companies.map(func(x) = if (x.id == c.id) ({c with revision = c.revision + 1}) else x)
   };
 
-  // All user reads and writes re-check admission. No await between role checks and mutation.
-  public shared ({caller}) func workspace(id : Text, revision : Nat, action : Action) : async {
-    account : Text; businesses : [View]; notice : Text
-  } {
+  func admitted(caller : Principal) : async* Text {
     if (not allowed(caller)) throw Error.reject("Unavailable");
     let start = epoch;
     let #Ok(a) = await authority.read_member_admission(caller) else throw Error.reject("Admission required");
@@ -88,7 +86,189 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     if (start != epoch or not allowed(caller) or a.eligibility.subject != caller or
         a.eligibility.decision != #Eligible or account.status != #Active or
         not account.principals.any(func(p) = p == caller)) throw Error.reject("Access denied");
-    let user = account.id;
+    account.id
+  };
+  // No club members, contacts or private club fields enter the referral ledger.
+  type Target = { name : Text; sport : Text; region : Text; club : Text; existing : Bool; campaign : Text };
+  type Details = { amountMinor : Nat; currency : Text; renewal : Text };
+  type Link = { token : Text; issued : Int; generation : Nat; sponsor : Text; started : ?(Text, Int) };
+  type Receipt = { club : Text; accepted : Int; acquired : Bool };
+  type Row = { key : Nat; business : Text; target : Target; details : Details; created : Int;
+    link : ?Link; receipt : ?Receipt; archived : Bool; revision : Nat };
+  type Summary = { key : Nat; target : Target; details : Details; created : Int; receipt : ?Receipt;
+    status : Text; revision : Nat };
+  type Change = { #list; #add : {target : Target; details : Details}; #update : Details; #issue; #cancel; #archive };
+  type Club = { id : Text; name : Text; is_active : Bool; deleted_at_ms : ?Nat64; created_at_ms : Nat64 };
+  type Domain = actor {
+    get_club_profile : shared query Text -> async { #Ok : ?Club; #Err : Text };
+    list_club_admins : shared query Text -> async [Principal]
+  };
+  var domains : [Principal] = [];
+  var rows : [Row] = [];
+  transient let week = 604_800_000_000_000;
+
+  public shared ({caller}) func set_club_domains(ids : [Principal]) : async () {
+    if (not caller.isController() or ids.size() > 4 or ids.any(func(p) = p.isAnonymous()))
+      throw Error.reject("Invalid configuration");
+    domains := ids;
+    epoch += 1
+  };
+
+  func normal(s : Text) : Text { s.trim(#char ' ').toLower() };
+  func validDetails(d : Details) : Bool {
+    d.amountMinor <= 100_000_000_000 and d.currency.size() == 3 and
+    d.currency.chars().all(func(c) = c >= 'A' and c <= 'Z') and d.renewal.size() <= 10
+  };
+  func replace(r : Row) {
+    rows := rows.map(func(old) = if (old.key == r.key) ({r with revision = r.revision + 1}) else old)
+  };
+  func active(l : Link, c : Company) : Bool {
+    c.verified and l.generation == epoch and l.sponsor == c.profile.name and Time.now() < l.issued + week
+  };
+  func summary(r : Row, c : Company) : Summary {
+    let status = if (r.archived) "Archived" else if (r.receipt != null) "Linked" else switch (r.link) {
+      case null "Private";
+      case (?l) if (not active(l,c)) "Expired" else if (l.started != null) "Registration started" else "Invited"
+    };
+    {key=r.key; target=r.target; details=r.details; created=r.created; receipt=r.receipt; status; revision=r.revision}
+  };
+
+  public shared ({caller}) func portfolio(business : Text, key : Nat, revision : Nat, change : Change)
+    : async { items : [Summary]; token : Text } {
+    let user = await* admitted(caller);
+    let start = epoch;
+    let ?initial = companies.find(func(c) = c.id == business) else throw Error.reject("Unavailable");
+    let ?access = project(initial,user) else throw Error.reject("Unavailable");
+    if (access.role == "invited" or (change != #list and access.role == "viewer")) throw Error.reject("Unavailable");
+    var token = "";
+    if (change == #issue) {
+      if (not initial.verified or domains.size() == 0) throw Error.reject("Verification and club directory required");
+      let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+      let random = await ic.raw_rand();
+      if (random.size() != 32 or start != epoch or (await* admitted(caller)) != user or start != epoch)
+        throw Error.reject("Retry");
+      for (byte in random.vals()) { token #= (if (byte < 10) "00" else if (byte < 100) "0" else "") # debug_show(byte) }
+    };
+    let ?c = companies.find(func(x) = x.id == business) else throw Error.reject("Unavailable");
+    if (initial.revision != c.revision) throw Error.reject("Refresh");
+    switch change {
+      case (#list) {};
+      case (#add(input)) {
+        let t = input.target;
+        let owned = rows.filter(func(r) = r.business == business);
+        if (owned.size() >= 50 or rows.size() >= 2500 or normal(t.name) == "" or t.name.size() > 160 or
+          t.club.size() > 128 or t.sport.size() > 80 or t.region.size() > 100 or t.campaign.size() > 48 or
+          not t.campaign.chars().all(func(ch) = ch == '_' or (ch >= '0' and ch <= '9') or
+            (ch >= 'A' and ch <= 'Z') or (ch >= 'a' and ch <= 'z')) or
+          not validDetails(input.details) or owned.any(func(r) = not r.archived and (
+            (t.club != "" and r.target.club == t.club) or
+            (normal(r.target.name) == normal(t.name) and normal(r.target.sport) == normal(t.sport) and normal(r.target.region) == normal(t.region)))))
+          throw Error.reject("Duplicate, invalid or pilot limit");
+        rows := rows.concat([{key=rows.size()+1;business;target=t;details=input.details;created=Time.now();
+          link=null;receipt=null;archived=false;revision=1}])
+      };
+      case _ {
+        let ?r = rows.find(func(x) = x.business == business and x.key == key and not x.archived and x.revision == revision)
+          else throw Error.reject("Refresh required");
+        switch change {
+          case (#update(d)) { if (not validDetails(d)) throw Error.reject("Invalid details"); replace({r with details=d}) };
+          case (#archive) replace({r with archived=true;link=null});
+          case (#cancel) replace({r with link=null});
+          case (#issue) {
+            if (r.receipt != null) throw Error.reject("Already linked");
+            replace({r with link=?{token;issued=Time.now();generation=epoch;sponsor=c.profile.name;started=null}})
+          };
+          case _ throw Error.reject("Invalid operation")
+        }
+      }
+    };
+    {items=rows.filterMap<Row,Summary>(func(r) = if (r.business == business) ?summary(r,c) else null);token}
+  };
+
+  func invitation(token : Text) : ?(Row,Link) {
+    if (token.size() != 96) return null;
+    let ?r = rows.find(func(x) = switch(x.link){case (?l) l.token == token; case null false}) else return null;
+    let ?l = r.link else return null;
+    let ?c = companies.find(func(x) = x.id == r.business) else return null;
+    if (not active(l,c)) return null;
+    ?(r,l)
+  };
+
+  // Fail closed on unavailable or ambiguous shards. Only the matching principal can consent.
+  func adminClub(id : Text, who : Principal) : async* Club {
+    var found : ?Club = null;
+    for (p in domains.values()) {
+      let d : Domain = actor(p.toText());
+      let #Ok(result) = await d.get_club_profile(id) else throw Error.reject("Directory unavailable");
+      switch result {
+        case null {};
+        case (?club) {
+          if (found != null or club.id != id or not club.is_active or club.deleted_at_ms != null or
+            not (await d.list_club_admins(id)).any(func(admin) = admin == who)) throw Error.reject("Club unavailable");
+          found := ?club
+        }
+      }
+    };
+    let ?club = found else throw Error.reject("Club unavailable");
+    club
+  };
+
+  public shared ({caller}) func respond(token : Text, action : {#inspect; #start; #accept : Text; #decline : Text})
+    : async { sponsor : Text; name : Text; club : Text } {
+    let user = await* admitted(caller);
+    let ?(r,l) = invitation(token) else throw Error.reject("Invitation unavailable");
+    let info = {sponsor=l.sponsor;name=r.target.name;club=r.target.club};
+    let id = switch action {
+      case (#inspect) return info;
+      case (#start) {
+        if (r.target.club != "") throw Error.reject("Existing club");
+        switch(l.started) {
+          case null replace({r with link=?{l with started=?(user,Time.now())}});
+          case (?(who,_)) { if (who != user) throw Error.reject("Registration already started") }
+        };
+        return info
+      };
+      case (#accept(x)) x;
+      case (#decline(x)) x
+    };
+    if (id == "" or id.size() > 128 or (info.club != "" and info.club != id)) throw Error.reject("Invalid club");
+    let club = await* adminClub(id,caller);
+    if (normal(club.name) != normal(info.name) or (await* admitted(caller)) != user) throw Error.reject("Club mismatch");
+    let ?(current,_) = invitation(token) else throw Error.reject("Invitation unavailable");
+    if (r.revision != current.revision) throw Error.reject("Refresh required");
+    if (action == #decline(id)) {
+      replace({r with link=null;archived=true});
+      return info
+    };
+    let linked = rows.filter(func(x) = switch(x.receipt){case (?v) v.club == id;case null false});
+    if (linked.any(func(x) = x.business == r.business and not x.archived)) throw Error.reject("Already linked");
+    let ?sponsor = companies.find(func(x) = x.id == r.business) else throw Error.reject("Unavailable");
+    let independent = sponsor.owner != user and not sponsor.grants.any(func(g) = g.account == user);
+    let acquired = independent and linked.size() == 0 and (switch(l.started) {
+      case (?(who,started)) who == user and Nat64.toNat(club.created_at_ms) * 1_000_000 > started;
+      case null false
+    });
+    replace({r with link=null; receipt=?{club=id;accepted=Time.now();acquired}});
+    info
+  };
+
+  type Attribution = {
+    business : Text; campaign : Text; key : Nat; status : Text; existing : Bool;
+    created : Int; receipt : ?Receipt
+  };
+  public shared ({caller}) func referral_report(offset : Nat) : async [Attribution] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    rows.filterMap<Row,Attribution>(func(r) {
+      if (r.key <= offset or r.key > offset + 50) return null;
+      let ?c = companies.find(func(x) = x.id == r.business) else return null;
+      ?{business=r.business;campaign=r.target.campaign;key=r.key;status=summary(r,c).status;existing=r.target.existing;created=r.created;receipt=r.receipt}
+    })
+  };
+  // All user reads and writes re-check admission. No await between role checks and mutation.
+  public shared ({caller}) func workspace(id : Text, revision : Nat, action : Action) : async {
+    account : Text; businesses : [View]; notice : Text
+  } {
+    let user = await* admitted(caller);
     var notice = "";
     switch action {
       case (#open) {};
@@ -108,6 +288,10 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
             if (not valid(p) or (not owner and (view.role != "manager" or p.contact != c.profile.contact)))
               throw Error.reject("Invalid edit");
             let same = p.contact == c.profile.contact;
+            if (not same or p.name != c.profile.name) {
+              rows := rows.map(func(r) = if (r.business == id and r.link != null)
+                ({r with link=null;revision=r.revision + 1}) else r)
+            };
             save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
           };
           case (#verify(code)) {
