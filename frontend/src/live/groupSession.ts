@@ -171,18 +171,27 @@ export async function openGroupSession(context: FeatureBackendContext, transport
     if (candidate.assignments.size + candidate.legacy.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
     return { ...candidate, path: 'permanent-lookup' };
   });
-  const discoveryStartedAt = Date.now();
-  const candidate = !transport.readMembershipDirectory ? await readSources() :
-    transport.parallelMembershipDiscovery
-      ? await Promise.any([readDirectory(), readSources()]).catch(error => {
-        if (error instanceof AggregateError) throw error.errors[1];
-        throw error;
-      })
-      : await readDirectory().catch(() => {
+  const discover = async () => {
+    if (!transport.readMembershipDirectory) return readSources();
+    const started = Date.now();
+    const directory = readDirectory();
+    if (!transport.parallelMembershipDiscovery) {
+      return directory.catch(() => {
         checkDiscovery();
-        console.info('[Membership discovery]', { path: 'lookup-fallback', elapsedMs: Date.now() - discoveryStartedAt });
+        console.info('[Membership discovery]', { path: 'lookup-fallback', elapsedMs: Date.now() - started });
         return readSources();
       });
+    }
+    const sources = readSources();
+    // A failed branch leaves the other branch eligible. If both fail,
+    // report the authoritative source failure to the caller.
+    return Promise.race([
+      directory.catch(() => sources),
+      sources.catch(sourceError => directory.catch(() => { throw sourceError; })),
+    ]);
+  };
+  const discoveryStartedAt = Date.now();
+  const candidate = await discover();
   sameIdentity();
   discoveryClosed = true;
   // Neither branch can mutate routing while it is still collecting replies.
