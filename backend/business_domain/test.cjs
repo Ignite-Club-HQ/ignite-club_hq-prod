@@ -291,6 +291,14 @@ async function test() {
     const { worker, event, session, charge, requests } = fixture(signed, () =>
       Number(now),
     );
+    const { reportIdl, pilotReport } = await import("./pilot-report.mjs");
+    const reporting = pic.createActor({
+      idlFactory: reportIdl,
+      canisterId: businessId,
+    });
+    reporting.setIdentity(owner);
+    await assert.rejects(pilotReport(reporting));
+    reporting.setIdentity(admin);
     await auth.setAdmin(principal(manager));
     await assert.rejects(worker.create(1n));
     assert.equal(requests.length, 0);
@@ -308,10 +316,12 @@ async function test() {
     assert.equal((await act(owner).checkout_status(1n)).state, "Paid");
     await assert.rejects(worker.refundApproved(1n));
     await assert.rejects(act(owner).approve_test_refund(1n, 4n, session.id));
+    assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 1001n);
     charge.disputed = true;
     await worker.reconcile(1n);
     assert.equal((await act(owner).checkout_status(1n)).state, "Disputed");
     await assert.rejects(act(admin).approve_test_refund(1n, 4n, session.id));
+    assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 0n);
     charge.disputed = false;
     await worker.reconcile(1n);
     await act(admin).approve_test_refund(1n, 4n, session.id);
@@ -424,7 +434,17 @@ async function test() {
       report,
     );
     await assert.rejects(act(other).respond(link.token, { inspect: null }));
-    console.log("Referral and upgrade tests passed");
+    const summary = await pilotReport(reporting, {
+      campaigns: ["pilot"],
+      activeClubs: ["new"],
+    });
+    assert.equal(summary.campaigns[0].acquired, 1);
+    assert.equal(summary.referrals.active, 1);
+    assert.equal(summary.sandbox.expired, 1);
+    assert.equal(summary.sandbox.refunded, 1);
+    assert.equal(summary.sandbox.returnedFeeCents, 1001n);
+    assert.equal(summary.sandbox.paidFeeCents, 0n);
+    console.log("Controller report, referral and upgrade tests passed");
     const account = principal(manager).toText();
     await run(owner, { invite: { account, role: { manager: null } } }, 3);
     assert.deepEqual((await run(manager))[0].profile, []);
