@@ -81,3 +81,26 @@ test("provider expiry releases only unpaid checkout", async () => {
   await event({ type: "checkout.session.expired" });
   assert.deepEqual(calls, [[1n, 4n, "cs_test_a"]]);
 });
+
+import { checkAccounts, destinations } from "./connect-accounts.mjs";
+test("existing Connect checks only read mode and approved accounts", async () => {
+  const { seller, worker, requests } = setup();
+  const map = destinations('{"old":"acct_dev"}');
+  const stripe = {
+    balance: { retrieve: async () => ({ livemode: true }) },
+    accounts: { retrieve: async () => seller },
+  };
+  assert.equal(await checkAccounts(stripe, map, true), 1);
+  await assert.rejects(checkAccounts(stripe, map, false));
+  assert.throws(() => destinations('{"old":"acct_dev","other":"acct_dev"}'));
+  for (const metadata of [
+    undefined,
+    { club_id: "other", platform: "ignite" },
+    { club_id: "old", platform: "other" },
+  ]) {
+    seller.metadata = metadata;
+    await assert.rejects(checkAccounts(stripe, map, true));
+    await assert.rejects(worker.create(1n));
+  }
+  assert.equal(requests.length, 0);
+});
