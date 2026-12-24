@@ -46,6 +46,37 @@ describe('integrated deployment-bound group read session', () => {
       expect(f.transport.readMemberships).toHaveBeenCalledTimes(2);
     }
   });
+  it('can complete the DEV source scan and assignment proof while the optional directory is stalled', async () => {
+    const f = fixture();
+    f.transport.parallelMembershipDiscovery = true;
+    let refuseDirectory!: (reason: Error) => void;
+    f.transport.readMembershipDirectory = vi.fn(() => new Promise((_, reject) => { refuseDirectory = reject; }));
+    try {
+      const session = await openGroupSession(f.ctx, f.transport);
+      expect(f.transport.readMembershipDirectory).toHaveBeenCalledOnce();
+      expect(f.transport.readMemberships).toHaveBeenCalledTimes(2);
+      expect(f.transport.readAssignments).toHaveBeenCalledWith(['club-a', 'club-b'], 2n);
+      expect(session.memberClubIds).toEqual(['club-a', 'club-b']);
+    } finally {
+      refuseDirectory(new Error("Directory unavailable"));
+    }
+  });
+
+  it('never opens with an incomplete source scan and refuses a denied assignment', async () => {
+    const f = fixture();
+    f.transport.parallelMembershipDiscovery = true;
+    f.transport.readMembershipDirectory = async () => { throw new Error('Directory unavailable'); };
+    f.transport.readMemberships = vi.fn(async () => { throw new Error('Club source unavailable'); });
+    await expect(openGroupSession(f.ctx, f.transport)).rejects.toThrow();
+    expect(f.transport.readAssignments).not.toHaveBeenCalled();
+
+    const denied = fixture();
+    denied.transport.parallelMembershipDiscovery = true;
+    denied.transport.readMembershipDirectory = f.transport.readMembershipDirectory;
+    denied.transport.readAssignments = async () => [];
+    await expect(openGroupSession(denied.ctx, denied.transport)).rejects.toThrow('Incomplete group assignments');
+  });
+
   it('directory display hints do not bypass a revoked destination membership', async () => {
     const f = fixture();
     f.transport.readMembershipDirectory = async (_, __, fingerprint) => ({ caller: 'person', accountVersion: 1n,

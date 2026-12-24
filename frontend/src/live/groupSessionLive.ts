@@ -8,6 +8,7 @@ import { openGroupSession, type GroupRegistry } from './groupSession';
 import { GROUP_DOMAINS, type GroupDomain } from './groupRouting';
 import type { EntityKind } from './groupDispatch';
 import { membershipTransport } from './membershipTransport';
+import { opencloudEnvironment } from './opencloudEnvironment';
 import { MEMBERSHIP_LOOKUP_RELEASE_ENABLED, releasedMembershipDirectoryReader } from './membershipDirectoryLive';
 
 export async function openLiveGroupReadSession(ctx: FeatureBackendContext, ownerGroupId?: 'g2') {
@@ -25,6 +26,7 @@ export async function createLiveGroupSessionTransport(ctx: FeatureBackendContext
   // must bind to the on-chain name or every resolve rejects as foreign.
   let onChainAlias: string | undefined;
   return membershipTransport({
+    parallelMembershipDiscovery: opencloudEnvironment() === 'opencloud-dev' && !ownerGroupId,
     async readRegistry(): Promise<GroupRegistry> {
       const principal = ctx.identity.getPrincipal().toText();
       const snapshot = await readPinnedGroupRegistry((revision, cursor, limit) => router.read_group_registry_page(routerAlias, revision, cursor, limit), undefined,
