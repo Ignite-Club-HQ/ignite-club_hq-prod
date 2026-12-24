@@ -63,3 +63,25 @@ Run node connect-accounts.mjs only in the trusted production server context with
 Compare each mapping against the verified club and its website stripe_connect_account_id. The website onboarding function writes platform=ignite and club_id to Stripe metadata. Historical website IDs may differ from ICP IDs. Exclude mismatches and shared destinations pending independent ownership review. Never match by club name. The command reads mode and account readiness, prints a count only on success and exits nonzero on any failure. It does not verify webhook delivery, payment settlement or bank ownership.
 
 The isolated preview worker repeats the metadata check before session creation. It still rejects live credentials and sessions. Live connected account IDs cannot be used as synthetic test destinations. Keep production processing disabled pending a distinct release with a live order ledger, verified event routing and reconciliation. Existing member and subscription handlers do not settle ICP package orders.
+
+### Private pilot reporting
+
+Run node pilot-report.test.mjs and node test.cjs. On a trusted operator machine, use reportIdl with the existing controller agent and business canister. Never install a controller identity in a browser or payment worker. Example with synthetic inputs only:
+
+```js
+import { Actor } from "@icp-sdk/core/agent"
+import { reportIdl, pilotReport } from "./pilot-report.mjs"
+const actor = Actor.createActor(reportIdl, {agent, canisterId})
+const report = await pilotReport(actor, {
+  campaigns: ["pilot"],
+  activeClubs: ["synthetic-one","synthetic-two"],
+  totalCostCents: 20000n
+})
+console.dir(report)
+```
+
+Use an approved campaign code list. Unrecognised codes are grouped without displaying free text. Nominations count portfolio entries including archived prospects, not unique leads or delivered invitations. Accepted counts include existing clubs. Acquired means the canister attributed a newly created club to an independent recipient. Only count an acquired club as active after independent evidence of ongoing use. Suggested pilot rule: an authorised admin completes a core management action on two different days within 30 days of registration. Supply only qualifying club IDs. Missing evidence leaves activation and CAC unknown. Introducers count distinct businesses with active acquired clubs. Never sum distinct businesses across campaigns.
+
+Supply actual full-cohort AUD marketing, verification, labour and onboarding costs in cents. A$100 to acquire a business plus A$50 onboarding per club for two active clubs implies A$100 per active club. This is a hypothesis. The report covers the entire ledger, without automatic spend import, retention instrumentation or campaign validation. Run while writes are idle as pages do not share a snapshot.
+
+Sandbox totals use the last state per listing and revision. Paid fees exclude expired, refunded, disputed and review states. Returned amounts are cumulative per reservation. All figures are synthetic and exclude tax, processing charges and operating costs. Do not book them as revenue.
