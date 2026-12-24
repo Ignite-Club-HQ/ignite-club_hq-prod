@@ -174,3 +174,39 @@ it("reveals complete saved rows together before live sources settle and drops th
   rerender({ filter: "other-club" });
   expect(result.current).toBeUndefined();
 });
+
+it("restores the complete All Clubs and selected club inboxes with their real names and previews", async () => {
+  const owner = inboxSnapshotOwner(ctx);
+  const allRows = [row.row, { ...row.row, id: "other", key: "team-other" }];
+  const selectedRows = [row.row];
+  const save = (filter: string | null, completeRows: typeof allRows) =>
+    saveNativeInbox(owner, filter, { rows: [], completeTypes: [], completeRows });
+
+  await save(null, allRows);
+  await save("club", selectedRows);
+  const saved = localStorage.getItem(scope)!;
+  expect(saved).not.toContain(row.row.name);
+  expect(saved).not.toContain(row.row.lastMessage!.text);
+  expect(await restoreNativeInbox(owner, "different-club")).toBeUndefined();
+
+  const { result, rerender } = renderHook(({ filter }) => useNativeInboxRestore({
+    account: "viewer", filter, enabled: true, awaitingFresh: true, authoritative: false,
+    complete: true, rows: [],
+  }), { initialProps: { filter: null as string | null } });
+  await waitFor(() => expect(result.current?.rows).toEqual(allRows));
+  rerender({ filter: "club" });
+  expect(result.current).toBeUndefined();
+  await waitFor(() => expect(result.current?.rows).toEqual(selectedRows));
+  rerender({ filter: null });
+  await waitFor(() => expect(result.current?.rows).toEqual(allRows));
+});
+
+it("can still read the older encrypted single-inbox record while upgrading the cache", async () => {
+  await saveNativeInbox("viewer", "club", snapshot);
+  const { entries } = JSON.parse(localStorage.getItem(scope)!);
+  localStorage.setItem(scope, entries[0][1]);
+  expect((await restoreNativeInbox("viewer", "club"))?.rows).toEqual([row]);
+  await saveNativeInbox("viewer", null, snapshot);
+  expect((await restoreNativeInbox("viewer", null))?.rows).toEqual([row]);
+  expect((await restoreNativeInbox("viewer", "club"))?.rows).toEqual([row]);
+});

@@ -17,6 +17,28 @@ export function inboxSnapshotIsFresh(timestamp: number, now = Date.now()): boole
   return Number.isFinite(age) && age >= 0 && age <= 3 * 60_000;
 }
 const maxBytes = 192_000;
+const maxEnvelopeLength = maxBytes * 2;
+const maxSavedScopes = 6;
+type StoredEnvelope = [slot: string, ciphertext: string];
+type StoredInbox = { entries: StoredEnvelope[]; legacy?: string };
+
+function readStoredInbox(value: string | null): StoredInbox {
+  if (!value || value.length > (maxSavedScopes + 1) * (maxEnvelopeLength + 100)) return { entries: [] };
+  // Previous versions stored just the ciphertext for the most recent filter.
+  if (!value.startsWith("{")) return value.length <= maxEnvelopeLength ? { entries: [], legacy: value } : { entries: [] };
+  const stored = JSON.parse(value) as Partial<StoredInbox>;
+  if (!Array.isArray(stored.entries) || stored.entries.length > maxSavedScopes ||
+      !stored.entries.every(entry => Array.isArray(entry) && entry.length === 2 &&
+        typeof entry[0] === "string" && /^[a-f0-9]{64}$/.test(entry[0]) &&
+        typeof entry[1] === "string" && entry[1].length <= maxEnvelopeLength)) return { entries: [] };
+  const legacy = typeof stored.legacy === "string" && stored.legacy.length <= maxEnvelopeLength ? stored.legacy : undefined;
+  return { entries: stored.entries, legacy };
+}
+
+async function snapshotSlot(owner: string, filter: string | null): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([owner, filter])));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 const inboxTypes = new Set(["club", "team", "group", "league", "dm", "broadcast", "support", "admin_group"]);
 let snapshotGeneration = 0;
 
@@ -73,8 +95,13 @@ export async function restoreNativeInbox(owner: string, filter: string | null): 
   if (!scope) return;
   const active = capturePrivateProfileSession();
   try {
-    const value = localStorage.getItem(scope.storage);
-    if (!value || value.length > maxBytes * 2) return;
+    const generation = snapshotGeneration;
+    const slot = await snapshotSlot(owner, filter);
+    active();
+    if (generation !== snapshotGeneration) return;
+    const stored = readStoredInbox(localStorage.getItem(scope.storage));
+    const value = stored.entries.find(([key]) => key === slot)?.[1] ?? stored.legacy;
+    if (!value) return;
     const hit = recentRestore;
     if (hit && hit.owner === owner && hit.filter === filter && hit.storage === scope.storage &&
         hit.envelope === value && hit.until > Date.now()) {
@@ -82,7 +109,6 @@ export async function restoreNativeInbox(owner: string, filter: string | null): 
       active();
       return saved && inboxSnapshotIsFresh(saved.timestamp) ? saved : undefined;
     }
-    const generation = snapshotGeneration;
     const read = decryptNativeInbox(scope, owner, filter, value, active).then(saved =>
       generation === snapshotGeneration ? saved : undefined);
     recentRestore = { owner, filter, storage: scope.storage, envelope: value, until: Date.now() + 5_000, read };
@@ -150,7 +176,14 @@ export async function saveNativeInbox(owner: string, filter: string | null, data
       const envelope = new Uint8Array(iv.length + ciphertext.byteLength);
       envelope.set(iv);
       envelope.set(new Uint8Array(ciphertext), iv.length);
-      if (generation === snapshotGeneration) localStorage.setItem(scope.storage, base64(envelope));
+      const slot = await snapshotSlot(owner, filter);
+      active();
+      if (generation !== snapshotGeneration) return;
+      let stored: StoredInbox;
+      try { stored = readStoredInbox(localStorage.getItem(scope.storage)); }
+      catch { stored = { entries: [] }; }
+      const entries: StoredEnvelope[] = [[slot, base64(envelope)], ...stored.entries.filter(([key]) => key !== slot)];
+      localStorage.setItem(scope.storage, JSON.stringify({ entries: entries.slice(0, maxSavedScopes), legacy: stored.legacy }));
     } finally { clear.fill(0); }
   }).catch(() => undefined);
 }
