@@ -1,3 +1,4 @@
+import { inboxTraceEnabled, logInboxTrace } from "@/lib/chatOpenTrace";
 import { strictIcpActive } from "@/live/strictIcpTransport";
 import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName, selectProgressiveInboxRows } from "@/features/messaging/inbox/inboxAvailability";
 import { useStickyList } from "@/hooks/useStickyList";
@@ -2070,10 +2071,33 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
   }, [mailbox, outgoingDms, settledInbox]);
 
+  const firstChat = unifiedConversations.find(row => row.type !== "broadcast" && !row.isLocked);
+  const firstPreview = unifiedConversations.find(row => row.type !== "broadcast" && !row.isLocked &&
+    (row.lastMessage?.text.trim() || row.lastMessage?.image_url));
+  const inboxTraceRef = useRef<{ scope: string; stages: Set<string> }>();
+  useEffect(() => {
+    if (!inboxTraceEnabled()) return;
+    if (inboxTraceRef.current?.scope !== sharedInboxScope) {
+      inboxTraceRef.current = { scope: sharedInboxScope, stages: new Set() };
+    }
+    const { stages } = inboxTraceRef.current;
+    const view = scopedIcpInbox ? "selected club" : "All Clubs";
+    const record = (stage: string, detail: string = "") => {
+      if (stages.has(stage)) return;
+      stages.add(stage);
+      logInboxTrace(stage, Date.now(), { view, detail });
+    };
+    record("messages_screen");
+    if (inboxAccountReady) record("inbox_account_ready");
+    if (firstChat) record("first_named_conversation", restoredInbox ? "saved" : firstChat.type);
+    if (firstPreview) record("first_message_preview", restoredInbox ? "saved" : firstPreview.type);
+    if (inboxSourcesComplete) record("inbox_sources_complete");
+  }, [sharedInboxScope, scopedIcpInbox, inboxAccountReady, firstChat, firstPreview, restoredInbox, inboxSourcesComplete]);
+
   useInboxOpenLatency({
     userId: user?.id,
     hasCachedData: !!cachedData || !!restoredInbox,
-    hasRows: !showSkeletonLoading && unifiedConversations.length > 0,
+    hasRows: !showSkeletonLoading && !!firstChat,
     sourceQueriesFetched: coherentIcpInbox ? inboxSourcesComplete : !showSkeletonLoading && teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched && latestBroadcastFetched,
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,
