@@ -1,3 +1,4 @@
+import { destinations, checkAccounts } from "./connect-accounts.mjs";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { readFile } from "node:fs/promises";
@@ -85,15 +86,7 @@ async function main(env, mode) {
   const identity = Ed25519KeyIdentity.fromJSON(
     await readFile(env.IGNITE_DEV_IDENTITY_FILE, "utf8"),
   );
-  const accounts = new Map(Object.entries(JSON.parse(env.IGNITE_DEV_ACCOUNTS)));
-  if (
-    !accounts.size ||
-    [...accounts].some(
-      ([id, a]) =>
-        !id.trim() || typeof a !== "string" || !/^acct_[A-Za-z0-9]+$/.test(a),
-    )
-  )
-    throw Error();
+  const accounts = destinations(env.IGNITE_DEV_ACCOUNTS);
   const url = new URL(env.IGNITE_DEV_RETURN_URL);
   if (
     url.pathname !== "/business/preview" ||
@@ -120,18 +113,7 @@ async function main(env, mode) {
     webhookSecret: env.IGNITE_DEV_CONNECT_SECRET,
   });
   const stripe = new Stripe(key);
-  if ((await stripe.balance.retrieve()).livemode !== false) throw Error();
-  for (const id of new Set(accounts.values())) {
-    const account = await stripe.accounts.retrieve(id);
-    if (
-      account.id !== id ||
-      !account.details_submitted ||
-      !account.charges_enabled ||
-      !account.payouts_enabled ||
-      account.capabilities?.card_payments !== "active"
-    )
-      throw Error();
-  }
+  await checkAccounts(stripe, accounts, false);
   if (await actor.is_live()) throw Error();
   await actor.sandbox_queue();
   console.log("DEV account readiness and worker access checks passed");
