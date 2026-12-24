@@ -1,80 +1,83 @@
 import { sandboxPayments } from "./package-checkout.mjs";
+import { fixture } from "./stripe-fixture.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-test("club receives a direct package charge, fee is deducted and only matching test receipts settle", async () => {
-  let request, opts, receipt;
-  const id = 7n;
-  const session = {
-    id: "cs_test_token",
-    livemode: false,
-    mode: "payment",
-    client_reference_id: "dev-7",
-    payment_status: "paid",
-    amount_total: 10005,
-    currency: "aud",
-    payment_intent: {
-      livemode: false,
-      status: "succeeded",
-      currency: "aud",
-      amount_received: 10005,
-      application_fee_amount: 1001,
-      metadata: { package: "dev-7" },
-    },
+function setup() {
+  const state = {
+    state: "Reserved",
+    session: "",
+    id: 1n,
+    account: "",
+    revision: 4n,
+    version: 1n,
   };
-  class Stripe {
-    checkout = {
-      sessions: {
-        create: async (r, o) => {
-          request = r;
-          opts = o;
-          return session;
-        },
-        retrieve: async (s, query, options) => {
-          assert.equal(options.stripeAccount, "acct_dev");
-          return session;
-        },
+  const calls = [];
+  const actor = {
+    sandbox_order: async () => ({
+      listing: {
+        club: "old",
+        id: 1n,
+        revision: 4n,
+        fee: 1001n,
+        offer: { title: "Club event", gross: 10005n },
       },
-    };
-  }
-  const config = {
-    Stripe,
-    key: "sk_test_mock",
-    namespace: "dev",
-    returnUrl: "https://example.invalid/business/preview",
-    accounts: new Map([["club", "acct_dev"]]),
-    actor: {
-      sandbox_order: async () => ({
-        listing: {
-          club: "club",
-          id,
-          fee: 1001n,
-          offer: { title: "Club event", gross: 10005n },
-        },
-        reference: [],
-      }),
-      sandbox_receipt: async (...args) => {
-        receipt = args;
-      },
-    },
+      created: 0n,
+      reference: [],
+    }),
+    sandbox_status: async () => ({ ...state }),
+    begin_checkout: async () => {},
+    bind_checkout: async (id, rev, session) =>
+      Object.assign(state, { state: "Open", session, account: "acct_dev" }),
+    expire_checkout: async (...args) => calls.push(args),
+    sandbox_receipt: async (...args) => calls.push(args),
+    reconcile_adjustment: async (...args) => calls.push(args),
   };
+  return { ...fixture(actor, () => 1000), state, calls };
+}
+test("test account readiness and direct charge with exact fee", async () => {
+  const { config, worker, seller, requests } = setup();
   assert.throws(() => sandboxPayments({ ...config, key: "sk_live_mock" }));
   await assert.rejects(
-    sandboxPayments({ ...config, accounts: new Map() }).create(id),
+    sandboxPayments({ ...config, accounts: new Map() }).create(1n),
   );
-  const worker = sandboxPayments(config);
-  await worker.create(id);
-  assert.equal(request.mode, "payment");
-  assert.equal(request.line_items[0].price_data.unit_amount, 10005);
-  assert.equal(request.payment_intent_data.application_fee_amount, 1001);
-  assert.deepEqual(opts, {
+  seller.payouts_enabled = false;
+  await assert.rejects(worker.create(1n));
+  assert.equal(requests.length, 0);
+  seller.payouts_enabled = true;
+  await worker.create(1n);
+  const [{ body, options }] = requests;
+  assert.equal(body.mode, "payment");
+  assert.equal(body.line_items[0].price_data.unit_amount, 10005);
+  assert.equal(body.payment_intent_data.application_fee_amount, 1001);
+  assert.deepEqual(options, {
     stripeAccount: "acct_dev",
-    idempotencyKey: "dev-7",
+    idempotencyKey: "dev-1-4",
   });
-  await assert.rejects(worker.reconcile(id, "cs_live_token"));
-  session.payment_intent.application_fee_amount = 0;
-  await assert.rejects(worker.reconcile(id, session.id));
-  assert.equal(receipt, undefined);
-  session.payment_intent.application_fee_amount = 1001;
-  await worker.reconcile(id, session.id);
-  assert.deepEqual(receipt, [7n, session.id, 10005n, 1001n]);
+});
+test("signature, session, connected account, test mode and actual fee are required", async () => {
+  const { worker, event, session, fee, calls } = setup();
+  await worker.create(1n);
+  await assert.rejects(worker.webhook(Buffer.from("{}"), "bad"));
+  await assert.rejects(event({ livemode: true }));
+  await assert.rejects(event({ account: "acct_elsewhere" }));
+  session.status = "complete";
+  session.payment_status = "paid";
+  session.id = "cs_test_wrong";
+  await assert.rejects(event());
+  session.id = "cs_test_a";
+  fee.amount = 0;
+  await assert.rejects(event());
+  assert.equal(calls.length, 0);
+  fee.amount = 1001;
+  await event();
+  assert.deepEqual(calls[0], [1n, "cs_test_a", 10005n, 1001n]);
+});
+test("provider expiry releases only unpaid checkout", async () => {
+  const { worker, event, session, calls } = setup();
+  await worker.create(1n);
+  await event();
+  assert.equal(calls.length, 0);
+  session.status = "expired";
+  await event({ type: "checkout.session.expired" });
+  assert.deepEqual(calls, [[1n, 4n, "cs_test_a"]]);
 });
