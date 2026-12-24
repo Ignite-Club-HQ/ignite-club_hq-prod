@@ -50,7 +50,7 @@ describe('integrated deployment-bound group read session', () => {
     const f = fixture();
     f.transport.parallelMembershipDiscovery = true;
     let refuseDirectory!: (reason: Error) => void;
-    f.transport.readMembershipDirectory = vi.fn(() => new Promise((_, reject) => { refuseDirectory = reject; }));
+    f.transport.readMembershipDirectory = vi.fn(() => new Promise<never>((_, reject) => { refuseDirectory = reject; }));
     try {
       const session = await openGroupSession(f.ctx, f.transport);
       expect(f.transport.readMembershipDirectory).toHaveBeenCalledOnce();
