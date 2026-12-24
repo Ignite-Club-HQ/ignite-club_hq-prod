@@ -6,6 +6,7 @@ import { isScopedContext } from '../scopedContext';
 import { memoizedGrants } from '../roleGrantsMemo';
 import { readMembershipDiscovery } from '../membershipDiscoveryCache';
 import { currentMixedMembershipSession } from '../mixedMembershipRuntime';
+import { opencloudEnvironment } from '../opencloudEnvironment';
 
 type Grant = Awaited<ReturnType<Awaited<ReturnType<typeof connectLiveClubDomain>>["actor"]["my_role_grants"]>>[number];
 
@@ -34,7 +35,7 @@ export function mergeRoleGrants(parts: Grant[][]): Grant[] {
  * club_domain: ask the shared canister and every group the caller belongs to
  * at once and merge. Routing off (shipped): one shared call, as before.
  */
-export async function fetchMyRoleGrantsEverywhere(ctx: FeatureBackendContext): Promise<Grant[]> {
+export async function fetchMyRoleGrantsEverywhere(ctx: FeatureBackendContext, options?: { overlapBaseRead?: boolean }): Promise<Grant[]> {
   // Inside one leg of a fan-out: this canister only (no nested fan-out).
   if (isScopedContext(ctx)) return rawGrants(ctx);
   const mixed = currentMixedMembershipSession(ctx);
@@ -45,6 +46,11 @@ export async function fetchMyRoleGrantsEverywhere(ctx: FeatureBackendContext): P
         (await rawGrants(context)).filter(g => g.club?.[0] === club))),
     ]);
     return mergeRoleGrants([global, ...parts]);
+  }
+  if (options?.overlapBaseRead && opencloudEnvironment() === 'opencloud-dev') {
+    // Start the caller's own grants read while routing checks run. The
+    // result can only be used by the base route or a verified member-group read.
+    void rawGrants(ctx).catch(() => undefined);
   }
   if (!await routingActive(ctx) && !await readOwnerTestRouteCached(ctx)) return rawGrants(ctx);
   const { clubDispatch } = await import("../groupDispatch");
