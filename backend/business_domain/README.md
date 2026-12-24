@@ -1,0 +1,15 @@
+# Business onboarding pilot
+
+Isolated Motoko actor class with core v2.7.2. No global deployment or payment configuration is changed. From a disposable Node 24 project with motoko@5.12.0, @dfinity/pic@0.25.0 and @icp-sdk/core installed, run node test.cjs. The test compiles Wasm, checks Candid and uses a synthetic identity authority and local PocketIC.
+
+## DEV integration
+
+- Install only in an isolated test environment with constructor arguments (identity_access principal, dedicated mail verifier principal). Never point at a club canister or share the verifier key with a browser. Leave live false. Only controllers can configure preview sign-in principals. Reconfiguration invalidates outstanding challenges.
+- Provision the reader through the existing identity_access approval process for read_member_admission. Confirm an eligible linked account with the caller present is returned. Missing registration, missing reader approval or a denied account fails closed. Do not weaken reader protections. Rehearse suspension, account moves and removal before release.
+- Build the website with VITE_BUSINESS_DOMAIN_CANISTER_ID set to the reviewed DEV instance on its existing ICP host. Use /business/preview with approved test principals. /business checks is_live. No changes to legacy sponsor paths or the marketplace flag. This switch controls business onboarding only.
+- A pilot owner requests delivery through support. After authenticating the request, a restricted operator can run deliverBusinessCode from delivery.mjs with the verifier actor and an approved mail adapter. Use a capture sink in DEV. Never send to an address supplied by the requester. The helper uses the canister-returned address. A retry replaces the challenge. Codes expire after 15 minutes with five attempts. Disable transport logging and apply operator rate limits. Contact control does not prove legal representation.
+- An owner shares no credentials. Another adult opens the workspace and supplies their Ignite account ID privately. Verify the ID independently. Pending representatives see only basic invitation details. Managers can edit non-contact fields. Only the owner changes contact or grants access. This pilot permits one owned business per account, 12 grants per business and 250 businesses total.
+
+## Before public activation
+
+Keep disabled pending the approved reader grant, deployment manifest, origin and device checks, connected mail delivery, legal and organisation review, and full release tests. Account eligibility is checked on every workspace call. The actor does not independently certify age or terms acceptance. Integrate authoritative receipts, removal fencing, retention, ownership recovery, representative invite expiry, audit logging, abuse controls and approved private-field protection before handling real data. Contact and short-lived challenge values currently use private canister state in plaintext. No automatic emails, club permissions, sponsorship contracts or financial operations are created.
