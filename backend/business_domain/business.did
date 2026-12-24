@@ -1,0 +1,57 @@
+type View = 
+ record {
+   grants: vec Grant;
+   id: text;
+   name: text;
+   profile: opt Profile;
+   revision: nat;
+   role: text;
+   verified: bool;
+ };
+type Role = 
+ variant {
+   manager;
+   viewer;
+ };
+type Profile = 
+ record {
+   contact: text;
+   industry: text;
+   name: text;
+   region: text;
+   website: text;
+ };
+type Grant = 
+ record {
+   account: text;
+   pending: bool;
+   role: Role;
+ };
+type Businesses = 
+ service {
+   can_enter: () -> (bool);
+   configure: (live: bool, testers: vec principal) -> ();
+   is_live: () -> (bool) query;
+   issue_code: (id: text, code: text) -> (text);
+   workspace: (id: text, revision: nat, action: Action) ->
+    (record {
+       account: text;
+       businesses: vec View;
+       notice: text;
+     });
+ };
+type Action = 
+ variant {
+   accept;
+   create: Profile;
+   decline;
+   edit: Profile;
+   invite: record {
+             account: text;
+             role: Role;
+           };
+   open;
+   remove: text;
+   verify: text;
+ };
+service : (identity: principal, verifier: principal) -> Businesses
