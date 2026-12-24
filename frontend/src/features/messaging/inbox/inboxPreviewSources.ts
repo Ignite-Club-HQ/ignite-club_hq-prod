@@ -206,9 +206,10 @@ function readInboxRoleGrants(ctx: FeatureBackendContext, clubId?: string) {
   const key = JSON.stringify([ctx.target, clubId]);
   const pending = byScope.get(key);
   if (pending) return pending;
-  const read = clubId ? readMembershipInScope(ctx, { clubId }, async scoped =>
-    (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId))
-    : getLiveMyRoleGrants(ctx);
+  const read = timeChatOperation(clubId ? "inbox_selected_club_grants" : "inbox_all_clubs_grants", "icp", () =>
+    clubId ? readMembershipInScope(ctx, { clubId }, async scoped =>
+      (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId))
+      : getLiveMyRoleGrants(ctx));
   const active = read.finally(() => byScope.delete(key));
   byScope.set(key, active);
   return active;

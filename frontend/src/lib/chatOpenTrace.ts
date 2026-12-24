@@ -25,15 +25,29 @@ let installed = false;
 export interface ChatOperationTiming { operation: string; mode: string; started_ms: number; duration_ms: number; outcome: 'ok' | 'failed' }
 const operations: ChatOperationTiming[] = [];
 
+export function inboxTraceEnabled(): boolean {
+  return typeof window !== "undefined" && window.location.pathname === "/messages" &&
+    new URLSearchParams(window.location.search).get("inboxtrace") === "1";
+}
+
+export function logInboxTrace(stage: string, start: number, details: Record<string, string | number>) {
+  const offset = Math.max(0, Math.round(start - performance.timeOrigin));
+  // Diagnostics contain timings, operation names and scope type only.
+  console.info("[Inbox trace]", JSON.stringify({ stage, started_ms: offset, ...details }));
+}
+
 /** Bounded tap-window request ledger: names/timing only, no arguments or results. */
 export async function timeChatOperation<T>(operation: string, mode: string, run: () => Promise<T>): Promise<T> {
   const start = Date.now();
   const tap = lastTapAt;
   const active = tap !== null && start >= tap && start - tap < 30_000;
+  const traceInbox = /inbox|membership|role_grants|owner_test_opening|group_registry|group_assignments|club_profile|list_teams|chat_key_derive|read_dev_pii_recovery/.test(operation) &&
+    inboxTraceEnabled();
   let outcome: 'ok' | 'failed' = 'ok';
   try { return await run(); }
   catch (error) { outcome = 'failed'; throw error; }
   finally {
+    if (traceInbox) logInboxTrace(operation, start, { mode, duration_ms: Date.now() - start, outcome });
     if (active && tap !== null) {
       const entry = { operation, mode, started_ms: start - tap, duration_ms: Date.now() - start, outcome };
       operations.push(entry);

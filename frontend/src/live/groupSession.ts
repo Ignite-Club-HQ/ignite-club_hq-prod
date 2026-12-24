@@ -6,10 +6,13 @@ import type { GroupDescriptor, ClubAssignment, GroupDomain } from './groupRoutin
 import { GROUP_DOMAINS } from './groupRouting';
 import { resolveDeploymentClubDomain, groupRouteScope, type GroupDeployment, type GroupDeploymentBinding, type DeploymentBoundTable } from './groupDeployment';
 import { readCompleteMembershipDirectory, type DirectoryPage, type DirectoryContinuation } from './membershipDirectoryDiscovery';
+import { timeChatOperation } from '@/lib/chatOpenTrace';
 
 export type GroupRegistry = { revision: bigint; groups: GroupDescriptor[]; deployment: GroupDeployment; bindings: GroupDeploymentBinding[] };
 export type GroupSessionTransport = {
   readRegistry(): Promise<GroupRegistry>;
+  /** DEV opens the complete source scan while the optional directory is pending. */
+  parallelMembershipDiscovery?: boolean;
   /** Explicit opt-in only after source propagation is verified.
    * Absence, failure or uncertainty keeps complete Stage A discovery. */
   readMembershipDirectory?(ctx: FeatureBackendContext, continuation: DirectoryContinuation | null, registryFingerprint: string): Promise<DirectoryPage>;
@@ -51,7 +54,7 @@ export async function openGroupSession(context: FeatureBackendContext, transport
   const principal = context.identity.getPrincipal().toText();
   if (!principal || principal === '2vxsx-fae') throw new Error('Authenticated group session required');
   const sameIdentity = () => { if (context.identity.getPrincipal().toText() !== principal) throw new Error('Group session identity changed'); };
-  const registry = await transport.readRegistry();
+  const registry = await timeChatOperation("membership_registry", "icp", () => transport.readRegistry());
   const registryFingerprint = (value: GroupRegistry) => JSON.stringify(value, (_key, v) => typeof v === 'bigint' ? v.toString() : v);
   const initialRegistry = registryFingerprint(registry);
   sameIdentity();
@@ -75,21 +78,29 @@ export async function openGroupSession(context: FeatureBackendContext, transport
     if (!group) throw new Error('Unknown group');
     return { ...context, target: { ...context.target, canisterIds: groupCanisterIds(context.target.canisterIds, group) } };
   };
-  const clubs = new Set<string>();
-  const claim = (club: string, groupId: string) => {
-    if (!club || club.length > 64) throw new Error('Invalid or changing membership page');
-    if (clubs.has(club)) throw new Error('Club claimed by multiple groups or repeated page');
-    clubs.add(club);
-    if (clubs.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
-    // Group ownership validated after the registry confirms assignments.
-    routing.assignments.set(club, { clubId: club, groupId, revision: registry.revision });
+  let discoveryClosed = false;
+  const checkDiscovery = () => {
+    sameIdentity();
+    if (discoveryClosed) throw new Error('Membership discovery already completed');
   };
-  const scanGroup = async (group: GroupDescriptor) => {
+  type Claim = (club: string, groupId: string) => void;
+  function inventory() {
+    const assignments = new Map<string, ClubAssignment>();
+    const legacy = new Set<string>();
+    const claim: Claim = (clubId, groupId) => {
+      if (!clubId || clubId.length > 64 || !routing.groups.has(groupId)) throw new Error('Invalid membership club or group');
+      if (assignments.has(clubId)) throw new Error('Club claimed by multiple groups or repeated page');
+      if (assignments.size + legacy.size >= MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
+      assignments.set(clubId, { clubId, groupId, revision: registry.revision });
+    };
+    return { assignments, legacy, claim };
+  }
+  const scanGroup = async (group: GroupDescriptor, claim: Claim) => {
     let offset = 0n; let pages = 0; let acl: bigint | undefined;
     while (true) {
       if (++pages > MAX_PAGES) throw new Error('Membership discovery exceeds scan budget');
       const page = await transport.readMemberships(targetFor(group.id), offset, 100);
-      sameIdentity();
+      checkDiscovery();
       if (page.clubs.length > 100 || page.clubs.some(c => !c || c.length > 64) ||
           (acl !== undefined && acl !== page.aclRevision) ||
           (page.next !== null && (page.next <= offset || page.next - offset > 200n))) throw new Error('Invalid or changing membership page');
@@ -101,14 +112,14 @@ export async function openGroupSession(context: FeatureBackendContext, transport
   };
   // Indexed pages must be strictly ascending, start after the cursor and
   // end exactly at the returned cursor, so a page can never repeat or skip.
-  const indexedGroup = async (group: GroupDescriptor, read: NonNullable<GroupSessionTransport['readMembershipsIndexed']>) => {
+  const indexedGroup = async (group: GroupDescriptor, claim: Claim, read: NonNullable<GroupSessionTransport['readMembershipsIndexed']>) => {
     let after: string | null = null; let pages = 0; let acl: bigint | undefined;
     while (true) {
       if (++pages > MAX_PAGES) throw new Error('Membership discovery exceeds scan budget');
       let page: Awaited<ReturnType<typeof read>>;
       try { page = await read(targetFor(group.id), after, 100); }
-      catch (e) { if (pages === 1 && APP_WIDE_INDEX_ERROR.test((e as Error).message)) { sameIdentity(); return scanGroup(group); } throw e; }
-      sameIdentity();
+      catch (e) { if (pages === 1 && APP_WIDE_INDEX_ERROR.test((e as Error).message)) { checkDiscovery(); return scanGroup(group, claim); } throw e; }
+      checkDiscovery();
       const ascending = page.clubs.every((c, i) => (i === 0 ? after === null || c > after : c > page.clubs[i - 1]));
       if (page.clubs.length > 100 || !ascending || (acl !== undefined && acl !== page.aclRevision) ||
           (page.next !== null && (page.clubs.length === 0 || page.next !== page.clubs[page.clubs.length - 1]))) throw new Error('Invalid or changing membership page');
@@ -118,44 +129,67 @@ export async function openGroupSession(context: FeatureBackendContext, transport
       after = page.next;
     }
   };
-  const legacyClubs = new Set<string>();
-  let directoryUsed = false;
-  const discoveryStartedAt = Date.now();
-  if (transport.readMembershipDirectory) {
-    try {
-      const directory = await readCompleteMembershipDirectory(principal, initialRegistry,
-        continuation => transport.readMembershipDirectory?.(context, continuation, initialRegistry) ?? Promise.reject(new Error('Directory unavailable')), sameIdentity);
-      // Validate the entire result before modifying any routing inventory.
-      if (directory.assignments.some(row => !routing.groups.has(row.groupId) || row.revision > registry.revision)) throw new Error('Foreign directory assignment');
-      for (const row of directory.assignments) claim(row.clubId, row.groupId);
-      for (const club of directory.legacyClubs) legacyClubs.add(club);
-      directoryUsed = true;
-    } catch {
-      sameIdentity();
-      clubs.clear(); routing.assignments.clear(); legacyClubs.clear();
-      console.info('[Membership discovery]', { path: 'lookup-fallback', elapsedMs: Date.now() - discoveryStartedAt });
-    }
-  }
-  // Without a complete verified directory, every source must answer. Failures
-  // never turn a partial discovery into a successful empty membership list.
-  if (!directoryUsed) await Promise.all(registry.groups.map(group => transport.readMembershipsIndexed
-    ? indexedGroup(group, transport.readMembershipsIndexed.bind(transport))
-    : scanGroup(group)));
   const sharedRegistered = registry.groups.some(g => g.domains.some(d => d.domain === 'club_domain' && d.canisterId === context.target.canisterIds.club_domain));
-  if (!directoryUsed && !sharedRegistered && transport.readLegacyMemberships) {
-    let offset = 0n;
-    for (let pageCount = 0; ; pageCount++) {
-      if (pageCount >= MAX_PAGES) throw new Error('Legacy membership scan exceeds budget');
-      const page = await transport.readLegacyMemberships(context, offset, 100);
-      sameIdentity();
-      if (page.clubs.length > 100 || page.clubs.some(id => !id || id.length > 64 || clubs.has(id) || legacyClubs.has(id)) ||
-        (page.next !== null && page.next <= offset)) throw new Error('Invalid legacy membership page');
-      for (const id of page.clubs) legacyClubs.add(id);
-      if (legacyClubs.size + clubs.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
-      if (page.next === null) break;
-      offset = page.next;
+  const readSources = () => timeChatOperation("membership_source_scan", "icp", async () => {
+    const candidate = inventory();
+    const readLegacy = async () => {
+      if (sharedRegistered || !transport.readLegacyMemberships) return [];
+      const result = new Set<string>();
+      let offset = 0n;
+      for (let pageCount = 0; pageCount < MAX_PAGES; pageCount++) {
+        const page = await transport.readLegacyMemberships(context, offset, 100);
+        checkDiscovery();
+        if (page.clubs.length > 100 || page.clubs.some(id => !id || id.length > 64 || result.has(id)) ||
+            (page.next !== null && page.next <= offset)) throw new Error('Invalid legacy membership page');
+        for (const id of page.clubs) result.add(id);
+        if (result.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
+        if (page.next === null) return [...result];
+        offset = page.next;
+      }
+      throw new Error('Legacy membership scan exceeds budget');
+    };
+    const [, legacy] = await Promise.all([
+      Promise.all(registry.groups.map(group => transport.readMembershipsIndexed
+        ? indexedGroup(group, candidate.claim, transport.readMembershipsIndexed.bind(transport))
+        : scanGroup(group, candidate.claim))),
+      readLegacy(),
+    ]);
+    for (const id of legacy) {
+      if (candidate.assignments.has(id) || candidate.legacy.has(id)) throw new Error('Invalid legacy membership page');
+      candidate.legacy.add(id);
     }
-  }
+    if (candidate.assignments.size + candidate.legacy.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
+    return { ...candidate, path: 'source-scan' };
+  });
+  const readDirectory = () => timeChatOperation("membership_optional_directory", "icp", async () => {
+    const candidate = inventory();
+    const directory = await readCompleteMembershipDirectory(principal, initialRegistry,
+      continuation => transport.readMembershipDirectory?.(context, continuation, initialRegistry) ?? Promise.reject(new Error('Directory unavailable')), checkDiscovery);
+    if (directory.assignments.some(row => !routing.groups.has(row.groupId) || row.revision > registry.revision)) throw new Error('Foreign directory assignment');
+    for (const row of directory.assignments) candidate.claim(row.clubId, row.groupId);
+    for (const club of directory.legacyClubs) candidate.legacy.add(club);
+    if (candidate.assignments.size + candidate.legacy.size > MAX_CLUBS) throw new Error('Membership discovery exceeds club budget');
+    return { ...candidate, path: 'permanent-lookup' };
+  });
+  const discoveryStartedAt = Date.now();
+  const candidate = !transport.readMembershipDirectory ? await readSources() :
+    transport.parallelMembershipDiscovery
+      ? await Promise.any([readDirectory(), readSources()]).catch(error => {
+        if (error instanceof AggregateError) throw error.errors[1];
+        throw error;
+      })
+      : await readDirectory().catch(() => {
+        checkDiscovery();
+        console.info('[Membership discovery]', { path: 'lookup-fallback', elapsedMs: Date.now() - discoveryStartedAt });
+        return readSources();
+      });
+  sameIdentity();
+  discoveryClosed = true;
+  // Neither branch can mutate routing while it is still collecting replies.
+  // A complete winner must still pass the pinned router assignment proof.
+  for (const [id, assignment] of candidate.assignments) routing.assignments.set(id, assignment);
+  const clubs = new Set(candidate.assignments.keys());
+  const legacyClubs = candidate.legacy;
   const validateAssignments = async (requested: readonly string[]) => {
     const chunks: string[][] = [];
     for (let offset = 0; offset < requested.length; offset += 20) chunks.push(requested.slice(offset, offset + 20));
@@ -171,8 +205,8 @@ export async function openGroupSession(context: FeatureBackendContext, transport
       }
     }));
   };
-  await validateAssignments([...clubs]);
-  console.info('[Membership discovery]', { path: directoryUsed ? 'permanent-lookup' : 'source-scan', elapsedMs: Date.now() - discoveryStartedAt, groupCount: registry.groups.length });
+  await timeChatOperation("membership_assignment_proof", "icp", () => validateAssignments([...clubs]));
+  console.info('[Membership discovery]', { path: candidate.path, elapsedMs: Date.now() - discoveryStartedAt, groupCount: registry.groups.length });
   const openedAt = Date.now();
   let disposed = false;
   const live = () => { if (disposed || context.identity.getPrincipal().toText() !== principal) throw new Error('Group session changed or disposed'); };
