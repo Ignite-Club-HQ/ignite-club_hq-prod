@@ -43,3 +43,15 @@ Install stripe@17.7.0 alongside the test dependencies. Run `node --test package-
 5. Inspect settlement_log(offset) as controller. For a full test refund confirm revision and session with approve_test_refund(id, revision, session), then separately invoke refundApproved(id) as worker. Review partial returns, disputes and fee discrepancies manually.
 
 No host, schedule, endpoint or credentials are provisioned here. Before any release rehearse with actual DEV accounts, verify upgrades and recovery, complete seller onboarding, dispute operations, financial reconciliation, delivery evidence, legal and fee approval and a separate live-mode review. Enabling onboarding alone cannot enable live payments.
+
+### Running the hosted DEV adapter
+
+Use a private Node 24 host with @icp-sdk/core@6.1.5 and stripe@17.7.0. Run node dev-worker.test.mjs locally first. Supply these through host secret management, never through VITE or source control.
+
+- IGNITE_DEV_CANISTER — isolated IC-hosted DEV business canister ID, independently verify against deployment records. Never use production.
+- IGNITE_DEV_IDENTITY_FILE — path to the restricted worker's read-only Ed25519KeyIdentity JSON file. Register only its public principal via set_sandbox_worker.
+- IGNITE_DEV_STRIPE_KEY and IGNITE_DEV_CONNECT_SECRET — test secret key and matching Connect endpoint signing secret.
+- IGNITE_DEV_ACCOUNTS — JSON object mapping verified synthetic club IDs to connected test account IDs.
+- IGNITE_DEV_RETURN_URL — fixed HTTPS DEV website URL ending in /business/preview.
+
+Run node dev-worker.mjs check. This checks provider readiness, disabled onboarding and worker queue access without issuing checkout sessions. It cannot validate the signing secret until an event arrives. Only after reviewing the synthetic queue run node dev-worker.mjs serve as a single instance. This immediately sweeps reservations and repeats every minute. Reverse proxy only POST /dev/connect over TLS to 127.0.0.1:8787 with rate limits, raw body forwarding, no request logging and a 256 KiB limit. No refund route is exposed. Stop the service and revoke the worker grant to suspend processing. Review outstanding sessions separately as stopping the worker does not cancel Stripe sessions.
