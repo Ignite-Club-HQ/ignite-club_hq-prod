@@ -27,6 +27,19 @@ type Summary =
    status: text;
    target: Target;
  };
+type Settlement = 
+ record {
+   account: text;
+   feeReturned: nat;
+   id: nat;
+   refunded: nat;
+   revision: nat;
+   session: text;
+   state: text;
+   updated: int;
+   url: text;
+   version: nat;
+ };
 type Role = 
  variant {
    manager;
@@ -78,6 +91,17 @@ type Listing =
    revision: nat;
    state: text;
  };
+type Journal = 
+ record {
+   fee: nat;
+   feeReturned: nat;
+   gross: nat;
+   id: nat;
+   refunded: nat;
+   revision: nat;
+   state: text;
+   updated: int;
+ };
 type Grant = 
  record {
    account: text;
@@ -104,10 +128,20 @@ type Change =
  };
 type Businesses = 
  service {
+   approve_test_refund: (id: nat, revision: nat, session: text) -> ();
+   begin_checkout: (id: nat, revision: nat, account: text) -> (Settlement);
+   bind_checkout: (id: nat, revision: nat, session: text, url: text) -> ();
    can_enter: () -> (bool);
+   checkout_status: (id: nat) ->
+    (record {
+       refunded: nat;
+       state: text;
+       url: text;
+     });
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
    configure: (live: bool, testers: vec principal) -> ();
+   expire_checkout: (id: nat, revision: nat, session: text) -> ();
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
    package_catalog: (club: text) -> (vec Listing);
@@ -117,6 +151,8 @@ type Businesses =
        items: vec Summary;
        token: text;
      });
+   reconcile_adjustment: (id: nat, version: nat, session: text, refunded:
+    nat, feeReturned: nat, disputed: bool) -> ();
    referral_report: (offset: nat) -> (vec Attribution);
    reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:
@@ -133,9 +169,12 @@ type Businesses =
    review_package: (id: nat, revision: nat, approve: bool) -> ();
    review_queue: () -> (vec Listing);
    sandbox_order: (id: nat) -> (Order);
+   sandbox_queue: () -> (vec nat);
    sandbox_receipt: (id: nat, ref: text, gross: nat, fee: nat) -> ();
+   sandbox_status: (id: nat) -> (Settlement);
    set_club_domains: (ids: vec principal) -> ();
    set_sandbox_worker: (worker: opt principal) -> ();
+   settlement_log: (offset: nat) -> (vec Journal);
    workspace: (id: text, revision: nat, action: Action) ->
     (record {
        account: text;
