@@ -19,6 +19,7 @@ export const workerIdl = ({ IDL: I }) => {
   });
   const order = I.Record({ listing, created: I.Int, reference: I.Opt(t) });
   return I.Service({
+    is_live: I.Func([], [I.Bool], ["query"]),
     sandbox_order: I.Func([n], [order], []),
     sandbox_status: I.Func([n], [status], []),
     sandbox_queue: I.Func([], [I.Vec(n)], []),
