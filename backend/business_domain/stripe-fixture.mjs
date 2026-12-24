@@ -51,6 +51,7 @@ export function fixture(actor, clock) {
   };
   const requests = [];
   const seller = {
+    metadata: { platform: "ignite", club_id: "old" },
     id: account,
     charges_enabled: true,
     payouts_enabled: true,
