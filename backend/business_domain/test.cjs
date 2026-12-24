@@ -164,6 +164,17 @@ const idlFactory = () =>
     ...referrals,
     ...packageMethods,
     review_package: I.Func([I.Nat, I.Nat, I.Bool], [], []),
+    checkout_status: I.Func(
+      [I.Nat],
+      [I.Record({ state: t, url: t, refunded: I.Nat })],
+      [],
+    ),
+    approve_test_refund: I.Func([I.Nat, I.Nat, t], [], []),
+    settlement_log: I.Func(
+      [I.Nat],
+      [I.Vec(I.Record({ state: t, refunded: I.Nat, feeReturned: I.Nat }))],
+      [],
+    ),
     set_sandbox_worker: I.Func([I.Opt(I.Principal)], [], []),
     sandbox_receipt: I.Func([I.Nat, t, I.Nat, I.Nat], [], []),
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
@@ -269,8 +280,63 @@ async function test() {
     await assert.rejects(
       act(verifier).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
     );
-    await act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n);
-    await act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n);
+    const { workerIdl } = await import("./worker-idl.mjs");
+    const { fixture } = await import("./stripe-fixture.mjs");
+    const signed = pic.createActor({
+      idlFactory: workerIdl,
+      canisterId: businessId,
+    });
+    signed.setIdentity(verifier);
+    const now = await pic.getTime();
+    const { worker, event, session, charge, requests } = fixture(signed, () =>
+      Number(now),
+    );
+    await auth.setAdmin(principal(manager));
+    await assert.rejects(worker.create(1n));
+    assert.equal(requests.length, 0);
+    await auth.setAdmin(principal(other));
+    assert.deepEqual(await worker.sweep(), []);
+    await assert.rejects(act(other).checkout_status(1n));
+    const open = await act(owner).checkout_status(1n);
+    assert.equal(open.state, "Open");
+    assert.equal(open.url, session.url);
+    await assert.rejects(worker.create(1n));
+    session.payment_status = "paid";
+    session.status = "complete";
+    await event();
+    await event();
+    assert.equal((await act(owner).checkout_status(1n)).state, "Paid");
+    await assert.rejects(worker.refundApproved(1n));
+    await assert.rejects(act(owner).approve_test_refund(1n, 4n, session.id));
+    charge.disputed = true;
+    await worker.reconcile(1n);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Disputed");
+    await assert.rejects(act(admin).approve_test_refund(1n, 4n, session.id));
+    charge.disputed = false;
+    await worker.reconcile(1n);
+    await act(admin).approve_test_refund(1n, 4n, session.id);
+    await worker.refundApproved(1n);
+    await event();
+    await assert.rejects(worker.refundApproved(1n));
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].body.refund_application_fee, true);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    const logs = await act(admin).settlement_log(0n);
+    assert.equal(logs.at(-1).refunded, 10005n);
+    assert.equal(logs.at(-1).feeReturned, 1001n);
+    await assert.rejects(act(owner).settlement_log(0n));
+    await act(other).club_package("old", 0n, 0n, {
+      create: { ...offer, title: "Second" },
+    });
+    await act(admin).review_package(2n, 1n, true);
+    await act(owner).reserve_package(2n, 2n, "1");
+    await pic.advanceTime(901000);
+    await pic.tick();
+    await signed.expire_checkout(2n, 2n, "");
+    assert.equal((await act(other).package_catalog("old"))[1].state, "Review");
+    console.log(
+      "Integrated checkout, signed replay, disputes, operator refund and expiry passed",
+    );
     assert.equal(
       (await act(owner).package_orders("1"))[0].reference[0],
       "cs_test_a",
@@ -351,6 +417,7 @@ async function test() {
       sender: principal(admin),
     });
     assert.equal(await act(owner).is_live(), false);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
     assert.equal((await change(owner, { list: null })).items.length, 3);
     assert.deepEqual(
       (await act(admin).referral_report(0n)).slice(0, 2),
