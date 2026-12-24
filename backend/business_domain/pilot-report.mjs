@@ -140,3 +140,21 @@ export async function pilotReport(
     sandbox,
   };
 }
+
+// Explicit projection keeps raw identifiers and free-form labels out of the UI.
+export async function pilotSnapshot(actor, options) {
+  const { referrals, sandbox, costPerActiveClubCents } = await pilotReport(
+    actor,
+    options,
+  );
+  return JSON.stringify(
+    {
+      format: "ignite-sandbox-v1",
+      generated: new Date().toISOString(),
+      referrals,
+      sandbox,
+      costPerActiveClubCents,
+    },
+    (_, value) => (typeof value === "bigint" ? value.toString() : value),
+  );
+}

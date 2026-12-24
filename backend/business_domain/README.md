@@ -85,3 +85,13 @@ Use an approved campaign code list. Unrecognised codes are grouped without displ
 Supply actual full-cohort AUD marketing, verification, labour and onboarding costs in cents. A$100 to acquire a business plus A$50 onboarding per club for two active clubs implies A$100 per active club. This is a hypothesis. The report covers the entire ledger, without automatic spend import, retention instrumentation or campaign validation. Run while writes are idle as pages do not share a snapshot.
 
 Sandbox totals use the last state per listing and revision. Paid fees exclude expired, refunded, disputed and review states. Returned amounts are cumulative per reservation. All figures are synthetic and exclude tax, processing charges and operating costs. Do not book them as revenue.
+
+### Existing Sponsor Analytics page
+
+Enable VITE_SPONSOR_PILOT_REPORT=true only for an internal ICP app build. The app administrator can open the Sponsorship pilot section at /admin/sponsor-analytics. To generate the aggregate JSON on the trusted machine, import pilotSnapshot from pilot-report.mjs and save its returned string with the same actor and options as pilotReport. For example, using node:fs/promises:
+
+```js
+await writeFile("pilot.json", await pilotSnapshot(actor, options), {mode: 0o600, flag: "wx"})
+```
+
+Transfer this aggregate file only to authorised operators. The panel reads the selected file in memory and never asks for signing keys. It excludes campaign labels and organisation identifiers. It is a manually supplied snapshot with no authenticity guarantee. The app's existing live sponsor engagement filters do not apply.

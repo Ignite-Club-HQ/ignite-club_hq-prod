@@ -1,3 +1,4 @@
+import { PilotReport } from "../components/reports/PilotReport";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { isFeatureRoutedToIcp } from "@/live/loadBackendRouting";
 import { useState } from "react";
@@ -202,6 +203,7 @@ function IcpSponsorAnalyticsPage() {
           </p>
         </div>
       </div>
+      {import.meta.env.VITE_SPONSOR_PILOT_REPORT === "true" && <PilotReport />}
 
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">Club:</span>

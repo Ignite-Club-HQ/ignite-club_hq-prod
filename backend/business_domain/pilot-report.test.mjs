@@ -61,3 +61,15 @@ test("missing activation evidence cannot imply active clubs or zero CAC", async 
   );
   await assert.rejects(pilotReport(actor, { totalCostCents: -1n }));
 });
+test("snapshot serialises AUD cents and leaves identifiers and campaign labels behind", async () => {
+  const { pilotSnapshot } = await import("./pilot-report.mjs");
+  const json = await pilotSnapshot(actor, {
+    campaigns: ["pilot"],
+    activeClubs: ["club-private"],
+  });
+  const snapshot = JSON.parse(json);
+  assert.equal(snapshot.format, "ignite-sandbox-v1");
+  assert.equal(snapshot.sandbox.paidFeeCents, "10000");
+  assert.equal(snapshot.referrals.active, 1);
+  assert.doesNotMatch(json, /private|untrusted|another|pilot/);
+});
