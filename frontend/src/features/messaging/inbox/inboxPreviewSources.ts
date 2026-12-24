@@ -208,8 +208,8 @@ function readInboxRoleGrants(ctx: FeatureBackendContext, clubId?: string) {
   if (pending) return pending;
   const read = timeChatOperation(clubId ? "inbox_selected_club_grants" : "inbox_all_clubs_grants", "icp", () =>
     clubId ? readMembershipInScope(ctx, { clubId }, async scoped =>
-      (await getLiveMyRoleGrants(scoped)).filter(grant => inboxGrantClub(grant) === clubId))
-      : getLiveMyRoleGrants(ctx));
+      (await getLiveMyRoleGrants(scoped, { overlapBaseRead: true })).filter(grant => inboxGrantClub(grant) === clubId))
+      : getLiveMyRoleGrants(ctx, { overlapBaseRead: true }));
   const active = read.finally(() => byScope.delete(key));
   byScope.set(key, active);
   return active;
