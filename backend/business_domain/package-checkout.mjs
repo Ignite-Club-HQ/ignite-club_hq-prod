@@ -1,3 +1,4 @@
+import { requireSeller } from "./connect-accounts.mjs";
 // Server-only, Stripe test mode. Configure a dedicated Connect webhook endpoint.
 // The authenticated worker pulls canister orders. No browser supplies an amount,
 // destination, order owner, webhook result or refund instruction.
@@ -57,14 +58,7 @@ export function sandboxPayments({
     if (elapsed >= 7200 || account !== accountFor(l.club))
       throw Error("Operator reconciliation required");
     const seller = await stripe.accounts.retrieve(account);
-    if (
-      seller.id !== account ||
-      !seller.details_submitted ||
-      !seller.charges_enabled ||
-      !seller.payouts_enabled ||
-      seller.capabilities?.card_payments !== "active"
-    )
-      throw Error("Connected account not ready");
+    requireSeller(seller, account, l.club);
     await actor.begin_checkout(id, l.revision, account);
     const session = await stripe.checkout.sessions.create(
       {
