@@ -1,3 +1,5 @@
+import { inboxTraceEnabled, logInboxTrace } from "@/lib/chatOpenTrace";
+import { strictIcpActive } from "@/live/strictIcpTransport";
 import { getInboxAvailability, getNativeInboxPresentation, hasInboxDisplayName, selectProgressiveInboxRows } from "@/features/messaging/inbox/inboxAvailability";
 import { useStickyList } from "@/hooks/useStickyList";
 import { useNativeInboxRestore } from "@/features/messaging/inbox/useNativeInboxRestore";
@@ -172,7 +174,7 @@ function inboxAuthorizationSnapshot(refs: {
 }
 
 export default function MessagesPage() {
-  const { user, initialized, refreshUnreadCount } = useAuth();
+  const { user, initialized, refreshUnreadCount, sessionRestoration } = useAuth();
   const useIcpLab = isFeatureRoutedToIcp("messaging");
   const { isOnline } = useOnlineStatus();
   usePageTitle("Messages");
@@ -192,18 +194,21 @@ export default function MessagesPage() {
   const typeFilter = normalizeInboxTypeFilter(typeFilterRaw);
   const [showAllOps, setShowAllOps] = useState(false);
   const [showClubFilterDrawer, setShowClubFilterDrawer] = useState(false);
-  const { activeClubFilter, activeClubTeamIds, isThemeReady } = useClubTheme();
+  const { activeClubFilter, activeClubTeamIds, isThemeReady, isIcpClubScopeReady } = useClubTheme();
 
   // Effective club filter: use theme filter if active, otherwise use local filter
   const effectiveClubFilter = activeClubFilter || (localClubFilter !== "all" ? localClubFilter : null);
-  const inboxQueryScopeReady = !useIcpLab || !!effectiveClubFilter || isThemeReady;
+  // In secure mode the theme provider applies the selected scope in a layout
+  // effect for this account. Inbox reads do not need the later branding work.
+  const inboxAccountReady = !!user?.id && (useIcpLab && strictIcpActive()
+    ? sessionRestoration === "authenticated" && isIcpClubScopeReady
+    : initialized && (!useIcpLab || !!effectiveClubFilter || isThemeReady));
   const deferredInboxWork: DeferInboxWork | undefined = user?.id && useIcpLab
     ? (kind, work) => deferInboxWork(user.id, kind, work, effectiveClubFilter)
     : undefined;
   const inboxQueries = inboxSourceQueries(queryClient, user?.id, useIcpLab, deferredInboxWork, effectiveClubFilter);
   const scopedIcpInbox = inboxQueries.clubs.queryKey.length === 3;
   const { data: partialInbox } = useQuery(inboxPartialQuery(user?.id, scopedIcpInbox ? effectiveClubFilter : null));
-  const inboxAccountReady = !!user?.id && initialized && inboxQueryScopeReady;
   const sharedInboxScope = JSON.stringify([user?.id, scopedIcpInbox ? effectiveClubFilter : null]);
   const hasLocalFilter = !activeClubFilter && localClubFilter !== "all";
   const readingPosition = useReadingPosition(useIcpLab, JSON.stringify([user?.id, effectiveClubFilter, searchQuery, typeFilter]));
@@ -300,7 +305,7 @@ export default function MessagesPage() {
   const adminInboxQuery = inboxClubAdminQuery(user?.id, effectiveClubFilter, useIcpLab, queryClient);
   const { data: fetchedClubAdminConversations, isFetched: clubAdminFetched, isFetching: clubAdminFetching, isError: clubAdminError } = useQuery({
     ...adminInboxQuery,
-    enabled: !!user && initialized && inboxQueryScopeReady,
+    enabled: inboxAccountReady,
     refetchInterval: 30_000,
     refetchOnMount: useIcpLab ? true : "always",
   });
@@ -432,7 +437,7 @@ export default function MessagesPage() {
   const { data: fetchedMemberClubsWithMessages, isLoading: memberClubsLoading, isFetched: memberClubsFetched, isFetching: memberClubsFetching, isError: memberClubsError } = useQuery({
     ...inboxQueries.clubs,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized && inboxQueryScopeReady,
+    enabled: inboxAccountReady,
     // Warm revisits render instantly from cache; realtime + 30s poll keep
     // previews fresh. Forcing refetch on every mount/focus caused 10-25s
     // freezes when returning to /messages because the N+1 cascade refired.
@@ -500,7 +505,7 @@ export default function MessagesPage() {
   const { data: fetchedTeamsWithMessages, isLoading: teamsLoading, isFetched: teamsFetched, isFetching: teamsFetching, isError: teamsError } = useQuery({
     ...inboxQueries.teams,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized && inboxQueryScopeReady,
+    enabled: inboxAccountReady,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     gcTime: 10 * 60 * 1000,
@@ -552,10 +557,10 @@ export default function MessagesPage() {
   });
 
   // Fetch chat groups with their latest messages in a single query
-  const { data: chatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
+  const { data: fetchedChatGroupsWithMessages, isLoading: chatGroupsLoading, isFetched: chatGroupsFetched, isFetching: chatGroupsFetching, isError: chatGroupsError } = useQuery({
     ...inboxQueries.groups,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized && inboxQueryScopeReady,
+    enabled: inboxAccountReady,
     // Matches the sibling inbox queries. The 25s REST GET timeout in
     // `supabaseAuthRetry.ts` otherwise surfaces transient RLS-heavy timeouts
     // as hard errors after a single attempt.
@@ -568,7 +573,9 @@ export default function MessagesPage() {
     placeholderData: useIcpLab ? undefined : (prev) => prev,
   });
   
-  // Extract groups and latest messages from combined query
+  const livePartialGroups = useIcpLab && !fetchedChatGroupsWithMessages && chatGroupsFetching && !chatGroupsError
+    ? partialInbox?.groups : undefined;
+  const chatGroupsWithMessages = fetchedChatGroupsWithMessages ?? livePartialGroups;
   const chatGroups = chatGroupsWithMessages?.groups ?? [];
   // Monotonic reconciliation: an older/empty authoritative response that
   // started before a Realtime event must not erase the newer preview.
@@ -643,7 +650,7 @@ export default function MessagesPage() {
     isFetchedAfterMount: dmFetchedAfterMount, isPlaceholderData: dmPlaceholder, isError: dmError } = useQuery({
     ...inboxQueries.dms,
     refetchOnReconnect: "always",
-    enabled: !!user && initialized && inboxQueryScopeReady,
+    enabled: inboxAccountReady,
     initialDataUpdatedAt: 0,
     refetchInterval: jitteredInboxInterval,
     placeholderData: () => {
@@ -739,7 +746,7 @@ export default function MessagesPage() {
   // Cache fresh data when it arrives
   useEffect(() => {
     if (!user?.id || scopedIcpInbox) return;
-    if (useIcpLab && (!inboxAccountReady || !fetchedTeamsWithMessages || !fetchedMemberClubsWithMessages || !chatGroupsWithMessages || teamsError || memberClubsError || chatGroupsError)) return;
+    if (useIcpLab && (!inboxAccountReady || !fetchedTeamsWithMessages || !fetchedMemberClubsWithMessages || !fetchedChatGroupsWithMessages || teamsError || memberClubsError || chatGroupsError)) return;
     
     const hasData = teams || memberClubs || adminClubs || chatGroups?.length || latestBroadcast;
     if (!hasData) return;
@@ -770,7 +777,7 @@ export default function MessagesPage() {
       latestClubMessages: toLatest(latestClubMessages),
       latestGroupMessages: toLatest(latestGroupMessages),
     });
-  }, [user?.id, scopedIcpInbox, useIcpLab, inboxAccountReady, fetchedTeamsWithMessages, fetchedMemberClubsWithMessages, chatGroupsWithMessages, teamsError, memberClubsError, chatGroupsError, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
+  }, [user?.id, scopedIcpInbox, useIcpLab, inboxAccountReady, fetchedTeamsWithMessages, fetchedMemberClubsWithMessages, fetchedChatGroupsWithMessages, teamsError, memberClubsError, chatGroupsError, teams, memberClubs, adminClubs, chatGroups, latestBroadcast, latestTeamMessages, latestClubMessages, latestGroupMessages]);
 
   // Persist the DM list so the DMs tab shows instantly on the next visit.
   // Decrypted encrypted-DM text stays memory-only and is re-patched on load.
@@ -1518,7 +1525,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // Full settlement is still required for authoritative snapshots, not for first paint.
   const coherentIcpInbox = useIcpLab;
   const nativeIcpInbox = coherentIcpInbox && isNativeRuntime();
-  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, !!user?.id && initialized && inboxQueryScopeReady, [
+  const icpInboxBlocked = shouldBlockIcpInboxReveal(isOnline, inboxAccountReady, [
     teamsFetched && !teamsError,
     memberClubsFetched && !memberClubsError,
     chatGroupsFetched && !chatGroupsError,
@@ -1533,7 +1540,11 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     { id: "admin", label: "Club admin chats", ready: clubAdminFetched && !clubAdminError, fetching: clubAdminFetching, failed: clubAdminError, key: adminInboxQuery.queryKey },
   ];
   const readyInboxSourcesKey = inboxSources.filter(source => source.ready).map(source => source.id).join(",");
-  const readyInboxSourceIds = useMemo(() => new Set(readyInboxSourcesKey.split(",").filter(Boolean)), [readyInboxSourcesKey]);
+  const readyInboxSourceIds = useMemo(() => {
+    const ids = new Set(readyInboxSourcesKey.split(",").filter(Boolean));
+    if (livePartialGroups?.groups.length) ids.add("groups");
+    return ids;
+  }, [readyInboxSourcesKey, livePartialGroups]);
   const pendingInboxSources = inboxSources.filter(source => !source.ready && (!source.failed || source.fetching));
   const failedInboxSources = inboxSources.filter(source => source.failed && !source.fetching);
   const inboxSourcesComplete = inboxAccountReady && inboxSources.every(source => source.ready);
@@ -1595,11 +1606,14 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     ? isOnline && !inboxSourcesComplete
     : isOnline && !hasRevealedStableInboxRef.current && initialRevealBlocked;
 
+  const inboxMaintenanceReady = pendingInboxSources.length === 0;
   useEffect(() => {
-    if (isInboxVisible && useIcpLab && inboxAccountReady && user?.id && pendingInboxSources.length === 0) {
-      return activateInboxWork(user.id, effectiveClubFilter);
+    // Open each authorised preview as it arrives while slow sources are
+    // still loading. Chat maintenance remains off the first-paint path.
+    if (isInboxVisible && useIcpLab && inboxAccountReady && user?.id) {
+      return activateInboxWork(user.id, effectiveClubFilter, inboxMaintenanceReady);
     }
-  }, [inboxAccountReady, isInboxVisible, useIcpLab, user?.id, pendingInboxSources.length, effectiveClubFilter]);
+  }, [inboxAccountReady, isInboxVisible, useIcpLab, user?.id, inboxMaintenanceReady, effectiveClubFilter]);
 
   // Finish the complete inbox before warming unopened transcripts.
   useEffect(() => {
@@ -1652,7 +1666,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     isError: memberClubsError,
     resetKey: sharedInboxScope,
   });
-  const stickyChatGroups = useStickyList<any>(chatGroups, {
+  const stickyChatGroups = useStickyList<any>(useIcpLab ? fetchedChatGroupsWithMessages?.groups ?? [] : chatGroups, {
     isFetching: chatGroupsFetching,
     isFetched: chatGroupsFetched,
     isError: chatGroupsError,
@@ -1672,7 +1686,7 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   // kept soft-deleted/purged club chats visible forever after the server
   // correctly returned no rows. Offline, an empty/failed result carries no
   // authority, so cached rows stay visible.
-  const allChatGroups = (stickyChatGroups?.length ? stickyChatGroups : ((!isOnline || !chatGroupsFetched) ? (cachedData?.chatGroups as any) : null)) ?? stickyChatGroups ?? (cachedData?.chatGroups as any) ?? [];
+  const allChatGroups = livePartialGroups?.groups ?? (stickyChatGroups?.length ? stickyChatGroups : ((!isOnline || !chatGroupsFetched) ? (cachedData?.chatGroups as any) : null)) ?? stickyChatGroups ?? (cachedData?.chatGroups as any) ?? [];
 
 
   
@@ -1976,9 +1990,9 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
   ]), [queryClient, user?.id]);
   const snapshot = useNativeInboxRestore({
     account: user?.id, filter: effectiveClubFilter,
-    enabled: coherentIcpInbox && initialized && isOnline && !query,
+    enabled: coherentIcpInbox && inboxAccountReady && isOnline && !query,
     awaitingFresh: waitingForFullInbox,
-    authoritative: authoritativeInbox && isThemeReady && !inboxSourceError && !clubAdminFetching,
+    authoritative: authoritativeInbox && inboxAccountReady && !inboxSourceError && !clubAdminFetching,
     rows: snapshotRows,
     complete: true,
     sourceError: inboxSourceError,
@@ -2057,10 +2071,33 @@ queryClient.setQueryData(["dm-conversations", user.id], (old: any[] | undefined)
     }
   }, [mailbox, outgoingDms, settledInbox]);
 
+  const firstChat = unifiedConversations.find(row => row.type !== "broadcast" && !row.isLocked);
+  const firstPreview = unifiedConversations.find(row => row.type !== "broadcast" && !row.isLocked &&
+    (row.lastMessage?.text.trim() || row.lastMessage?.image_url));
+  const inboxTraceRef = useRef<{ scope: string; stages: Set<string> }>();
+  useEffect(() => {
+    if (!inboxTraceEnabled()) return;
+    if (inboxTraceRef.current?.scope !== sharedInboxScope) {
+      inboxTraceRef.current = { scope: sharedInboxScope, stages: new Set() };
+    }
+    const { stages } = inboxTraceRef.current;
+    const view = scopedIcpInbox ? "selected club" : "All Clubs";
+    const record = (stage: string, detail: string = "") => {
+      if (stages.has(stage)) return;
+      stages.add(stage);
+      logInboxTrace(stage, Date.now(), { view, detail });
+    };
+    record("messages_screen");
+    if (inboxAccountReady) record("inbox_account_ready");
+    if (firstChat) record("first_named_conversation", restoredInbox ? "saved" : firstChat.type);
+    if (firstPreview) record("first_message_preview", restoredInbox ? "saved" : firstPreview.type);
+    if (inboxSourcesComplete) record("inbox_sources_complete");
+  }, [sharedInboxScope, scopedIcpInbox, inboxAccountReady, firstChat, firstPreview, restoredInbox, inboxSourcesComplete]);
+
   useInboxOpenLatency({
     userId: user?.id,
     hasCachedData: !!cachedData || !!restoredInbox,
-    hasRows: !showSkeletonLoading && unifiedConversations.length > 0,
+    hasRows: !showSkeletonLoading && !!firstChat,
     sourceQueriesFetched: coherentIcpInbox ? inboxSourcesComplete : !showSkeletonLoading && teamsFetched && memberClubsFetched && chatGroupsFetched && dmFetched && latestBroadcastFetched,
     inboxOpenStartTs: inboxOpenStartRef.current,
     inboxMountTs: inboxMountTsRef.current,

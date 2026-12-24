@@ -22,11 +22,11 @@ export function IcpInboxPrefetcher() {
   const account = auth?.user?.id;
   const { isOnline } = useOnlineStatus();
   const { pathname } = useLocation();
-  const { activeClubFilter } = useClubTheme();
+  const { activeClubFilter, isIcpClubScopeReady } = useClubTheme();
   const queryClient = useQueryClient();
   const canWarm = isOnline && (["/", "/messages", "/events", "/schedule", "/media"].includes(pathname)) &&
     strictIcpActive() && isFeatureRoutedToIcp("messaging");
-  const ready = canWarm && !!account && auth?.sessionRestoration === "authenticated";
+  const ready = canWarm && !!account && isIcpClubScopeReady && auth?.sessionRestoration === "authenticated";
   const restoring = canWarm && auth?.sessionRestoration === "restoring";
 
   const started = useRef<{ account: string; scope?: string | null; dmWarmStarted?: boolean }>();

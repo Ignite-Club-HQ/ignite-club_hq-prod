@@ -77,7 +77,7 @@ describe("ICP inbox sign-in prefetch", () => {
     await Promise.all([client.fetchQuery(selected.teams), client.fetchQuery(selected.clubs), client.fetchQuery(selected.groups)]);
     expect(mocks.teams).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a", expect.any(Function));
     expect(mocks.clubs).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", true, expect.any(Function), "club-a", expect.any(Function));
-    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a", expect.any(Function));
+    expect(mocks.groups).toHaveBeenCalledExactlyOnceWith(expect.anything(), "account-a", expect.any(Function), "club-a", expect.any(Function), expect.any(Function));
     expect(client.getQueryData(all.teams.queryKey)).toBeUndefined();
     expect(selected.dms.queryKey).toEqual(["dm-conversations", "account-a", "club-a"]);
     expect(client.getQueryData(all.dms.queryKey)).toBeUndefined();
@@ -105,6 +105,13 @@ describe("ICP inbox sign-in prefetch", () => {
     await prefetchIcpInbox(client, "account-a", null);
     expect(unlock).not.toHaveBeenCalled();
     expect(upkeep).not.toHaveBeenCalled();
+    const leavePreview = activateInboxWork("account-a", null, false);
+    expect(unlock).toHaveBeenCalledOnce();
+    expect(upkeep).not.toHaveBeenCalled();
+    const nextPreview = vi.fn();
+    deferInboxWork("account-a", "team_preview", nextPreview);
+    expect(nextPreview).toHaveBeenCalledOnce();
+    leavePreview();
     const leave = activateInboxWork("account-a");
     expect(unlock).toHaveBeenCalledOnce();
     expect(upkeep).toHaveBeenCalledOnce();

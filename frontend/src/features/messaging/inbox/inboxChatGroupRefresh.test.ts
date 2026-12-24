@@ -99,16 +99,23 @@ describe("ICP inbox directory refresh", () => {
     expect(complete).toHaveBeenCalledOnce();
   });
 
-  it("starts fallback previews before another club’s group bundle has finished", async () => {
+  it("publishes a ready club with its real name and preview while another club is still loading", async () => {
     mocks.roles.mockResolvedValue([{ role: "player", club: ["riverdogs"] }, { role: "player", club: ["slow"] }]);
     let finishSlow!: (rows: unknown[]) => void;
     mocks.groupInbox.mockImplementation(async (_ctx, clubId) => clubId === "slow"
       ? new Promise(resolve => { finishSlow = resolve; }) : null);
     mocks.clubs.mockResolvedValue({ values: [{ id: "riverdogs", name: "Riverdogs" }, { id: "slow", name: "Slow club" }] });
+    mocks.latest.mockResolvedValue({
+      message: { body: "See you at training", created_at_ms: 1000n, attachment: [] },
+    });
     const completed = vi.fn();
-    const pending = fetchChatGroupsWithMessages(client, "paul").then(completed);
+    const publish = vi.fn();
+    const pending = fetchChatGroupsWithMessages(client, "paul", undefined, undefined, undefined, publish).then(completed);
     try {
-      await vi.waitFor(() => expect(mocks.latest).toHaveBeenCalledWith(expect.anything(), "chat-1"));
+      await vi.waitFor(() => expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+        groups: [expect.objectContaining({ id: "chat-1", name: "U10 friends", club_id: "riverdogs" })],
+        latestMessages: { "chat-1": expect.objectContaining({ text: "See you at training" }) },
+      })));
       expect(completed).not.toHaveBeenCalled();
     } finally {
       finishSlow?.([]);

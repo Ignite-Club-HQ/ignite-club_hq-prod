@@ -6227,11 +6227,17 @@ persistent actor class Main(governorInit : Principal) = this {
     } catch (_) { false }
   };
 
-  func latestInboxPreviewRows(caller : Principal, conversation_ids : [Text]) : async* {
+  func latestInboxPreviewRows(caller : Principal, conversation_ids : [Text], directoryClub : ?Text) : async* {
     #Ok : [(Text, ?Types.Message)]; #Err : Text
   } {
     let authority = clubDomainCanister;
     let encryption = threadEncryptionEnabled;
+    // Ordinary group directory reads overlap the club proof with the
+    // per-thread proofs. Staff repairs check authority before their writes.
+    let directoryAccess = switch (directoryClub) {
+      case (?club) ?(async { await* requireChatClubMembers(caller, [club]) });
+      case null null;
+    };
     let requested = Map.empty<Text, Bool>();
     let checks = List.empty<(Types.Conversation, Text, async Bool)>();
     for (id in conversation_ids.values()) {
@@ -6252,6 +6258,8 @@ persistent actor class Main(governorInit : Principal) = this {
     for ((thread, kind, result) in List.values(checks)) {
       if (try { await result } catch (_) { false }) List.add(approved, (thread, kind))
     };
+    // Read payloads only after the directory and individual thread proofs settle.
+    switch (directoryAccess) { case (?check) { await check }; case null {} };
     if (removalReceiver.denied(caller) or authority != clubDomainCanister or encryption != threadEncryptionEnabled)
       return #Err("Inbox preview authorization changed");
     let rows = List.empty<(Text, ?Types.Message)>();
@@ -6302,7 +6310,7 @@ persistent actor class Main(governorInit : Principal) = this {
       if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
       try {
         await admitAccount(caller);
-        await* latestInboxPreviewRows(caller, conversation_ids)
+        await* latestInboxPreviewRows(caller, conversation_ids, null)
       } finally { removalReceiver.leave(caller) }
     } finally { privateNameWriterGate.leave(lease) }
   };
@@ -6318,7 +6326,7 @@ persistent actor class Main(governorInit : Principal) = this {
       try {
         await admitAccount(caller);
         let ids = scopes.map(func((id, _, _)) = id);
-        switch (await* latestInboxPreviewRows(caller, ids)) {
+        switch (await* latestInboxPreviewRows(caller, ids, null)) {
           case (#Err(reason)) { #Err(reason) };
           case (#Ok(previews)) {
             let versions = List.empty<(Text, ?{ id : Text; sequence : Nat64; edited_at_ms : ?Nat64 })>();
@@ -6349,8 +6357,8 @@ persistent actor class Main(governorInit : Principal) = this {
       if (not removalReceiver.enter(caller)) return #Err("Account removal fenced or operation capacity reached");
       try {
         await admitAccount(caller);
-        await* requireChatClubMembers(caller, [club_id]);
         if (repair_staff == ?true) {
+          await* requireChatClubMembers(caller, [club_id]);
           let staff = conversations.filter(func c = c.club_id == club_id and boundStaffKey(c) != null);
           await* repairManagedChatMembers(caller, club_id, null, staff);
         };
@@ -6366,11 +6374,18 @@ persistent actor class Main(governorInit : Principal) = this {
           groups.toArray()
         };
         let groups = memberGroups();
-        if (groups.size() > 20) return #Ok(null);
+        if (groups.size() > 20) {
+          if (repair_staff != ?true) await* requireChatClubMembers(caller, [club_id]);
+          return #Ok(null);
+        };
         let ids = groups.map(func(group) = group.conversation_id);
-        switch (await* latestInboxPreviewRows(caller, ids)) {
+        let configured = clubDomainCanister;
+        let directoryClub = if (repair_staff == ?true) null else ?club_id;
+        switch (await* latestInboxPreviewRows(caller, ids, directoryClub)) {
           case (#Err(reason)) { #Err(reason) };
           case (#Ok(previews)) {
+            if (configured != clubDomainCanister or removalReceiver.denied(caller) or isFenced(club_id))
+              return #Err("Group inbox authorization changed");
             let current = memberGroups();
             // Use the established path if the audience changed or if any
             // group could not produce a separately authorized preview row.

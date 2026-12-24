@@ -75,8 +75,8 @@ export async function listLiveMembershipClubs(ctx: FeatureBackendContext) {
  * query) — used for admin / Pro-feature / pitch-board access checks that
  * previously relied on Supabase `user_roles` rows keyed by the II principal.
  */
-export async function getLiveMyRoleGrants(ctx: FeatureBackendContext) {
-  return fetchMyRoleGrantsEverywhere(ctx);
+export async function getLiveMyRoleGrants(ctx: FeatureBackendContext, options?: { overlapBaseRead?: boolean }) {
+  return fetchMyRoleGrantsEverywhere(ctx, options);
 }
 
 /** The caller's club_domain identity view (account id + roles). */

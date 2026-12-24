@@ -119,6 +119,7 @@ interface ClubThemeContextType {
   isLoading: boolean;
   isThemeReady: boolean; // True when theme loading from DB is complete
   // Club filter helpers - when a theme is active, content is filtered to that club
+  isIcpClubScopeReady: boolean; // Account-local selection is applied independently of branding
   activeClubFilter: string | null; // Same as activeClubTheme - for semantic clarity
   activeClubTeamIds: string[]; // Team IDs belonging to the active club (for filtering)
 }
@@ -131,6 +132,7 @@ const ClubThemeContext = createContext<ClubThemeContextType>({
   setActiveClubTheme: () => {},
   isLoading: false,
   isThemeReady: false,
+  isIcpClubScopeReady: false,
   activeClubFilter: null,
   activeClubTeamIds: [],
 });
@@ -1357,6 +1359,7 @@ export function ClubThemeProvider({ children }: { children: ReactNode }) {
       setActiveClubTheme,
       isLoading,
       isThemeReady: themeIsReady,
+      isIcpClubScopeReady: isIcp && !!user?.id && lastUserId === user.id,
       activeClubFilter: activeClubTheme,
       activeClubTeamIds,
     }}>
