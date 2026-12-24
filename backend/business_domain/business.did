@@ -46,6 +46,38 @@ type Profile =
    region: text;
    website: text;
  };
+type PackageAction = 
+ variant {
+   create: Offer;
+   edit: Offer;
+   withdraw;
+ };
+type Order = 
+ record {
+   business: text;
+   created: int;
+   listing: Listing;
+   reference: opt text;
+ };
+type Offer = 
+ record {
+   benefits: text;
+   days: nat;
+   gross: nat;
+   region: text;
+   sport: text;
+   title: text;
+ };
+type Listing = 
+ record {
+   club: text;
+   fee: nat;
+   id: nat;
+   name: text;
+   offer: Offer;
+   revision: nat;
+   state: text;
+ };
 type Grant = 
  record {
    account: text;
@@ -73,15 +105,20 @@ type Change =
 type Businesses = 
  service {
    can_enter: () -> (bool);
+   club_package: (club: text, id: nat, revision: nat, action:
+    PackageAction) -> (Listing);
    configure: (live: bool, testers: vec principal) -> ();
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
+   package_catalog: (club: text) -> (vec Listing);
+   package_orders: (business: text) -> (vec Order);
    portfolio: (business: text, key: nat, revision: nat, change: Change) ->
     (record {
        items: vec Summary;
        token: text;
      });
    referral_report: (offset: nat) -> (vec Attribution);
+   reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:
     variant {
       accept: text;
@@ -93,7 +130,12 @@ type Businesses =
              name: text;
              sponsor: text;
            });
+   review_package: (id: nat, revision: nat, approve: bool) -> ();
+   review_queue: () -> (vec Listing);
+   sandbox_order: (id: nat) -> (Order);
+   sandbox_receipt: (id: nat, ref: text, gross: nat, fee: nat) -> ();
    set_club_domains: (ids: vec principal) -> ();
+   set_sandbox_worker: (worker: opt principal) -> ();
    workspace: (id: text, revision: nat, action: Action) ->
     (record {
        account: text;
