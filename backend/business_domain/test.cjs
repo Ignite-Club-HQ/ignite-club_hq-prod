@@ -126,9 +126,46 @@ const referrals = {
     [],
   ),
 };
+const offer = I.Record({
+  title: t,
+  benefits: t,
+  region: t,
+  sport: t,
+  days: I.Nat,
+  gross: I.Nat,
+});
+const listing = I.Record({
+  id: I.Nat,
+  revision: I.Nat,
+  club: t,
+  name: t,
+  offer,
+  fee: I.Nat,
+  state: t,
+});
+const order = I.Record({
+  listing,
+  business: t,
+  created: I.Int,
+  reference: I.Opt(t),
+});
+const packageMethods = {
+  club_package: I.Func(
+    [t, I.Nat, I.Nat, I.Variant({ create: offer, edit: offer, withdraw: n })],
+    [listing],
+    [],
+  ),
+  package_catalog: I.Func([t], [I.Vec(listing)], []),
+  reserve_package: I.Func([I.Nat, I.Nat, t], [order], []),
+  package_orders: I.Func([t], [I.Vec(order)], []),
+};
 const idlFactory = () =>
   I.Service({
     ...referrals,
+    ...packageMethods,
+    review_package: I.Func([I.Nat, I.Nat, I.Bool], [], []),
+    set_sandbox_worker: I.Func([I.Opt(I.Principal)], [], []),
+    sandbox_receipt: I.Func([I.Nat, t, I.Nat, I.Nat], [], []),
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
     issue_code: I.Func([t, t], [t], []),
     can_enter: I.Func([], [I.Bool], []),
@@ -197,6 +234,50 @@ async function test() {
     await assert.rejects(run(owner, { verify: code }, 3));
     await act(admin).set_club_domains([canisterId]);
     await auth.setAdmin(principal(other));
+    const offer = {
+      title: "Community day",
+      benefits: "Adult newsletter",
+      sport: "Football",
+      region: "WA",
+      gross: 10005n,
+      days: 30n,
+    };
+    await assert.rejects(
+      act(owner).club_package("old", 0n, 0n, { create: offer }),
+    );
+    const draft = await act(other).club_package("old", 0n, 0n, {
+      create: offer,
+    });
+    assert.equal(draft.fee, 1001n);
+    assert.deepEqual(await act(owner).package_catalog(""), []);
+    await assert.rejects(act(other).review_package(1n, 1n, true));
+    await act(admin).review_package(1n, 1n, true);
+    await act(other).club_package("old", 1n, 2n, { edit: offer });
+    await assert.rejects(act(owner).reserve_package(1n, 2n, "1"));
+    await act(admin).review_package(1n, 3n, true);
+    assert.equal((await act(owner).package_catalog(""))[0].state, "Available");
+    await assert.rejects(act(other).reserve_package(1n, 4n, "1"));
+    await act(owner).reserve_package(1n, 4n, "1");
+    await assert.rejects(act(owner).reserve_package(1n, 4n, "1"));
+    await assert.rejects(
+      act(owner).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n),
+    );
+    await act(admin).set_sandbox_worker([principal(verifier)]);
+    await assert.rejects(
+      act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
+    );
+    await assert.rejects(
+      act(verifier).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
+    );
+    await act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n);
+    await act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n);
+    assert.equal(
+      (await act(owner).package_orders("1"))[0].reference[0],
+      "cs_test_a",
+    );
+    console.log(
+      "Package review, immutable pricing, fee rounding, reservation and test receipts passed",
+    );
     const target = {
       name: "Club",
       sport: "Football",
