@@ -1,4 +1,4 @@
-name: Prepare marketplace worker identity
+name: "[PROD] Prepare marketplace worker identity"
 on:
   workflow_dispatch:
     inputs:
