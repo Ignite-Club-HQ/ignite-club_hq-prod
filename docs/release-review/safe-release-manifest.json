@@ -457,8 +457,8 @@
     {
       "file": "20261225030533_ignite_marketplace_jobs.sql",
       "sha256": "fae9b4405e775fdfcfe620e21ae9f4ae860199d96f60216b39b6a872c0d0a92f",
-      "disposition": "hold",
-      "reason": "Private marketplace ticket infrastructure. Hold for Dev rehearsal and production release review. No keys or schedules in this migration."
+      "disposition": "candidate",
+      "reason": "Dedicated marketplace promotion requested after app Dev verification. Private ticket infrastructure only, with no schedule, secrets, data copy or activation."
     }
   ]
 }

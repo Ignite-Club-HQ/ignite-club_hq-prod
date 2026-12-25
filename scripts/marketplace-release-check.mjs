@@ -1,0 +1,25 @@
+// Offline plan only. The caller supplies a fresh complete app PROD version list.
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { planSafeStaging,readSafeInputs } from './supabase-safe-staging.mjs';
+import { planSafeApply } from './supabase-safe-apply.mjs';
+import './marketplace-package.mjs';
+const json = file => JSON.parse(readFileSync(file,'utf8'));
+const ledger=json(process.argv[2]);
+assert.ok(ledger.length>0);
+const {files,manifest}=readSafeInputs(process.cwd());
+const staged=planSafeStaging(manifest,files,json('scripts/auth-release-policy.json'),ledger);
+const approval=json('docs/release-review/marketplace-release.json');
+assert.equal(approval.migrations.length,1);
+const [{file,sha256}]=approval.migrations;
+assert.match(file,/^\d{14}_ignite_marketplace_jobs\.sql$/);
+assert.equal(sha256,'fae9b4405e775fdfcfe620e21ae9f4ae860199d96f60216b39b6a872c0d0a92f');
+assert.ok(manifest.sources.some(x=>x.file===file && x.disposition==='candidate'));
+const candidates = Object.fromEntries(staged.candidates.map(x=>[x.file,files[x.file]]));
+candidates[file]=files[file];
+const parsed=spawnSync('python3',['scripts/structural-sql-check.py'],{input:JSON.stringify(candidates),encoding:'utf8'});
+assert.ok([0,1].includes(parsed.status));
+const result=planSafeApply(approval,staged,files,JSON.parse(parsed.stdout));
+assert.equal(result.apply.length+result.skipped.length,1);
+console.log(JSON.stringify(result));
