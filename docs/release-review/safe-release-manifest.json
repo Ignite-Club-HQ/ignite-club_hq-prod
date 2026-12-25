@@ -455,7 +455,7 @@
       "reason": "Adds the country-interest registration form schema and app-admin access policies. Owner approved the exact SQL after isolated PostgreSQL validation, deduplication and access checks."
     },
     {
-      "file": "20261225030000_ignite_marketplace_jobs.sql",
+      "file": "20261225030533_ignite_marketplace_jobs.sql",
       "sha256": "fae9b4405e775fdfcfe620e21ae9f4ae860199d96f60216b39b6a872c0d0a92f",
       "disposition": "hold",
       "reason": "Private marketplace ticket infrastructure. Hold for Dev rehearsal and production release review. No keys or schedules in this migration."
