@@ -24,6 +24,20 @@ async function consume(get, job, ticket) {
     onnotice: () => {},
   });
   try {
+    // Only a database operator can issue a diagnostic ticket. Bind both
+    // the confirmed user and current email, so address changes invalidate it.
+    if (job === "mail-test") {
+      const rows = await sql`delete from ignite_marketplace.tickets t using auth.users u
+        where t.digest = extensions.digest(${ticket}::text, 'sha256')
+        and t.expires > clock_timestamp()
+        and t.job = 'mail-test:' || u.id::text || ':' ||
+          encode(extensions.digest(lower(u.email), 'sha256'),'hex')
+        and u.email_confirmed_at is not null and u.deleted_at is null
+        and (u.banned_until is null or u.banned_until <= clock_timestamp())
+        and lower(u.email) like '%@igniteclubhq.app'
+        returning lower(u.email) as address, encode(t.digest,'hex') as ref`;
+      return rows[0];
+    }
     const rows = await sql`delete from ignite_marketplace.tickets
       where digest = extensions.digest(${ticket}::text, 'sha256')
       and job = ${job} and expires > clock_timestamp() returning job`;
@@ -55,7 +69,7 @@ async function signedBody(req, stripe, secret) {
 export async function handle(req, get, claim = consume) {
   if (req.method !== "POST") return reply(405);
   const action = new URL(req.url).pathname.split("/").pop();
-  if (!["check", "connect", "contact", "sweep"].includes(action))
+  if (!["check", "connect", "contact", "sweep", "mail-test"].includes(action))
     return reply(404);
   const project = get("SUPABASE_URL");
   if (project !== dev && project !== prod) return reply(403);
@@ -63,7 +77,30 @@ export async function handle(req, get, claim = consume) {
     if (action === "contact") return reply(await contact(req, get));
     if (action !== "connect") {
       const ticket = req.headers.get("x-ignite-ticket") || "";
-      if (!/^[0-9a-f]{64}$/.test(ticket) || !(await claim(get, action, ticket)))
+      if (!/^[0-9a-f]{64}$/.test(ticket)) return reply(401);
+      if (action === "mail-test") {
+        if (project !== prod) return reply(403);
+        const target = await claim(get, action, ticket);
+        if (!target || !/^[a-z0-9._+-]{1,64}@igniteclubhq[.]app$/.test(target.address)
+            || !/^[0-9a-f]{64}$/.test(target.ref)) return reply(401);
+        const key = get("RESEND_API_KEY"), from = get("ICP_EMAIL_FROM");
+        if (!key || !from) return reply(503);
+        const result = await fetch("https://api.resend.com/emails", {
+          method: "POST", redirect: "error", signal: AbortSignal.timeout(8000),
+          headers: {
+            Authorization: "Bearer " + key,
+            "Content-Type": "application/json",
+            "Idempotency-Key": "mail-test-" + target.ref,
+          },
+          body: JSON.stringify({
+            from, to: [target.address],
+            subject: "Ignite marketplace email delivery test",
+            text: "This is a one-time delivery test from Ignite Club HQ. No account was changed. No action is required.",
+          }),
+        });
+        return reply(result.ok ? 204 : 502);
+      }
+      if (!(await claim(get, action, ticket)))
         return reply(401);
       if (action === "check") return reply(204);
     }
