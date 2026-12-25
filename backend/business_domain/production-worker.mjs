@@ -28,9 +28,21 @@ export async function refreshDestinations(actor, stripe, accounts) {
   await actor.attest_destinations(ready);
   return accounts.size - ready.length;
 }
+// Match the approved live platform, even when the supplied key is a valid live key.
+export async function verifyPlatform(stripe) {
+  const platform = await stripe.accounts.retrieve();
+  if (
+    platform.id !== "acct_1T2kh6D2HIRCsShe" ||
+    platform.charges_enabled !== true ||
+    (await stripe.balance.retrieve()).livemode !== true
+  )
+    throw Error("Live Ignite platform required");
+}
 export async function start(env, mode, id) {
   if (!["check", "serve", "refund"].includes(mode)) throw Error();
   const canisterId = Principal.fromText(env.IGNITE_MARKETPLACE_CANISTER);
+  if (canisterId.toText() !== "cqb7g-hyaaa-aaac5-aaera-cai")
+    throw Error("Wrong marketplace");
   const accounts = destinations(env.IGNITE_CONNECT_ACCOUNTS);
   const key = env.STRIPE_SECRET_KEY;
   const identity = Ed25519KeyIdentity.fromJSON(
@@ -53,6 +65,7 @@ export async function start(env, mode, id) {
   if (!(await actor.marketplace_status()).production) throw Error();
   await actor.sandbox_queue();
   const stripe = new Stripe(key);
+  await verifyPlatform(stripe);
   if (mode === "check") {
     await checkAccounts(stripe, accounts, true);
     console.log(
@@ -61,7 +74,7 @@ export async function start(env, mode, id) {
     return;
   }
   if (env.IGNITE_MARKETPLACE_RELEASE !== canisterId.toText()) throw Error();
-  if ((await stripe.balance.retrieve()).livemode !== true) throw Error();
+
   if (mode === "refund") {
     if (!/^[1-9][0-9]{0,5}$/.test(id)) throw Error();
     return worker.refundApproved(BigInt(id));

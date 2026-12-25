@@ -54,6 +54,7 @@ const action = I.Variant({
   open: n,
   create: profile,
   edit: profile,
+  request_code: n,
   verify: t,
   invite: I.Record(grant),
   remove: t,
@@ -193,6 +194,7 @@ const idlFactory = () =>
       ["query"],
     ),
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
+    pending_codes: I.Func([], [I.Vec(t)], []),
     issue_code: I.Func([t, t], [t], []),
     can_enter: I.Func([], [I.Bool], []),
     is_live: I.Func([], [I.Bool], ["query"]),
@@ -308,7 +310,18 @@ async function test() {
     prod.setIdentity(owner);
     await prod.workspace("", 0n, { create: p });
     prod.setIdentity(verifier);
+    await assert.rejects(prod.issue_code("1", code));
+    prod.setIdentity(other);
+    await assert.rejects(prod.workspace("1", 1n, { request_code: null }));
+    prod.setIdentity(owner);
+    await prod.workspace("1", 1n, { request_code: null });
+    await assert.rejects(prod.workspace("1", 1n, { request_code: null }));
+    await assert.rejects(prod.pending_codes());
+    prod.setIdentity(verifier);
+    assert.deepEqual(await prod.pending_codes(), ["1"]);
     await prod.issue_code("1", code);
+    await assert.rejects(prod.issue_code("1", code));
+    assert.deepEqual(await prod.pending_codes(), []);
     prod.setIdentity(owner);
     await prod.workspace("1", 1n, { verify: code });
     await pic.advanceTime(301000);

@@ -8,7 +8,12 @@ import Error "mo:core/Error";
 import Nat "mo:core/Nat";
 
 // Standalone, bounded pilot. No club-domain grants, listings or billing authority.
-persistent actor class Businesses(identity : Principal, verifier : Principal) {
+persistent actor class Businesses(identity : Principal, verifier : Principal) = self {
+  transient let pinned = Principal.toText(Principal.fromActor(self)) == "cqb7g-hyaaa-aaac5-aaera-cai";
+  transient let prodClubs = [Principal.fromText("fndr2-iyaaa-aaac5-aaeda-cai"), Principal.fromText("ggvhz-oaaaa-aaac5-aaejq-cai")];
+  transient let prodIdentity = Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai");
+  assert not pinned or identity == prodIdentity;
+
   type Account = { id : Text; status : { #Active; #Suspended }; principals : [Principal] };
   type Admission = {
     eligibility : { subject : Principal; decision : { #Eligible; #Denied } };
@@ -27,7 +32,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     challenge : ?Challenge; verified : Bool; revision : Nat
   };
   public type Action = {
-    #open; #create : Profile; #edit : Profile; #verify : Text;
+    #open; #create : Profile; #edit : Profile; #request_code; #verify : Text;
     #invite : { account : Text; role : Role }; #remove : Text; #accept; #decline
   };
   public type View = {
@@ -49,6 +54,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
+    if (pinned and (testers.size() > 0 or (live and (not production or verifier.isAnonymous() or verifier.isController() or verifier == identity))))
+      throw Error.reject("Production services required");
     if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
       throw Error.reject("Production configuration incomplete");
     everConfigured := true;
@@ -110,13 +117,26 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     get_club_profile : shared query Text -> async { #Ok : ?Club; #Err : Text };
     list_club_admins : shared query Text -> async [Principal]
   };
-  var domains : [Principal] = [];
+  var domains : [Principal] = if (pinned) prodClubs else [];
+  system func postupgrade() {
+    if (pinned) {
+      assert identity == prodIdentity;
+      domains := prodClubs;
+      enabled := false;
+      preview := [];
+      epoch += 1
+    }
+  };
+  public query func deployment_status() : async { clubs:[Principal]; identityService:Principal; mailConfigured:Bool } {
+    {clubs=domains;identityService=identity;mailConfigured=not verifier.isAnonymous()}
+  };
   var rows : [Row] = [];
   transient let week = 604_800_000_000_000;
 
   public shared ({caller}) func set_club_domains(ids : [Principal]) : async () {
     if (not caller.isController() or ids.size() > 4 or ids.any(func(p) = p.isAnonymous()))
       throw Error.reject("Invalid configuration");
+    if (pinned and ids != prodClubs) throw Error.reject("Pinned production clubs");
     domains := ids;
     epoch += 1
   };
@@ -295,11 +315,20 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
             if (not valid(p) or (not owner and (view.role != "manager" or p.contact != c.profile.contact)))
               throw Error.reject("Invalid edit");
             let same = p.contact == c.profile.contact;
+            if (not same) consume(id);
             if (not same or p.name != c.profile.name) {
               rows := rows.map(func(r) = if (r.business == id and r.link != null)
                 ({r with link=null;revision=r.revision + 1}) else r)
             };
             save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
+          };
+          case (#request_code) {
+            if (not owner or c.verified or verifier.isAnonymous()) throw Error.reject("Unavailable");
+            let now = Time.now();
+            if (mail.any(func(m) = m.id == id and now < m.at + 300_000_000_000))
+              throw Error.reject("Wait five minutes before requesting another code");
+            mail := mail.filter(func(m) = m.id != id).concat([{id; at=now; generation=epoch; pending=true}]);
+            notice := "Verification requested. Allow a few minutes for delivery."
           };
           case (#verify(code)) {
             if (not owner) throw Error.reject("Owner required");
@@ -336,6 +365,19 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     {account = user; businesses = companies.filterMap<Company, View>(func(c) = project(c,user)); notice}
   };
 
+  type Mail = {id:Text; at:Int; generation:Nat; pending:Bool};
+  var mail : [Mail] = [];
+  func consume(id:Text) {
+    mail := mail.map(func(m) = if (m.id == id) ({m with pending=false}) else m)
+  };
+  func waiting(m:Mail):Bool {
+    m.pending and m.generation == epoch and Time.now() < m.at + 900_000_000_000
+  };
+  public shared ({caller}) func pending_codes() : async [Text] {
+    if (caller.isAnonymous() or caller != verifier or not enabled or not production) throw Error.reject("Unavailable");
+    mail.filter(waiting).map(func(m) = m.id)
+  };
+
   // Separate trusted delivery identity. Never expose the challenge to the workspace.
   public shared ({caller}) func issue_code(id : Text, code : Text) : async Text {
     if (Principal.isAnonymous(caller) or caller != verifier or code.size() != 32 or
@@ -343,6 +385,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
       throw Error.reject("Invalid request");
     let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
     if (c.verified or (not enabled and preview.size() == 0)) throw Error.reject("Unavailable");
+    if (production and not mail.any(func(m) = m.id == id and waiting(m))) throw Error.reject("No pending request");
+    consume(id);
     // Delivery does not change the editable profile revision.
     let challenge = {code; expires = Time.now() + 900_000_000_000; tries = 5; generation = epoch};
     companies := companies.map(func(x) = if (x.id == id) ({x with challenge = ?challenge}) else x);

@@ -147,6 +147,12 @@ type Businesses =
     PackageAction) -> (Listing);
    commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
+   deployment_status: () ->
+    (record {
+       clubs: vec principal;
+       identityService: principal;
+       mailConfigured: bool;
+     }) query;
    expire_checkout: (id: nat, revision: nat, session: text) -> ();
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
@@ -156,6 +162,7 @@ type Businesses =
                               });
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
+   pending_codes: () -> (vec text);
    portfolio: (business: text, key: nat, revision: nat, change: Change) ->
     (record {
        items: vec Summary;
@@ -222,6 +229,7 @@ type Action =
            };
    open;
    remove: text;
+   request_code;
    verify: text;
  };
 service : (identity: principal, verifier: principal) -> Businesses

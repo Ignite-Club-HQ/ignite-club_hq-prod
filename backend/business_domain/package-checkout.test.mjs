@@ -156,3 +156,17 @@ test("withdraws a destination from the catalogue when Stripe no longer permits c
   assert.equal(await refreshDestinations(actor, stripe, mapping), 1);
   assert.deepEqual(updates, [[["old", seller.id]], []]);
 });
+
+import { verifyPlatform } from "./production-worker.mjs";
+test("rejects another platform even with active live charges", async () => {
+  const acct = { id: "acct_wrong", charges_enabled: true };
+  const stripe = {
+    accounts: { retrieve: async () => acct },
+    balance: { retrieve: async () => ({ livemode: true }) },
+  };
+  await assert.rejects(verifyPlatform(stripe));
+  acct.id = "acct_1T2kh6D2HIRCsShe";
+  await verifyPlatform(stripe);
+  stripe.balance.retrieve = async () => ({ livemode: false });
+  await assert.rejects(verifyPlatform(stripe));
+});
