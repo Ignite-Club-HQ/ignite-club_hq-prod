@@ -1,0 +1,35 @@
+name: Prepare marketplace worker identity
+on:
+  workflow_dispatch:
+    inputs:
+      reviewed:
+        description: "Production Edge secret access reviewed and approved for this worker"
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production-marketplace-identity
+  cancel-in-progress: false
+jobs:
+  provision:
+    if: github.ref == 'refs/heads/prod' && inputs.reviewed && github.run_attempt == '1'
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test provision.test.mjs commissioning.test.mjs
+      - run: node runtime/check-commissioning.mjs --before-commission
+      - name: Create dedicated identity once
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROD_REF: ${{ secrets.SUPABASE_PROD_PROJECT_REF }}
+        run: node runtime/provision.mjs
