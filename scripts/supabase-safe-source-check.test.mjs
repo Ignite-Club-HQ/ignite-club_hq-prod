@@ -26,6 +26,7 @@ test('offline validation preserves all originals and the exact previously approv
   const r = validateSafeSources(root);
   assert.deepEqual(r.approved, APPROVED);
   assert.equal(r.held.length, 46);
+  assert.ok(!r.held.some(({ file }) => file === '20261225033140_ignite_marketplace_jobs.sql'));
   assert.ok(!r.held.some(({ file }) => file === '20261207030000_enforce_club_team_allowance.sql'));
   assert.deepEqual(r.sourceInventory.map(({ file, sha256 }) => ({ file, sha256 })),
     readSafeInputs(root).manifest.sources.map(({ file, sha256 }) => ({ file, sha256 })));

@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "projectRef": "yabcfiuntwqjwvschnji",
+  "approvedBy": "Project owner instruction to proceed with dedicated marketplace promotion",
+  "devVersion": "20261225030533",
+  "prodVersion": "20261225033140",
+  "migrations": [
+    {
+      "file": "20261225033140_ignite_marketplace_jobs.sql",
+      "sha256": "fae9b4405e775fdfcfe620e21ae9f4ae860199d96f60216b39b6a872c0d0a92f"
+    }
+  ]
+}
