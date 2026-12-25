@@ -1,0 +1,19 @@
+[Unit]
+Description=Ignite marketplace mail
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+User=ignite-mail
+WorkingDirectory=/opt/ignite/marketplace
+EnvironmentFile=/etc/ignite/mail.env
+ExecStart=/usr/bin/env node /opt/ignite/marketplace/mail-worker.mjs
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

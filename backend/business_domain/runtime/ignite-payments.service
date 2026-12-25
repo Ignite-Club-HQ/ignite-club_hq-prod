@@ -1,0 +1,23 @@
+[Unit]
+Description=Ignite marketplace payments
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Restart=on-failure
+RestartSec=90s
+User=ignite-payments
+WorkingDirectory=/opt/ignite/marketplace
+EnvironmentFile=/etc/ignite/payments.env
+ExecStart=/usr/bin/env node /opt/ignite/marketplace/production-worker.mjs serve
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+LimitCORE=0
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

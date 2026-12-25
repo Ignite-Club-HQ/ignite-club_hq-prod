@@ -560,6 +560,32 @@ async fn read_service_account(subject: Principal) -> Outcome<Account> {
     production_service_account(ic_cdk::api::msg_caller(),subject,false).await
 }
 
+// Only the standalone marketplace may use this single-subject projection.
+// It never joins the club, PII, removal, batch or ordinary service reader sets.
+fn marketplace_caller(caller: Principal, identity: Principal, production: bool) -> bool {
+    production && caller.to_text() == "cqb7g-hyaaa-aaac5-aaera-cai"
+        && identity.to_text() == "fyeax-jqaaa-aaac5-aaeaq-cai"
+}
+
+fn marketplace_access(caller: Principal) -> Outcome<admission::Config> {
+    let config = group2_admission();
+    if !marketplace_caller(caller, ic_cdk::api::canister_self(), opencloud_prod_admission_build())
+        || !config.enabled || !config.member_access || account_group_rehearsal_enabled()
+        || opencloud_prod_admission_state().receipt.is_none() {
+        return Err("Marketplace admission unavailable".into());
+    }
+    production_account_reads_clear()?;
+    Ok(config)
+}
+
+fn marketplace_projection(mut account: Account, subject: Principal) -> Option<Account> {
+    if !account.principals.contains(&subject) || account.status != AccountStatus::Active {
+        return None;
+    }
+    account.principals = vec![subject];
+    Some(account)
+}
+
 /// Combine eligibility and the optional linked-account view behind one
 /// existing member-reader inventory verification. Construct after the final
 /// await so suspensions, deletion tickets and unlink fences remain current.
@@ -567,6 +593,15 @@ async fn read_service_account(subject: Principal) -> Outcome<Account> {
 #[ic_cdk::update]
 async fn read_member_admission(subject: Principal) -> Outcome<MemberAdmission> {
     let caller = ic_cdk::api::msg_caller();
+    if opencloud_prod_admission_build()
+        && marketplace_caller(caller, ic_cdk::api::canister_self(), true) {
+        verify_admission_inventory(caller, || marketplace_access(caller)).await?;
+        let eligibility = principal_eligibility(subject);
+        let account = if eligibility.decision == EligibilityDecision::Eligible {
+            current_service_account(subject).ok().and_then(|a| marketplace_projection(a, subject))
+        } else { None };
+        return Ok(MemberAdmission { eligibility, account });
+    }
     if account_group_rehearsal_enabled() {
         // The legacy admission authority may read eligibility only. It must
         // never receive linked aliases without its distinct service grant.
@@ -1942,11 +1977,14 @@ fn advance_member_binding(binding:&group_inventory::Binding,revision:u64) -> Out
     let mut live=binding.clone();live.registry_revision=revision;Ok(live)
 }
 async fn verify_member_reader(caller:Principal,club_only:bool)->Outcome<()> {
-    let captured=member_reader_access(caller,club_only)?;
+    verify_admission_inventory(caller, || member_reader_access(caller,club_only)).await
+}
+async fn verify_admission_inventory(caller: Principal, access: impl Fn() -> Outcome<admission::Config>) -> Outcome<()> {
+    let captured=access()?;
     verify_engine_admission_lifecycle(&[caller]).await?;
     let binding=group_inventory_binding().ok_or("Member registry not pinned")?;
     let recheck=||->Outcome<()> {
-        if encode(&member_reader_access(caller,club_only)?)!=encode(&captured) || group_inventory_binding().as_ref()!=Some(&binding) {
+        if encode(&access()?)!=encode(&captured) || group_inventory_binding().as_ref()!=Some(&binding) {
             return Err("Member reader configuration changed".into());
         }
         Ok(())
@@ -4954,6 +4992,21 @@ fn check_field_access(account_id: String, section: String) -> Outcome<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn marketplace_admission_is_production_only_and_projects_one_principal() {
+        let market = Principal::from_text("cqb7g-hyaaa-aaac5-aaera-cai").unwrap();
+        let identity = Principal::from_text("fyeax-jqaaa-aaac5-aaeaq-cai").unwrap();
+        let other = Principal::self_authenticating(b"other");
+        assert!(marketplace_caller(market,identity,true));
+        assert!(!marketplace_caller(market,identity,false));
+        assert!(!marketplace_caller(other,identity,true));
+        assert!(!marketplace_caller(market,other,true));
+        let mut a = Account { id: "test".into(), principals:vec![other,identity], version:1, status:AccountStatus::Active };
+        assert!(marketplace_projection(a.clone(),market).is_none());
+        assert_eq!(marketplace_projection(a.clone(),other).unwrap().principals,vec![other]);
+        a.status=AccountStatus::Suspended;
+        assert!(marketplace_projection(a,other).is_none());
+    }
     #[test]
     fn name_reads_follow_newer_router_revision_but_refuse_rollback() {
         let pinned=group_inventory::Binding{registry:Principal::from_slice(&[9,9]),target_alias:"opencloud-dev".into(),registry_revision:5,
