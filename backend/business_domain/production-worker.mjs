@@ -7,37 +7,11 @@ import { Principal } from "@icp-sdk/core/principal";
 import Stripe from "stripe";
 import { workerIdl } from "./worker-idl.mjs";
 import { listener, scheduler } from "./dev-worker.mjs";
-import {
-  checkAccounts,
-  destinations,
-  requireSeller,
-} from "./connect-accounts.mjs";
+import { checkAccounts, destinations } from "./connect-accounts.mjs";
 import { productionPayments } from "./package-checkout.mjs";
 
-export async function refreshDestinations(actor, stripe, accounts) {
-  const ready = [];
-  for (const [club, id] of accounts) {
-    try {
-      const seller = await stripe.accounts.retrieve(id);
-      requireSeller(seller, id, club);
-      ready.push([club, id]);
-    } catch {
-      continue;
-    }
-  }
-  await actor.attest_destinations(ready);
-  return accounts.size - ready.length;
-}
-// Match the approved live platform, even when the supplied key is a valid live key.
-export async function verifyPlatform(stripe) {
-  const platform = await stripe.accounts.retrieve();
-  if (
-    platform.id !== "acct_1T2kh6D2HIRCsShe" ||
-    platform.charges_enabled !== true ||
-    (await stripe.balance.retrieve()).livemode !== true
-  )
-    throw Error("Live Ignite platform required");
-}
+import { refreshDestinations, verifyPlatform } from "./platform.mjs";
+export { refreshDestinations, verifyPlatform };
 export async function start(env, mode, id) {
   if (!["check", "serve", "refund"].includes(mode)) throw Error();
   const canisterId = Principal.fromText(env.IGNITE_MARKETPLACE_CANISTER);

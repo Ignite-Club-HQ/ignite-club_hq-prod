@@ -1,4 +1,4 @@
-import { requireSeller } from "./connect-accounts.mjs";
+import { requireSeller } from "./connect-policy.mjs";
 // Server-only. Configure a dedicated Connect webhook endpoint.
 // The authenticated worker pulls canister orders. No browser supplies an amount,
 // destination, order owner, webhook result or refund instruction.
@@ -203,7 +203,7 @@ function payments(
   }
 
   async function webhook(rawBody, signature) {
-    const event = stripe.webhooks.constructEvent(
+    const event = await stripe.webhooks.constructEventAsync(
       rawBody,
       signature,
       webhookSecret,
