@@ -60,10 +60,10 @@ prove the worker controls the principal. Verify that separately before any
 irreversible controller call. After an ambiguous failure inspect the names
 and the recorded public principal. Never delete or replace an identity on retry.
 
-### Production signing identity hold
+### Production signing identity review
 
 The inventory in runtime/edge-inventory.json records the active production functions
-during the review. It is intentionally incomplete. Supabase could not supply source
+after retirement. The initial review was incomplete. Supabase could not supply source
 or hashes for get-or-create-club-bot v21 or oneshot-cancel-basket-range v16.
 The other 123 deployed bundles were screened for direct worker-key references,
 environment enumeration and dynamic lookups. Only ignite-marketplace referenced
@@ -77,3 +77,9 @@ Supabase project with separate credentials and revalidate the production binding
 The provisioning workflow requires an exact active version, digest and JWT setting
 match. An API that omits these fields also blocks provisioning. Keep concurrent
 deployments and secret writes paused during the operation.
+
+The owner approved retirement of both routes. Production get-or-create-club-bot
+v22 and oneshot-cancel-basket-range v17 now contain only the inert HTTP 410
+handler. Source readback matched exactly and OPTIONS returned 410 with zero
+body bytes on each route. The other 123 inventory entries were unchanged.
+This closes the two metadata gaps. It does not grant approval to commission.
