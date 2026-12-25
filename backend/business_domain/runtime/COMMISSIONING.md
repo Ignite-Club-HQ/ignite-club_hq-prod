@@ -26,3 +26,21 @@ It does not commission ICP or enable checkout. A listed secret alone does not
 prove the worker controls the principal. Verify that separately before any
 irreversible controller call. After an ambiguous failure inspect the names
 and the recorded public principal. Never delete or replace an identity on retry.
+
+### Production signing identity hold
+
+The inventory in runtime/edge-inventory.json records the active production functions
+during the review. It is intentionally incomplete. Supabase could not supply source
+or hashes for get-or-create-club-bot v21 or oneshot-cancel-basket-range v16.
+The other 123 deployed bundles were screened for direct worker-key references,
+environment enumeration and dynamic lookups. Only ignite-marketplace referenced
+the worker key directly. This static check does not establish secret isolation.
+External imports and future deployments share the same trust boundary.
+
+Do not replace missing hashes with placeholders. Obtain authoritative source and
+review each deployment before refreshing the inventory. Recheck changed dependencies
+and deployment permissions. If shared access cannot be approved, use an isolated
+Supabase project with separate credentials and revalidate the production bindings.
+The provisioning workflow requires an exact active version, digest and JWT setting
+match. An API that omits these fields also blocks provisioning. Keep concurrent
+deployments and secret writes paused during the operation.

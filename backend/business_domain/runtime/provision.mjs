@@ -3,7 +3,22 @@ import { pathToFileURL } from "node:url";
 
 const project = "yabcfiuntwqjwvschnji";
 const name = "IGNITE_MARKETPLACE_IDENTITY_JSON";
-export async function provision(env, send = fetch) {
+import inventory from "./edge-inventory.json" with { type: "json" };
+
+export function verifyInventory(expected, actual) {
+  const active = actual.filter(row => row.status === "ACTIVE");
+  const bySlug = new Map(active.map(row => [row.slug, row]));
+  if (!expected.length || active.length !== expected.length ||
+      bySlug.size !== active.length || new Set(expected.map(r => r.slug)).size !== expected.length ||
+      !expected.every(row => {
+        const current = bySlug.get(row.slug);
+        return current && /^[a-f0-9]{64}$/.test(row.ezbr_sha256) &&
+          current.ezbr_sha256 === row.ezbr_sha256 && current.version === row.version &&
+          typeof row.verify_jwt === "boolean" && current.verify_jwt === row.verify_jwt;
+      })) throw Error("Incomplete or changed Edge inventory");
+}
+
+export async function provision(env, send = fetch, expected = inventory) {
   if (env.PROD_REF !== project || !env.SUPABASE_ACCESS_TOKEN ||
       env.GITHUB_REF !== "refs/heads/prod" || env.GITHUB_EVENT_NAME !== "workflow_dispatch")
     throw Error("Wrong environment");
@@ -25,6 +40,12 @@ export async function provision(env, send = fetch) {
   const before = await request();
   if (before.has(name) || before.has("IGNITE_MARKETPLACE_RELEASE") ||
       !before.has("STRIPE_SECRET_KEY")) throw Error("Unsafe secret state");
+  const functions = await send("https://api.supabase.com/v1/projects/" + project + "/functions", {
+    method: "GET", redirect: "error", signal: AbortSignal.timeout(15000),
+    headers: { Authorization: "Bearer " + env.SUPABASE_ACCESS_TOKEN },
+  });
+  if (!functions.ok) throw Error("Cannot check Edge inventory");
+  verifyInventory(expected, await functions.json());
   const identity = Ed25519KeyIdentity.generate();
   const value = JSON.stringify(identity);
   const principal = Ed25519KeyIdentity.fromJSON(value).getPrincipal().toText();
