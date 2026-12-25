@@ -41,6 +41,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         return res.status;
       });
     console.log(results);
+    if (process.argv[2] === "--before-commission") results.commissioned = !results.commissioned;
     if (!Object.values(results).every(Boolean)) process.exitCode = 1;
   } catch {
     console.error("Unable to verify commissioning state. Keep checkout closed.");
