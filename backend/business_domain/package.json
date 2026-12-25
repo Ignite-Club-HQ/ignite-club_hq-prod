@@ -1,0 +1,1 @@
+{"name":"ignite-marketplace-workers","private":true,"version":"1.0.0","type":"module","dependencies":{"@icp-sdk/core":"6.1.5","postgres":"3.4.7","stripe":"17.7.0"}}
