@@ -31,8 +31,8 @@
     "business_domain": {
       "canisterId": "cqb7g-hyaaa-aaac5-aaera-cai",
       "source": "backend/business_domain/main.mo",
-      "sourceCommit": "297946e6fb98fa709c192a3c54be04f4d12d1c35",
-      "moduleHash": "98c0bb2372c200e5e085f563915cdb3a323a62875770bdfc8b2dfa516562198c",
+      "sourceCommit": "60cb0d24cce71d00ae4fb666aeab94cfee05a120",
+      "moduleHash": "81821646a8d11223fe00f8dd6380a6ae502411084585f327003abd878c591c48",
       "identity": "fyeax-jqaaa-aaac5-aaeaq-cai",
       "verifier": "2vxsx-fae",
       "autoUpgrade": false
