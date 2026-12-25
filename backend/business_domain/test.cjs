@@ -339,6 +339,11 @@ async function test() {
     await prod.rotate_mail_worker(principal(other));
     await assert.rejects(prod.commission_marketplace(principal(other)));
     await prod.commission_marketplace(principal(service));
+    // Commissioning is permanent, but must not release the marketplace.
+    assert.deepEqual(await prod.marketplace_status(), {production:true, open:false});
+    assert.equal(await prod.is_live(), false);
+    await assert.rejects(prod.commission_marketplace(principal(service)));
+    assert.deepEqual(await prod.marketplace_status(), {production:true, open:false});
     await assert.rejects(prod.rotate_mail_worker(principal(service)));
     await prod.rotate_mail_worker(principal(verifier));
     await assert.rejects(prod.set_sandbox_worker([principal(verifier)]));
