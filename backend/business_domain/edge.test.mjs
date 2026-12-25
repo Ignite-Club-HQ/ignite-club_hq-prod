@@ -81,3 +81,36 @@ test("job tickets are consumed once, scoped to the job, and Dev cannot access pr
     403,
   );
 });
+
+test("operator diagnostic is production-only, single use and destination bound", async (t) => {
+  assert.equal(await call("mail-test"), 401);
+  const env = { SUPABASE_URL: "https://ecsdwrarzfexssxtrymj.supabase.co",
+    ICP_EMAIL_FROM: "test@example.invalid", RESEND_API_KEY: "fake" };
+  const ticket = "a".repeat(64), ref = "b".repeat(64);
+  let address = "outside@example.invalid", sent = 0;
+  const run = async () => (await handle(new Request("https://example.invalid/mail-test", {
+    method: "POST", headers: {"x-ignite-ticket": ticket}, body: "override@example.invalid",
+  }), k => env[k], (_, job, value) => {
+    assert.equal(job, "mail-test");
+    assert.equal(value, ticket);
+    const result = address && {address, ref};
+    address = null;
+    return result;
+  })).status;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    sent++;
+    assert.equal(url, "https://api.resend.com/emails");
+    assert.equal(opts.redirect, "error");
+    assert.deepEqual(JSON.parse(opts.body).to, ["fixture@igniteclubhq.app"]);
+    assert.ok(!opts.body.includes(ticket) && !opts.body.includes("override"));
+    return new Response();
+  });
+  assert.equal(await run(), 403);
+  assert.ok(address);
+  env.SUPABASE_URL = "https://yabcfiuntwqjwvschnji.supabase.co";
+  assert.equal(await run(), 401);
+  address = "fixture@igniteclubhq.app";
+  assert.equal(await run(), 204);
+  assert.equal(await run(), 401);
+  assert.equal(sent, 1);
+});
