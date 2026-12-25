@@ -44,6 +44,21 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   // One-way commissioning on a fresh ledger, separate from the public access switch.
   var production = false;
   var productionWorker : ?Principal = null;
+  // Preserve the original installation argument across upgrades until explicitly rotated.
+  var mailOverride : ?Principal = null;
+  func mailWorker() : Principal {
+    switch mailOverride { case null verifier; case (?p) p }
+  };
+
+  public shared ({caller}) func rotate_mail_worker(service : Principal) : async () {
+    if (not caller.isController() or enabled or preview.size() != 0)
+      throw Error.reject("Paused controller operation required");
+    if (service.isAnonymous() or service.isController() or service == identity or
+        ?service == productionWorker or ?service == sandboxWorker)
+      throw Error.reject("Dedicated mail worker required");
+    mailOverride := ?service;
+    epoch += 1
+  };
   var everConfigured = false;
   var companies : [Company] = [];
   var epoch = 0;
@@ -54,7 +69,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
-    if (pinned and (testers.size() > 0 or (live and (not production or verifier.isAnonymous() or verifier.isController() or verifier == identity))))
+    if (pinned and (testers.size() > 0 or (live and (not production or mailWorker().isAnonymous() or mailWorker().isController() or mailWorker() == identity))))
       throw Error.reject("Production services required");
     if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
       throw Error.reject("Production configuration incomplete");
@@ -128,7 +143,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     }
   };
   public query func deployment_status() : async { clubs:[Principal]; identityService:Principal; mailConfigured:Bool } {
-    {clubs=domains;identityService=identity;mailConfigured=not verifier.isAnonymous()}
+    {clubs=domains;identityService=identity;mailConfigured=not mailWorker().isAnonymous()}
   };
   var rows : [Row] = [];
   transient let week = 604_800_000_000_000;
@@ -323,7 +338,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
             save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
           };
           case (#request_code) {
-            if (not owner or c.verified or verifier.isAnonymous()) throw Error.reject("Unavailable");
+            if (not owner or c.verified or mailWorker().isAnonymous()) throw Error.reject("Unavailable");
             let now = Time.now();
             if (mail.any(func(m) = m.id == id and now < m.at + 300_000_000_000))
               throw Error.reject("Wait five minutes before requesting another code");
@@ -374,13 +389,13 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     m.pending and m.generation == epoch and Time.now() < m.at + 900_000_000_000
   };
   public shared ({caller}) func pending_codes() : async [Text] {
-    if (caller.isAnonymous() or caller != verifier or not enabled or not production) throw Error.reject("Unavailable");
+    if (caller.isAnonymous() or caller != mailWorker() or not enabled or not production) throw Error.reject("Unavailable");
     mail.filter(waiting).map(func(m) = m.id)
   };
 
   // Separate trusted delivery identity. Never expose the challenge to the workspace.
   public shared ({caller}) func issue_code(id : Text, code : Text) : async Text {
-    if (Principal.isAnonymous(caller) or caller != verifier or code.size() != 32 or
+    if (Principal.isAnonymous(caller) or caller != mailWorker() or code.size() != 32 or
       not code.chars().all(func(c) = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')))
       throw Error.reject("Invalid request");
     let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
@@ -416,7 +431,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func commission_marketplace(service : Principal) : async () {
     if (not caller.isController() or production or everConfigured or enabled or preview.size() != 0 or
         companies.size() != 0 or rows.size() != 0 or listings.size() != 0 or journal.size() != 0 or sandboxWorker != null or
-        service.isAnonymous() or service.isController() or service == verifier or service == identity)
+        service.isAnonymous() or service.isController() or service == mailWorker() or service == identity)
       throw Error.reject("Dedicated empty production ledger and worker required");
     production := true;
     productionWorker := ?service;
@@ -425,7 +440,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func rotate_marketplace_worker(service : ?Principal) : async () {
     if (not caller.isController() or not production or enabled) throw Error.reject("Pause first");
     switch service {
-      case (?p) if (p.isAnonymous() or p.isController() or p == verifier or p == identity) throw Error.reject("Dedicated worker required");
+      case (?p) if (p.isAnonymous() or p.isController() or p == mailWorker() or p == identity) throw Error.reject("Dedicated worker required");
       case null {}
     };
     readyUntil := 0;

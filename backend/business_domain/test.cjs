@@ -180,6 +180,7 @@ const idlFactory = () =>
     sandbox_receipt: I.Func([I.Nat, t, I.Nat, I.Nat], [], []),
     begin_checkout: I.Func([I.Nat, I.Nat, t], [I.Record({ state: t })], []),
     bind_checkout: I.Func([I.Nat, I.Nat, t, t], [], []),
+    rotate_mail_worker: I.Func([I.Principal], [], []),
     commission_marketplace: I.Func([I.Principal], [], []),
     rotate_marketplace_worker: I.Func([I.Opt(I.Principal)], [], []),
     attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
@@ -286,15 +287,23 @@ async function test() {
       arg,
     });
     prod.setIdentity(owner);
+    await assert.rejects(prod.rotate_mail_worker(principal(other)));
     await assert.rejects(prod.commission_marketplace(principal(service)));
     prod.setIdentity(admin);
     await assert.rejects(prod.commission_marketplace(principal(verifier)));
+    await assert.rejects(prod.rotate_mail_worker(principal(admin)));
+    await assert.rejects(prod.rotate_mail_worker(canisterId));
+    await prod.rotate_mail_worker(principal(other));
+    await assert.rejects(prod.commission_marketplace(principal(other)));
     await prod.commission_marketplace(principal(service));
+    await assert.rejects(prod.rotate_mail_worker(principal(service)));
+    await prod.rotate_mail_worker(principal(verifier));
     await assert.rejects(prod.set_sandbox_worker([principal(verifier)]));
     await assert.rejects(prod.configure(true, []));
     await prod.set_club_domains([canisterId]);
     await assert.rejects(prod.configure(true, [principal(owner)]));
     await prod.configure(true, []);
+    await assert.rejects(prod.rotate_mail_worker(principal(other)));
     assert.equal((await prod.marketplace_status()).open, true);
     prod.setIdentity(other);
     await prod.club_package("old", 0n, 0n, { create: offer });

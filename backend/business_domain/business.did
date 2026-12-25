@@ -192,6 +192,7 @@ type Businesses =
            });
    review_package: (id: nat, revision: nat, approve: bool) -> ();
    review_queue: () -> (vec Listing);
+   rotate_mail_worker: ("service": principal) -> ();
    rotate_marketplace_worker: ("service": opt principal) -> ();
    sandbox_order: (id: nat) -> (Order);
    sandbox_queue: () -> (vec nat);
