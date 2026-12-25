@@ -62,6 +62,6 @@ test('marketplace promotion selects only its Edge package', () => {
   assert.deepEqual(selectFunctions([
     'supabase/functions/ignite-marketplace/index.ts',
     'supabase/functions/ignite-marketplace/deno.json',
-    'supabase/migrations/20261225030533_ignite_marketplace_jobs.sql',
+    'supabase/migrations/20261225033140_ignite_marketplace_jobs.sql',
   ], available), ['ignite-marketplace']);
 });

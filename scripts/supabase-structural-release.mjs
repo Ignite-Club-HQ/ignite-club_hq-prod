@@ -385,7 +385,7 @@ async function main() {
   if (functions.includes('ignite-marketplace')) {
     const packaged = spawnSync(process.execPath, ['scripts/marketplace-package.mjs'], {cwd: root});
     if (packaged.status !== 0) issues.push('Marketplace Edge package mismatch');
-    if (!ledger.some(row => row.version === '20261225030533')) issues.push('Marketplace migration must be independently released and verified first');
+    if (!ledger.some(row => row.version === '20261225033140')) issues.push('Marketplace migration must be independently released and verified first');
   }
   // These recovered privileged handlers remain held by the existing review.
   for (const name of functions) {

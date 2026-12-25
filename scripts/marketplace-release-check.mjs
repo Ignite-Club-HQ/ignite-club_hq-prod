@@ -13,6 +13,8 @@ const staged=planSafeStaging(manifest,files,json('scripts/auth-release-policy.js
 const approval=json('docs/release-review/marketplace-release.json');
 assert.equal(approval.migrations.length,1);
 const [{file,sha256}]=approval.migrations;
+assert.equal(file, approval.prodVersion + "_ignite_marketplace_jobs.sql");
+assert.ok(!ledger.some(row => row.version === approval.devVersion), "Dev equivalent already present. Do not replay.");
 assert.match(file,/^\d{14}_ignite_marketplace_jobs\.sql$/);
 assert.equal(sha256,'fae9b4405e775fdfcfe620e21ae9f4ae860199d96f60216b39b6a872c0d0a92f');
 assert.ok(manifest.sources.some(x=>x.file===file && x.disposition==='candidate'));
