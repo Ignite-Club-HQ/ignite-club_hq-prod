@@ -56,3 +56,12 @@ test('runtime function definition is allowed but invoking it during release is n
   assert.deepEqual(inspect(definition), []);
   assert.ok(inspect(definition + '; SELECT public.test()').length > 0);
 });
+
+test('marketplace promotion selects only its Edge package', () => {
+  const available = ['stripe-webhook', 'ignite-marketplace', 'send-email'];
+  assert.deepEqual(selectFunctions([
+    'supabase/functions/ignite-marketplace/index.ts',
+    'supabase/functions/ignite-marketplace/deno.json',
+    'supabase/migrations/20261225030533_ignite_marketplace_jobs.sql',
+  ], available), ['ignite-marketplace']);
+});
