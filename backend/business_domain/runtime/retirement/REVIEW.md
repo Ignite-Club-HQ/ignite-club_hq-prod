@@ -24,9 +24,6 @@ records in the preceding 24 hours found zero matches for either slug in
 log attributes. Dynamic callers, older clients and infrequent jobs remain
 possible. No inference about historical misuse follows from this sample.
 
-The adjacent handler is a proposed replacement only. After owner approval,
-recheck versions, deploy only to the approved names and verify the deployed
-source and digest before refreshing the signing identity inventory. If callers
-emerge, handle them through current authorised services. Never restore the
-one-off billing operation. Keep marketplace commissioning on hold until
-all active deployments have been reviewed.
+The owner approved retirement. The adjacent handler replaced both deployments.
+Production bot v22 and billing v17 matched the tested source and returned HTTP
+410 with empty bodies for OPTIONS. Never restore the historical billing operation.
