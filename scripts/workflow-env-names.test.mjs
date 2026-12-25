@@ -47,7 +47,7 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
   const prod = workflows.filter(({ name }) => name.startsWith('[PROD] '));
   assert.deepEqual(prod.map(({ file }) => file).sort(),
     ['apply-prod-lifecycle-wiring.yml', 'check-prod-canister-connections.yml', 'check-prod-routing-gates.yml', 'create-prod-second-group.yml', 'execute-prod-cycles-topup.yml', 'fund-prod-canisters-by-card.yml', 'icp-push-deliver-prod.yml',
-      'link-prod-account-service.yml', 'marketplace-commission-closed.yml', 'marketplace-worker-identity.yml', 'opencloud-prod-auto-deploy.yml', 'opencloud-prod-media-capacity.yml', 'opencloud-prod-stable-media.yml', 'opencloud-prod-first-install.yml', 'opencloud-prod-frontend-first-install.yml', 'opencloud-prod-private-name-preflight.yml', 'opencloud-prod-commission.yml', 'opencloud-prod-register-groups.yml', 'opencloud-prod-source-build.yml', 'opencloud-prod-timer-recovery.yml', 'opencloud-prod-wire-services.yml',
+      'link-prod-account-service.yml', 'marketplace-commission-closed.yml', 'marketplace-registration.yml', 'marketplace-worker-identity.yml', 'opencloud-prod-auto-deploy.yml', 'opencloud-prod-media-capacity.yml', 'opencloud-prod-stable-media.yml', 'opencloud-prod-first-install.yml', 'opencloud-prod-frontend-first-install.yml', 'opencloud-prod-private-name-preflight.yml', 'opencloud-prod-commission.yml', 'opencloud-prod-register-groups.yml', 'opencloud-prod-source-build.yml', 'opencloud-prod-timer-recovery.yml', 'opencloud-prod-wire-services.yml',
       'prod-app-admin.yml', 'prod-native-push-rollout.yml', 'prod-native-push-sender.yml', 'prod-sign-in-routing.yml',
       'plan-prod-cycles-topup.yml', 'plan-prod-second-group.yml', 'prod-create-governor.yml', 'prod-create-push-key.yml', 'promote-icp-prod.yml',
       'register-prod-second-group.yml', 'reload-prod-member-services.yml', 'report-prod-group-health.yml', 'prod-enable-secure-name-save.yml', 'check-prod-group-opening.yml', 'open-prod-group.yml', 'publish-prod-routing-approval.yml', 'set-prod-group-settings.yml', 'setup-prod-base-group.yml',
@@ -82,6 +82,18 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
       assert.match(runner, /GITHUB_REF/);
       assert.match(runner, /refs\/heads\/(main|prod)/);
       assert.match(runner, /IGNITE_ICP_ENV[^\n]*prod/);
+      continue;
+    }
+    if (workflow.file === 'marketplace-registration.yml') {
+      const w=workflow.text;
+      assert.match(w,/^on:\n  workflow_dispatch:/m);
+      assert.doesNotMatch(w,/^  (push|pull_request|schedule|workflow_call|workflow_run):/m);
+      assert.match(w,/github\.ref == 'refs\/heads\/prod' && github\.run_attempt == '1'/);
+      assert.match(w,/environment: production/);
+      assert.match(w,/if: inputs\.confirm == 'OPEN REGISTRATION ONLY'/);
+      const runner=readFileSync(path.join(ROOT,'backend/business_domain/runtime/registration.mjs'),'utf8');
+      assert.doesNotMatch(w+runner,/configure\(true|commission_marketplace|rotate_marketplace_worker|STRIPE_SECRET_KEY|reinstall/);
+      assert.match(runner,/actor\.configure\(false,\[\]\)/);
       continue;
     }
     if (workflow.file === 'marketplace-commission-closed.yml') {

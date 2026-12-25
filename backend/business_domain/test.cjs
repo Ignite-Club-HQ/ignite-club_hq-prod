@@ -1,0 +1,681 @@
+// Run with node test.cjs using motoko 5.12, @dfinity/pic 0.25 and @icp-sdk/core.
+const mo = require("motoko");
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const { PocketIc, PocketIcServer, createIdentity } = require("@dfinity/pic");
+const { IDL: I } = require("@icp-sdk/core/candid");
+mo.loadPackage(require("motoko/packages/latest/core.json"));
+mo.write("main.mo", fs.readFileSync(__dirname + "/main.mo", "utf8"));
+assert.equal(
+  fs.readFileSync(__dirname + "/business.did", "utf8"),
+  mo.candid("main.mo"),
+);
+const wasm = mo.wasm("main.mo", "ic").wasm;
+mo.write(
+  "mock.mo",
+  `import Principal "mo:core/Principal";
+import Time "mo:core/Time";
+import Text "mo:core/Text";
+import Nat64 "mo:core/Nat64";
+import Int "mo:core/Int";
+persistent actor {
+ var captured : (Text,Text,Text) = ("","","");
+ public query func delivered():async (Text,Text,Text) {captured};
+ public shared({caller}) func proxy(req:{canister_id:Principal;method:Text;cycles:Nat;args:Blob}):async {#Ok:{result:Blob}} {
+   assert req.method == "http_request" and req.canister_id == Principal.fromText("aaaaa-aa");
+   let ?http : ?{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}} = from_candid(req.args) else return #Ok({result=to_candid({status=400:Nat})});
+   assert http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact" and http.is_replicated == ?false;
+   let ?body = http.body else return #Ok({result=to_candid({status=400:Nat})});
+   let ?ticket = Text.decodeUtf8(body) else return #Ok({result=to_candid({status=400:Nat})});
+   let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
+   let ?job = await backend.contact_delivery(ticket) else return #Ok({result=to_candid({status=403:Nat})});
+   captured := (ticket,job.code,job.address);
+   #Ok({result=to_candid({status=204:Nat})})
+ };
+ var admins:[Principal]=[];
+ var created:Nat64=0;
+ public func create():async () {created:=Nat64.fromNat(Int.abs(Time.now())/1_000_000)};
+ public func setAdmin(p:Principal):async () {admins:=[p]};
+ public query func list_club_admins(_id:Text):async [Principal]{admins};
+ type Club={id:Text;name:Text;is_active:Bool;deleted_at_ms:?Nat64;created_at_ms:Nat64};
+ public query func get_club_profile(id:Text):async {#Ok:?Club;#Err:Text}{
+ #Ok(?{id;name=if(id=="old") "Club" else if(id=="new") "New Club" else "Unknown";is_active=true;deleted_at_ms=null;created_at_ms=if(id=="old") (0:Nat64) else created})
+ };
+  var suspended = false;
+  public func suspend() : async () { suspended := true };
+  public shared func read_member_admission(p : Principal) : async {
+    #Ok : {eligibility : {subject : Principal; decision : {#Eligible; #Denied}};
+           account : ?{id : Text; status : {#Active; #Suspended}; principals : [Principal]}};
+    #Err : Text
+  } {
+    #Ok({eligibility = {subject=p;decision=#Eligible};account=?{id=p.toText();status=if (suspended) #Suspended else #Active;principals=[p]}})
+  }
+}`,
+);
+const mock = mo.wasm("mock.mo", "ic").wasm;
+const t = I.Text,
+  n = I.Null,
+  role = I.Variant({ manager: n, viewer: n });
+const profile = I.Record({
+  name: t,
+  contact: t,
+  region: t,
+  industry: t,
+  website: t,
+});
+const grant = { account: t, role };
+const action = I.Variant({
+  open: n,
+  create: profile,
+  edit: profile,
+  request_code: n,
+  verify: t,
+  invite: I.Record(grant),
+  remove: t,
+  accept: n,
+  decline: n,
+});
+const view = I.Record({
+  id: t,
+  name: t,
+  verified: I.Bool,
+  role: t,
+  revision: I.Nat,
+  grants: I.Vec(I.Record({ ...grant, pending: I.Bool })),
+  profile: I.Opt(profile),
+});
+const target = I.Record({
+  name: t,
+  sport: t,
+  region: t,
+  club: t,
+  existing: I.Bool,
+  campaign: t,
+});
+const details = I.Record({ amountMinor: I.Nat, currency: t, renewal: t });
+const receipt = I.Record({ club: t, accepted: I.Int, acquired: I.Bool });
+const summary = I.Record({
+  key: I.Nat,
+  target,
+  details,
+  created: I.Int,
+  receipt: I.Opt(receipt),
+  status: t,
+  revision: I.Nat,
+});
+const change = I.Variant({
+  list: n,
+  add: I.Record({ target, details }),
+  update: details,
+  issue: n,
+  cancel: n,
+  archive: n,
+});
+const referrals = {
+  set_club_domains: I.Func([I.Vec(I.Principal)], [], []),
+  portfolio: I.Func(
+    [t, I.Nat, I.Nat, change],
+    [I.Record({ items: I.Vec(summary), token: t })],
+    [],
+  ),
+  respond: I.Func(
+    [t, I.Variant({ inspect: n, start: n, accept: t, decline: t })],
+    [I.Record({ sponsor: t, name: t, club: t })],
+    [],
+  ),
+  referral_report: I.Func(
+    [I.Nat],
+    [
+      I.Vec(
+        I.Record({
+          business: t,
+          campaign: t,
+          key: I.Nat,
+          status: t,
+          existing: I.Bool,
+          created: I.Int,
+          receipt: I.Opt(receipt),
+        }),
+      ),
+    ],
+    [],
+  ),
+};
+const offer = I.Record({
+  title: t,
+  benefits: t,
+  region: t,
+  sport: t,
+  days: I.Nat,
+  gross: I.Nat,
+});
+const listing = I.Record({
+  id: I.Nat,
+  revision: I.Nat,
+  club: t,
+  name: t,
+  offer,
+  fee: I.Nat,
+  state: t,
+});
+const order = I.Record({
+  listing,
+  business: t,
+  created: I.Int,
+  reference: I.Opt(t),
+});
+const packageMethods = {
+  club_package: I.Func(
+    [t, I.Nat, I.Nat, I.Variant({ create: offer, edit: offer, withdraw: n })],
+    [listing],
+    [],
+  ),
+  package_catalog: I.Func([t], [I.Vec(listing)], []),
+  reserve_package: I.Func([I.Nat, I.Nat, t], [order], []),
+  package_orders: I.Func([t], [I.Vec(order)], []),
+};
+const idlFactory = () =>
+  I.Service({
+    ...referrals,
+    ...packageMethods,
+    review_package: I.Func([I.Nat, I.Nat, I.Bool], [], []),
+    checkout_status: I.Func(
+      [I.Nat],
+      [I.Record({ state: t, url: t, refunded: I.Nat })],
+      [],
+    ),
+    approve_test_refund: I.Func([I.Nat, I.Nat, t], [], []),
+    settlement_log: I.Func(
+      [I.Nat],
+      [I.Vec(I.Record({ state: t, refunded: I.Nat, feeReturned: I.Nat }))],
+      [],
+    ),
+    set_sandbox_worker: I.Func([I.Opt(I.Principal)], [], []),
+    sandbox_receipt: I.Func([I.Nat, t, I.Nat, I.Nat], [], []),
+    begin_checkout: I.Func([I.Nat, I.Nat, t], [I.Record({ state: t })], []),
+    bind_checkout: I.Func([I.Nat, I.Nat, t, t], [], []),
+    rotate_mail_worker: I.Func([I.Principal], [], []),
+    commission_marketplace: I.Func([I.Principal], [], []),
+    rotate_marketplace_worker: I.Func([I.Opt(I.Principal)], [], []),
+    attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
+    marketplace_status: I.Func(
+      [],
+      [I.Record({ production: I.Bool, open: I.Bool })],
+      [],
+    ),
+    published_packages: I.Func(
+      [],
+      [I.Vec(I.Record({ id: I.Nat, name: t }))],
+      ["query"],
+    ),
+    configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
+    contact_delivery: I.Func([I.Text],[I.Opt(I.Record({id:I.Text,code:I.Text,address:I.Text}))],["query"]),
+    pending_codes: I.Func([], [I.Vec(t)], []),
+    issue_code: I.Func([t, t], [t], []),
+    can_enter: I.Func([], [I.Bool], []),
+    registration_only: I.Func([], [I.Bool], ["query"]),
+    start_registration: I.Func([], [], []),
+    is_live: I.Func([], [I.Bool], ["query"]),
+    workspace: I.Func(
+      [t, I.Nat, action],
+      [I.Record({ account: t, businesses: I.Vec(view), notice: t })],
+      [],
+    ),
+  });
+async function test() {
+  const server = await PocketIcServer.start();
+  let pic;
+  try {
+    pic = await PocketIc.create(server.getUrl());
+    const users = ["admin", "owner", "manager", "other", "verifier"].map(
+      createIdentity,
+    );
+    const [admin, owner, manager, other, verifier] = users;
+    const principal = (u) => u.getPrincipal();
+    const { canisterId, actor: auth } = await pic.setupCanister({
+      wasm: mock,
+      idlFactory: () =>
+        I.Service({
+          create: I.Func([], [], []),
+          setAdmin: I.Func([I.Principal], [], []),
+          delivered: I.Func([], [I.Text,I.Text,I.Text], ["query"]),
+          suspend: I.Func([], [], []),
+        }),
+    });
+    const arg = I.encode(
+      [I.Principal, I.Principal],
+      [canisterId, principal(verifier)],
+    );
+    const { actor: a, canisterId: businessId } = await pic.setupCanister({
+      sender: principal(admin),
+      wasm,
+      idlFactory,
+      arg,
+    });
+    const act = (u) => {
+      a.setIdentity(u);
+      return a;
+    };
+    const run = async (u, action = { open: null }, rev = 0) =>
+      (await act(u).workspace("1", BigInt(rev), action)).businesses;
+    assert.equal(await a.is_live(), false);
+    await assert.rejects(run(owner));
+    await assert.rejects(act(other).configure(true, []));
+    await act(admin).configure(false, [owner, manager, other].map(principal));
+    assert.equal(await act(owner).can_enter(), true);
+    const p = {
+      name: "Example",
+      contact: "test@example.invalid",
+      region: "WA",
+      industry: "Sport",
+      website: "",
+    };
+    assert.equal((await run(owner, { create: p }))[0].role, "owner");
+    await assert.rejects(run(owner, { create: p }));
+    assert.deepEqual(await run(other), []);
+    const code = "a".repeat(32);
+    await assert.rejects(act(other).issue_code("1", code));
+    assert.equal(await act(verifier).issue_code("1", code), p.contact);
+    assert.equal((await run(owner, { verify: "wrong" }, 1))[0].verified, false);
+    assert.equal((await run(owner, { verify: code }, 2))[0].verified, true);
+    await assert.rejects(run(owner, { verify: code }, 3));
+    await act(admin).set_club_domains([canisterId]);
+    await auth.setAdmin(principal(other));
+    const offer = {
+      title: "Community day",
+      benefits: "Adult newsletter",
+      sport: "Football",
+      region: "WA",
+      gross: 10005n,
+      days: 30n,
+    };
+    await assert.rejects(
+      act(owner).club_package("old", 0n, 0n, { create: offer }),
+    );
+    const draft = await act(other).club_package("old", 0n, 0n, {
+      create: offer,
+    });
+    assert.equal(draft.fee, 1001n);
+    const service = createIdentity("settlements");
+    await assert.rejects(act(admin).commission_marketplace(principal(service)));
+    // Exercise the pinned flow with a local proxy instead of an external email provider.
+    mo.write("push.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+      .replace("let pushMail = pinned;", "let pushMail = true;")
+      .replace("ynolw-eyaaa-aaaaj-qspkq-cai", canisterId.toText()));
+    const {actor: push} = await pic.setupCanister({
+      sender: principal(admin), wasm: mo.wasm("push.mo","ic").wasm, idlFactory, arg,
+    });
+    push.setIdentity(admin);
+    await push.commission_marketplace(principal(service));
+    await push.set_club_domains([canisterId]);
+    push.setIdentity(owner);
+    await assert.rejects(push.start_registration());
+    push.setIdentity(admin);
+    await push.start_registration();
+    assert.equal(await push.registration_only(), true);
+    assert.equal(await push.is_live(), false);
+    assert.deepEqual(await push.marketplace_status(), {production:true,open:false});
+    await assert.rejects(push.configure(true, []));
+    await assert.rejects(push.rotate_marketplace_worker([]));
+    push.setIdentity(service);
+    await assert.rejects(push.attest_destinations([["old","acct_mock"]]));
+    await assert.rejects(push.begin_checkout(1n,1n,"acct_mock"));
+    push.setIdentity(other);
+    await assert.rejects(push.club_package("old",0n,0n,{create:offer}));
+    assert.deepEqual(await push.published_packages(), []);
+    push.setIdentity(owner);
+    await push.workspace("",0n,{create:p});
+    assert.deepEqual(await push.contact_delivery("a".repeat(32)), []);
+    const request = await push.workspace("1",1n,{request_code:null});
+    assert.match(request.notice,/accepted for delivery/);
+    const [ticket, deliveredCode, recipient] = await auth.delivered();
+    assert.equal(recipient,p.contact);
+    assert.notEqual(ticket,deliveredCode);
+    assert.match(deliveredCode,/^[a-f0-9]{32}$/);
+    assert.deepEqual(await push.contact_delivery(ticket),[]);
+    await assert.rejects(push.workspace("1",1n,{request_code:null}));
+    push.setIdentity(verifier);
+    await assert.rejects(push.issue_code("1",code));
+    await assert.rejects(push.pending_codes());
+    push.setIdentity(owner);
+    assert.equal((await push.workspace("1",1n,{verify:deliveredCode})).businesses[0].verified,true);
+    const nomination = await push.portfolio("1",0n,0n,{add:{
+      target:{name:"New Club",sport:"Football",region:"WA",club:"",existing:false,campaign:"pilot"},
+      details:{amountMinor:50000n,currency:"AUD",renewal:"2027-01-01"}
+    }});
+    assert.equal(nomination.items.length,1);
+    await assert.rejects(push.reserve_package(1n,1n,"1"));
+    await assert.rejects(push.package_catalog(""));
+    push.setIdentity(admin);
+    await push.configure(false,[]);
+    assert.equal(await push.registration_only(),false);
+    push.setIdentity(owner);
+    await assert.rejects(push.workspace("",0n,{open:null}));
+    console.log("Registration, contact verification, private nomination, payment isolation and pause passed");
+    const { actor: prod } = await pic.setupCanister({
+      sender: principal(admin),
+      wasm,
+      idlFactory,
+      arg,
+    });
+    prod.setIdentity(owner);
+    await assert.rejects(prod.rotate_mail_worker(principal(other)));
+    await assert.rejects(prod.commission_marketplace(principal(service)));
+    prod.setIdentity(admin);
+    await assert.rejects(prod.commission_marketplace(principal(verifier)));
+    await assert.rejects(prod.rotate_mail_worker(principal(admin)));
+    await assert.rejects(prod.rotate_mail_worker(canisterId));
+    await prod.rotate_mail_worker(principal(other));
+    await assert.rejects(prod.commission_marketplace(principal(other)));
+    await prod.commission_marketplace(principal(service));
+    // Commissioning is permanent, but must not release the marketplace.
+    assert.deepEqual(await prod.marketplace_status(), {production:true, open:false});
+    assert.equal(await prod.is_live(), false);
+    await assert.rejects(prod.commission_marketplace(principal(service)));
+    assert.deepEqual(await prod.marketplace_status(), {production:true, open:false});
+    await assert.rejects(prod.rotate_mail_worker(principal(service)));
+    await prod.rotate_mail_worker(principal(verifier));
+    await assert.rejects(prod.set_sandbox_worker([principal(verifier)]));
+    await assert.rejects(prod.configure(true, []));
+    await prod.set_club_domains([canisterId]);
+    await assert.rejects(prod.configure(true, [principal(owner)]));
+    await prod.configure(true, []);
+    await assert.rejects(prod.rotate_mail_worker(principal(other)));
+    assert.equal((await prod.marketplace_status()).open, true);
+    prod.setIdentity(other);
+    await prod.club_package("old", 0n, 0n, { create: offer });
+    assert.equal((await prod.published_packages()).length, 0);
+    prod.setIdentity(admin);
+    await assert.rejects(prod.review_package(1n, 1n, true));
+    await assert.rejects(prod.attest_destinations([["old", "acct_mock"]]));
+    prod.setIdentity(service);
+    await prod.attest_destinations([["old", "acct_mock"]]);
+    prod.setIdentity(admin);
+    await prod.review_package(1n, 1n, true);
+    assert.equal((await prod.published_packages()).length, 1);
+    prod.setIdentity(owner);
+    await prod.workspace("", 0n, { create: p });
+    prod.setIdentity(verifier);
+    await assert.rejects(prod.issue_code("1", code));
+    prod.setIdentity(other);
+    await assert.rejects(prod.workspace("1", 1n, { request_code: null }));
+    prod.setIdentity(owner);
+    await prod.workspace("1", 1n, { request_code: null });
+    await assert.rejects(prod.workspace("1", 1n, { request_code: null }));
+    await assert.rejects(prod.pending_codes());
+    prod.setIdentity(verifier);
+    assert.deepEqual(await prod.pending_codes(), ["1"]);
+    await prod.issue_code("1", code);
+    await assert.rejects(prod.issue_code("1", code));
+    assert.deepEqual(await prod.pending_codes(), []);
+    prod.setIdentity(owner);
+    await prod.workspace("1", 1n, { verify: code });
+    await pic.advanceTime(301000);
+    await pic.tick();
+    assert.equal((await prod.published_packages()).length, 0);
+    await assert.rejects(prod.reserve_package(1n, 2n, "1"));
+    prod.setIdentity(service);
+    await prod.attest_destinations([["old", "acct_mock"]]);
+    prod.setIdentity(owner);
+    await prod.reserve_package(1n, 2n, "1");
+    assert.equal((await prod.published_packages()).length, 0);
+    prod.setIdentity(service);
+    await assert.rejects(prod.begin_checkout(1n, 2n, "acct_wrong"));
+    await prod.begin_checkout(1n, 2n, "acct_mock");
+    await assert.rejects(
+      prod.bind_checkout(
+        1n,
+        2n,
+        "cs_test_a",
+        "https://checkout.stripe.com/c/pay/cs_test_a",
+      ),
+    );
+    await prod.bind_checkout(
+      1n,
+      2n,
+      "cs_live_fake",
+      "https://checkout.stripe.com/c/pay/cs_live_fake",
+    );
+    prod.setIdentity(admin);
+    await assert.rejects(prod.rotate_marketplace_worker([]));
+    await prod.configure(false, []);
+    prod.setIdentity(owner);
+    await assert.rejects(prod.package_catalog(""));
+    prod.setIdentity(service);
+    await prod.sandbox_receipt(1n, "cs_live_fake", 10005n, 1001n);
+    prod.setIdentity(admin);
+    await assert.rejects(prod.approve_test_refund(1n, 2n, "cs_live_fake"));
+    await prod.rotate_marketplace_worker([]);
+    prod.setIdentity(service);
+    await assert.rejects(
+      prod.sandbox_receipt(1n, "cs_live_fake", 10005n, 1001n),
+    );
+    console.log(
+      "Synthetic production ledger isolation, catalogue and pause passed",
+    );
+    assert.deepEqual(await act(owner).package_catalog(""), []);
+    await assert.rejects(act(other).review_package(1n, 1n, true));
+    await act(admin).review_package(1n, 1n, true);
+    await act(other).club_package("old", 1n, 2n, { edit: offer });
+    await assert.rejects(act(owner).reserve_package(1n, 2n, "1"));
+    await act(admin).review_package(1n, 3n, true);
+    assert.equal((await act(owner).package_catalog(""))[0].state, "Available");
+    await assert.rejects(act(other).reserve_package(1n, 4n, "1"));
+    await act(owner).reserve_package(1n, 4n, "1");
+    await assert.rejects(act(owner).reserve_package(1n, 4n, "1"));
+    await assert.rejects(
+      act(owner).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n),
+    );
+    await act(admin).set_sandbox_worker([principal(verifier)]);
+    await assert.rejects(
+      act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
+    );
+    await assert.rejects(
+      act(verifier).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
+    );
+    const { workerIdl } = await import("./worker-idl.mjs");
+    const { fixture } = await import("./stripe-fixture.mjs");
+    const signed = pic.createActor({
+      idlFactory: workerIdl,
+      canisterId: businessId,
+    });
+    signed.setIdentity(verifier);
+    const now = await pic.getTime();
+    const { worker, event, session, charge, requests } = fixture(signed, () =>
+      Number(now),
+    );
+    const { reportIdl, pilotReport } = await import("./pilot-report.mjs");
+    const reporting = pic.createActor({
+      idlFactory: reportIdl,
+      canisterId: businessId,
+    });
+    reporting.setIdentity(owner);
+    await assert.rejects(pilotReport(reporting));
+    reporting.setIdentity(admin);
+    await auth.setAdmin(principal(manager));
+    await assert.rejects(worker.create(1n));
+    assert.equal(requests.length, 0);
+    await auth.setAdmin(principal(other));
+    assert.deepEqual(await worker.sweep(), []);
+    await assert.rejects(act(other).checkout_status(1n));
+    const open = await act(owner).checkout_status(1n);
+    assert.equal(open.state, "Open");
+    assert.equal(open.url, session.url);
+    await assert.rejects(worker.create(1n));
+    session.payment_status = "paid";
+    session.status = "complete";
+    await event();
+    await event();
+    assert.equal((await act(owner).checkout_status(1n)).state, "Paid");
+    await assert.rejects(worker.refundApproved(1n));
+    await assert.rejects(act(owner).approve_test_refund(1n, 4n, session.id));
+    assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 1001n);
+    charge.disputed = true;
+    await worker.reconcile(1n);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Disputed");
+    await assert.rejects(act(admin).approve_test_refund(1n, 4n, session.id));
+    assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 0n);
+    charge.disputed = false;
+    await worker.reconcile(1n);
+    await act(admin).approve_test_refund(1n, 4n, session.id);
+    await worker.refundApproved(1n);
+    await event();
+    await assert.rejects(worker.refundApproved(1n));
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].body.refund_application_fee, true);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    const logs = await act(admin).settlement_log(0n);
+    assert.equal(logs.at(-1).refunded, 10005n);
+    assert.equal(logs.at(-1).feeReturned, 1001n);
+    await assert.rejects(act(owner).settlement_log(0n));
+    await act(other).club_package("old", 0n, 0n, {
+      create: { ...offer, title: "Second" },
+    });
+    await act(admin).review_package(2n, 1n, true);
+    await act(owner).reserve_package(2n, 2n, "1");
+    await pic.advanceTime(901000);
+    await pic.tick();
+    await signed.expire_checkout(2n, 2n, "");
+    assert.equal((await act(other).package_catalog("old"))[1].state, "Review");
+    console.log(
+      "Integrated checkout, signed replay, disputes, operator refund and expiry passed",
+    );
+    assert.equal(
+      (await act(owner).package_orders("1"))[0].reference[0],
+      "cs_test_a",
+    );
+    console.log(
+      "Package review, immutable pricing, fee rounding, reservation and test receipts passed",
+    );
+    const target = {
+      name: "Club",
+      sport: "Football",
+      region: "WA",
+      club: "",
+      existing: true,
+      campaign: "pilot",
+    };
+    const details = {
+      amountMinor: 50000n,
+      currency: "AUD",
+      renewal: "2027-01-01",
+    };
+    const change = (who, op, key = 1, rev = 1) =>
+      act(who).portfolio("1", BigInt(key), BigInt(rev), op);
+    await change(owner, { add: { target, details } });
+    await assert.rejects(
+      change(owner, {
+        add: { target: { ...target, name: " CLUB " }, details },
+      }),
+    );
+    await assert.rejects(change(other, { list: null }));
+    const { token } = await change(owner, { issue: null });
+    assert.equal(token.length, 96);
+    const info = await act(other).respond(token, { inspect: null });
+    assert.deepEqual(info, { sponsor: "Example", name: "Club", club: "" });
+    await assert.rejects(act(owner).respond(token, { accept: "old" }));
+    await assert.rejects(act(other).respond(token, { accept: "wrong" }));
+    await act(other).respond(token, { accept: "old" });
+    await assert.rejects(act(other).respond(token, { accept: "old" }));
+    assert.equal(
+      (await change(owner, { list: null })).items[0].receipt[0].acquired,
+      false,
+    );
+    await change(owner, {
+      add: {
+        target: { ...target, name: "New Club", existing: false },
+        details,
+      },
+    });
+    const link = await change(owner, { issue: null }, 2);
+    await act(other).respond(link.token, { start: null });
+    await pic.advanceTime(2500);
+    await pic.tick();
+    await auth.create();
+    await act(other).respond(link.token, { accept: "new" });
+    await assert.rejects(act(other).referral_report(0n));
+    const report = await act(admin).referral_report(0n);
+    assert.equal(report[1].receipt[0].acquired, true);
+    assert.equal(report[1].campaign, "pilot");
+    await change(owner, {
+      add: { target: { ...target, name: "Third" }, details },
+    });
+    const old = await change(owner, { issue: null }, 3);
+    const fresh = await change(owner, { issue: null }, 3, 2);
+    await assert.rejects(act(other).respond(old.token, { inspect: null }));
+    await change(owner, { cancel: null }, 3, 3);
+    await assert.rejects(act(other).respond(fresh.token, { inspect: null }));
+    const expiring = await change(owner, { issue: null }, 3, 4);
+    await pic.advanceTime(8 * 86400000);
+    await pic.tick();
+    await assert.rejects(act(other).respond(expiring.token, { inspect: null }));
+    await pic.upgradeCanister({
+      upgradeModeOptions: {
+        skip_pre_upgrade: [],
+        wasm_memory_persistence: [{ keep: null }],
+      },
+      canisterId: businessId,
+      wasm,
+      arg,
+      sender: principal(admin),
+    });
+    assert.equal(await act(owner).is_live(), false);
+    assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    assert.equal((await change(owner, { list: null })).items.length, 3);
+    assert.deepEqual(
+      (await act(admin).referral_report(0n)).slice(0, 2),
+      report,
+    );
+    await assert.rejects(act(other).respond(link.token, { inspect: null }));
+    const summary = await pilotReport(reporting, {
+      campaigns: ["pilot"],
+      activeClubs: ["new"],
+    });
+    assert.equal(summary.campaigns[0].acquired, 1);
+    assert.equal(summary.referrals.active, 1);
+    assert.equal(summary.sandbox.expired, 1);
+    assert.equal(summary.sandbox.refunded, 1);
+    assert.equal(summary.sandbox.returnedFeeCents, 1001n);
+    assert.equal(summary.sandbox.paidFeeCents, 0n);
+    console.log("Controller report, referral and upgrade tests passed");
+    const account = principal(manager).toText();
+    await run(owner, { invite: { account, role: { manager: null } } }, 3);
+    assert.deepEqual((await run(manager))[0].profile, []);
+    await assert.rejects(run(manager, { edit: p }, 4));
+    await run(manager, { accept: null }, 4);
+    await assert.rejects(
+      run(manager, { edit: { ...p, contact: "other@example.invalid" } }, 5),
+    );
+    await run(manager, { edit: { ...p, name: "Edited" } }, 5);
+    await assert.rejects(run(owner, { remove: account }, 5));
+    await run(owner, { remove: account }, 6);
+    assert.deepEqual(await run(manager), []);
+    assert.equal(
+      (
+        await run(owner, { edit: { ...p, contact: "next@example.invalid" } }, 7)
+      )[0].verified,
+      false,
+    );
+    await act(verifier).issue_code("1", code);
+    await pic.advanceTime(901000);
+    await pic.tick();
+    await assert.rejects(run(owner, { verify: code }, 8));
+    await act(verifier).issue_code("1", code);
+    for (let i = 0; i < 5; i++) await run(owner, { verify: "wrong" }, 8 + i);
+    await assert.rejects(run(owner, { verify: code }, 13));
+    await auth.suspend();
+    await assert.rejects(run(owner));
+    await act(admin).configure(false, []);
+    await assert.rejects(run(owner));
+    console.log(
+      "Business preview, identity, verification, grants, isolation and shutdown passed",
+    );
+  } finally {
+    await pic?.tearDown();
+    await server.stop();
+  }
+}
+test().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

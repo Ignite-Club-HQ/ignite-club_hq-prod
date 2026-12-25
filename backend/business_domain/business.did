@@ -1,0 +1,244 @@
+type View = 
+ record {
+   grants: vec Grant;
+   id: text;
+   name: text;
+   profile: opt Profile;
+   revision: nat;
+   role: text;
+   verified: bool;
+ };
+type Target = 
+ record {
+   campaign: text;
+   club: text;
+   existing: bool;
+   name: text;
+   region: text;
+   sport: text;
+ };
+type Summary = 
+ record {
+   created: int;
+   details: Details;
+   key: nat;
+   receipt: opt Receipt;
+   revision: nat;
+   status: text;
+   target: Target;
+ };
+type Settlement = 
+ record {
+   account: text;
+   feeReturned: nat;
+   id: nat;
+   refunded: nat;
+   revision: nat;
+   session: text;
+   state: text;
+   updated: int;
+   url: text;
+   version: nat;
+ };
+type Role = 
+ variant {
+   manager;
+   viewer;
+ };
+type Receipt = 
+ record {
+   accepted: int;
+   acquired: bool;
+   club: text;
+ };
+type Profile = 
+ record {
+   contact: text;
+   industry: text;
+   name: text;
+   region: text;
+   website: text;
+ };
+type PackageAction = 
+ variant {
+   create: Offer;
+   edit: Offer;
+   withdraw;
+ };
+type Order = 
+ record {
+   business: text;
+   created: int;
+   listing: Listing;
+   reference: opt text;
+ };
+type Offer = 
+ record {
+   benefits: text;
+   days: nat;
+   gross: nat;
+   region: text;
+   sport: text;
+   title: text;
+ };
+type Listing = 
+ record {
+   club: text;
+   fee: nat;
+   id: nat;
+   name: text;
+   offer: Offer;
+   revision: nat;
+   state: text;
+ };
+type Journal = 
+ record {
+   fee: nat;
+   feeReturned: nat;
+   gross: nat;
+   id: nat;
+   refunded: nat;
+   revision: nat;
+   state: text;
+   updated: int;
+ };
+type Grant = 
+ record {
+   account: text;
+   pending: bool;
+   role: Role;
+ };
+type Details = 
+ record {
+   amountMinor: nat;
+   currency: text;
+   renewal: text;
+ };
+type Change = 
+ variant {
+   add: record {
+          details: Details;
+          target: Target;
+        };
+   archive;
+   cancel;
+   issue;
+   list;
+   update: Details;
+ };
+type Businesses = 
+ service {
+   approve_package_refund: (id: nat, revision: nat, session: text) -> ();
+   approve_test_refund: (id: nat, revision: nat, session: text) -> ();
+   attest_destinations: (accounts: vec record {
+                                         text;
+                                         text;
+                                       }) -> ();
+   begin_checkout: (id: nat, revision: nat, account: text) -> (Settlement);
+   bind_checkout: (id: nat, revision: nat, session: text, url: text) -> ();
+   can_enter: () -> (bool);
+   checkout_status: (id: nat) ->
+    (record {
+       refunded: nat;
+       state: text;
+       url: text;
+     });
+   club_package: (club: text, id: nat, revision: nat, action:
+    PackageAction) -> (Listing);
+   commission_marketplace: ("service": principal) -> ();
+   configure: (live: bool, testers: vec principal) -> ();
+   contact_delivery: (ticket: text) ->
+    (opt record {
+           address: text;
+           code: text;
+           id: text;
+         }) query;
+   deployment_status: () ->
+    (record {
+       clubs: vec principal;
+       identityService: principal;
+       mailConfigured: bool;
+     }) query;
+   expire_checkout: (id: nat, revision: nat, session: text) -> ();
+   is_live: () -> (bool) query;
+   issue_code: (id: text, code: text) -> (text);
+   marketplace_status: () -> (record {
+                                open: bool;
+                                production: bool;
+                              });
+   package_catalog: (club: text) -> (vec Listing);
+   package_orders: (business: text) -> (vec Order);
+   pending_codes: () -> (vec text);
+   portfolio: (business: text, key: nat, revision: nat, change: Change) ->
+    (record {
+       items: vec Summary;
+       token: text;
+     });
+   published_packages: () ->
+    (vec record {
+           id: nat;
+           name: text;
+           offer: Offer;
+           revision: nat;
+         }) query;
+   reconcile_adjustment: (id: nat, version: nat, session: text, refunded:
+    nat, feeReturned: nat, disputed: bool) -> ();
+   referral_report: (offset: nat) -> (vec Attribution);
+   registration_only: () -> (bool) query;
+   reserve_package: (id: nat, revision: nat, business: text) -> (Order);
+   respond: (token: text, action:
+    variant {
+      accept: text;
+      decline: text;
+      inspect;
+      start;
+    }) -> (record {
+             club: text;
+             name: text;
+             sponsor: text;
+           });
+   review_package: (id: nat, revision: nat, approve: bool) -> ();
+   review_queue: () -> (vec Listing);
+   rotate_mail_worker: ("service": principal) -> ();
+   rotate_marketplace_worker: ("service": opt principal) -> ();
+   sandbox_order: (id: nat) -> (Order);
+   sandbox_queue: () -> (vec nat);
+   sandbox_receipt: (id: nat, ref: text, gross: nat, fee: nat) -> ();
+   sandbox_status: (id: nat) -> (Settlement);
+   set_club_domains: (ids: vec principal) -> ();
+   set_sandbox_worker: (worker: opt principal) -> ();
+   settlement_log: (offset: nat) -> (vec Journal);
+   start_registration: () -> ();
+   workspace: (id: text, revision: nat, action: Action) ->
+    (record {
+       account: text;
+       businesses: vec View;
+       notice: text;
+     });
+ };
+type Attribution = 
+ record {
+   business: text;
+   campaign: text;
+   created: int;
+   existing: bool;
+   key: nat;
+   receipt: opt Receipt;
+   status: text;
+ };
+type Action = 
+ variant {
+   accept;
+   create: Profile;
+   decline;
+   edit: Profile;
+   invite: record {
+             account: text;
+             role: Role;
+           };
+   open;
+   remove: text;
+   request_code;
+   verify: text;
+ };
+service : (identity: principal, verifier: principal) -> Businesses
