@@ -30,3 +30,19 @@ Use the app DEV and PROD Supabase projects only. Do not schedule the previous We
 2. Deployment targets supabase/functions/ignite-marketplace only. Its own authentication checks Stripe signatures and single-use 45-second job tickets. A check can be dispatched once with ignite_marketplace.dispatch('check', project_ref) as the database owner. Confirm the HTTP response is 204. The private ticket table stores digests only. No reusable token enters the HTTP queue.
 3. After release review, provision separate Edge secrets in app PROD only. Use IGNITE_MARKETPLACE_IDENTITY_JSON only for the non-controller payment worker and commission its public principal on ICP. Verify ICP_EMAIL_FROM, RESEND_API_KEY, STRIPE_SECRET_KEY, IGNITE_CONNECT_ACCOUNTS and IGNITE_MARKETPLACE_WEBHOOK_SECRET. Project secrets are shared with other Edge functions. Audit other deployments first. Keep the release flags unset through testing.
 4. After a sandbox rehearsal and approval of the live club mapping, use the app PROD /functions/v1/ignite-marketplace/connect endpoint. Keep existing subscription webhooks untouched. Set IGNITE_MAIL_RELEASE and IGNITE_MARKETPLACE_RELEASE independently to the marketplace ID only after readiness. Schedule runtime/supabase-cron.sql with the local project ref after reviewing the target. Verify webhooks, consumption and retries before enabling the site. Never log raw bodies, contact addresses, codes or signing keys.
+
+### Closed commissioning checkpoint
+
+Run `node runtime/check-commissioning.mjs` from this directory with the worker dependencies installed.
+It sends anonymous status calls and empty POSTs. Exit 1 means an unmet condition, including
+an uncommissioned ledger. Exit 2 means the check could not finish. After commissioning
+and before releasing either service expect exit 0. A 503 only indicates unavailability.
+Check the release settings separately. This does not verify worker signing authority,
+seller eligibility, webhook delivery or mail delivery.
+
+`runtime/connect-endpoint.json` is the proposed live Stripe Connect endpoint request.
+Do not apply it to sandbox. After the rehearsal, confirm the approved account mapping,
+look for an existing endpoint first and use connected-account events only. Store the
+signing secret directly in the application production secret store. Before enabling
+sales, verify signed delivery and replay, fee reconciliation and the scheduled sweep.
+Leave subscription webhooks unchanged.
