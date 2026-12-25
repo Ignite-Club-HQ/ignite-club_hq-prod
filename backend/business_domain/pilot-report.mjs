@@ -4,6 +4,11 @@ export const reportIdl = ({ IDL: I }) => {
     t = I.Text;
   const page = (fields) => I.Func([n], [I.Vec(I.Record(fields))], []);
   return I.Service({
+    marketplace_status: I.Func(
+      [],
+      [I.Record({ production: I.Bool, open: I.Bool })],
+      [],
+    ),
     referral_report: page({
       key: n,
       business: t,
@@ -50,6 +55,8 @@ export async function pilotReport(
   actor,
   { campaigns = [], activeClubs, totalCostCents } = {},
 ) {
+  if ((await actor.marketplace_status()).production)
+    throw new Error("Sandbox reports cannot use production data");
   if (
     totalCostCents !== undefined &&
     (typeof totalCostCents !== "bigint" || totalCostCents < 0n)

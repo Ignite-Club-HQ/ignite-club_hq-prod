@@ -1,27 +1,49 @@
 import { requireSeller } from "./connect-accounts.mjs";
-// Server-only, Stripe test mode. Configure a dedicated Connect webhook endpoint.
+// Server-only. Configure a dedicated Connect webhook endpoint.
 // The authenticated worker pulls canister orders. No browser supplies an amount,
 // destination, order owner, webhook result or refund instruction.
-export function sandboxPayments({
-  Stripe,
-  key,
-  actor,
-  accounts,
-  returnUrl,
-  namespace,
-  webhookSecret,
-  clock = Date.now,
-}) {
+export function sandboxPayments(options) {
+  return payments(options, false);
+}
+export function productionPayments(options) {
   if (
-    !/^sk_test_[A-Za-z0-9]+$/.test(key) ||
+    options.returnUrl !== "https://igniteclubhq.com/business" ||
+    !options.namespace.startsWith("prod-")
+  )
+    throw Error("Production settings required");
+  return payments(options, true);
+}
+function payments(
+  {
+    Stripe,
+    key,
+    actor,
+    accounts,
+    returnUrl,
+    namespace,
+    webhookSecret,
+    clock = Date.now,
+  },
+  live,
+) {
+  const sessionPattern = live
+    ? /^cs_live_[A-Za-z0-9]+$/
+    : /^cs_test_[A-Za-z0-9]+$/;
+  const keyPattern = live
+    ? /^(sk|rk)_live_[A-Za-z0-9]+$/
+    : /^sk_test_[A-Za-z0-9]+$/;
+  if (
+    !keyPattern.test(key) ||
     !/^[a-z0-9-]{1,64}$/.test(namespace) ||
     new URL(returnUrl).protocol !== "https:" ||
     !webhookSecret?.startsWith("whsec_")
   )
-    throw Error("Test configuration required");
+    throw Error("Stripe configuration mismatch");
   const stripe = new Stripe(key);
   const accountFor = (club) => accounts.get(club);
   async function context(id) {
+    const mode = await actor.marketplace_status();
+    if (mode.production !== live) throw Error("Ledger mode mismatch");
     const order = await actor.sandbox_order(id);
     const s = await actor.sandbox_status(id);
     const l = order.listing;
@@ -31,6 +53,7 @@ export function sandboxPayments({
       l.id !== id ||
       s.id !== id ||
       s.revision !== l.revision ||
+      l.fee !== (l.offer.gross + 5n) / 10n ||
       l.fee <= 0n ||
       l.offer.gross <= l.fee ||
       l.offer.gross > 99999999n
@@ -86,20 +109,19 @@ export function sandboxPayments({
       { ...options, idempotencyKey: ref },
     );
     if (
-      session.livemode !== false ||
-      !/^cs_test_[A-Za-z0-9]+$/.test(session.id) ||
+      session.livemode !== live ||
+      !sessionPattern.test(session.id) ||
       !session.url?.startsWith(
         "https://checkout.stripe.com/c/pay/" + session.id,
       )
     )
-      throw Error("Invalid test session");
+      throw Error("Invalid checkout session");
     await actor.bind_checkout(id, l.revision, session.id, session.url);
   }
 
   async function reconcile(id) {
     const { s, l, ref, options } = await context(id);
-    if (!/^cs_test_[A-Za-z0-9]+$/.test(s.session))
-      throw Error("Missing checkout");
+    if (!sessionPattern.test(s.session)) throw Error("Missing checkout");
     const session = await stripe.checkout.sessions.retrieve(
       s.session,
       { expand: ["payment_intent.latest_charge"] },
@@ -107,7 +129,7 @@ export function sandboxPayments({
     );
     if (
       session.id !== s.session ||
-      session.livemode !== false ||
+      session.livemode !== live ||
       session.mode !== "payment" ||
       session.client_reference_id !== ref ||
       session.currency !== "aud" ||
@@ -125,13 +147,13 @@ export function sandboxPayments({
     if (
       session.status !== "complete" ||
       session.payment_status !== "paid" ||
-      intent?.livemode !== false ||
+      intent?.livemode !== live ||
       intent.status !== "succeeded" ||
       intent.currency !== "aud" ||
       intent.metadata?.package !== ref ||
       intent.amount_received !== session.amount_total ||
       intent.application_fee_amount !== Number(l.fee) ||
-      charge?.livemode !== false ||
+      charge?.livemode !== live ||
       !charge.paid ||
       charge.payment_intent !== intent.id ||
       charge.currency !== "aud" ||
@@ -141,7 +163,7 @@ export function sandboxPayments({
       throw Error("Unconfirmed package payment");
     const fee = await stripe.applicationFees.retrieve(charge.application_fee);
     if (
-      fee.livemode !== false ||
+      fee.livemode !== live ||
       fee.id !== charge.application_fee ||
       fee.charge !== charge.id ||
       fee.account !== options.stripeAccount ||
@@ -186,8 +208,8 @@ export function sandboxPayments({
       signature,
       webhookSecret,
     );
-    if (event.livemode !== false || !event.account)
-      throw Error("Test Connect event required");
+    if (event.livemode !== live || !event.account)
+      throw Error("Connect event mode mismatch");
     const obj = event.data.object;
     const checkout = event.type.startsWith("checkout.session.");
     const dispute = event.type.startsWith("charge.dispute.");

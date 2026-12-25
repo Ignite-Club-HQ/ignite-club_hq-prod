@@ -13,6 +13,7 @@ function setup() {
   };
   const calls = [];
   const actor = {
+    marketplace_status: async () => ({ production: false, open: false }),
     sandbox_order: async () => ({
       listing: {
         club: "old",
@@ -103,4 +104,55 @@ test("existing Connect checks only read mode and approved accounts", async () =>
     await assert.rejects(worker.create(1n));
   }
   assert.equal(requests.length, 0);
+});
+
+import { productionPayments } from "./package-checkout.mjs";
+test("dedicated production worker rejects sandbox configuration, ledger, checkout and event", async () => {
+  const { config, session, requests, worker, charge, fee, calls, event } =
+    setup();
+  const live = {
+    ...config,
+    namespace: "prod-mock",
+    returnUrl: "https://igniteclubhq.com/business",
+  };
+  assert.throws(() => productionPayments(live));
+  live.key = "sk_live_synthetic";
+  const production = productionPayments(live);
+  await assert.rejects(production.create(1n), /Ledger mode/);
+  assert.equal(requests.length, 0);
+  config.actor.marketplace_status = async () => ({
+    production: true,
+    open: true,
+  });
+  await assert.rejects(worker.create(1n), /Ledger mode/);
+  await assert.rejects(production.create(1n), /Invalid checkout session/);
+  session.livemode = true;
+  session.id = "cs_live_synthetic";
+  session.url = "https://checkout.stripe.com/c/pay/" + session.id;
+  await production.create(1n);
+  assert.equal(requests.at(-1).body.mode, "payment");
+  assert.equal(
+    requests.at(-1).body.payment_intent_data.application_fee_amount,
+    1001,
+  );
+  session.status = "complete";
+  session.payment_status = "paid";
+  session.client_reference_id = session.payment_intent.metadata.package =
+    "prod-mock-1-4";
+  session.payment_intent.livemode = charge.livemode = fee.livemode = true;
+  await production.reconcile(1n);
+  assert.deepEqual(calls[0], [1n, "cs_live_synthetic", 10005n, 1001n]);
+  await assert.rejects(event({ livemode: true }));
+});
+import { refreshDestinations } from "./production-worker.mjs";
+test("withdraws a destination from the catalogue when Stripe no longer permits charges", async () => {
+  const { seller } = setup();
+  const updates = [];
+  const actor = { attest_destinations: async (rows) => updates.push(rows) };
+  const stripe = { accounts: { retrieve: async () => seller } };
+  const mapping = new Map([["old", seller.id]]);
+  assert.equal(await refreshDestinations(actor, stripe, mapping), 0);
+  seller.charges_enabled = false;
+  assert.equal(await refreshDestinations(actor, stripe, mapping), 1);
+  assert.deepEqual(updates, [[["old", seller.id]], []]);
 });

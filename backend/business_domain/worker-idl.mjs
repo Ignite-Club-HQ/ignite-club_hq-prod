@@ -19,6 +19,12 @@ export const workerIdl = ({ IDL: I }) => {
   });
   const order = I.Record({ listing, created: I.Int, reference: I.Opt(t) });
   return I.Service({
+    attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
+    marketplace_status: I.Func(
+      [],
+      [I.Record({ production: I.Bool, open: I.Bool })],
+      [],
+    ),
     is_live: I.Func([], [I.Bool], ["query"]),
     sandbox_order: I.Func([n], [order], []),
     sandbox_status: I.Func([n], [status], []),

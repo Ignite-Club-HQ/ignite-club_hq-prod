@@ -177,6 +177,21 @@ const idlFactory = () =>
     ),
     set_sandbox_worker: I.Func([I.Opt(I.Principal)], [], []),
     sandbox_receipt: I.Func([I.Nat, t, I.Nat, I.Nat], [], []),
+    begin_checkout: I.Func([I.Nat, I.Nat, t], [I.Record({ state: t })], []),
+    bind_checkout: I.Func([I.Nat, I.Nat, t, t], [], []),
+    commission_marketplace: I.Func([I.Principal], [], []),
+    rotate_marketplace_worker: I.Func([I.Opt(I.Principal)], [], []),
+    attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
+    marketplace_status: I.Func(
+      [],
+      [I.Record({ production: I.Bool, open: I.Bool })],
+      [],
+    ),
+    published_packages: I.Func(
+      [],
+      [I.Vec(I.Record({ id: I.Nat, name: t }))],
+      ["query"],
+    ),
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
     issue_code: I.Func([t, t], [t], []),
     can_enter: I.Func([], [I.Bool], []),
@@ -260,6 +275,85 @@ async function test() {
       create: offer,
     });
     assert.equal(draft.fee, 1001n);
+    const service = createIdentity("settlements");
+    await assert.rejects(act(admin).commission_marketplace(principal(service)));
+    const { actor: prod } = await pic.setupCanister({
+      sender: principal(admin),
+      wasm,
+      idlFactory,
+      arg,
+    });
+    prod.setIdentity(owner);
+    await assert.rejects(prod.commission_marketplace(principal(service)));
+    prod.setIdentity(admin);
+    await assert.rejects(prod.commission_marketplace(principal(verifier)));
+    await prod.commission_marketplace(principal(service));
+    await assert.rejects(prod.set_sandbox_worker([principal(verifier)]));
+    await assert.rejects(prod.configure(true, []));
+    await prod.set_club_domains([canisterId]);
+    await assert.rejects(prod.configure(true, [principal(owner)]));
+    await prod.configure(true, []);
+    assert.equal((await prod.marketplace_status()).open, true);
+    prod.setIdentity(other);
+    await prod.club_package("old", 0n, 0n, { create: offer });
+    assert.equal((await prod.published_packages()).length, 0);
+    prod.setIdentity(admin);
+    await assert.rejects(prod.review_package(1n, 1n, true));
+    await assert.rejects(prod.attest_destinations([["old", "acct_mock"]]));
+    prod.setIdentity(service);
+    await prod.attest_destinations([["old", "acct_mock"]]);
+    prod.setIdentity(admin);
+    await prod.review_package(1n, 1n, true);
+    assert.equal((await prod.published_packages()).length, 1);
+    prod.setIdentity(owner);
+    await prod.workspace("", 0n, { create: p });
+    prod.setIdentity(verifier);
+    await prod.issue_code("1", code);
+    prod.setIdentity(owner);
+    await prod.workspace("1", 1n, { verify: code });
+    await pic.advanceTime(301000);
+    await pic.tick();
+    assert.equal((await prod.published_packages()).length, 0);
+    await assert.rejects(prod.reserve_package(1n, 2n, "1"));
+    prod.setIdentity(service);
+    await prod.attest_destinations([["old", "acct_mock"]]);
+    prod.setIdentity(owner);
+    await prod.reserve_package(1n, 2n, "1");
+    assert.equal((await prod.published_packages()).length, 0);
+    prod.setIdentity(service);
+    await assert.rejects(prod.begin_checkout(1n, 2n, "acct_wrong"));
+    await prod.begin_checkout(1n, 2n, "acct_mock");
+    await assert.rejects(
+      prod.bind_checkout(
+        1n,
+        2n,
+        "cs_test_a",
+        "https://checkout.stripe.com/c/pay/cs_test_a",
+      ),
+    );
+    await prod.bind_checkout(
+      1n,
+      2n,
+      "cs_live_fake",
+      "https://checkout.stripe.com/c/pay/cs_live_fake",
+    );
+    prod.setIdentity(admin);
+    await assert.rejects(prod.rotate_marketplace_worker([]));
+    await prod.configure(false, []);
+    prod.setIdentity(owner);
+    await assert.rejects(prod.package_catalog(""));
+    prod.setIdentity(service);
+    await prod.sandbox_receipt(1n, "cs_live_fake", 10005n, 1001n);
+    prod.setIdentity(admin);
+    await assert.rejects(prod.approve_test_refund(1n, 2n, "cs_live_fake"));
+    await prod.rotate_marketplace_worker([]);
+    prod.setIdentity(service);
+    await assert.rejects(
+      prod.sandbox_receipt(1n, "cs_live_fake", 10005n, 1001n),
+    );
+    console.log(
+      "Synthetic production ledger isolation, catalogue and pause passed",
+    );
     assert.deepEqual(await act(owner).package_catalog(""), []);
     await assert.rejects(act(other).review_package(1n, 1n, true));
     await act(admin).review_package(1n, 1n, true);

@@ -9,7 +9,7 @@ import Stripe from "stripe";
 import { workerIdl } from "./worker-idl.mjs";
 import { sandboxPayments } from "./package-checkout.mjs";
 
-export function listener(worker) {
+export function listener(worker, path = "/dev/connect") {
   return createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
@@ -17,8 +17,7 @@ export function listener(worker) {
         res.writeHead(code, { "Cache-Control": "no-store" });
         res.end();
       };
-      if (req.method !== "POST" || req.url !== "/dev/connect")
-        return finish(404);
+      if (req.method !== "POST" || req.url !== path) return finish(404);
       const sig = req.headers["stripe-signature"];
       if (
         !sig ||
@@ -114,7 +113,8 @@ async function main(env, mode) {
   });
   const stripe = new Stripe(key);
   await checkAccounts(stripe, accounts, false);
-  if (await actor.is_live()) throw Error();
+  if ((await actor.marketplace_status()).production || (await actor.is_live()))
+    throw Error();
   await actor.sandbox_queue();
   console.log("DEV account readiness and worker access checks passed");
   if (mode === "check") return;

@@ -36,6 +36,10 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
   };
   var preview : [Principal] = [];
   var enabled = false;
+  // One-way commissioning on a fresh ledger, separate from the public access switch.
+  var production = false;
+  var productionWorker : ?Principal = null;
+  var everConfigured = false;
   var companies : [Company] = [];
   var epoch = 0;
 
@@ -45,6 +49,9 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
+    if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
+      throw Error.reject("Production configuration incomplete");
+    everConfigured := true;
     enabled := live;
     preview := testers;
     epoch += 1
@@ -362,7 +369,48 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
   var sellers : [(Nat, Principal)] = [];
   var buyers : [(Nat, Principal)] = [];
 
-  func worker(p : Principal) : Bool {not p.isAnonymous() and sandboxWorker == ?p and preview.size() > 0};
+  public shared ({caller}) func commission_marketplace(service : Principal) : async () {
+    if (not caller.isController() or production or everConfigured or enabled or preview.size() != 0 or
+        companies.size() != 0 or rows.size() != 0 or listings.size() != 0 or journal.size() != 0 or sandboxWorker != null or
+        service.isAnonymous() or service.isController() or service == verifier or service == identity)
+      throw Error.reject("Dedicated empty production ledger and worker required");
+    production := true;
+    productionWorker := ?service;
+    epoch += 1
+  };
+  public shared ({caller}) func rotate_marketplace_worker(service : ?Principal) : async () {
+    if (not caller.isController() or not production or enabled) throw Error.reject("Pause first");
+    switch service {
+      case (?p) if (p.isAnonymous() or p.isController() or p == verifier or p == identity) throw Error.reject("Dedicated worker required");
+      case null {}
+    };
+    readyUntil := 0;
+    productionWorker := service;
+    epoch += 1
+  };
+  public shared func marketplace_status() : async {production:Bool;open:Bool} {
+    {production;open=production and enabled and productionWorker != null and domains.size() > 0}
+  };
+  func worker(p : Principal) : Bool {
+    not p.isAnonymous() and (if (production) productionWorker == ?p else sandboxWorker == ?p and preview.size() > 0)
+  };
+  func sessionPrefix() : Text {if (production) "cs_live_" else "cs_test_"};
+  // Expiring service attestations never survive an upgrade or worker rotation.
+  transient var readyAccounts : [(Text, Text)] = [];
+  transient var readyUntil : Int = 0;
+  public shared ({caller}) func attest_destinations(accounts : [(Text,Text)]) : async () {
+    if (not production or not worker(caller) or accounts.size() > 250) throw Error.reject("Worker required");
+    for ((club,account) in accounts.values()) {
+      if (club == "" or club.size() > 128 or not account.startsWith(#text "acct_") or account.size() > 100 or
+          accounts.filter(func(pair) = pair.0 == club or pair.1 == account).size() != 1)
+        throw Error.reject("Invalid destination")
+    };
+    readyAccounts := accounts;
+    readyUntil := Time.now() + 300_000_000_000
+  };
+  func ready(club : Text) : Bool {
+    not production or (Time.now() < readyUntil and readyAccounts.any(func(pair) = pair.0 == club))
+  };
   func payment(id : Nat) : ?Settlement { settlements.find(func(s) = s.id == id) };
   func record(o : Order, s : Settlement) {
     let next = {s with version=s.version+1;updated=Time.now()};
@@ -411,6 +459,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     if (epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
         not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and c.verified))
       throw Error.reject("Refresh required");
+    if (production and (not ready(o.listing.club) or not readyAccounts.any(func(pair) = pair.0 == o.listing.club and pair.1 == account))) throw Error.reject("Destination unavailable");
     if (s.state == "Creating" and s.account == account) return s;
     if (s.state != "Reserved" or Time.now() >= o.created + 900_000_000_000) throw Error.reject("Reservation unavailable");
     record(o,{s with account;state="Creating"});
@@ -418,8 +467,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     next
   };
   public shared ({caller}) func bind_checkout(id : Nat, revision : Nat, session : Text, url : Text) : async () {
-    if (not worker(caller) or not session.startsWith(#text "cs_test_") or session.size() > 128 or
-      not url.startsWith(#text "https://checkout.stripe.com/c/pay/cs_test_") or url.size() > 4096) throw Error.reject("Test checkout required");
+    if (not worker(caller) or not session.startsWith(#text (sessionPrefix())) or session.size() > 128 or
+      not url.startsWith(#text ("https://checkout.stripe.com/c/pay/" # session)) or url.size() > 4096) throw Error.reject("Invalid checkout");
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
     let ?s = payment(id) else throw Error.reject("Unavailable");
     if (s.revision != revision or s.state != "Creating" or settlements.any(func(x) = x.session == session))
@@ -437,6 +486,14 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     release(o,s)
   };
   public shared ({caller}) func approve_test_refund(id : Nat, revision : Nat, session : Text) : async () {
+    if (production) throw Error.reject("Test only");
+    await* tryRefund(caller,id,revision,session)
+  };
+  public shared ({caller}) func approve_package_refund(id : Nat, revision : Nat, session : Text) : async () {
+    if (not production) throw Error.reject("Production only");
+    await* tryRefund(caller,id,revision,session)
+  };
+  func tryRefund(caller : Principal,id : Nat,revision : Nat,session : Text) : async* () {
     if (not caller.isController()) throw Error.reject("Controller required");
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
     let ?s = payment(id) else throw Error.reject("Unavailable");
@@ -458,7 +515,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
   };
 
   func pilot(p : Principal) : Bool {
-    not p.isAnonymous() and preview.any(func(x) = x == p)
+    not p.isAnonymous() and (if (production) enabled and productionWorker != null and domains.size() > 0 else preview.any(func(x) = x == p))
   };
   func getListing(id : Nat, revision : Nat) : ?Listing {
     listings.find(func(l) = l.id == id and l.revision == revision)
@@ -506,13 +563,20 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     next
   };
 
+  public query func published_packages() : async [{id:Nat;name:Text;offer:Offer;revision:Nat}] {
+    if (not production or not enabled or productionWorker == null or domains.size() == 0) return [];
+    listings.filterMap<Listing,{id:Nat;name:Text;offer:Offer;revision:Nat}>(func(l){
+      if(l.state != "Available" or not ready(l.club)) return null;
+      ?{id=l.id;name=l.name;offer=l.offer;revision=l.revision}
+    })
+  };
   public shared ({caller}) func package_catalog(club : Text) : async [Listing] {
     if (not pilot(caller)) throw Error.reject("Preview only");
     let start = epoch;
     if (club != "") ignore await* adminClub(club,caller);
     ignore await* admitted(caller);
     if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
-    listings.filter(func(l) = if (club == "") l.state == "Available" else l.club == club)
+    listings.filter(func(l) = if (club == "") l.state == "Available" and ready(l.club) else l.club == club)
   };
 
   public shared ({caller}) func review_queue() : async [Listing] {
@@ -522,6 +586,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
   public shared ({caller}) func review_package(id : Nat, revision : Nat, approve : Bool) : async () {
     if (not caller.isController()) throw Error.reject("Controller required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (approve and not ready(l.club)) throw Error.reject("Destination unavailable");
     if (l.state != "Review" and (approve or l.state != "Available")) throw Error.reject("Unavailable");
     writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
   };
@@ -532,7 +597,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     let ?c = companies.find(func(x) = x.id == business and x.verified and x.owner == user)
       else throw Error.reject("Verified owner required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
-    if (l.state != "Available" or not pilot(caller)) throw Error.reject("Unavailable");
+    if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
     orders := orders.concat([order]);
     buyers := buyers.filter(func(x) = x.0 != id).concat([(id,caller)]);
@@ -550,17 +615,18 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
 
   public shared ({caller}) func set_sandbox_worker(worker : ?Principal) : async () {
     if (not caller.isController()) throw Error.reject("Controller required");
+    if (production) throw Error.reject("Test only");
     sandboxWorker := worker
   };
   public shared ({caller}) func sandbox_order(id : Nat) : async Order {
-    if (caller.isAnonymous() or sandboxWorker != ?caller or preview.size() == 0) throw Error.reject("Worker required");
+    if (not worker(caller)) throw Error.reject("Worker required");
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
     o
   };
   public shared ({caller}) func sandbox_receipt(id : Nat, ref : Text, gross : Nat, fee : Nat) : async () {
-    if (caller.isAnonymous() or sandboxWorker != ?caller or preview.size() == 0) throw Error.reject("Worker required");
+    if (not worker(caller)) throw Error.reject("Worker required");
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
-    if (o.listing.offer.gross != gross or o.listing.fee != fee or ref.size() > 128 or not ref.startsWith(#text "cs_test_"))
+    if (o.listing.offer.gross != gross or o.listing.fee != fee or ref.size() > 128 or not ref.startsWith(#text (sessionPrefix())))
       throw Error.reject("Mismatch");
     let ?s = payment(id) else throw Error.reject("No checkout");
     if (s.session != ref) throw Error.reject("Session mismatch");
@@ -569,6 +635,6 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) {
     if (o.reference != null or orders.any(func(x) = x.reference == ?ref)) throw Error.reject("Duplicate");
     record(o,{s with state="Paid";url=""});
     orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
-    writeListing({o.listing with state="Test paid"; revision=o.listing.revision+2})
+    writeListing({o.listing with state=if (production) "Paid" else "Test paid"; revision=o.listing.revision+2})
   };
 }

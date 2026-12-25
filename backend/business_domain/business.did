@@ -128,7 +128,12 @@ type Change =
  };
 type Businesses = 
  service {
+   approve_package_refund: (id: nat, revision: nat, session: text) -> ();
    approve_test_refund: (id: nat, revision: nat, session: text) -> ();
+   attest_destinations: (accounts: vec record {
+                                         text;
+                                         text;
+                                       }) -> ();
    begin_checkout: (id: nat, revision: nat, account: text) -> (Settlement);
    bind_checkout: (id: nat, revision: nat, session: text, url: text) -> ();
    can_enter: () -> (bool);
@@ -140,10 +145,15 @@ type Businesses =
      });
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
+   commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
    expire_checkout: (id: nat, revision: nat, session: text) -> ();
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
+   marketplace_status: () -> (record {
+                                open: bool;
+                                production: bool;
+                              });
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
    portfolio: (business: text, key: nat, revision: nat, change: Change) ->
@@ -151,6 +161,13 @@ type Businesses =
        items: vec Summary;
        token: text;
      });
+   published_packages: () ->
+    (vec record {
+           id: nat;
+           name: text;
+           offer: Offer;
+           revision: nat;
+         }) query;
    reconcile_adjustment: (id: nat, version: nat, session: text, refunded:
     nat, feeReturned: nat, disputed: bool) -> ();
    referral_report: (offset: nat) -> (vec Attribution);
@@ -168,6 +185,7 @@ type Businesses =
            });
    review_package: (id: nat, revision: nat, approve: bool) -> ();
    review_queue: () -> (vec Listing);
+   rotate_marketplace_worker: ("service": opt principal) -> ();
    sandbox_order: (id: nat) -> (Order);
    sandbox_queue: () -> (vec nat);
    sandbox_receipt: (id: nat, ref: text, gross: nat, fee: nat) -> ();

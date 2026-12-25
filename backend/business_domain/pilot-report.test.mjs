@@ -18,6 +18,7 @@ const paid = {
 const page = (rows) => async (offset) =>
   rows.slice(Number(offset), Number(offset) + 50);
 const actor = {
+  marketplace_status: async () => ({ production: false }),
   referral_report: page([
     { ...row, campaign: "pilot" },
     ...Array(49).fill(row),
@@ -72,4 +73,11 @@ test("snapshot serialises AUD cents and leaves identifiers and campaign labels b
   assert.equal(snapshot.sandbox.paidFeeCents, "10000");
   assert.equal(snapshot.referrals.active, 1);
   assert.doesNotMatch(json, /private|untrusted|another|pilot/);
+});
+
+test("rejects production before reading a pilot ledger", async () => {
+  await assert.rejects(
+    pilotReport({ marketplace_status: async () => ({ production: true }) }),
+    /production data/,
+  );
 });
