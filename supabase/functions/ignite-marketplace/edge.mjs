@@ -6,7 +6,7 @@ import { workerIdl } from "./worker-idl.mjs";
 import { destinations } from "./connect-policy.mjs";
 import { refreshDestinations, verifyPlatform } from "./platform.mjs";
 import { productionPayments } from "./package-checkout.mjs";
-import { deliverPending } from "./mail-delivery.mjs";
+import { contact } from "./contact.mjs";
 
 const id = "cqb7g-hyaaa-aaac5-aaera-cai";
 const host = "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net";
@@ -32,11 +32,6 @@ async function consume(get, job, ticket) {
     await sql.end({ timeout: 1 });
   }
 }
-const mailIdl = ({ IDL: I }) =>
-  I.Service({
-    pending_codes: I.Func([], [I.Vec(I.Text)], []),
-    issue_code: I.Func([I.Text, I.Text], [I.Text], []),
-  });
 async function service(json, idl) {
   const identity = Ed25519KeyIdentity.fromJSON(json);
   const agent = await HttpAgent.create({ identity, host });
@@ -60,11 +55,12 @@ async function signedBody(req, stripe, secret) {
 export async function handle(req, get, claim = consume) {
   if (req.method !== "POST") return reply(405);
   const action = new URL(req.url).pathname.split("/").pop();
-  if (!["check", "connect", "mail", "sweep"].includes(action))
+  if (!["check", "connect", "contact", "sweep"].includes(action))
     return reply(404);
   const project = get("SUPABASE_URL");
   if (project !== dev && project !== prod) return reply(403);
   try {
+    if (action === "contact") return reply(await contact(req, get));
     if (action !== "connect") {
       const ticket = req.headers.get("x-ignite-ticket") || "";
       if (!/^[0-9a-f]{64}$/.test(ticket) || !(await claim(get, action, ticket)))
@@ -73,16 +69,6 @@ export async function handle(req, get, claim = consume) {
     }
     // Dev may exercise authentication and scheduling only, even if a live secret is misconfigured.
     if (project !== prod) return reply(503);
-    if (action === "mail") {
-      if (get("IGNITE_MAIL_RELEASE") !== id) return reply(503);
-      const actor = await service(get("IGNITE_MAIL_IDENTITY_JSON"), mailIdl);
-      await deliverPending(actor, {
-        IGNITE_MAIL_RELEASE: id,
-        RESEND_API_KEY: get("RESEND_API_KEY"),
-        ICP_EMAIL_FROM: get("ICP_EMAIL_FROM"),
-      });
-      return reply(204);
-    }
     if (get("IGNITE_MARKETPLACE_RELEASE") !== id) return reply(503);
     const key = get("STRIPE_SECRET_KEY"),
       webhookSecret = get("IGNITE_MARKETPLACE_WEBHOOK_SECRET");
