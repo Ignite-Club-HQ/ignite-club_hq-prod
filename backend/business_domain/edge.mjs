@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import postgres from "postgres";
 import { Actor, HttpAgent } from "@icp-sdk/core/agent";
 import { Ed25519KeyIdentity } from "@icp-sdk/core/identity";
 import Stripe from "stripe";
@@ -11,7 +11,27 @@ import { deliverPending } from "./mail-delivery.mjs";
 const id = "cqb7g-hyaaa-aaac5-aaera-cai";
 const host = "https://s53an-5aaaa-aaac5-aaaaa-cai.icp.net";
 const reply = (status) => new Response(null, { status });
-const bytes = new TextEncoder();
+const dev = "https://ecsdwrarzfexssxtrymj.supabase.co";
+const prod = "https://yabcfiuntwqjwvschnji.supabase.co";
+
+// The caller never chooses the host or DB. Only a digest lives in the private table.
+async function consume(get, job, ticket) {
+  const sql = postgres(get("SUPABASE_DB_URL"), {
+    max: 1,
+    prepare: false,
+    connect_timeout: 5,
+    ssl: "require",
+    onnotice: () => {},
+  });
+  try {
+    const rows = await sql`delete from ignite_marketplace.tickets
+      where digest = extensions.digest(${ticket}::text, 'sha256')
+      and job = ${job} and expires > clock_timestamp() returning job`;
+    return rows.length === 1;
+  } finally {
+    await sql.end({ timeout: 1 });
+  }
+}
 const mailIdl = ({ IDL: I }) =>
   I.Service({
     pending_codes: I.Func([], [I.Vec(I.Text)], []),
@@ -37,22 +57,22 @@ async function signedBody(req, stripe, secret) {
   if (!event.livemode || !event.account) throw Error();
   return { raw, sig };
 }
-export async function handle(req, get) {
+export async function handle(req, get, claim = consume) {
   if (req.method !== "POST") return reply(405);
   const action = new URL(req.url).pathname.split("/").pop();
-  if (!["connect", "mail", "sweep"].includes(action)) return reply(404);
-  if (action !== "connect") {
-    const expected = get("IGNITE_CRON_TOKEN");
-    const token = bytes.encode(req.headers.get("x-ignite-cron") || "");
-    if (
-      !expected ||
-      expected.length < 32 ||
-      token.length !== bytes.encode(expected).length ||
-      !timingSafeEqual(token, bytes.encode(expected))
-    )
-      return reply(401);
-  }
+  if (!["check", "connect", "mail", "sweep"].includes(action))
+    return reply(404);
+  const project = get("SUPABASE_URL");
+  if (project !== dev && project !== prod) return reply(403);
   try {
+    if (action !== "connect") {
+      const ticket = req.headers.get("x-ignite-ticket") || "";
+      if (!/^[0-9a-f]{64}$/.test(ticket) || !(await claim(get, action, ticket)))
+        return reply(401);
+      if (action === "check") return reply(204);
+    }
+    // Dev may exercise authentication and scheduling only, even if a live secret is misconfigured.
+    if (project !== prod) return reply(503);
     if (action === "mail") {
       if (get("IGNITE_MAIL_RELEASE") !== id) return reply(503);
       const actor = await service(get("IGNITE_MAIL_IDENTITY_JSON"), mailIdl);

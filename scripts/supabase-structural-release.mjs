@@ -382,6 +382,11 @@ async function main() {
   const available = readdirSync(path.join(root, 'supabase/functions')).filter(name => /^[a-z0-9-]+$/.test(name) && existsSync(path.join(root, 'supabase/functions', name, 'index.ts')));
   const changed = before && /^[a-f0-9]{40}$/.test(before) ? run('git', ['diff', '--name-only', before, process.env.GITHUB_SHA, '--', 'supabase/functions', 'supabase/config.toml']).trim().split('\n').filter(Boolean) : [];
   const functions = selectFunctions(changed, available);
+  if (functions.includes('ignite-marketplace')) {
+    const packaged = spawnSync(process.execPath, ['scripts/marketplace-package.mjs'], {cwd: root});
+    if (packaged.status !== 0) issues.push('Marketplace Edge package mismatch');
+    if (!ledger.some(row => row.version === '20261225030000')) issues.push('Marketplace migration must be independently released and verified first');
+  }
   // These recovered privileged handlers remain held by the existing review.
   for (const name of functions) {
     if (['auto-rsvp-push-cron', 'chat-photo-gallery-reminders'].includes(name)) issues.push(`${name}: recovered privileged handler requires independent authorization review`);
@@ -399,7 +404,9 @@ async function main() {
   if (plan.length) run('supabase', ['db', 'push', '--linked', '--yes'], { stdio: 'inherit' });
   report.phase = 'schema-applied'; save();
   for (const name of functions) {
-    run('supabase', ['functions', 'deploy', name, '--project-ref', PROD_REF], { stdio: 'inherit' });
+    // Connect uses signed raw events and scheduled calls consume one-use tickets.
+    const gateway = name === 'ignite-marketplace' ? ['--no-verify-jwt'] : [];
+    run('supabase', ['functions', 'deploy', name, '--project-ref', PROD_REF, ...gateway], { stdio: 'inherit' });
   }
   report.phase = 'complete'; save();
   console.log(`Structural-only release complete: ${plan.length} migrations, ${functions.length} function deployments; no data copy or operational repairs.`);
