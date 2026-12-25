@@ -1,3 +1,5 @@
+import Blob "mo:core/Blob";
+import Nat8 "mo:core/Nat8";
 import Nat64 "mo:core/Nat64";
 import Iter "mo:core/Iter";
 import Array "mo:core/Array";
@@ -40,6 +42,46 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     profile : ?Profile; grants : [Grant]; revision : Nat
   };
   var preview : [Principal] = [];
+  // Only a random capability crosses the HTTPS proxy. Neither the workspace nor
+  // the HTTP response receives this ticket. Only one is valid per business.
+  transient let pushMail = pinned;
+  type Dispatch = { id : Text; ticket : Text; until : Int; generation : Nat };
+  transient var dispatches : [Dispatch] = [];
+  transient let digits = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];
+  func hex(bytes : [Nat8]) : Text {
+    var result = "";
+    for (b in bytes.vals()) {
+      let n = Nat8.toNat(b);
+      result #= Text.fromChar(digits[n / 16]) # Text.fromChar(digits[n % 16])
+    };
+    result
+  };
+  public query func contact_delivery(ticket : Text) : async ?{id:Text; address:Text; code:Text} {
+    if (not pushMail or not production or not enabled or ticket.size() != 32) return null;
+    let ?d = dispatches.find(func(x) = x.ticket == ticket and x.generation == epoch and Time.now() < x.until) else return null;
+    let ?c = companies.find(func(x) = x.id == d.id) else return null;
+    let ?ch = c.challenge else return null;
+    if (c.verified or ch.generation != epoch or ch.tries == 0 or Time.now() >= ch.expires) return null;
+    ?{id=d.id; address=c.profile.contact; code=ch.code}
+  };
+  type ProxyArgs = {canister_id:Principal; method:Text; args:Blob; cycles:Nat};
+  type ProxyResult = {#Ok:{result:Blob}; #Err:Any};
+  transient let relay : actor {proxy : shared ProxyArgs -> async ProxyResult} = actor "ynolw-eyaaa-aaaaj-qspkq-cai";
+  func sendTicket(ticket : Text) : async* Bool {
+    let args = to_candid({
+      url="https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact";
+      method=#post; headers=[{name="Content-Type";value="text/plain"}];
+      body=?Text.encodeUtf8(ticket); max_response_bytes=?(4096 : Nat64);
+      is_replicated=?false; transform=null
+    });
+    try {
+      let #Ok(response) = await relay.proxy({canister_id=Principal.fromText("aaaaa-aa");
+        method="http_request"; args; cycles=4_000_000_000}) else return false;
+      let ?reply : ?{status:Nat} = from_candid(response.result) else return false;
+      reply.status == 204
+    } catch _ { false }
+  };
+
   var enabled = false;
   // One-way commissioning on a fresh ledger, separate from the public access switch.
   var production = false;
@@ -51,7 +93,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   };
 
   public shared ({caller}) func rotate_mail_worker(service : Principal) : async () {
-    if (not caller.isController() or enabled or preview.size() != 0)
+    if (pushMail or not caller.isController() or enabled or preview.size() != 0)
       throw Error.reject("Paused controller operation required");
     if (service.isAnonymous() or service.isController() or service == identity or
         ?service == productionWorker or ?service == sandboxWorker)
@@ -69,7 +111,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
-    if (pinned and (testers.size() > 0 or (live and (not production or mailWorker().isAnonymous() or mailWorker().isController() or mailWorker() == identity))))
+    if (pinned and (testers.size() > 0 or (live and (not production or not pushMail))))
       throw Error.reject("Production services required");
     if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
       throw Error.reject("Production configuration incomplete");
@@ -143,7 +185,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     }
   };
   public query func deployment_status() : async { clubs:[Principal]; identityService:Principal; mailConfigured:Bool } {
-    {clubs=domains;identityService=identity;mailConfigured=not mailWorker().isAnonymous()}
+    {clubs=domains;identityService=identity;mailConfigured=pushMail or not mailWorker().isAnonymous()}
   };
   var rows : [Row] = [];
   transient let week = 604_800_000_000_000;
@@ -338,12 +380,34 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
             save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
           };
           case (#request_code) {
-            if (not owner or c.verified or mailWorker().isAnonymous()) throw Error.reject("Unavailable");
+            if (not owner or c.verified or (if (pushMail) not production or not enabled else mailWorker().isAnonymous())) throw Error.reject("Unavailable");
             let now = Time.now();
             if (mail.any(func(m) = m.id == id and now < m.at + 300_000_000_000))
               throw Error.reject("Wait five minutes before requesting another code");
             mail := mail.filter(func(m) = m.id != id).concat([{id; at=now; generation=epoch; pending=true}]);
-            notice := "Verification requested. Allow a few minutes for delivery."
+            if (pushMail) {
+              let generation = epoch;
+              let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+              let bytes = Blob.toArray(await ic.raw_rand());
+              if (bytes.size() != 32 or (await* admitted(caller)) != user or generation != epoch or
+                  Time.now() >= now + 60_000_000_000 or not mail.any(func(m) = m.id == id and m.at == now and waiting(m)))
+                throw Error.reject("Request expired");
+              let ?current = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
+              if (current.revision != revision or current.owner != user or current.verified or current.profile.contact != c.profile.contact)
+                throw Error.reject("Refresh required");
+              consume(id);
+              let ticket = hex(Array.tabulate<Nat8>(16,func(i) = bytes[i]));
+              let code = hex(Array.tabulate<Nat8>(16,func(i) = bytes[16+i]));
+              let challenge : Challenge = {code; expires=Time.now()+900_000_000_000; tries=5; generation};
+              companies := companies.map(func(x) = if (x.id == id) ({x with challenge=?challenge}) else x);
+              dispatches := dispatches.filter(func(d) = d.id != id and d.until > Time.now()).concat(
+                [{id;ticket;until=Time.now()+90_000_000_000;generation}]);
+              let accepted = await* sendTicket(ticket);
+              dispatches := dispatches.filter(func(d) = d.ticket != ticket);
+              if ((await* admitted(caller)) != user or generation != epoch) throw Error.reject("Refresh required");
+              notice := if (accepted) "Verification email accepted for delivery."
+                else "Delivery unconfirmed. Check your inbox and retry after five minutes."
+            } else notice := "Verification requested. Allow a few minutes for delivery."
           };
           case (#verify(code)) {
             if (not owner) throw Error.reject("Owner required");
@@ -389,13 +453,13 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     m.pending and m.generation == epoch and Time.now() < m.at + 900_000_000_000
   };
   public shared ({caller}) func pending_codes() : async [Text] {
-    if (caller.isAnonymous() or caller != mailWorker() or not enabled or not production) throw Error.reject("Unavailable");
+    if (pushMail or caller.isAnonymous() or caller != mailWorker() or not enabled or not production) throw Error.reject("Unavailable");
     mail.filter(waiting).map(func(m) = m.id)
   };
 
   // Separate trusted delivery identity. Never expose the challenge to the workspace.
   public shared ({caller}) func issue_code(id : Text, code : Text) : async Text {
-    if (Principal.isAnonymous(caller) or caller != mailWorker() or code.size() != 32 or
+    if (pushMail or Principal.isAnonymous(caller) or caller != mailWorker() or code.size() != 32 or
       not code.chars().all(func(c) = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')))
       throw Error.reject("Invalid request");
     let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");

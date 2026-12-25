@@ -17,7 +17,7 @@ const call = async (path, headers = {}, env = {}) =>
     )
   ).status;
 test("no cron access by default or with a publishable token", async () => {
-  for (const action of ["mail", "sweep"]) {
+  for (const action of ["sweep"]) {
     assert.equal(await call(action), 401);
     assert.equal(
       await call(
@@ -36,6 +36,7 @@ test("no cron access by default or with a publishable token", async () => {
       401,
     );
   }
+  assert.equal(await call("mail"), 404);
   assert.equal(await call("refund"), 404);
 });
 test("unsigned webhooks cannot trigger outbound calls", async () => {
@@ -73,7 +74,7 @@ test("job tickets are consumed once, scoped to the job, and Dev cannot access pr
   assert.equal((await handle(req("sweep"), get, claim)).status, 401);
   assert.equal((await handle(req("check"), get, claim)).status, 204);
   assert.equal((await handle(req("check"), get, claim)).status, 401);
-  for (const path of ["connect", "mail", "sweep"])
+  for (const path of ["connect", "contact", "sweep"])
     assert.equal((await handle(req(path), get, async () => true)).status, 503);
   assert.equal(
     (await handle(req("check"), () => undefined, claim)).status,

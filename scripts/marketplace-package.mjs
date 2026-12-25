@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 const base = fileURLToPath(new URL('../', import.meta.url));
 const dest = base + 'supabase/functions/ignite-marketplace/';
-const files = ['index.ts','deno.json','edge.mjs','platform.mjs','connect-policy.mjs','worker-idl.mjs','package-checkout.mjs','mail-delivery.mjs','delivery.mjs'];
+const files = ['index.ts','deno.json','edge.mjs','platform.mjs','connect-policy.mjs','worker-idl.mjs','package-checkout.mjs','contact.mjs'];
 const write = process.argv[2] === '--write';
 if (write) mkdirSync(dest,{recursive:true});
 for (const name of files) {

@@ -147,6 +147,12 @@ type Businesses =
     PackageAction) -> (Listing);
    commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
+   contact_delivery: (ticket: text) ->
+    (opt record {
+           address: text;
+           code: text;
+           id: text;
+         }) query;
    deployment_status: () ->
     (record {
        clubs: vec principal;

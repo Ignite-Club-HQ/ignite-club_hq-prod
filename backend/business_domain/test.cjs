@@ -15,9 +15,23 @@ mo.write(
   "mock.mo",
   `import Principal "mo:core/Principal";
 import Time "mo:core/Time";
+import Text "mo:core/Text";
 import Nat64 "mo:core/Nat64";
 import Int "mo:core/Int";
 persistent actor {
+ var captured : (Text,Text,Text) = ("","","");
+ public query func delivered():async (Text,Text,Text) {captured};
+ public shared({caller}) func proxy(req:{canister_id:Principal;method:Text;cycles:Nat;args:Blob}):async {#Ok:{result:Blob}} {
+   assert req.method == "http_request" and req.canister_id == Principal.fromText("aaaaa-aa");
+   let ?http : ?{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}} = from_candid(req.args) else return #Ok({result=to_candid({status=400:Nat})});
+   assert http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact" and http.is_replicated == ?false;
+   let ?body = http.body else return #Ok({result=to_candid({status=400:Nat})});
+   let ?ticket = Text.decodeUtf8(body) else return #Ok({result=to_candid({status=400:Nat})});
+   let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
+   let ?job = await backend.contact_delivery(ticket) else return #Ok({result=to_candid({status=403:Nat})});
+   captured := (ticket,job.code,job.address);
+   #Ok({result=to_candid({status=204:Nat})})
+ };
  var admins:[Principal]=[];
  var created:Nat64=0;
  public func create():async () {created:=Nat64.fromNat(Int.abs(Time.now())/1_000_000)};
@@ -195,6 +209,7 @@ const idlFactory = () =>
       ["query"],
     ),
     configure: I.Func([I.Bool, I.Vec(I.Principal)], [], []),
+    contact_delivery: I.Func([I.Text],[I.Opt(I.Record({id:I.Text,code:I.Text,address:I.Text}))],["query"]),
     pending_codes: I.Func([], [I.Vec(t)], []),
     issue_code: I.Func([t, t], [t], []),
     can_enter: I.Func([], [I.Bool], []),
@@ -221,6 +236,7 @@ async function test() {
         I.Service({
           create: I.Func([], [], []),
           setAdmin: I.Func([I.Principal], [], []),
+          delivered: I.Func([], [I.Text,I.Text,I.Text], ["query"]),
           suspend: I.Func([], [], []),
         }),
     });
@@ -280,6 +296,33 @@ async function test() {
     assert.equal(draft.fee, 1001n);
     const service = createIdentity("settlements");
     await assert.rejects(act(admin).commission_marketplace(principal(service)));
+    // Exercise the pinned flow with a local proxy instead of an external email provider.
+    mo.write("push.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+      .replace("let pushMail = pinned;", "let pushMail = true;")
+      .replace("ynolw-eyaaa-aaaaj-qspkq-cai", canisterId.toText()));
+    const {actor: push} = await pic.setupCanister({
+      sender: principal(admin), wasm: mo.wasm("push.mo","ic").wasm, idlFactory, arg,
+    });
+    push.setIdentity(admin);
+    await push.commission_marketplace(principal(service));
+    await push.set_club_domains([canisterId]);
+    await push.configure(true, []);
+    push.setIdentity(owner);
+    await push.workspace("",0n,{create:p});
+    assert.deepEqual(await push.contact_delivery("a".repeat(32)), []);
+    const request = await push.workspace("1",1n,{request_code:null});
+    assert.match(request.notice,/accepted for delivery/);
+    const [ticket, deliveredCode, recipient] = await auth.delivered();
+    assert.equal(recipient,p.contact);
+    assert.notEqual(ticket,deliveredCode);
+    assert.match(deliveredCode,/^[a-f0-9]{32}$/);
+    assert.deepEqual(await push.contact_delivery(ticket),[]);
+    await assert.rejects(push.workspace("1",1n,{request_code:null}));
+    push.setIdentity(verifier);
+    await assert.rejects(push.issue_code("1",code));
+    await assert.rejects(push.pending_codes());
+    push.setIdentity(owner);
+    assert.equal((await push.workspace("1",1n,{verify:deliveredCode})).businesses[0].verified,true);
     const { actor: prod } = await pic.setupCanister({
       sender: principal(admin),
       wasm,
