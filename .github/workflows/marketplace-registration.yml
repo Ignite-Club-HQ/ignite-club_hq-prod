@@ -1,0 +1,58 @@
+name: "[PROD] Stage 1 registration only"
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type UPGRADE CLOSED, OPEN REGISTRATION ONLY or PAUSE REGISTRATION"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production-marketplace-identity
+  cancel-in-progress: false
+jobs:
+  registration:
+    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && contains(fromJSON('["UPGRADE CLOSED","OPEN REGISTRATION ONLY","PAUSE REGISTRATION"]'), inputs.confirm)
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test registration.test.mjs
+      - name: Build pinned standalone module
+        if: inputs.confirm == 'UPGRADE CLOSED'
+        run: |
+          npm ci --prefix compiler --ignore-scripts --no-audit --no-fund
+          node compiler/build.cjs "$RUNNER_TEMP/registration.wasm.gz"
+      - name: Enable contact verification for the pinned business canister
+        if: inputs.confirm == 'OPEN REGISTRATION ONLY'
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROD_REF: ${{ secrets.SUPABASE_PROD_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node runtime/registration-mail.mjs
+      - name: Apply only the selected registration transition
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
+          PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          D="$(mktemp -d)"
+          trap 'rm -rf "$D"' EXIT
+          printf '%s' "$PROD_GOVERNOR_PEM_ENC" | tr -d '\r\n ' | base64 -d > "$D/key.enc"
+          printf '%s' "$PROD_GOVERNOR_PASSPHRASE" > "$D/pass"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$D/key.enc" -out "$D/key.pem" -pass file:"$D/pass"
+          unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
+          GOVERNOR_PEM_FILE="$D/key.pem" node runtime/registration.mjs
