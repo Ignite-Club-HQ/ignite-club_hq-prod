@@ -27,6 +27,17 @@
     "url": "https://yabcfiuntwqjwvschnji.supabase.co",
     "publishableKey": null
   },
+  "standalone": {
+    "business_domain": {
+      "canisterId": "cqb7g-hyaaa-aaac5-aaera-cai",
+      "source": "backend/business_domain/main.mo",
+      "sourceCommit": "032a1ab994f899be82c1a1953d2179267dcdb4b3",
+      "moduleHash": "3556f225aaba54d0aad7727b4bcea20a471e366fd49505ff0709d4098ecb6666",
+      "identity": "fyeax-jqaaa-aaac5-aaeaq-cai",
+      "verifier": "2vxsx-fae",
+      "autoUpgrade": false
+    }
+  },
   "shared": {
     "frontend": "f7fgd-eiaaa-aaac5-aaeaa-cai",
     "identity_access": "fyeax-jqaaa-aaac5-aaeaq-cai",
