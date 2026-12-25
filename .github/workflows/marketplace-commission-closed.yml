@@ -1,0 +1,48 @@
+name: "[PROD] Commission closed marketplace once"
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Permanently commission the verified worker with checkout closed. Type COMMISSION CLOSED MARKETPLACE"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production-marketplace-identity
+  cancel-in-progress: false
+jobs:
+  commission:
+    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && inputs.confirm == 'COMMISSION CLOSED MARKETPLACE'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test commission-closed.test.mjs commissioning.test.mjs
+      - run: node runtime/check-commissioning.mjs --before-commission
+      - name: Register pinned worker and verify closed state
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
+          PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          D="$(mktemp -d)"
+          trap 'rm -rf "$D"' EXIT
+          printf '%s' "$PROD_GOVERNOR_PEM_ENC" | tr -d '\r\n ' | base64 -d > "$D/key.enc"
+          printf '%s' "$PROD_GOVERNOR_PASSPHRASE" > "$D/pass"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$D/key.enc" -out "$D/key.pem" -pass file:"$D/pass"
+          unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
+          GOVERNOR_PEM_FILE="$D/key.pem" node runtime/commission-closed.mjs
+      - run: node runtime/check-commissioning.mjs
