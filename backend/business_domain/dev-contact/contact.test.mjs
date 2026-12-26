@@ -44,3 +44,14 @@ test("uses the configured Dev welcome sender when ICP sender is absent", async (
   });
   assert.equal(result,204);
 });
+test("logs only the status and a fixed error category", async () => {
+  const warnings = [];
+  const previous = console.warn;
+  try {
+    console.warn = (...args) => warnings.push(args);
+    const resolve = async () => [{id:"1", address:"owner@example.invalid",code:"b".repeat(32)}];
+    const send = async () => Response.json({message:"domain example.invalid is not verified, owner@example.invalid"},{status:403});
+    assert.equal(await contact(req(ticket),env,resolve,send),503);
+    assert.deepEqual(warnings,[["Dev business mail",403,"unverified-domain"]]);
+  } finally { console.warn = previous; }
+});

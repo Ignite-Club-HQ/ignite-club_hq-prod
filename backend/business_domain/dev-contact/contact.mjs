@@ -53,8 +53,17 @@ export async function contact(req, get, resolve = resolveTicket, send = fetch) {
     try {
       const res = await send("https://api.resend.com/emails", { ...options, signal: AbortSignal.timeout(5000) });
       if (res.ok) return (await res.json()).id ? 204 : 503;
+      // Only record a fixed category and HTTP status. Never log provider text.
+      const detail = await res.json().catch(() => null);
+      const message = typeof detail?.message === "string" ? detail.message : "";
+      const reason = /domain.*not verified/i.test(message) ? "unverified-domain"
+        : /testing emails/i.test(message) ? "test-restriction"
+        : /api key/i.test(message) ? "api-key"
+        : /from.*field/i.test(message) ? "sender-format"
+        : "provider-rejection";
+      console.warn("Dev business mail", res.status, reason);
       if (res.status < 500) return 503;
-    } catch { /* Retry once with the same idempotency key. */ }
+    } catch { console.warn("Dev business mail transport error"); }
   }
   return 503;
 }
