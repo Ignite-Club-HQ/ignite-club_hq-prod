@@ -1,0 +1,840 @@
+import Blob "mo:core/Blob";
+import Nat8 "mo:core/Nat8";
+import Nat64 "mo:core/Nat64";
+import Iter "mo:core/Iter";
+import Array "mo:core/Array";
+import Principal "mo:core/Principal";
+import Text "mo:core/Text";
+import Time "mo:core/Time";
+import Error "mo:core/Error";
+import Nat "mo:core/Nat";
+
+// Standalone, bounded pilot. No club-domain grants, listings or billing authority.
+persistent actor class Businesses(identity : Principal, verifier : Principal) = self {
+  transient let pinned = Principal.toText(Principal.fromActor(self)) == "cqb7g-hyaaa-aaac5-aaera-cai";
+  transient let prodClubs = [Principal.fromText("fndr2-iyaaa-aaac5-aaeda-cai"), Principal.fromText("ggvhz-oaaaa-aaac5-aaejq-cai")];
+  transient let prodIdentity = Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai");
+  assert not pinned or identity == prodIdentity;
+
+  type Account = { id : Text; status : { #Active; #Suspended }; principals : [Principal] };
+  type Admission = {
+    eligibility : { subject : Principal; decision : { #Eligible; #Denied } };
+    account : ?Account
+  };
+  transient let authority : actor {
+    read_member_admission : shared Principal -> async { #Ok : Admission; #Err : Text }
+  } = actor (Principal.toText(identity));
+
+  public type Profile = { name : Text; contact : Text; region : Text; industry : Text; website : Text };
+  public type Role = { #manager; #viewer };
+  type Grant = { account : Text; role : Role; pending : Bool };
+  type Challenge = { code : Text; expires : Int; tries : Nat; generation : Nat };
+  type Company = {
+    id : Text; owner : Text; profile : Profile; grants : [Grant];
+    challenge : ?Challenge; verified : Bool; revision : Nat
+  };
+  public type Action = {
+    #open; #create : Profile; #edit : Profile; #request_code; #verify : Text;
+    #invite : { account : Text; role : Role }; #remove : Text; #accept; #decline
+  };
+  public type View = {
+    id : Text; name : Text; role : Text; verified : Bool;
+    profile : ?Profile; grants : [Grant]; revision : Nat
+  };
+  var preview : [Principal] = [];
+  // Only a random capability crosses the HTTPS proxy. Neither the workspace nor
+  // the HTTP response receives this ticket. Only one is valid per business.
+  transient let pushMail = pinned;
+  type Dispatch = { id : Text; ticket : Text; until : Int; generation : Nat };
+  transient var dispatches : [Dispatch] = [];
+  transient let digits = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];
+  func hex(bytes : [Nat8]) : Text {
+    var result = "";
+    for (b in bytes.vals()) {
+      let n = Nat8.toNat(b);
+      result #= Text.fromChar(digits[n / 16]) # Text.fromChar(digits[n % 16])
+    };
+    result
+  };
+  public query func contact_delivery(ticket : Text) : async ?{id:Text; address:Text; code:Text} {
+    if (not pushMail or not production or not businessOpen() or ticket.size() != 32) return null;
+    let ?d = dispatches.find(func(x) = x.ticket == ticket and x.generation == epoch and Time.now() < x.until) else return null;
+    let ?c = companies.find(func(x) = x.id == d.id) else return null;
+    let ?ch = c.challenge else return null;
+    if (c.verified or ch.generation != epoch or ch.tries == 0 or Time.now() >= ch.expires) return null;
+    ?{id=d.id; address=c.profile.contact; code=ch.code}
+  };
+  type ProxyArgs = {canister_id:Principal; method:Text; args:Blob; cycles:Nat};
+  type ProxyResult = {#Ok:{result:Blob}; #Err:Any};
+  transient let relay : actor {proxy : shared ProxyArgs -> async ProxyResult} = actor "ynolw-eyaaa-aaaaj-qspkq-cai";
+  func sendTicket(ticket : Text) : async* Bool {
+    let args = to_candid({
+      url="https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact";
+      method=#post; headers=[{name="Content-Type";value="text/plain"}];
+      body=?Text.encodeUtf8(ticket); max_response_bytes=?(4096 : Nat64);
+      is_replicated=?false; transform=null
+    });
+    try {
+      let #Ok(response) = await relay.proxy({canister_id=Principal.fromText("aaaaa-aa");
+        method="http_request"; args; cycles=4_000_000_000}) else return false;
+      let ?reply : ?{status:Nat} = from_candid(response.result) else return false;
+      reply.status == 204
+    } catch _ { false }
+  };
+
+  var enabled = false;
+  // Stage 1 is intentionally transient. Upgrades always close registration.
+  transient var acquisition = false;
+  func businessOpen() : Bool { enabled or acquisition };
+  public query func registration_only() : async Bool { acquisition };
+  public shared ({caller}) func start_registration() : async () {
+    if (not caller.isController() or not production or not pushMail or enabled or acquisition or
+        preview.size() != 0 or domains.size() == 0 or orders.size() != 0 or listings.size() != 0)
+      throw Error.reject("Closed production pilot required");
+    everConfigured := true;
+    acquisition := true;
+    epoch += 1
+  };
+  // One-way commissioning on a fresh ledger, separate from the public access switch.
+  var production = false;
+  var productionWorker : ?Principal = null;
+  // Preserve the original installation argument across upgrades until explicitly rotated.
+  var mailOverride : ?Principal = null;
+  func mailWorker() : Principal {
+    switch mailOverride { case null verifier; case (?p) p }
+  };
+
+  public shared ({caller}) func rotate_mail_worker(service : Principal) : async () {
+    if (pushMail or not caller.isController() or enabled or preview.size() != 0)
+      throw Error.reject("Paused controller operation required");
+    if (service.isAnonymous() or service.isController() or service == identity or
+        ?service == productionWorker or ?service == sandboxWorker)
+      throw Error.reject("Dedicated mail worker required");
+    mailOverride := ?service;
+    epoch += 1
+  };
+  var everConfigured = false;
+  var companies : [Company] = [];
+  var epoch = 0;
+
+  func allowed(p : Principal) : Bool {
+    not Principal.isAnonymous(p) and (businessOpen() or preview.any(func(x) = x == p))
+  };
+
+  public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
+    if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
+    if (pinned and (testers.size() > 0 or (live and (not production or not pushMail))))
+      throw Error.reject("Production services required");
+    if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
+      throw Error.reject("Production configuration incomplete");
+    everConfigured := true;
+    if (acquisition and live) throw Error.reject("Pause registration first");
+    acquisition := false;
+    enabled := live;
+    preview := testers;
+    epoch += 1
+  };
+  public query func is_live() : async Bool { enabled };
+  public shared ({caller}) func can_enter() : async Bool { allowed(caller) };
+
+  func valid(p : Profile) : Bool {
+    let parts = Text.split(p.contact, #char '@');
+    let ?local = parts.next() else return false;
+    let ?domain = parts.next() else return false;
+    parts.next() == null and local.size() > 0 and domain.contains(#char '.') and
+    p.contact.size() <= 254 and p.contact.chars().all(func(c) = c > ' ' and c < '\u{7f}') and
+    Text.trim(p.name, #char ' ').size() > 0 and p.name.size() <= 120 and
+    p.region.size() <= 100 and p.industry.size() <= 100 and p.website.size() <= 250 and
+    (p.website == "" or p.website.startsWith(#text "https://"))
+  };
+
+  func project(c : Company, user : Text) : ?View {
+    let owner = c.owner == user;
+    let role = if (owner) "owner" else {
+      let ?g = c.grants.find(func(x) = x.account == user) else return null;
+      if (g.pending) "invited" else if (g.role == #manager) "manager" else "viewer"
+    };
+    ?{ id = c.id; name = c.profile.name; role; verified = c.verified;
+       revision = c.revision; profile = if (role == "invited") null else ?c.profile;
+       grants = if (owner) c.grants else [] }
+  };
+
+  func save(c : Company) {
+    companies := companies.map(func(x) = if (x.id == c.id) ({c with revision = c.revision + 1}) else x)
+  };
+
+  func admitted(caller : Principal) : async* Text {
+    if (not allowed(caller)) throw Error.reject("Unavailable");
+    let start = epoch;
+    let #Ok(a) = await authority.read_member_admission(caller) else throw Error.reject("Admission required");
+    let ?account = a.account else throw Error.reject("Account required");
+    if (start != epoch or not allowed(caller) or a.eligibility.subject != caller or
+        a.eligibility.decision != #Eligible or account.status != #Active or
+        not account.principals.any(func(p) = p == caller)) throw Error.reject("Access denied");
+    account.id
+  };
+  // No club members, contacts or private club fields enter the referral ledger.
+  type Target = { name : Text; sport : Text; region : Text; club : Text; existing : Bool; campaign : Text };
+  type Details = { amountMinor : Nat; currency : Text; renewal : Text };
+  type Link = { token : Text; issued : Int; generation : Nat; sponsor : Text; started : ?(Text, Int) };
+  type Receipt = { club : Text; accepted : Int; acquired : Bool };
+  type Row = { key : Nat; business : Text; target : Target; details : Details; created : Int;
+    link : ?Link; receipt : ?Receipt; archived : Bool; revision : Nat };
+  type Summary = { key : Nat; target : Target; details : Details; created : Int; receipt : ?Receipt;
+    status : Text; revision : Nat };
+  type Change = { #list; #add : {target : Target; details : Details}; #update : Details; #issue; #cancel; #archive };
+  type Club = { id : Text; name : Text; is_active : Bool; deleted_at_ms : ?Nat64; created_at_ms : Nat64 };
+  type Domain = actor {
+    get_club_profile : shared query Text -> async { #Ok : ?Club; #Err : Text };
+    list_club_admins : shared query Text -> async [Principal]
+  };
+  var domains : [Principal] = if (pinned) prodClubs else [];
+  system func postupgrade() {
+    if (pinned) {
+      assert identity == prodIdentity;
+      domains := prodClubs;
+      enabled := false;
+      preview := [];
+      epoch += 1
+    }
+  };
+  public query func deployment_status() : async { clubs:[Principal]; identityService:Principal; mailConfigured:Bool } {
+    {clubs=domains;identityService=identity;mailConfigured=pushMail or not mailWorker().isAnonymous()}
+  };
+  var rows : [Row] = [];
+  transient let week = 604_800_000_000_000;
+
+  public shared ({caller}) func set_club_domains(ids : [Principal]) : async () {
+    if (not caller.isController() or ids.size() > 4 or ids.any(func(p) = p.isAnonymous()))
+      throw Error.reject("Invalid configuration");
+    if (pinned and ids != prodClubs) throw Error.reject("Pinned production clubs");
+    domains := ids;
+    epoch += 1
+  };
+
+  func normal(s : Text) : Text { s.trim(#char ' ').toLower() };
+  func validDetails(d : Details) : Bool {
+    d.amountMinor <= 100_000_000_000 and d.currency.size() == 3 and
+    d.currency.chars().all(func(c) = c >= 'A' and c <= 'Z') and d.renewal.size() <= 10
+  };
+  func replace(r : Row) {
+    rows := rows.map(func(old) = if (old.key == r.key) ({r with revision = r.revision + 1}) else old)
+  };
+  func active(l : Link, c : Company) : Bool {
+    c.verified and l.generation == epoch and l.sponsor == c.profile.name and Time.now() < l.issued + week
+  };
+  func summary(r : Row, c : Company) : Summary {
+    let status = if (r.archived) "Archived" else if (r.receipt != null) "Linked" else switch (r.link) {
+      case null "Private";
+      case (?l) if (not active(l,c)) "Expired" else if (l.started != null) "Registration started" else "Invited"
+    };
+    {key=r.key; target=r.target; details=r.details; created=r.created; receipt=r.receipt; status; revision=r.revision}
+  };
+
+  public shared ({caller}) func portfolio(business : Text, key : Nat, revision : Nat, change : Change)
+    : async { items : [Summary]; token : Text } {
+    let user = await* admitted(caller);
+    let start = epoch;
+    let ?initial = companies.find(func(c) = c.id == business) else throw Error.reject("Unavailable");
+    let ?access = project(initial,user) else throw Error.reject("Unavailable");
+    if (access.role == "invited" or (change != #list and access.role == "viewer")) throw Error.reject("Unavailable");
+    var token = "";
+    if (change == #issue) {
+      if (not initial.verified or domains.size() == 0) throw Error.reject("Verification and club directory required");
+      let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+      let random = await ic.raw_rand();
+      if (random.size() != 32 or start != epoch or (await* admitted(caller)) != user or start != epoch)
+        throw Error.reject("Retry");
+      for (byte in random.vals()) { token #= (if (byte < 10) "00" else if (byte < 100) "0" else "") # debug_show(byte) }
+    };
+    let ?c = companies.find(func(x) = x.id == business) else throw Error.reject("Unavailable");
+    if (initial.revision != c.revision) throw Error.reject("Refresh");
+    switch change {
+      case (#list) {};
+      case (#add(input)) {
+        let t = input.target;
+        let owned = rows.filter(func(r) = r.business == business);
+        if (owned.size() >= 50 or rows.size() >= 2500 or normal(t.name) == "" or t.name.size() > 160 or
+          t.club.size() > 128 or t.sport.size() > 80 or t.region.size() > 100 or t.campaign.size() > 48 or
+          not t.campaign.chars().all(func(ch) = ch == '_' or (ch >= '0' and ch <= '9') or
+            (ch >= 'A' and ch <= 'Z') or (ch >= 'a' and ch <= 'z')) or
+          not validDetails(input.details) or owned.any(func(r) = not r.archived and (
+            (t.club != "" and r.target.club == t.club) or
+            (normal(r.target.name) == normal(t.name) and normal(r.target.sport) == normal(t.sport) and normal(r.target.region) == normal(t.region)))))
+          throw Error.reject("Duplicate, invalid or pilot limit");
+        rows := rows.concat([{key=rows.size()+1;business;target=t;details=input.details;created=Time.now();
+          link=null;receipt=null;archived=false;revision=1}])
+      };
+      case _ {
+        let ?r = rows.find(func(x) = x.business == business and x.key == key and not x.archived and x.revision == revision)
+          else throw Error.reject("Refresh required");
+        switch change {
+          case (#update(d)) { if (not validDetails(d)) throw Error.reject("Invalid details"); replace({r with details=d}) };
+          case (#archive) replace({r with archived=true;link=null});
+          case (#cancel) replace({r with link=null});
+          case (#issue) {
+            if (r.receipt != null) throw Error.reject("Already linked");
+            replace({r with link=?{token;issued=Time.now();generation=epoch;sponsor=c.profile.name;started=null}})
+          };
+          case _ throw Error.reject("Invalid operation")
+        }
+      }
+    };
+    {items=rows.filterMap<Row,Summary>(func(r) = if (r.business == business) ?summary(r,c) else null);token}
+  };
+
+  func invitation(token : Text) : ?(Row,Link) {
+    if (token.size() != 96) return null;
+    let ?r = rows.find(func(x) = switch(x.link){case (?l) l.token == token; case null false}) else return null;
+    let ?l = r.link else return null;
+    let ?c = companies.find(func(x) = x.id == r.business) else return null;
+    if (not active(l,c)) return null;
+    ?(r,l)
+  };
+
+  // Fail closed on unavailable or ambiguous shards. Only the matching principal can consent.
+  func adminClub(id : Text, who : Principal) : async* Club {
+    var found : ?Club = null;
+    for (p in domains.values()) {
+      let d : Domain = actor(p.toText());
+      let #Ok(result) = await d.get_club_profile(id) else throw Error.reject("Directory unavailable");
+      switch result {
+        case null {};
+        case (?club) {
+          if (found != null or club.id != id or not club.is_active or club.deleted_at_ms != null or
+            not (await d.list_club_admins(id)).any(func(admin) = admin == who)) throw Error.reject("Club unavailable");
+          found := ?club
+        }
+      }
+    };
+    let ?club = found else throw Error.reject("Club unavailable");
+    club
+  };
+
+  public shared ({caller}) func respond(token : Text, action : {#inspect; #start; #accept : Text; #decline : Text})
+    : async { sponsor : Text; name : Text; club : Text } {
+    let user = await* admitted(caller);
+    let ?(r,l) = invitation(token) else throw Error.reject("Invitation unavailable");
+    let info = {sponsor=l.sponsor;name=r.target.name;club=r.target.club};
+    let id = switch action {
+      case (#inspect) return info;
+      case (#start) {
+        if (r.target.club != "") throw Error.reject("Existing club");
+        switch(l.started) {
+          case null replace({r with link=?{l with started=?(user,Time.now())}});
+          case (?(who,_)) { if (who != user) throw Error.reject("Registration already started") }
+        };
+        return info
+      };
+      case (#accept(x)) x;
+      case (#decline(x)) x
+    };
+    if (id == "" or id.size() > 128 or (info.club != "" and info.club != id)) throw Error.reject("Invalid club");
+    let club = await* adminClub(id,caller);
+    if (normal(club.name) != normal(info.name) or (await* admitted(caller)) != user) throw Error.reject("Club mismatch");
+    let ?(current,_) = invitation(token) else throw Error.reject("Invitation unavailable");
+    if (r.revision != current.revision) throw Error.reject("Refresh required");
+    if (action == #decline(id)) {
+      replace({r with link=null;archived=true});
+      return info
+    };
+    let linked = rows.filter(func(x) = switch(x.receipt){case (?v) v.club == id;case null false});
+    if (linked.any(func(x) = x.business == r.business and not x.archived)) throw Error.reject("Already linked");
+    let ?sponsor = companies.find(func(x) = x.id == r.business) else throw Error.reject("Unavailable");
+    let independent = sponsor.owner != user and not sponsor.grants.any(func(g) = g.account == user);
+    let acquired = independent and linked.size() == 0 and (switch(l.started) {
+      case (?(who,started)) who == user and Nat64.toNat(club.created_at_ms) * 1_000_000 > started;
+      case null false
+    });
+    replace({r with link=null; receipt=?{club=id;accepted=Time.now();acquired}});
+    info
+  };
+
+  type Attribution = {
+    business : Text; campaign : Text; key : Nat; status : Text; existing : Bool;
+    created : Int; receipt : ?Receipt
+  };
+  public shared ({caller}) func referral_report(offset : Nat) : async [Attribution] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    rows.filterMap<Row,Attribution>(func(r) {
+      if (r.key <= offset or r.key > offset + 50) return null;
+      let ?c = companies.find(func(x) = x.id == r.business) else return null;
+      ?{business=r.business;campaign=r.target.campaign;key=r.key;status=summary(r,c).status;existing=r.target.existing;created=r.created;receipt=r.receipt}
+    })
+  };
+  // All user reads and writes re-check admission. No await between role checks and mutation.
+  public shared ({caller}) func workspace(id : Text, revision : Nat, action : Action) : async {
+    account : Text; businesses : [View]; notice : Text
+  } {
+    let user = await* admitted(caller);
+    var notice = "";
+    switch action {
+      case (#open) {};
+      case (#create(p)) {
+        if (not valid(p) or companies.size() >= 250 or companies.any(func(c) = c.owner == user))
+          throw Error.reject("Invalid profile or pilot limit");
+        companies := companies.concat([{id = Nat.toText(companies.size() + 1); owner = user;
+          profile = p; grants = []; verified = false; challenge = null; revision = 1}])
+      };
+      case _ {
+        let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
+        let ?view = project(c, user) else throw Error.reject("Unavailable");
+        if (revision != c.revision) throw Error.reject("Refresh required");
+        let owner = user == c.owner;
+        switch action {
+          case (#edit(p)) {
+            if (not valid(p) or (not owner and (view.role != "manager" or p.contact != c.profile.contact)))
+              throw Error.reject("Invalid edit");
+            let same = p.contact == c.profile.contact;
+            if (not same) consume(id);
+            if (not same or p.name != c.profile.name or p.industry != c.profile.industry) {
+              approvedBrands := approvedBrands.filter(func(b) = b.id != id);
+              rows := rows.map(func(r) = if (r.business == id and r.link != null)
+                ({r with link=null;revision=r.revision + 1}) else r)
+            };
+            save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
+          };
+          case (#request_code) {
+            if (not owner or c.verified or (if (pushMail) not production or not businessOpen() else mailWorker().isAnonymous())) throw Error.reject("Unavailable");
+            let now = Time.now();
+            if (mail.any(func(m) = m.id == id and now < m.at + 300_000_000_000))
+              throw Error.reject("Wait five minutes before requesting another code");
+            mail := mail.filter(func(m) = m.id != id).concat([{id; at=now; generation=epoch; pending=true}]);
+            if (pushMail) {
+              let generation = epoch;
+              let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+              let bytes = Blob.toArray(await ic.raw_rand());
+              if (bytes.size() != 32 or (await* admitted(caller)) != user or generation != epoch or
+                  Time.now() >= now + 60_000_000_000 or not mail.any(func(m) = m.id == id and m.at == now and waiting(m)))
+                throw Error.reject("Request expired");
+              let ?current = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
+              if (current.revision != revision or current.owner != user or current.verified or current.profile.contact != c.profile.contact)
+                throw Error.reject("Refresh required");
+              consume(id);
+              let ticket = hex(Array.tabulate<Nat8>(16,func(i) = bytes[i]));
+              let code = hex(Array.tabulate<Nat8>(16,func(i) = bytes[16+i]));
+              let challenge : Challenge = {code; expires=Time.now()+900_000_000_000; tries=5; generation};
+              companies := companies.map(func(x) = if (x.id == id) ({x with challenge=?challenge}) else x);
+              dispatches := dispatches.filter(func(d) = d.id != id and d.until > Time.now()).concat(
+                [{id;ticket;until=Time.now()+90_000_000_000;generation}]);
+              let accepted = await* sendTicket(ticket);
+              dispatches := dispatches.filter(func(d) = d.ticket != ticket);
+              if ((await* admitted(caller)) != user or generation != epoch) throw Error.reject("Refresh required");
+              notice := if (accepted) "Verification email accepted for delivery."
+                else "Delivery unconfirmed. Check your inbox and retry after five minutes."
+            } else notice := "Verification requested. Allow a few minutes for delivery."
+          };
+          case (#verify(code)) {
+            if (not owner) throw Error.reject("Owner required");
+            let ?ch = c.challenge else throw Error.reject("Request a code");
+            if (ch.generation != epoch or Time.now() >= ch.expires or ch.tries == 0) throw Error.reject("Expired");
+            if (ch.code == code) save({c with verified = true; challenge = null})
+            else {
+              save({c with challenge = ?{ch with tries = ch.tries - 1}});
+              notice := "Incorrect code. Ask support for a new code after five attempts."
+            }
+          };
+          case (#invite(g)) {
+            if (not owner or not c.verified or g.account == user or g.account.size() == 0 or
+              g.account.size() > 128 or c.grants.size() >= 12 or c.grants.any(func(x) = x.account == g.account))
+              throw Error.reject("Invalid invitation");
+            save({c with grants = c.grants.concat([{g with pending = true}])})
+          };
+          case (#remove(target)) {
+            if (not owner) throw Error.reject("Owner required");
+            save({c with grants = c.grants.filter(func(g) = g.account != target)})
+          };
+          case (#accept) {
+            if (view.role != "invited" or not c.verified) throw Error.reject("Invitation unavailable");
+            save({c with grants = c.grants.map(func(g) = if (g.account == user) ({g with pending = false}) else g)})
+          };
+          case (#decline) {
+            if (owner) throw Error.reject("Owner cannot leave");
+            save({c with grants = c.grants.filter(func(g) = g.account != user)})
+          };
+          case _ throw Error.reject("Unknown action")
+        }
+      }
+    };
+    {account = user; businesses = companies.filterMap<Company, View>(func(c) = project(c,user)); notice}
+  };
+
+  type Mail = {id:Text; at:Int; generation:Nat; pending:Bool};
+  var mail : [Mail] = [];
+  func consume(id:Text) {
+    mail := mail.map(func(m) = if (m.id == id) ({m with pending=false}) else m)
+  };
+  func waiting(m:Mail):Bool {
+    m.pending and m.generation == epoch and Time.now() < m.at + 900_000_000_000
+  };
+  public shared ({caller}) func pending_codes() : async [Text] {
+    if (pushMail or caller.isAnonymous() or caller != mailWorker() or (if (production) not enabled else preview.size() == 0)) throw Error.reject("Unavailable");
+    mail.filter(waiting).map(func(m) = m.id)
+  };
+
+  // Separate trusted delivery identity. Never expose the challenge to the workspace.
+  public shared ({caller}) func issue_code(id : Text, code : Text) : async Text {
+    if (pushMail or Principal.isAnonymous(caller) or caller != mailWorker() or code.size() != 32 or
+      not code.chars().all(func(c) = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')))
+      throw Error.reject("Invalid request");
+    let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
+    if (c.verified or (if (production) not enabled else preview.size() == 0)) throw Error.reject("Unavailable");
+    if (not mail.any(func(m) = m.id == id and waiting(m))) throw Error.reject("No pending request");
+    consume(id);
+    // Delivery does not change the editable profile revision.
+    let challenge = {code; expires = Time.now() + 900_000_000_000; tries = 5; generation = epoch};
+    companies := companies.map(func(x) = if (x.id == id) ({x with challenge = ?challenge}) else x);
+    c.profile.contact
+  };
+  // Fixed-term, single-slot package preview. No subscription or entitlement fields.
+  type Offer = { title : Text; benefits : Text; region : Text; sport : Text; days : Nat; gross : Nat };
+  type Listing = { id : Nat; club : Text; name : Text; offer : Offer; fee : Nat; revision : Nat; state : Text };
+  // Public creative is a reviewed trading name only. Never expose company records,
+  // buyer identities, URLs, checkout references, or member data to ad surfaces.
+  type Brand = { id : Text; name : Text; industry : Text };
+  type Placement = { id : Nat; revision : Nat; club : Text; name : Text; tier : Text; ends : Int };
+  var approvedBrands : [Brand] = [];
+  var reservedBrands : [(Nat, Nat, Brand)] = [];
+  var placements : [Placement] = [];
+  func brand(c : Company) : Brand { {id=c.id;name=c.profile.name;industry=c.profile.industry} };
+  func approved(c : Company) : Bool { (c.verified and approvedBrands.any(func(b) = b == brand(c))) };
+  public shared ({caller}) func brand_review_queue() : async [Brand] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    companies.filter(func(c) = c.verified).map<Company,Brand>(brand)
+  };
+  public shared ({caller}) func brand_ready(id : Text) : async Bool {
+    if (not pilot(caller)) return false;
+    let user = await* admitted(caller);
+    pilot(caller) and companies.any(func(c) = c.id == id and c.owner == user and approved(c))
+  };
+  public shared ({caller}) func review_brand(expected : Brand, approve : Bool) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    if (approve and not companies.any(func(c) = c.verified and brand(c) == expected))
+      throw Error.reject("Refresh required");
+    approvedBrands := approvedBrands.filter(func(b) = b.id != expected.id);
+    if (approve) approvedBrands := approvedBrands.concat([expected])
+  };
+  func blocksTier(id : Nat, state : Text) : Bool {
+    if (state == "Withdrawn") return false;
+    if (state != "Paid" and state != "Test paid") return true;
+    switch (payment(id)) {case (?s) if (s.state == "Refunded") return false; case null {}};
+    placements.any(func(ad) = ad.id == id and ad.ends > Time.now())
+  };
+  func tierName(title : Text) : Bool {
+    title == "Platinum" or title == "Gold" or title == "Silver" or title == "Bronze"
+  };
+  public shared query ({caller}) func club_placements(club : Text) : async [Placement] {
+    if (not pilot(caller) or club == "") return [];
+    let now = Time.now();
+    placements.filter(func(ad) {
+      if (ad.club != club or now >= ad.ends) return false;
+      let ?s = payment(ad.id) else return false;
+      if (s.revision != ad.revision or s.state != "Paid" or s.refunded != 0 or s.feeReturned != 0) return false;
+      let ?o = orders.find(func(x) = x.listing.id == ad.id) else return false;
+      o.listing.revision == ad.revision and o.listing.club == club and o.reference == ?s.session and
+      companies.any(func(c) = c.id == o.business and c.profile.name == ad.name and approved(c))
+    })
+  };
+
+  type Order = { listing : Listing; business : Text; created : Int; reference : ?Text };
+  type PackageAction = { #create : Offer; #edit : Offer; #withdraw };
+  var listings : [Listing] = [];
+  var orders : [Order] = [];
+  var sandboxWorker : ?Principal = null;
+
+  // Stable side ledger keyed by listing and revision. Existing orders remain quarantined
+  // until reviewed, since they predate account binding.
+  type Settlement = {
+    id : Nat; revision : Nat; version : Nat; account : Text; session : Text; url : Text;
+    state : Text; refunded : Nat; feeReturned : Nat; updated : Int
+  };
+  type Journal = {id : Nat; revision : Nat; state : Text; updated : Int; gross : Nat; fee : Nat; refunded : Nat; feeReturned : Nat};
+  var settlements : [Settlement] = [];
+  var journal : [Journal] = [];
+  var sellers : [(Nat, Principal)] = [];
+  var buyers : [(Nat, Principal)] = [];
+
+  public shared ({caller}) func commission_marketplace(service : Principal) : async () {
+    if (not caller.isController() or production or everConfigured or enabled or preview.size() != 0 or
+        companies.size() != 0 or rows.size() != 0 or listings.size() != 0 or journal.size() != 0 or sandboxWorker != null or
+        service.isAnonymous() or service.isController() or service == mailWorker() or service == identity)
+      throw Error.reject("Dedicated empty production ledger and worker required");
+    production := true;
+    productionWorker := ?service;
+    epoch += 1
+  };
+  public shared ({caller}) func rotate_marketplace_worker(service : ?Principal) : async () {
+    if (not caller.isController() or not production or businessOpen()) throw Error.reject("Pause first");
+    switch service {
+      case (?p) if (p.isAnonymous() or p.isController() or p == mailWorker() or p == identity) throw Error.reject("Dedicated worker required");
+      case null {}
+    };
+    readyUntil := 0;
+    productionWorker := service;
+    epoch += 1
+  };
+  public shared func marketplace_status() : async {production:Bool;open:Bool} {
+    {production;open=production and enabled and productionWorker != null and domains.size() > 0}
+  };
+  func worker(p : Principal) : Bool {
+    not p.isAnonymous() and (if (production) productionWorker == ?p else sandboxWorker == ?p and preview.size() > 0)
+  };
+  func sessionPrefix() : Text {if (production) "cs_live_" else "cs_test_"};
+  // Expiring service attestations never survive an upgrade or worker rotation.
+  transient var readyAccounts : [(Text, Text)] = [];
+  transient var readyUntil : Int = 0;
+  public shared ({caller}) func attest_destinations(accounts : [(Text,Text)]) : async () {
+    if (acquisition or not production or not worker(caller) or accounts.size() > 250) throw Error.reject("Worker required");
+    for ((club,account) in accounts.values()) {
+      if (club == "" or club.size() > 128 or not account.startsWith(#text "acct_") or account.size() > 100 or
+          accounts.filter(func(pair) = pair.0 == club or pair.1 == account).size() != 1)
+        throw Error.reject("Invalid destination")
+    };
+    readyAccounts := accounts;
+    readyUntil := Time.now() + 300_000_000_000
+  };
+  func ready(club : Text) : Bool {
+    not production or (Time.now() < readyUntil and readyAccounts.any(func(pair) = pair.0 == club))
+  };
+  func payment(id : Nat) : ?Settlement { settlements.find(func(s) = s.id == id) };
+  func record(o : Order, s : Settlement) {
+    let next = {s with version=s.version+1;updated=Time.now()};
+    settlements := settlements.filter(func(x) = x.id != s.id).concat([next]);
+    journal := journal.concat([{id=s.id;revision=s.revision;state=s.state;updated=next.updated;
+      gross=o.listing.offer.gross;fee=o.listing.fee;refunded=s.refunded;feeReturned=s.feeReturned}])
+  };
+  func release(o : Order, s : Settlement) {
+    record(o,{s with state="Expired";url=""});
+    orders := orders.filter(func(x) = x.listing.id != s.id);
+    buyers := buyers.filter(func(x) = x.0 != s.id);
+    writeListing({o.listing with state="Review";revision=s.revision+2})
+  };
+  public shared ({caller}) func settlement_log(offset : Nat) : async [Journal] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    if (offset >= journal.size()) return [];
+    journal.sliceToArray(offset, Nat.min(offset+50,journal.size()))
+  };
+  public shared ({caller}) func checkout_status(id : Nat) : async {state:Text;url:Text;refunded:Nat} {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Review required");
+    if (not companies.any(func(c) = c.id == o.business and c.owner == user and c.verified)) throw Error.reject("Owner required");
+    {state=s.state;url=if (s.state == "Open") s.url else "";refunded=s.refunded}
+  };
+  public shared ({caller}) func sandbox_status(id : Nat) : async Settlement {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    s
+  };
+  public shared ({caller}) func sandbox_queue() : async [Nat] {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    orders.map(func(o) = o.listing.id)
+  };
+  public shared ({caller}) func begin_checkout(id : Nat, revision : Nat, account : Text) : async Settlement {
+    if (acquisition or not worker(caller) or not account.startsWith(#text "acct_") or account.size() > 100) throw Error.reject("Worker required");
+    let start = epoch;
+    let ?(_,seller) = sellers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
+    let ?(_,buyer) = buyers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
+    let ?o = orders.find(func(x) = x.listing.id == id and x.listing.revision == revision) else throw Error.reject("Unavailable");
+    let club = await* adminClub(o.listing.club,seller);
+    ignore await* admitted(seller);
+    let user = await* admitted(buyer);
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
+        not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and approved(c) and reservedBrands.any(func(b) = b == (id,revision,brand(c)))))
+      throw Error.reject("Refresh required");
+    if (production and (not ready(o.listing.club) or not readyAccounts.any(func(pair) = pair.0 == o.listing.club and pair.1 == account))) throw Error.reject("Destination unavailable");
+    if (s.state == "Creating" and s.account == account) return s;
+    if (s.state != "Reserved" or Time.now() >= o.created + 900_000_000_000) throw Error.reject("Reservation unavailable");
+    record(o,{s with account;state="Creating"});
+    let ?next = payment(id) else throw Error.reject("Unavailable");
+    next
+  };
+  public shared ({caller}) func bind_checkout(id : Nat, revision : Nat, session : Text, url : Text) : async () {
+    if (not worker(caller) or not session.startsWith(#text (sessionPrefix())) or session.size() > 128 or
+      not url.startsWith(#text ("https://checkout.stripe.com/c/pay/" # session)) or url.size() > 4096) throw Error.reject("Invalid checkout");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.revision != revision or s.state != "Creating" or settlements.any(func(x) = x.session == session))
+      throw Error.reject("Conflict");
+    record(o,{s with state="Open";session;url})
+  };
+  public shared ({caller}) func expire_checkout(id : Nat, revision : Nat, session : Text) : async () {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    // An issued link can only be released after provider-confirmed expiry.
+    if (s.revision != revision or s.session != session or o.reference != null or
+      (s.state != "Open" and not (s.state == "Reserved" and Time.now() >= o.created + 900_000_000_000)))
+      throw Error.reject("Cannot release");
+    release(o,s)
+  };
+  public shared ({caller}) func approve_test_refund(id : Nat, revision : Nat, session : Text) : async () {
+    if (production) throw Error.reject("Test only");
+    await* tryRefund(caller,id,revision,session)
+  };
+  public shared ({caller}) func approve_package_refund(id : Nat, revision : Nat, session : Text) : async () {
+    if (not production) throw Error.reject("Production only");
+    await* tryRefund(caller,id,revision,session)
+  };
+  func tryRefund(caller : Principal,id : Nat,revision : Nat,session : Text) : async* () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.state != "Paid" or s.session != session or s.revision != revision) throw Error.reject("Not refundable");
+    record(o,{s with state="Refund approved"})
+  };
+  public shared ({caller}) func reconcile_adjustment(id : Nat, version : Nat, session : Text,
+    refunded : Nat, feeReturned : Nat, disputed : Bool) : async () {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    let ?s = payment(id) else throw Error.reject("Unavailable");
+    if (s.version != version or o.reference != ?session or s.session != session or
+        refunded < s.refunded or refunded > o.listing.offer.gross or feeReturned < s.feeReturned or feeReturned > o.listing.fee)
+      throw Error.reject("Stale or invalid adjustment");
+    let state = if (disputed) "Disputed" else if (refunded == o.listing.offer.gross and feeReturned == o.listing.fee) "Refunded"
+      else if (refunded > 0 or feeReturned > 0) "Review refund" else if (s.state == "Refund approved") s.state else "Paid";
+    if (state == s.state and refunded == s.refunded and feeReturned == s.feeReturned) return;
+    record(o,{s with state;refunded;feeReturned})
+  };
+
+  func pilot(p : Principal) : Bool {
+    not p.isAnonymous() and (if (production) enabled and productionWorker != null and domains.size() > 0 else preview.any(func(x) = x == p))
+  };
+  func getListing(id : Nat, revision : Nat) : ?Listing {
+    listings.find(func(l) = l.id == id and l.revision == revision)
+  };
+  func writeListing(l : Listing) {
+    listings := listings.map(func(x) = if (x.id == l.id) l else x)
+  };
+  func quote(offer : Offer) : ?Nat {
+    if (not tierName(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
+        offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
+        offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
+    // Preview only. Inclusive fee rounded half up in AUD cents.
+    ?((offer.gross * 1000 + 5000) / 10000)
+  };
+
+  public shared ({caller}) func club_package(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let start = epoch;
+    let profile = await* adminClub(club,caller);
+    ignore await* admitted(caller);
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    let next = switch action {
+      case (#create(offer)) {
+        let ?fee = quote(offer) else throw Error.reject("Invalid package");
+        if (listings.size() >= 100 or listings.any(func(l) = l.club == club and blocksTier(l.id,l.state) and
+          normal(l.offer.title) == normal(offer.title))) throw Error.reject("Duplicate or full");
+        {id=listings.size()+1; revision=1; club; name=profile.name; offer; fee; state="Review"}
+      };
+      case _ {
+        let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+        if (l.club != club or (l.state != "Review" and l.state != "Available")) throw Error.reject("Unavailable");
+        switch action {
+          case (#edit(offer)) {
+            if (listings.any(func(x) = x.id != id and x.club == club and blocksTier(x.id,x.state) and normal(x.offer.title) == normal(offer.title))) throw Error.reject("Duplicate tier");
+            let ?fee = quote(offer) else throw Error.reject("Invalid package");
+            {l with offer; fee; name=profile.name; revision=revision+1; state="Review"}
+          };
+          case _ ({l with revision=revision+1;state="Withdrawn"})
+        }
+      }
+    };
+    if (id == 0 and revision == 0 and next.revision == 1) listings := listings.concat([next])
+    else if (next.revision > 1) writeListing(next)
+    else throw Error.reject("Invalid creation");
+    sellers := sellers.filter(func(x) = x.0 != next.id).concat([(next.id,caller)]);
+    next
+  };
+
+  public query func published_packages() : async [{id:Nat;name:Text;offer:Offer;revision:Nat}] {
+    if (not production or not enabled or productionWorker == null or domains.size() == 0) return [];
+    listings.filterMap<Listing,{id:Nat;name:Text;offer:Offer;revision:Nat}>(func(l){
+      if(l.state != "Available" or not ready(l.club)) return null;
+      ?{id=l.id;name=l.name;offer=l.offer;revision=l.revision}
+    })
+  };
+  public shared ({caller}) func package_catalog(club : Text) : async [Listing] {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let start = epoch;
+    if (club != "") ignore await* adminClub(club,caller);
+    ignore await* admitted(caller);
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    listings.filter(func(l) = if (club == "") l.state == "Available" and ready(l.club) else l.club == club)
+  };
+
+  public shared ({caller}) func review_queue() : async [Listing] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    listings.filter(func(l) = l.state == "Review")
+  };
+  public shared ({caller}) func review_package(id : Nat, revision : Nat, approve : Bool) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (approve and not ready(l.club)) throw Error.reject("Destination unavailable");
+    if (l.state != "Review" and (approve or l.state != "Available")) throw Error.reject("Unavailable");
+    writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
+  };
+
+  public shared ({caller}) func reserve_package(id : Nat, revision : Nat, business : Text) : async Order {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    let ?c = companies.find(func(x) = x.id == business and x.verified and x.owner == user)
+      else throw Error.reject("Verified owner required");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
+    if (not approved(c) or not tierName(l.offer.title)) throw Error.reject("Sponsor or tier review required");
+    let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
+    reservedBrands := reservedBrands.filter(func(x) = x.0 != id).concat([(id,revision,brand(c))]);
+    orders := orders.concat([order]);
+    buyers := buyers.filter(func(x) = x.0 != id).concat([(id,caller)]);
+    record(order,{id;revision;version=0;account="";session="";url="";state="Reserved";refunded=0;feeReturned=0;updated=Time.now()});
+    writeListing({l with state="Reserved";revision=revision+1});
+    order
+  };
+
+  public shared ({caller}) func package_orders(business : Text) : async [Order] {
+    if (not pilot(caller)) throw Error.reject("Preview only");
+    let user = await* admitted(caller);
+    if (not companies.any(func(c) = c.id == business and c.owner == user)) throw Error.reject("Owner required");
+    orders.filter(func(o) = o.business == business)
+  };
+
+  public shared ({caller}) func set_sandbox_worker(worker : ?Principal) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    if (production) throw Error.reject("Test only");
+    switch worker {
+      case (?p) if (p.isAnonymous() or p.isController() or p == identity or p == mailWorker() or preview.any(func(t) = t == p))
+        throw Error.reject("Dedicated sandbox worker required");
+      case null {}
+    };
+    sandboxWorker := worker
+  };
+  public shared ({caller}) func sandbox_order(id : Nat) : async Order {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    o
+  };
+  public shared ({caller}) func sandbox_receipt(id : Nat, ref : Text, gross : Nat, fee : Nat) : async () {
+    if (not worker(caller)) throw Error.reject("Worker required");
+    let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
+    if (o.listing.offer.gross != gross or o.listing.fee != fee or ref.size() > 128 or not ref.startsWith(#text (sessionPrefix())))
+      throw Error.reject("Mismatch");
+    let ?s = payment(id) else throw Error.reject("No checkout");
+    if (s.session != ref) throw Error.reject("Session mismatch");
+    if (o.reference == ?ref) return;
+    if (s.state != "Open") throw Error.reject("Checkout unavailable");
+    if (o.reference != null or orders.any(func(x) = x.reference == ?ref)) throw Error.reject("Duplicate");
+    switch (reservedBrands.find(func(b) = b.0 == id and b.1 == s.revision and b.2.id == o.business)) {
+      case (?(_,_,company)) {
+    let ad : Placement = {id;revision=o.listing.revision;club=o.listing.club;name=company.name;
+      tier=normal(o.listing.offer.title);ends=Time.now()+o.listing.offer.days*86_400_000_000_000};
+    if (tierName(o.listing.offer.title)) placements := placements.concat([ad]);
+      }; case null {}
+    };
+    record(o,{s with state="Paid";url=""});
+    orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
+    writeListing({o.listing with state=if (production) "Paid" else "Test paid"; revision=o.listing.revision+2})
+  };
+}
