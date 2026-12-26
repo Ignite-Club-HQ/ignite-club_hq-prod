@@ -40,6 +40,7 @@ test('a group service change upgrades it in both groups; shared changes upgrade 
   assert.equal(all.length, 31); assert.equal(all[0].service, 'identity_access'); assert.equal(all.at(-1).service, 'shard_router');
   assert.equal(plan(rows, ['frontend/src/App.tsx']).frontend, true);
   assert.equal(plan(rows, ['deploy/opencloud/dev.json']).frontend, true);
+  assert.equal(plan(rows, ['frontend/scripts/prepare-canister-dist.mjs']).frontend, true);
   assert.equal(plan(rows, ['frontend/src/a.test.ts']).frontend, false);
 });
 
