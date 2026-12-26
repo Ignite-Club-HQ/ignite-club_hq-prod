@@ -17,7 +17,6 @@ async function resolveTicket(ticket) {
 // Never accept an address, code, message or actor location from the HTTP caller.
 export async function contact(req, get, resolve = resolveTicket, send = fetch) {
   if (get("SUPABASE_URL") !== "https://ecsdwrarzfexssxtrymj.supabase.co" ||
-      
       !get("RESEND_API_KEY") || !get("ICP_EMAIL_FROM")) return 503;
   if (!req.body || req.headers.get("content-type") !== "text/plain") return 400;
   const buf = new Uint8Array(32);
@@ -58,4 +57,3 @@ export async function contact(req, get, resolve = resolveTicket, send = fetch) {
   }
   return 503;
 }
-

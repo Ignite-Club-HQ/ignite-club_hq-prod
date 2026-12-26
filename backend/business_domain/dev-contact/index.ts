@@ -5,4 +5,3 @@ Deno.serve(async req => {
     return new Response(null,{status:await contact(req, (name:string)=>Deno.env.get(name))});
   } catch {return new Response(null,{status:502})}
 });
-
