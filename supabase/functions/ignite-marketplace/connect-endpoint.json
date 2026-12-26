@@ -1,0 +1,15 @@
+{
+  "url": "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/connect",
+  "connect": true,
+  "description": "Ignite Club HQ sponsorship packages only",
+  "enabled_events": [
+    "checkout.session.completed",
+    "checkout.session.expired",
+    "charge.refunded",
+    "charge.dispute.created",
+    "charge.dispute.updated",
+    "charge.dispute.closed",
+    "charge.dispute.funds_reinstated",
+    "charge.dispute.funds_withdrawn"
+  ]
+}
