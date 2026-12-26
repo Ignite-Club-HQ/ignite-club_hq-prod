@@ -1,0 +1,8 @@
+{
+  "imports": {
+    "stripe": "npm:stripe@17.7.0",
+    "@icp-sdk/core/agent": "npm:@icp-sdk/core@6.1.5/agent",
+    "@icp-sdk/core/identity": "npm:@icp-sdk/core@6.1.5/identity",
+    "postgres": "npm:postgres@3.4.7"
+  }
+}
