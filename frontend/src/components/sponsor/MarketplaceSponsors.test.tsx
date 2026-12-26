@@ -31,6 +31,7 @@ vi.mock("@/live/features/marketplace", async (original) => ({
   ...(await original<typeof import("@/live/features/marketplace")>()),
   businessId: "local",
   market: async () => ({
+    can_enter: async () => true,
     club_placements: m.placements,
     package_catalog: async () => [],
     club_package: m.save,

@@ -53,6 +53,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
         ads: Placement[];
         catalog: Listing[];
         eligible: boolean;
+        denied?: boolean;
       }>(
         "membership",
         {
@@ -63,6 +64,8 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
             if (!manage && (!eligible || !canDisplay(grants, club)))
               return { ads: [], catalog: [], eligible: false };
             const service = await market(ctx);
+            if (!(await service.can_enter()))
+              return { ads: [], catalog: [], eligible: false, denied: true };
             const ads = await service.club_placements(club);
             const catalog = manage ? await service.package_catalog(club) : [];
             return { ads, catalog, eligible };
@@ -104,6 +107,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
   useEffect(() => {
     pick(selectWeightedSponsor(active(q.data?.ads ?? [], club)));
   }, [step, q.data, club]);
+  if (q.data?.denied || (!q.data && !q.isError)) return null;
   if (!manage) {
     const ad = rows.find((r) => r.id === picked?.id) ?? rows[0];
     if (!ad || !user?.id) return null;

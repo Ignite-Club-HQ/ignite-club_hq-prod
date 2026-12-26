@@ -14,6 +14,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   transient let pinned = Principal.toText(Principal.fromActor(self)) == "cqb7g-hyaaa-aaac5-aaera-cai";
   transient let prodClubs = [Principal.fromText("fndr2-iyaaa-aaac5-aaeda-cai"), Principal.fromText("ggvhz-oaaaa-aaac5-aaejq-cai")];
   transient let prodIdentity = Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai");
+  transient let devOnly = identity == Principal.fromText("h5lly-yyaaa-aaac5-aadqq-cai");
+  transient let devClubs = [Principal.fromText("him2v-zqaaa-aaac5-aadta-cai"), Principal.fromText("ed2mw-7iaaa-aaac5-aadzq-cai")];
   assert not pinned or identity == prodIdentity;
 
   type Account = { id : Text; status : { #Active; #Suspended }; principals : [Principal] };
@@ -123,6 +125,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
+    if (devOnly and live) throw Error.reject("Preview only");
     if (pinned and (testers.size() > 0 or (live and (not production or not pushMail))))
       throw Error.reject("Production services required");
     if (production and (testers.size() != 0 or (live and (productionWorker == null or domains.size() == 0))))
@@ -188,7 +191,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     get_club_profile : shared query Text -> async { #Ok : ?Club; #Err : Text };
     list_club_admins : shared query Text -> async [Principal]
   };
-  var domains : [Principal] = if (pinned) prodClubs else [];
+  var domains : [Principal] = if (pinned) prodClubs else if (devOnly) devClubs else [];
   system func postupgrade() {
     if (pinned) {
       assert identity == prodIdentity;
@@ -207,6 +210,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func set_club_domains(ids : [Principal]) : async () {
     if (not caller.isController() or ids.size() > 4 or ids.any(func(p) = p.isAnonymous()))
       throw Error.reject("Invalid configuration");
+    if (devOnly and ids != devClubs) throw Error.reject("Pinned Dev clubs");
     if (pinned and ids != prodClubs) throw Error.reject("Pinned production clubs");
     domains := ids;
     epoch += 1
@@ -555,6 +559,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   var buyers : [(Nat, Principal)] = [];
 
   public shared ({caller}) func commission_marketplace(service : Principal) : async () {
+    if (devOnly) throw Error.reject("Preview only");
     if (not caller.isController() or production or everConfigured or enabled or preview.size() != 0 or
         companies.size() != 0 or rows.size() != 0 or listings.size() != 0 or journal.size() != 0 or sandboxWorker != null or
         service.isAnonymous() or service.isController() or service == mailWorker() or service == identity)
