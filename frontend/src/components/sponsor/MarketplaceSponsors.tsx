@@ -71,7 +71,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
             }
             if (!(await service.can_enter()))
               return { ads: [], catalog: [], eligible: false, denied: true };
-            const ads = await service.club_placements(club);
+            const ads = await service.active_placements(club);
             const catalog = manage ? await service.package_catalog(club) : [];
             return { ads, catalog, eligible };
           },
@@ -156,7 +156,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
           ))}
           <h4 className="mt-4 font-semibold">Club packages</h4>
           {q.data.catalog
-            .filter((l) => l.club === club)
+            .filter((l) => l.club === club && !l.offer.title.startsWith("Club · "))
             .map((l) => (
               <div key={String(l.id)} className="border-b py-2">
                 {l.offer.title} · {money(l.offer.gross)} ·{" "}

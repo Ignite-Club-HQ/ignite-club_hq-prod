@@ -137,6 +137,7 @@ type Change =
  };
 type Businesses = 
  service {
+   active_placements: (club: text) -> (vec Placement);
    approve_package_refund: (id: nat, revision: nat, session: text) -> ();
    approve_test_refund: (id: nat, revision: nat, session: text) -> ();
    attest_destinations: (accounts: vec record {
@@ -156,7 +157,7 @@ type Businesses =
      });
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
-   club_placements: (club: text) -> (vec Placement) query;
+   club_placements: (_club: text) -> (vec Placement) query;
    commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
    contact_delivery: (ticket: text) ->
@@ -180,6 +181,7 @@ type Businesses =
                               });
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
+   package_pro: (club: text) -> (bool);
    pending_codes: () -> (vec text);
    portfolio: (business: text, key: nat, revision: nat, change: Change) ->
     (record {
