@@ -120,3 +120,29 @@ it("submits a tier and integer cents from the app manager", async () => {
     }),
   );
 });
+
+it("shows the Dev Gold placement only during paid, undisputed periods", async () => {
+  // Replay the observed Dev feed with a relative expiry for repeatable tests.
+  const club = "c843a3de-4f72-49b6-9b15-8c7f43e1d902";
+  const paid = [{ ...ad, club, name: "Ignite Dev Test Sponsor", ends: BigInt(Date.now() + 30 * 86400000) * 1000000n }];
+  m.grants.mockResolvedValue([{ role: "parent", club: [club] }]);
+  m.eligible.mockResolvedValue(true);
+  m.placements.mockResolvedValue([]);
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <MarketplaceSponsors club={club} />
+    </QueryClientProvider>,
+  );
+  await vi.waitFor(() => expect(m.placements).toHaveBeenCalledWith(club));
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.queryByLabelText("Club sponsor")).toBeNull();
+  for (const rows of [paid, [], paid, []]) {
+    m.placements.mockResolvedValue(rows);
+    await client.invalidateQueries();
+    await vi.waitFor(() => {
+      expect(!!screen.queryByText(paid[0].name)).toBe(!!rows.length);
+      expect(!!screen.queryByText("Gold sponsor")).toBe(!!rows.length);
+    });
+  }
+});

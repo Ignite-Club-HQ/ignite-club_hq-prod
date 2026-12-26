@@ -34,3 +34,25 @@ account digest. No ordinary reader or alias lookup is granted. Keep the preview
 controller and upgrade authority trusted. OpenCloud has no runtime module history
 check here. Review changes to the actor before upgrades. Replacing the actor
 requires a new reviewed pin. Never import these scoped IDs into production.
+
+## Dev-only single-order rehearsal
+
+The hosted run used the controller-provided expiring preview subject and a separate
+temporary Ed25519 worker. IGNITE_DEV_REHEARSAL_WORKER is its public principal.
+Keep that setting absent in normal builds. Only the exact isolated Dev identity,
+actor, test club, single unverified business and Gold fixture in rehearsal() qualify.
+The simulated approval never writes a verified contact or permanent brand approval.
+It cannot be used for invitations. The normal website email gate remains in force.
+
+The signed tester created the package and approved the fixture for review release,
+then reserved it. The Dev-only command is node dev-rehearsal.mjs STAGE KEY_FILE,
+using pay, dispute, restore and refund in order. The fixture sends no Stripe requests.
+Refund simulates a provider-originated event. The real approval path is tested locally.
+The fixture is single-use. Do not reset the ledger or reuse the session reference.
+Remove the worker setting after the run and verify Worker required on a fresh read.
+
+Observed hosted result on 26 Dec 2026: AUD 100.05 gross, 10.01 fee, one Gold
+placement, duplicate ignored, hidden on dispute, restored with the original end
+time, full reversal and no placement. The app component used local replay with
+mocked role and plan. Time advancement for expiry was local only. This is test
+data and must not be counted as revenue or proof of contact ownership.
