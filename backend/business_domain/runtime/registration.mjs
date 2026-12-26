@@ -9,8 +9,8 @@ import {Secp256k1KeyIdentity} from "@icp-sdk/core/identity/secp256k1";
 import {identityFromPem} from "../../../scripts/prod-connection-check.mjs";
 import config from "../../../deploy/opencloud/prod.json" with {type:"json"};
 
-const previous="2999cb95b2d725d33d9eb81027136030ee7a4663fb38ceee28bf4f7570b2ec33";
-const release="ce29d3592616b4759ecb0dee69f7dbba7a11b18fd1f2001ab10d9573e8637da0";
+const previous="ce29d3592616b4759ecb0dee69f7dbba7a11b18fd1f2001ab10d9573e8637da0";
+const release="3242ffd9d459e8059b7881b9975b1e13437120245323cf1a687a0ce9312971bd";
 const target=Principal.fromText("cqb7g-hyaaa-aaac5-aaera-cai");
 const api="https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/";
 const B=I.Vec(I.Nat8), P=I.Principal;
@@ -51,12 +51,16 @@ export async function transition(action,actor,verify,install,probe) {
   const opening=action==="OPEN REGISTRATION ONLY";
   const upgrading=action==="UPGRADE CLOSED";
   await verify(upgrading?previous:release);
+  const preserve=upgrading && await actor.registration_only();
   if(action==="PAUSE REGISTRATION") {
     await actor.configure(false,[]);
   } else {
     await check(actor);
     if(await probe("connect")!==503) throw Error("Stripe gate mismatch");
-    if(upgrading) await install();
+    if(upgrading) {
+      if(preserve && await probe("contact")!==400) throw Error("Mail gate mismatch");
+      await install();
+    }
     else {
       if(await actor.registration_only()!==false || await probe("contact")!==400) throw Error("Mail gate mismatch");
       await actor.start_registration();
@@ -64,8 +68,16 @@ export async function transition(action,actor,verify,install,probe) {
   }
   await verify(release);
   await check(actor);
-  if(await actor.registration_only()!==opening) throw Error("Unexpected registration state");
-  console.log("Verified registration only:",opening,"Checkout closed.");
+  if(preserve) {
+    // Registration is transient. Restore it only after the new module and gates are verified.
+    if(await actor.registration_only()!==false || await probe("connect")!==503 ||
+       await probe("contact")!==400) throw Error("Registration restore blocked");
+    await actor.start_registration();
+    await verify(release);
+    await check(actor);
+  }
+  if(await actor.registration_only()!==(opening || preserve)) throw Error("Unexpected registration state");
+  console.log("Verified registration only:",opening || preserve,"Checkout closed.");
 }
 async function run(){
   const env=process.env;

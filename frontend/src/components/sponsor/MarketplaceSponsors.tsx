@@ -64,6 +64,11 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
             if (!manage && (!eligible || !canDisplay(grants, club)))
               return { ads: [], catalog: [], eligible: false };
             const service = await market(ctx);
+            if (businessId === "cqb7g-hyaaa-aaac5-aaera-cai") {
+              const status = await service.marketplace_status();
+              if (!status.production || !status.open)
+                return { ads: [], catalog: [], eligible: false, denied: true };
+            }
             if (!(await service.can_enter()))
               return { ads: [], catalog: [], eligible: false, denied: true };
             const ads = await service.club_placements(club);

@@ -10,6 +10,7 @@ import {
 } from "@/live/features/marketplace";
 const m = vi.hoisted(() => ({
   placements: vi.fn(),
+  status: vi.fn(async () => ({ production: true, open: true })),
   grants: vi.fn(),
   eligible: vi.fn(),
   save: vi.fn(),
@@ -29,8 +30,9 @@ vi.mock("@/live/features/club", () => ({
 vi.mock("@/live/icpAgent", () => ({ createLiveActor: m.actor }));
 vi.mock("@/live/features/marketplace", async (original) => ({
   ...(await original<typeof import("@/live/features/marketplace")>()),
-  businessId: "local",
+  businessId: "cqb7g-hyaaa-aaac5-aaera-cai",
   market: async () => ({
+    marketplace_status: m.status,
     can_enter: async () => true,
     club_placements: m.placements,
     package_catalog: async () => [],
@@ -145,4 +147,12 @@ it("shows the Dev Gold placement only during paid, undisputed periods", async ()
       expect(!!screen.queryByText("Gold sponsor")).toBe(!!rows.length);
     });
   }
+});
+it("hides paid tools and skips placement reads in production registration mode", async () => {
+  m.status.mockResolvedValueOnce({production:true, open:false});
+  const client = mount(true);
+  await vi.waitFor(() => expect(m.status).toHaveBeenCalled());
+  await vi.waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(m.placements).not.toHaveBeenCalled();
+  expect(screen.queryByText("Marketplace sponsorships")).toBeNull();
 });

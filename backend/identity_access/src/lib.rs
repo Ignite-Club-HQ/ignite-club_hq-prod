@@ -1,6 +1,7 @@
 //! Synthetic identity and authorization control plane for new ICP workloads.
 //! Existing Supabase identities and data are never imported or modified.
 
+mod marketplace_admission;
 mod marketplace_preview;
 use candid::{CandidType, Principal};
 use ic_stable_structures::{
@@ -568,6 +569,9 @@ async fn read_service_account(subject: Principal) -> Outcome<Account> {
 #[ic_cdk::update]
 async fn read_member_admission(subject: Principal) -> Outcome<MemberAdmission> {
     let caller = ic_cdk::api::msg_caller();
+    if marketplace_admission::is_marketplace(caller) {
+        return marketplace_admission::read(caller, subject).await;
+    }
     if marketplace_preview::is_preview(caller) {
         return marketplace_preview::read(caller, subject).await;
     }
