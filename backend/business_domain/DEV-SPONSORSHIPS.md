@@ -24,3 +24,13 @@ The initial compressed module SHA-256 was d4b77cbbb803f3ab9323efb7fbc1cf01139966
 The initial verifier is anonymous (disabled), with no testers or sandbox worker.
 Dev identity h5lly-yyaaa-aaac5-aadqq-cai locks the actor to preview and both
 Dev clubs. Use website mode ignite-dev for the corresponding preview.
+
+### Dev eligibility
+
+Only the pinned preview actor may use the Dev exception to read_member_admission.
+It must pass the active Dev commissioning and registry checks. It receives only
+the subject it submitted, an active status, constant zero version and a scoped
+account digest. No ordinary reader or alias lookup is granted. Keep the preview
+controller and upgrade authority trusted. OpenCloud has no runtime module history
+check here. Review changes to the actor before upgrades. Replacing the actor
+requires a new reviewed pin. Never import these scoped IDs into production.
