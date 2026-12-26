@@ -5,14 +5,14 @@ on:
       mode:
         description: "Admission check is read-only; commission requires the reviewed source run and exact confirmation"
         type: choice
-        options: [check, commission, routing-check, routing-approve, routing-repair-bindings, routing-repair-admission, routing-repair-test-demo-club]
+        options: [check, commission, routing-check, routing-approve, routing-open-base, routing-repair-bindings, routing-repair-admission, routing-repair-test-demo-club]
         default: check
         required: true
       source_run_id:
         description: "Admission only: successful offline source artifact run ID for this exact PROD commit"
         required: false
       confirmation:
-        description: "For writes, enter COMMISSION OPENCLOUD PROD ADMISSION or RESTORE IGNITE TEST DEMO CLUB as applicable"
+        description: "For routing-open-base enter OPEN OPENCLOUD PROD BASE. Other writes use COMMISSION OPENCLOUD PROD ADMISSION or RESTORE IGNITE TEST DEMO CLUB as applicable"
         required: false
 permissions:
   contents: read
@@ -62,6 +62,9 @@ jobs:
           test -n "$SOURCE_RUN_ID"
           test "$MODE" = check || test "$CONFIRMATION" = 'COMMISSION OPENCLOUD PROD ADMISSION'
           node --input-type=module -e 'import fs from "node:fs"; const m=JSON.parse(fs.readFileSync("deploy/opencloud/work/prod-candidate/manifest.json")); if(m.environment!=="opencloud-prod"||m.applicationKey!=="ignite_prod_v2"||m.accountProtectionBuild.mode!=="existing-accounts-admission-only"||m.canisters.length!==32||m.restrictions.reinstall||m.restrictions.createCanisters)throw Error("Wrong reviewed artifact");'
+      - name: Check base admission policy
+        if: inputs.mode == 'routing-open-base'
+        run: node --test scripts/opencloud/base-admission.test.mjs
       - name: Inspect, commission or use existing routing controls
         env:
           PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
