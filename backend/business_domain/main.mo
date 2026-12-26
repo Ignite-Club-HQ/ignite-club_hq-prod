@@ -78,14 +78,23 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   type ProxyArgs = {canister_id:Principal; method:Text; args:Blob; cycles:Nat};
   type ProxyResult = {#Ok:{result:Blob}; #Err:Any};
   transient let relay : actor {proxy : shared ProxyArgs -> async ProxyResult} = actor "ynolw-eyaaa-aaaaj-qspkq-cai";
+  // Dev OpenCloud supports direct non-replicated HTTPS outcalls.
+  transient let devHttp : actor {
+    http_request : shared {
+      url:Text; method:{#post}; headers:[{name:Text;value:Text}]; body:?Blob;
+      max_response_bytes:?Nat64; is_replicated:?Bool; transform:Null
+    } -> async {status:Nat}
+  } = actor "aaaaa-aa";
   func sendTicket(ticket : Text) : async* Bool {
-    let args = to_candid({
+    let request = {
       url=if (devRelay) "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" else "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact";
       method=#post; headers=[{name="Content-Type";value="text/plain"}];
       body=?Text.encodeUtf8(ticket); max_response_bytes=?(4096 : Nat64);
       is_replicated=?false; transform=null
-    });
+    };
     try {
+      if (devRelay) return (await devHttp.http_request(request)).status == 204;
+      let args = to_candid(request);
       let #Ok(response) = await relay.proxy({canister_id=Principal.fromText("aaaaa-aa");
         method="http_request"; args; cycles=4_000_000_000}) else return false;
       let ?reply : ?{status:Nat} = from_candid(response.result) else return false;
