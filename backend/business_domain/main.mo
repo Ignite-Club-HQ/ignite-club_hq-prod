@@ -387,7 +387,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
               throw Error.reject("Invalid edit");
             let same = p.contact == c.profile.contact;
             if (not same) consume(id);
-            if (not same or p.name != c.profile.name) {
+            if (not same or p.name != c.profile.name or p.industry != c.profile.industry) {
+              approvedBrands := approvedBrands.filter(func(b) = b.id != id);
               rows := rows.map(func(r) = if (r.business == id and r.link != null)
                 ({r with link=null;revision=r.revision + 1}) else r)
             };
@@ -488,6 +489,53 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   // Fixed-term, single-slot package preview. No subscription or entitlement fields.
   type Offer = { title : Text; benefits : Text; region : Text; sport : Text; days : Nat; gross : Nat };
   type Listing = { id : Nat; club : Text; name : Text; offer : Offer; fee : Nat; revision : Nat; state : Text };
+  // Public creative is a reviewed trading name only. Never expose company records,
+  // buyer identities, URLs, checkout references, or member data to ad surfaces.
+  type Brand = { id : Text; name : Text; industry : Text };
+  type Placement = { id : Nat; revision : Nat; club : Text; name : Text; tier : Text; ends : Int };
+  var approvedBrands : [Brand] = [];
+  var reservedBrands : [(Nat, Nat, Brand)] = [];
+  var placements : [Placement] = [];
+  func brand(c : Company) : Brand { {id=c.id;name=c.profile.name;industry=c.profile.industry} };
+  func approved(c : Company) : Bool { c.verified and approvedBrands.any(func(b) = b == brand(c)) };
+  public shared ({caller}) func brand_review_queue() : async [Brand] {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    companies.filter(func(c) = c.verified).map<Company,Brand>(brand)
+  };
+  public shared ({caller}) func brand_ready(id : Text) : async Bool {
+    if (not pilot(caller)) return false;
+    let user = await* admitted(caller);
+    pilot(caller) and companies.any(func(c) = c.id == id and c.owner == user and approved(c))
+  };
+  public shared ({caller}) func review_brand(expected : Brand, approve : Bool) : async () {
+    if (not caller.isController()) throw Error.reject("Controller required");
+    if (approve and not companies.any(func(c) = c.verified and brand(c) == expected))
+      throw Error.reject("Refresh required");
+    approvedBrands := approvedBrands.filter(func(b) = b.id != expected.id);
+    if (approve) approvedBrands := approvedBrands.concat([expected])
+  };
+  func blocksTier(id : Nat, state : Text) : Bool {
+    if (state == "Withdrawn") return false;
+    if (state != "Paid" and state != "Test paid") return true;
+    switch (payment(id)) {case (?s) if (s.state == "Refunded") return false; case null {}};
+    placements.any(func(ad) = ad.id == id and ad.ends > Time.now())
+  };
+  func tierName(title : Text) : Bool {
+    title == "Platinum" or title == "Gold" or title == "Silver" or title == "Bronze"
+  };
+  public shared query ({caller}) func club_placements(club : Text) : async [Placement] {
+    if (not pilot(caller) or club == "") return [];
+    let now = Time.now();
+    placements.filter(func(ad) {
+      if (ad.club != club or now >= ad.ends) return false;
+      let ?s = payment(ad.id) else return false;
+      if (s.revision != ad.revision or s.state != "Paid" or s.refunded != 0 or s.feeReturned != 0) return false;
+      let ?o = orders.find(func(x) = x.listing.id == ad.id) else return false;
+      o.listing.revision == ad.revision and o.listing.club == club and o.reference == ?s.session and
+      companies.any(func(c) = c.id == o.business and c.profile.name == ad.name and approved(c))
+    })
+  };
+
   type Order = { listing : Listing; business : Text; created : Int; reference : ?Text };
   type PackageAction = { #create : Offer; #edit : Offer; #withdraw };
   var listings : [Listing] = [];
@@ -594,7 +642,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     let user = await* admitted(buyer);
     let ?s = payment(id) else throw Error.reject("Unavailable");
     if (epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
-        not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and c.verified))
+        not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and approved(c) and reservedBrands.any(func(b) = b == (id,revision,brand(c)))))
       throw Error.reject("Refresh required");
     if (production and (not ready(o.listing.club) or not readyAccounts.any(func(pair) = pair.0 == o.listing.club and pair.1 == account))) throw Error.reject("Destination unavailable");
     if (s.state == "Creating" and s.account == account) return s;
@@ -661,7 +709,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     listings := listings.map(func(x) = if (x.id == l.id) l else x)
   };
   func quote(offer : Offer) : ?Nat {
-    if (normal(offer.title) == "" or offer.title.size() > 100 or normal(offer.benefits) == "" or
+    if (not tierName(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
         offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
         offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
     // Preview only. Inclusive fee rounded half up in AUD cents.
@@ -677,7 +725,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     let next = switch action {
       case (#create(offer)) {
         let ?fee = quote(offer) else throw Error.reject("Invalid package");
-        if (listings.size() >= 100 or listings.any(func(l) = l.club == club and l.state != "Withdrawn" and
+        if (listings.size() >= 100 or listings.any(func(l) = l.club == club and blocksTier(l.id,l.state) and
           normal(l.offer.title) == normal(offer.title))) throw Error.reject("Duplicate or full");
         {id=listings.size()+1; revision=1; club; name=profile.name; offer; fee; state="Review"}
       };
@@ -686,6 +734,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
         if (l.club != club or (l.state != "Review" and l.state != "Available")) throw Error.reject("Unavailable");
         switch action {
           case (#edit(offer)) {
+            if (listings.any(func(x) = x.id != id and x.club == club and blocksTier(x.id,x.state) and normal(x.offer.title) == normal(offer.title))) throw Error.reject("Duplicate tier");
             let ?fee = quote(offer) else throw Error.reject("Invalid package");
             {l with offer; fee; name=profile.name; revision=revision+1; state="Review"}
           };
@@ -735,7 +784,9 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
       else throw Error.reject("Verified owner required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
     if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
+    if (not approved(c) or not tierName(l.offer.title)) throw Error.reject("Sponsor or tier review required");
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
+    reservedBrands := reservedBrands.filter(func(x) = x.0 != id).concat([(id,revision,brand(c))]);
     orders := orders.concat([order]);
     buyers := buyers.filter(func(x) = x.0 != id).concat([(id,caller)]);
     record(order,{id;revision;version=0;account="";session="";url="";state="Reserved";refunded=0;feeReturned=0;updated=Time.now()});
@@ -770,6 +821,13 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     if (o.reference == ?ref) return;
     if (s.state != "Open") throw Error.reject("Checkout unavailable");
     if (o.reference != null or orders.any(func(x) = x.reference == ?ref)) throw Error.reject("Duplicate");
+    switch (reservedBrands.find(func(b) = b.0 == id and b.1 == s.revision and b.2.id == o.business)) {
+      case (?(_,_,company)) {
+    let ad : Placement = {id;revision=o.listing.revision;club=o.listing.club;name=company.name;
+      tier=normal(o.listing.offer.title);ends=Time.now()+o.listing.offer.days*86_400_000_000_000};
+    if (tierName(o.listing.offer.title)) placements := placements.concat([ad]);
+      }; case null {}
+    };
     record(o,{s with state="Paid";url=""});
     orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
     writeListing({o.listing with state=if (production) "Paid" else "Test paid"; revision=o.listing.revision+2})

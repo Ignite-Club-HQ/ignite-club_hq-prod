@@ -164,7 +164,12 @@ const order = I.Record({
   created: I.Int,
   reference: I.Opt(t),
 });
+const brand = I.Record({id:t,name:t,industry:t});
 const packageMethods = {
+  brand_ready:I.Func([t],[I.Bool],[]),
+  review_brand:I.Func([brand,I.Bool],[],[]),
+  brand_review_queue:I.Func([],[I.Vec(brand)],[]),
+  club_placements:I.Func([t],[I.Vec(I.Record({id:I.Nat,revision:I.Nat,club:t,tier:t,name:t,ends:I.Int}))],["query"]),
   club_package: I.Func(
     [t, I.Nat, I.Nat, I.Variant({ create: offer, edit: offer, withdraw: n })],
     [listing],
@@ -282,7 +287,7 @@ async function test() {
     await act(admin).set_club_domains([canisterId]);
     await auth.setAdmin(principal(other));
     const offer = {
-      title: "Community day",
+      title: "Gold",
       benefits: "Adult newsletter",
       sport: "Football",
       region: "WA",
@@ -292,6 +297,10 @@ async function test() {
     await assert.rejects(
       act(owner).club_package("old", 0n, 0n, { create: offer }),
     );
+    const brandRow={id:"1",name:p.name,industry:p.industry};
+    await assert.rejects(act(other).club_package("old",0n,0n,{create:{...offer,title:"Community partner"}}));
+    await assert.rejects(act(owner).review_brand(brandRow,true));
+    await assert.rejects(act(admin).review_brand({...brandRow,name:"Other"},true));
     const draft = await act(other).club_package("old", 0n, 0n, {
       create: offer,
     });
@@ -417,6 +426,10 @@ async function test() {
     prod.setIdentity(service);
     await prod.attest_destinations([["old", "acct_mock"]]);
     prod.setIdentity(owner);
+    await assert.rejects(prod.reserve_package(1n,2n,"1"));
+    prod.setIdentity(admin);
+    await prod.review_brand(brandRow,true);
+    prod.setIdentity(owner);
     await prod.reserve_package(1n, 2n, "1");
     assert.equal((await prod.published_packages()).length, 0);
     prod.setIdentity(service);
@@ -461,7 +474,12 @@ async function test() {
     await act(admin).review_package(1n, 3n, true);
     assert.equal((await act(owner).package_catalog(""))[0].state, "Available");
     await assert.rejects(act(other).reserve_package(1n, 4n, "1"));
+    await assert.rejects(act(owner).reserve_package(1n,4n,"1"));
+    await act(admin).review_brand(brandRow,true);
+    assert.equal(await act(owner).brand_ready("1"),true);
+    assert.equal(await act(other).brand_ready("1"),false);
     await act(owner).reserve_package(1n, 4n, "1");
+    assert.deepEqual(await act(other).club_placements("old"),[]);
     await assert.rejects(act(owner).reserve_package(1n, 4n, "1"));
     await assert.rejects(
       act(owner).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n),
@@ -507,16 +525,29 @@ async function test() {
     await event();
     await event();
     assert.equal((await act(owner).checkout_status(1n)).state, "Paid");
+    const ads=await act(other).club_placements("old");
+    assert.equal(ads.length,1);
+    assert.equal(ads[0].tier,"gold");
+    assert.equal(ads[0].name,"Example");
+    assert.deepEqual(await act(other).club_placements("unrelated"),[]);
+    await act(admin).review_brand(brandRow,false);
+    assert.deepEqual(await act(other).club_placements("old"),[]);
+    await act(admin).review_brand(brandRow,true);
     await assert.rejects(worker.refundApproved(1n));
     await assert.rejects(act(owner).approve_test_refund(1n, 4n, session.id));
     assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 1001n);
     charge.disputed = true;
     await worker.reconcile(1n);
     assert.equal((await act(owner).checkout_status(1n)).state, "Disputed");
+    assert.deepEqual(await act(other).club_placements("old"),[]);
     await assert.rejects(act(admin).approve_test_refund(1n, 4n, session.id));
     assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 0n);
     charge.disputed = false;
     await worker.reconcile(1n);
+    assert.deepEqual(await act(other).club_placements("old"),ads);
+    await pic.advanceTime(31 * 86400000);
+    await pic.tick();
+    assert.deepEqual(await act(other).club_placements("old"),[]);
     await act(admin).approve_test_refund(1n, 4n, session.id);
     await worker.refundApproved(1n);
     await event();
@@ -524,12 +555,13 @@ async function test() {
     assert.equal(requests.length, 2);
     assert.equal(requests[1].body.refund_application_fee, true);
     assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    assert.deepEqual(await act(other).club_placements("old"),[]);
     const logs = await act(admin).settlement_log(0n);
     assert.equal(logs.at(-1).refunded, 10005n);
     assert.equal(logs.at(-1).feeReturned, 1001n);
     await assert.rejects(act(owner).settlement_log(0n));
     await act(other).club_package("old", 0n, 0n, {
-      create: { ...offer, title: "Second" },
+      create: { ...offer, title: "Silver" },
     });
     await act(admin).review_package(2n, 1n, true);
     await act(owner).reserve_package(2n, 2n, "1");
@@ -621,6 +653,7 @@ async function test() {
     });
     assert.equal(await act(owner).is_live(), false);
     assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    assert.deepEqual(await act(other).club_placements("old"),[]);
     assert.equal((await change(owner, { list: null })).items.length, 3);
     assert.deepEqual(
       (await act(admin).referral_report(0n)).slice(0, 2),
