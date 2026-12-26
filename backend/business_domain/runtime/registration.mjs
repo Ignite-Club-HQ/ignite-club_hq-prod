@@ -15,6 +15,7 @@ const target=Principal.fromText("cqb7g-hyaaa-aaac5-aaera-cai");
 const api="https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/";
 const B=I.Vec(I.Nat8), P=I.Principal;
 const idl=()=>I.Service({
+  published_packages:I.Func([],[I.Vec(I.Reserved)],["query"]),
   registration_only:I.Func([],[I.Bool],["query"]),
   is_live:I.Func([],[I.Bool],["query"]),
   marketplace_status:I.Func([],[I.Record({production:I.Bool,open:I.Bool})],[]),
@@ -47,6 +48,30 @@ async function check(actor) {
     throw Error("Authority mismatch");
 }
 export async function transition(action,actor,verify,install,probe) {
+  if(action==="ARM VERIFIED PACKAGES") {
+    await verify(release);
+    await check(actor);
+    if(!await actor.registration_only() || (await actor.published_packages()).length ||
+       await probe("contact")!==400 || await probe("connect")!==400 ||
+       await probe("sweep")!==401) throw Error("Package preflight blocked");
+    // Only this one-way transition is permitted. Never open a paused marketplace.
+    await actor.configure(false,[]);
+    try {
+      await actor.configure(true,[]);
+      await verify(release);
+      const state=await actor.marketplace_status();
+      if(!state.production || !state.open || !await actor.is_live() ||
+         await actor.registration_only() || (await actor.published_packages()).length)
+        throw Error("Unexpected initial package state");
+    } catch(error) {
+      // The starting ledger is empty. Restore registration if activation fails.
+      await actor.configure(false,[]);
+      await actor.start_registration();
+      throw error;
+    }
+    console.log("Verified package mode active with empty catalogue");
+    return;
+  }
   if(!["UPGRADE CLOSED","OPEN REGISTRATION ONLY","PAUSE REGISTRATION"].includes(action)) throw Error("Invalid action");
   const opening=action==="OPEN REGISTRATION ONLY";
   const upgrading=action==="UPGRADE CLOSED";
