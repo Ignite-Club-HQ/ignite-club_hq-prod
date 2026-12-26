@@ -8,8 +8,12 @@ import { identityFromPem } from '../prod-connection-check.mjs';
 import { validate } from './deployment.mjs';
 import { groupApprovalConfiguration } from '../../frontend/src/live/groupApproval.ts';
 import { verifyRemovalWiring, ADMISSION_DOMAINS, admissionSwitchPatch, mergeEnvironment } from '../../frontend/src/live/groupRemovalWiring.ts';
+import {basePlan} from './base-admission.mjs';
 const mode=process.argv[2];
-if (!['check','approve','repair-bindings','repair-admission','repair-test-demo-club'].includes(mode)) throw Error('Explicit mode required');
+if(mode==='open-base' && (process.env.CONFIRMATION!=='OPEN OPENCLOUD PROD BASE' ||
+   process.env.GITHUB_EVENT_NAME!=='workflow_dispatch' || process.env.GITHUB_RUN_ATTEMPT!=='1'))
+  throw Error('Explicit manual production opening required');
+if (!['check','approve','open-base','repair-bindings','repair-admission','repair-test-demo-club'].includes(mode)) throw Error('Explicit mode required');
 if (mode==='repair-test-demo-club' && process.env.CONFIRMATION!=='RESTORE IGNITE TEST DEMO CLUB') throw Error('Explicit test club repair confirmation required');
 const config = JSON.parse(fs.readFileSync('deploy/opencloud/prod.json'));
 const peer = JSON.parse(fs.readFileSync('deploy/opencloud/dev.json'));
@@ -46,7 +50,7 @@ const invoke=async(id,method,types,args,ret=I.Null)=>{
  const out=await actor[method](...args);if(!('Ok' in out))throw Error(method+': '+out.Err);console.log(method+' OK');return out.Ok;
 };
 const router=config.shared.shard_router,id=config.shared.identity_access;
-const page=await invoke(router,'read_group_registry_page',[T,I.Opt(N),I.Opt(T),I.Nat32],['opencloud-prod',[],[],64],Page);
+let page=await invoke(router,'read_group_registry_page',[T,I.Opt(N),I.Opt(T),I.Nat32],['opencloud-prod',[],[],64],Page);
 if(page.next_cursor.length||page.groups.length!==2||page.placements.length!==2||page.revision<4n)throw Error('Unexpected registry');
 const eq=(a,b)=>a.toText()===b;
 for(const [i,g] of config.groups.entries()){
@@ -144,6 +148,28 @@ if(mode==='repair-admission'){
 if(admissionPlans.length)throw Error('PROD admission settings require explicit repair: '+admissionPlans.length);
 const wiring=await verifyRemovalWiring({revision:page.revision,groups:page.groups.map(g=>({id:g.id,targetAlias:g.target_alias,photoStore:g.photo_store[0].toText(),domains:g.domains.map(d=>({domain:d.domain,canisterId:d.canister.toText()}))}))},id,async cid=>{if(!statuses.has(cid))throw Error('Unknown service');return statuses.get(cid);},Date.now());
 if(!wiring.evidence)throw Error(wiring.problems.join('; '));
+if(mode==='open-base'){
+ const Mem=R({heap_bytes:I.Nat});
+ let heap=0n,cycles=null;
+ for(const canister of Object.values(config.groups[0].canisterIds)){
+   const service=Actor.createActor(()=>I.Service({memory_stats:I.Func([],[Mem],['query']),cycles_balance:I.Func([],[I.Nat],['query'])}),{agent,canisterId:canister});
+   const [mem,balance]=await Promise.all([service.memory_stats(),service.cycles_balance()]);
+   if(mem.heap_bytes>heap)heap=mem.heap_bytes;
+   if(cycles===null||balance<cycles)cycles=balance;
+ }
+ const desired=basePlan(page,config,heap,cycles);
+ const expected=groupApprovalConfiguration(page.groups.map(g=>g.id==='base'?desired:g),page.placements);
+ const current=page.groups.find(g=>g.id==='base');
+ const health=await invoke(router,'record_group_health',[T,N,N,N],['base',heap,cycles,page.revision],N);
+ if(health!==page.revision)throw Error('Unexpected health revision');
+ const revision=current.accepting?page.revision:await invoke(router,'register_group',[Group,N],[desired,page.revision],N);
+ if(revision!==page.revision+(current.accepting?0n:1n))throw Error('Unexpected group revision');
+ const updated=await invoke(router,'read_group_registry_page',[T,I.Opt(N),I.Opt(T),I.Nat32],['opencloud-prod',[revision],[],64],Page);
+ if(updated.next_cursor.length || updated.configuration_revision.length!==1 ||
+    groupApprovalConfiguration(updated.groups,updated.placements)!==expected)throw Error('Group opening readback mismatch');
+ page=updated;
+ console.log('Verified base open, reserve closed, peak heap bytes '+heap);
+}
 const approvedConfiguration=groupApprovalConfiguration(page.groups,page.placements);
 const final=await invoke(router,'read_group_registry_page',[T,I.Opt(N),I.Opt(T),I.Nat32],['opencloud-prod',[page.revision],[],64],Page);
 if(final.next_cursor.length||final.configuration_revision[0]!==page.configuration_revision[0]||groupApprovalConfiguration(final.groups,final.placements)!==approvedConfiguration)throw Error('Registry changed');

@@ -114,7 +114,7 @@ async function compute(ctx: FeatureBackendContext): Promise<RoutingStatus> {
   // same fail-closed comparison against the live registry.
   if (snapshot.configurationRevision === undefined || !snapshot.approvedConfiguration ||
       registry.configurationRevision !== BigInt(snapshot.configurationRevision)) {
-    return liveApprovalStatus(actor, snapshot, registry);
+    return liveApprovalStatus(actor, snapshot.targetAlias, registry);
   }
   const live = new Map(registry.groups.map(g => [g.id, { domains: g.domains.map(d => ({ domain: d.domain, canisterId: d.canister.toText() })), photoStore: g.photo_store[0]?.toText() ?? null }]));
   const approved = new Map(snapshot.groups.map(g => [g.id, { domains: g.domains, photoStore: g.photoStore }]));
@@ -137,20 +137,20 @@ type LiveRegistry = { configurationRevision?: bigint; groups: Parameters<typeof 
   placements: Parameters<typeof groupApprovalConfiguration>[1] };
 const STALE = 'Group configuration changed since approval; finish the group setup run before creating clubs';
 
-async function liveApprovalStatus(actor: { read_routing_approval?: (alias: string) => Promise<unknown> },
-  snapshot: RoutingGatesSnapshot, registry: LiveRegistry): Promise<RoutingStatus> {
+export async function liveApprovalStatus(actor: { read_routing_approval?: (alias: string) => Promise<unknown> },
+  targetAlias: string, registry: LiveRegistry): Promise<RoutingStatus> {
   let reply: { Ok: [] | [{ target_alias: string; configuration_revision: bigint; approved_configuration_sha256: string;
     removal_wiring_group_ids: string[]; removal_checked_at_ms: bigint }] } | { Err: string };
   try {
     if (typeof actor.read_routing_approval !== 'function') throw new Error('unsupported');
-    reply = await actor.read_routing_approval(snapshot.targetAlias) as typeof reply;
+    reply = await actor.read_routing_approval(targetAlias) as typeof reply;
   } catch {
     // An older router without live approvals: fall back to the old message.
     throw new Error(STALE);
   }
   if ('Err' in reply) throw new Error(reply.Err);
   const approval = reply.Ok[0];
-  if (!approval || approval.target_alias !== snapshot.targetAlias || approval.configuration_revision !== registry.configurationRevision) throw new Error(STALE);
+  if (!approval || approval.target_alias !== targetAlias || approval.configuration_revision !== registry.configurationRevision) throw new Error(STALE);
   const liveIds = registry.groups.map(g => g.id).sort();
   const approvedIds = [...approval.removal_wiring_group_ids].sort();
   if (liveIds.length === 0 || JSON.stringify(liveIds) !== JSON.stringify(approvedIds)) throw new Error('Registry group set changed since approval; re-verify before routing');
