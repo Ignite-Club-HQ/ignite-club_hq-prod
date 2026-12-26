@@ -11,12 +11,18 @@ test("release separates upgrade, registration and pause and rejects payment mode
     registration_only:async()=>active,start_registration:async()=>{active=true},
     configure:async(live,list)=>{assert.equal(live,false);assert.deepEqual(list,[]);active=false},
   };
-  const run=action=>transition(action,actor,async hash=>assert.equal(hash.startsWith("ce29d359"),upgraded),
-    async()=>{upgraded=true},async route=>route==="contact"?mail:connect);
+  const run=action=>transition(action,actor,async hash=>assert.equal(hash.startsWith("3242ffd9"),upgraded),
+    async()=>{upgraded=true;active=false},async route=>route==="contact"?mail:connect);
   const start="OPEN REGISTRATION ONLY";
   await assert.rejects(run(start));
   await assert.rejects(run("OPEN CHECKOUT"));
+  active=true;
+  await assert.rejects(run("UPGRADE CLOSED"),/Mail gate/);
+  mail=400;
   await run("UPGRADE CLOSED");
+  assert.equal(active,true);
+  await run("PAUSE REGISTRATION");
+  mail=503;
   assert.equal(active,false);
   await assert.rejects(run("UPGRADE CLOSED"));
   await assert.rejects(run(start));
@@ -31,4 +37,18 @@ test("release separates upgrade, registration and pause and rejects payment mode
   await assert.rejects(run(start));
   await run("PAUSE REGISTRATION");
   assert.equal(active,false);
+});
+
+test("a changed payment gate after upgrade prevents automatic registration restore",async()=>{
+  let installed=false,started=false;
+  const actor={
+    marketplace_status:async()=>({production:true,open:false}),is_live:async()=>false,
+    deployment_status:async()=>({mailConfigured:true,identityService:principal("fyeax-jqaaa-aaac5-aaeaq-cai"),
+      clubs:["fndr2-iyaaa-aaac5-aaeda-cai","ggvhz-oaaaa-aaac5-aaejq-cai"].map(principal)}),
+    registration_only:async()=>!installed,start_registration:async()=>{started=true},
+  };
+  await assert.rejects(transition("UPGRADE CLOSED",actor,async()=>{},async()=>{installed=true},
+    async route=>route==="contact"?400:installed?204:503),/restore blocked/);
+  assert.equal(installed,true);
+  assert.equal(started,false);
 });

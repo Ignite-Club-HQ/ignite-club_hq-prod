@@ -1,3 +1,4 @@
+import { MarketplaceSponsors } from "@/components/sponsor/MarketplaceSponsors";
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -178,10 +179,13 @@ export function ClubSponsorSection({ clubId }: ClubSponsorSectionProps) {
   if (!clubId) return null;
 
   return (
+    <>
+    <MarketplaceSponsors club={clubId} />
     <SponsorCarouselPresentation
       sponsors={sponsors}
       context="home_page"
       placement={CLUB_SPONSOR_CAROUSEL_PLACEMENT}
     />
+    </>
   );
 }

@@ -1,6 +1,7 @@
 //! Synthetic identity and authorization control plane for new ICP workloads.
 //! Existing Supabase identities and data are never imported or modified.
 
+mod marketplace_admission;
 use candid::{CandidType, Principal};
 use ic_stable_structures::{
     memory_manager::{MemoryId, MemoryManager, VirtualMemory},
@@ -567,6 +568,9 @@ async fn read_service_account(subject: Principal) -> Outcome<Account> {
 #[ic_cdk::update]
 async fn read_member_admission(subject: Principal) -> Outcome<MemberAdmission> {
     let caller = ic_cdk::api::msg_caller();
+    if marketplace_admission::is_marketplace(caller) {
+        return marketplace_admission::read(caller, subject).await;
+    }
     if account_group_rehearsal_enabled() {
         // The legacy admission authority may read eligibility only. It must
         // never receive linked aliases without its distinct service grant.
@@ -1942,11 +1946,14 @@ fn advance_member_binding(binding:&group_inventory::Binding,revision:u64) -> Out
     let mut live=binding.clone();live.registry_revision=revision;Ok(live)
 }
 async fn verify_member_reader(caller:Principal,club_only:bool)->Outcome<()> {
-    let captured=member_reader_access(caller,club_only)?;
+    verify_reader_inventory(caller, || member_reader_access(caller,club_only)).await
+}
+async fn verify_reader_inventory(caller:Principal, access:impl Fn()->Outcome<admission::Config>)->Outcome<()> {
+    let captured=access()?;
     verify_engine_admission_lifecycle(&[caller]).await?;
     let binding=group_inventory_binding().ok_or("Member registry not pinned")?;
     let recheck=||->Outcome<()> {
-        if encode(&member_reader_access(caller,club_only)?)!=encode(&captured) || group_inventory_binding().as_ref()!=Some(&binding) {
+        if encode(&access()?)!=encode(&captured) || group_inventory_binding().as_ref()!=Some(&binding) {
             return Err("Member reader configuration changed".into());
         }
         Ok(())
