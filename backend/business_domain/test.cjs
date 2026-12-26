@@ -20,11 +20,20 @@ import Nat64 "mo:core/Nat64";
 import Int "mo:core/Int";
 persistent actor {
  var captured : (Text,Text,Text) = ("","","");
+ public shared({caller}) func http_request(req:{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}}):async {status:Nat} {
+   assert req.url == "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" and req.is_replicated == ?false;
+   let ?body = req.body else return {status=400};
+   let ?ticket = Text.decodeUtf8(body) else return {status=400};
+   let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
+   let ?job = await backend.contact_delivery(ticket) else return {status=403};
+   captured := (ticket,job.code,job.address);
+   {status=204}
+ };
  public query func delivered():async (Text,Text,Text) {captured};
  public shared({caller}) func proxy(req:{canister_id:Principal;method:Text;cycles:Nat;args:Blob}):async {#Ok:{result:Blob}} {
    assert req.method == "http_request" and req.canister_id == Principal.fromText("aaaaa-aa");
    let ?http : ?{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}} = from_candid(req.args) else return #Ok({result=to_candid({status=400:Nat})});
-   assert (http.url == "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" or http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact") and http.is_replicated == ?false;
+   assert (http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact") and http.is_replicated == ?false;
    let ?body = http.body else return #Ok({result=to_candid({status=400:Nat})});
    let ?ticket = Text.decodeUtf8(body) else return #Ok({result=to_candid({status=400:Nat})});
    let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
@@ -317,7 +326,7 @@ async function test() {
     // Dev tickets require preview access. Use a synthetic OpenCloud proxy.
     mo.write("devmail.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
       .replace(/transient let devRelay = [^;]+;/, "transient let devRelay = true;")
-      .replace("ynolw-eyaaa-aaaaj-qspkq-cai",canisterId.toText()));
+      .replace('} = actor "aaaaa-aa";', '} = actor "' + canisterId.toText() + '";'));
     const {actor:devMail}=await pic.setupCanister({
       sender:principal(admin), wasm:mo.wasm("devmail.mo","ic").wasm, idlFactory,arg
     });
