@@ -236,6 +236,7 @@ async function test() {
       createIdentity,
     );
     const [admin, owner, manager, other, verifier] = users;
+    const paymentWorker = createIdentity("sandbox-payments");
     const principal = (u) => u.getPrincipal();
     const { canisterId, actor: auth } = await pic.setupCanister({
       wasm: mock,
@@ -280,7 +281,13 @@ async function test() {
     assert.deepEqual(await run(other), []);
     const code = "a".repeat(32);
     await assert.rejects(act(other).issue_code("1", code));
+    await assert.rejects(act(verifier).issue_code("1", code));
+    await run(owner, { request_code: null }, 1);
+    await assert.rejects(act(other).pending_codes());
+    assert.deepEqual(await act(verifier).pending_codes(), ["1"]);
     assert.equal(await act(verifier).issue_code("1", code), p.contact);
+    assert.deepEqual(await act(verifier).pending_codes(), []);
+    await assert.rejects(act(verifier).issue_code("1", code));
     assert.equal((await run(owner, { verify: "wrong" }, 1))[0].verified, false);
     assert.equal((await run(owner, { verify: code }, 2))[0].verified, true);
     await assert.rejects(run(owner, { verify: code }, 3));
@@ -484,12 +491,14 @@ async function test() {
     await assert.rejects(
       act(owner).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n),
     );
-    await act(admin).set_sandbox_worker([principal(verifier)]);
+    await assert.rejects(act(admin).set_sandbox_worker([principal(verifier)]));
+    await assert.rejects(act(admin).set_sandbox_worker([principal(owner)]));
+    await act(admin).set_sandbox_worker([principal(paymentWorker)]);
     await assert.rejects(
-      act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
+      act(paymentWorker).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
     );
     await assert.rejects(
-      act(verifier).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
+      act(paymentWorker).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
     );
     const { workerIdl } = await import("./worker-idl.mjs");
     const { fixture } = await import("./stripe-fixture.mjs");
@@ -497,7 +506,7 @@ async function test() {
       idlFactory: workerIdl,
       canisterId: businessId,
     });
-    signed.setIdentity(verifier);
+    signed.setIdentity(paymentWorker);
     const now = await pic.getTime();
     const { worker, event, session, charge, requests } = fixture(signed, () =>
       Number(now),
@@ -689,10 +698,12 @@ async function test() {
       )[0].verified,
       false,
     );
+    await run(owner, { request_code: null }, 8);
     await act(verifier).issue_code("1", code);
     await pic.advanceTime(901000);
     await pic.tick();
     await assert.rejects(run(owner, { verify: code }, 8));
+    await run(owner, { request_code: null }, 8);
     await act(verifier).issue_code("1", code);
     for (let i = 0; i < 5; i++) await run(owner, { verify: "wrong" }, 8 + i);
     await assert.rejects(run(owner, { verify: code }, 13));
