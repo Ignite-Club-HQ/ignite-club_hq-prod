@@ -29,6 +29,9 @@ test('Dev assistant includes the isolated marketplace alongside reviewed app ser
     const wk = join(out, '.well-known');
     assert.equal(readFileSync(join(wk, 'ii-derivation-origin'), 'utf8').trim(), `https://${config.shared.frontend}.icp.net`);
     assert.deepEqual(JSON.parse(readFileSync(join(wk, 'ii-alternative-origins'), 'utf8')).alternativeOrigins.slice(0, 1), [`https://${config.shared.frontend}.icp.net`]);
+    const origins = JSON.parse(readFileSync(join(wk, "ii-alternative-origins"), "utf8")).alternativeOrigins;
+    assert.ok(origins.includes("https://cchi7-liaaa-aaac5-aaesa-cai.icp.net"));
+    assert.ok(!origins.includes("https://igniteclubhq.com"));
     const manifest = JSON.parse(readFileSync(join(wk, 'ic-architecture'), 'utf8'));
     const ids = new Set(inventory(config).map(r => r.id));
     const preview = "cxazs-kaaaa-aaac5-aaerq-cai";

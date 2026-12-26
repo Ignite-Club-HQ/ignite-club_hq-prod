@@ -9,7 +9,8 @@ import { PROD_MEMBER_II_ORIGIN, DEV_FRONTEND_II_CANISTER, alternativeOriginsForB
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 // Lovable preview/Publish addresses sign in as the OpenCloud DEV website once routing is switched on.
-const OPENCLOUD_DEV_LOVABLE_ORIGINS = [
+const OPENCLOUD_DEV_WEB_ORIGINS = [
+  'https://cchi7-liaaa-aaac5-aaesa-cai.icp.net', // Dev club portal, owned by the Dev engine operator
   'https://ignite-club-launchpad.lovable.app',
   'https://id-preview--07e3017a-fabc-4c96-a9eb-f9d29146ffa6.lovable.app',
   'https://project--07e3017a-fabc-4c96-a9eb-f9d29146ffa6.lovable.app',
@@ -52,7 +53,7 @@ writeFileSync(
   `${out}/.well-known/ii-alternative-origins`,
   JSON.stringify(
     {
-      alternativeOrigins: engineProd ? alternativeOriginsForBuild({ isProdBuild: true, frontendCanisterId }) : engineBuild ? [`https://${frontendCanisterId}.icp.net`, ...(process.env.IGNITE_LIVE_OPENCLOUD_ENV === 'opencloud-dev' ? OPENCLOUD_DEV_LOVABLE_ORIGINS : [])] : alternativeOriginsForBuild({ isProdBuild, frontendCanisterId }),
+      alternativeOrigins: engineProd ? alternativeOriginsForBuild({ isProdBuild: true, frontendCanisterId }) : engineBuild ? [`https://${frontendCanisterId}.icp.net`, ...(process.env.IGNITE_LIVE_OPENCLOUD_ENV === 'opencloud-dev' ? OPENCLOUD_DEV_WEB_ORIGINS : [])] : alternativeOriginsForBuild({ isProdBuild, frontendCanisterId }),
     },
     null,
     2,
