@@ -1,0 +1,46 @@
+name: "[PROD] Arm verified sponsorship packages"
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type ARM VERIFIED PACKAGES"
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: production-marketplace-identity
+  cancel-in-progress: false
+jobs:
+  packages:
+    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && inputs.confirm == 'ARM VERIFIED PACKAGES'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node --test package-release.test.mjs
+      - name: Arm only the verified package catalogue
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
+          PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          D="$(mktemp -d)"
+          trap 'rm -rf "$D"' EXIT
+          printf '%s' "$PROD_GOVERNOR_PEM_ENC" | tr -d '\r\n ' | base64 -d > "$D/key.enc"
+          printf '%s' "$PROD_GOVERNOR_PASSPHRASE" > "$D/pass"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$D/key.enc" -out "$D/key.pem" -pass file:"$D/pass"
+          unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
+          GOVERNOR_PEM_FILE="$D/key.pem" node runtime/package-release.mjs

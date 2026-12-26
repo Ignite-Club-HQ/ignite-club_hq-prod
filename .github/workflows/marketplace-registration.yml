@@ -1,9 +1,9 @@
-name: "[PROD] Marketplace release controls"
+name: "[PROD] Stage 1 registration only"
 on:
   workflow_dispatch:
     inputs:
       confirm:
-        description: "Type UPGRADE CLOSED, OPEN REGISTRATION ONLY, PAUSE REGISTRATION or ARM VERIFIED PACKAGES"
+        description: "Type UPGRADE CLOSED, OPEN REGISTRATION ONLY or PAUSE REGISTRATION"
         type: string
         required: true
 permissions:
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   registration:
-    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && contains(fromJSON('["UPGRADE CLOSED","OPEN REGISTRATION ONLY","PAUSE REGISTRATION","ARM VERIFIED PACKAGES"]'), inputs.confirm)
+    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && contains(fromJSON('["UPGRADE CLOSED","OPEN REGISTRATION ONLY","PAUSE REGISTRATION"]'), inputs.confirm)
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 5
