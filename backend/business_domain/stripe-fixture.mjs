@@ -2,7 +2,7 @@
 // The SDK instance is used only for its local webhook utilities.
 import SDK from "stripe";
 import { sandboxPayments } from "./package-checkout.mjs";
-export function fixture(actor, clock) {
+export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
   const account = "acct_dev",
     key = "sk_test_mock",
     webhookSecret = "whsec_offline_fixture";
@@ -27,7 +27,7 @@ export function fixture(actor, clock) {
     currency: "aud",
     amount_refunded: 0,
   };
-  const ref = "dev-1-4";
+  const ref = "dev-1-" + revision;
   const session = {
     id: "cs_test_a",
     url: "https://checkout.stripe.com/c/pay/cs_test_a",
@@ -51,7 +51,7 @@ export function fixture(actor, clock) {
   };
   const requests = [];
   const seller = {
-    metadata: { platform: "ignite", club_id: "old" },
+    metadata: { platform: "ignite", club_id: club },
     id: account,
     charges_enabled: true,
     payouts_enabled: true,
@@ -85,7 +85,7 @@ export function fixture(actor, clock) {
     Stripe,
     key,
     webhookSecret,
-    accounts: new Map([["old", account]]),
+    accounts: new Map([[club, account]]),
     namespace: "dev",
     returnUrl: "https://example.invalid/business/preview",
   };
