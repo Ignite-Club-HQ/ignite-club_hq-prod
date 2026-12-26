@@ -1,3 +1,4 @@
+import { marketplaceTarget } from "./marketplaceTarget";
 import type { IDL } from "@icp-sdk/core/candid";
 import type { Principal } from "@icp-sdk/core/principal";
 import { createLiveActor } from "../icpAgent";
@@ -79,9 +80,11 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     ),
     club_placements: I.Func([t], [I.Vec(ad)], ["query"]),
   });
-};
-export const businessId =
-  import.meta.env.IGNITE_LIVE_BUSINESS_DOMAIN_CANISTER_ID?.trim();
+}
+export const businessId = marketplaceTarget(
+  import.meta.env.IGNITE_LIVE_OPENCLOUD_ENV,
+  import.meta.env.IGNITE_LIVE_BUSINESS_DOMAIN_CANISTER_ID,
+);
 export async function market(ctx: FeatureBackendContext) {
   const ids = ctx.target.canisterIds;
   if (
@@ -92,6 +95,8 @@ export async function market(ctx: FeatureBackendContext) {
   )
     throw Error("Marketplace unavailable");
   if (
+    (businessId === "cxazs-kaaaa-aaac5-aaerq-cai" &&
+      ids.identity_access !== "h5lly-yyaaa-aaac5-aadqq-cai") ||
     (businessId === "cqb7g-hyaaa-aaac5-aaera-cai") !==
     (ids.identity_access === "fyeax-jqaaa-aaac5-aaeaq-cai")
   )

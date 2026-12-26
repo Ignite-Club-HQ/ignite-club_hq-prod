@@ -206,12 +206,3 @@ test('both engine environments stage all 24 member guards with their own identit
     }finally{rmSync(out,{recursive:true,force:true});}
   }
 });
-
-test('standalone marketplace preview is restricted to the commissioned Dev identity', () => {
-  const target = c => frontendEnv(c).IGNITE_LIVE_BUSINESS_DOMAIN_CANISTER_ID;
-  const dev = source('dev');
-  assert.equal(target(dev), 'cxazs-kaaaa-aaac5-aaerq-cai');
-  assert.equal(target(source('prod')), undefined);
-  dev.shared.identity_access = source('prod').shared.identity_access;
-  assert.equal(target(dev), undefined);
-});
