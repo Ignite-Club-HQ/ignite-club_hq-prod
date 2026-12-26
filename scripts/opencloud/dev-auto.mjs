@@ -48,7 +48,7 @@ export function plan(rows, changedFiles) {
     if (!matches.length) throw Error(`No OpenCloud DEV target for ${service}`);
     for (const r of matches.sort((a, b) => a.scope.localeCompare(b.scope))) targets.push(r);
   }
-  const frontend = files === null || files.some(f => f === 'deploy/opencloud/dev.json' ||
+  const frontend = files === null || files.some(f => f === 'deploy/opencloud/dev.json' || f === 'frontend/scripts/prepare-canister-dist.mjs' ||
     f.startsWith('frontend/') && !/\.(test\.[a-z]+|md)$/.test(f) && !f.startsWith('frontend/scripts/'));
   return { targets, frontend };
 }
