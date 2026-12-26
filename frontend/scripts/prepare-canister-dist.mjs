@@ -142,6 +142,10 @@ const manifest = {
         const name = engineBuild ? key : role;
         return description ? { id, name, role: "backend", description } : { id, name, role: "backend" };
       }),
+    ...(process.env.IGNITE_LIVE_OPENCLOUD_ENV === "opencloud-dev" &&
+      frontendCanisterId === "h2knm-vaaaa-aaac5-aadqa-cai" &&
+      canisterIds.identity_access === "h5lly-yyaaa-aaac5-aadqq-cai"
+      ? [{id: "cxazs-kaaaa-aaac5-aaerq-cai", name: "business_domain", role: "backend", description: "Dev sponsorship preview for authorised testers."}] : []),
     ...devGroup2Discovery(),
   ],
 };

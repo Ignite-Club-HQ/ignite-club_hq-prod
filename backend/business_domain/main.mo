@@ -1,3 +1,4 @@
+import Runtime "mo:core/Runtime";
 import Blob "mo:core/Blob";
 import Nat8 "mo:core/Nat8";
 import Nat64 "mo:core/Nat64";
@@ -119,8 +120,18 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   var companies : [Company] = [];
   var epoch = 0;
 
+  // Controller-supplied, short-lived Dev smoke test. No roles or payment access granted.
+  transient let testSubject = if (devOnly and Principal.toText(Principal.fromActor(self)) == "cxazs-kaaaa-aaac5-aaerq-cai") Runtime.envVar<system>("IGNITE_DEV_PREVIEW_SUBJECT") else null;
+  transient let testEnd = switch (Runtime.envVar<system>("IGNITE_DEV_PREVIEW_END_NS")) {
+    case (?s) { switch (Nat.fromText(s)) { case (?n) n; case null 0 } };
+    case null 0
+  };
+  func testing(p : Principal) : Bool {
+    not everConfigured and not production and not p.isAnonymous() and testSubject == ?p.toText() and
+      Time.now() < testEnd and testEnd <= Time.now() + 86_400_000_000_000
+  };
   func allowed(p : Principal) : Bool {
-    not Principal.isAnonymous(p) and (businessOpen() or preview.any(func(x) = x == p))
+    not Principal.isAnonymous(p) and (businessOpen() or testing(p) or preview.any(func(x) = x == p))
   };
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
@@ -707,7 +718,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   };
 
   func pilot(p : Principal) : Bool {
-    not p.isAnonymous() and (if (production) enabled and productionWorker != null and domains.size() > 0 else preview.any(func(x) = x == p))
+    not p.isAnonymous() and (if (production) enabled and productionWorker != null and domains.size() > 0 else testing(p) or preview.any(func(x) = x == p))
   };
   func getListing(id : Nat, revision : Nat) : ?Listing {
     listings.find(func(l) = l.id == id and l.revision == revision)

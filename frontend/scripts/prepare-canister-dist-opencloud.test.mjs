@@ -19,7 +19,7 @@ test('Netlify allows encrypted photo downloads from the pinned OpenCloud PROD st
   const expected = prod.groups.map(group => `https://${group.canisterIds.media_blob_store}.raw.icp.net`);
   assert.deepEqual(actual.sort(), expected.sort());
 });
-test('engine assistant declarations and sign-in callbacks contain only the 32-part engine deployment', () => {
+test('Dev assistant includes the isolated marketplace alongside reviewed app services', () => {
   const dir = mkdtempSync(join(tmpdir(), 'opencloud-web-files-'));
   const src = join(dir, 'src'), out = join(dir, 'out'); mkdirSync(src); writeFileSync(join(src, 'index.html'), '<html></html>');
   try {
@@ -31,6 +31,9 @@ test('engine assistant declarations and sign-in callbacks contain only the 32-pa
     assert.deepEqual(JSON.parse(readFileSync(join(wk, 'ii-alternative-origins'), 'utf8')).alternativeOrigins.slice(0, 1), [`https://${config.shared.frontend}.icp.net`]);
     const manifest = JSON.parse(readFileSync(join(wk, 'ic-architecture'), 'utf8'));
     const ids = new Set(inventory(config).map(r => r.id));
+    const preview = "cxazs-kaaaa-aaac5-aaerq-cai";
+    assert.equal(manifest.canisters.filter(r => r.id === preview && r.name === "business_domain").length, 1);
+    ids.add(preview);
     for (const row of manifest.canisters) assert.ok(ids.has(row.id), row.id);
     assert.ok(manifest.canisters.some(r => r.id === config.groups[1].canisterIds.pii_access_control));
     assert.ok(!readFileSync(join(wk, 'ii-auth-callbacks'), 'utf8').includes('igniteclubhq.app'));
@@ -46,6 +49,8 @@ test('only OpenCloud DEV permits WASM compilation, without JavaScript eval or fo
       execFileSync(process.execPath, [fileURLToPath(new URL('./prepare-canister-dist.mjs', import.meta.url))], {
         env: { PATH: process.env.PATH, ...frontendEnv(target), IGNITE_CANISTER_SOURCE_DIR: src, IGNITE_CANISTER_OUTPUT_DIR: out }, stdio: 'pipe',
       });
+      const services = JSON.parse(readFileSync(join(out, '.well-known', 'ic-architecture'), 'utf8')).canisters;
+      assert.equal(services.some(r => r.id === 'cxazs-kaaaa-aaac5-aaerq-cai'), target.environment === 'opencloud-dev');
       const headers = readFileSync(join(out, '_headers'), 'utf8');
       const policy = headers.split('\n').find(line => line.includes('Content-Security-Policy:'));
       assert.ok(policy);
