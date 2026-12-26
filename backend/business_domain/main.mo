@@ -125,6 +125,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func configure(live : Bool, testers : [Principal]) : async () {
     if (not Principal.isController(caller) or testers.size() > 50) throw Error.reject("Controller required");
+    if (testers.any(func(t) = t.isAnonymous() or t == mailWorker() or ?t == sandboxWorker))
+      throw Error.reject("Separate tester identity required");
     if (devOnly and live) throw Error.reject("Preview only");
     if (pinned and (testers.size() > 0 or (live and (not production or not pushMail))))
       throw Error.reject("Production services required");
@@ -472,7 +474,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     m.pending and m.generation == epoch and Time.now() < m.at + 900_000_000_000
   };
   public shared ({caller}) func pending_codes() : async [Text] {
-    if (pushMail or caller.isAnonymous() or caller != mailWorker() or not enabled or not production) throw Error.reject("Unavailable");
+    if (pushMail or caller.isAnonymous() or caller != mailWorker() or (if (production) not enabled else preview.size() == 0)) throw Error.reject("Unavailable");
     mail.filter(waiting).map(func(m) = m.id)
   };
 
@@ -482,8 +484,8 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
       not code.chars().all(func(c) = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f')))
       throw Error.reject("Invalid request");
     let ?c = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
-    if (c.verified or (not enabled and preview.size() == 0)) throw Error.reject("Unavailable");
-    if (production and not mail.any(func(m) = m.id == id and waiting(m))) throw Error.reject("No pending request");
+    if (c.verified or (if (production) not enabled else preview.size() == 0)) throw Error.reject("Unavailable");
+    if (not mail.any(func(m) = m.id == id and waiting(m))) throw Error.reject("No pending request");
     consume(id);
     // Delivery does not change the editable profile revision.
     let challenge = {code; expires = Time.now() + 900_000_000_000; tries = 5; generation = epoch};
@@ -809,6 +811,11 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func set_sandbox_worker(worker : ?Principal) : async () {
     if (not caller.isController()) throw Error.reject("Controller required");
     if (production) throw Error.reject("Test only");
+    switch worker {
+      case (?p) if (p.isAnonymous() or p.isController() or p == identity or p == mailWorker() or preview.any(func(t) = t == p))
+        throw Error.reject("Dedicated sandbox worker required");
+      case null {}
+    };
     sandboxWorker := worker
   };
   public shared ({caller}) func sandbox_order(id : Nat) : async Order {
