@@ -31,6 +31,7 @@ export type Placement = {
 export type PackageAction =
   { create: Offer } | { edit: Offer } | { withdraw: null };
 interface Service {
+  marketplace_status(): Promise<{production: boolean; open: boolean}>;
   can_enter(): Promise<boolean>;
   deployment_status(): Promise<{
     identityService: Principal;
@@ -66,6 +67,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     ends: I.Int,
   });
   return I.Service({
+    marketplace_status: I.Func([], [I.Record({production:I.Bool,open:I.Bool})], []),
     can_enter: I.Func([], [I.Bool], []),
     deployment_status: I.Func(
       [],

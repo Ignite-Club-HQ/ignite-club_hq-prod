@@ -51,6 +51,7 @@ test('only OpenCloud DEV permits WASM compilation, without JavaScript eval or fo
       });
       const services = JSON.parse(readFileSync(join(out, '.well-known', 'ic-architecture'), 'utf8')).canisters;
       assert.equal(services.some(r => r.id === 'cxazs-kaaaa-aaac5-aaerq-cai'), target.environment === 'opencloud-dev');
+      assert.equal(services.some(r => r.id === 'cqb7g-hyaaa-aaac5-aaera-cai'), target.environment === 'opencloud-prod');
       const headers = readFileSync(join(out, '_headers'), 'utf8');
       const policy = headers.split('\n').find(line => line.includes('Content-Security-Policy:'));
       assert.ok(policy);
