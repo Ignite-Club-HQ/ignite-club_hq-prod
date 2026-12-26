@@ -66,10 +66,27 @@ async function signedBody(req, stripe, secret) {
   if (!event.livemode || !event.account) throw Error();
   return { raw, sig };
 }
+import { provision, secretName, validSecret } from "./commission.mjs";
+async function withVault(get, operation) {
+  const sql = postgres(get("SUPABASE_DB_URL"), {
+    max:1, prepare:false, connect_timeout:5, ssl:"require", onnotice:()=>{},
+  });
+  try {
+    return await operation({
+      async read() {
+        const [row] = await sql`select decrypted_secret from vault.decrypted_secrets where name = ${secretName}`;
+        return row ? JSON.parse(row.decrypted_secret) : null;
+      },
+      async write(value) {
+        await sql`select vault.create_secret(${JSON.stringify(value)}::text, ${secretName}::text)`;
+      }
+    });
+  } finally { await sql.end({timeout:1}); }
+}
 export async function handle(req, get, claim = consume) {
   if (req.method !== "POST") return reply(405);
   const action = new URL(req.url).pathname.split("/").pop();
-  if (!["check", "connect", "contact", "sweep", "mail-test"].includes(action))
+  if (!["check", "connect", "contact", "sweep", "mail-test", "preflight", "commission"].includes(action))
     return reply(404);
   const project = get("SUPABASE_URL");
   if (project !== dev && project !== prod) return reply(403);
@@ -106,11 +123,22 @@ export async function handle(req, get, claim = consume) {
     }
     // Dev may exercise authentication and scheduling only, even if a live secret is misconfigured.
     if (project !== prod) return reply(503);
-    if (get("IGNITE_MARKETPLACE_RELEASE") !== id) return reply(503);
-    const key = get("STRIPE_SECRET_KEY"),
-      webhookSecret = get("IGNITE_MARKETPLACE_WEBHOOK_SECRET");
+    const setup = action === "preflight" || action === "commission";
+    const release = get("IGNITE_MARKETPLACE_RELEASE");
+    if (release && release !== id) return reply(503);
+    if (setup && (get("IGNITE_MARKETPLACE_WEBHOOK_SECRET") || release)) return reply(409);
+    const key = get("STRIPE_SECRET_KEY");
     if (!/^(sk|rk)_live_[a-zA-Z0-9]+$/.test(key)) return reply(503);
     const stripe = new Stripe(key);
+    if (setup) {
+      const signer = get("IGNITE_MARKETPLACE_IDENTITY_JSON");
+      if (!signer) return reply(424);
+      const actor = await service(signer, workerIdl);
+      return reply(await withVault(get, store=>provision(stripe, actor, store, action==="commission")));
+    }
+    const saved = release ? null : await withVault(get, store=>store.read());
+    const webhookSecret = release ? get("IGNITE_MARKETPLACE_WEBHOOK_SECRET") : saved?.secret;
+    if (!validSecret(webhookSecret)) return reply(503);
     let payload;
     if (action === "connect") {
       try {
@@ -120,7 +148,7 @@ export async function handle(req, get, claim = consume) {
       }
     }
     if (!/^whsec_[A-Za-z0-9]+$/.test(webhookSecret)) return reply(503);
-    const accounts = destinations(get("IGNITE_CONNECT_ACCOUNTS"));
+    const accounts = destinations(get("IGNITE_CONNECT_ACCOUNTS") ?? (saved ? "{}" : undefined));
     const actor = await service(
       get("IGNITE_MARKETPLACE_IDENTITY_JSON"),
       workerIdl,
@@ -137,7 +165,8 @@ export async function handle(req, get, claim = consume) {
     await verifyPlatform(stripe);
     if (payload) await worker.webhook(payload.raw, payload.sig);
     else {
-      if (!(await actor.marketplace_status()).production) return reply(503);
+      const status = await actor.marketplace_status();
+      if (!status.production || !status.open) return reply(503);
       const offline = await refreshDestinations(actor, stripe, accounts);
       const failed = await worker.sweep();
       if (offline || failed.length) return reply(503);
