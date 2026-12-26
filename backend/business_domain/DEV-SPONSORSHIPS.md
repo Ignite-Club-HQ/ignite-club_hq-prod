@@ -14,3 +14,13 @@ The Dev app (main) and website (dev) must use the same isolated business caniste
 ## Local checks
 
 Run node test.cjs with Motoko 5.12, @dfinity/pic 0.25, @icp-sdk/core and Stripe installed. The fixture signs synthetic events locally. In frontend run npm run test:single -- src/components/sponsor/MarketplaceSponsors.test.tsx src/components/SponsorPresentations.characterization.test.tsx.
+
+## Isolated Dev installation
+
+The standalone OpenCloud mapping for environment ic is
+`{"ignite_dev_business":"cxazs-kaaaa-aaac5-aaerq-cai"}`.
+Preserve this mapping on upgrades. Never add this target to the 32 app canisters.
+The initial compressed module SHA-256 was d4b77cbbb803f3ab9323efb7fbc1cf011399663d396d16a11fac69837efbce3d.
+The initial verifier is anonymous (disabled), with no testers or sandbox worker.
+Dev identity h5lly-yyaaa-aaac5-aadqq-cai locks the actor to preview and both
+Dev clubs. Use website mode ignite-dev for the corresponding preview.

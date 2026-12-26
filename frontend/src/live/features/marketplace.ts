@@ -30,6 +30,7 @@ export type Placement = {
 export type PackageAction =
   { create: Offer } | { edit: Offer } | { withdraw: null };
 interface Service {
+  can_enter(): Promise<boolean>;
   deployment_status(): Promise<{
     identityService: Principal;
     clubs: Principal[];
@@ -64,6 +65,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     ends: I.Int,
   });
   return I.Service({
+    can_enter: I.Func([], [I.Bool], []),
     deployment_status: I.Func(
       [],
       [I.Record({ identityService: I.Principal, clubs: I.Vec(I.Principal) })],

@@ -304,6 +304,8 @@ export function frontendEnv(config) {
   const target = { provider: 'icp', alias: config.environment, host: config.apiHost, networkKind: 'cloud_engine',
     deploymentClass: 'cloud_engine', canisterIds: ids, status: 'active' };
   return { IGNITE_LIVE_BUILD: '1', IGNITE_LIVE_OPENCLOUD_ENV: config.environment,
+    ...(freshDev(config) && config.branch === "main" && ids.identity_access === "h5lly-yyaaa-aaac5-aadqq-cai"
+      ? { IGNITE_LIVE_BUSINESS_DOMAIN_CANISTER_ID: "cxazs-kaaaa-aaac5-aaerq-cai" } : {}),
     IGNITE_LIVE_ICP_NETWORK_KIND: 'cloud_engine', IGNITE_LIVE_ICP_ALIAS: config.environment,
     IGNITE_LIVE_ICP_HOST: config.apiHost, IGNITE_LIVE_ICP_CANISTER_IDS_JSON: JSON.stringify(ids),
     IGNITE_LIVE_ICP_TARGETS_JSON: JSON.stringify([target]), IGNITE_LIVE_ACTIVE_ICP_ALIAS: config.environment,
