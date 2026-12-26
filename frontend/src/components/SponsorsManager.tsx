@@ -1,3 +1,4 @@
+import { MarketplaceSponsors } from "@/components/sponsor/MarketplaceSponsors";
 import { materializePickedFile } from "@/lib/pickedFiles";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -536,6 +537,7 @@ export function SponsorsManager({ clubId, currentPrimarySponsorId, onPrimaryChan
 
   return (
     <div className="space-y-4">
+      <MarketplaceSponsors club={clubId} manage />
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-semibold">Club Sponsors</h3>

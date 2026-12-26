@@ -1,0 +1,16 @@
+# Dev marketplace placements
+
+The Dev app (main) and website (dev) must use the same isolated business canister. The app build reads IGNITE_LIVE_BUSINESS_DOMAIN_CANISTER_ID. The website build reads VITE_BUSINESS_DOMAIN_CANISTER_ID and VITE_IGNITE_ENV=dev. Do not use the registration-only production canister or production payment worker. The standalone canister is outside the automatic OpenCloud app inventory. The production registration compiler's artifact pin stays unchanged.
+
+## Activation checklist
+
+1. Provision an isolated business canister with Dev identity access, authorised admission reads, Dev club domains, preview principals, mail verifier and sandbox worker. Verify deployment_status against the target identity and club principals before enabling the app. No canister ID means no new UI or reads.
+2. A club administrator with an eligible plan opens Club Sponsors → Marketplace sponsorships, enters an AUD package and submits it. Check the title, term, deliverables, club eligibility and moderation status before the controller calls review_package(id, revision, true). Direct sponsorships are separate.
+3. The controller reads brand_review_queue and independently verifies ownership, industry, name and suitability for community sport. Reject restricted categories and any name containing contact information, URLs or unsafe content. Pass the reviewed record unchanged to review_brand(record, true). Revoke with review_brand(record, false). The owner cannot self-approve.
+4. In the authenticated Dev business workspace, reserve the package and use only the test worker. The public fictional demo never contacts this worker. No ad should be shown until the verified receipt matches the order, revision, session, gross and fee.
+5. Check the manager and selected club Home as an eligible parent or club administrator within one refresh interval (60 seconds). The separate read-only placement comes from club_placements, with a text-only approved brand, weighted tier and expiry. No member, contact, external logo or tracking data is sent. Verify no ad on another club, class mode, a player-only account, or an ineligible subscription. Repeat after refund and dispute. Query failure hides the placement. Expiry starts at first payment and cannot be extended by replay or reconciliation.
+6. Keep paid checkout closed until an actual hosted Dev rehearsal passes. Rehearse activation, reconciliation, expiry, chargebacks and branding removal before any promotion.
+
+## Local checks
+
+Run node test.cjs with Motoko 5.12, @dfinity/pic 0.25, @icp-sdk/core and Stripe installed. The fixture signs synthetic events locally. In frontend run npm run test:single -- src/components/sponsor/MarketplaceSponsors.test.tsx src/components/SponsorPresentations.characterization.test.tsx.

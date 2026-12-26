@@ -59,6 +59,15 @@ type Profile =
    region: text;
    website: text;
  };
+type Placement = 
+ record {
+   club: text;
+   ends: int;
+   id: nat;
+   name: text;
+   revision: nat;
+   tier: text;
+ };
 type PackageAction = 
  variant {
    create: Offer;
@@ -136,6 +145,8 @@ type Businesses =
                                        }) -> ();
    begin_checkout: (id: nat, revision: nat, account: text) -> (Settlement);
    bind_checkout: (id: nat, revision: nat, session: text, url: text) -> ();
+   brand_ready: (id: text) -> (bool);
+   brand_review_queue: () -> (vec Brand);
    can_enter: () -> (bool);
    checkout_status: (id: nat) ->
     (record {
@@ -145,6 +156,7 @@ type Businesses =
      });
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
+   club_placements: (club: text) -> (vec Placement) query;
    commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
    contact_delivery: (ticket: text) ->
@@ -197,6 +209,7 @@ type Businesses =
              name: text;
              sponsor: text;
            });
+   review_brand: (expected: Brand, approve: bool) -> ();
    review_package: (id: nat, revision: nat, approve: bool) -> ();
    review_queue: () -> (vec Listing);
    rotate_mail_worker: ("service": principal) -> ();
@@ -215,6 +228,12 @@ type Businesses =
        businesses: vec View;
        notice: text;
      });
+ };
+type Brand = 
+ record {
+   id: text;
+   industry: text;
+   name: text;
  };
 type Attribution = 
  record {
