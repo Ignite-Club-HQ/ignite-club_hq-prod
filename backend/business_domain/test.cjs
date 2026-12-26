@@ -24,7 +24,7 @@ persistent actor {
  public shared({caller}) func proxy(req:{canister_id:Principal;method:Text;cycles:Nat;args:Blob}):async {#Ok:{result:Blob}} {
    assert req.method == "http_request" and req.canister_id == Principal.fromText("aaaaa-aa");
    let ?http : ?{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}} = from_candid(req.args) else return #Ok({result=to_candid({status=400:Nat})});
-   assert http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact" and http.is_replicated == ?false;
+   assert (http.url == "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" or http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact") and http.is_replicated == ?false;
    let ?body = http.body else return #Ok({result=to_candid({status=400:Nat})});
    let ?ticket = Text.decodeUtf8(body) else return #Ok({result=to_candid({status=400:Nat})});
    let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
@@ -314,9 +314,26 @@ async function test() {
     assert.equal(draft.fee, 1001n);
     const service = createIdentity("settlements");
     await assert.rejects(act(admin).commission_marketplace(principal(service)));
+    // Dev tickets require preview access. Use a synthetic OpenCloud proxy.
+    mo.write("devmail.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+      .replace(/transient let devRelay = [^;]+;/, "transient let devRelay = true;")
+      .replace("ynolw-eyaaa-aaaaj-qspkq-cai",canisterId.toText()));
+    const {actor:devMail}=await pic.setupCanister({
+      sender:principal(admin), wasm:mo.wasm("devmail.mo","ic").wasm, idlFactory,arg
+    });
+    devMail.setIdentity(admin);
+    await devMail.configure(false,[principal(owner)]);
+    devMail.setIdentity(owner);
+    await devMail.workspace("",0n,{create:p});
+    const receipt=await devMail.workspace("1",1n,{request_code:null});
+    assert.match(receipt.notice,/accepted for delivery/);
+    const [devTicket,devCode]=await auth.delivered();
+    assert.deepEqual(await devMail.contact_delivery(devTicket),[]);
+    assert.equal((await devMail.workspace("1",1n,{verify:devCode})).businesses[0].verified,true);
+    assert.equal(await devMail.is_live(),false);
     // Exercise the pinned flow with a local proxy instead of an external email provider.
     mo.write("push.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
-      .replace("let pushMail = pinned;", "let pushMail = true;")
+      .replace("let pushMail = pinned or devRelay;", "let pushMail = true;")
       .replace("ynolw-eyaaa-aaaaj-qspkq-cai", canisterId.toText()));
     const {actor: push} = await pic.setupCanister({
       sender: principal(admin), wasm: mo.wasm("push.mo","ic").wasm, idlFactory, arg,

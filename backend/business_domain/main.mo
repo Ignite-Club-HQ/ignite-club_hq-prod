@@ -47,7 +47,15 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   var preview : [Principal] = [];
   // Only a random capability crosses the HTTPS proxy. Neither the workspace nor
   // the HTTP response receives this ticket. Only one is valid per business.
-  transient let pushMail = pinned;
+  transient let devRelay = devOnly and Principal.toText(Principal.fromActor(self)) == "cxazs-kaaaa-aaac5-aaerq-cai"
+    and Runtime.envVar<system>("IGNITE_DEV_CONTACT_RELAY") == ?"1";
+  transient let pushMail = pinned or devRelay;
+  func relayReady() : Bool {
+    if (devRelay) not production and (preview.size() > 0 or (switch testSubject {
+      case null false;
+      case (?p) testing(Principal.fromText(p))
+    })) else production and businessOpen()
+  };
   type Dispatch = { id : Text; ticket : Text; until : Int; generation : Nat };
   transient var dispatches : [Dispatch] = [];
   transient let digits = ['0','1','2','3','4','5','6','7','8','9','a','b','c','d','e','f'];
@@ -60,7 +68,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     result
   };
   public query func contact_delivery(ticket : Text) : async ?{id:Text; address:Text; code:Text} {
-    if (not pushMail or not production or not businessOpen() or ticket.size() != 32) return null;
+    if (not pushMail or not relayReady() or ticket.size() != 32) return null;
     let ?d = dispatches.find(func(x) = x.ticket == ticket and x.generation == epoch and Time.now() < x.until) else return null;
     let ?c = companies.find(func(x) = x.id == d.id) else return null;
     let ?ch = c.challenge else return null;
@@ -72,7 +80,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   transient let relay : actor {proxy : shared ProxyArgs -> async ProxyResult} = actor "ynolw-eyaaa-aaaaj-qspkq-cai";
   func sendTicket(ticket : Text) : async* Bool {
     let args = to_candid({
-      url="https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact";
+      url=if (devRelay) "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" else "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact";
       method=#post; headers=[{name="Content-Type";value="text/plain"}];
       body=?Text.encodeUtf8(ticket); max_response_bytes=?(4096 : Nat64);
       is_replicated=?false; transform=null
@@ -215,7 +223,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     }
   };
   public query func deployment_status() : async { clubs:[Principal]; identityService:Principal; mailConfigured:Bool } {
-    {clubs=domains;identityService=identity;mailConfigured=pushMail or not mailWorker().isAnonymous()}
+    {clubs=domains;identityService=identity;mailConfigured=(if (devRelay) relayReady() else pushMail) or not mailWorker().isAnonymous()}
   };
   var rows : [Row] = [];
   transient let week = 604_800_000_000_000;
@@ -412,7 +420,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
             save({c with profile = p; verified = same and c.verified; challenge = if (same) c.challenge else null})
           };
           case (#request_code) {
-            if (not owner or c.verified or (if (pushMail) not production or not businessOpen() else mailWorker().isAnonymous())) throw Error.reject("Unavailable");
+            if (not owner or c.verified or (if (pushMail) not relayReady() else mailWorker().isAnonymous())) throw Error.reject("Unavailable");
             let now = Time.now();
             if (mail.any(func(m) = m.id == id and now < m.at + 300_000_000_000))
               throw Error.reject("Wait five minutes before requesting another code");
