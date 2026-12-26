@@ -8,8 +8,16 @@ The Dev app (main) and website (dev) must use the same isolated business caniste
 2. A club administrator with an eligible plan opens Club Sponsors → Marketplace sponsorships, enters an AUD package and submits it. Check the title, term, deliverables, club eligibility and moderation status before the controller calls review_package(id, revision, true). Direct sponsorships are separate.
 3. The controller reads brand_review_queue and independently verifies ownership, industry, name and suitability for community sport. Reject restricted categories and any name containing contact information, URLs or unsafe content. Pass the reviewed record unchanged to review_brand(record, true). Revoke with review_brand(record, false). The owner cannot self-approve.
 4. In the authenticated Dev business workspace, reserve the package and use only the test worker. The public fictional demo never contacts this worker. No ad should be shown until the verified receipt matches the order, revision, session, gross and fee.
-5. Check the manager and selected club Home as an eligible parent or club administrator within one refresh interval (60 seconds). The separate read-only placement comes from club_placements, with a text-only approved brand, weighted tier and expiry. No member, contact, external logo or tracking data is sent. Verify no ad on another club, class mode, a player-only account, or an ineligible subscription. Repeat after refund and dispute. Query failure hides the placement. Expiry starts at first payment and cannot be extended by replay or reconciliation.
+5. Check the manager and selected club Home as an eligible parent or club administrator within one refresh interval (60 seconds). The separate read-only placement comes from active_placements, with a text-only approved brand, weighted tier and expiry. No member, contact, external logo or tracking data is sent. Verify no ad on another club, class mode, a player-only account, or an ineligible subscription. Repeat after refund and dispute. Query failure hides the placement. Expiry starts at first payment and cannot be extended by replay or reconciliation.
 6. Keep paid checkout closed until an actual hosted Dev rehearsal passes. Rehearse activation, reconciliation, expiry, chargebacks and branding removal before any promotion.
+
+## Website club portal
+
+In an ignite-dev website build, open /business/preview?portal=club as an admitted Dev tester with a club admin role. Business registration and mail are unnecessary for this flow. Preview access, account admission, adult confirmation and club authority remain required. Do not enable public registration on the Dev actor.
+
+A “Club · ” title identifies a single club-delivered position. Review the description and reject any off-app listing that promises app exposure. Each position has independent review, price and checkout. Only the four existing tier names can create a paid ad. Check the club subscription on submission, review, reservation, checkout and active placement reads. A downgrade suppresses existing placements without extending the term. A previously issued checkout remains subject to Stripe expiry. Review downgraded listings before reopening sales.
+
+Deploy the standalone actor before either client. The old placement query fails closed. Do not promote the clients to production until the separately pinned production canister has the corresponding changes, release review and upgrade rehearsal.
 
 ## Local checks
 

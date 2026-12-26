@@ -217,7 +217,10 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     status : Text; revision : Nat };
   type Change = { #list; #add : {target : Target; details : Details}; #update : Details; #issue; #cancel; #archive };
   type Club = { id : Text; name : Text; is_active : Bool; deleted_at_ms : ?Nat64; created_at_ms : Nat64 };
+  type Subscription = { club_id : Text; plan : Text; is_pro : Bool; is_pro_football : Bool;
+    admin_pro_override : Bool; admin_pro_football_override : Bool };
   type Domain = actor {
+    get_club_subscription : shared query Text -> async { #Ok : ?Subscription; #Err : Text };
     get_club_profile : shared query Text -> async { #Ok : ?Club; #Err : Text };
     list_club_admins : shared query Text -> async [Principal]
   };
@@ -574,7 +577,46 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   func tierName(title : Text) : Bool {
     title == "Platinum" or title == "Gold" or title == "Silver" or title == "Bronze"
   };
-  public shared query ({caller}) func club_placements(club : Text) : async [Placement] {
+  // Preserve existing four app tiers and order snapshots. Only explicitly
+  // namespaced club-delivered offers are valid outside those tiers.
+  func validTitle(title : Text) : Bool {
+    tierName(title) or (title.startsWith(#text "Club · ") and normal(title).size() > 6 and title.size() <= 100)
+  };
+  func pro(id : Text) : async* Bool {
+    var found = false;
+    for (p in domains.values()) {
+      let d : Domain = actor(p.toText());
+      let #Ok(profile) = await d.get_club_profile(id) else return false;
+      switch profile {
+        case null {};
+        case (?club) {
+          if (found or club.id != id or not club.is_active or club.deleted_at_ms != null) return false;
+          let #Ok(row) = await d.get_club_subscription(id) else return false;
+          let ?s = row else return false;
+          let team = s.plan == "team" or s.plan == "usd_v2_team" or s.plan.startsWith(#text "team_") or s.plan.startsWith(#text "usd_v2_team_");
+          if (s.club_id != id or not (s.admin_pro_override or s.admin_pro_football_override or
+              (not team and (s.is_pro or s.is_pro_football)))) return false;
+          found := true
+        }
+      }
+    };
+    found
+  };
+  public shared ({caller}) func package_pro(club : Text) : async Bool {
+    if (not pilot(caller)) throw Error.reject("Access required");
+    ignore await* admitted(caller);
+    ignore await* adminClub(club,caller);
+    await* pro(club)
+  };
+  func checkOffer(club : Text, offer : Offer) : async* () {
+    if (not validTitle(offer.title)) throw Error.reject("Invalid package");
+    if (tierName(offer.title) and not (await* pro(club))) throw Error.reject("Club Pro required")
+  };
+  // Legacy queries cannot consult the subscription authority. Fail closed.
+  public query func club_placements(_club : Text) : async [Placement] { [] };
+  public shared ({caller}) func active_placements(club : Text) : async [Placement] {
+    if (not pilot(caller) or club == "" or not placements.any(func(a) = a.club == club and a.ends > Time.now())) return [];
+    if (not (await* pro(club))) return [];
     if (not pilot(caller) or club == "") return [];
     let now = Time.now();
     placements.filter(func(ad) {
@@ -690,6 +732,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     let ?(_,seller) = sellers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
     let ?(_,buyer) = buyers.find(func(x) = x.0 == id) else throw Error.reject("Review required");
     let ?o = orders.find(func(x) = x.listing.id == id and x.listing.revision == revision) else throw Error.reject("Unavailable");
+    await* checkOffer(o.listing.club,o.listing.offer);
     let club = await* adminClub(o.listing.club,seller);
     ignore await* admitted(seller);
     let user = await* admitted(buyer);
@@ -762,7 +805,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     listings := listings.map(func(x) = if (x.id == l.id) l else x)
   };
   func quote(offer : Offer) : ?Nat {
-    if (not tierName(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
+    if (not validTitle(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
         offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
         offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
     // Preview only. Inclusive fee rounded half up in AUD cents.
@@ -772,6 +815,11 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func club_package(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
     if (not pilot(caller)) throw Error.reject("Preview only");
     let start = epoch;
+    switch action {
+      case (#create(o)) { if (id != 0 or revision != 0) throw Error.reject("Invalid creation"); await* checkOffer(club,o) };
+      case (#edit(o)) { await* checkOffer(club,o) };
+      case (#withdraw) {}
+    };
     let profile = await* adminClub(club,caller);
     ignore await* admitted(caller);
     if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
@@ -825,6 +873,11 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   public shared ({caller}) func review_package(id : Nat, revision : Nat, approve : Bool) : async () {
     if (not caller.isController() and not (id == 1 and testing(caller) and rehearsal())) throw Error.reject("Controller required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (approve) {
+      let start = epoch;
+      await* checkOffer(l.club,l.offer);
+      if (epoch != start or getListing(id,revision) == null) throw Error.reject("Refresh")
+    };
     if (approve and not ready(l.club)) throw Error.reject("Destination unavailable");
     if (l.state != "Review" and (approve or l.state != "Available")) throw Error.reject("Unavailable");
     writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
@@ -832,12 +885,14 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func reserve_package(id : Nat, revision : Nat, business : Text) : async Order {
     if (not pilot(caller)) throw Error.reject("Preview only");
+    let ?snapshot = getListing(id,revision) else throw Error.reject("Refresh");
+    await* checkOffer(snapshot.club,snapshot.offer);
     let user = await* admitted(caller);
     let ?c = companies.find(func(x) = x.id == business and (x.verified or (testing(caller) and simulated(x))) and x.owner == user)
       else throw Error.reject("Verified owner required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
     if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
-    if (not approved(c) or not tierName(l.offer.title)) throw Error.reject("Sponsor or tier review required");
+    if (not approved(c) or not validTitle(l.offer.title)) throw Error.reject("Sponsor or tier review required");
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
     reservedBrands := reservedBrands.filter(func(x) = x.0 != id).concat([(id,revision,brand(c))]);
     orders := orders.concat([order]);
