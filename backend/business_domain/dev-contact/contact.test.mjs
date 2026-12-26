@@ -34,3 +34,13 @@ test("send only the job returned by the pinned resolver and retry idempotently",
   assert.equal(keys.length,2);
   assert.equal(keys[0],keys[1]);
 });
+test("uses the configured Dev welcome sender when ICP sender is absent", async () => {
+  const get = name => name === "ICP_EMAIL_FROM" ? undefined :
+    name === "WELCOME_EMAIL_FROM" ? "dev@example.invalid" : env(name);
+  const resolve = async () => [{id:"1", address:"owner@example.invalid",code:"b".repeat(32)}];
+  const result = await contact(req(ticket),get,resolve,async (_,options) => {
+    assert.equal(JSON.parse(options.body).from,"dev@example.invalid");
+    return Response.json({id:"test"});
+  });
+  assert.equal(result,204);
+});

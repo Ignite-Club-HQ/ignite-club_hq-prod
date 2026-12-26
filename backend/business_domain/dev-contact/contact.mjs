@@ -16,8 +16,9 @@ async function resolveTicket(ticket) {
 
 // Never accept an address, code, message or actor location from the HTTP caller.
 export async function contact(req, get, resolve = resolveTicket, send = fetch) {
+  const sender = get("ICP_EMAIL_FROM") || get("WELCOME_EMAIL_FROM") || "Ignite Dev <support@igniteclubhq.app>";
   if (get("SUPABASE_URL") !== "https://ecsdwrarzfexssxtrymj.supabase.co" ||
-      !get("RESEND_API_KEY") || !get("ICP_EMAIL_FROM")) return 503;
+      !get("RESEND_API_KEY")) return 503;
   if (!req.body || req.headers.get("content-type") !== "text/plain") return 400;
   const buf = new Uint8Array(32);
   let n = 0;
@@ -42,7 +43,7 @@ export async function contact(req, get, resolve = resolveTicket, send = fetch) {
       "Content-Type": "application/json", "Idempotency-Key": key,
     },
     body: JSON.stringify({
-      from: get("ICP_EMAIL_FROM"), to: [address],
+      from: sender, to: [address],
       subject: "[DEV] Verify your Ignite business contact",
       text: "Enter this code for business #" + id + " in the Ignite business workspace within 15 minutes.\n\n" +
         code + "\n\nIf you did not request this, ignore this message.",
