@@ -1,3 +1,4 @@
+import { placementRows } from "@/live/features/placementCutover";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
@@ -71,7 +72,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
             }
             if (!(await service.can_enter()))
               return { ads: [], catalog: [], eligible: false, denied: true };
-            const ads = await service.active_placements(club);
+            const ads = await placementRows(service, club, eligible, businessId);
             const catalog = manage ? await service.package_catalog(club) : [];
             return { ads, catalog, eligible };
           },
