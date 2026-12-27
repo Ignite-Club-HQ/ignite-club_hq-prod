@@ -5,12 +5,14 @@ const assert = require("node:assert/strict");
 const { PocketIc, PocketIcServer, createIdentity } = require("@dfinity/pic");
 const { IDL: I } = require("@icp-sdk/core/candid");
 mo.loadPackage(require("motoko/packages/latest/core.json"));
-mo.write("main.mo", fs.readFileSync(__dirname + "/main.mo", "utf8"));
-assert.equal(
-  fs.readFileSync(__dirname + "/business.did", "utf8"),
-  mo.candid("main.mo"),
-);
-const wasm = mo.wasm("main.mo", "ic").wasm;
+if (require.main === module) {
+  mo.write("main.mo", fs.readFileSync(__dirname + "/main.mo", "utf8"));
+  assert.equal(
+    fs.readFileSync(__dirname + "/business.did", "utf8"),
+    mo.candid("main.mo"),
+  );
+}
+const wasm = require.main === module ? mo.wasm("main.mo", "ic").wasm : null;
 mo.write(
   "mock.mo",
   `import Principal "mo:core/Principal";
@@ -185,6 +187,7 @@ const packageMethods = {
   brand_ready:I.Func([t],[I.Bool],[]),
   review_brand:I.Func([brand,I.Bool],[],[]),
   brand_review_queue:I.Func([],[I.Vec(brand)],[]),
+  package_pro:I.Func([t],[I.Bool],[]),
   active_placements:I.Func([t],[I.Vec(I.Record({id:I.Nat,revision:I.Nat,club:t,tier:t,name:t,ends:I.Int}))],[]),
   club_package: I.Func(
     [t, I.Nat, I.Nat, I.Variant({ create: offer, edit: offer, withdraw: n })],
@@ -838,7 +841,8 @@ async function test() {
     await server.stop();
   }
 }
-test().catch((e) => {
+module.exports = {mock, idlFactory};
+if (require.main === module) test().catch((e) => {
   console.error(e);
   process.exitCode = 1;
 });

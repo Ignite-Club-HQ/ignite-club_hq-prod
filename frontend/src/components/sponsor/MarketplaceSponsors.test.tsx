@@ -34,7 +34,7 @@ vi.mock("@/live/features/marketplace", async (original) => ({
   market: async () => ({
     marketplace_status: m.status,
     can_enter: async () => true,
-    club_placements: m.placements,
+    active_placements: m.placements,
     package_catalog: async () => [],
     club_package: m.save,
   }),

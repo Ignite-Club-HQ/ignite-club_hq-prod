@@ -44,7 +44,7 @@ interface Service {
     revision: bigint,
     action: PackageAction,
   ): Promise<Listing>;
-  club_placements(club: string): Promise<Placement[]>;
+  active_placements(club: string): Promise<Placement[]>;
 }
 export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
   const t = I.Text,
@@ -80,7 +80,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
       [listing],
       [],
     ),
-    club_placements: I.Func([t], [I.Vec(ad)], ["query"]),
+    active_placements: I.Func([t], [I.Vec(ad)], []),
   });
 }
 export const businessId = marketplaceTarget(
