@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {generateKeyPairSync,verify} from "node:crypto";
+import {IDL as I} from "@icp-sdk/core/candid";
+import {Ed25519KeyIdentity} from "@icp-sdk/core/identity";
+import {identityFromPem} from "../../../scripts/prod-connection-check.mjs";
+import {guard,signer,upgrade,windowRun,bindings} from "./governor.mjs";
+import {hash,ledger,sweep,endpoints} from "./evidence.mjs";
+import {target} from "./maintenance.mjs";
+import pins from "./pins.json" with {type:"json"};
+
+const env={
+  GITHUB_WORKFLOW_REF:"Ignite-Club-HQ/ignite-club_hq-prod/.github/workflows/marketplace-maintenance.yml@refs/heads/prod",
+  GITHUB_REF:"refs/heads/prod",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_RUN_ATTEMPT:"1",
+  GITHUB_SHA:"a".repeat(40),REVIEWED_SHA:"a".repeat(40),PROD_REF:"yabcfiuntwqjwvschnji",
+  CONFIRM:"CHECK PACKAGE SIGNING",SUPABASE_ACCESS_TOKEN:"fixture"
+};
+test("reject branch, workflow, project, SHA, action and replay drift",()=>{
+  assert.equal(guard(env),false);
+  for(const key of Object.keys(env)) assert.throws(()=>guard({...env,[key]:""}));
+  const apply={...env,CONFIRM:"PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES"};
+  assert.throws(()=>guard(apply));
+  assert.throws(()=>guard({...apply,APP_READY:"true"}));
+  assert.equal(guard({...apply,APP_READY:"true",PREFLIGHT_RUN:"123456789"}),true);
+});
+test("ephemeral signing round-trip, unrelated governor and controller set rejected",async()=>{
+  const {privateKey,publicKey}=generateKeyPairSync("ed25519");
+  const pem=privateKey.export({type:"pkcs8",format:"pem"});
+  const key=identityFromPem(pem,{Ed25519KeyIdentity});
+  const msg=Buffer.from("local rehearsal only");
+  assert(verify(null,msg,publicKey,Buffer.from(await key.sign(msg))));
+  assert.throws(()=>signer(pem),/Governor mismatch/);
+  assert.throws(()=>bindings(new Map([["controllers",[key.getPrincipal()]],["module_hash",pins.previous]]),pins.previous));
+});
+test("decode the actual candidate upgrade envelope without transport",async()=>{
+  const dir=process.env.RUNNER_TEMP+"/marketplace-build";
+  let calls=0;
+  await upgrade({},dir,pins.candidate,(_,options)=>{
+    assert.equal(options.canisterId,"s53an-5aaaa-aaac5-aaaaa-cai");
+    return {proxy:async req=>{
+      calls++;
+      assert.equal(req.method,"install_code");
+      assert.equal(req.canister_id.toText(),"aaaaa-aa");
+      assert.equal(req.cycles,0n);
+      const bytes=I.Vec(I.Nat8);
+      const mode=I.Variant({upgrade:I.Opt(I.Record({skip_pre_upgrade:I.Opt(I.Bool),
+        wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))}))});
+      const [payload]=I.decode([I.Record({mode,canister_id:I.Principal,wasm_module:bytes,arg:bytes})],req.args);
+      assert.equal(payload.canister_id.toText(),target);
+      assert.deepEqual(payload.mode,{upgrade:[{skip_pre_upgrade:[false],wasm_memory_persistence:[{keep:null}]}]});
+      assert.equal(hash(payload.wasm_module),pins.candidate);
+      const [identity,worker]=I.decode([I.Principal,I.Principal],payload.arg);
+      assert.equal(identity.toText(),"fyeax-jqaaa-aaac5-aaeaq-cai");
+      assert(worker.isAnonymous());
+      return {Ok:{result:[]}};
+    }};
+  });
+  assert.equal(calls,1);
+  await assert.rejects(upgrade({},dir,pins.previous));
+});
+function fixture(){
+  const state={open:true,hash:pins.previous,writes:[],journal:[],catalogue:[{id:1n,revision:2n}]};
+  const principal=s=>({toText:()=>s});
+  const io={
+    actor:{
+      marketplace_status:async()=>({production:true,open:state.open}),
+      is_live:async()=>state.open,registration_only:async()=>false,
+      deployment_status:async()=>({mailConfigured:true,identityService:principal("fyeax-jqaaa-aaac5-aaeaq-cai"),
+        clubs:["fndr2-iyaaa-aaac5-aaeda-cai","ggvhz-oaaaa-aaac5-aaejq-cai"].map(principal)}),
+      settlement_log:async()=>state.journal,published_packages:async()=>state.open?state.catalogue:[],
+      configure:async(value,list)=>{assert.deepEqual(list,[]);state.open=value;state.writes.push(value)}
+    },
+    verify:async(id,hash)=>{assert.equal(id,target);assert.equal(hash,state.hash)},
+    install:async()=>{assert(!state.open);state.writes.push("upgrade");state.hash=pins.candidate},
+    fresh:async()=>true,health:async()=>{},refresh:async()=>{},record:()=>{}
+  };
+  return {state,io};
+}
+test("preflight never changes gates, release orders operations once",async()=>{
+  const {state,io}=fixture();
+  await windowRun(io,false);
+  assert.deepEqual(state.writes,[]);
+  await windowRun(io,true);
+  assert.deepEqual(state.writes,[false,"upgrade",true]);
+  await assert.rejects(windowRun(io,true));
+  assert.equal(state.writes.length,3);
+});
+test("unresolved orders block pause, draining rechecks ledger across pages",async()=>{
+  const {state,io}=fixture();
+  state.journal=[{id:1n,state:"Open"}];
+  await assert.rejects(windowRun(io,true));
+  assert.deepEqual(state.writes,[]);
+  const rows=Array.from({length:50},(_,i)=>({id:BigInt(i),state:"Paid"}));
+  await assert.rejects(ledger({settlement_log:async offset=>offset?state.journal:rows}));
+});
+test("failed or ambiguous operations never retry automatically",async()=>{
+  const {state,io}=fixture();
+  io.install=async()=>{state.writes.push("uncertain");throw Error()};
+  await assert.rejects(windowRun(io,true));
+  assert.deepEqual(state.writes,[false,"uncertain"]);
+});
+test("catalogue or worker drift closes checkout",async()=>{
+  for(const fail of [true,false]){
+    const {state,io}=fixture();
+    io.refresh=async()=>{if(fail) throw Error();state.catalogue=[]};
+    await assert.rejects(windowRun(io,true));
+    assert.deepEqual(state.writes,[false,"upgrade",true,false]);
+  }
+});
+test("no authenticated sweep is triggered and logs must be fresh and successful",async()=>{
+  const now=Date.now();
+  const log=(status_code,timestamp)=>async(url,opts)=>{
+    assert.equal(url.hostname,"api.supabase.com");
+    assert(!opts.method || opts.method==="GET");
+    return {ok:true,json:async()=>({result:[{status_code,timestamp}]})};
+  };
+  assert(await sweep("fixture",now-1000,log(204,now*1000),now));
+  await assert.rejects(sweep("fixture",now-1000,log(204,(now-2000)*1000),now));
+  await assert.rejects(sweep("fixture",now-1000,log(503,now*1000),now));
+  await endpoints(async(url,options)=>{
+    assert(!options.headers && !options.body);
+    return {status:url.endsWith("/sweep")?401:400};
+  });
+});

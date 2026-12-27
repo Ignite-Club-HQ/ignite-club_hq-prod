@@ -1,0 +1,99 @@
+name: "[PROD] Verify or upgrade sponsorship packages"
+run-name: "Marketplace ${{ inputs.confirm }} at ${{ github.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "CHECK PACKAGE SIGNING or PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES"
+        required: true
+        type: string
+      reviewed_sha:
+        description: "Reviewed full production SHA"
+        required: true
+        type: string
+      preflight_run:
+        description: "Upgrade only. Successful signing check run ID from the last 30 minutes"
+        type: string
+      app_ready:
+        description: "Upgrade only. Matching app client rollout, capacity and recovery plan verified"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: production-marketplace-identity
+  cancel-in-progress: false
+jobs:
+  guarded:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod' &&
+      github.run_attempt == '1' && github.sha == inputs.reviewed_sha &&
+      (inputs.confirm == 'CHECK PACKAGE SIGNING' ||
+      (inputs.confirm == 'PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES' && inputs.app_ready && inputs.preflight_run != ''))
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    env:
+      CONFIRM: ${{ inputs.confirm }}
+      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+      APP_READY: ${{ inputs.app_ready }}
+      PREFLIGHT_RUN: ${{ inputs.preflight_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - name: Verify both pinned artifacts and synthetic signing checks
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix compiler --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$PWD/compiler/node_modules" node release/build.cjs "$RUNNER_TEMP/marketplace-build"
+          node --test release/maintenance.test.mjs release/governor.test.mjs
+      - name: Verify current production head and prior signing check
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const repo=context.repo;
+            const {data:ref}=await github.rest.git.getRef({...repo,ref:"heads/prod"});
+            if(ref.object.sha!==context.sha) throw Error("Production moved");
+            if(process.env.CONFIRM==="CHECK PACKAGE SIGNING") return;
+            if(process.env.CONFIRM!=="PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES" ||
+               process.env.APP_READY!=="true" || !/^[1-9][0-9]{5,19}$/.test(process.env.PREFLIGHT_RUN))
+              throw Error("Maintenance approval required");
+            const {data:r}=await github.rest.actions.getWorkflowRun({...repo,run_id:process.env.PREFLIGHT_RUN});
+            const age=Date.now()-Date.parse(r.created_at);
+            if(r.conclusion!=="success" || r.event!=="workflow_dispatch" || r.head_branch!=="prod" ||
+               r.head_sha!==context.sha || r.run_attempt!==1 || !(age>=0 && age<1800000) ||
+               r.path!==".github/workflows/marketplace-maintenance.yml" ||
+               r.display_title!=="Marketplace CHECK PACKAGE SIGNING at "+context.sha)
+              throw Error("Fresh signing check required");
+      - name: Sign only the approved marketplace operation
+        env:
+          PROD_REF: ${{ secrets.SUPABASE_PROD_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          PROD_GOVERNOR_PEM_ENC: ${{ secrets.PROD_GOVERNOR_PEM_ENC }}
+          PROD_GOVERNOR_PASSPHRASE: ${{ secrets.PROD_GOVERNOR_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          D="$(mktemp -d)"
+          trap 'rm -rf "$D"' EXIT
+          printf '%s' "$PROD_GOVERNOR_PEM_ENC" | tr -d '\r\n ' | base64 -d > "$D/key.enc"
+          printf '%s' "$PROD_GOVERNOR_PASSPHRASE" > "$D/pass"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$D/key.enc" -out "$D/key.pem" -pass file:"$D/pass"
+          unset PROD_GOVERNOR_PEM_ENC PROD_GOVERNOR_PASSPHRASE
+          GOVERNOR_PEM_FILE="$D/key.pem" node release/governor.mjs
+      - name: Retain non-sensitive phase receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketplace-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/marketplace-receipt.jsonl
+          if-no-files-found: warn
+          retention-days: 30
