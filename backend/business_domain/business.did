@@ -82,6 +82,13 @@ type Placement =
    revision: nat;
    tier: text;
  };
+type PassInfo = 
+ record {
+   email: text;
+   expires: int;
+   id: nat;
+   used: bool;
+ };
 type PackageAction = 
  variant {
    create: Offer;
@@ -240,6 +247,17 @@ type Businesses =
    settlement_log: (offset: nat) -> (vec Journal);
    sponsor_preferences: (id: text, update: opt Preferences) -> (Preferences);
    start_registration: () -> ();
+   trial_access: (token: text) -> (text);
+   trial_manage: (action: variant {
+                            issue: text;
+                            list;
+                            revoke: nat;
+                          }) ->
+    (record {
+       closes: int;
+       entries: vec PassInfo;
+       token: text;
+     });
    workspace: (id: text, revision: nat, action: Action) -> (Workspace);
  };
 type Brand = 
