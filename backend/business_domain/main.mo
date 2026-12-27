@@ -289,7 +289,10 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     switch change {
       case (#list) {};
       case (#add(input)) {
-        let t = input.target;
+        let t = switch(sources.find(func(pair) = pair.0 == business)) {
+          case (?pair) ({input.target with campaign=pair.1});
+          case null input.target
+        };
         let owned = rows.filter(func(r) = r.business == business);
         if (owned.size() >= 50 or rows.size() >= 2500 or normal(t.name) == "" or t.name.size() > 160 or
           t.club.size() > 128 or t.sport.size() > 80 or t.region.size() > 100 or t.campaign.size() > 48 or
@@ -399,10 +402,37 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
       ?{business=r.business;campaign=r.target.campaign;key=r.key;status=summary(r,c).status;existing=r.target.existing;created=r.created;receipt=r.receipt}
     })
   };
+  type Preferences = { budgetMinor : ?Nat; sport : Text; region : Text; objective : Text; revision : Nat };
+  var filters : [(Text, Preferences)] = [];
+  var sources : [(Text, Text)] = [];
+  public shared ({caller}) func sponsor_preferences(id : Text, update : ?Preferences) : async Preferences {
+    let user = await* admitted(caller);
+    let ?c = companies.find(func(x) = x.id == id and x.owner == user) else throw Error.reject("Unavailable");
+    let old : Preferences = switch (filters.find(func(pair) = pair.0 == c.id)) {
+      case (?pair) pair.1;
+      case null ({ budgetMinor=null; sport=""; region=""; objective=""; revision=0 })
+    };
+    let ?change = update else return old;
+    if (change.revision != old.revision or change.sport.size() > 80 or change.region.size() > 100 or
+        change.objective.size() > 80 or (switch(change.budgetMinor) { case (?n) n > 100_000_000; case null false }))
+      throw Error.reject("Invalid or stale preferences");
+    let next = { change with revision = old.revision + 1 };
+    filters := filters.filter(func(pair) = pair.0 != id).concat([(id, next)]);
+    next
+  };
+
+  type Workspace = { account : Text; businesses : [View]; notice : Text };
+  public shared ({caller}) func register_sponsor(p : Profile, source : Text) : async Workspace {
+    if (source != "meta_local" and source != "google_local" and source != "chatgpt_local" and source != "pilot")
+      throw Error.reject("Unknown campaign");
+    await* operate(caller, "", 0, #create(p), source)
+  };
+
   // All user reads and writes re-check admission. No await between role checks and mutation.
-  public shared ({caller}) func workspace(id : Text, revision : Nat, action : Action) : async {
-    account : Text; businesses : [View]; notice : Text
-  } {
+  public shared ({caller}) func workspace(id : Text, revision : Nat, action : Action) : async Workspace {
+    await* operate(caller, id, revision, action, "")
+  };
+  func operate(caller : Principal, id : Text, revision : Nat, action : Action, source : Text) : async* Workspace {
     let user = await* admitted(caller);
     var notice = "";
     switch action {
@@ -410,7 +440,9 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
       case (#create(p)) {
         if (not valid(p) or companies.size() >= 250 or companies.any(func(c) = c.owner == user))
           throw Error.reject("Invalid profile or pilot limit");
-        companies := companies.concat([{id = Nat.toText(companies.size() + 1); owner = user;
+        let key = Nat.toText(companies.size() + 1);
+        if (source != "") sources := sources.concat([(key,source)]);
+        companies := companies.concat([{id = key; owner = user;
           profile = p; grants = []; verified = false; challenge = null; revision = 1}])
       };
       case _ {

@@ -90,6 +90,7 @@ const action = I.Variant({
   accept: n,
   decline: n,
 });
+const prefs = I.Record({sport:t,region:t,objective:t,revision:I.Nat,budgetMinor:I.Opt(I.Nat)});
 const view = I.Record({
   id: t,
   name: t,
@@ -236,6 +237,8 @@ const idlFactory = () =>
     registration_only: I.Func([], [I.Bool], ["query"]),
     start_registration: I.Func([], [], []),
     is_live: I.Func([], [I.Bool], ["query"]),
+    sponsor_preferences: I.Func([t,I.Opt(prefs)],[prefs],[]),
+    register_sponsor: I.Func([profile,t],[I.Record({account:t,businesses:I.Vec(view),notice:t})],[]),
     workspace: I.Func(
       [t, I.Nat, action],
       [I.Record({ account: t, businesses: I.Vec(view), notice: t })],
@@ -292,7 +295,16 @@ async function test() {
       industry: "Sport",
       website: "",
     };
-    assert.equal((await run(owner, { create: p }))[0].role, "owner");
+    await assert.rejects(act(owner).register_sponsor(p,"unknown"));
+    assert.equal((await act(owner).register_sponsor(p,"pilot")).businesses[0].role,"owner");
+    const initial = await act(owner).sponsor_preferences("1",[]);
+    const prefChange = {...initial,region:"WA",sport:"Hockey",budgetMinor:[25000n]};
+    await assert.rejects(act(other).sponsor_preferences("1",[]));
+    await assert.rejects(act(other).sponsor_preferences("1",[prefChange]));
+    await assert.rejects(act(owner).sponsor_preferences("1",[{...prefChange,budgetMinor:[100000001n]}]));
+    await act(owner).sponsor_preferences("1",[prefChange]);
+    await assert.rejects(act(owner).sponsor_preferences("1",[prefChange]));
+    assert.deepEqual(await act(owner).sponsor_preferences("1",[]),{...prefChange,revision:1n});
     await assert.rejects(run(owner, { create: p }));
     assert.deepEqual(await run(other), []);
     const code = "a".repeat(32);
@@ -636,7 +648,7 @@ async function test() {
       region: "WA",
       club: "",
       existing: true,
-      campaign: "pilot",
+      campaign: "ignored",
     };
     const details = {
       amountMinor: 50000n,
