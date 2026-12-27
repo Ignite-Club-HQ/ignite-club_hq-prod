@@ -1,3 +1,9 @@
+type Workspace = 
+ record {
+   account: text;
+   businesses: vec View;
+   notice: text;
+ };
 type View = 
  record {
    grants: vec Grant;
@@ -58,6 +64,30 @@ type Profile =
    name: text;
    region: text;
    website: text;
+ };
+type Preferences = 
+ record {
+   budgetMinor: opt nat;
+   objective: text;
+   region: text;
+   revision: nat;
+   sport: text;
+ };
+type Placement = 
+ record {
+   club: text;
+   ends: int;
+   id: nat;
+   name: text;
+   revision: nat;
+   tier: text;
+ };
+type PassInfo = 
+ record {
+   email: text;
+   expires: int;
+   id: nat;
+   used: bool;
  };
 type PackageAction = 
  variant {
@@ -128,6 +158,7 @@ type Change =
  };
 type Businesses = 
  service {
+   active_placements: (club: text) -> (vec Placement);
    approve_package_refund: (id: nat, revision: nat, session: text) -> ();
    approve_test_refund: (id: nat, revision: nat, session: text) -> ();
    attest_destinations: (accounts: vec record {
@@ -136,6 +167,8 @@ type Businesses =
                                        }) -> ();
    begin_checkout: (id: nat, revision: nat, account: text) -> (Settlement);
    bind_checkout: (id: nat, revision: nat, session: text, url: text) -> ();
+   brand_ready: (id: text) -> (bool);
+   brand_review_queue: () -> (vec Brand);
    can_enter: () -> (bool);
    checkout_status: (id: nat) ->
     (record {
@@ -145,6 +178,7 @@ type Businesses =
      });
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
+   club_placements: (_club: text) -> (vec Placement) query;
    commission_marketplace: ("service": principal) -> ();
    configure: (live: bool, testers: vec principal) -> ();
    contact_delivery: (ticket: text) ->
@@ -168,6 +202,7 @@ type Businesses =
                               });
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
+   package_pro: (club: text) -> (bool);
    pending_codes: () -> (vec text);
    portfolio: (business: text, key: nat, revision: nat, change: Change) ->
     (record {
@@ -184,6 +219,7 @@ type Businesses =
    reconcile_adjustment: (id: nat, version: nat, session: text, refunded:
     nat, feeReturned: nat, disputed: bool) -> ();
    referral_report: (offset: nat) -> (vec Attribution);
+   register_sponsor: (p: Profile, source: text) -> (Workspace);
    registration_only: () -> (bool) query;
    reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:
@@ -197,6 +233,7 @@ type Businesses =
              name: text;
              sponsor: text;
            });
+   review_brand: (expected: Brand, approve: bool) -> ();
    review_package: (id: nat, revision: nat, approve: bool) -> ();
    review_queue: () -> (vec Listing);
    rotate_mail_worker: ("service": principal) -> ();
@@ -208,13 +245,26 @@ type Businesses =
    set_club_domains: (ids: vec principal) -> ();
    set_sandbox_worker: (worker: opt principal) -> ();
    settlement_log: (offset: nat) -> (vec Journal);
+   sponsor_preferences: (id: text, update: opt Preferences) -> (Preferences);
    start_registration: () -> ();
-   workspace: (id: text, revision: nat, action: Action) ->
+   trial_access: (token: text) -> (text);
+   trial_manage: (action: variant {
+                            issue: text;
+                            list;
+                            revoke: nat;
+                          }) ->
     (record {
-       account: text;
-       businesses: vec View;
-       notice: text;
+       closes: int;
+       entries: vec PassInfo;
+       token: text;
      });
+   workspace: (id: text, revision: nat, action: Action) -> (Workspace);
+ };
+type Brand = 
+ record {
+   id: text;
+   industry: text;
+   name: text;
  };
 type Attribution = 
  record {
