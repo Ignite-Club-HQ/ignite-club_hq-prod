@@ -45,7 +45,9 @@ export async function contact(req, get, resolve = resolveTicket, send = fetch) {
     body: JSON.stringify({
       from: sender, to: [address],
       subject: "[DEV] Verify your Ignite business contact",
-      text: "Enter this code for business #" + id + " in the Ignite business workspace within 15 minutes.\n\n" +
+      text: "Confirm your Dev business email within 15 minutes. Sign in with the same Internet Identity.\n" +
+        "https://cchi7-liaaa-aaac5-aaesa-cai.icp.net/business/preview/sponsor/#verify=" + id + "." + code +
+        "\n\nAlternatively, enter this code for business #" + id + " in the Ignite business workspace within 15 minutes.\n\n" +
         code + "\n\nIf you did not request this, ignore this message.",
     }),
   };

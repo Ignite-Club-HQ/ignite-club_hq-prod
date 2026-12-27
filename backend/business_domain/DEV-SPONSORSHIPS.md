@@ -64,3 +64,24 @@ placement, duplicate ignored, hidden on dispute, restored with the original end
 time, full reversal and no placement. The app component used local replay with
 mocked role and plan. Time advancement for expiry was local only. This is test
 data and must not be counted as revenue or proof of contact ownership.
+
+## Owner signup rehearsal
+
+Use the isolated actor and Dev portal only. Upgrade without reinstalling. Confirm
+the relay and expiring preview subject are active via deployment_status and
+can_enter. The worker must remain pinned to the Dev Supabase project. Publish
+the sponsor preview route before updating the Dev email template. A false
+mailConfigured status also covers expired preview access.
+
+Use an approved adult tester and an inbox they control. Start a new profile from
+the marketplace with utm_campaign=pilot and opt into campaign reporting. Confirm
+the email fragment disappears and the same Internet Identity verifies the business.
+The fallback code is the same challenge. Verify replay fails. Save a package price
+ceiling, sport, region and objective, then check after a fresh sign-in. Confirm
+a different owner cannot read or update the values.
+
+Campaign tags are optional, untrusted marketing labels. For tagged signups
+the saved business source takes precedence over manual referral tags. The
+controller-only referral report counts new linked clubs, not retained users.
+Reconcile against club activity before attributing acquisition costs. Do not
+include real names, emails, contact codes or child data in reports.

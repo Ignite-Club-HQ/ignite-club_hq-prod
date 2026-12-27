@@ -1,3 +1,9 @@
+type Workspace = 
+ record {
+   account: text;
+   businesses: vec View;
+   notice: text;
+ };
 type View = 
  record {
    grants: vec Grant;
@@ -58,6 +64,14 @@ type Profile =
    name: text;
    region: text;
    website: text;
+ };
+type Preferences = 
+ record {
+   budgetMinor: opt nat;
+   objective: text;
+   region: text;
+   revision: nat;
+   sport: text;
  };
 type Placement = 
  record {
@@ -198,6 +212,7 @@ type Businesses =
    reconcile_adjustment: (id: nat, version: nat, session: text, refunded:
     nat, feeReturned: nat, disputed: bool) -> ();
    referral_report: (offset: nat) -> (vec Attribution);
+   register_sponsor: (p: Profile, source: text) -> (Workspace);
    registration_only: () -> (bool) query;
    reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:
@@ -223,13 +238,9 @@ type Businesses =
    set_club_domains: (ids: vec principal) -> ();
    set_sandbox_worker: (worker: opt principal) -> ();
    settlement_log: (offset: nat) -> (vec Journal);
+   sponsor_preferences: (id: text, update: opt Preferences) -> (Preferences);
    start_registration: () -> ();
-   workspace: (id: text, revision: nat, action: Action) ->
-    (record {
-       account: text;
-       businesses: vec View;
-       notice: text;
-     });
+   workspace: (id: text, revision: nat, action: Action) -> (Workspace);
  };
 type Brand = 
  record {

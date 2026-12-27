@@ -25,7 +25,7 @@ test("send only the job returned by the pinned resolver and retry idempotently",
     assert.equal(url,"https://api.resend.com/emails");
     const msg=JSON.parse(options.body);
     assert.deepEqual(msg.to,[job.address]);
-    assert.ok(msg.text.includes(job.code));
+    assert.ok(msg.text.includes("https://cchi7-liaaa-aaac5-aaesa-cai.icp.net/business/preview/sponsor/#verify=1." + job.code));
     assert.ok(!msg.text.includes(ticket));
     keys.push(options.headers["Idempotency-Key"]);
     return keys.length===1 ? new Response(null,{status:503}) : Response.json({id:"test"});
