@@ -26,7 +26,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   guarded:
-    if: github.ref == 'refs/heads/prod' && github.run_attempt == '1' && github.sha == inputs.reviewed_sha
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/prod' &&
+      github.run_attempt == '1' && github.sha == inputs.reviewed_sha &&
+      (inputs.confirm == 'CHECK PACKAGE SIGNING' ||
+      (inputs.confirm == 'PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES' && inputs.app_ready && inputs.preflight_run != ''))
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 20
