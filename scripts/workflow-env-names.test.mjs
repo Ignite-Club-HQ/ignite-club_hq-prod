@@ -47,7 +47,7 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
   const prod = workflows.filter(({ name }) => name.startsWith('[PROD] '));
   assert.deepEqual(prod.map(({ file }) => file).sort(),
     ['apply-prod-lifecycle-wiring.yml', 'check-prod-canister-connections.yml', 'check-prod-routing-gates.yml', 'create-prod-second-group.yml', 'execute-prod-cycles-topup.yml', 'fund-prod-canisters-by-card.yml', 'icp-push-deliver-prod.yml',
-      'link-prod-account-service.yml', 'marketplace-commission-closed.yml', 'marketplace-packages.yml', 'marketplace-registration.yml', 'marketplace-worker-identity.yml', 'opencloud-prod-auto-deploy.yml', 'opencloud-prod-media-capacity.yml', 'opencloud-prod-stable-media.yml', 'opencloud-prod-first-install.yml', 'opencloud-prod-frontend-first-install.yml', 'opencloud-prod-private-name-preflight.yml', 'opencloud-prod-commission.yml', 'opencloud-prod-register-groups.yml', 'opencloud-prod-source-build.yml', 'opencloud-prod-timer-recovery.yml', 'opencloud-prod-wire-services.yml',
+      'link-prod-account-service.yml', 'marketplace-commission-closed.yml', 'marketplace-maintenance.yml', 'marketplace-packages.yml', 'marketplace-registration.yml', 'marketplace-worker-identity.yml', 'opencloud-prod-auto-deploy.yml', 'opencloud-prod-media-capacity.yml', 'opencloud-prod-stable-media.yml', 'opencloud-prod-first-install.yml', 'opencloud-prod-frontend-first-install.yml', 'opencloud-prod-private-name-preflight.yml', 'opencloud-prod-commission.yml', 'opencloud-prod-register-groups.yml', 'opencloud-prod-source-build.yml', 'opencloud-prod-timer-recovery.yml', 'opencloud-prod-wire-services.yml',
       'prod-app-admin.yml', 'prod-native-push-rollout.yml', 'prod-native-push-sender.yml', 'prod-sign-in-routing.yml',
       'plan-prod-cycles-topup.yml', 'plan-prod-second-group.yml', 'prod-create-governor.yml', 'prod-create-push-key.yml', 'promote-icp-prod.yml',
       'register-prod-second-group.yml', 'reload-prod-member-services.yml', 'report-prod-group-health.yml', 'prod-enable-secure-name-save.yml', 'check-prod-group-opening.yml', 'open-prod-group.yml', 'publish-prod-routing-approval.yml', 'set-prod-group-settings.yml', 'setup-prod-base-group.yml',
@@ -82,6 +82,29 @@ test('only explicitly allowlisted PROD setup, checks, promotion, funding and iso
       assert.match(runner, /GITHUB_REF/);
       assert.match(runner, /refs\/heads\/(main|prod)/);
       assert.match(runner, /IGNITE_ICP_ENV[^\n]*prod/);
+      continue;
+    }
+    if (workflow.file === 'marketplace-maintenance.yml') {
+      const w = workflow.text;
+      const read = file => readFileSync(path.join(ROOT,'backend/business_domain/release',file),'utf8');
+      const runner = read('governor.mjs');
+      assert.match(w,/^on:\n  workflow_dispatch:/m);
+      assert.doesNotMatch(w,/^  (push|pull_request|pull_request_target|schedule|workflow_call|workflow_run):/m);
+      for (const gate of ["github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/prod'",
+        "github.run_attempt == '1'", "github.sha == inputs.reviewed_sha", "inputs.app_ready",
+        "environment: production", "group: production-marketplace-identity", "cancel-in-progress: false",
+        "r.head_sha!==context.sha", "r.run_attempt!==1", "r.conclusion!==\"success\"",
+        "age<1800000", "Marketplace CHECK PACKAGE SIGNING at ", "node release/governor.mjs"])
+        assert.ok(w.includes(gate),gate);
+      assert.doesNotMatch(w+runner,/commission_marketplace|rotate_marketplace_worker|STRIPE_SECRET_KEY|reinstall|contents: write/);
+      for (const gate of ['assert.equal(env.REVIEWED_SHA,env.GITHUB_SHA)', 'config.controllers.governor',
+        'assert.equal(hash(JSON.stringify(ids)),controllers)', 'assert.equal(release,pins.candidate)',
+        'wasm_memory_persistence:[{keep:null}]', 'skip_pre_upgrade:[false]', 'if(!execute) return;',
+        'await unchanged()', 'await refresh(Date.now())'])
+        assert.ok(runner.includes(gate),gate);
+      const rehearsal=workflows.find(x=>x.file==='marketplace-rehearsal.yml').text;
+      assert.match(rehearsal,/node --test release\/maintenance.test.mjs release\/governor.test.mjs/);
+      assert.doesNotMatch(rehearsal,/secrets\.|environment:|pull_request_target|contents: write/);
       continue;
     }
     if (workflow.file === 'marketplace-packages.yml') {
