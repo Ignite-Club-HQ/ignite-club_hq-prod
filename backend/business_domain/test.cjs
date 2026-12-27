@@ -20,17 +20,32 @@ import Nat64 "mo:core/Nat64";
 import Int "mo:core/Int";
 persistent actor {
  var captured : (Text,Text,Text) = ("","","");
+ public shared({caller}) func http_request(req:{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}}):async {status:Nat} {
+   assert req.url == "https://ecsdwrarzfexssxtrymj.supabase.co/functions/v1/ignite-dev-business-contact" and req.is_replicated == ?false;
+   let ?body = req.body else return {status=400};
+   let ?ticket = Text.decodeUtf8(body) else return {status=400};
+   let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
+   let ?job = await backend.contact_delivery(ticket) else return {status=403};
+   captured := (ticket,job.code,job.address);
+   {status=204}
+ };
  public query func delivered():async (Text,Text,Text) {captured};
  public shared({caller}) func proxy(req:{canister_id:Principal;method:Text;cycles:Nat;args:Blob}):async {#Ok:{result:Blob}} {
    assert req.method == "http_request" and req.canister_id == Principal.fromText("aaaaa-aa");
    let ?http : ?{url:Text;body:?Blob;is_replicated:?Bool;method:{#post}} = from_candid(req.args) else return #Ok({result=to_candid({status=400:Nat})});
-   assert http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact" and http.is_replicated == ?false;
+   assert (http.url == "https://yabcfiuntwqjwvschnji.supabase.co/functions/v1/ignite-marketplace/contact") and http.is_replicated == ?false;
    let ?body = http.body else return #Ok({result=to_candid({status=400:Nat})});
    let ?ticket = Text.decodeUtf8(body) else return #Ok({result=to_candid({status=400:Nat})});
    let backend : actor {contact_delivery:shared query Text -> async ?{id:Text;code:Text;address:Text}} = actor(Principal.toText(caller));
    let ?job = await backend.contact_delivery(ticket) else return #Ok({result=to_candid({status=403:Nat})});
    captured := (ticket,job.code,job.address);
    #Ok({result=to_candid({status=204:Nat})})
+ };
+ var paid = true;
+ public func setPro(value:Bool):async () {paid:=value};
+ type Sub={club_id:Text;plan:Text;is_pro:Bool;is_pro_football:Bool;admin_pro_override:Bool;admin_pro_football_override:Bool};
+ public query func get_club_subscription(id:Text):async {#Ok:?Sub;#Err:Text}{
+   #Ok(if (paid) ?{club_id=id;plan="standard";is_pro=true;is_pro_football=false;admin_pro_override=false;admin_pro_football_override=false} else null)
  };
  var admins:[Principal]=[];
  var created:Nat64=0;
@@ -75,6 +90,7 @@ const action = I.Variant({
   accept: n,
   decline: n,
 });
+const prefs = I.Record({sport:t,region:t,objective:t,revision:I.Nat,budgetMinor:I.Opt(I.Nat)});
 const view = I.Record({
   id: t,
   name: t,
@@ -164,7 +180,12 @@ const order = I.Record({
   created: I.Int,
   reference: I.Opt(t),
 });
+const brand = I.Record({id:t,name:t,industry:t});
 const packageMethods = {
+  brand_ready:I.Func([t],[I.Bool],[]),
+  review_brand:I.Func([brand,I.Bool],[],[]),
+  brand_review_queue:I.Func([],[I.Vec(brand)],[]),
+  active_placements:I.Func([t],[I.Vec(I.Record({id:I.Nat,revision:I.Nat,club:t,tier:t,name:t,ends:I.Int}))],[]),
   club_package: I.Func(
     [t, I.Nat, I.Nat, I.Variant({ create: offer, edit: offer, withdraw: n })],
     [listing],
@@ -216,6 +237,10 @@ const idlFactory = () =>
     registration_only: I.Func([], [I.Bool], ["query"]),
     start_registration: I.Func([], [], []),
     is_live: I.Func([], [I.Bool], ["query"]),
+    trial_access:I.Func([t],[t],[]),
+    trial_manage:I.Func([I.Variant({list:n,issue:t,revoke:I.Nat})],[I.Record({entries:I.Vec(I.Record({id:I.Nat})),token:t})],[]),
+    sponsor_preferences: I.Func([t,I.Opt(prefs)],[prefs],[]),
+    register_sponsor: I.Func([profile,t],[I.Record({account:t,businesses:I.Vec(view),notice:t})],[]),
     workspace: I.Func(
       [t, I.Nat, action],
       [I.Record({ account: t, businesses: I.Vec(view), notice: t })],
@@ -231,12 +256,14 @@ async function test() {
       createIdentity,
     );
     const [admin, owner, manager, other, verifier] = users;
+    const paymentWorker = createIdentity("sandbox-payments");
     const principal = (u) => u.getPrincipal();
     const { canisterId, actor: auth } = await pic.setupCanister({
       wasm: mock,
       idlFactory: () =>
         I.Service({
           create: I.Func([], [], []),
+          setPro:I.Func([I.Bool],[],[]),
           setAdmin: I.Func([I.Principal], [], []),
           delivered: I.Func([], [I.Text,I.Text,I.Text], ["query"]),
           suspend: I.Func([], [], []),
@@ -270,19 +297,34 @@ async function test() {
       industry: "Sport",
       website: "",
     };
-    assert.equal((await run(owner, { create: p }))[0].role, "owner");
+    await assert.rejects(act(owner).register_sponsor(p,"unknown"));
+    assert.equal((await act(owner).register_sponsor(p,"pilot")).businesses[0].role,"owner");
+    const initial = await act(owner).sponsor_preferences("1",[]);
+    const prefChange = {...initial,region:"WA",sport:"Hockey",budgetMinor:[25000n]};
+    await assert.rejects(act(other).sponsor_preferences("1",[]));
+    await assert.rejects(act(other).sponsor_preferences("1",[prefChange]));
+    await assert.rejects(act(owner).sponsor_preferences("1",[{...prefChange,budgetMinor:[100000001n]}]));
+    await act(owner).sponsor_preferences("1",[prefChange]);
+    await assert.rejects(act(owner).sponsor_preferences("1",[prefChange]));
+    assert.deepEqual(await act(owner).sponsor_preferences("1",[]),{...prefChange,revision:1n});
     await assert.rejects(run(owner, { create: p }));
     assert.deepEqual(await run(other), []);
     const code = "a".repeat(32);
     await assert.rejects(act(other).issue_code("1", code));
+    await assert.rejects(act(verifier).issue_code("1", code));
+    await run(owner, { request_code: null }, 1);
+    await assert.rejects(act(other).pending_codes());
+    assert.deepEqual(await act(verifier).pending_codes(), ["1"]);
     assert.equal(await act(verifier).issue_code("1", code), p.contact);
+    assert.deepEqual(await act(verifier).pending_codes(), []);
+    await assert.rejects(act(verifier).issue_code("1", code));
     assert.equal((await run(owner, { verify: "wrong" }, 1))[0].verified, false);
     assert.equal((await run(owner, { verify: code }, 2))[0].verified, true);
     await assert.rejects(run(owner, { verify: code }, 3));
     await act(admin).set_club_domains([canisterId]);
     await auth.setAdmin(principal(other));
     const offer = {
-      title: "Community day",
+      title: "Gold",
       benefits: "Adult newsletter",
       sport: "Football",
       region: "WA",
@@ -292,15 +334,89 @@ async function test() {
     await assert.rejects(
       act(owner).club_package("old", 0n, 0n, { create: offer }),
     );
+    const brandRow={id:"1",name:p.name,industry:p.industry};
+    await assert.rejects(act(other).club_package("old",0n,0n,{create:{...offer,title:"Community partner"}}));
+    await assert.rejects(act(owner).review_brand(brandRow,true));
+    await assert.rejects(act(admin).review_brand({...brandRow,name:"Other"},true));
+    await auth.setPro(false);
+    await assert.rejects(act(other).club_package("old",0n,0n,{create:offer}),/Club Pro required/);
+    await auth.setPro(true);
     const draft = await act(other).club_package("old", 0n, 0n, {
       create: offer,
     });
     assert.equal(draft.fee, 1001n);
     const service = createIdentity("settlements");
     await assert.rejects(act(admin).commission_marketplace(principal(service)));
+    // Dev tickets require preview access. Use a synthetic OpenCloud proxy.
+    mo.write("devmail.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+      .replace(/transient let testSubject = [^;]+;/, 'transient let testSubject : ?Text = ?"'+principal(owner).toText()+'";')
+      .replace(/transient let trialEnd = [\s\S]+?\n  };/, "let trialEnd : Int = Time.now() + 60_000_000_000;")
+      .replace(/transient let devRelay = [^;]+;/, "transient let devRelay = true;")
+      .replace('} = actor "aaaaa-aa";', '} = actor "' + canisterId.toText() + '";'));
+    const devWasm=mo.wasm("devmail.mo","ic").wasm;
+    const trial = (await pic.setupCanister({
+      sender:principal(admin), wasm:devWasm, idlFactory,arg
+    })).actor;
+    trial.setIdentity(other);
+    await assert.rejects(trial.trial_manage({list:null}));
+    await assert.rejects(trial.trial_access("invalid"));
+    trial.setIdentity(owner);
+    assert.equal(await trial.trial_access(""),"organiser");
+    const invite = await trial.trial_manage({issue:p.contact});
+    assert.equal(invite.token.length,64);
+    await assert.rejects(trial.trial_manage({issue:p.contact}));
+    trial.setIdentity(manager);
+    assert.equal(await trial.trial_access(invite.token),"guest");
+    assert.equal(await trial.trial_access(""),"guest");
+    trial.setIdentity(other);
+    await assert.rejects(trial.trial_access(invite.token));
+    trial.setIdentity(manager);
+    await assert.rejects(trial.trial_manage({issue:p.contact}));
+    await assert.rejects(trial.workspace("",0n,{create:{...p,contact:"wrong@example.invalid"}}));
+    await trial.register_sponsor(p,"pilot");
+    await assert.rejects(trial.sponsor_preferences("1",[]));
+    await trial.workspace("1",1n,{request_code:null});
+    const [,trialCode]=await auth.delivered();
+    await trial.workspace("1",1n,{verify:trialCode});
+    await trial.sponsor_preferences("1",[prefChange]);
+    await assert.rejects(trial.workspace("1",2n,{invite:{account:"other",role:{manager:null}}}));
+    await assert.rejects(trial.reserve_package(1n,1n,"1"));
+    const privateEntry={target:{name:"Sample",sport:"Netball",region:"WA",club:"",existing:false,campaign:""},details:{amountMinor:10000n,currency:"AUD",renewal:""}};
+    await trial.portfolio("1",0n,0n,{add:privateEntry});
+    await assert.rejects(trial.portfolio("1",1n,1n,{issue:null}));
+    trial.setIdentity(owner);
+    const second=await trial.trial_manage({issue:"new@example.invalid"});
+    trial.setIdentity(other);
+    await trial.trial_access(second.token);
+    assert.deepEqual((await trial.workspace("",0n,{open:null})).businesses,[]);
+    await assert.rejects(trial.sponsor_preferences("1",[]));
+    await assert.rejects(trial.portfolio("1",0n,0n,{list:null}));
+    trial.setIdentity(owner);
+    await trial.trial_manage({revoke:invite.entries[0].id});
+    trial.setIdentity(manager);
+    assert.equal(await trial.can_enter(),false);
+    await assert.rejects(trial.workspace("",0n,{open:null}));
+    await pic.advanceTime(60001);
+    await pic.tick();
+    trial.setIdentity(other);
+    assert.equal(await trial.can_enter(),false);
+    console.log("Dev guest access, contact binding, verification, isolation, private nominations, revocation and expiry passed");
+    const {actor:devMail}=await pic.setupCanister({
+      sender:principal(admin), wasm:devWasm, idlFactory,arg
+    });
+    devMail.setIdentity(admin);
+    await devMail.configure(false,[principal(owner)]);
+    devMail.setIdentity(owner);
+    await devMail.workspace("",0n,{create:p});
+    const receipt=await devMail.workspace("1",1n,{request_code:null});
+    assert.match(receipt.notice,/accepted for delivery/);
+    const [devTicket,devCode]=await auth.delivered();
+    assert.deepEqual(await devMail.contact_delivery(devTicket),[]);
+    assert.equal((await devMail.workspace("1",1n,{verify:devCode})).businesses[0].verified,true);
+    assert.equal(await devMail.is_live(),false);
     // Exercise the pinned flow with a local proxy instead of an external email provider.
     mo.write("push.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
-      .replace("let pushMail = pinned;", "let pushMail = true;")
+      .replace("let pushMail = pinned or devRelay;", "let pushMail = true;")
       .replace("ynolw-eyaaa-aaaaj-qspkq-cai", canisterId.toText()));
     const {actor: push} = await pic.setupCanister({
       sender: principal(admin), wasm: mo.wasm("push.mo","ic").wasm, idlFactory, arg,
@@ -417,6 +533,10 @@ async function test() {
     prod.setIdentity(service);
     await prod.attest_destinations([["old", "acct_mock"]]);
     prod.setIdentity(owner);
+    await assert.rejects(prod.reserve_package(1n,2n,"1"));
+    prod.setIdentity(admin);
+    await prod.review_brand(brandRow,true);
+    prod.setIdentity(owner);
     await prod.reserve_package(1n, 2n, "1");
     assert.equal((await prod.published_packages()).length, 0);
     prod.setIdentity(service);
@@ -461,17 +581,27 @@ async function test() {
     await act(admin).review_package(1n, 3n, true);
     assert.equal((await act(owner).package_catalog(""))[0].state, "Available");
     await assert.rejects(act(other).reserve_package(1n, 4n, "1"));
+    await assert.rejects(act(owner).reserve_package(1n,4n,"1"));
+    await act(admin).review_brand(brandRow,true);
+    assert.equal(await act(owner).brand_ready("1"),true);
+    assert.equal(await act(other).brand_ready("1"),false);
+    await auth.setPro(false);
+    await assert.rejects(act(owner).reserve_package(1n,4n,"1"),/Club Pro required/);
+    await auth.setPro(true);
     await act(owner).reserve_package(1n, 4n, "1");
+    assert.deepEqual(await act(other).active_placements("old"),[]);
     await assert.rejects(act(owner).reserve_package(1n, 4n, "1"));
     await assert.rejects(
       act(owner).sandbox_receipt(1n, "cs_test_a", 10005n, 1001n),
     );
-    await act(admin).set_sandbox_worker([principal(verifier)]);
+    await assert.rejects(act(admin).set_sandbox_worker([principal(verifier)]));
+    await assert.rejects(act(admin).set_sandbox_worker([principal(owner)]));
+    await act(admin).set_sandbox_worker([principal(paymentWorker)]);
     await assert.rejects(
-      act(verifier).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
+      act(paymentWorker).sandbox_receipt(1n, "cs_test_a", 10005n, 0n),
     );
     await assert.rejects(
-      act(verifier).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
+      act(paymentWorker).sandbox_receipt(1n, "cs_live_a", 10005n, 1001n),
     );
     const { workerIdl } = await import("./worker-idl.mjs");
     const { fixture } = await import("./stripe-fixture.mjs");
@@ -479,7 +609,7 @@ async function test() {
       idlFactory: workerIdl,
       canisterId: businessId,
     });
-    signed.setIdentity(verifier);
+    signed.setIdentity(paymentWorker);
     const now = await pic.getTime();
     const { worker, event, session, charge, requests } = fixture(signed, () =>
       Number(now),
@@ -507,16 +637,32 @@ async function test() {
     await event();
     await event();
     assert.equal((await act(owner).checkout_status(1n)).state, "Paid");
+    const ads=await act(other).active_placements("old");
+    assert.equal(ads.length,1);
+    await auth.setPro(false);
+    assert.deepEqual(await act(other).active_placements("old"),[]);
+    await auth.setPro(true);
+    assert.equal(ads[0].tier,"gold");
+    assert.equal(ads[0].name,"Example");
+    assert.deepEqual(await act(other).active_placements("unrelated"),[]);
+    await act(admin).review_brand(brandRow,false);
+    assert.deepEqual(await act(other).active_placements("old"),[]);
+    await act(admin).review_brand(brandRow,true);
     await assert.rejects(worker.refundApproved(1n));
     await assert.rejects(act(owner).approve_test_refund(1n, 4n, session.id));
     assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 1001n);
     charge.disputed = true;
     await worker.reconcile(1n);
     assert.equal((await act(owner).checkout_status(1n)).state, "Disputed");
+    assert.deepEqual(await act(other).active_placements("old"),[]);
     await assert.rejects(act(admin).approve_test_refund(1n, 4n, session.id));
     assert.equal((await pilotReport(reporting)).sandbox.paidFeeCents, 0n);
     charge.disputed = false;
     await worker.reconcile(1n);
+    assert.deepEqual(await act(other).active_placements("old"),ads);
+    await pic.advanceTime(31 * 86400000);
+    await pic.tick();
+    assert.deepEqual(await act(other).active_placements("old"),[]);
     await act(admin).approve_test_refund(1n, 4n, session.id);
     await worker.refundApproved(1n);
     await event();
@@ -524,12 +670,13 @@ async function test() {
     assert.equal(requests.length, 2);
     assert.equal(requests[1].body.refund_application_fee, true);
     assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    assert.deepEqual(await act(other).active_placements("old"),[]);
     const logs = await act(admin).settlement_log(0n);
     assert.equal(logs.at(-1).refunded, 10005n);
     assert.equal(logs.at(-1).feeReturned, 1001n);
     await assert.rejects(act(owner).settlement_log(0n));
     await act(other).club_package("old", 0n, 0n, {
-      create: { ...offer, title: "Second" },
+      create: { ...offer, title: "Silver" },
     });
     await act(admin).review_package(2n, 1n, true);
     await act(owner).reserve_package(2n, 2n, "1");
@@ -553,7 +700,7 @@ async function test() {
       region: "WA",
       club: "",
       existing: true,
-      campaign: "pilot",
+      campaign: "ignored",
     };
     const details = {
       amountMinor: 50000n,
@@ -621,6 +768,7 @@ async function test() {
     });
     assert.equal(await act(owner).is_live(), false);
     assert.equal((await act(owner).checkout_status(1n)).state, "Refunded");
+    assert.deepEqual(await act(other).active_placements("old"),[]);
     assert.equal((await change(owner, { list: null })).items.length, 3);
     assert.deepEqual(
       (await act(admin).referral_report(0n)).slice(0, 2),
@@ -638,6 +786,19 @@ async function test() {
     assert.equal(summary.sandbox.returnedFeeCents, 1001n);
     assert.equal(summary.sandbox.paidFeeCents, 0n);
     console.log("Controller report, referral and upgrade tests passed");
+    await auth.setPro(false);
+    const offline = {...offer,title:"Club · Local jerseys"};
+    const slot = await act(other).club_package("old",0n,0n,{create:offline});
+    await assert.rejects(act(other).club_package("old",slot.id,1n,{edit:offer}));
+    await act(admin).review_package(slot.id,1n,true);
+    await act(owner).reserve_package(slot.id,2n,"1");
+    await signed.begin_checkout(slot.id,2n,"acct_example");
+    await signed.bind_checkout(slot.id,2n,"cs_test_club","https://checkout.stripe.com/c/pay/cs_test_club");
+    await signed.sandbox_receipt(slot.id,"cs_test_club",10005n,1001n);
+    assert.equal((await act(owner).checkout_status(slot.id)).state,"Paid");
+    await auth.setPro(true);
+    assert.deepEqual(await act(other).active_placements("old"),[]);
+    console.log("Free club payment without app placement passed");
     const account = principal(manager).toText();
     await run(owner, { invite: { account, role: { manager: null } } }, 3);
     assert.deepEqual((await run(manager))[0].profile, []);
@@ -656,10 +817,12 @@ async function test() {
       )[0].verified,
       false,
     );
+    await run(owner, { request_code: null }, 8);
     await act(verifier).issue_code("1", code);
     await pic.advanceTime(901000);
     await pic.tick();
     await assert.rejects(run(owner, { verify: code }, 8));
+    await run(owner, { request_code: null }, 8);
     await act(verifier).issue_code("1", code);
     for (let i = 0; i < 5; i++) await run(owner, { verify: "wrong" }, 8 + i);
     await assert.rejects(run(owner, { verify: code }, 13));
