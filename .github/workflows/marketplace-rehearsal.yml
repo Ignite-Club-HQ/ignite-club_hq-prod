@@ -1,0 +1,28 @@
+name: "[TEST] Sponsorship signing rehearsal"
+on:
+  pull_request:
+    paths:
+      - backend/business_domain/release/**
+      - .github/workflows/marketplace-maintenance.yml
+      - .github/workflows/marketplace-rehearsal.yml
+permissions:
+  contents: read
+jobs:
+  rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend/business_domain
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.3"
+      - run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ci --prefix compiler --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$PWD/compiler/node_modules" node release/build.cjs "$RUNNER_TEMP/marketplace-build"
+          node --test release/maintenance.test.mjs release/governor.test.mjs

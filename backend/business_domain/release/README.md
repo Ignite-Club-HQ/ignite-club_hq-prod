@@ -1,6 +1,6 @@
 # Sponsorship package release rehearsal
 
-**Review only. No deployment or production authorisation.** Baseline is app prod
+**Draft. No deployment or production authorisation.** Baseline is app prod
 9c3a58a703. Release pins are SHA-256 of the gzip artifacts in pins.json.
 The patch applies to production/main.mo in memory. Neither the current
 production compiler nor the existing registration and commissioning workflows
@@ -13,9 +13,11 @@ From backend/business_domain use Node 24.22.3, GNU patch, motoko 5.12.0,
 Set NODE_PATH to the local module directory when using external test packages.
 Keep artifacts outside the repository.
 
-    node release/build.cjs /tmp/ignite-rc
-    node release/rehearse.cjs /tmp/ignite-rc
-    node release/maintenance.test.mjs
+    npm ci --ignore-scripts
+    npm ci --prefix compiler --ignore-scripts
+    NODE_PATH="$PWD/compiler/node_modules" node release/build.cjs /tmp/ignite-rc/marketplace-build
+    node release/rehearse.cjs /tmp/ignite-rc/marketplace-build
+    RUNNER_TEMP=/tmp/ignite-rc node --test release/maintenance.test.mjs release/governor.test.mjs
 
 Run the frontend tests MarketplaceSponsors.test.tsx and marketplaceTarget.test.ts
 using the legacy Vitest config. The three frontend files match app Dev 71a29604.
@@ -66,14 +68,33 @@ volume, controller credentials or OpenCloud capacity.
    ledger. Fail closed on mismatch and investigate before another attempt.
    Check signup and approved-package visibility without a real charge.
 
-## Remaining live integration
+## Manual signing adapter
 
-maintenance.mjs is a tested transition contract with injected operations.
-It contains no signer. A production runner still needs to bind verify to
-certified hash and controller reads, upgrade to the pinned governor proxy,
-and ready to auditable drain, checkpoint, no-new-write, restore and catalogue
-checks. Bind all actions to one approved maintenance window with durable phase
-tracking. Never use fixture callbacks in a live runner. Require independent
-approval before live actions. The legacy UPGRADE CLOSED and ARM VERIFIED
-PACKAGES jobs cannot perform this release. Do not merge this client ahead
-of the coordinated rollout.
+The production workflow must be registered on the default branch and run on
+prod only. It requires the production environment, existing governor and
+production project credentials, exact SHA, first attempt and exclusive
+marketplace lock. Keep required reviewers enabled. The pull-request test job
+has no production environment or signing secrets.
+
+* CHECK PACKAGE SIGNING authenticates the governor and compares certified
+  controller inventory and module hash, authority bindings, package mode,
+  settled journal, worker gates, recent scheduled sweep and catalogue. It
+  sends no configuration or upgrade calls. Invalid, unsigned probes cannot
+  initiate a payment or send mail. Missing or delayed log evidence blocks
+  release. Check the production log schema and retention on this run.
+* PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES requires fresh operator approval,
+  the same SHA and a successful check run ID less than 30 minutes old.
+  The operator must attest the app rollout, capacity and recovery readiness.
+  The runner repeats preflight, closes the gate, rechecks the ledger, installs
+  once with memory retained and verifies the new module before reopening.
+  It waits up to 210 seconds for evidence of the normal worker sweep and
+  compares the restored catalogue and ledger. During that interval the
+  marketplace is open. Drift or a failed refresh requests immediate closure.
+* Each phase is logged and a non-sensitive receipt is retained. This is a
+  single window, not a resumable deployment. Cancellation, a governor error,
+  network failure or timeout can leave the gate in an unknown state.
+  Inspect certified status and receipts before any recovery. No automatic
+  rollback, retry, reactivation of a paused ledger or arbitrary module input
+  is supported. Recovery and any rollback require separate approval and a
+  reviewed controller operation. The legacy registration and package-arm
+  workflows cannot perform this upgrade. Do not use them to recover it.

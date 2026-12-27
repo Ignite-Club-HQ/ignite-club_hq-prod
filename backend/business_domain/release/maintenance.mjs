@@ -17,6 +17,8 @@ export async function transition(action, io) {
     assert.equal(d.mailConfigured,true);
   }
   switch(action) {
+    case "CHECK PACKAGE SIGNING":
+      return check(previous,true);
     case "PAUSE FOR PACKAGE UPGRADE":
       await check(previous,true);
       assert.equal(await ready("drained"),true);
