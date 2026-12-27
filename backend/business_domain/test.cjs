@@ -237,6 +237,8 @@ const idlFactory = () =>
     registration_only: I.Func([], [I.Bool], ["query"]),
     start_registration: I.Func([], [], []),
     is_live: I.Func([], [I.Bool], ["query"]),
+    trial_access:I.Func([t],[t],[]),
+    trial_manage:I.Func([I.Variant({list:n,issue:t,revoke:I.Nat})],[I.Record({entries:I.Vec(I.Record({id:I.Nat})),token:t})],[]),
     sponsor_preferences: I.Func([t,I.Opt(prefs)],[prefs],[]),
     register_sponsor: I.Func([profile,t],[I.Record({account:t,businesses:I.Vec(view),notice:t})],[]),
     workspace: I.Func(
@@ -347,10 +349,60 @@ async function test() {
     await assert.rejects(act(admin).commission_marketplace(principal(service)));
     // Dev tickets require preview access. Use a synthetic OpenCloud proxy.
     mo.write("devmail.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+      .replace(/transient let testSubject = [^;]+;/, 'transient let testSubject : ?Text = ?"'+principal(owner).toText()+'";')
+      .replace(/transient let trialEnd = [\s\S]+?\n  };/, "let trialEnd : Int = Time.now() + 60_000_000_000;")
       .replace(/transient let devRelay = [^;]+;/, "transient let devRelay = true;")
       .replace('} = actor "aaaaa-aa";', '} = actor "' + canisterId.toText() + '";'));
+    const devWasm=mo.wasm("devmail.mo","ic").wasm;
+    const trial = (await pic.setupCanister({
+      sender:principal(admin), wasm:devWasm, idlFactory,arg
+    })).actor;
+    trial.setIdentity(other);
+    await assert.rejects(trial.trial_manage({list:null}));
+    await assert.rejects(trial.trial_access("invalid"));
+    trial.setIdentity(owner);
+    assert.equal(await trial.trial_access(""),"organiser");
+    const invite = await trial.trial_manage({issue:p.contact});
+    assert.equal(invite.token.length,64);
+    await assert.rejects(trial.trial_manage({issue:p.contact}));
+    trial.setIdentity(manager);
+    assert.equal(await trial.trial_access(invite.token),"guest");
+    assert.equal(await trial.trial_access(""),"guest");
+    trial.setIdentity(other);
+    await assert.rejects(trial.trial_access(invite.token));
+    trial.setIdentity(manager);
+    await assert.rejects(trial.trial_manage({issue:p.contact}));
+    await assert.rejects(trial.workspace("",0n,{create:{...p,contact:"wrong@example.invalid"}}));
+    await trial.register_sponsor(p,"pilot");
+    await assert.rejects(trial.sponsor_preferences("1",[]));
+    await trial.workspace("1",1n,{request_code:null});
+    const [,trialCode]=await auth.delivered();
+    await trial.workspace("1",1n,{verify:trialCode});
+    await trial.sponsor_preferences("1",[prefChange]);
+    await assert.rejects(trial.workspace("1",2n,{invite:{account:"other",role:{manager:null}}}));
+    await assert.rejects(trial.reserve_package(1n,1n,"1"));
+    const privateEntry={target:{name:"Sample",sport:"Netball",region:"WA",club:"",existing:false,campaign:""},details:{amountMinor:10000n,currency:"AUD",renewal:""}};
+    await trial.portfolio("1",0n,0n,{add:privateEntry});
+    await assert.rejects(trial.portfolio("1",1n,1n,{issue:null}));
+    trial.setIdentity(owner);
+    const second=await trial.trial_manage({issue:"new@example.invalid"});
+    trial.setIdentity(other);
+    await trial.trial_access(second.token);
+    assert.deepEqual((await trial.workspace("",0n,{open:null})).businesses,[]);
+    await assert.rejects(trial.sponsor_preferences("1",[]));
+    await assert.rejects(trial.portfolio("1",0n,0n,{list:null}));
+    trial.setIdentity(owner);
+    await trial.trial_manage({revoke:invite.entries[0].id});
+    trial.setIdentity(manager);
+    assert.equal(await trial.can_enter(),false);
+    await assert.rejects(trial.workspace("",0n,{open:null}));
+    await pic.advanceTime(60001);
+    await pic.tick();
+    trial.setIdentity(other);
+    assert.equal(await trial.can_enter(),false);
+    console.log("Dev guest access, contact binding, verification, isolation, private nominations, revocation and expiry passed");
     const {actor:devMail}=await pic.setupCanister({
-      sender:principal(admin), wasm:mo.wasm("devmail.mo","ic").wasm, idlFactory,arg
+      sender:principal(admin), wasm:devWasm, idlFactory,arg
     });
     devMail.setIdentity(admin);
     await devMail.configure(false,[principal(owner)]);

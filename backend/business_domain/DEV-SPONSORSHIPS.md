@@ -85,3 +85,14 @@ the saved business source takes precedence over manual referral tags. The
 controller-only referral report counts new linked clubs, not retained users.
 Reconcile against club activity before attributing acquisition costs. Do not
 include real names, emails, contact codes or child data in reports.
+
+### Invited sponsor trial
+
+Only the pinned Dev actor with the Dev contact relay can open this window.
+Set IGNITE_DEV_SPONSOR_END_NS to an absolute Unix nanosecond deadline within
+seven days. Keep the separate club preview deadline unchanged. The existing
+Dev tester manages up to ten single-use links via trial_manage. Share links
+privately with consent. Revoke lost links. First use binds the identity and
+the invited email must be verified before private nominations. Closing the
+window blocks access but does not delete saved data. Review retained data
+before reopening. No guest payment, club administration or invitation rights.

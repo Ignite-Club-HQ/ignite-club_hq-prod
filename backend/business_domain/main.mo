@@ -51,7 +51,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     and Runtime.envVar<system>("IGNITE_DEV_CONTACT_RELAY") == ?"1";
   transient let pushMail = pinned or devRelay;
   func relayReady() : Bool {
-    if (devRelay) not production and (preview.size() > 0 or (switch testSubject {
+    if (devRelay) not production and (trialOpen() or preview.size() > 0 or (switch testSubject {
       case null false;
       case (?p) testing(Principal.fromText(p))
     })) else production and businessOpen()
@@ -147,6 +147,63 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     not everConfigured and not production and not p.isAnonymous() and testSubject == ?p.toText() and
       Time.now() < testEnd and testEnd <= Time.now() + 86_400_000_000_000
   };
+  // Separate from staff preview and marketplace payment permissions.
+  type Pass = { id : Nat; email : Text; token : Text; subject : ?Principal; expires : Int };
+  var passes : [Pass] = [];
+  var passSerial = 0;
+  transient let trialEnd = switch (Runtime.envVar<system>("IGNITE_DEV_SPONSOR_END_NS")) {
+    case (?s) { switch (Nat.fromText(s)) { case (?n) n; case null 0 } };
+    case null 0
+  };
+  func trialOpen() : Bool {
+    devRelay and not production and not everConfigured and testSubject != null and
+      Time.now() < trialEnd and trialEnd <= Time.now() + 7 * 86_400_000_000_000
+  };
+  func organiser(p : Principal) : Bool {
+    trialOpen() and not p.isAnonymous() and testSubject == ?p.toText()
+  };
+  func guest(p : Principal) : ?Pass {
+    if (not trialOpen() or p.isAnonymous()) return null;
+    passes.find(func(x) = x.subject == ?p and Time.now() < x.expires)
+  };
+  func sponsorAllowed(p : Principal) : Bool {
+    allowed(p) or organiser(p) or guest(p) != null
+  };
+  public shared ({caller}) func trial_access(token : Text) : async Text {
+    if (organiser(caller)) return "organiser";
+    if (guest(caller) != null) return "guest";
+    if (not trialOpen() or caller.isAnonymous() or allowed(caller) or token.size() != 64)
+      throw Error.reject("Invitation required");
+    let ?entry = passes.find(func(x) = x.subject == null and x.token == token and Time.now() < x.expires)
+      else throw Error.reject("Invitation unavailable");
+    passes := passes.map(func(x) = if (x.id == entry.id) ({x with subject=?caller;token=""}) else x);
+    "guest"
+  };
+  type PassInfo = { id : Nat; email : Text; used : Bool; expires : Int };
+  public shared ({caller}) func trial_manage(action : {#list; #issue : Text; #revoke : Nat}) : async {
+    entries : [PassInfo]; token : Text; closes : Int
+  } {
+    if (not organiser(caller)) throw Error.reject("Unavailable");
+    var token = "";
+    switch action {
+      case (#issue(email)) {
+        if (not valid({name="Trial";contact=email;industry="";region="";website=""})) throw Error.reject("Invalid email");
+        let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+        let bytes = await ic.raw_rand();
+        if (not organiser(caller) or bytes.size() != 32 or passes.size() >= 10 or
+          passes.any(func(x) = normal(x.email) == normal(email) and x.expires > Time.now()))
+          throw Error.reject("Duplicate or full");
+        token := hex(bytes.toArray());
+        passSerial += 1;
+        passes := passes.concat([{id=passSerial;email;token;subject=null;expires=trialEnd}])
+      };
+      case (#revoke(id)) { passes := passes.filter(func(x) = x.id != id) };
+      case (#list) {}
+    };
+    {token; closes=trialEnd; entries=passes.map<Pass,PassInfo>(func(x) = {
+      id=x.id; email=x.email; used=x.subject != null; expires=x.expires
+    })}
+  };
   func allowed(p : Principal) : Bool {
     not Principal.isAnonymous(p) and (businessOpen() or testing(p) or preview.any(func(x) = x == p))
   };
@@ -168,7 +225,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     epoch += 1
   };
   public query func is_live() : async Bool { enabled };
-  public shared ({caller}) func can_enter() : async Bool { allowed(caller) };
+  public shared ({caller}) func can_enter() : async Bool { sponsorAllowed(caller) };
 
   func valid(p : Profile) : Bool {
     let parts = Text.split(p.contact, #char '@');
@@ -198,10 +255,14 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   func admitted(caller : Principal) : async* Text {
     if (not allowed(caller)) throw Error.reject("Unavailable");
+    await* sponsorAdmission(caller)
+  };
+  func sponsorAdmission(caller : Principal) : async* Text {
+    if (not sponsorAllowed(caller)) throw Error.reject("Unavailable");
     let start = epoch;
     let #Ok(a) = await authority.read_member_admission(caller) else throw Error.reject("Admission required");
     let ?account = a.account else throw Error.reject("Account required");
-    if (start != epoch or not allowed(caller) or a.eligibility.subject != caller or
+    if (start != epoch or not sponsorAllowed(caller) or a.eligibility.subject != caller or
         a.eligibility.decision != #Eligible or account.status != #Active or
         not account.principals.any(func(p) = p == caller)) throw Error.reject("Access denied");
     account.id
@@ -270,9 +331,11 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
 
   public shared ({caller}) func portfolio(business : Text, key : Nat, revision : Nat, change : Change)
     : async { items : [Summary]; token : Text } {
-    let user = await* admitted(caller);
+    let user = await* sponsorAdmission(caller);
     let start = epoch;
     let ?initial = companies.find(func(c) = c.id == business) else throw Error.reject("Unavailable");
+    if (guest(caller) != null and (not initial.verified or initial.owner != user or change == #issue))
+      throw Error.reject("Private trial only");
     let ?access = project(initial,user) else throw Error.reject("Unavailable");
     if (access.role == "invited" or (change != #list and access.role == "viewer")) throw Error.reject("Unavailable");
     var token = "";
@@ -280,7 +343,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
       if (not initial.verified or domains.size() == 0) throw Error.reject("Verification and club directory required");
       let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
       let random = await ic.raw_rand();
-      if (random.size() != 32 or start != epoch or (await* admitted(caller)) != user or start != epoch)
+      if (random.size() != 32 or start != epoch or (await* sponsorAdmission(caller)) != user or start != epoch)
         throw Error.reject("Retry");
       for (byte in random.vals()) { token #= (if (byte < 10) "00" else if (byte < 100) "0" else "") # debug_show(byte) }
     };
@@ -406,8 +469,9 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   var filters : [(Text, Preferences)] = [];
   var sources : [(Text, Text)] = [];
   public shared ({caller}) func sponsor_preferences(id : Text, update : ?Preferences) : async Preferences {
-    let user = await* admitted(caller);
+    let user = await* sponsorAdmission(caller);
     let ?c = companies.find(func(x) = x.id == id and x.owner == user) else throw Error.reject("Unavailable");
+    if (guest(caller) != null and not c.verified) throw Error.reject("Verify first");
     let old : Preferences = switch (filters.find(func(pair) = pair.0 == c.id)) {
       case (?pair) pair.1;
       case null ({ budgetMinor=null; sport=""; region=""; objective=""; revision=0 })
@@ -433,7 +497,23 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     await* operate(caller, id, revision, action, "")
   };
   func operate(caller : Principal, id : Text, revision : Nat, action : Action, source : Text) : async* Workspace {
-    let user = await* admitted(caller);
+    let user = await* sponsorAdmission(caller);
+    let trial = guest(caller);
+    switch trial {
+      case (?pass) {
+        switch action {
+          case (#open) {};
+          case (#create(p) or #edit(p)) {
+            if (p.contact != pass.email) throw Error.reject("Use invited address")
+          };
+          case (#request_code or #verify(_)) {};
+          case _ throw Error.reject("Private trial only")
+        };
+        if (id != "" and not companies.any(func(c) = c.id == id and c.owner == user and c.profile.contact == pass.email))
+          throw Error.reject("Unavailable")
+      };
+      case null {}
+    };
     var notice = "";
     switch action {
       case (#open) {};
@@ -473,7 +553,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
               let generation = epoch;
               let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
               let bytes = Blob.toArray(await ic.raw_rand());
-              if (bytes.size() != 32 or (await* admitted(caller)) != user or generation != epoch or
+              if (bytes.size() != 32 or (await* sponsorAdmission(caller)) != user or generation != epoch or
                   Time.now() >= now + 60_000_000_000 or not mail.any(func(m) = m.id == id and m.at == now and waiting(m)))
                 throw Error.reject("Request expired");
               let ?current = companies.find(func(x) = x.id == id) else throw Error.reject("Unavailable");
@@ -488,7 +568,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
                 [{id;ticket;until=Time.now()+90_000_000_000;generation}]);
               let accepted = await* sendTicket(ticket);
               dispatches := dispatches.filter(func(d) = d.ticket != ticket);
-              if ((await* admitted(caller)) != user or generation != epoch) throw Error.reject("Refresh required");
+              if ((await* sponsorAdmission(caller)) != user or generation != epoch) throw Error.reject("Refresh required");
               notice := if (accepted) "Verification email accepted for delivery."
                 else "Delivery unconfirmed. Check your inbox and retry after five minutes."
             } else notice := "Verification requested. Allow a few minutes for delivery."
@@ -525,7 +605,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
         }
       }
     };
-    {account = user; businesses = companies.filterMap<Company, View>(func(c) = project(c,user)); notice}
+    {account = user; businesses = companies.filterMap<Company, View>(func(c) = if (trial != null and c.owner != user) null else project(c,user)); notice}
   };
 
   type Mail = {id:Text; at:Int; generation:Nat; pending:Bool};
