@@ -283,6 +283,8 @@ persistent actor class Main(governorInit : Principal) = this {
   var establishedVetkdRoute : ?{ #Direct; #Proxy : Principal };
   var vetkeys_cost_pilot : ?VetKeysCostMeter.Pilot;
   var vetkeys_cost_ledger : VetKeysCostMeter.Ledger;
+  var vetkeys_usage_first_day : ?Nat;
+  var vetkeys_usage_ledger : VetKeysCostMeter.Ledger;
   var privateMediaAuthorities : Map.Map<Text, { competition : ?Principal; revision : Nat; move_id : Text }>;
   // A legacy upgrade captures its existing environment key, so the operator
   // must attest it matches the original deployment BEFORE that first upgrade.
@@ -313,6 +315,40 @@ persistent actor class Main(governorInit : Principal) = this {
   func isDevCostPilotAuthority() : Bool {
     accountAdmissionEnabled and DevDmAuthorities.messagingFor(Principal.fromActor(this)) != null and
       accountAdmissionAuthority == ?DevDmAuthorities.identity()
+  };
+
+  func isVetKeysUsageAuthority() : Bool {
+    isDevCostPilotAuthority() or (
+      accountAdmissionEnabled and OpenCloudDmAuthorities.isProdPii(Principal.fromActor(this)) and
+      accountAdmissionAuthority == ?OpenCloudDmAuthorities.prodIdentity()
+    )
+  };
+
+  /// Opt in on each pinned shard before the first fully measured UTC day.
+  public shared ({ caller }) func enable_vetkeys_usage(first_day : Nat) : async { #Ok; #Err : Text } {
+    if (not isGovernor(caller) or not isVetKeysUsageAuthority()) return #Err("OpenCloud PII governor required");
+    switch (vetkeys_usage_first_day) {
+      case (?configured) {
+        if (configured == first_day) return #Ok;
+        return #Err("Meter start day is already set");
+      };
+      case null {};
+    };
+    let today = utcDay();
+    if (first_day <= today or first_day > today + 7) return #Err("Start day must be in the next seven UTC days");
+    vetkeys_usage_first_day := ?first_day;
+    #Ok
+  };
+
+  public shared ({ caller }) func read_vetkeys_usage(first_day : Nat, days : Nat) : async {
+    #Ok : { daily : [VetKeysCostMeter.Day] }; #Err : Text
+  } {
+    if (not isGovernor(caller) or not isVetKeysUsageAuthority()) return #Err("OpenCloud PII governor required");
+    let ?configured = vetkeys_usage_first_day else return #Err("Usage meter is disabled");
+    if (not VetKeysCostMeter.canReadUsage(configured, utcDay(), first_day, days)) {
+      return #Err("Range must cover complete, retained UTC days after meter activation");
+    };
+    #Ok({ daily = VetKeysCostMeter.range(vetkeys_usage_ledger, first_day, days) })
   };
 
   /// One club per measurement window, configured on both pinned DEV PII shards.
@@ -377,6 +413,13 @@ persistent actor class Main(governorInit : Principal) = this {
       case null null;
     };
     switch (measurement) { case (?entry) VetKeysCostMeter.record(vetkeys_cost_ledger, entry, false); case null {} };
+    let usage : ?VetKeysCostMeter.Label = switch (vetkeys_usage_first_day) {
+      case (?first_day) {
+        if (day >= first_day and isVetKeysUsageAuthority()) ?{ day; feature; attribution = #unresolved } else null
+      };
+      case null null;
+    };
+    switch (usage) { case (?entry) VetKeysCostMeter.record(vetkeys_usage_ledger, entry, false); case null {} };
     let bytes = switch (proxy) {
       case null await ManagementCanister.vetKdDeriveKey(input, context, key, transport);
       case (?p) await EngineVetKd.derive(p, input, context, key, transport)
@@ -389,6 +432,7 @@ persistent actor class Main(governorInit : Principal) = this {
       };
       case _ {};
     };
+    switch (usage) { case (?entry) VetKeysCostMeter.record(vetkeys_usage_ledger, entry, true); case null {} };
     bytes
   };
 

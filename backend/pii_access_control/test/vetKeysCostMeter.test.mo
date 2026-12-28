@@ -37,3 +37,10 @@ assert Meter.range(ledger, 100, 1)[0].counts == [];
 assert Meter.range(ledger, 162, 1)[0].counts == [
   { attribution = #club; feature = #direct_message; submitted = 1; confirmed = 0 }
 ];
+
+assert Meter.canReadUsage(100, 130, 100, 30);
+assert not Meter.canReadUsage(100, 130, 100, 31);
+assert not Meter.canReadUsage(100, 130, 99, 30);
+assert not Meter.canReadUsage(100, 130, 100, 0);
+assert Meter.canReadUsage(100, 161, 100, 1);
+assert not Meter.canReadUsage(100, 162, 100, 1);
