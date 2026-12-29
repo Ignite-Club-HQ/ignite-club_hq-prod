@@ -7,6 +7,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
  */
 
 const state = vi.hoisted(() => ({
+  options: vi.fn(),
   status: "signed-in" as string,
   getIdentityThrows: false,
   principal: "test-principal-aaaa",
@@ -39,6 +40,7 @@ const fakeIdentity = {
 
 vi.mock("@icp-sdk/auth/client", () => ({
   AuthClient: class {
+    constructor(options: unknown) { state.options(options); }
     getStatus() { return { state: state.status }; }
     isAuthenticated() { return state.status === "signed-in"; }
     async getIdentity() {
@@ -190,5 +192,23 @@ describe("adult account confirmation", () => {
     state.principal = "different-principal";
     await expect(auth.signInWithInternetIdentity("/invite/synthetic", "2026-12-21")).rejects.toThrow("session changed");
     expect(state.registerAccount).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Internet Identity provider selection", () => {
+  it.each(["apple","google","microsoft"] as const)("keeps the warmed origin and target for %s", async method => {
+    localStorage.clear();
+    state.status = "signed-out";
+    state.getIdentityThrows = false;
+    state.options.mockClear();
+    state.registerAccount.mockReset();
+    const auth = await fresh();
+    await auth.warmInternetIdentityAuthClient();
+    const first = state.options.mock.calls[0][0];
+    const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
+    expect(state.options.mock.lastCall?.[0]).toEqual({...first,openIdProvider:method});
+    await expect(attempt).resolves.toMatchObject({provider:"internet-identity"});
+    await auth.signInWithInternetIdentity("/auth");
+    expect(state.options.mock.lastCall?.[0]).toEqual(first);
   });
 });

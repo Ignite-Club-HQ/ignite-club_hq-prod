@@ -1,3 +1,4 @@
+import type { IiMethod } from "@/live/iiMethod";
 import { ExternalLink, Fingerprint, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
@@ -7,16 +8,13 @@ import { AuthBrand } from "@/components/AuthBrand";
 
 interface IcpSignInScreenProps {
   shellStyle: React.CSSProperties;
-  onContinue: () => void;
+  onContinue: (method?: IiMethod) => void;
   busy: boolean;
   preparing: boolean;
   native: boolean;
   online: boolean;
   error: string | null;
-  /** Switch to the email/Google sign-in screen (?auth=email). */
-  onUseEmail: () => void;
-  methodTabs?: React.ReactNode;
-  showEmailOption?: boolean;
+
 }
 
 // Android can request an external browser. iOS embedded browsers do not
@@ -32,7 +30,7 @@ export function externalChromeHref(): string | null {
   return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url.href)};end`;
 }
 
-export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, native, online, error, onUseEmail, methodTabs, showEmailOption = false }: IcpSignInScreenProps) {
+export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
   const embedded = !native && isLikelyInAppBrowser();
   const browserHref = embedded ? externalChromeHref() : null;
 
@@ -42,7 +40,17 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
         <div className="my-auto w-full max-w-sm py-2 text-center">
           <AuthBrand />
           <div className="mt-6">
-            <Button type="button" size="lg" className="h-12 w-full rounded-lg" onClick={onContinue} disabled={busy || preparing || !online} aria-busy={busy || preparing}>
+            <p className="mb-3 text-sm text-muted-foreground">Returning? Use a method linked to your existing Internet Identity.</p>
+            <div className="mb-3 grid gap-3">
+              {(["apple","google","microsoft"] as const).map(method => (
+                <Button key={method} type="button" variant="outline"
+                  className={method==="apple" ? "h-12 rounded-lg bg-black text-white hover:bg-neutral-800 hover:text-white" : "h-12 rounded-lg"}
+                  disabled={busy || preparing || !online} onClick={()=>onContinue(method)}>
+                  Continue with {{apple:"Apple",google:"Google",microsoft:"Microsoft"}[method]}
+                </Button>
+              ))}
+            </div>
+            <Button type="button" size="lg" className="h-12 w-full rounded-lg" onClick={()=>onContinue()} disabled={busy || preparing || !online} aria-busy={busy || preparing}>
               {(busy || preparing) ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Fingerprint className="h-5 w-5" aria-hidden="true" />}
               {busy ? "Signing you in…" : preparing ? "Getting sign-in ready…" : "Continue securely"}
             </Button>
@@ -53,16 +61,15 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
               </svg>
               Powered by Internet Identity
             </p>
-            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">No password required.</p>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">Use a passkey or another Internet Identity method with Continue securely.</p>
             <p className="mt-2 text-sm text-muted-foreground">New Ignite accounts are for adults aged 18 or older.</p>
           </div>
           {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
-          {showEmailOption && <div className="mt-5 border-t border-border pt-4">
-            <p className="mb-3 text-sm text-muted-foreground">Already using an email account?</p>
-            <Button type="button" variant="outline" className="h-12 w-full rounded-lg" onClick={onUseEmail} disabled={busy}>Sign in with email</Button>
-          </div>}
-          {!showEmailOption && methodTabs && <div className="mt-2">{methodTabs}</div>}
+          <details className="mt-4 text-sm text-muted-foreground">
+            <summary className="cursor-pointer py-2 font-medium text-primary">Link a method or recover access</summary>
+            Open <a href="https://id.ai/" target="_blank" rel="noopener noreferrer" className="underline">Internet Identity</a> to add a method to your original identity or recover it. A new identity won’t have your clubs.
+          </details>
           <footer className="mt-5 border-t border-border pt-4"><AuthLegalLinks /></footer>
           {embedded && (
             <aside className="mt-5 border-t border-border pt-4 text-left text-sm" aria-label="Browser sign-in guidance">

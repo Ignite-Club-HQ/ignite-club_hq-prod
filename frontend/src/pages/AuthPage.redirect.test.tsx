@@ -174,7 +174,7 @@ describe("AuthPage post-auth redirect", () => {
   it("invokes the existing provider from the click and allows retry after cancelled login", async () => {
     let resolveLogin: ((value: { error: { message: string } }) => void) | undefined;
     const provider = vi.fn(() => new Promise<{ error: { message: string } }>((resolve) => { resolveLogin = resolve; }));
-    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithGoogle: provider, signInReady: true, loading: false });
+    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/events?invite=club-token");
     renderAuthPage();
     fireEvent.click(screen.getByRole("button", { name: "Continue securely" }));
@@ -188,7 +188,7 @@ describe("AuthPage post-auth redirect", () => {
 
   it("moves a new Internet Identity user into profile setup and keeps the original invitation", async () => {
     const provider = vi.fn().mockResolvedValue({ error: new Error(ADULT_ACCOUNT_CONFIRMATION_REQUIRED) });
-    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithGoogle: provider, signInReady: true, loading: false });
+    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
     renderAuthPage();
     fireEvent.click(await screen.findByRole("button", { name: "Continue securely" }));
