@@ -1,3 +1,4 @@
+import type { IiMethod } from "@/live/iiMethod";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { Navigate, Link, useSearchParams } from "react-router-dom";
 import { AppSplash } from "@/components/AppSplash";
@@ -297,6 +298,7 @@ export default function AuthPage() {
     signIn,
     signUp,
     signInWithGoogle,
+    signInWithII,
     signInReady,
     resumingSignIn,
     signInProblem,
@@ -790,7 +792,7 @@ export default function AuthPage() {
     }
   };
 
-  const handleSecureSignIn = async () => {
+  const handleSecureSignIn = async (method?: IiMethod) => {
     if (authInFlightRef.current) return;
     authInFlightRef.current = true;
     setAuthError(null);
@@ -799,7 +801,8 @@ export default function AuthPage() {
     try {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
-      const { error } = await signInWithGoogle();
+      if (!signInWithII) throw Error("Internet Identity is unavailable.");
+      const { error } = await signInWithII(method);
       if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
         ? error.message
         : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
@@ -867,9 +870,6 @@ export default function AuthPage() {
         native={isNativePlatform}
         online={isOnline}
         error={error}
-        methodTabs={methodTabs}
-        showEmailOption={variant === "default"}
-        onUseEmail={() => changeMethod("supabase")}
       />
     );
   }
