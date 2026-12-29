@@ -140,7 +140,7 @@ export async function createNativeAuthClient(): Promise<InternetIdentityAuthClie
     async getIdentity() {
       return held && valid() ? held.identity : new AnonymousIdentity();
     },
-    async signIn() {
+    async signIn(options) {
       const key = Ed25519KeyIdentity.generate();
       const nonce = crypto.randomUUID();
       try {
@@ -148,7 +148,8 @@ export async function createNativeAuthClient(): Promise<InternetIdentityAuthClie
       } catch { /* storage full or blocked: live listener still works */ }
       const url =
         `${BRIDGE_ORIGIN}/native-sign-in.html#pk=${toHex(key.getPublicKey().toDer())}` +
-        `&n=${nonce}&cb=${encodeURIComponent(NATIVE_II_CALLBACK)}`;
+        `&n=${nonce}&cb=${encodeURIComponent(NATIVE_II_CALLBACK)}` +
+        (options?.iiMethod ? "&provider=" + encodeURIComponent(options.iiMethod) : "");
 
       waiting = true;
       const identity = await new Promise<Identity>((resolve, reject) => {
