@@ -13,11 +13,11 @@ describe("adaptive secure sign-in controls", () => {
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     expect(props.onUseEmail).not.toHaveBeenCalled();
   });
-  it("offers email explicitly on an unrecognised device", () => {
-    ua(chrome); render(<IcpSignInScreen {...props} showEmailOption />);
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with email" }));
-    expect(props.onUseEmail).toHaveBeenCalledTimes(1);
-    expect(props.onContinue).not.toHaveBeenCalled();
+  it.each(["Apple","Google","Microsoft"])("routes %s to II only", label => {
+    ua(chrome); render(<IcpSignInScreen {...props} />);
+    fireEvent.click(screen.getByRole("button", {name:"Continue with "+label}));
+    expect(props.onContinue).toHaveBeenCalledWith(label.toLowerCase());
+    expect(screen.queryByText("Sign in with email")).toBeNull();
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
