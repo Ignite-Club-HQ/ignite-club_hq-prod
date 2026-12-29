@@ -1,3 +1,4 @@
+import { processSetups } from "./onboarding.mjs";
 import postgres from "postgres";
 import { Actor, HttpAgent } from "@icp-sdk/core/agent";
 import { Ed25519KeyIdentity } from "@icp-sdk/core/identity";
@@ -169,6 +170,9 @@ export async function handle(req, get, claim = consume) {
       if (!status.production || !status.open) return reply(503);
       const offline = await refreshDestinations(actor, stripe, accounts);
       const failed = await worker.sweep();
+      // Opt in only after the canister and operator approvals are in place.
+      const approvals = get("IGNITE_CONNECT_ONBOARDING");
+      if (approvals && await processSetups(actor, stripe, accounts, approvals)) return reply(503);
       if (offline || failed.length) return reply(503);
     }
     return reply(204);
