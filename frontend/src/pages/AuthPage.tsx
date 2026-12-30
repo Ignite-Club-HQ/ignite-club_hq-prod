@@ -1,3 +1,4 @@
+import type { IiMethod } from "@/live/iiMethod";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { Navigate, Link, useSearchParams } from "react-router-dom";
 import { AppSplash } from "@/components/AppSplash";
@@ -792,7 +793,7 @@ export default function AuthPage() {
     }
   };
 
-  const handleSecureSignIn = async () => {
+  const handleSecureSignIn = async (method?: IiMethod) => {
     if (authInFlightRef.current) return;
     authInFlightRef.current = true;
     setAuthError(null);
@@ -802,7 +803,7 @@ export default function AuthPage() {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
       if (!signInWithII) throw Error("Internet Identity is unavailable.");
-      const { error } = await signInWithII();
+      const { error } = method ? await signInWithII(method) : await signInWithII();
       if (error?.name === "InternetIdentityBackNavigation") {
         clearSecureSignInStarted();
         return;

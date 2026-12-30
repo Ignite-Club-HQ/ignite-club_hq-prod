@@ -1,4 +1,5 @@
 import { setSignInCheckpoint } from "@/lib/signInCheckpoint";
+import {iiMethod, type IiMethod} from "./iiMethod";
 import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { markStage } from "@/lib/perfStages";
 import type { Identity } from "@icp-sdk/core/agent";
@@ -40,7 +41,7 @@ import { opencloudDerivationOrigin, opencloudEnvironment } from './opencloudEnvi
 export interface InternetIdentityAuthClient {
   isAuthenticated(): boolean;
   getIdentity(): Promise<Identity>;
-  signIn(options?: { returnTo?: string }): Promise<Identity>;
+  signIn(options?: { returnTo?: string; iiMethod?: IiMethod }): Promise<Identity>;
   signOut(options?: { returnTo?: string }): Promise<void>;
   dispose?(): void;
 }
@@ -178,7 +179,12 @@ function prefersRedirectSignIn(): boolean {
   return shouldUseRedirectSignIn(window.location.origin, navigator.userAgent, navigator.maxTouchPoints ?? 0);
 }
 
-async function createDefaultAuthClient(target: IcpTargetConfig): Promise<InternetIdentityAuthClient> {
+// Reuse the warmed SDK synchronously to preserve the popup gesture.
+const webClients = new WeakMap<InternetIdentityAuthClient, {
+  method?: IiMethod;
+  create: (method?: IiMethod) => InternetIdentityAuthClient;
+}>();
+async function createDefaultAuthClient(target: IcpTargetConfig, method?: IiMethod): Promise<InternetIdentityAuthClient> {
   // Phone app: built-in copy runs from a private origin, so sign in through
   // the canister-hosted bridge in the system browser (same account as web).
   const { Capacitor } = await import("@capacitor/core");
@@ -189,16 +195,21 @@ async function createDefaultAuthClient(target: IcpTargetConfig): Promise<Interne
   const provider = resolveInternetIdentityProvider(target);
   const derivationOrigin = resolveDerivationOrigin();
   const { AuthClient } = await import("@icp-sdk/auth/client");
-  return new AuthClient({
-    ...(provider ? { identityProvider: provider } : {}),
-    ...(derivationOrigin ? { derivationOrigin } : {}),
-    agentOptions: {
-      host: target.host,
-    },
-    transport: prefersRedirectSignIn() ? "redirect" : "window",
-  }) as unknown as InternetIdentityAuthClient;
+  function create(selected?: IiMethod): InternetIdentityAuthClient {
+    const client = new AuthClient({
+      ...(selected ? { openIdProvider: selected } : {}),
+      ...(provider ? { identityProvider: provider } : {}),
+      ...(derivationOrigin ? { derivationOrigin } : {}),
+      agentOptions: { host: target.host },
+      transport: prefersRedirectSignIn() ? "redirect" : "window",
+    }) as unknown as InternetIdentityAuthClient;
+    webClients.set(client,{method:selected,create});
+    return client;
+  }
+  return create(method);
 }
 
+const methodKey = "ignite_ii_pending_provider";
 function readRedirectPending(): boolean {
   try {
     const raw = sessionStorage.getItem(II_REDIRECT_PENDING_KEY);
@@ -210,7 +221,7 @@ function readRedirectPending(): boolean {
 }
 
 function clearRedirectPending(): void {
-  try { sessionStorage.removeItem(II_REDIRECT_PENDING_KEY); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(II_REDIRECT_PENDING_KEY); sessionStorage.removeItem(methodKey); } catch { /* ignore */ }
 }
 
 /**
@@ -234,12 +245,14 @@ export function isInternetIdentityRedirectReturn(): boolean {
 export async function completeInternetIdentityRedirect(): Promise<void> {
   if (!isInternetIdentityRedirectReturn()) return;
   setSignInCheckpoint("callback");
+  let method: IiMethod | undefined;
+  try { method = iiMethod(sessionStorage.getItem(methodKey)); } catch { /* storage blocked */ }
   // Cleared first so a failure can never loop the member back to II.
   clearRedirectPending();
   try {
     const target = getActiveIcpTarget();
     activeClient?.dispose?.();
-    activeClient = await createDefaultAuthClient(target);
+    activeClient = await createDefaultAuthClient(target, method);
     activeTarget = target;
     // Same call shape as the first leg, so the library replays its journal
     // (the real return address was saved on that leg).
@@ -250,16 +263,16 @@ export async function completeInternetIdentityRedirect(): Promise<void> {
   }
 }
 
-async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string): Promise<never> {
+async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string, method?: IiMethod): Promise<never> {
   // The return address must exactly match the allow-list entry, and the
   // library takes it from the page address when the client is built.
   if (window.location.pathname !== II_REDIRECT_CALLBACK_PATH) {
     window.history.replaceState(window.history.state, "", `${II_REDIRECT_CALLBACK_PATH}${window.location.search}`);
   }
   activeClient?.dispose?.();
-  activeClient = await createDefaultAuthClient(target);
+  activeClient = await createDefaultAuthClient(target, method);
   activeTarget = target;
-  try { sessionStorage.setItem(II_REDIRECT_PENDING_KEY, String(Date.now())); } catch { /* ignore */ }
+  try { sessionStorage.setItem(methodKey, method ?? ""); sessionStorage.setItem(II_REDIRECT_PENDING_KEY, String(Date.now())); } catch { /* ignore */ }
   const client = activeClient;
   // The outbound SDK call can remain pending forever. Back can restore this
   // exact JS heap, so listen before calling it, not after awaiting it.
@@ -435,8 +448,9 @@ function getWarmedAuthClient(): { client: InternetIdentityAuthClient; target: Ic
 async function signInWithStoredSessionRecovery(
   client: InternetIdentityAuthClient,
   returnTo?: string,
+  nativeMethod?: IiMethod,
 ): Promise<Identity> {
-  const signInPromise = client.signIn(returnTo ? { returnTo } : undefined);
+  const signInPromise = client.signIn(nativeMethod ? {returnTo, iiMethod:nativeMethod} : returnTo ? { returnTo } : undefined);
 
   const recoveredFromStoredSession = (async (): Promise<Identity | null> => {
     if (typeof document === "undefined") return null;
@@ -576,20 +590,30 @@ async function provisionWithRevokedDevRecovery(
   }
 }
 
-export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string): Promise<InternetIdentitySession> {
+export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string, method?: IiMethod): Promise<InternetIdentitySession> {
   setSignInCheckpoint("start");
   // An explicit tap always re-arms the silent resume path.
   signOutRequested = false;
-  const { client, target } = getWarmedAuthClient() ?? (await getAuthClient());
+  const warmed = getWarmedAuthClient() ?? (await getAuthClient());
+  const {target} = warmed;
+  let client = warmed.client;
+  if (method !== iiMethod(method)) throw Error("Invalid Internet Identity provider");
+  if (method && client.isAuthenticated()) throw Error("Sign out before changing sign-in methods.");
   if (acceptedRelease !== undefined && !client.isAuthenticated()) {
     throw new Error("Your Internet Identity session ended. Sign in again before confirming your age.");
   }
   if (!client.isAuthenticated() && prefersRedirectSignIn()) {
-    await startRedirectSignIn(target, returnTo);
+    await startRedirectSignIn(target, returnTo, method);
+  }
+  const web = webClients.get(client);
+  if (!client.isAuthenticated() && web && web.method !== method) {
+    const next = web.create(method);
+    client.dispose?.();
+    activeClient = client = next;
   }
   const identity = client.isAuthenticated()
     ? await client.getIdentity()
-    : await signInWithStoredSessionRecovery(client, returnTo);
+    : await signInWithStoredSessionRecovery(client, returnTo, web ? undefined : method);
   const principal = identity.getPrincipal();
   if (principal.isAnonymous() || principal.toText() === "2vxsx-fae") {
     throw new Error("Internet Identity returned an anonymous principal.");
