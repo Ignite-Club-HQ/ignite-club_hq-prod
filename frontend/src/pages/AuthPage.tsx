@@ -805,9 +805,9 @@ export default function AuthPage() {
       const { error } = await signInWithII(method);
       if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
         ? error.message
-        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue securely"));
+        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue"));
     } catch (error) {
-      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue securely"));
+      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue"));
     } finally {
       authInFlightRef.current = false;
       setGoogleLoading(false);
