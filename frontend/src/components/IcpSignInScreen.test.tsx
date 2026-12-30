@@ -16,7 +16,7 @@ describe("adaptive secure sign-in controls", () => {
   it("shows the chooser, non-interactive logos and collapsed help", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
     expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.getByText(/On id.ai, use your passkey/)).toBeInTheDocument();
+    expect(screen.getByText("Show all options").closest("details")).not.toHaveAttribute("open");
     const help = screen.getByText("Trouble signing in?");
     expect(help.closest("details")).not.toHaveAttribute("open");
     fireEvent.click(help);

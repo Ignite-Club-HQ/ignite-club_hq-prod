@@ -91,8 +91,6 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
               )}
             </Button>
             <SignInMethods />
-            <p className="mt-3 text-sm text-muted-foreground">On id.ai, use your passkey or tap <strong>Show all options</strong> to see more ways to sign in.</p>
-            <p className="mt-2 text-xs text-muted-foreground">Returning? Use the same method you used to join.</p>
             <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               {/* Official id.ai symbol, inline for native and canister hosting. */}
               <svg aria-hidden="true" viewBox="0 0 46 46" className="h-7 w-7 shrink-0" fill="currentColor">

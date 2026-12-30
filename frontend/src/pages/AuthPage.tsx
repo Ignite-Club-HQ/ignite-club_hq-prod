@@ -485,7 +485,7 @@ export default function AuthPage() {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
-      signInScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      if (signInScrollRef.current) signInScrollRef.current.scrollTop = 0;
     };
 
     const frameId = window.requestAnimationFrame(() => {
@@ -517,7 +517,7 @@ export default function AuthPage() {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
-      signInScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      if (signInScrollRef.current) signInScrollRef.current.scrollTop = 0;
     };
 
     const frameId = window.requestAnimationFrame(() => {
