@@ -1,3 +1,4 @@
+import { signInCheckpoint } from "@/lib/signInCheckpoint";
 import type { IiMethod } from "@/live/iiMethod";
 import { ExternalLink, ArrowRight, Fingerprint, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,6 +8,7 @@ import { AuthLegalLinks } from "@/components/AuthLegalLinks";
 import { AuthBrand } from "@/components/AuthBrand";
 
 interface IcpSignInScreenProps {
+  onExistingEmail?: () => void;
   shellStyle: React.CSSProperties;
   onContinue: (method?: IiMethod) => void;
   busy: boolean;
@@ -35,7 +37,7 @@ function SignInMethods({ onContinue, disabled }: {
 }) {
   return (
     <>
-      <p className="mt-2 text-center text-sm text-muted-foreground">Use a passkey or another sign-in method</p>
+      <p className="mt-2 text-center text-sm text-muted-foreground">For a passkey, tap Continue and follow the prompts on id.ai.</p>
       <div className="my-4 flex items-center gap-3 text-sm font-medium text-foreground">
         <span className="h-px flex-1 bg-border" />Or continue with<span className="h-px flex-1 bg-border" />
       </div>
@@ -91,7 +93,8 @@ function SignInMethods({ onContinue, disabled }: {
   );
 }
 
-export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
+export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
+  const checkpoint = signInCheckpoint();
   const embedded = !native && isLikelyInAppBrowser();
   const browserHref = embedded ? externalChromeHref() : null;
 
@@ -124,7 +127,21 @@ export function IcpSignInScreen({ shellStyle, onContinue, busy, preparing, nativ
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
-            Open <a href="https://id.ai/" target="_blank" rel="noopener noreferrer" className="underline">Internet Identity</a> to add a method to your original identity or recover it. A new identity won’t have your clubs.
+            <div className="space-y-3 rounded-xl border p-4 text-left leading-relaxed">
+              <p className="font-semibold text-foreground">Already have an Ignite account?</p>
+              <p>On id.ai, check the name shown. Choose <strong>Sign in with passkey</strong> or use <strong>Show all options</strong> if it’s hidden.</p>
+              <p>No matching passkey? Try the device and password manager you originally used. On Android, check the Google account selected in Google Password Manager.</p>
+              <p>Keep your saved passkey. Creating a new identity won’t restore your clubs. Only use a provider already linked to your identity.</p>
+              <p>Open <a href="https://id.ai/" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">Internet Identity</a> to recover your original identity or add this device. Then return here and tap Continue.</p>
+              {onExistingEmail && (
+                <div className="border-t pt-3">
+                  <p>Originally joined with an Ignite email account? Its sign-in is separate from Internet Identity.</p>
+                  <Button type="button" variant="outline" className="mt-2 min-h-11 w-full text-foreground"
+                    disabled={busy || preparing || !online} onClick={onExistingEmail}>Use existing email account</Button>
+                </div>
+              )}
+              {checkpoint && <p className="border-t pt-3 text-xs">Last sign-in step on this tab: {checkpoint}</p>}
+            </div>
           </details>
           {embedded && (
             <aside className="mt-5 border-t border-border pt-4 text-left text-sm" aria-label="Browser sign-in guidance">

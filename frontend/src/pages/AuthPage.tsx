@@ -869,6 +869,11 @@ export default function AuthPage() {
       <IcpSignInScreen
         shellStyle={authShellStyle}
         onContinue={handleSecureSignIn}
+        onExistingEmail={canSwitchMethod && !entryIntent && emailSignupBlocked && !user
+          ? () => {
+              setAuthMode("signin");
+              changeMethod("supabase");
+            } : undefined}
         busy={googleLoading || !!resumingSignIn}
         preparing={iiPreparing}
         native={isNativePlatform}

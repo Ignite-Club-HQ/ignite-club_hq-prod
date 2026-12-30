@@ -17,6 +17,11 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 
 const useAuthMock = vi.fn();
+const requiresInvite = vi.hoisted(() => vi.fn(() => false));
+vi.mock("@/lib/emailSignupPolicy", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/emailSignupPolicy")>(),
+  emailSignupRequiresInvite: requiresInvite,
+}));
 vi.mock("@/live/authBackendMode", () => ({
   isIcpAuthAvailable: () => true,
   isAuthChoiceOverrideOrigin: () => true,
@@ -81,6 +86,7 @@ function renderAuthPage() {
 
 beforeEach(() => {
   sessionStorage.clear();
+  requiresInvite.mockReturnValue(false);
   useAuthMock.mockReset();
   useAuthMock.mockReturnValue({
     user: authedUser,
@@ -169,6 +175,23 @@ describe("AuthPage post-auth redirect", () => {
     });
     renderAuthPage();
     await waitFor(() => expect(screen.getByText("complete-profile-page")).toBeInTheDocument());
+  });
+
+  it("keeps legacy recovery out of an unrestricted signup flow", () => {
+    useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
+    renderAuthPage();
+    fireEvent.click(screen.getByText("Trouble signing in?"));
+    expect(screen.queryByText("Use existing email account")).toBeNull();
+  });
+
+  it("opens existing-account login without enabling public email signup", async () => {
+    requiresInvite.mockReturnValue(true);
+    useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
+    renderAuthPage();
+    fireEvent.click(screen.getByText("Trouble signing in?"));
+    fireEvent.click(screen.getByRole("button", { name: "Use existing email account" }));
+    await screen.findByRole("button", { name: "Sign In" });
+    expect(screen.queryByText("Sign up here")).toBeNull();
   });
 
   it("silently unlocks every sign-in option after Android Back", async () => {
