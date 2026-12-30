@@ -202,8 +202,9 @@ export default function AuthPage() {
 
   // `?mode=signup` / `?mode=signin` decides the visible tab; default Sign In.
   const modeParam = searchParams.get("mode");
+  const existingEmailOnly = !entryIntent && (selectedMethod ?? readPendingAuthMethod()) === "supabase";
   const defaultView: "signin" | "signup" =
-    modeParam === "signup" || modeParam === "signin"
+    existingEmailOnly ? "signin" : modeParam === "signup" || modeParam === "signin"
       ? modeParam
       : authIntent.mode ?? "signin";
   const [authMode, setAuthMode] = useState<"signin" | "signup">(defaultView);
@@ -869,7 +870,7 @@ export default function AuthPage() {
       <IcpSignInScreen
         shellStyle={authShellStyle}
         onContinue={handleSecureSignIn}
-        onExistingEmail={canSwitchMethod && !entryIntent && emailSignupBlocked && !user
+        onExistingEmail={canSwitchMethod && !entryIntent && !user
           ? () => {
               setAuthMode("signin");
               changeMethod("supabase");
@@ -1108,7 +1109,7 @@ export default function AuthPage() {
                   )}
 
                   {/* Sign up link */}
-                  {!emailSignupBlocked && !inviteAuthContext && !isSignInKeyboardOpen && (
+                  {!existingEmailOnly && !emailSignupBlocked && !inviteAuthContext && !isSignInKeyboardOpen && (
                     <div className="text-center text-sm text-muted-foreground pt-2">
                       Don't have an account?{" "}
                       <Button variant="ghost"

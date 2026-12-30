@@ -1,6 +1,6 @@
 import { signInCheckpoint } from "@/lib/signInCheckpoint";
 import type { IiMethod } from "@/live/iiMethod";
-import { ExternalLink, ArrowRight, Fingerprint, Loader2 } from "lucide-react";
+import { ExternalLink, ArrowRight, Fingerprint, Loader2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
 import { readRedirectParam, safeSessionGet } from "@/lib/authRedirectStorage";
@@ -125,6 +125,12 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
           </div>
           {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Continue")}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
+          {onExistingEmail && (
+            <Button type="button" variant="outline" className="mt-5 min-h-12 w-full text-foreground"
+              disabled={busy || !online} onClick={onExistingEmail}>
+              <Mail aria-hidden="true" className="mr-2 h-5 w-5" />Sign in with email
+            </Button>
+          )}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
             <div className="space-y-3 rounded-xl border p-4 text-left leading-relaxed">
@@ -133,13 +139,6 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
               <p>No matching passkey? Try the device and password manager you originally used. On Android, check the Google account selected in Google Password Manager.</p>
               <p>Keep your saved passkey. Creating a new identity won’t restore your clubs. Only use a provider already linked to your identity.</p>
               <p>Open <a href="https://id.ai/" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">Internet Identity</a> to recover your original identity or add this device. Then return here and tap Continue.</p>
-              {onExistingEmail && (
-                <div className="border-t pt-3">
-                  <p>Originally joined with an Ignite email account? Its sign-in is separate from Internet Identity.</p>
-                  <Button type="button" variant="outline" className="mt-2 min-h-11 w-full text-foreground"
-                    disabled={busy || preparing || !online} onClick={onExistingEmail}>Use existing email account</Button>
-                </div>
-              )}
               {checkpoint && <p className="border-t pt-3 text-xs">Last sign-in step on this tab: {checkpoint}</p>}
             </div>
           </details>

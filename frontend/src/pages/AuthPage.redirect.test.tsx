@@ -177,19 +177,11 @@ describe("AuthPage post-auth redirect", () => {
     await waitFor(() => expect(screen.getByText("complete-profile-page")).toBeInTheDocument());
   });
 
-  it("keeps legacy recovery out of an unrestricted signup flow", () => {
+  it.each([true, false])("opens existing email sign-in directly with invite requirement %s", async (required) => {
+    requiresInvite.mockReturnValue(required);
     useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
     renderAuthPage();
-    fireEvent.click(screen.getByText("Trouble signing in?"));
-    expect(screen.queryByText("Use existing email account")).toBeNull();
-  });
-
-  it("opens existing-account login without enabling public email signup", async () => {
-    requiresInvite.mockReturnValue(true);
-    useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
-    renderAuthPage();
-    fireEvent.click(screen.getByText("Trouble signing in?"));
-    fireEvent.click(screen.getByRole("button", { name: "Use existing email account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with email" }));
     await screen.findByRole("button", { name: "Sign In" });
     expect(screen.queryByText("Sign up here")).toBeNull();
   });

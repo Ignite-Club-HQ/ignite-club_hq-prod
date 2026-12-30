@@ -22,11 +22,11 @@ describe("adaptive secure sign-in controls", () => {
     fireEvent.click(help);
     expect(screen.getByRole("link", { name: "Internet Identity" })).toHaveAttribute("href", "https://id.ai/");
   });
-  it("offers existing email access only inside eligible recovery help", () => {
+  it("offers existing email outside collapsed help", () => {
     const recover = vi.fn();
     render(<IcpSignInScreen {...props} onExistingEmail={recover} />);
-    fireEvent.click(screen.getByText("Trouble signing in?"));
-    fireEvent.click(screen.getByRole("button", {name: "Use existing email account"}));
+    expect(screen.getByRole("button", { name: "Sign in with email" }).closest("details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name: "Sign in with email"}));
     expect(recover).toHaveBeenCalledOnce();
     expect(props.onContinue).not.toHaveBeenCalled();
   });
@@ -37,7 +37,7 @@ describe("adaptive secure sign-in controls", () => {
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
-    expect(screen.queryByRole("button", { name: "Use existing email account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sign in with email" })).toBeNull();
   });
   it.each([{ busy: true }, { preparing: true }, { online: false }])("does not start authentication while unavailable: %j", state => {
     ua(chrome); render(<IcpSignInScreen {...props} {...state} />);
