@@ -8,6 +8,8 @@ import { AuthLegalLinks } from "@/components/AuthLegalLinks";
 import { AuthBrand } from "@/components/AuthBrand";
 
 interface IcpSignInScreenProps {
+  onGoogleWindow?: () => void;
+  onRestart?: () => void;
   onExistingEmail?: () => void;
   shellStyle: React.CSSProperties;
   onContinue: (method?: IiMethod) => void;
@@ -93,7 +95,7 @@ function SignInMethods({ onContinue, disabled }: {
   );
 }
 
-export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
+export function IcpSignInScreen({ onGoogleWindow, onRestart, onExistingEmail, shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
   const checkpoint = signInCheckpoint();
   const embedded = !native && isLikelyInAppBrowser();
   const browserHref = embedded ? externalChromeHref() : null;
@@ -131,9 +133,22 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
               <Mail aria-hidden="true" className="mr-2 h-5 w-5" />Sign in with email
             </Button>
           )}
+          {onRestart && (
+            <div className="mt-4 text-sm" role="status">
+              <p>Finish signing in with Google in the other tab. If it’s stuck, close that tab first.</p>
+              <Button type="button" variant="link" onClick={onRestart}>Restart sign-in</Button>
+            </div>
+          )}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
             <div className="space-y-3 rounded-xl border p-4 text-left leading-relaxed">
+              {onGoogleWindow && !native && !embedded && /Android/i.test(navigator.userAgent) && (
+                <div>
+                  <p>Seeing “Unable to connect” after choosing Google? Try your linked Google account in a separate tab through Internet Identity.</p>
+                  <Button type="button" variant="outline" className="mt-2 min-h-12 w-full whitespace-normal text-foreground"
+                    disabled={busy || preparing || !online} onClick={onGoogleWindow}>Try Google in a new tab</Button>
+                </div>
+              )}
               <p className="font-semibold text-foreground">Already have an Ignite account?</p>
               <p>On id.ai, check the name shown. Choose <strong>Sign in with passkey</strong> or use <strong>Show all options</strong> if it’s hidden.</p>
               <p>No matching passkey? Try the device and password manager you originally used. On Android, check the Google account selected in Google Password Manager.</p>

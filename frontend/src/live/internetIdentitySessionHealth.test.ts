@@ -245,3 +245,25 @@ it("releases an abandoned Android redirect on cached Back and allows a different
     sessionStorage.clear();
   }
 });
+
+it("uses a window only for explicit Android Google recovery with the same II configuration", async () => {
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL("https://igniteclubhq.app/auth") }));
+  vi.stubGlobal("navigator", { userAgent: "Android Chrome" });
+  state.status = "signed-out";
+  state.options.mockClear();
+  state.redirect.mockReset();
+  localStorage.clear();
+  try {
+    const auth = await fresh();
+    await auth.warmInternetIdentityAuthClient();
+    const first = state.options.mock.calls[0][0];
+    expect(first.transport).toBe("redirect");
+    await expect(auth.signInWithInternetIdentity("/auth", undefined, "apple", true)).rejects.toThrow("unavailable");
+    const attempt = auth.signInWithInternetIdentity("/auth", undefined, "google", true);
+    expect(state.options.mock.lastCall?.[0]).toEqual({ ...first, openIdProvider: "google", transport: "window" });
+    await expect(attempt).resolves.toMatchObject({ provider: "internet-identity" });
+    expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

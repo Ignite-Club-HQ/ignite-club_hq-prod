@@ -62,3 +62,19 @@ describe("adaptive secure sign-in controls", () => {
     expect(href).toContain("next=%2Finvite%2Ftoken%3Fjoin%3D1%23club");
   });
 });
+
+it("offers Android web recovery and lets a waiting member restart", () => {
+  ua(chrome);
+  const retry = vi.fn();
+  const restart = vi.fn();
+  const view = render(<IcpSignInScreen {...props} onGoogleWindow={retry} />);
+  fireEvent.click(screen.getByText("Trouble signing in?"));
+  fireEvent.click(screen.getByText("Try Google in a new tab"));
+  expect(retry).toHaveBeenCalledOnce();
+  view.rerender(<IcpSignInScreen {...props} busy onGoogleWindow={retry} onRestart={restart} />);
+  expect(screen.getByText("Try Google in a new tab")).toBeDisabled();
+  fireEvent.click(screen.getByText("Restart sign-in"));
+  expect(restart).toHaveBeenCalledOnce();
+  view.rerender(<IcpSignInScreen {...props} native onGoogleWindow={retry} />);
+  expect(screen.queryByText("Try Google in a new tab")).toBeNull();
+});

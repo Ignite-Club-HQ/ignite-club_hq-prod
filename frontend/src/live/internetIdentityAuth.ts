@@ -182,7 +182,7 @@ function prefersRedirectSignIn(): boolean {
 // Reuse the warmed SDK synchronously to preserve the popup gesture.
 const webClients = new WeakMap<InternetIdentityAuthClient, {
   method?: IiMethod;
-  create: (method?: IiMethod) => InternetIdentityAuthClient;
+  create: (method?: IiMethod, googleWindow?: boolean) => InternetIdentityAuthClient;
 }>();
 async function createDefaultAuthClient(target: IcpTargetConfig, method?: IiMethod): Promise<InternetIdentityAuthClient> {
   // Phone app: built-in copy runs from a private origin, so sign in through
@@ -195,13 +195,13 @@ async function createDefaultAuthClient(target: IcpTargetConfig, method?: IiMetho
   const provider = resolveInternetIdentityProvider(target);
   const derivationOrigin = resolveDerivationOrigin();
   const { AuthClient } = await import("@icp-sdk/auth/client");
-  function create(selected?: IiMethod): InternetIdentityAuthClient {
+  function create(selected?: IiMethod, googleWindow = false): InternetIdentityAuthClient {
     const client = new AuthClient({
       ...(selected ? { openIdProvider: selected } : {}),
       ...(provider ? { identityProvider: provider } : {}),
       ...(derivationOrigin ? { derivationOrigin } : {}),
       agentOptions: { host: target.host },
-      transport: prefersRedirectSignIn() ? "redirect" : "window",
+      transport: !googleWindow && prefersRedirectSignIn() ? "redirect" : "window",
     }) as unknown as InternetIdentityAuthClient;
     webClients.set(client,{method:selected,create});
     return client;
@@ -590,7 +590,7 @@ async function provisionWithRevokedDevRecovery(
   }
 }
 
-export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string, method?: IiMethod): Promise<InternetIdentitySession> {
+export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string, method?: IiMethod, googleWindow = false): Promise<InternetIdentitySession> {
   setSignInCheckpoint("start");
   // An explicit tap always re-arms the silent resume path.
   signOutRequested = false;
@@ -602,12 +602,16 @@ export async function signInWithInternetIdentity(returnTo?: string, acceptedRele
   if (acceptedRelease !== undefined && !client.isAuthenticated()) {
     throw new Error("Your Internet Identity session ended. Sign in again before confirming your age.");
   }
-  if (!client.isAuthenticated() && prefersRedirectSignIn()) {
+  const web = webClients.get(client);
+  // Only an explicit Android web retry may bypass the same-tab redirect.
+  if (googleWindow && (!web || method !== "google" || !/Android/i.test(navigator.userAgent))) {
+    throw new Error("Google window recovery is unavailable on this device.");
+  }
+  if (!client.isAuthenticated() && !googleWindow && prefersRedirectSignIn()) {
     await startRedirectSignIn(target, returnTo, method);
   }
-  const web = webClients.get(client);
-  if (!client.isAuthenticated() && web && web.method !== method) {
-    const next = web.create(method);
+  if (!client.isAuthenticated() && web && (googleWindow || web.method !== method)) {
+    const next = web.create(method, googleWindow);
     client.dispose?.();
     activeClient = client = next;
   }
