@@ -25,8 +25,8 @@ describe("adaptive secure sign-in controls", () => {
   it("offers existing email outside collapsed help", () => {
     const recover = vi.fn();
     render(<IcpSignInScreen {...props} onExistingEmail={recover} />);
-    expect(screen.getByRole("button", { name: "Sign in with email" }).closest("details")).toBeNull();
-    fireEvent.click(screen.getByRole("button", {name: "Sign in with email"}));
+    expect(screen.getByRole("button", { name: "Use a different sign-in method" }).closest("details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name: "Use a different sign-in method"}));
     expect(recover).toHaveBeenCalledOnce();
     expect(props.onContinue).not.toHaveBeenCalled();
   });
@@ -37,7 +37,7 @@ describe("adaptive secure sign-in controls", () => {
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
-    expect(screen.queryByRole("button", { name: "Sign in with email" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use a different sign-in method" })).toBeNull();
   });
   it.each([{ busy: true }, { preparing: true }, { online: false }])("does not start authentication while unavailable: %j", state => {
     ua(chrome); render(<IcpSignInScreen {...props} {...state} />);

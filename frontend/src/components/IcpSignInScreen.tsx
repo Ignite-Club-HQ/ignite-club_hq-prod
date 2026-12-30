@@ -1,5 +1,5 @@
 import { signInCheckpoint } from "@/lib/signInCheckpoint";
-import { ExternalLink, ArrowRight, Fingerprint, KeyRound, Loader2, Mail } from "lucide-react";
+import { ExternalLink, ArrowRight, Fingerprint, KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
 import { readRedirectParam, safeSessionGet } from "@/lib/authRedirectStorage";
@@ -101,12 +101,6 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
           </div>
           {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Continue")}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
-          {onExistingEmail && (
-            <Button type="button" variant="outline" className="mt-5 min-h-12 w-full text-foreground"
-              disabled={busy || !online} onClick={onExistingEmail}>
-              <Mail aria-hidden="true" className="mr-2 h-5 w-5" />Sign in with email
-            </Button>
-          )}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
             <div className="space-y-3 rounded-xl border p-4 text-left leading-relaxed">
@@ -128,6 +122,12 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
         </div>
         <footer className="mt-6 shrink-0 text-center text-xs text-muted-foreground">
           <p className="mb-3">You must be 18 or older to create an account.</p>
+          {onExistingEmail && (
+            <Button type="button" variant="link" className="min-h-11 text-xs text-muted-foreground"
+              disabled={busy || !online} onClick={onExistingEmail}>
+              Use a different sign-in method
+            </Button>
+          )}
           <AuthLegalLinks />
         </footer>
       </div>

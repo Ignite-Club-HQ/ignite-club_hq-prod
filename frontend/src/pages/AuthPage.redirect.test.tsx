@@ -181,7 +181,7 @@ describe("AuthPage post-auth redirect", () => {
     requiresInvite.mockReturnValue(required);
     useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with email" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
     await screen.findByRole("button", { name: "Sign In" });
     expect(screen.queryByText("Sign up here")).toBeNull();
   });
