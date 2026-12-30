@@ -171,6 +171,18 @@ describe("AuthPage post-auth redirect", () => {
     await waitFor(() => expect(screen.getByText("complete-profile-page")).toBeInTheDocument());
   });
 
+  it("silently unlocks every sign-in option after Android Back", async () => {
+    const provider = vi.fn().mockResolvedValue({ error: { name: "InternetIdentityBackNavigation" } });
+    useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
+    renderAuthPage();
+    fireEvent.click(screen.getByRole("button", { name: "Apple" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Google" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Microsoft" })).toBeEnabled());
+    expect(provider).toHaveBeenNthCalledWith(2, "google");
+  });
+
   it("invokes the existing provider from the click and allows retry after cancelled login", async () => {
     let resolveLogin: ((value: { error: { message: string } }) => void) | undefined;
     const provider = vi.fn(() => new Promise<{ error: { message: string } }>((resolve) => { resolveLogin = resolve; }));
