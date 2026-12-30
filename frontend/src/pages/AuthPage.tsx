@@ -1,4 +1,3 @@
-import type { IiMethod } from "@/live/iiMethod";
 import { useState, useEffect, useRef, Suspense } from "react";
 import { Navigate, Link, useSearchParams } from "react-router-dom";
 import { AppSplash } from "@/components/AppSplash";
@@ -171,7 +170,6 @@ export default function AuthPage() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [waitingForWindow, setWaitingForWindow] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [biometricsAvailable, setBiometricsAvailable] = useState(false);
@@ -794,7 +792,7 @@ export default function AuthPage() {
     }
   };
 
-  const handleSecureSignIn = async (method?: IiMethod, googleWindow = false) => {
+  const handleSecureSignIn = async () => {
     if (authInFlightRef.current) return;
     authInFlightRef.current = true;
     setAuthError(null);
@@ -804,8 +802,7 @@ export default function AuthPage() {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
       if (!signInWithII) throw Error("Internet Identity is unavailable.");
-      setWaitingForWindow(googleWindow);
-      const { error } = googleWindow ? await signInWithII("google", true) : await signInWithII(method);
+      const { error } = await signInWithII();
       if (error?.name === "InternetIdentityBackNavigation") {
         clearSecureSignInStarted();
         return;
@@ -817,7 +814,6 @@ export default function AuthPage() {
       setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue"));
     } finally {
       authInFlightRef.current = false;
-      setWaitingForWindow(false);
       setGoogleLoading(false);
     }
   };
@@ -873,11 +869,6 @@ export default function AuthPage() {
       <IcpSignInScreen
         shellStyle={authShellStyle}
         onContinue={handleSecureSignIn}
-        onGoogleWindow={() => handleSecureSignIn("google", true)}
-        onRestart={waitingForWindow ? () => {
-          clearSecureSignInStarted();
-          window.location.reload();
-        } : undefined}
         onExistingEmail={canSwitchMethod && !entryIntent && !user
           ? () => {
               setAuthMode("signin");

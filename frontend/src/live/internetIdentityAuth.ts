@@ -1,5 +1,4 @@
 import { setSignInCheckpoint } from "@/lib/signInCheckpoint";
-import {iiMethod, type IiMethod} from "./iiMethod";
 import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { markStage } from "@/lib/perfStages";
 import type { Identity } from "@icp-sdk/core/agent";
@@ -41,7 +40,7 @@ import { opencloudDerivationOrigin, opencloudEnvironment } from './opencloudEnvi
 export interface InternetIdentityAuthClient {
   isAuthenticated(): boolean;
   getIdentity(): Promise<Identity>;
-  signIn(options?: { returnTo?: string; iiMethod?: IiMethod }): Promise<Identity>;
+  signIn(options?: { returnTo?: string }): Promise<Identity>;
   signOut(options?: { returnTo?: string }): Promise<void>;
   dispose?(): void;
 }
@@ -179,12 +178,7 @@ function prefersRedirectSignIn(): boolean {
   return shouldUseRedirectSignIn(window.location.origin, navigator.userAgent, navigator.maxTouchPoints ?? 0);
 }
 
-// Reuse the warmed SDK synchronously to preserve the popup gesture.
-const webClients = new WeakMap<InternetIdentityAuthClient, {
-  method?: IiMethod;
-  create: (method?: IiMethod, googleWindow?: boolean) => InternetIdentityAuthClient;
-}>();
-async function createDefaultAuthClient(target: IcpTargetConfig, method?: IiMethod): Promise<InternetIdentityAuthClient> {
+async function createDefaultAuthClient(target: IcpTargetConfig): Promise<InternetIdentityAuthClient> {
   // Phone app: built-in copy runs from a private origin, so sign in through
   // the canister-hosted bridge in the system browser (same account as web).
   const { Capacitor } = await import("@capacitor/core");
@@ -195,21 +189,16 @@ async function createDefaultAuthClient(target: IcpTargetConfig, method?: IiMetho
   const provider = resolveInternetIdentityProvider(target);
   const derivationOrigin = resolveDerivationOrigin();
   const { AuthClient } = await import("@icp-sdk/auth/client");
-  function create(selected?: IiMethod, googleWindow = false): InternetIdentityAuthClient {
-    const client = new AuthClient({
-      ...(selected ? { openIdProvider: selected } : {}),
-      ...(provider ? { identityProvider: provider } : {}),
-      ...(derivationOrigin ? { derivationOrigin } : {}),
-      agentOptions: { host: target.host },
-      transport: !googleWindow && prefersRedirectSignIn() ? "redirect" : "window",
-    }) as unknown as InternetIdentityAuthClient;
-    webClients.set(client,{method:selected,create});
-    return client;
-  }
-  return create(method);
+  return new AuthClient({
+    ...(provider ? { identityProvider: provider } : {}),
+    ...(derivationOrigin ? { derivationOrigin } : {}),
+    agentOptions: {
+      host: target.host,
+    },
+    transport: prefersRedirectSignIn() ? "redirect" : "window",
+  }) as unknown as InternetIdentityAuthClient;
 }
 
-const methodKey = "ignite_ii_pending_provider";
 function readRedirectPending(): boolean {
   try {
     const raw = sessionStorage.getItem(II_REDIRECT_PENDING_KEY);
@@ -221,7 +210,7 @@ function readRedirectPending(): boolean {
 }
 
 function clearRedirectPending(): void {
-  try { sessionStorage.removeItem(II_REDIRECT_PENDING_KEY); sessionStorage.removeItem(methodKey); } catch { /* ignore */ }
+  try { sessionStorage.removeItem(II_REDIRECT_PENDING_KEY); } catch { /* ignore */ }
 }
 
 /**
@@ -245,14 +234,12 @@ export function isInternetIdentityRedirectReturn(): boolean {
 export async function completeInternetIdentityRedirect(): Promise<void> {
   if (!isInternetIdentityRedirectReturn()) return;
   setSignInCheckpoint("callback");
-  let method: IiMethod | undefined;
-  try { method = iiMethod(sessionStorage.getItem(methodKey)); } catch { /* storage blocked */ }
   // Cleared first so a failure can never loop the member back to II.
   clearRedirectPending();
   try {
     const target = getActiveIcpTarget();
     activeClient?.dispose?.();
-    activeClient = await createDefaultAuthClient(target, method);
+    activeClient = await createDefaultAuthClient(target);
     activeTarget = target;
     // Same call shape as the first leg, so the library replays its journal
     // (the real return address was saved on that leg).
@@ -263,16 +250,16 @@ export async function completeInternetIdentityRedirect(): Promise<void> {
   }
 }
 
-async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string, method?: IiMethod): Promise<never> {
+async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string): Promise<never> {
   // The return address must exactly match the allow-list entry, and the
   // library takes it from the page address when the client is built.
   if (window.location.pathname !== II_REDIRECT_CALLBACK_PATH) {
     window.history.replaceState(window.history.state, "", `${II_REDIRECT_CALLBACK_PATH}${window.location.search}`);
   }
   activeClient?.dispose?.();
-  activeClient = await createDefaultAuthClient(target, method);
+  activeClient = await createDefaultAuthClient(target);
   activeTarget = target;
-  try { sessionStorage.setItem(methodKey, method ?? ""); sessionStorage.setItem(II_REDIRECT_PENDING_KEY, String(Date.now())); } catch { /* ignore */ }
+  try { sessionStorage.setItem(II_REDIRECT_PENDING_KEY, String(Date.now())); } catch { /* ignore */ }
   const client = activeClient;
   // The outbound SDK call can remain pending forever. Back can restore this
   // exact JS heap, so listen before calling it, not after awaiting it.
@@ -448,9 +435,8 @@ function getWarmedAuthClient(): { client: InternetIdentityAuthClient; target: Ic
 async function signInWithStoredSessionRecovery(
   client: InternetIdentityAuthClient,
   returnTo?: string,
-  nativeMethod?: IiMethod,
 ): Promise<Identity> {
-  const signInPromise = client.signIn(nativeMethod ? {returnTo, iiMethod:nativeMethod} : returnTo ? { returnTo } : undefined);
+  const signInPromise = client.signIn(returnTo ? { returnTo } : undefined);
 
   const recoveredFromStoredSession = (async (): Promise<Identity | null> => {
     if (typeof document === "undefined") return null;
@@ -590,34 +576,20 @@ async function provisionWithRevokedDevRecovery(
   }
 }
 
-export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string, method?: IiMethod, googleWindow = false): Promise<InternetIdentitySession> {
+export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string): Promise<InternetIdentitySession> {
   setSignInCheckpoint("start");
   // An explicit tap always re-arms the silent resume path.
   signOutRequested = false;
-  const warmed = getWarmedAuthClient() ?? (await getAuthClient());
-  const {target} = warmed;
-  let client = warmed.client;
-  if (method !== iiMethod(method)) throw Error("Invalid Internet Identity provider");
-  if (method && client.isAuthenticated()) throw Error("Sign out before changing sign-in methods.");
+  const { client, target } = getWarmedAuthClient() ?? (await getAuthClient());
   if (acceptedRelease !== undefined && !client.isAuthenticated()) {
     throw new Error("Your Internet Identity session ended. Sign in again before confirming your age.");
   }
-  const web = webClients.get(client);
-  // Only an explicit Android web retry may bypass the same-tab redirect.
-  if (googleWindow && (!web || method !== "google" || !/Android/i.test(navigator.userAgent))) {
-    throw new Error("Google window recovery is unavailable on this device.");
-  }
-  if (!client.isAuthenticated() && !googleWindow && prefersRedirectSignIn()) {
-    await startRedirectSignIn(target, returnTo, method);
-  }
-  if (!client.isAuthenticated() && web && (googleWindow || web.method !== method)) {
-    const next = web.create(method, googleWindow);
-    client.dispose?.();
-    activeClient = client = next;
+  if (!client.isAuthenticated() && prefersRedirectSignIn()) {
+    await startRedirectSignIn(target, returnTo);
   }
   const identity = client.isAuthenticated()
     ? await client.getIdentity()
-    : await signInWithStoredSessionRecovery(client, returnTo, web ? undefined : method);
+    : await signInWithStoredSessionRecovery(client, returnTo);
   const principal = identity.getPrincipal();
   if (principal.isAnonymous() || principal.toText() === "2vxsx-fae") {
     throw new Error("Internet Identity returned an anonymous principal.");

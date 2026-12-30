@@ -196,25 +196,7 @@ describe("adult account confirmation", () => {
   });
 });
 
-describe("Internet Identity provider selection", () => {
-  it.each(["apple","google","microsoft"] as const)("keeps the warmed origin and target for %s", async method => {
-    localStorage.clear();
-    state.status = "signed-out";
-    state.getIdentityThrows = false;
-    state.options.mockClear();
-    state.registerAccount.mockReset();
-    const auth = await fresh();
-    await auth.warmInternetIdentityAuthClient();
-    const first = state.options.mock.calls[0][0];
-    const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
-    expect(state.options.mock.lastCall?.[0]).toEqual({...first,openIdProvider:method});
-    await expect(attempt).resolves.toMatchObject({provider:"internet-identity"});
-    await auth.signInWithInternetIdentity("/auth");
-    expect(state.options.mock.lastCall?.[0]).toEqual(first);
-  });
-});
-
-it("releases an abandoned Android redirect on cached Back and allows a different method", async () => {
+it("releases an abandoned Android redirect on cached Back and reopens the standard chooser", async () => {
   const page = new EventTarget();
   const location = new URL("https://igniteclubhq.app/auth");
   vi.stubGlobal("window", Object.assign(page, { location }));
@@ -225,12 +207,13 @@ it("releases an abandoned Android redirect on cached Back and allows a different
   state.redirect.mockImplementation(() => new Promise(() => {}));
   try {
     const auth = await fresh();
-    for (const method of ["apple", "google", undefined] as const) {
+    for (let attemptIndex = 0; attemptIndex < 2; attemptIndex++) {
       await auth.warmInternetIdentityAuthClient();
       expect(auth.isInternetIdentitySignInReady()).toBe(true);
-      const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
+      const attempt = auth.signInWithInternetIdentity("/auth");
       const cancelled = expect(attempt).rejects.toMatchObject({ name: "InternetIdentityBackNavigation" });
-      await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_pending_provider")).toBe(method ?? ""));
+      await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeTruthy());
+      expect(state.options.mock.lastCall?.[0]).not.toHaveProperty("openIdProvider");
       page.dispatchEvent(new Event("pageshow"));
       expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeTruthy();
       page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
@@ -243,27 +226,5 @@ it("releases an abandoned Android redirect on cached Back and allows a different
     state.redirect.mockReset();
     vi.unstubAllGlobals();
     sessionStorage.clear();
-  }
-});
-
-it("uses a window only for explicit Android Google recovery with the same II configuration", async () => {
-  vi.stubGlobal("window", Object.assign(new EventTarget(), { location: new URL("https://igniteclubhq.app/auth") }));
-  vi.stubGlobal("navigator", { userAgent: "Android Chrome" });
-  state.status = "signed-out";
-  state.options.mockClear();
-  state.redirect.mockReset();
-  localStorage.clear();
-  try {
-    const auth = await fresh();
-    await auth.warmInternetIdentityAuthClient();
-    const first = state.options.mock.calls[0][0];
-    expect(first.transport).toBe("redirect");
-    await expect(auth.signInWithInternetIdentity("/auth", undefined, "apple", true)).rejects.toThrow("unavailable");
-    const attempt = auth.signInWithInternetIdentity("/auth", undefined, "google", true);
-    expect(state.options.mock.lastCall?.[0]).toEqual({ ...first, openIdProvider: "google", transport: "window" });
-    await expect(attempt).resolves.toMatchObject({ provider: "internet-identity" });
-    expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeNull();
-  } finally {
-    vi.unstubAllGlobals();
   }
 });

@@ -13,10 +13,10 @@ describe("adaptive secure sign-in controls", () => {
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     expect(props.onContinue).toHaveBeenCalledWith();
   });
-  it("shows the chooser, accessible shortcuts and collapsed help", () => {
+  it("shows the chooser, non-interactive logos and collapsed help", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
-    expect(screen.getAllByRole("button")).toHaveLength(4);
-    expect(screen.getByText(/For a passkey, tap Continue/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByText(/On id.ai, use your passkey/)).toBeInTheDocument();
     const help = screen.getByText("Trouble signing in?");
     expect(help.closest("details")).not.toHaveAttribute("open");
     fireEvent.click(help);
@@ -30,10 +30,10 @@ describe("adaptive secure sign-in controls", () => {
     expect(recover).toHaveBeenCalledOnce();
     expect(props.onContinue).not.toHaveBeenCalled();
   });
-  it.each(["Google", "Apple", "Microsoft"])("requests %s via Internet Identity", name => {
+  it.each(["Google", "Apple", "Microsoft"])("leaves %s selection to Internet Identity", name => {
     render(<IcpSignInScreen {...props} />);
-    fireEvent.click(screen.getByRole("button", { name }));
-    expect(props.onContinue).toHaveBeenCalledWith(name.toLowerCase());
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.getByText(/Google, Apple, Microsoft and passkeys/)).toBeInTheDocument();
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
@@ -61,20 +61,4 @@ describe("adaptive secure sign-in controls", () => {
     expect(href).toContain("invite=token");
     expect(href).toContain("next=%2Finvite%2Ftoken%3Fjoin%3D1%23club");
   });
-});
-
-it("offers Android web recovery and lets a waiting member restart", () => {
-  ua(chrome);
-  const retry = vi.fn();
-  const restart = vi.fn();
-  const view = render(<IcpSignInScreen {...props} onGoogleWindow={retry} />);
-  fireEvent.click(screen.getByText("Trouble signing in?"));
-  fireEvent.click(screen.getByText("Try Google in a new tab"));
-  expect(retry).toHaveBeenCalledOnce();
-  view.rerender(<IcpSignInScreen {...props} busy onGoogleWindow={retry} onRestart={restart} />);
-  expect(screen.getByText("Try Google in a new tab")).toBeDisabled();
-  fireEvent.click(screen.getByText("Restart sign-in"));
-  expect(restart).toHaveBeenCalledOnce();
-  view.rerender(<IcpSignInScreen {...props} native onGoogleWindow={retry} />);
-  expect(screen.queryByText("Try Google in a new tab")).toBeNull();
 });

@@ -80,18 +80,3 @@ describe('native browser bridge', () => {
     expect(readNativeIiReply('com.igniteclubhq.app://ii-callback#n=abc&cancel=1').get('cancel')).toBe('1');
   });
 });
-
-it.each(["google","apple","microsoft"] as const)("routes %s through the II issuer allowlist", async provider => {
-  const { OPENID_PROVIDER_URLS } = await import("@icp-sdk/auth/client");
-  window.location.hash = '#pk=' + PK + '&n=testnonce123&cb=com.igniteclubhq.app%3A%2F%2Fii-callback&provider='+provider;
-  window.eval(script);
-  const url = new URL(navigated[0]);
-  expect(url.origin + url.pathname).toBe("https://id.ai/authorize");
-  expect(url.searchParams.get("openid")).toBe(OPENID_PROVIDER_URLS[provider]);
-  expect(JSON.parse(new URLSearchParams(url.hash.slice(1)).get("message")!).params.publicKey).toBe(b64(PK));
-});
-it("rejects an unknown native sign-in provider",()=>{
-  window.location.hash = '#pk=' + PK + '&n=testnonce123&cb=com.igniteclubhq.app%3A%2F%2Fii-callback&provider=other';
-  window.eval(script);
-  expect(navigated).toEqual([]);
-});
