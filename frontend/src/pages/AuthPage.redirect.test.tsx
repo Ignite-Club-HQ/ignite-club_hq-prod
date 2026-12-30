@@ -177,12 +177,12 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/events?invite=club-token");
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Continue securely" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(provider).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Signing you in…" })).toBeDisabled();
     resolveLogin?.({ error: { message: "Channel was closed before a response was received" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Continue securely" })).toBeEnabled());
-    expect(screen.getByRole("alert")).toHaveTextContent("Continue securely");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("Continue");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/events?invite=club-token");
   });
 
@@ -191,7 +191,7 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
     renderAuthPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Continue securely" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
     await screen.findByText("/join-club/synthetic");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/join-club/synthetic");
   });

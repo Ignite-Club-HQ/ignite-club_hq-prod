@@ -3,21 +3,24 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IcpSignInScreen, externalChromeHref } from "./IcpSignInScreen";
 const chrome = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36";
 const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1";
-const props = { shellStyle: {}, onContinue: vi.fn(), busy: false, preparing: false, native: false, online: true, error: null, onUseEmail: vi.fn() };
+const props = { shellStyle: {}, onContinue: vi.fn(), busy: false, preparing: false, native: false, online: true, error: null };
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); vi.clearAllMocks(); });
 function ua(value: string) { vi.stubGlobal("navigator", { userAgent: value }); }
 describe("adaptive secure sign-in controls", () => {
   it.each([chrome, safari])("calls the existing provider directly from the gesture", userAgent => {
     ua(userAgent); render(<IcpSignInScreen {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue securely" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(props.onContinue).toHaveBeenCalledTimes(1);
-    expect(props.onUseEmail).not.toHaveBeenCalled();
+    expect(props.onContinue).toHaveBeenCalledWith();
   });
-  it.each(["Apple","Google","Microsoft"])("routes %s to II only", label => {
+  it("shows one action, accessible method names and collapsed help", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
-    fireEvent.click(screen.getByRole("button", {name:"Continue with "+label}));
-    expect(props.onContinue).toHaveBeenCalledWith(label.toLowerCase());
-    expect(screen.queryByText("Sign in with email")).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    expect(screen.getByText("Google, Apple, Microsoft and passkeys")).toBeInTheDocument();
+    const help = screen.getByText("Trouble signing in?");
+    expect(help.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(help);
+    expect(screen.getByRole("link", { name: "Internet Identity" })).toHaveAttribute("href", "https://id.ai/");
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
@@ -31,7 +34,7 @@ describe("adaptive secure sign-in controls", () => {
   });
   it("retries the same provider after a failed or cancelled attempt", () => {
     ua(chrome); render(<IcpSignInScreen {...props} error="Sign-in was cancelled. Please try again." />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue securely" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(props.onContinue).toHaveBeenCalledOnce();
   });
   it("preserves the invite destination in the external browser hand-off", () => {
