@@ -8,6 +8,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 
 const state = vi.hoisted(() => ({
   options: vi.fn(),
+  redirect: vi.fn(),
   status: "signed-in" as string,
   getIdentityThrows: false,
   principal: "test-principal-aaaa",
@@ -47,7 +48,7 @@ vi.mock("@icp-sdk/auth/client", () => ({
       if (state.getIdentityThrows) throw new Error("SessionNotHeldError");
       return fakeIdentity;
     }
-    async signIn() { return fakeIdentity; }
+    async signIn() { return state.redirect() ?? fakeIdentity; }
     async signOut() {}
     dispose() {}
   },
@@ -211,4 +212,34 @@ describe("Internet Identity provider selection", () => {
     await auth.signInWithInternetIdentity("/auth");
     expect(state.options.mock.lastCall?.[0]).toEqual(first);
   });
+});
+
+it("releases an abandoned Android redirect on cached Back and allows a different method", async () => {
+  const page = new EventTarget();
+  const location = new URL("https://igniteclubhq.app/auth");
+  vi.stubGlobal("window", Object.assign(page, { location }));
+  vi.stubGlobal("navigator", { userAgent: "Android Chrome" });
+  state.status = "signed-out";
+  localStorage.clear();
+  sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
+  state.redirect.mockImplementation(() => new Promise(() => {}));
+  try {
+    const auth = await fresh();
+    for (const method of ["apple", "google", undefined] as const) {
+      const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
+      const cancelled = expect(attempt).rejects.toMatchObject({ name: "InternetIdentityBackNavigation" });
+      await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_pending_provider")).toBe(method ?? ""));
+      page.dispatchEvent(new Event("pageshow"));
+      expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeTruthy();
+      page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      await cancelled;
+      expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeNull();
+      expect(sessionStorage.getItem("ignite_ii_pending_provider")).toBeNull();
+      expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/join-club/synthetic");
+    }
+  } finally {
+    state.redirect.mockReset();
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  }
 });

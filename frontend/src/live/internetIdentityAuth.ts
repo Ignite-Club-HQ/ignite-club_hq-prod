@@ -271,14 +271,36 @@ async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string, m
   activeClient = await createDefaultAuthClient(target, method);
   activeTarget = target;
   try { sessionStorage.setItem(methodKey, method ?? ""); sessionStorage.setItem(II_REDIRECT_PENDING_KEY, String(Date.now())); } catch { /* ignore */ }
-  try {
-    await activeClient.signIn({ returnTo: returnTo || II_REDIRECT_CALLBACK_PATH });
-  } catch (error) {
-    clearRedirectPending();
-    throw error;
-  }
-  // signIn() navigated the page to Internet Identity; nothing more happens here.
-  return new Promise<never>(() => undefined);
+  const client = activeClient;
+  // The outbound SDK call can remain pending forever. Back can restore this
+  // exact JS heap, so listen before calling it, not after awaiting it.
+  return new Promise<never>((_, reject) => {
+    let finished = false;
+    function finish(error: unknown) {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener("pageshow", onRestore);
+      if (activeClient === client) {
+        clearRedirectPending();
+        activeClient = undefined;
+        client.dispose?.();
+      }
+      reject(error);
+    }
+    function onRestore(event: PageTransitionEvent) {
+      if (!event.persisted || isInternetIdentityRedirectReturn()) return;
+      const cancelled = new Error("Sign-in cancelled.");
+      cancelled.name = "InternetIdentityBackNavigation";
+      finish(cancelled);
+    }
+    window.addEventListener("pageshow", onRestore);
+    try {
+      // Successful sign-in completes in a new document at the callback.
+      void client.signIn({ returnTo: returnTo || II_REDIRECT_CALLBACK_PATH }).catch(finish);
+    } catch (error) {
+      finish(error);
+    }
+  });
 }
 
 // registerAccount is idempotent canister-side, but it is a paid update call

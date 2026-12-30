@@ -28,7 +28,7 @@ import { GOOGLE_SIGN_IN_ENABLED } from "@/lib/authProviderFlags";
 import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED, describeIcpSignInError } from "@/lib/internetIdentitySignInHelp";
 import { IcpSignInScreen } from "@/components/IcpSignInScreen";
 import { AuthBrand } from "@/components/AuthBrand";
-import { markSecureSignInStarted, readPendingAuthMethod, readRestoredAuthHint, readSuccessfulAuthMethod, resolveAuthScreenVariant } from "@/lib/authExperience";
+import { clearSecureSignInStarted, markSecureSignInStarted, readPendingAuthMethod, readRestoredAuthHint, readSuccessfulAuthMethod, resolveAuthScreenVariant } from "@/lib/authExperience";
 import { authEntryKey, hasAuthEntryIntent, prepareAuthEntryContext, readAuthEntryContext } from "@/live/authEntryContext";
 import { AuthMethodChoice } from "@/components/AuthMethodChoice";
 import { AuthLegalLinks } from "@/components/AuthLegalLinks";
@@ -803,6 +803,10 @@ export default function AuthPage() {
       // permission to open the Internet Identity window from this tap.
       if (!signInWithII) throw Error("Internet Identity is unavailable.");
       const { error } = await signInWithII(method);
+      if (error?.name === "InternetIdentityBackNavigation") {
+        clearSecureSignInStarted();
+        return;
+      }
       if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
         ? error.message
         : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue"));
