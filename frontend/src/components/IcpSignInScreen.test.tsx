@@ -13,14 +13,19 @@ describe("adaptive secure sign-in controls", () => {
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     expect(props.onContinue).toHaveBeenCalledWith();
   });
-  it("shows one action, accessible method names and collapsed help", () => {
+  it("shows the chooser, accessible shortcuts and collapsed help", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
-    expect(screen.getAllByRole("button")).toHaveLength(1);
-    expect(screen.getByText("Google, Apple, Microsoft and passkeys")).toBeInTheDocument();
+    expect(screen.getAllByRole("button")).toHaveLength(4);
+    expect(screen.getByText("Use a passkey or another sign-in method")).toBeInTheDocument();
     const help = screen.getByText("Trouble signing in?");
     expect(help.closest("details")).not.toHaveAttribute("open");
     fireEvent.click(help);
     expect(screen.getByRole("link", { name: "Internet Identity" })).toHaveAttribute("href", "https://id.ai/");
+  });
+  it.each(["Google", "Apple", "Microsoft"])("requests %s via Internet Identity", name => {
+    render(<IcpSignInScreen {...props} />);
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(props.onContinue).toHaveBeenCalledWith(name.toLowerCase());
   });
   it("does not offer a competing primary email action on secure-only entry", () => {
     ua(chrome); render(<IcpSignInScreen {...props} />);
@@ -28,9 +33,11 @@ describe("adaptive secure sign-in controls", () => {
   });
   it.each([{ busy: true }, { preparing: true }, { online: false }])("does not start authentication while unavailable: %j", state => {
     ua(chrome); render(<IcpSignInScreen {...props} {...state} />);
-    const action = screen.getAllByRole("button")[0];
-    if (!action) throw new Error("Missing sign-in action");
-    fireEvent.click(action); expect(props.onContinue).not.toHaveBeenCalled();
+    for (const action of screen.getAllByRole("button")) {
+      expect(action).toBeDisabled();
+      fireEvent.click(action);
+    }
+    expect(props.onContinue).not.toHaveBeenCalled();
   });
   it("retries the same provider after a failed or cancelled attempt", () => {
     ua(chrome); render(<IcpSignInScreen {...props} error="Sign-in was cancelled. Please try again." />);
