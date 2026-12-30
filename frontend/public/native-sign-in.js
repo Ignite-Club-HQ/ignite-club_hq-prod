@@ -296,16 +296,6 @@
     fail("Please start sign-in from the Ignite Club HQ app.");
     return;
   }
-  // Match @icp-sdk/auth's issuer allowlist. Never accept a URL from the app.
-  var provider = params.get("provider");
-  if (provider) {
-    var issuers = { apple: "https://appleid.apple.com", google: "https://accounts.google.com", microsoft: "https://login.microsoftonline.com/{tid}/v2.0" };
-    if (!Object.prototype.hasOwnProperty.call(issuers, provider)) {
-      fail("Please restart sign-in from Ignite.");
-      return;
-    }
-    II_URL += "?openid=" + encodeURIComponent(issuers[provider]);
-  }
   showBack(nonce);
   startRedirect(pk, nonce);
 })();

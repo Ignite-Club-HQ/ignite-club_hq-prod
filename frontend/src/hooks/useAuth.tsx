@@ -1,4 +1,3 @@
-import type { IiMethod } from "@/live/iiMethod";
 import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { retireDmAccount } from "@/live/privateChat/automaticSetup";
 import { Flame } from "lucide-react";
@@ -71,8 +70,8 @@ interface AuthContextType {
   unreadMessagesCount: number;
   signUp: (email: string, password: string) => Promise<{ error: Error | null; needsEmailConfirmation?: boolean }>;
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  signInWithII?: () => Promise<{ error: Error | null }>;
   signInWithGoogle: () => Promise<{ error: Error | null }>;
-  signInWithII?: (method?: IiMethod) => Promise<{ error: Error | null }>;
   /**
    * Internet Identity only: false until the sign-in code is loaded and ready,
    * so a tap can open the Internet Identity window immediately. Undefined for
@@ -1788,7 +1787,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
   useEffect(() => {
     if (icpProfileResolved && icpProfile) markStage("profile_resolved");
   }, [icpProfileResolved, icpProfile]);
-  const signInWithIcp = async (acceptedRelease?: string, method?: IiMethod): Promise<{ error: Error | null }> => {
+  const signInWithIcp = async (acceptedRelease?: string): Promise<{ error: Error | null }> => {
     if (signingOutRef.current) return { error: new Error("Sign-out is in progress. Please wait.") };
     // Must stay synchronous before signIn() (iOS/popup gesture rules).
     restartSignInStages();
@@ -1805,7 +1804,6 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
       const nextSession = await mod.signInWithInternetIdentity(
         typeof window !== "undefined" ? `${location.pathname}${location.search}${location.hash}` : undefined,
         acceptedRelease,
-        method,
       );
       await adoptVerifiedIcpSession(nextSession);
       return { error: null };
@@ -1829,7 +1827,7 @@ export function IcpAuthProvider({ children, persona = "member" }: { children: Re
     signUp: async () => ({ error: (await signInWithIcp()).error, needsEmailConfirmation: false }),
     signIn: async () => signInWithIcp(),
     signInWithGoogle: async () => signInWithIcp(),
-    signInWithII: (method?: IiMethod) => signInWithIcp(undefined, method),
+    signInWithII: () => signInWithIcp(),
     signInReady: iiSignInReady,
     confirmAdultAccount: (acceptedRelease: string) => signInWithIcp(acceptedRelease),
     // Only show "Signing you in…" once the sign-in client is actually ready
