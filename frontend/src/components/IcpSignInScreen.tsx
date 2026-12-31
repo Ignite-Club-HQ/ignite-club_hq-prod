@@ -1,6 +1,6 @@
 import type { IiMethod } from "@/live/iiMethod";
 import { signInCheckpoint } from "@/lib/signInCheckpoint";
-import { ExternalLink, ArrowRight, Fingerprint, Loader2 } from "lucide-react";
+import { ExternalLink, Fingerprint, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
 import { readRedirectParam, safeSessionGet } from "@/lib/authRedirectStorage";
@@ -36,7 +36,7 @@ function SignInMethods({ onContinue, disabled }: {
   disabled: boolean;
 }) {
   return (
-    <div role="group" aria-label="Sign in through Internet Identity" className="mt-4 grid grid-cols-3 gap-2">
+    <div role="group" aria-label="Sign in through Internet Identity" className="grid grid-cols-3 gap-2">
       <button type="button" disabled={disabled} onClick={() => onContinue("google")}
         className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl border py-2 text-xs font-medium hover:bg-muted focus-visible:outline-primary disabled:opacity-50">
         <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24">
@@ -92,15 +92,18 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
           <AuthBrand hideTagline />
           <h2 className="my-7 text-2xl font-bold tracking-tight text-foreground">Sign in or join Ignite</h2>
           <div>
-            <Button type="button" size="lg" className="h-14 w-full rounded-xl text-lg font-semibold shadow-none"
+            <Button type="button" size="lg" className="min-h-14 h-auto w-full whitespace-normal rounded-xl px-3 py-3 text-base sm:text-lg font-semibold shadow-none"
               onClick={() => onContinue()} disabled={busy || preparing || !online} aria-busy={busy || preparing}>
               {busy || preparing ? (
                 <><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   {busy ? "Signing you in…" : "Getting sign-in ready…"}</>
               ) : (
-                <><Fingerprint aria-hidden="true" /> Continue <ArrowRight className="h-5 w-5" aria-hidden="true" /></>
+                <><Fingerprint aria-hidden="true" /> Passkey or other options</>
               )}
             </Button>
+            <div className="my-3 flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />or sign in with<span className="h-px flex-1 bg-border" />
+            </div>
             <SignInMethods onContinue={onContinue} disabled={busy || preparing || !online} />
             <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               {/* Official id.ai symbol, inline for native and canister hosting. */}
@@ -110,7 +113,7 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
               Powered by Internet Identity
             </p>
           </div>
-          {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Continue")}</p>}
+          {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Passkey or other options")}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
