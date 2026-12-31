@@ -9,7 +9,7 @@ function ua(value: string) { vi.stubGlobal("navigator", { userAgent: value }); }
 describe("adaptive secure sign-in controls", () => {
   it.each([chrome, safari])("calls the existing provider directly from the gesture", userAgent => {
     ua(userAgent); render(<IcpSignInScreen {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
     expect(props.onContinue).toHaveBeenCalledTimes(1);
     expect(props.onContinue).toHaveBeenCalledWith();
   });
@@ -49,7 +49,7 @@ describe("adaptive secure sign-in controls", () => {
   });
   it("retries the same provider after a failed or cancelled attempt", () => {
     ua(chrome); render(<IcpSignInScreen {...props} error="Sign-in was cancelled. Please try again." />);
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
     expect(props.onContinue).toHaveBeenCalledOnce();
   });
   it("preserves the invite destination in the external browser hand-off", () => {

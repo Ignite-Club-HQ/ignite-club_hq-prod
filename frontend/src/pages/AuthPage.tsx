@@ -810,9 +810,9 @@ export default function AuthPage() {
       }
       if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
         ? error.message
-        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue"));
+        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Sign in with a passkey"));
     } catch (error) {
-      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue"));
+      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Sign in with a passkey"));
     } finally {
       authInFlightRef.current = false;
       setGoogleLoading(false);
