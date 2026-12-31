@@ -223,7 +223,7 @@ const idlFactory = () =>
     rotate_marketplace_worker: I.Func([I.Opt(I.Principal)], [], []),
     club_payout: I.Func([t,I.Bool],[I.Record({state:t,url:t})],[]),
     payout_requests: I.Func([],[I.Vec(I.Tuple(I.Nat,t,I.Principal))],[]),
-    payout_reply: I.Func([I.Nat,t],[],[]),
+    payout_reply: I.Func([I.Nat,t,I.Nat],[],[]),
     attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
     marketplace_status: I.Func(
       [],
@@ -516,10 +516,21 @@ async function test() {
     const [[serial,club,who]]=await prod.payout_requests();
     assert.equal(club,"old");
     assert.equal(who.toText(),principal(other).toText());
-    await assert.rejects(prod.payout_reply(serial,"https://example.org/setup/invalid"));
+    await assert.rejects(prod.payout_reply(serial,"https://example.org/setup/invalid",0n));
     const hosted="https://connect.stripe.com/setup/s/fixture";
-    await prod.payout_reply(serial,hosted);
-    await assert.rejects(prod.payout_reply(serial,hosted));
+    const expiry = BigInt(Math.floor(Number(await pic.getTime())/1000)) + 90n;
+    await assert.rejects(prod.payout_reply(serial,hosted,expiry - 89n));
+    await prod.payout_reply(serial,hosted,expiry);
+    prod.setIdentity(other);
+    assert.equal((await prod.club_payout("old",false)).state,"Continue");
+    await pic.advanceTime(91000);
+    assert.equal((await prod.club_payout("old",false)).state,"Required");
+    await prod.club_payout("old",true);
+    prod.setIdentity(service);
+    const [[freshSerial]]=await prod.payout_requests();
+    assert.notEqual(freshSerial,serial);
+    await prod.payout_reply(freshSerial,hosted,expiry+200n);
+    await assert.rejects(prod.payout_reply(freshSerial,hosted,expiry+200n));
     prod.setIdentity(other);
     assert.deepEqual(await prod.club_payout("old",false),{state:"Continue",url:""});
     assert.equal((await prod.club_payout("old",true)).url,hosted);

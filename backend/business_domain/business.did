@@ -208,7 +208,7 @@ type Businesses =
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
    package_pro: (club: text) -> (bool);
-   payout_reply: (serial: nat, url: text) -> ();
+   payout_reply: (serial: nat, url: text, expiresAtSeconds: nat) -> ();
    payout_requests: () -> (vec record {
                                  nat;
                                  text;
