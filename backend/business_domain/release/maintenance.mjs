@@ -1,6 +1,6 @@
 // Deliberately no credentials, workflow triggers or network transport here.
 // A production adapter must bind each operation to the reviewed governor.
-import pins from "./pins.json" with {type:"json"};
+import pins from "./payout-rehearsal.json" with {type:"json"};
 import assert from "node:assert/strict";
 export const target="cqb7g-hyaaa-aaac5-aaera-cai";
 export async function transition(action, io) {

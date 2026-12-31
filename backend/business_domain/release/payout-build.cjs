@@ -1,4 +1,4 @@
-// Local candidate only. Keep live and package-only deployment pins unchanged.
+// Reproduce the baseline and package intermediate before building the guarded release.
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const {createHash} = require("node:crypto");

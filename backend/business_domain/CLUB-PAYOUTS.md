@@ -13,7 +13,7 @@ Clubs can submit a package before connecting a payout account. Approval, public 
 
 ## Release boundary
 
-This change targets the development actor and worker source. Leave the production pins and existing release patch unchanged. Before launch, prepare a separately reviewed upgrade from the actual deployed canister, rehearse stable state and Candid compatibility, deploy the matched actor and worker, and validate the sweep and return path. The optional onboarding setting must remain unset until that rollout. Removing it stops new link generation. Existing links can remain valid until they expire. No SQL schema changes or new server are required.
+The guarded workflow builds the payout candidate from pinned production source. Never install the development actor. Before launch, prepare a separately reviewed upgrade from the actual deployed canister, rehearse stable state and Candid compatibility, deploy the matched actor and worker, and validate the sweep and return path. The optional onboarding setting must remain unset until that rollout. Removing it stops new link generation. Existing links can remain valid until they expire. No SQL schema changes or new server are required.
 
 ## Checks
 
@@ -32,8 +32,8 @@ release/README.md, use a new temporary output directory.
 
 The payout build verifies the live baseline and package candidate, then adds
 only the payout methods to the package candidate. The local checksums in
-release/payout-rehearsal.json do not authorise deployment. The original
-release pins, compiler, governor and live canister remain unchanged.
+release/payout-rehearsal.json do not authorise deployment. The signing job uses the same checksums. The package-only digest is
+an intermediate build check.
 
 The first rehearsal exposed an incompatible downgrade with an additional
 stable counter. The production candidate keeps the counter transient like
@@ -54,4 +54,5 @@ Keep onboarding off until the production upgrade and worker are approved
 together. Follow the drain and pause steps in release/README.md, check saved
 state, re-attest destinations, verify checkout and reopen under operator
 control. Confirm the correct recipient and administrator before enabling a
-club. Do not use the package-only release job to deploy this candidate.
+club. Keep VITE_CLUB_PAYOUT_ONBOARDING off until the matched worker and
+canister are verified and the first club is approved.

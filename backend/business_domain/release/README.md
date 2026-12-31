@@ -1,7 +1,9 @@
-# Sponsorship package release rehearsal
+# Sponsorship package and club payout release rehearsal
 
 **Draft. No deployment or production authorisation.** Baseline is app prod
-9c3a58a703. Release pins are SHA-256 of the gzip artifacts in pins.json.
+9c3a58a703. The governor uses the gzip SHA-256 digests in payout-rehearsal.json.
+The package-only candidate in pins.json is a compiler checkpoint. The
+governor rejects that intermediate module.
 The patch applies to production/main.mo in memory. Neither the current
 production compiler nor the existing registration and commissioning workflows
 has been repointed. Merging the app client alone would break live ad reads.
@@ -15,8 +17,8 @@ Keep artifacts outside the repository.
 
     npm ci --ignore-scripts
     npm ci --prefix compiler --ignore-scripts
-    NODE_PATH="$PWD/compiler/node_modules" node release/build.cjs /tmp/ignite-rc/marketplace-build
-    node release/rehearse.cjs /tmp/ignite-rc/marketplace-build
+    NODE_PATH="$PWD/compiler/node_modules" node release/payout-build.cjs /tmp/ignite-rc/marketplace-build
+    NODE_PATH="$PWD/compiler/node_modules" node release/rehearse.cjs /tmp/ignite-rc/marketplace-build --payout
     RUNNER_TEMP=/tmp/ignite-rc node --test release/maintenance.test.mjs release/governor.test.mjs
 
 Run the frontend tests MarketplaceSponsors.test.tsx and marketplaceTarget.test.ts
@@ -39,7 +41,9 @@ volume, controller credentials or OpenCloud capacity.
    current published package IDs and revisions. Store only protected internal
    evidence. Defer if payments or adjustments are unresolved. Avoid disrupting
    email verification in progress. Record the rollback module and app build.
-2. Keep the existing worker, webhook intake and merchant configuration.
+2. Preserve webhook intake and merchant configuration. Verify the matched
+   worker release separately per CLUB-PAYOUTS.md. Keep onboarding disabled
+   throughout maintenance. The signing job does not deploy the worker.
    Drain checkout creation and ensure worker reconciliation is healthy.
    The governor must verify the exact old build is open in package mode.
    Pause using configure(false,[]) only after the drain. Verify closed and
