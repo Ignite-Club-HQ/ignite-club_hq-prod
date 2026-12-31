@@ -7,8 +7,14 @@ const {PocketIc, PocketIcServer, createIdentity} = require("@dfinity/pic");
 const {IDL:I} = require("@icp-sdk/core/candid");
 const mo = require("motoko");
 const {mock,idlFactory} = require("../test.cjs");
-const {source,next} = require("./build.cjs");
-const {previous,candidate} = require("./pins.json");
+const payout = process.argv[3] === "--payout";
+const {source,next} = payout ? require("./payout-build.cjs") : require("./build.cjs");
+const pins = require("./pins.json");
+const {previous,candidate} = payout
+  ? require("./payout-rehearsal.json")
+  : pins;
+assert.equal(previous,pins.previous);
+assert.match(candidate,/^[a-f0-9]{64}$/);
 function exact(hash) {
   const bytes=readFileSync(process.argv[2]+"/"+hash+".wasm.gz");
   assert.equal(createHash("sha256").update(bytes).digest("hex"),hash);
@@ -92,6 +98,18 @@ async function run(pic, mapped) {
   assert.equal(await a.is_live(),false);
   await a.configure(true,[]);
   assert.deepEqual(await a.published_packages(),[]);
+  if (payout) {
+    await assert.rejects(as(owner).club_payout("old", true));
+    assert.equal((await as(seller).club_payout("old", true)).state,"Pending");
+    const [[serial]] = await as(worker).payout_requests();
+    const now = BigInt(Math.floor(Number(await pic.getTime())/1000));
+    await assert.rejects(a.payout_reply(serial,"https://connect.stripe.com/setup/s/test",now));
+    await a.payout_reply(serial,"https://connect.stripe.com/setup/s/test",now+90n);
+    assert.equal((await as(seller).club_payout("old",false)).state,"Continue");
+    await pic.advanceTime(91000);
+    assert.equal((await a.club_payout("old",false)).state,"Required");
+    assert.deepEqual(await a.published_packages(),[]);
+  }
   await assert.rejects(as(owner).attest_destinations([["old","acct_mock"]]));
   await as(worker).attest_destinations([["old","acct_mock"]]);
   assert.deepEqual(await a.published_packages(),catalog);

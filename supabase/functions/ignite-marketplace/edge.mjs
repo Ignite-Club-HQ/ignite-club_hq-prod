@@ -1,10 +1,11 @@
+import { sweepMarketplace } from "./onboarding.mjs";
 import postgres from "postgres";
 import { Actor, HttpAgent } from "@icp-sdk/core/agent";
 import { Ed25519KeyIdentity } from "@icp-sdk/core/identity";
 import Stripe from "stripe";
 import { workerIdl } from "./worker-idl.mjs";
 import { destinations } from "./connect-policy.mjs";
-import { refreshDestinations, verifyPlatform } from "./platform.mjs";
+import { verifyPlatform } from "./platform.mjs";
 import { productionPayments } from "./package-checkout.mjs";
 import { contact } from "./contact.mjs";
 
@@ -167,9 +168,7 @@ export async function handle(req, get, claim = consume) {
     else {
       const status = await actor.marketplace_status();
       if (!status.production || !status.open) return reply(503);
-      const offline = await refreshDestinations(actor, stripe, accounts);
-      const failed = await worker.sweep();
-      if (offline || failed.length) return reply(503);
+      return reply(await sweepMarketplace(actor, stripe, accounts, worker, get("IGNITE_CONNECT_ONBOARDING")));
     }
     return reply(204);
   } catch {

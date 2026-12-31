@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import {appendFileSync} from "node:fs";
 import {hash,ledger,catalogue,endpoints,sweep,awaitRefresh} from "./evidence.mjs";
 import {target as id,transition} from "./maintenance.mjs";
-import pins from "./pins.json" with {type:"json"};
+import pins from "./payout-rehearsal.json" with {type:"json"};
 const target=Principal.fromText(id);
 const engine="s53an-5aaaa-aaac5-aaaaa-cai";
 const controllers="8c7ece1be4b62c4c2c51525e886d6c744dae32e32be195fe57bcc1cb1e65170f";
