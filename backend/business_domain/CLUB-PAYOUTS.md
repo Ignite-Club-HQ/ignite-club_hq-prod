@@ -18,3 +18,40 @@ This change targets the development actor and worker source. Leave the productio
 ## Checks
 
 Run `node onboarding.test.mjs`, `node payment-readiness.test.mjs` and `node test.cjs` from this directory with the existing PocketIC toolchain. No live charges, connected account creation or customer email is required.
+
+## Local production upgrade rehearsal
+
+From backend/business_domain with the same compiler and PocketIC toolchain as
+release/README.md, use a new temporary output directory.
+
+    out=$(mktemp -d)
+    node --test *.test.mjs
+    node test.cjs
+    node release/payout-build.cjs "$out"
+    node release/rehearse.cjs "$out" --payout
+
+The payout build verifies the live baseline and package candidate, then adds
+only the payout methods to the package candidate. The local checksums in
+release/payout-rehearsal.json do not authorise deployment. The original
+release pins, compiler, governor and live canister remain unchanged.
+
+The first rehearsal exposed an incompatible downgrade with an additional
+stable counter. The production candidate keeps the counter transient like
+the queue and pairs it with the existing epoch, which advances on pinned
+upgrades and reopening. This prevents reuse of a request serial on restart.
+Rollback is tested while closed, before writing any new package formats.
+PocketIC also tests remapped addresses so the pinned opening and pause
+conditions run locally. Both tests use synthetic data.
+
+The matched worker now sends Stripe Unix expiry seconds as the third
+payout_reply argument. Links must have over a minute left on arrival.
+The canister discards them at the earlier of Stripe expiry and ten minutes.
+Approved incomplete accounts are omitted from readiness without failing the
+sweep. Missing mappings, mismatches, disabled accounts and provider failures
+still require review. An HTTP 204 is not evidence of payout readiness.
+
+Keep onboarding off until the production upgrade and worker are approved
+together. Follow the drain and pause steps in release/README.md, check saved
+state, re-attest destinations, verify checkout and reopen under operator
+control. Confirm the correct recipient and administrator before enabling a
+club. Do not use the package-only release job to deploy this candidate.
