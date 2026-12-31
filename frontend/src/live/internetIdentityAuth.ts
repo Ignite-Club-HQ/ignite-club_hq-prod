@@ -1,3 +1,4 @@
+import { setSignInCheckpoint } from "@/lib/signInCheckpoint";
 import {iiMethod, type IiMethod} from "./iiMethod";
 import { ADULT_ACCOUNT_CONFIRMATION_REQUIRED } from "@/lib/internetIdentitySignInHelp";
 import { markStage } from "@/lib/perfStages";
@@ -243,6 +244,7 @@ export function isInternetIdentityRedirectReturn(): boolean {
  */
 export async function completeInternetIdentityRedirect(): Promise<void> {
   if (!isInternetIdentityRedirectReturn()) return;
+  setSignInCheckpoint("callback");
   let method: IiMethod | undefined;
   try { method = iiMethod(sessionStorage.getItem(methodKey)); } catch { /* storage blocked */ }
   // Cleared first so a failure can never loop the member back to II.
@@ -283,12 +285,15 @@ async function startRedirectSignIn(target: IcpTargetConfig, returnTo?: string, m
       if (activeClient === client) {
         clearRedirectPending();
         activeClient = undefined;
+        // A resolved warm-up for the disposed client cannot prepare a retry.
+        warmupPromise = undefined;
         client.dispose?.();
       }
       reject(error);
     }
     function onRestore(event: PageTransitionEvent) {
       if (!event.persisted || isInternetIdentityRedirectReturn()) return;
+      setSignInCheckpoint("back");
       const cancelled = new Error("Sign-in cancelled.");
       cancelled.name = "InternetIdentityBackNavigation";
       finish(cancelled);
@@ -586,6 +591,7 @@ async function provisionWithRevokedDevRecovery(
 }
 
 export async function signInWithInternetIdentity(returnTo?: string, acceptedRelease?: string, method?: IiMethod): Promise<InternetIdentitySession> {
+  setSignInCheckpoint("start");
   // An explicit tap always re-arms the silent resume path.
   signOutRequested = false;
   const warmed = getWarmedAuthClient() ?? (await getAuthClient());
@@ -613,6 +619,7 @@ export async function signInWithInternetIdentity(returnTo?: string, acceptedRele
     throw new Error("Internet Identity returned an anonymous principal.");
   }
   const principalText = principal.toText();
+  setSignInCheckpoint("account");
   markStage("identity_complete");
   if (acceptedRelease !== undefined) {
     if (completingProfileAgreement) throw new Error("Profile setup is already in progress.");
@@ -642,6 +649,7 @@ export async function signInWithInternetIdentity(returnTo?: string, acceptedRele
   } else {
     await provisionWithRevokedDevRecovery(identity, principalText, target);
   }
+  setSignInCheckpoint(null);
   markStage("account_ready");
   observePrivateProfilePrincipal(principalText);
   return { principal: principalText, provider: "internet-identity" };
@@ -669,8 +677,10 @@ export async function resumeInternetIdentitySession(): Promise<InternetIdentityS
   const principal = identity.getPrincipal();
   if (principal.isAnonymous() || principal.toText() === "2vxsx-fae") return null;
   const principalText = principal.toText();
+  setSignInCheckpoint("account");
   markStage("identity_complete");
   await provisionWithRevokedDevRecovery(identity, principalText, target);
+  setSignInCheckpoint(null);
   markStage("account_ready");
   observePrivateProfilePrincipal(principalText);
   return { principal: principalText, provider: "internet-identity" };
@@ -788,6 +798,7 @@ export async function getInternetIdentitySessionHealth(): Promise<IcpSessionHeal
 
 export async function signOutInternetIdentity(): Promise<void> {
   pendingAdultConfirmation = null;
+  setSignInCheckpoint(null);
   // Block the silent resume path FIRST, before any await: the auth hook
   // clears its session state right after calling us, and a resume racing
   // in between must find this flag already set.

@@ -13,11 +13,14 @@ afterEach(() => {
 });
 
 describe("sign-in method choice", () => {
-  it("switches directly to the selected provider", () => {
-    render(<AuthMethodChoice {...props} />);
+  it.each([
+    ["supabase", "icp"],
+    ["icp", "supabase"],
+  ] as const)("switches from %s to %s without prompting", (value, next) => {
+    render(<AuthMethodChoice {...props} value={value} />);
     fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
-    fireEvent.click(screen.getByRole("button", { name: "Continue securely" }));
-    expect(props.onChange).toHaveBeenCalledWith("icp");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith(next);
   });
   it("does not switch providers while sign-in is busy", () => {
     render(<AuthMethodChoice {...props} disabled />);
