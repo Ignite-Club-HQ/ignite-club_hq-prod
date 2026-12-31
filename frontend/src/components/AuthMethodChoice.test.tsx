@@ -13,19 +13,14 @@ afterEach(() => {
 });
 
 describe("sign-in method choice", () => {
-  it("switches directly to the selected provider", () => {
-    render(<AuthMethodChoice {...props} />);
+  it.each([
+    ["supabase", "icp"],
+    ["icp", "supabase"],
+  ] as const)("switches from %s to %s without prompting", (value, next) => {
+    render(<AuthMethodChoice {...props} value={value} />);
     fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
-    expect(screen.getByRole("dialog", { name: "Choose how to sign in" })).toBeInTheDocument();
-    expect(screen.getByText("Passkey, Google, Apple or Microsoft")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Sign in with Internet Identity/ }));
-    expect(props.onChange).toHaveBeenCalledWith("icp");
-  });
-  it("keeps email sign-in separate", () => {
-    render(<AuthMethodChoice {...props} value="icp" />);
-    fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
-    fireEvent.click(screen.getByRole("button", { name: "Sign in with email" }));
-    expect(props.onChange).toHaveBeenCalledWith("supabase");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(props.onChange).toHaveBeenCalledExactlyOnceWith(next);
   });
   it("does not switch providers while sign-in is busy", () => {
     render(<AuthMethodChoice {...props} disabled />);
