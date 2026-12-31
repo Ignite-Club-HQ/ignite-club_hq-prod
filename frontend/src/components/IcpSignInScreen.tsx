@@ -1,5 +1,5 @@
 import type { IiMethod } from "@/live/iiMethod";
-import { signInCheckpoint } from "@/lib/signInCheckpoint";
+import { LEGAL_URLS } from "@/lib/legalLinks";
 import { ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
@@ -81,7 +81,6 @@ function SignInMethods({ onContinue, disabled }: {
 }
 
 export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy, preparing, native, online, error }: IcpSignInScreenProps) {
-  const checkpoint = signInCheckpoint();
   const embedded = !native && isLikelyInAppBrowser();
   const browserHref = embedded ? externalChromeHref() : null;
 
@@ -118,12 +117,17 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>
             <div className="space-y-3 rounded-xl border p-4 text-left leading-relaxed">
-              <p className="font-semibold text-foreground">Already have an Ignite account?</p>
-              <p>On id.ai, check the name shown. Choose <strong>Sign in with passkey</strong> or use <strong>Show all options</strong> if it’s hidden.</p>
-              <p>No matching passkey? Try the device and password manager you originally used. On Android, check the Google account selected in Google Password Manager.</p>
-              <p>Keep your saved passkey. Creating a new identity won’t restore your clubs. Only use a provider already linked to your identity.</p>
-              <p>Open <a href="https://id.ai/" target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">Internet Identity</a> to recover your original identity or add this device. Then return here and tap Continue.</p>
-              {checkpoint && <p className="border-t pt-3 text-xs">Last sign-in step on this tab: {checkpoint}</p>}
+              <p>Use the same sign-in method you used when you joined Ignite.</p>
+              <p><strong className="block text-foreground">Can’t find your passkey?</strong>
+                Try your original device or recover your account below.</p>
+              <Button asChild variant="outline" className="min-h-12 w-full text-foreground">
+                <a href="https://id.ai/recovery" target="_blank" rel="noopener noreferrer">
+                  <KeyRound aria-hidden="true" />Recover my account
+                </a>
+              </Button>
+              <p className="text-center">Still need help?{" "}
+                <a href={LEGAL_URLS.support} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">Contact support</a>
+              </p>
             </div>
           </details>
           {embedded && (

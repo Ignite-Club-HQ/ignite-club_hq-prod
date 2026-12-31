@@ -1,3 +1,4 @@
+import { setSignInCheckpoint, signInCheckpoint } from "@/lib/signInCheckpoint";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IcpSignInScreen, externalChromeHref } from "./IcpSignInScreen";
@@ -14,13 +15,16 @@ describe("adaptive secure sign-in controls", () => {
     expect(props.onContinue).toHaveBeenCalledWith();
   });
   it("shows the chooser, provider buttons and collapsed help", () => {
+    setSignInCheckpoint("back");
     ua(chrome); render(<IcpSignInScreen {...props} />);
     expect(screen.getAllByRole("button")).toHaveLength(4);
-    expect(screen.getByText("Show all options").closest("details")).not.toHaveAttribute("open");
     const help = screen.getByText("Trouble signing in?");
     expect(help.closest("details")).not.toHaveAttribute("open");
     fireEvent.click(help);
-    expect(screen.getByRole("link", { name: "Internet Identity" })).toHaveAttribute("href", "https://id.ai/");
+    expect(screen.getByRole("link", { name: "Recover my account" })).toHaveAttribute("href", "https://id.ai/recovery");
+    expect(screen.getByRole("link", { name: "Contact support" })).toHaveAttribute("href", "https://igniteclubhq.com/support");
+    expect(signInCheckpoint()).toContain("II-B");
+    expect(screen.queryByText(/II-B|Last sign-in step|tap Continue/)).toBeNull();
   });
   it("offers existing email outside collapsed help", () => {
     const recover = vi.fn();
