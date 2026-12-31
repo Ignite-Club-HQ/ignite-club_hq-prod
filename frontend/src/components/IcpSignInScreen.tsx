@@ -1,6 +1,6 @@
 import type { IiMethod } from "@/live/iiMethod";
 import { signInCheckpoint } from "@/lib/signInCheckpoint";
-import { ExternalLink, Fingerprint, Loader2 } from "lucide-react";
+import { ExternalLink, KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
 import { readRedirectParam, safeSessionGet } from "@/lib/authRedirectStorage";
@@ -98,11 +98,11 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
                 <><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                   {busy ? "Signing you in…" : "Getting sign-in ready…"}</>
               ) : (
-                <><Fingerprint aria-hidden="true" /> Passkey or other options</>
+                <><KeyRound aria-hidden="true" /> Sign in with a passkey</>
               )}
             </Button>
             <div className="my-3 flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" />or sign in with<span className="h-px flex-1 bg-border" />
+              <span className="h-px flex-1 bg-border" />or<span className="h-px flex-1 bg-border" />
             </div>
             <SignInMethods onContinue={onContinue} disabled={busy || preparing || !online} />
             <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -113,7 +113,7 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
               Powered by Internet Identity
             </p>
           </div>
-          {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Passkey or other options")}</p>}
+          {error && <p className="mt-5 text-sm leading-relaxed text-destructive" role="alert">{error.split("Continue securely").join("Sign in with a passkey")}</p>}
           {!online && <p className="mt-5 text-sm text-destructive" role="alert">You're offline. Reconnect to sign in.</p>}
           <details className="mt-4 text-sm text-muted-foreground">
             <summary className="cursor-pointer list-none py-3 font-semibold text-primary [&::-webkit-details-marker]:hidden">Trouble signing in?</summary>

@@ -191,10 +191,10 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     renderAuthPage();
     fireEvent.click(screen.getByRole("button", { name: "Google" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Passkey or other options" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
     expect(screen.queryByRole("alert")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Passkey or other options" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Passkey or other options" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
     expect(provider).toHaveBeenNthCalledWith(1, "google");
     expect(provider).toHaveBeenNthCalledWith(2);
   });
@@ -205,12 +205,12 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/events?invite=club-token");
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Passkey or other options" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
     expect(provider).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Signing you in…" })).toBeDisabled();
     resolveLogin?.({ error: { message: "Channel was closed before a response was received" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Passkey or other options" })).toBeEnabled());
-    expect(screen.getByRole("alert")).toHaveTextContent("Passkey or other options");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in with a passkey");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/events?invite=club-token");
   });
 
@@ -219,7 +219,7 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
     renderAuthPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Passkey or other options" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
     await screen.findByText("/join-club/synthetic");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/join-club/synthetic");
   });
