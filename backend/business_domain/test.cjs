@@ -221,6 +221,9 @@ const idlFactory = () =>
     rotate_mail_worker: I.Func([I.Principal], [], []),
     commission_marketplace: I.Func([I.Principal], [], []),
     rotate_marketplace_worker: I.Func([I.Opt(I.Principal)], [], []),
+    club_payout: I.Func([t,I.Bool],[I.Record({state:t,url:t})],[]),
+    payout_requests: I.Func([],[I.Vec(I.Tuple(I.Nat,t,I.Principal))],[]),
+    payout_reply: I.Func([I.Nat,t,I.Nat],[],[]),
     attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
     marketplace_status: I.Func(
       [],
@@ -504,11 +507,41 @@ async function test() {
     prod.setIdentity(other);
     await prod.club_package("old", 0n, 0n, { create: offer });
     assert.equal((await prod.published_packages()).length, 0);
+    assert.equal((await prod.club_payout("old",false)).state,"Required");
+    assert.equal((await prod.club_payout("old",true)).state,"Pending");
+    await assert.rejects(prod.payout_requests());
+    prod.setIdentity(owner);
+    await assert.rejects(prod.club_payout("old",true));
+    prod.setIdentity(service);
+    const [[serial,club,who]]=await prod.payout_requests();
+    assert.equal(club,"old");
+    assert.equal(who.toText(),principal(other).toText());
+    await assert.rejects(prod.payout_reply(serial,"https://example.org/setup/invalid",0n));
+    const hosted="https://connect.stripe.com/setup/s/fixture";
+    const expiry = BigInt(Math.floor(Number(await pic.getTime())/1000)) + 90n;
+    await assert.rejects(prod.payout_reply(serial,hosted,expiry - 89n));
+    await prod.payout_reply(serial,hosted,expiry);
+    prod.setIdentity(other);
+    assert.equal((await prod.club_payout("old",false)).state,"Continue");
+    await pic.advanceTime(91000);
+    assert.equal((await prod.club_payout("old",false)).state,"Required");
+    await prod.club_payout("old",true);
+    prod.setIdentity(service);
+    const [[freshSerial]]=await prod.payout_requests();
+    assert.notEqual(freshSerial,serial);
+    await prod.payout_reply(freshSerial,hosted,expiry+200n);
+    await assert.rejects(prod.payout_reply(freshSerial,hosted,expiry+200n));
+    prod.setIdentity(other);
+    assert.deepEqual(await prod.club_payout("old",false),{state:"Continue",url:""});
+    assert.equal((await prod.club_payout("old",true)).url,hosted);
+    assert.equal((await prod.club_payout("old",false)).url,"");
     prod.setIdentity(admin);
     await assert.rejects(prod.review_package(1n, 1n, true));
     await assert.rejects(prod.attest_destinations([["old", "acct_mock"]]));
     prod.setIdentity(service);
     await prod.attest_destinations([["old", "acct_mock"]]);
+    prod.setIdentity(other);
+    assert.equal((await prod.club_payout("old",false)).state,"Ready");
     prod.setIdentity(admin);
     await prod.review_package(1n, 1n, true);
     assert.equal((await prod.published_packages()).length, 1);

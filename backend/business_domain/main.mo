@@ -803,6 +803,60 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   func ready(club : Text) : Bool {
     not production or (Time.now() < readyUntil and readyAccounts.any(func(pair) = pair.0 == club))
   };
+  // Keep Stripe's single-use links out of persistent club and package records.
+  type SetupJob = {club:Text; admin:Principal; serial:Nat; generation:Nat; created:Int; expiresAt:Int; state:Text; url:Text};
+  transient var setups : [SetupJob] = [];
+  var setupSerial : Nat = 0;
+  func currentSetup(j:SetupJob) : Bool {
+    j.generation == epoch and Time.now() < j.expiresAt
+  };
+  public shared ({caller}) func club_payout(club:Text, request:Bool) : async {state:Text;url:Text} {
+    let start = epoch;
+    if (not pilot(caller) or club == "" or club.size() > 128) throw Error.reject("Club required");
+    ignore await* adminClub(club,caller);
+    ignore await* admitted(caller);
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    if (not production) return {state="Preview";url=""};
+    setups := setups.filter(currentSetup);
+    if (ready(club)) {
+      setups := setups.filter(func(j) = j.club != club);
+      return {state="Ready";url=""}
+    };
+    let mine = func(j:SetupJob) : Bool { j.club == club and j.admin == caller };
+    switch(setups.find(mine)) {
+      case (?j) {
+        if (j.url != "") {
+          if (not request) return {state="Continue";url=""};
+          setups := setups.filter(func(x) = not mine(x));
+          return {state="Continue";url=j.url}
+        };
+        if (not request or Time.now() < j.created + 300_000_000_000) return {state=j.state;url=""}
+      };
+      case null { if (not request) return {state="Required";url=""} }
+    };
+    setups := setups.filter(func(j) = not mine(j));
+    if (setups.size() >= 250) throw Error.reject("Queue full");
+    setupSerial += 1;
+    setups := setups.concat([{club;admin=caller;serial=setupSerial;generation=start;created=Time.now();expiresAt=Time.now()+604_800_000_000_000;state="Pending";url=""}]);
+    {state="Pending";url=""}
+  };
+  public shared ({caller}) func payout_requests() : async [(Nat,Text,Principal)] {
+    if (not production or not enabled or (not worker(caller) and not caller.isController())) throw Error.reject("Worker required");
+    setups.filter(func(j) = currentSetup(j) and j.url == "" and not ready(j.club)).map(func(j) = (j.serial,j.club,j.admin))
+  };
+  public shared ({caller}) func payout_reply(serial:Nat,url:Text,expiresAtSeconds:Nat) : async () {
+    if (not production or not enabled or not worker(caller)) throw Error.reject("Worker required");
+    if (url != "" and (url.size() > 2048 or not url.startsWith(#text "https://connect.stripe.com/setup/"))) throw Error.reject("Invalid link");
+    let ?job = setups.find(func(j) = currentSetup(j) and j.serial == serial and j.url == "") else throw Error.reject("Expired");
+    // Stripe supplies Unix seconds. Never retain a link past either deadline.
+    let providerExpiry : Int = expiresAtSeconds * 1_000_000_000;
+    let now = Time.now();
+    if (url != "" and providerExpiry <= now + 60_000_000_000) throw Error.reject("Expired link");
+    let cap = now + 600_000_000_000;
+    let expiresAt = if (url == "") job.expiresAt else if (providerExpiry < cap) providerExpiry else cap;
+    setups := setups.map(func(j) = if (j.serial != serial) j else ({job with url;state="Review";expiresAt}))
+  };
+
   func payment(id : Nat) : ?Settlement { settlements.find(func(s) = s.id == id) };
   func record(o : Order, s : Settlement) {
     let next = {s with version=s.version+1;updated=Time.now()};

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import pins from "./pins.json" with {type:"json"};
+import pins from "./payout-rehearsal.json" with {type:"json"};
 import {target,transition} from "./maintenance.mjs";
 function fixture(){
   const state={hash:pins.previous,open:true,blocked:""};
