@@ -184,6 +184,9 @@ describe("AuthPage post-auth redirect", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
     await screen.findByRole("button", { name: "Sign In" });
     expect(screen.queryByText("Sign up here")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
+    await screen.findByRole("button", { name: "Sign in with a passkey" });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("silently unlocks the chooser after Android Back", async () => {
