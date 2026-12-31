@@ -190,11 +190,12 @@ describe("AuthPage post-auth redirect", () => {
     const provider = vi.fn().mockResolvedValue({ error: { name: "InternetIdentityBackNavigation" } });
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Google" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
+    expect(provider).toHaveBeenNthCalledWith(1, "google");
     expect(provider).toHaveBeenNthCalledWith(2);
   });
 

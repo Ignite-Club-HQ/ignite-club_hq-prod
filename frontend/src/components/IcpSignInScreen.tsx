@@ -1,5 +1,6 @@
+import type { IiMethod } from "@/live/iiMethod";
 import { signInCheckpoint } from "@/lib/signInCheckpoint";
-import { ExternalLink, ArrowRight, Fingerprint, KeyRound, Loader2 } from "lucide-react";
+import { ExternalLink, ArrowRight, Fingerprint, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isLikelyInAppBrowser } from "@/lib/internetIdentitySignInHelp";
 import { readRedirectParam, safeSessionGet } from "@/lib/authRedirectStorage";
@@ -9,7 +10,7 @@ import { AuthBrand } from "@/components/AuthBrand";
 interface IcpSignInScreenProps {
   onExistingEmail?: () => void;
   shellStyle: React.CSSProperties;
-  onContinue: () => void;
+  onContinue: (method?: IiMethod) => void;
   busy: boolean;
   preparing: boolean;
   native: boolean;
@@ -30,13 +31,15 @@ export function externalChromeHref(): string | null {
   return `intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url.href)};end`;
 }
 
-function SignInMethods() {
+function SignInMethods({ onContinue, disabled }: {
+  onContinue: IcpSignInScreenProps["onContinue"];
+  disabled: boolean;
+}) {
   return (
-    <div className="mt-5 flex items-center justify-center gap-4 text-sm text-muted-foreground">
-      Works with
-      <span className="sr-only">Google, Apple, Microsoft and passkeys</span>
-      <span aria-hidden="true" className="flex items-center gap-4">
-        <svg className="h-5 w-5" viewBox="0 0 24 24">
+    <div role="group" aria-label="Sign in through Internet Identity" className="mt-4 grid grid-cols-3 gap-2">
+      <button type="button" disabled={disabled} onClick={() => onContinue("google")}
+        className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl border py-2 text-xs font-medium hover:bg-muted focus-visible:outline-primary disabled:opacity-50">
+        <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 24 24">
           <path
             fill="#4285F4"
             d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -54,17 +57,25 @@ function SignInMethods() {
             d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
           />
         </svg>
-        <svg className="h-5 w-5 text-foreground" viewBox="0 0 24 24" fill="currentColor">
+        Google
+      </button>
+      <button type="button" disabled={disabled} onClick={() => onContinue("apple")}
+        className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl border py-2 text-xs font-medium hover:bg-muted focus-visible:outline-primary disabled:opacity-50">
+        <svg aria-hidden="true" className="h-5 w-5 text-foreground" viewBox="0 0 24 24" fill="currentColor">
           <path d="M17.05 12.54c.03 3.27 2.86 4.36 2.89 4.38-.03.08-.45 1.55-1.49 3.07-.9 1.31-1.83 2.62-3.3 2.65-1.44.03-1.91-.85-3.56-.85-1.65 0-2.17.82-3.53.88-1.42.05-2.5-1.42-3.4-2.72C2.81 17.28 1.4 12.4 3.3 9.1a5.27 5.27 0 0 1 4.46-2.7c1.4-.03 2.73.94 3.58.94.86 0 2.46-1.16 4.15-.99.71.03 2.7.29 3.98 2.16-.1.06-2.45 1.42-2.42 4.03ZM14.34 4.58c.75-.91 1.26-2.17 1.12-3.43-1.08.04-2.39.72-3.16 1.63-.69.8-1.3 2.08-1.14 3.31 1.2.09 2.42-.61 3.18-1.51Z" />
         </svg>
-        <svg className="h-4 w-4" viewBox="0 0 21 21">
+        Apple
+      </button>
+      <button type="button" disabled={disabled} onClick={() => onContinue("microsoft")}
+        className="flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl border py-2 text-xs font-medium hover:bg-muted focus-visible:outline-primary disabled:opacity-50">
+        <svg aria-hidden="true" className="h-5 w-5" viewBox="0 0 21 21">
           <path fill="#f25022" d="M0 0h10v10H0z" />
           <path fill="#7fba00" d="M11 0h10v10H11z" />
           <path fill="#00a4ef" d="M0 11h10v10H0z" />
           <path fill="#ffb900" d="M11 11h10v10H11z" />
         </svg>
-        <KeyRound className="h-5 w-5" />
-      </span>
+        Microsoft
+      </button>
     </div>
   );
 }
@@ -90,7 +101,7 @@ export function IcpSignInScreen({ onExistingEmail, shellStyle, onContinue, busy,
                 <><Fingerprint aria-hidden="true" /> Continue <ArrowRight className="h-5 w-5" aria-hidden="true" /></>
               )}
             </Button>
-            <SignInMethods />
+            <SignInMethods onContinue={onContinue} disabled={busy || preparing || !online} />
             <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               {/* Official id.ai symbol, inline for native and canister hosting. */}
               <svg aria-hidden="true" viewBox="0 0 46 46" className="h-7 w-7 shrink-0" fill="currentColor">

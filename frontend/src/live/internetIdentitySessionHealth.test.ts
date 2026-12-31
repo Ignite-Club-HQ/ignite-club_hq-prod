@@ -196,7 +196,25 @@ describe("adult account confirmation", () => {
   });
 });
 
-it("releases an abandoned Android redirect on cached Back and reopens the standard chooser", async () => {
+describe("Internet Identity provider selection", () => {
+  it.each(["apple","google","microsoft"] as const)("keeps the warmed origin and target for %s", async method => {
+    localStorage.clear();
+    state.status = "signed-out";
+    state.getIdentityThrows = false;
+    state.options.mockClear();
+    state.registerAccount.mockReset();
+    const auth = await fresh();
+    await auth.warmInternetIdentityAuthClient();
+    const first = state.options.mock.calls[0][0];
+    const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
+    expect(state.options.mock.lastCall?.[0]).toEqual({...first,openIdProvider:method});
+    await expect(attempt).resolves.toMatchObject({provider:"internet-identity"});
+    await auth.signInWithInternetIdentity("/auth");
+    expect(state.options.mock.lastCall?.[0]).toEqual(first);
+  });
+});
+
+it("releases an abandoned Android redirect on cached Back and allows a different method", async () => {
   const page = new EventTarget();
   const location = new URL("https://igniteclubhq.app/auth");
   vi.stubGlobal("window", Object.assign(page, { location }));
@@ -207,13 +225,12 @@ it("releases an abandoned Android redirect on cached Back and reopens the standa
   state.redirect.mockImplementation(() => new Promise(() => {}));
   try {
     const auth = await fresh();
-    for (let attemptIndex = 0; attemptIndex < 2; attemptIndex++) {
+    for (const method of ["apple", "google", undefined] as const) {
       await auth.warmInternetIdentityAuthClient();
       expect(auth.isInternetIdentitySignInReady()).toBe(true);
-      const attempt = auth.signInWithInternetIdentity("/auth");
+      const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
       const cancelled = expect(attempt).rejects.toMatchObject({ name: "InternetIdentityBackNavigation" });
-      await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeTruthy());
-      expect(state.options.mock.lastCall?.[0]).not.toHaveProperty("openIdProvider");
+      await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_pending_provider")).toBe(method ?? ""));
       page.dispatchEvent(new Event("pageshow"));
       expect(sessionStorage.getItem("ignite_ii_redirect_pending")).toBeTruthy();
       page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
