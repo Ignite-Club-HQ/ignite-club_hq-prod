@@ -1,3 +1,4 @@
+import {readFileSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {generateKeyPairSync,verify} from "node:crypto";
@@ -7,7 +8,7 @@ import {identityFromPem} from "../../../scripts/prod-connection-check.mjs";
 import {guard,signer,upgrade,windowRun,bindings} from "./governor.mjs";
 import {hash,ledger,sweep,endpoints} from "./evidence.mjs";
 import {target} from "./maintenance.mjs";
-import pins from "./pins.json" with {type:"json"};
+import pins from "./payout-rehearsal.json" with {type:"json"};
 
 const env={
   GITHUB_WORKFLOW_REF:"Ignite-Club-HQ/ignite-club_hq-prod/.github/workflows/marketplace-maintenance.yml@refs/heads/prod",
@@ -57,6 +58,9 @@ test("decode the actual candidate upgrade envelope without transport",async()=>{
   });
   assert.equal(calls,1);
   await assert.rejects(upgrade({},dir,pins.previous));
+  const intermediate = JSON.parse(readFileSync(new URL("./pins.json", import.meta.url)));
+  assert.equal(intermediate.previous,pins.previous);
+  await assert.rejects(upgrade({},dir,intermediate.candidate));
 });
 function fixture(){
   const state={open:true,hash:pins.previous,writes:[],journal:[],catalogue:[{id:1n,revision:2n}]};
