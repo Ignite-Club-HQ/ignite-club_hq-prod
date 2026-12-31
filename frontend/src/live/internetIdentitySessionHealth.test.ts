@@ -226,6 +226,8 @@ it("releases an abandoned Android redirect on cached Back and allows a different
   try {
     const auth = await fresh();
     for (const method of ["apple", "google", undefined] as const) {
+      await auth.warmInternetIdentityAuthClient();
+      expect(auth.isInternetIdentitySignInReady()).toBe(true);
       const attempt = auth.signInWithInternetIdentity("/auth", undefined, method);
       const cancelled = expect(attempt).rejects.toMatchObject({ name: "InternetIdentityBackNavigation" });
       await vi.waitFor(() => expect(sessionStorage.getItem("ignite_ii_pending_provider")).toBe(method ?? ""));

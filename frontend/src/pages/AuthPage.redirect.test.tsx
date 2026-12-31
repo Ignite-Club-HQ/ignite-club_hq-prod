@@ -17,6 +17,11 @@ import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 
 const useAuthMock = vi.fn();
+const requiresInvite = vi.hoisted(() => vi.fn(() => false));
+vi.mock("@/lib/emailSignupPolicy", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/emailSignupPolicy")>(),
+  emailSignupRequiresInvite: requiresInvite,
+}));
 vi.mock("@/live/authBackendMode", () => ({
   isIcpAuthAvailable: () => true,
   isAuthChoiceOverrideOrigin: () => true,
@@ -81,6 +86,7 @@ function renderAuthPage() {
 
 beforeEach(() => {
   sessionStorage.clear();
+  requiresInvite.mockReturnValue(false);
   useAuthMock.mockReset();
   useAuthMock.mockReturnValue({
     user: authedUser,
@@ -171,16 +177,29 @@ describe("AuthPage post-auth redirect", () => {
     await waitFor(() => expect(screen.getByText("complete-profile-page")).toBeInTheDocument());
   });
 
-  it("silently unlocks every sign-in option after Android Back", async () => {
+  it.each([true, false])("opens existing email sign-in directly with invite requirement %s", async (required) => {
+    requiresInvite.mockReturnValue(required);
+    useAuthMock.mockReturnValue({ user: null, initialized: true, signInReady: true, loading: false });
+    renderAuthPage();
+    fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
+    await screen.findByRole("button", { name: "Sign In" });
+    expect(screen.queryByText("Sign up here")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Use a different sign-in method" }));
+    await screen.findByRole("button", { name: "Sign in with a passkey" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("silently unlocks the chooser after Android Back", async () => {
     const provider = vi.fn().mockResolvedValue({ error: { name: "InternetIdentityBackNavigation" } });
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Apple" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-    expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Google" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Microsoft" })).toBeEnabled());
-    expect(provider).toHaveBeenNthCalledWith(2, "google");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
+    expect(provider).toHaveBeenNthCalledWith(1, "google");
+    expect(provider).toHaveBeenNthCalledWith(2);
   });
 
   it("invokes the existing provider from the click and allows retry after cancelled login", async () => {
@@ -189,12 +208,12 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/events?invite=club-token");
     renderAuthPage();
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
     expect(provider).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "Signing you in…" })).toBeDisabled();
     resolveLogin?.({ error: { message: "Channel was closed before a response was received" } });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled());
-    expect(screen.getByRole("alert")).toHaveTextContent("Continue");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in with a passkey" })).toBeEnabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("Sign in with a passkey");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/events?invite=club-token");
   });
 
@@ -203,7 +222,7 @@ describe("AuthPage post-auth redirect", () => {
     useAuthMock.mockReturnValue({ user: null, initialized: true, profileResolved: true, signInWithII: provider, signInReady: true, loading: false });
     sessionStorage.setItem("redirectAfterAuth", "/join-club/synthetic");
     renderAuthPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
     await screen.findByText("/join-club/synthetic");
     expect(sessionStorage.getItem("redirectAfterAuth")).toBe("/join-club/synthetic");
   });

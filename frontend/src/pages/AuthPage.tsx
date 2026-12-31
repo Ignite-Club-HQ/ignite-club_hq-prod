@@ -202,8 +202,9 @@ export default function AuthPage() {
 
   // `?mode=signup` / `?mode=signin` decides the visible tab; default Sign In.
   const modeParam = searchParams.get("mode");
+  const existingEmailOnly = !entryIntent && (selectedMethod ?? readPendingAuthMethod()) === "supabase";
   const defaultView: "signin" | "signup" =
-    modeParam === "signup" || modeParam === "signin"
+    existingEmailOnly ? "signin" : modeParam === "signup" || modeParam === "signin"
       ? modeParam
       : authIntent.mode ?? "signin";
   const [authMode, setAuthMode] = useState<"signin" | "signup">(defaultView);
@@ -485,7 +486,7 @@ export default function AuthPage() {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
-      signInScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      if (signInScrollRef.current) signInScrollRef.current.scrollTop = 0;
     };
 
     const frameId = window.requestAnimationFrame(() => {
@@ -517,7 +518,7 @@ export default function AuthPage() {
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
       document.documentElement.scrollTop = 0;
       document.body.scrollTop = 0;
-      signInScrollRef.current?.scrollTo({ top: 0, behavior: "auto" });
+      if (signInScrollRef.current) signInScrollRef.current.scrollTop = 0;
     };
 
     const frameId = window.requestAnimationFrame(() => {
@@ -802,16 +803,16 @@ export default function AuthPage() {
       // No await before the existing provider call: keep the browser's
       // permission to open the Internet Identity window from this tap.
       if (!signInWithII) throw Error("Internet Identity is unavailable.");
-      const { error } = await signInWithII(method);
+      const { error } = method ? await signInWithII(method) : await signInWithII();
       if (error?.name === "InternetIdentityBackNavigation") {
         clearSecureSignInStarted();
         return;
       }
       if (error) setAuthError(error.message === ADULT_ACCOUNT_CONFIRMATION_REQUIRED
         ? error.message
-        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Continue"));
+        : describeIcpSignInError(error.message).split("Continue with Internet Identity").join("Sign in with a passkey"));
     } catch (error) {
-      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Continue"));
+      setAuthError(describeIcpSignInError(error instanceof Error ? error.message : "Unable to sign in. Please try again.").split("Continue with Internet Identity").join("Sign in with a passkey"));
     } finally {
       authInFlightRef.current = false;
       setGoogleLoading(false);
@@ -869,6 +870,11 @@ export default function AuthPage() {
       <IcpSignInScreen
         shellStyle={authShellStyle}
         onContinue={handleSecureSignIn}
+        onExistingEmail={canSwitchMethod && !entryIntent && !user
+          ? () => {
+              setAuthMode("signin");
+              changeMethod("supabase");
+            } : undefined}
         busy={googleLoading || !!resumingSignIn}
         preparing={iiPreparing}
         native={isNativePlatform}
@@ -1103,7 +1109,7 @@ export default function AuthPage() {
                   )}
 
                   {/* Sign up link */}
-                  {!emailSignupBlocked && !inviteAuthContext && !isSignInKeyboardOpen && (
+                  {!existingEmailOnly && !emailSignupBlocked && !inviteAuthContext && !isSignInKeyboardOpen && (
                     <div className="text-center text-sm text-muted-foreground pt-2">
                       Don't have an account?{" "}
                       <Button variant="ghost"
