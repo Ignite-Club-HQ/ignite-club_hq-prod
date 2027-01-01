@@ -41,6 +41,16 @@ describe("homeEventSelection", () => {
     ).toBe(false);
   });
 
+  it("rechecks cached recurring events using the occurrence date", () => {
+    const time_zone = "Australia/Adelaide";
+    const start_time = "2026-09-24T06:30:00Z";
+    const event = { event_date: "2026-12-31T05:30:00Z", start_time, time_zone, club_id: "club-1" };
+    const old = { ...event, event_date: start_time };
+    const events = [old, event];
+    expect(selectVisibleHomeEvents(events, "club-1", Date.parse("2026-12-31T04:00:00Z"))).toEqual([event]);
+    expect(selectVisibleHomeEvents(events, "club-1", Date.parse("2026-12-31T06:01:00Z"))).toEqual([]);
+  });
+
   it("filters by active club before applying the result limit", () => {
     const now = new Date(2026, 8, 14, 10).getTime();
     const events = [
