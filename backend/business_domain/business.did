@@ -258,7 +258,14 @@ type Businesses =
    referral_report: (offset: nat) -> (vec Attribution);
    register_sponsor: (p: Profile, source: text) -> (Workspace);
    registration_only: () -> (bool) query;
+   reminder_delivery: (ticket: text) ->
+    (opt record {
+           address: text;
+           key: text;
+           late: bool;
+         }) query;
    request_payment: (id: nat, revision: nat, key: nat, days: nat) -> ();
+   request_reminders: (id: text, change: opt bool) -> (bool);
    request_targets: (club: text) -> (vec RequestTarget);
    reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:

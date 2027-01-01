@@ -96,3 +96,30 @@ privately with consent. Revoke lost links. First use binds the identity and
 the invited email must be verified before private nominations. Closing the
 window blocks access but does not delete saved data. Review retained data
 before reopening. No guest payment, club administration or invitation rights.
+
+### Pending sponsorship request reminders (Dev only)
+
+Delivery defaults to off. A verified sponsor owner can save consent in the Dev
+payment desk. Consent is scoped to the current company revision. An edit can
+require a new opt-in. The timer covers pending requests only. Reservation,
+decline, withdrawal, disconnection and loss of brand approval stop eligibility.
+No card is charged. A reserved checkout would need a separate recovery policy.
+
+The canister checks every five minutes when both the existing Dev contact relay
+and IGNITE_DEV_REQUEST_REMINDERS=1 are enabled on the pinned Dev canister.
+There are two 24-hour windows, starting one day before the due instant and one
+day after. Each window allows three attempts at least 15 minutes apart.
+The scheduler processes one job per tick, with a maximum of 100 listings.
+A successful response means provider acceptance. It does not prove inbox delivery.
+
+The Dev contact function also requires IGNITE_DEV_REQUEST_REMINDERS=1 and
+IGNITE_DEV_REMINDER_RECIPIENT matching the verified address. Leave both unset
+for rehearsal. Only an opaque ticket goes to the relay. The relay resolves it
+against the Dev canister and uses a stable provider key per request revision
+and window. Disable the relay flag first to stop delivery. No production endpoint
+is configured. Keep preview copy in sync before enabling any real delivery.
+
+Run node test.cjs and TEST_REMINDER_CLOCK=1 node test.cjs from this directory
+with the documented PocketIC dependencies. The clock build substitutes a failed
+first delivery and a successful retry. Never deploy the instrumented build.
+Run node --test dev-contact/contact.test.mjs for the mock provider suite.
