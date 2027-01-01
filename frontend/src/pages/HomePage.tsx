@@ -715,9 +715,19 @@ export default function HomePage() {
     return selectVisibleHomeEvents<Event>(
       allEvents,
       activeClubFilter,
-      nowTick,
+      Math.max(nowTick, Date.now()),
     );
   }, [allEvents, activeClubFilter, nowTick]);
+
+  const hasNextUpEvents = events.length > 0;
+  useEffect(() => {
+    if (!hasNextUpEvents) return;
+    // Home can stay mounted and visible after an event passes its cutoff.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") setNowTick(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [hasNextUpEvents]);
 
   useEffect(() => {
     const refreshHomeEvents = () => {
