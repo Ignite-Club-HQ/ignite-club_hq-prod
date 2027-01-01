@@ -115,8 +115,13 @@ test("no authenticated sweep is triggered and logs must be fresh and successful"
   const now=Date.now();
   const log=(status_code,timestamp)=>async(url,opts)=>{
     assert.equal(url.hostname,"api.supabase.com");
+    assert(url.pathname.endsWith("/analytics/endpoints/logs"));
+    const sql=url.searchParams.get("sql");
+    assert(sql.includes("toUnixTimestamp64Micro(timestamp) as observed_us"));
+    assert(sql.includes("order by timestamp desc limit 1"));
+    assert(!sql.includes("= 204"));
     assert(!opts.method || opts.method==="GET");
-    return {ok:true,json:async()=>({result:[{status_code,timestamp}]})};
+    return {ok:true,json:async()=>({result:[{status_code:String(status_code),observed_us:String(timestamp)}]})};
   };
   assert(await sweep("fixture",now-1000,log(204,now*1000),now));
   await assert.rejects(sweep("fixture",now-1000,log(204,(now-2000)*1000),now));
@@ -125,4 +130,15 @@ test("no authenticated sweep is triggered and logs must be fresh and successful"
     assert(!options.headers && !options.body);
     return {status:url.endsWith("/sweep")?401:400};
   });
+});
+
+test("check the scheduled sweep before the unsigned probe and block missing evidence",async()=>{
+  const {state,io}=fixture();
+  let last=204;
+  io.health=async()=>{last=401};
+  io.fresh=async()=>last===204;
+  await windowRun(io,false);
+  assert.equal(last,401);
+  await assert.rejects(windowRun(io,true),/No recent scheduled sweep/);
+  assert.deepEqual(state.writes,[]);
 });

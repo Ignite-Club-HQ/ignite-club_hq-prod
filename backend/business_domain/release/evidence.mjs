@@ -4,7 +4,7 @@ import {setTimeout as wait} from "node:timers/promises";
 
 const project="yabcfiuntwqjwvschnji";
 const worker="https://"+project+".supabase.co/functions/v1/ignite-marketplace/";
-const api="https://api.supabase.com/v1/projects/"+project+"/analytics/endpoints/logs.all";
+const api="https://api.supabase.com/v1/projects/"+project+"/analytics/endpoints/logs";
 export const hash=value=>createHash("sha256").update(value).digest("hex");
 const digest=rows=>hash(JSON.stringify(rows,(_,v)=>typeof v==="bigint"?v.toString():v));
 
@@ -41,11 +41,12 @@ export async function sweep(token,since,request=fetch,now=Date.now()){
   const url=new URL(api);
   url.searchParams.set("iso_timestamp_start",new Date(since).toISOString());
   url.searchParams.set("iso_timestamp_end",new Date(now).toISOString());
-  url.searchParams.set("sql",`select timestamp, r.status_code as status_code
-    from function_edge_logs as e cross join unnest(e.metadata) as m
-    cross join unnest(m.request) as q cross join unnest(m.response) as r
-    where q.method = 'POST' and q.pathname = '/functions/v1/ignite-marketplace/sweep'
-    and timestamp > ${since*1000} order by timestamp desc limit 1`);
+  url.searchParams.set("sql",`select toUnixTimestamp64Micro(timestamp) as observed_us, log_attributes['response.status_code'] as status_code
+    from logs where source = 'function_edge_logs'
+    and log_attributes['request.method'] = 'POST'
+    and log_attributes['request.pathname'] = '/functions/v1/ignite-marketplace/sweep'
+    and toUnixTimestamp64Micro(timestamp) > ${since*1000}
+    order by timestamp desc limit 1`);
   const res=await request(url,{headers:{Authorization:"Bearer "+token},redirect:"error",signal:AbortSignal.timeout(10000)});
   assert(res.ok,"Sweep evidence unavailable");
   const data=await res.json();
@@ -53,8 +54,7 @@ export async function sweep(token,since,request=fetch,now=Date.now()){
   if(!data.result.length) return false;
   const row=data.result[0];
   assert.equal(Number(row.status_code),204,"Worker sweep failed");
-  const time=typeof row.timestamp==="string" && row.timestamp.includes("T")
-    ? Date.parse(row.timestamp)*1000 : Number(row.timestamp);
+  const time=Number(row.observed_us);
   assert(Number.isSafeInteger(time) && time>since*1000 && time<=(now+1000)*1000,"Stale sweep");
   return true;
 }
