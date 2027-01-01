@@ -28,14 +28,31 @@ const idl=()=>I.Service({
   published_packages:I.Func([],[I.Vec(I.Record({id:I.Nat,revision:I.Nat}))],["query"]),
   configure:I.Func([I.Bool,I.Vec(P)],[],[])
 });
+function management(agent,create){
+  return create(()=>I.Service({proxy:I.Func([
+    I.Record({method:I.Text,args:B,canister_id:P,cycles:I.Nat})
+  ],[I.Variant({Ok:I.Record({result:B}),Err:I.Reserved})],[])}),
+    {agent,canisterId:engine});
+}
+export async function capacity(agent,create=Actor.createActor.bind(Actor)){
+  const args=I.encode([I.Record({canister_id:P})],[{canister_id:target}]);
+  const reply=await management(agent,create).proxy({
+    method:"canister_status",canister_id:Principal.managementCanister(),
+    args:new Uint8Array(args),cycles:0n
+  });
+  assert("Ok" in reply,"Marketplace capacity unavailable");
+  const status=I.Record({memory_size:I.Nat,cycles:I.Nat,idle_cycles_burned_per_day:I.Nat,
+    settings:I.Record({wasm_memory_limit:I.Nat,freezing_threshold:I.Nat})});
+  const [row]=I.decode([status],Uint8Array.from(reply.Ok.result));
+  return {memoryBytes:String(row.memory_size),wasmLimit:String(row.settings.wasm_memory_limit),
+    cycles:String(row.cycles),dailyIdleBurn:String(row.idle_cycles_burned_per_day),
+    freezeSeconds:String(row.settings.freezing_threshold)};
+}
 export async function upgrade(agent,dir,release,create=Actor.createActor.bind(Actor)) {
   assert.equal(release,pins.candidate);
   const wasm=readFileSync(dir+"/"+release+".wasm.gz");
   if(createHash("sha256").update(wasm).digest("hex")!==release) throw Error("Artifact mismatch");
-  const proxy=create(()=>I.Service({proxy:I.Func([
-    I.Record({method:I.Text,args:B,canister_id:P,cycles:I.Nat})
-  ],[I.Variant({Ok:I.Record({result:B}),Err:I.Reserved})],[])}),
-    {agent,canisterId:engine});
+  const proxy=management(agent,create);
   const flags=I.Record({skip_pre_upgrade:I.Opt(I.Bool),wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))});
   const install=I.Record({mode:I.Variant({upgrade:I.Opt(flags)}),canister_id:P,wasm_module:B,arg:B,sender_canister_version:I.Opt(I.Nat64)});
   const arg=I.encode([P,P],[Principal.fromText("fyeax-jqaaa-aaac5-aaeaq-cai"),Principal.anonymous()]);
@@ -147,6 +164,8 @@ async function run(env) {
     appendFileSync(env.RUNNER_TEMP+"/marketplace-receipt.jsonl",line+"\n",{flush:true,mode:0o600});
     console.log(line);
   };
+  await verify(id,pins.previous);
+  record("capacity",await capacity(agent));
   const token=env.SUPABASE_ACCESS_TOKEN;
   await windowRun({actor,verify,record,install:()=>upgrade(agent,dir,pins.candidate),
     health:endpoints,fresh:()=>sweep(token,Date.now()-240000),refresh:after=>awaitRefresh(token,after)},execute);
