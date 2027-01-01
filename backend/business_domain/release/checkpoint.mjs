@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {IDL as I} from "@icp-sdk/core/candid";
+import {Actor} from "@icp-sdk/core/agent";
 import {Principal} from "@icp-sdk/core/principal";
 import {target} from "./maintenance.mjs";
 import {hash} from "./evidence.mjs";
@@ -11,21 +12,22 @@ const take=I.Record({canister_id:I.Principal,replace_snapshot:I.Opt(bytes),
   uninstall_code:I.Opt(I.Bool),sender_canister_version:I.Opt(I.Nat64)});
 const subject={canister_id:Principal.fromText(target)};
 
-// The governor can create a checkpoint but never load, delete or replace one.
-async function call(proxy,method,type,input,result) {
-    const reply=await proxy.proxy({method,canister_id:Principal.managementCanister(),
-      args:new Uint8Array(I.encode([type],[input])),cycles:0n});
-    assert(reply.Ok,"Checkpoint operation refused");
-    return I.decode([result],reply.Ok.result)[0];
+// Engine proxy does not relay snapshots. Route management ingress to the
+// certified marketplace target, signed by its existing controller.
+export function snapshotClient(agent) {
+  return Actor.createActor(()=>I.Service({
+    list_canister_snapshots:I.Func([lookup],[I.Vec(snapshot)],[]),
+    take_canister_snapshot:I.Func([take],[snapshot],[])
+  }),{agent,canisterId:Principal.managementCanister(),effectiveTarget:{canisterId:subject.canister_id}});
 }
-export function inventory(proxy) {
-  return call(proxy,"list_canister_snapshots",lookup,subject,I.Vec(snapshot));
+export function inventory(client) {
+  return client.list_canister_snapshots(subject);
 }
-export async function checkpoint(proxy) {
-  const list=()=>inventory(proxy);
+export async function checkpoint(client) {
+  const list=()=>inventory(client);
   const existing=await list();
-  const row=await call(proxy,"take_canister_snapshot",take,{...subject,replace_snapshot:[],
-    uninstall_code:[false],sender_canister_version:[]},snapshot);
+  const row=await client.take_canister_snapshot({...subject,replace_snapshot:[],
+    uninstall_code:[false],sender_canister_version:[]});
   assert(row.id.length && row.total_size>0n && row.taken_at_timestamp>0n);
   const same=x=>Buffer.from(x.id).equals(Buffer.from(row.id));
   assert(!existing.some(same),"Checkpoint ID reused");
