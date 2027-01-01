@@ -1,3 +1,4 @@
+import Timer "mo:core/Timer";
 import Runtime "mo:core/Runtime";
 import Blob "mo:core/Blob";
 import Nat8 "mo:core/Nat8";
@@ -1049,16 +1050,168 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
   };
 
+  // A connected business can receive a private offer, never an automatic debit.
+  // Only pending requests live here. Accepted ones become ordinary ledger orders.
+  type RequestTarget = { key : Nat; name : Text };
+  type RequestView = { listing : Listing; sponsor : Text; due : Int; overdue : Bool };
+  type Request = { id : Nat; revision : Nat; sponsor : Brand; key : Nat; due : Int };
+  var requests : [Request] = [];
+  // One preference per verified contact. Re-verification never transfers consent.
+  type Consent = { business : Text; revision : Nat };
+  var reminderConsents : [Consent] = [];
+  public shared ({caller}) func request_reminders(id : Text, change : ?Bool) : async Bool {
+    let user = await* admitted(caller);
+    let ?c = companies.find(func(x) = x.id == id and x.owner == user and x.verified)
+      else throw Error.reject("Verified owner required");
+    let key = {business=id;revision=c.revision};
+    switch change {
+      case null {};
+      case (?on) {
+        reminderConsents := reminderConsents.filter(func(x) = x.business != id);
+        if (on) reminderConsents := reminderConsents.concat([key])
+      }
+    };
+    reminderConsents.any(func(x) = x == key)
+  };
+
+  type Attempt = {id:Nat;revision:Nat;late:Bool;count:Nat;next:Int;accepted:Bool};
+  var reminderAttempts : [Attempt] = [];
+  transient var sending : ?{ticket:Text;job:Attempt;until:Int;generation:Nat} = null;
+  transient let remindersOn = devRelay and Runtime.envVar<system>("IGNITE_DEV_REQUEST_REMINDERS") == ?"1";
+  func reminderContact(job:Attempt, now:Int) : ?Text {
+    let ?r = requests.find(func(x) = x.id == job.id and x.revision == job.revision) else return null;
+    let day = 86_400_000_000_000;
+    let start = if (job.late) r.due + day else r.due - day;
+    if (now < start or now >= start + day) return null;
+    let ?l = getListing(r.id,r.revision) else return null;
+    if (l.state != "Requested" or recipient(r.key,l.club) != ?r.sponsor) return null;
+    let ?c = companies.find(func(x) = x.id == r.sponsor.id) else return null;
+    if (not reminderConsents.any(func(x) = x.business == c.id and x.revision == c.revision)) return null;
+    ?c.profile.contact
+  };
+  func nextReminder(now:Int) : ?Attempt {
+    for (r in requests.values()) {
+      let late = now >= r.due;
+      let prior = reminderAttempts.find(func(x) = x.id == r.id and x.revision == r.revision and x.late == late);
+      let job : Attempt = switch prior {
+        case (?x) x;
+        case null ({id=r.id;revision=r.revision;late;count=0;next=0;accepted=false})
+      };
+      if (not job.accepted and job.count < 3 and now >= job.next and reminderContact(job,now) != null) return ?job
+    };
+    null
+  };
+  public query func reminder_delivery(ticket:Text) : async ?{address:Text;key:Text;late:Bool} {
+    let ?s = sending else return null;
+    if (not remindersOn or not relayReady() or s.generation != epoch or ticket != s.ticket or Time.now() >= s.until) return null;
+    let ?address = reminderContact(s.job,Time.now()) else return null;
+    ?{address;key=Nat.toText(s.job.id) # "-" # Nat.toText(s.job.revision);late=s.job.late}
+  };
+  func runReminder() : async () {
+    if (not remindersOn or not relayReady() or nextReminder(Time.now()) == null) return;
+    let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+    let bytes = await ic.raw_rand();
+    let now = Time.now();
+    if (not relayReady() or bytes.size() != 32) return;
+    switch sending { case (?s) if (s.until > now) return; case null {} };
+    let ?job = nextReminder(now) else return;
+    let ticket = hex(Blob.toArray(bytes));
+    let attempt = {job with count=job.count+1;next=now+900_000_000_000};
+    reminderAttempts := reminderAttempts.filter(func(x) =
+      x.id != job.id and requests.any(func(r) = r.id == x.id and r.revision == x.revision)).concat([attempt]);
+    sending := ?{ticket;job;until=now+90_000_000_000;generation=epoch};
+    let ok = await* sendTicket(ticket);
+    let ?s = sending else return;
+    if (s.ticket != ticket) return;
+    sending := null;
+    if (ok) reminderAttempts := reminderAttempts.map(func(x) = if (x == attempt) ({x with accepted=true}) else x)
+  };
+
+  func linked(row : Row, club : Text) : Bool {
+    not row.archived and (switch (row.receipt) { case (?receipt) receipt.club == club; case null false })
+  };
+  func recipient(key : Nat, club : Text) : ?Brand {
+    let ?r = rows.find(func(x) = x.key == key and linked(x,club)) else return null;
+    let ?c = companies.find(func(x) = x.id == r.business and x.verified and approved(x)) else return null;
+    ?brand(c)
+  };
+  func requestAccess(caller : Principal, club : Text, business : Text) : async* () {
+    if (not pilot(caller) or ((club == "") == (business == ""))) throw Error.reject("Unavailable");
+    let start = epoch;
+    let user = await* admitted(caller);
+    if (club != "") ignore await* adminClub(club,caller)
+    else if (not companies.any(func(c) = c.id == business and c.owner == user and c.verified))
+      throw Error.reject("Owner required");
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh")
+  };
+  public shared ({caller}) func request_targets(club : Text) : async [RequestTarget] {
+    await* requestAccess(caller,club,"");
+    rows.filterMap<Row,RequestTarget>(func(r){
+      if (not linked(r,club)) return null;
+      let ?c = companies.find(func(x) = x.id == r.business and x.verified and approved(x)) else return null;
+      ?{key=r.key;name=c.profile.name}
+    })
+  };
+  public shared ({caller}) func request_payment(id : Nat, revision : Nat, key : Nat, days : Nat) : async () {
+    let ?item = getListing(id,revision) else throw Error.reject("Refresh");
+    if (not pilot(caller) or days < 1 or days > 90) throw Error.reject("Unavailable");
+    let start = epoch;
+    await* checkOffer(item.club,item.offer);
+    await* requestAccess(caller,item.club,"");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (start != epoch or l.state != "Available" or not ready(l.club)) throw Error.reject("Unavailable");
+    let ?sponsor = recipient(key,l.club) else throw Error.reject("Connection required");
+    let due = Time.now() + days * 86_400_000_000_000;
+    requests := requests.concat([{id;revision=revision+1;key;sponsor;due}]);
+    writeListing({l with state="Requested";revision=revision+1})
+  };
+  public shared ({caller}) func payment_requests(club : Text, business : Text) : async [RequestView] {
+    await* requestAccess(caller,club,business);
+    let now = Time.now();
+    requests.filterMap<Request,RequestView>(func(r){
+      let ?listing = getListing(r.id,r.revision) else return null;
+      if (if (club != "") listing.club != club else r.sponsor.id != business) return null;
+      ?{listing;sponsor=r.sponsor.name;due=r.due;overdue=now > r.due}
+    })
+  };
+  type PaymentLine = { id : Nat; name : Text; title : Text; gross : Nat; fee : Nat;
+    state : Text; refunded : Nat; feeReturned : Nat };
+  public shared ({caller}) func payment_lines(club : Text, business : Text) : async [PaymentLine] {
+    await* requestAccess(caller,club,business);
+    orders.filterMap<Order,PaymentLine>(func(o){
+      let l = o.listing;
+      if (if (club != "") l.club != club else o.business != business) return null;
+      let ?s = payment(l.id) else return null;
+      if (s.revision != l.revision) return null;
+      ?{id=l.id;name=l.name;title=l.offer.title;gross=l.offer.gross;fee=l.fee;
+        state=s.state;refunded=s.refunded;feeReturned=s.feeReturned}
+    })
+  };
+
+  public shared ({caller}) func close_request(id : Nat, revision : Nat, business : Text) : async () {
+    let ?item = getListing(id,revision) else throw Error.reject("Refresh");
+    await* requestAccess(caller,if (business == "") item.club else "",business);
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (l.state != "Requested" or not requests.any(func(r) = r.id == id and r.revision == revision and
+        (business == "" or r.sponsor.id == business))) throw Error.reject("Unavailable");
+    requests := requests.filter(func(r) = r.id != id);
+    writeListing({l with state="Review";revision=revision+1})
+  };
+
   public shared ({caller}) func reserve_package(id : Nat, revision : Nat, business : Text) : async Order {
     if (not pilot(caller)) throw Error.reject("Preview only");
+    let generation = epoch;
     let ?snapshot = getListing(id,revision) else throw Error.reject("Refresh");
     await* checkOffer(snapshot.club,snapshot.offer);
     let user = await* admitted(caller);
     let ?c = companies.find(func(x) = x.id == business and (x.verified or (testing(caller) and simulated(x))) and x.owner == user)
       else throw Error.reject("Verified owner required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
-    if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
+    let privateOffer = l.state == "Requested" and requests.any(func(r) =
+      r.id == id and r.revision == revision and r.sponsor == brand(c) and recipient(r.key,l.club) == ?r.sponsor);
+    if (generation != epoch or (l.state != "Available" and not privateOffer) or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
     if (not approved(c) or not validTitle(l.offer.title)) throw Error.reject("Sponsor or tier review required");
+    if (privateOffer) requests := requests.filter(func(r) = r.id != id);
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
     reservedBrands := reservedBrands.filter(func(x) = x.0 != id).concat([(id,revision,brand(c))]);
     orders := orders.concat([order]);
@@ -1111,4 +1264,5 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
     writeListing({o.listing with state=if (production) "Paid" else "Test paid"; revision=o.listing.revision+2})
   };
+  transient let reminderTimer = if (remindersOn) ?Timer.recurringTimer<system>(#seconds 300,runReminder) else null;
 }
