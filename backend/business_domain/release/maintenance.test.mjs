@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import pins from "./payout-rehearsal.json" with {type:"json"};
+import pins from "./request-pins.json" with {type:"json"};
 import {target,transition} from "./maintenance.mjs";
 function fixture(){
   const state={hash:pins.previous,open:true,blocked:""};
@@ -51,15 +51,11 @@ test("failed worker or catalogue checks leave checkout closed",async()=>{
   assert(state.open);
   await assert.rejects(run("ROLL BACK BEFORE REOPEN"));
 });
-test("rollback requires no new writes and a separate reopen",async()=>{
+test("never downgrade to the actor without request storage",async()=>{
   const {state,run}=fixture();
   await run(pause);await run(install);
-  state.blocked="no-new-writes";
   await assert.rejects(run("ROLL BACK BEFORE REOPEN"));
-  state.blocked="";
-  await run("ROLL BACK BEFORE REOPEN");
+  await assert.rejects(run("RESTORE PREVIOUS SERVICE"));
+  assert.equal(state.hash,pins.candidate);
   assert(!state.open);
-  await assert.rejects(run(open));
-  await run("RESTORE PREVIOUS SERVICE");
-  assert(state.open);
 });

@@ -12,8 +12,8 @@ import config from "../../../deploy/opencloud/prod.json" with {type:"json"};
 import assert from "node:assert/strict";
 import {appendFileSync} from "node:fs";
 import {hash,ledger,catalogue,endpoints,sweep,awaitRefresh} from "./evidence.mjs";
-import {target as id,transition} from "./maintenance.mjs";
-import pins from "./payout-rehearsal.json" with {type:"json"};
+import {target as id,transition,releasePair} from "./maintenance.mjs";
+import {checkpoint,inventory} from "./checkpoint.mjs";
 const target=Principal.fromText(id);
 const engine="s53an-5aaaa-aaac5-aaaaa-cai";
 const controllers="8c7ece1be4b62c4c2c51525e886d6c744dae32e32be195fe57bcc1cb1e65170f";
@@ -49,7 +49,7 @@ export async function capacity(agent,create=Actor.createActor.bind(Actor)){
     freezeSeconds:String(row.settings.freezing_threshold)};
 }
 export async function upgrade(agent,dir,release,create=Actor.createActor.bind(Actor)) {
-  assert.equal(release,pins.candidate);
+  assert([releasePair("requests").candidate,releasePair("recovery").candidate].includes(release));
   const wasm=readFileSync(dir+"/"+release+".wasm.gz");
   if(createHash("sha256").update(wasm).digest("hex")!==release) throw Error("Artifact mismatch");
   const proxy=management(agent,create);
@@ -65,6 +65,7 @@ const check="CHECK PACKAGE SIGNING";
 const apply="PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES";
 const workflow="Ignite-Club-HQ/ignite-club_hq-prod/.github/workflows/marketplace-maintenance.yml@refs/heads/prod";
 export function guard(env) {
+  releasePair(env.RELEASE_ROUTE);
   assert.equal(env.GITHUB_WORKFLOW_REF,workflow);
   assert.equal(env.GITHUB_REF,"refs/heads/prod");
   assert.equal(env.GITHUB_EVENT_NAME,"workflow_dispatch");
@@ -91,9 +92,10 @@ export function bindings(status,expected) {
   assert.equal(hash(JSON.stringify(ids)),controllers);
   assert.equal(status.get("module_hash"),expected);
 }
-export async function windowRun({actor,verify,install,health,fresh,refresh,record},execute) {
+export async function windowRun({actor,verify,install,health,fresh,refresh,record,snapshot,route="requests"},execute) {
+  const pins=releasePair(route);
   const start=Date.now();
-  await transition("CHECK PACKAGE SIGNING",{actor,verify});
+  await transition("CHECK PACKAGE SIGNING",{actor,verify,route});
   const initial=await ledger(actor);
   // Read the scheduled result before the unsigned health probe records its own 401.
   assert(await fresh(),"No recent scheduled sweep");
@@ -102,13 +104,24 @@ export async function windowRun({actor,verify,install,health,fresh,refresh,recor
   record("preflight",initial,before);
   if(!execute) return;
   const unchanged=async()=>assert.equal(await ledger(actor),initial,"Ledger changed");
-  const io={actor,verify,
+  const io={actor,verify,route,
     upgrade:async(canister,old,next)=>{
       assert.equal(canister,id);
       assert.equal(old,pins.previous);
       assert.equal(next,pins.candidate);
       await verify(id,old);
       await unchanged();
+      record("snapshot-intent",route,old,next,initial,before);
+      const proof=await snapshot();
+      assert.match(proof.idHash,/^[a-f0-9]{64}$/);
+      assert(BigInt(proof.bytes)>0n && BigInt(proof.taken)>0n);
+      record("snapshot-verified",proof);
+      await verify(id,old);
+      assert.deepEqual(await actor.marketplace_status(),{production:true,open:false});
+      assert.equal(await actor.is_live(),false);
+      assert.equal(await actor.registration_only(),false);
+      await unchanged();
+      assert(Date.now()-start<300000);
       record("install-intent");
       await install();
       record("install-acknowledged");
@@ -147,6 +160,7 @@ export async function windowRun({actor,verify,install,health,fresh,refresh,recor
 }
 async function run(env) {
   const execute=guard(env);
+  const pins=releasePair(env.RELEASE_ROUTE);
   const dir=env.RUNNER_TEMP+"/marketplace-build";
   for(const digest of [pins.previous,pins.candidate])
     assert.equal(hash(readFileSync(dir+"/"+digest+".wasm.gz")),digest);
@@ -166,8 +180,11 @@ async function run(env) {
   };
   await verify(id,pins.previous);
   record("capacity",await capacity(agent));
+  const proxy=management(agent,Actor.createActor.bind(Actor));
+  record("snapshot-inventory",env.RELEASE_ROUTE,(await inventory(proxy)).length);
   const token=env.SUPABASE_ACCESS_TOKEN;
-  await windowRun({actor,verify,record,install:()=>upgrade(agent,dir,pins.candidate),
+  await windowRun({actor,verify,record,route:env.RELEASE_ROUTE,
+    snapshot:()=>checkpoint(proxy),install:()=>upgrade(agent,dir,pins.candidate),
     health:endpoints,fresh:()=>sweep(token,Date.now()-240000),refresh:after=>awaitRefresh(token,after)},execute);
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)

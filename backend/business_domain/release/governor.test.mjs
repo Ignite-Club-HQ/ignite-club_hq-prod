@@ -8,9 +8,9 @@ import {identityFromPem} from "../../../scripts/prod-connection-check.mjs";
 import {capacity,guard,signer,upgrade,windowRun,bindings} from "./governor.mjs";
 import {hash,ledger,sweep,endpoints} from "./evidence.mjs";
 import {target} from "./maintenance.mjs";
-import pins from "./payout-rehearsal.json" with {type:"json"};
+import pins from "./request-pins.json" with {type:"json"};
 
-const env={
+const env={RELEASE_ROUTE:"requests",
   GITHUB_WORKFLOW_REF:"Ignite-Club-HQ/ignite-club_hq-prod/.github/workflows/marketplace-maintenance.yml@refs/heads/prod",
   GITHUB_REF:"refs/heads/prod",GITHUB_EVENT_NAME:"workflow_dispatch",GITHUB_RUN_ATTEMPT:"1",
   GITHUB_SHA:"a".repeat(40),REVIEWED_SHA:"a".repeat(40),PROD_REF:"yabcfiuntwqjwvschnji",
@@ -59,7 +59,7 @@ test("decode the actual candidate upgrade envelope without transport",async()=>{
   assert.equal(calls,1);
   await assert.rejects(upgrade({},dir,pins.previous));
   const intermediate = JSON.parse(readFileSync(new URL("./pins.json", import.meta.url)));
-  assert.equal(intermediate.previous,pins.previous);
+  await assert.rejects(upgrade({},dir,intermediate.previous));
   await assert.rejects(upgrade({},dir,intermediate.candidate));
 });
 function fixture(){
@@ -76,7 +76,7 @@ function fixture(){
     },
     verify:async(id,hash)=>{assert.equal(id,target);assert.equal(hash,state.hash)},
     install:async()=>{assert(!state.open);state.writes.push("upgrade");state.hash=pins.candidate},
-    fresh:async()=>true,health:async()=>{},refresh:async()=>{},record:()=>{}
+    snapshot:async()=>({idHash:"a".repeat(64),bytes:"10",taken:"42"}),fresh:async()=>true,health:async()=>{},refresh:async()=>{},record:()=>{}
   };
   return {state,io};
 }
@@ -159,4 +159,80 @@ test("capacity reads only the pinned marketplace and refuses missing evidence",a
   assert.deepEqual(await capacity({},fake),{memoryBytes:"100",cycles:String(2n**60n),
     dailyIdleBurn:"10",wasmLimit:"500",freezeSeconds:"30"});
   await assert.rejects(capacity({},()=>({proxy:async()=>({Err:null})})));
+});
+
+import {checkpoint} from "./checkpoint.mjs";
+import {releasePair} from "./maintenance.mjs";
+
+test("checkpoint targets only the marketplace and requires fresh, confirmed metadata",async()=>{
+  const bytes=I.Vec(I.Nat8);
+  const type=I.Record({id:bytes,total_size:I.Nat64,taken_at_timestamp:I.Nat64});
+  const row={id:Uint8Array.of(1,2),total_size:10n,taken_at_timestamp:42n};
+  function mock(before,after){
+    let i=0;
+    return {proxy:async req=>{
+      assert.equal(req.canister_id.toText(),"aaaaa-aa");
+      assert.equal(req.cycles,0n);
+      const take=++i===2;
+      assert.equal(req.method,take?"take_canister_snapshot":"list_canister_snapshots");
+      const fields=take?{replace_snapshot:I.Opt(bytes),uninstall_code:I.Opt(I.Bool)}:{};
+      const [arg]=I.decode([I.Record({canister_id:I.Principal,...fields})],req.args);
+      assert.equal(arg.canister_id.toText(),target);
+      if(take){
+        assert.deepEqual(arg.replace_snapshot,[]);
+        assert.deepEqual(arg.uninstall_code,[false]);
+      }
+      return {Ok:{result:I.encode([take?type:I.Vec(type)],[take?row:i===1?before:after])}};
+    }};
+  }
+  assert.deepEqual(await checkpoint(mock([],[row])),{idHash:hash(row.id),bytes:"10",taken:"42"});
+  await assert.rejects(checkpoint(mock([row],[row])),/reused/);
+  await assert.rejects(checkpoint(mock([],[])),/not confirmed/);
+  await assert.rejects(checkpoint(mock([],[{...row,total_size:11n}])),/not confirmed/);
+  await assert.rejects(checkpoint({proxy:async()=>({Err:null})}),/refused/);
+});
+
+test("no installation after missing checkpoint, gate drift or settlement drift",async()=>{
+  for(const issue of ["missing","invalid","unknown","ledger","opened"]){
+    const {state,io}=fixture();
+    io.snapshot=async()=>{
+      assert(!state.open);
+      if(issue==="invalid") return {};
+      if(issue==="missing") throw Error("no snapshot");
+      if(issue==="unknown") state.hash="unknown";
+      if(issue==="opened") state.open=true;
+      if(issue==="ledger") state.journal.push({id:1n,state:"Paid"});
+      return {idHash:"a".repeat(64),bytes:"10",taken:"42"};
+    };
+    await assert.rejects(windowRun(io,true));
+    assert(!state.writes.includes("upgrade"));
+  }
+});
+
+test("recovery only starts on the reviewed request module",async()=>{
+  const {state,io}=fixture();
+  const pair=releasePair("recovery");
+  assert.equal(pair.previous,pins.candidate);
+  assert.throws(()=>releasePair("rollback"));
+  io.route="recovery";
+  await assert.rejects(windowRun(io,true));
+  assert.deepEqual(state.writes,[]);
+  state.hash=pair.previous;
+  io.install=async()=>{assert(!state.open);state.hash=pair.candidate};
+  await windowRun(io,true);
+  assert.equal(state.hash,pair.candidate);
+  assert(state.open);
+  await assert.rejects(windowRun(io,true));
+});
+
+test("ambiguous reopen acknowledgement triggers a protective close",async()=>{
+  const {state,io}=fixture();
+  const configure=io.actor.configure;
+  io.actor.configure=async(open,list)=>{
+    await configure(open,list);
+    if(open) throw Error("lost acknowledgement");
+  };
+  await assert.rejects(windowRun(io,true),/lost acknowledgement/);
+  assert.deepEqual(state.writes,[false,"upgrade",true,false]);
+  assert.equal(state.open,false);
 });

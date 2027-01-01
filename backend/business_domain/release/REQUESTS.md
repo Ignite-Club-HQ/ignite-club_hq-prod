@@ -1,25 +1,45 @@
 # Private request release candidate
 
-Review only. The existing production governor targets the previous payout
-transition. Do not use its install or rollback actions for this candidate.
-The new module introduces stable requests, attempts and preferences. A direct
-downgrade could discard those records. Require a restorable checkpoint and
-a tested recovery procedure before changing the production governor.
+Review only. The governor accepts two forward transitions. The requests
+route moves from the deployed payout hash to the request candidate in
+request-pins.json. The recovery route moves from that candidate to the
+schema-compatible build in recovery-pin.json. It disables new requests and
+private reservations. Existing parties can read and close pending requests.
+Ordinary public checkout and settlement reporting remain available.
+
+Both routes require a separate successful signing check for the same route
+and production commit. Confirm that the engine supports snapshots, has room
+for a fresh snapshot and has a reviewed retention plan before maintenance.
+The signing check lists snapshots without creating any. After pause, the
+upgrade takes a new snapshot, checks its ID, timestamp and size against a
+second inventory and records only a hashed ID and metadata. No snapshot is
+replaced, downloaded, deleted or loaded by the production workflow.
+
+If a snapshot or install acknowledgement is missing, inspect the phase
+receipt, certified module and gate before taking action. Keep the marketplace
+closed if recovery is uncertain. Never reopen solely to enter the recovery
+route. A closed incident needs a separately reviewed operation. Preserve
+the current journal and any subsequent Stripe events. A snapshot omits
+settings and cannot reverse external payments. Do not restore an old ledger
+over later transactions.
 
 ## Offline verification
 
-Use the toolchain in README.md from backend/business_domain with an empty
-artifact directory outside the repository. Run both commands in order.
+Run from backend/business_domain with Node 24.22.3, GNU patch, motoko
+5.12.0, @icp-sdk/core 6.1.5 and @dfinity/pic 0.25.0 with its local binary.
+Use an empty external directory. Set NODE_PATH for external compiler modules.
 
-    node release/request-build.cjs /tmp/request-candidate
-    node release/rehearse.cjs /tmp/request-candidate --requests
+    node release/request-build.cjs /tmp/request-candidate/marketplace-build
+    node release/recovery-build.cjs /tmp/request-candidate/marketplace-build
+    RUNNER_TEMP=/tmp/request-candidate node --test release/maintenance.test.mjs release/governor.test.mjs
+    node release/rehearse.cjs /tmp/request-candidate/marketplace-build --requests
 
 Compare the deployed module hash with request-pins.json previous, then the
 candidate hash with the compiled output. The compiler first recreates the
 package checkpoint to reproduce the original Motoko compiler state.
 The rehearsal uses local identities and synthetic receipts. It checks the
 existing payout release, private requests, retained financial records and
-a pending request across a second upgrade. Address remapping exercises the
+a pending request across a local snapshot restore and recovery upgrades. Address remapping exercises the
 OpenCloud-only checks locally. No Stripe payment is executed.
 
 ## Release order

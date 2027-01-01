@@ -1,8 +1,13 @@
 name: "[PROD] Verify or upgrade sponsorship packages and club payouts"
-run-name: "Marketplace ${{ inputs.confirm }} at ${{ github.sha }}"
+run-name: "Marketplace ${{ inputs.confirm }} ${{ inputs.route }} at ${{ github.sha }}"
 on:
   workflow_dispatch:
     inputs:
+      route:
+        description: "Approved transition from payouts to requests or from requests to restricted recovery"
+        type: choice
+        required: true
+        options: [requests, recovery]
       confirm:
         description: "CHECK PACKAGE SIGNING or PAUSE UPGRADE AND REOPEN VERIFIED PACKAGES"
         required: true
@@ -38,6 +43,7 @@ jobs:
       run:
         working-directory: backend/business_domain
     env:
+      RELEASE_ROUTE: ${{ inputs.route }}
       CONFIRM: ${{ inputs.confirm }}
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
       APP_READY: ${{ inputs.app_ready }}
@@ -53,7 +59,8 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix compiler --ignore-scripts --no-audit --no-fund
-          NODE_PATH="$PWD/compiler/node_modules" node release/payout-build.cjs "$RUNNER_TEMP/marketplace-build"
+          NODE_PATH="$PWD/compiler/node_modules" node release/request-build.cjs "$RUNNER_TEMP/marketplace-build"
+          NODE_PATH="$PWD/compiler/node_modules" node release/recovery-build.cjs "$RUNNER_TEMP/marketplace-build"
           node --test release/maintenance.test.mjs release/governor.test.mjs
       - name: Verify current production head and prior signing check
         uses: actions/github-script@v7
@@ -71,7 +78,7 @@ jobs:
             if(r.conclusion!=="success" || r.event!=="workflow_dispatch" || r.head_branch!=="prod" ||
                r.head_sha!==context.sha || r.run_attempt!==1 || !(age>=0 && age<1800000) ||
                r.path!==".github/workflows/marketplace-maintenance.yml" ||
-               r.display_title!=="Marketplace CHECK PACKAGE SIGNING at "+context.sha)
+               r.display_title!=="Marketplace CHECK PACKAGE SIGNING "+process.env.RELEASE_ROUTE+" at "+context.sha)
               throw Error("Fresh signing check required");
       - name: Sign only the approved marketplace operation
         env:
