@@ -29,6 +29,14 @@ describe('Next Up calendar dates', () => {
     const d=nextUpDate({event_date:'2026-12-04',start_time:'09:00',time_zone:'Australia/Adelaide'},now,'en-AU');
     expect([d.day,d.time,d.relative]).toEqual(['04','9:00 am','Tomorrow']);
   });
+  it('shows the upcoming recurring occurrence instead of its past template date', () => {
+    const d = nextUpDate({
+      event_date: '2026-12-31T05:30:00Z',
+      start_time: '2026-09-24T06:30:00Z',
+      clubs: { time_zone: 'Australia/Adelaide' },
+    }, new Date('2026-12-30T04:00:00Z'), 'en-AU');
+    expect([d.weekday, d.day, d.month, d.time, d.relative]).toEqual(['THU', '31', 'DEC', '4:00 pm', 'Tomorrow']);
+  });
   it('counts calendar days across daylight saving, not 24-hour intervals', () => {
     const d=nextUpDate({event_date:'2026-10-04T13:30:00Z',time_zone:'Australia/Adelaide'},new Date('2026-10-03T13:45:00Z'),'en-AU');
     expect([d.day,d.relative]).toEqual(['05','In 2 days']);
