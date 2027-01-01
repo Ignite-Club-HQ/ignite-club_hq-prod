@@ -55,3 +55,27 @@ test("logs only the status and a fixed error category", async () => {
     assert.deepEqual(warnings,[["Dev business mail",403,"unverified-domain"]]);
   } finally { console.warn = previous; }
 });
+
+test("Dev reminders require two gates, resolve the address and deduplicate ticket retries", async () => {
+  const address = "test@example.invalid";
+  const config = n => ({IGNITE_DEV_REQUEST_REMINDERS:"1",IGNITE_DEV_REMINDER_RECIPIENT:address})[n] ?? env(n);
+  const job = {key:"4-2",late:false,address};
+  const body = "c".repeat(64);
+  const never = () => assert.fail("unexpected delivery");
+  assert.equal(await contact(req(body),env,never,never),503);
+  assert.equal(await contact(req(body),config,async()=>[],never),403);
+  assert.equal(await contact(req(body),config,async()=>[{...job,address:"other@example.invalid"}],never),403);
+  const keys = [];
+  for (const [ticket,late] of [[body,false],["d".repeat(64),false],[body,true]]) {
+    assert.equal(await contact(req(ticket),config,async()=>[{...job,late}],async (_,opts)=>{
+      keys.push(opts.headers["Idempotency-Key"]);
+      const message=JSON.parse(opts.body);
+      assert.deepEqual(message.to,[address]);
+      assert.equal(message.subject.includes("past"),late);
+      assert(!message.text.includes(ticket) && !message.text.includes(job.key));
+      return Response.json({id:"fake"});
+    }),204);
+  }
+  assert.equal(keys[0],keys[1]);
+  assert.notEqual(keys[0],keys[2]);
+});

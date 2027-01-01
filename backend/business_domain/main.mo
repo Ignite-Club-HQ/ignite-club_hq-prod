@@ -1,3 +1,4 @@
+import Timer "mo:core/Timer";
 import Runtime "mo:core/Runtime";
 import Blob "mo:core/Blob";
 import Nat8 "mo:core/Nat8";
@@ -1055,6 +1056,76 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   type RequestView = { listing : Listing; sponsor : Text; due : Int; overdue : Bool };
   type Request = { id : Nat; revision : Nat; sponsor : Brand; key : Nat; due : Int };
   var requests : [Request] = [];
+  // One preference per verified contact. Re-verification never transfers consent.
+  type Consent = { business : Text; revision : Nat };
+  var reminderConsents : [Consent] = [];
+  public shared ({caller}) func request_reminders(id : Text, change : ?Bool) : async Bool {
+    let user = await* admitted(caller);
+    let ?c = companies.find(func(x) = x.id == id and x.owner == user and x.verified)
+      else throw Error.reject("Verified owner required");
+    let key = {business=id;revision=c.revision};
+    switch change {
+      case null {};
+      case (?on) {
+        reminderConsents := reminderConsents.filter(func(x) = x.business != id);
+        if (on) reminderConsents := reminderConsents.concat([key])
+      }
+    };
+    reminderConsents.any(func(x) = x == key)
+  };
+
+  type Attempt = {id:Nat;revision:Nat;late:Bool;count:Nat;next:Int;accepted:Bool};
+  var reminderAttempts : [Attempt] = [];
+  transient var sending : ?{ticket:Text;job:Attempt;until:Int;generation:Nat} = null;
+  transient let remindersOn = devRelay and Runtime.envVar<system>("IGNITE_DEV_REQUEST_REMINDERS") == ?"1";
+  func reminderContact(job:Attempt, now:Int) : ?Text {
+    let ?r = requests.find(func(x) = x.id == job.id and x.revision == job.revision) else return null;
+    let day = 86_400_000_000_000;
+    let start = if (job.late) r.due + day else r.due - day;
+    if (now < start or now >= start + day) return null;
+    let ?l = getListing(r.id,r.revision) else return null;
+    if (l.state != "Requested" or recipient(r.key,l.club) != ?r.sponsor) return null;
+    let ?c = companies.find(func(x) = x.id == r.sponsor.id) else return null;
+    if (not reminderConsents.any(func(x) = x.business == c.id and x.revision == c.revision)) return null;
+    ?c.profile.contact
+  };
+  func nextReminder(now:Int) : ?Attempt {
+    for (r in requests.values()) {
+      let late = now >= r.due;
+      let prior = reminderAttempts.find(func(x) = x.id == r.id and x.revision == r.revision and x.late == late);
+      let job : Attempt = switch prior {
+        case (?x) x;
+        case null ({id=r.id;revision=r.revision;late;count=0;next=0;accepted=false})
+      };
+      if (not job.accepted and job.count < 3 and now >= job.next and reminderContact(job,now) != null) return ?job
+    };
+    null
+  };
+  public query func reminder_delivery(ticket:Text) : async ?{address:Text;key:Text;late:Bool} {
+    let ?s = sending else return null;
+    if (not remindersOn or not relayReady() or s.generation != epoch or ticket != s.ticket or Time.now() >= s.until) return null;
+    let ?address = reminderContact(s.job,Time.now()) else return null;
+    ?{address;key=Nat.toText(s.job.id) # "-" # Nat.toText(s.job.revision);late=s.job.late}
+  };
+  func runReminder() : async () {
+    if (not remindersOn or not relayReady() or nextReminder(Time.now()) == null) return;
+    let ic : actor {raw_rand : shared () -> async Blob} = actor "aaaaa-aa";
+    let bytes = await ic.raw_rand();
+    let now = Time.now();
+    if (not relayReady() or bytes.size() != 32) return;
+    switch sending { case (?s) if (s.until > now) return; case null {} };
+    let ?job = nextReminder(now) else return;
+    let ticket = hex(Blob.toArray(bytes));
+    let attempt = {job with count=job.count+1;next=now+900_000_000_000};
+    reminderAttempts := reminderAttempts.filter(func(x) =
+      x.id != job.id and requests.any(func(r) = r.id == x.id and r.revision == x.revision)).concat([attempt]);
+    sending := ?{ticket;job;until=now+90_000_000_000;generation=epoch};
+    let ok = await* sendTicket(ticket);
+    let ?s = sending else return;
+    if (s.ticket != ticket) return;
+    sending := null;
+    if (ok) reminderAttempts := reminderAttempts.map(func(x) = if (x == attempt) ({x with accepted=true}) else x)
+  };
 
   func linked(row : Row, club : Text) : Bool {
     not row.archived and (switch (row.receipt) { case (?receipt) receipt.club == club; case null false })
@@ -1193,4 +1264,5 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     orders := orders.map(func(x) = if (x.listing.id == id) ({x with reference=?ref}) else x);
     writeListing({o.listing with state=if (production) "Paid" else "Test paid"; revision=o.listing.revision+2})
   };
+  transient let reminderTimer = if (remindersOn) ?Timer.recurringTimer<system>(#seconds 300,runReminder) else null;
 }
