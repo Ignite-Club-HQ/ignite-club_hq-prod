@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import {appendFileSync} from "node:fs";
 import {hash,ledger,catalogue,endpoints,sweep,awaitRefresh} from "./evidence.mjs";
 import {target as id,transition,releasePair} from "./maintenance.mjs";
-import {checkpoint,inventory} from "./checkpoint.mjs";
+import {checkpoint,inventory,snapshotClient} from "./checkpoint.mjs";
 const target=Principal.fromText(id);
 const engine="s53an-5aaaa-aaac5-aaaaa-cai";
 const controllers="8c7ece1be4b62c4c2c51525e886d6c744dae32e32be195fe57bcc1cb1e65170f";
@@ -181,11 +181,16 @@ async function run(env) {
   };
   await verify(id,pins.previous);
   record("capacity",await capacity(agent));
-  const proxy=management(agent,Actor.createActor.bind(Actor));
-  record("snapshot-inventory",env.RELEASE_ROUTE,(await inventory(proxy)).length);
+  const snapshots=snapshotClient(agent);
+  try {
+    record("snapshot-inventory",env.RELEASE_ROUTE,(await inventory(snapshots)).length);
+  } catch (error) {
+    record("snapshot-inventory-failed",["RejectError","TransportError","InputError"].includes(error.name)?error.name:"unknown");
+    throw error;
+  }
   const token=env.SUPABASE_ACCESS_TOKEN;
   await windowRun({actor,verify,record,route:env.RELEASE_ROUTE,
-    snapshot:()=>checkpoint(proxy),install:()=>upgrade(agent,dir,pins.candidate,undefined,env.RELEASE_ROUTE),
+    snapshot:()=>checkpoint(snapshots),install:()=>upgrade(agent,dir,pins.candidate,undefined,env.RELEASE_ROUTE),
     health:endpoints,fresh:()=>sweep(token,Date.now()-240000),refresh:after=>awaitRefresh(token,after)},execute);
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)

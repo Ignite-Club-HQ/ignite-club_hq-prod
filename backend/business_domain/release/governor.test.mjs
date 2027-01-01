@@ -165,7 +165,7 @@ test("capacity reads only the pinned marketplace and refuses missing evidence",a
   await assert.rejects(capacity({},()=>({proxy:async()=>({Err:null})})));
 });
 
-import {checkpoint} from "./checkpoint.mjs";
+import {checkpoint,snapshotClient} from "./checkpoint.mjs";
 import {releasePair} from "./maintenance.mjs";
 
 test("checkpoint targets only the marketplace and requires fresh, confirmed metadata",async()=>{
@@ -174,26 +174,26 @@ test("checkpoint targets only the marketplace and requires fresh, confirmed meta
   const row={id:Uint8Array.of(1,2),total_size:10n,taken_at_timestamp:42n};
   function mock(before,after){
     let i=0;
-    return {proxy:async req=>{
-      assert.equal(req.canister_id.toText(),"aaaaa-aa");
-      assert.equal(req.cycles,0n);
+    return snapshotClient({update:async (id,req)=>{
+      assert.equal(id.toText(),"aaaaa-aa");
+      assert.equal(req.effectiveTarget.canisterId.toText(),target);
       const take=++i===2;
-      assert.equal(req.method,take?"take_canister_snapshot":"list_canister_snapshots");
+      assert.equal(req.methodName,take?"take_canister_snapshot":"list_canister_snapshots");
       const fields=take?{replace_snapshot:I.Opt(bytes),uninstall_code:I.Opt(I.Bool)}:{};
-      const [arg]=I.decode([I.Record({canister_id:I.Principal,...fields})],req.args);
+      const [arg]=I.decode([I.Record({canister_id:I.Principal,...fields})],req.arg);
       assert.equal(arg.canister_id.toText(),target);
       if(take){
         assert.deepEqual(arg.replace_snapshot,[]);
         assert.deepEqual(arg.uninstall_code,[false]);
       }
-      return {Ok:{result:I.encode([take?type:I.Vec(type)],[take?row:i===1?before:after])}};
-    }};
+      return {reply:I.encode([take?type:I.Vec(type)],[take?row:i===1?before:after])};
+    }});
   }
   assert.deepEqual(await checkpoint(mock([],[row])),{idHash:hash(row.id),bytes:"10",taken:"42"});
   await assert.rejects(checkpoint(mock([row],[row])),/reused/);
   await assert.rejects(checkpoint(mock([],[])),/not confirmed/);
   await assert.rejects(checkpoint(mock([],[{...row,total_size:11n}])),/not confirmed/);
-  await assert.rejects(checkpoint({proxy:async()=>({Err:null})}),/refused/);
+  await assert.rejects(checkpoint(snapshotClient({update:async()=>{throw Error("refused")}})),/refused/);
 });
 
 test("no installation after missing checkpoint, gate drift or settlement drift",async()=>{
