@@ -152,14 +152,43 @@ async function run(pic, mapped) {
     assert.equal((await a.published_packages()).length,0);
     assert.equal((await as(owner).payment_requests("","1")).length,1);
     const pending=await as(owner).payment_requests("","1");
+    const recovery=mapped?remap(require("./recovery-build.cjs").recovery):exact(require("./recovery-pin.json").recovery);
+    const history=await as(gov).settlement_log(0n);
+    const priorOrders=await as(owner).package_orders("1");
     await as(gov).configure(false,[]);
-    await pic.advanceTime(3600000);
-    await pic.tick(50);
-    await pic.upgradeCanister(upgrade);
+    async function restage(wasm) {
+      assert.equal(await as(gov).is_live(),false);
+      await pic.advanceTime(3600000);
+      await pic.tick(50);
+      await pic.upgradeCanister({...upgrade,wasm});
+      assert.equal(await a.is_live(),false);
+      assert.deepEqual(await a.settlement_log(0n),history);
+    }
+    async function inspect() {
+      await as(gov).configure(true,[]);
+      await as(worker).attest_destinations([["old","acct_mock"]]);
+      assert.deepEqual(await as(owner).payment_requests("","1"),pending);
+      assert.deepEqual(await as(seller).payment_requests("old",""),pending);
+      assert.deepEqual(await as(owner).package_orders("1"),priorOrders);
+      assert.equal((await a.published_packages()).length,0);
+    }
+    const snapshot=await pic.takeCanisterSnapshot({canisterId,sender});
+    await restage(recovery);
+    // Exercise restoration only in an isolated replica before accepting any writes.
+    await pic.stopCanister({canisterId,sender});
+    await pic.loadCanisterSnapshot({canisterId,sender,snapshotId:snapshot.id});
+    await pic.startCanister({canisterId,sender});
     assert.equal(await as(gov).is_live(),false);
-    await a.configure(true,[]);
-    await as(worker).attest_destinations([["old","acct_mock"]]);
-    assert.deepEqual(await as(owner).payment_requests("","1"),pending);
+    assert.deepEqual(await a.settlement_log(0n),history);
+    await inspect();
+    await as(gov).configure(false,[]);
+    await restage(recovery);
+    await inspect();
+    await assert.rejects(as(owner).reserve_package(3n,3n,"1"),/Private requests paused/);
+    await assert.rejects(as(seller).request_payment(3n,3n,1n,14n),/Private requests paused/);
+    await as(gov).configure(false,[]);
+    await restage(upgrade.wasm);
+    await inspect();
     await as(owner).close_request(3n,3n,"1");
     await as(gov).review_package(3n,4n,true);
     await as(seller).request_payment(3n,5n,1n,14n);

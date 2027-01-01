@@ -24,5 +24,6 @@ jobs:
       - run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm ci --prefix compiler --ignore-scripts --no-audit --no-fund
-          NODE_PATH="$PWD/compiler/node_modules" node release/payout-build.cjs "$RUNNER_TEMP/marketplace-build"
+          NODE_PATH="$PWD/compiler/node_modules" node release/request-build.cjs "$RUNNER_TEMP/marketplace-build"
+          NODE_PATH="$PWD/compiler/node_modules" node release/recovery-build.cjs "$RUNNER_TEMP/marketplace-build"
           node --test release/maintenance.test.mjs release/governor.test.mjs
