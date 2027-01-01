@@ -78,8 +78,9 @@ export async function windowRun({actor,verify,install,health,fresh,refresh,recor
   const start=Date.now();
   await transition("CHECK PACKAGE SIGNING",{actor,verify});
   const initial=await ledger(actor);
-  await health();
+  // Read the scheduled result before the unsigned health probe records its own 401.
   assert(await fresh(),"No recent scheduled sweep");
+  await health();
   const before=await catalogue(actor);
   record("preflight",initial,before);
   if(!execute) return;
