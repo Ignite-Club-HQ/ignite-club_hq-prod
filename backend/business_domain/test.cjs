@@ -12,7 +12,21 @@ if (require.main === module) {
     mo.candid("main.mo"),
   );
 }
-const wasm = require.main === module ? mo.wasm("main.mo", "ic").wasm : null;
+const simulate = process.env.TEST_REMINDER_CLOCK === "1";
+if (simulate && require.main === module) {
+  // Instrument only the PocketIC build. Keep the timer and real eligibility checks.
+  mo.write("clock.mo", fs.readFileSync(__dirname + "/main.mo","utf8")
+    .replace(/transient let remindersOn = [^;]+;/, "transient let remindersOn = true;")
+    .replaceAll("not relayReady()", "false")
+    .replace("let ok = await* sendTicket(ticket);", "let ok = attempt.count > 1;")
+    .replace("transient let reminderTimer", `public shared func test_reminder() : async Text {
+      if (reminderAttempts.size()==0) return "none";
+      let a=reminderAttempts[0];
+      (if(a.late) "late" else "soon") # Nat.toText(a.count) # (if(a.accepted) "sent" else "retry")
+    };
+    transient let reminderTimer`));
+}
+const wasm = require.main === module ? mo.wasm(simulate ? "clock.mo" : "main.mo", "ic").wasm : null;
 mo.write(
   "mock.mo",
   `import Principal "mo:core/Principal";
@@ -184,6 +198,13 @@ const order = I.Record({
 });
 const brand = I.Record({id:t,name:t,industry:t});
 const packageMethods = {
+  request_targets:I.Func([t],[I.Vec(I.Record({key:I.Nat,name:t}))],[]),
+  request_reminders:I.Func([t,I.Opt(I.Bool)],[I.Bool],[]),
+  test_reminder:I.Func([], [I.Text], []),
+  request_payment:I.Func([I.Nat,I.Nat,I.Nat,I.Nat],[],[]),
+  payment_requests:I.Func([t,t],[I.Vec(I.Record({listing,sponsor:t,due:I.Int,overdue:I.Bool}))],[]),
+  payment_lines:I.Func([t,t],[I.Vec(I.Record({id:I.Nat,name:t,title:t,gross:I.Nat,fee:I.Nat,state:t,refunded:I.Nat,feeReturned:I.Nat}))],[]),
+  close_request:I.Func([I.Nat,I.Nat,t],[],[]),
   brand_ready:I.Func([t],[I.Bool],[]),
   review_brand:I.Func([brand,I.Bool],[],[]),
   brand_review_queue:I.Func([],[I.Vec(brand)],[]),
@@ -827,11 +848,54 @@ async function test() {
     const slot = await act(other).club_package("old",0n,0n,{create:offline});
     await assert.rejects(act(other).club_package("old",slot.id,1n,{edit:offer}));
     await act(admin).review_package(slot.id,1n,true);
-    await act(owner).reserve_package(slot.id,2n,"1");
-    await signed.begin_checkout(slot.id,2n,"acct_example");
-    await signed.bind_checkout(slot.id,2n,"cs_test_club","https://checkout.stripe.com/c/pay/cs_test_club");
+    const seller = () => act(other);
+    assert.deepEqual(await seller().request_targets("old"),[{key:1n,name:"Example"}]);
+    await assert.rejects(act(owner).request_targets("old"));
+    await assert.rejects(seller().payment_lines("old","1"));
+    await assert.rejects(seller().payment_requests("","1"));
+    await assert.rejects(act(owner).payment_lines("old",""));
+    await assert.rejects(seller().request_payment(slot.id,2n,2n,14n));
+    await assert.rejects(seller().request_payment(slot.id,2n,1n,0n));
+    await seller().request_payment(slot.id,2n,1n,14n);
+    await assert.rejects(seller().request_payment(slot.id,2n,1n,14n));
+    assert(!(await act(owner).package_catalog("")).some(l=>l.id===slot.id));
+    await assert.rejects(act(owner).reserve_package(slot.id,2n,"1"));
+    await assert.rejects(seller().close_request(slot.id,3n,"1"));
+    await act(owner).close_request(slot.id,3n,"1");
+    assert.equal((await seller().payment_requests("old","")).length,0);
+    await act(admin).review_package(slot.id,4n,true);
+    await seller().request_payment(slot.id,5n,1n,1n);
+    assert.equal((await act(owner).payment_requests("","1"))[0].overdue,false);
+    await assert.rejects(seller().request_reminders("1",[true]));
+    assert.equal(await act(owner).request_reminders("1",[]),false);
+    const tickReminder=async minutes=>{await pic.advanceTime(minutes*60000);await pic.tick(12);return act(owner).test_reminder()};
+    if (simulate) assert.equal(await tickReminder(6),"none");
+    assert.equal(await act(owner).request_reminders("1",[true]),true);
+    if (simulate) {
+      assert.equal(await tickReminder(6),"soon1retry");
+      assert.equal(await tickReminder(6),"soon1retry");
+      assert.equal(await tickReminder(16),"soon2sent");
+      assert.equal(await tickReminder(30),"soon2sent");
+    }
+    await pic.advanceTime(2*86400000);
+    await pic.tick();
+    assert.equal((await seller().payment_requests("old",""))[0].overdue,true);
+    if (simulate) assert.equal(await tickReminder(6),"late1retry");
+    await act(owner).reserve_package(slot.id,6n,"1");
+    await assert.rejects(seller().close_request(slot.id,6n,""));
+    await assert.rejects(act(owner).reserve_package(slot.id,6n,"1"));
+    assert.deepEqual(await seller().payment_requests("old",""),[]);
+    await signed.begin_checkout(slot.id,6n,"acct_example");
+    await signed.bind_checkout(slot.id,6n,"cs_test_club","https://checkout.stripe.com/c/pay/cs_test_club");
     await signed.sandbox_receipt(slot.id,"cs_test_club",10005n,1001n);
     assert.equal((await act(owner).checkout_status(slot.id)).state,"Paid");
+    const paidLine=(await seller().payment_lines("old","")).find(l=>l.id===slot.id);
+    assert.equal(paidLine.state,"Paid");
+    assert.equal(paidLine.fee,1001n);
+    if (simulate) assert.equal(await tickReminder(20),"late1retry");
+    assert.equal(await act(owner).request_reminders("1",[false]),false);
+    assert.deepEqual((await act(owner).payment_lines("","1")).find(l=>l.id===slot.id),paidLine);
+    console.log("Private request, access boundaries, decline, overdue and payment lines passed");
     await auth.setPro(true);
     assert.deepEqual(await act(other).active_placements("old"),[]);
     console.log("Free club payment without app placement passed");
