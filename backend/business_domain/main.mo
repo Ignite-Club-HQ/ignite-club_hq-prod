@@ -1049,16 +1049,98 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     writeListing({l with revision=revision+1; state=if (approve) "Available" else "Withdrawn"})
   };
 
+  // A connected business can receive a private offer, never an automatic debit.
+  // Only pending requests live here. Accepted ones become ordinary ledger orders.
+  type RequestTarget = { key : Nat; name : Text };
+  type RequestView = { listing : Listing; sponsor : Text; due : Int; overdue : Bool };
+  type Request = { id : Nat; revision : Nat; sponsor : Brand; key : Nat; due : Int };
+  var requests : [Request] = [];
+
+  func linked(row : Row, club : Text) : Bool {
+    not row.archived and (switch (row.receipt) { case (?receipt) receipt.club == club; case null false })
+  };
+  func recipient(key : Nat, club : Text) : ?Brand {
+    let ?r = rows.find(func(x) = x.key == key and linked(x,club)) else return null;
+    let ?c = companies.find(func(x) = x.id == r.business and x.verified and approved(x)) else return null;
+    ?brand(c)
+  };
+  func requestAccess(caller : Principal, club : Text, business : Text) : async* () {
+    if (not pilot(caller) or ((club == "") == (business == ""))) throw Error.reject("Unavailable");
+    let start = epoch;
+    let user = await* admitted(caller);
+    if (club != "") ignore await* adminClub(club,caller)
+    else if (not companies.any(func(c) = c.id == business and c.owner == user and c.verified))
+      throw Error.reject("Owner required");
+    if (start != epoch or not pilot(caller)) throw Error.reject("Refresh")
+  };
+  public shared ({caller}) func request_targets(club : Text) : async [RequestTarget] {
+    await* requestAccess(caller,club,"");
+    rows.filterMap<Row,RequestTarget>(func(r){
+      if (not linked(r,club)) return null;
+      let ?c = companies.find(func(x) = x.id == r.business and x.verified and approved(x)) else return null;
+      ?{key=r.key;name=c.profile.name}
+    })
+  };
+  public shared ({caller}) func request_payment(id : Nat, revision : Nat, key : Nat, days : Nat) : async () {
+    let ?item = getListing(id,revision) else throw Error.reject("Refresh");
+    if (not pilot(caller) or days < 1 or days > 90) throw Error.reject("Unavailable");
+    let start = epoch;
+    await* checkOffer(item.club,item.offer);
+    await* requestAccess(caller,item.club,"");
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (start != epoch or l.state != "Available" or not ready(l.club)) throw Error.reject("Unavailable");
+    let ?sponsor = recipient(key,l.club) else throw Error.reject("Connection required");
+    let due = Time.now() + days * 86_400_000_000_000;
+    requests := requests.concat([{id;revision=revision+1;key;sponsor;due}]);
+    writeListing({l with state="Requested";revision=revision+1})
+  };
+  public shared ({caller}) func payment_requests(club : Text, business : Text) : async [RequestView] {
+    await* requestAccess(caller,club,business);
+    let now = Time.now();
+    requests.filterMap<Request,RequestView>(func(r){
+      let ?listing = getListing(r.id,r.revision) else return null;
+      if (if (club != "") listing.club != club else r.sponsor.id != business) return null;
+      ?{listing;sponsor=r.sponsor.name;due=r.due;overdue=now > r.due}
+    })
+  };
+  type PaymentLine = { id : Nat; name : Text; title : Text; gross : Nat; fee : Nat;
+    state : Text; refunded : Nat; feeReturned : Nat };
+  public shared ({caller}) func payment_lines(club : Text, business : Text) : async [PaymentLine] {
+    await* requestAccess(caller,club,business);
+    orders.filterMap<Order,PaymentLine>(func(o){
+      let l = o.listing;
+      if (if (club != "") l.club != club else o.business != business) return null;
+      let ?s = payment(l.id) else return null;
+      if (s.revision != l.revision) return null;
+      ?{id=l.id;name=l.name;title=l.offer.title;gross=l.offer.gross;fee=l.fee;
+        state=s.state;refunded=s.refunded;feeReturned=s.feeReturned}
+    })
+  };
+
+  public shared ({caller}) func close_request(id : Nat, revision : Nat, business : Text) : async () {
+    let ?item = getListing(id,revision) else throw Error.reject("Refresh");
+    await* requestAccess(caller,if (business == "") item.club else "",business);
+    let ?l = getListing(id,revision) else throw Error.reject("Refresh");
+    if (l.state != "Requested" or not requests.any(func(r) = r.id == id and r.revision == revision and
+        (business == "" or r.sponsor.id == business))) throw Error.reject("Unavailable");
+    requests := requests.filter(func(r) = r.id != id);
+    writeListing({l with state="Review";revision=revision+1})
+  };
+
   public shared ({caller}) func reserve_package(id : Nat, revision : Nat, business : Text) : async Order {
     if (not pilot(caller)) throw Error.reject("Preview only");
+    let generation = epoch;
     let ?snapshot = getListing(id,revision) else throw Error.reject("Refresh");
     await* checkOffer(snapshot.club,snapshot.offer);
     let user = await* admitted(caller);
     let ?c = companies.find(func(x) = x.id == business and (x.verified or (testing(caller) and simulated(x))) and x.owner == user)
       else throw Error.reject("Verified owner required");
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
-    if (l.state != "Available" or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
+    let privateOffer = l.state == "Requested" and requests.any(func(r) =
+      r.id == id and r.revision == revision and r.sponsor == brand(c) and recipient(r.key,l.club) == ?r.sponsor);
+    if (generation != epoch or (l.state != "Available" and not privateOffer) or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
     if (not approved(c) or not validTitle(l.offer.title)) throw Error.reject("Sponsor or tier review required");
+    if (privateOffer) requests := requests.filter(func(r) = r.id != id);
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
     reservedBrands := reservedBrands.filter(func(x) = x.0 != id).concat([(id,revision,brand(c))]);
     orders := orders.concat([order]);

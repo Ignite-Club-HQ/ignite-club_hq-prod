@@ -51,6 +51,18 @@ type Role =
    manager;
    viewer;
  };
+type RequestView = 
+ record {
+   due: int;
+   listing: Listing;
+   overdue: bool;
+   sponsor: text;
+ };
+type RequestTarget = 
+ record {
+   key: nat;
+   name: text;
+ };
 type Receipt = 
  record {
    accepted: int;
@@ -81,6 +93,17 @@ type Placement =
    name: text;
    revision: nat;
    tier: text;
+ };
+type PaymentLine = 
+ record {
+   fee: nat;
+   feeReturned: nat;
+   gross: nat;
+   id: nat;
+   name: text;
+   refunded: nat;
+   state: text;
+   title: text;
  };
 type PassInfo = 
  record {
@@ -176,6 +199,7 @@ type Businesses =
        state: text;
        url: text;
      });
+   close_request: (id: nat, revision: nat, business: text) -> ();
    club_package: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
    club_payout: (club: text, request: bool) ->
@@ -208,6 +232,8 @@ type Businesses =
    package_catalog: (club: text) -> (vec Listing);
    package_orders: (business: text) -> (vec Order);
    package_pro: (club: text) -> (bool);
+   payment_lines: (club: text, business: text) -> (vec PaymentLine);
+   payment_requests: (club: text, business: text) -> (vec RequestView);
    payout_reply: (serial: nat, url: text, expiresAtSeconds: nat) -> ();
    payout_requests: () -> (vec record {
                                  nat;
@@ -232,6 +258,8 @@ type Businesses =
    referral_report: (offset: nat) -> (vec Attribution);
    register_sponsor: (p: Profile, source: text) -> (Workspace);
    registration_only: () -> (bool) query;
+   request_payment: (id: nat, revision: nat, key: nat, days: nat) -> ();
+   request_targets: (club: text) -> (vec RequestTarget);
    reserve_package: (id: nat, revision: nat, business: text) -> (Order);
    respond: (token: text, action:
     variant {

@@ -184,6 +184,11 @@ const order = I.Record({
 });
 const brand = I.Record({id:t,name:t,industry:t});
 const packageMethods = {
+  request_targets:I.Func([t],[I.Vec(I.Record({key:I.Nat,name:t}))],[]),
+  request_payment:I.Func([I.Nat,I.Nat,I.Nat,I.Nat],[],[]),
+  payment_requests:I.Func([t,t],[I.Vec(I.Record({listing,sponsor:t,due:I.Int,overdue:I.Bool}))],[]),
+  payment_lines:I.Func([t,t],[I.Vec(I.Record({id:I.Nat,name:t,title:t,gross:I.Nat,fee:I.Nat,state:t,refunded:I.Nat,feeReturned:I.Nat}))],[]),
+  close_request:I.Func([I.Nat,I.Nat,t],[],[]),
   brand_ready:I.Func([t],[I.Bool],[]),
   review_brand:I.Func([brand,I.Bool],[],[]),
   brand_review_queue:I.Func([],[I.Vec(brand)],[]),
@@ -827,11 +832,40 @@ async function test() {
     const slot = await act(other).club_package("old",0n,0n,{create:offline});
     await assert.rejects(act(other).club_package("old",slot.id,1n,{edit:offer}));
     await act(admin).review_package(slot.id,1n,true);
-    await act(owner).reserve_package(slot.id,2n,"1");
-    await signed.begin_checkout(slot.id,2n,"acct_example");
-    await signed.bind_checkout(slot.id,2n,"cs_test_club","https://checkout.stripe.com/c/pay/cs_test_club");
+    const seller = () => act(other);
+    assert.deepEqual(await seller().request_targets("old"),[{key:1n,name:"Example"}]);
+    await assert.rejects(act(owner).request_targets("old"));
+    await assert.rejects(seller().payment_lines("old","1"));
+    await assert.rejects(seller().payment_requests("","1"));
+    await assert.rejects(act(owner).payment_lines("old",""));
+    await assert.rejects(seller().request_payment(slot.id,2n,2n,14n));
+    await assert.rejects(seller().request_payment(slot.id,2n,1n,0n));
+    await seller().request_payment(slot.id,2n,1n,14n);
+    await assert.rejects(seller().request_payment(slot.id,2n,1n,14n));
+    assert(!(await act(owner).package_catalog("")).some(l=>l.id===slot.id));
+    await assert.rejects(act(owner).reserve_package(slot.id,2n,"1"));
+    await assert.rejects(seller().close_request(slot.id,3n,"1"));
+    await act(owner).close_request(slot.id,3n,"1");
+    assert.equal((await seller().payment_requests("old","")).length,0);
+    await act(admin).review_package(slot.id,4n,true);
+    await seller().request_payment(slot.id,5n,1n,1n);
+    assert.equal((await act(owner).payment_requests("","1"))[0].overdue,false);
+    await pic.advanceTime(2*86400000);
+    await pic.tick();
+    assert.equal((await seller().payment_requests("old",""))[0].overdue,true);
+    await act(owner).reserve_package(slot.id,6n,"1");
+    await assert.rejects(seller().close_request(slot.id,6n,""));
+    await assert.rejects(act(owner).reserve_package(slot.id,6n,"1"));
+    assert.deepEqual(await seller().payment_requests("old",""),[]);
+    await signed.begin_checkout(slot.id,6n,"acct_example");
+    await signed.bind_checkout(slot.id,6n,"cs_test_club","https://checkout.stripe.com/c/pay/cs_test_club");
     await signed.sandbox_receipt(slot.id,"cs_test_club",10005n,1001n);
     assert.equal((await act(owner).checkout_status(slot.id)).state,"Paid");
+    const paidLine=(await seller().payment_lines("old","")).find(l=>l.id===slot.id);
+    assert.equal(paidLine.state,"Paid");
+    assert.equal(paidLine.fee,1001n);
+    assert.deepEqual((await act(owner).payment_lines("","1")).find(l=>l.id===slot.id),paidLine);
+    console.log("Private request, access boundaries, decline, overdue and payment lines passed");
     await auth.setPro(true);
     assert.deepEqual(await act(other).active_placements("old"),[]);
     console.log("Free club payment without app placement passed");
