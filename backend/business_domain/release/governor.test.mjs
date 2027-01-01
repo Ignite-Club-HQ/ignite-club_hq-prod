@@ -36,27 +36,31 @@ test("ephemeral signing round-trip, unrelated governor and controller set reject
 test("decode the actual candidate upgrade envelope without transport",async()=>{
   const dir=process.env.RUNNER_TEMP+"/marketplace-build";
   let calls=0;
-  await upgrade({},dir,pins.candidate,(_,options)=>{
-    assert.equal(options.canisterId,"s53an-5aaaa-aaac5-aaaaa-cai");
-    return {proxy:async req=>{
-      calls++;
-      assert.equal(req.method,"install_code");
-      assert.equal(req.canister_id.toText(),"aaaaa-aa");
-      assert.equal(req.cycles,0n);
-      const bytes=I.Vec(I.Nat8);
-      const mode=I.Variant({upgrade:I.Opt(I.Record({skip_pre_upgrade:I.Opt(I.Bool),
-        wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))}))});
-      const [payload]=I.decode([I.Record({mode,canister_id:I.Principal,wasm_module:bytes,arg:bytes})],req.args);
-      assert.equal(payload.canister_id.toText(),target);
-      assert.deepEqual(payload.mode,{upgrade:[{skip_pre_upgrade:[false],wasm_memory_persistence:[{keep:null}]}]});
-      assert.equal(hash(payload.wasm_module),pins.candidate);
-      const [identity,worker]=I.decode([I.Principal,I.Principal],payload.arg);
-      assert.equal(identity.toText(),"fyeax-jqaaa-aaac5-aaeaq-cai");
-      assert(worker.isAnonymous());
-      return {Ok:{result:[]}};
-    }};
-  });
-  assert.equal(calls,1);
+  for(const route of ["requests","recovery"]) {
+    const {candidate}=releasePair(route);
+    await upgrade({},dir,candidate,(_,options)=>{
+      assert.equal(options.canisterId,"s53an-5aaaa-aaac5-aaaaa-cai");
+      return {proxy:async req=>{
+        calls++;
+        assert.equal(req.method,"install_code");
+        assert.equal(req.canister_id.toText(),"aaaaa-aa");
+        assert.equal(req.cycles,0n);
+        const bytes=I.Vec(I.Nat8);
+        const mode=I.Variant({upgrade:I.Opt(I.Record({skip_pre_upgrade:I.Opt(I.Bool),
+          wasm_memory_persistence:I.Opt(I.Variant({keep:I.Null,replace:I.Null}))}))});
+        const [payload]=I.decode([I.Record({mode,canister_id:I.Principal,wasm_module:bytes,arg:bytes})],req.args);
+        assert.equal(payload.canister_id.toText(),target);
+        assert.deepEqual(payload.mode,{upgrade:[{skip_pre_upgrade:[false],wasm_memory_persistence:[{keep:null}]}]});
+        assert.equal(hash(payload.wasm_module),candidate);
+        const [identity,worker]=I.decode([I.Principal,I.Principal],payload.arg);
+        assert.equal(identity.toText(),"fyeax-jqaaa-aaac5-aaeaq-cai");
+        assert(worker.isAnonymous());
+        return {Ok:{result:[]}};
+      }};
+    },route);
+  }
+  assert.equal(calls,2);
+  await assert.rejects(upgrade({},dir,releasePair("recovery").candidate),{code:"ERR_ASSERTION"});
   await assert.rejects(upgrade({},dir,pins.previous));
   const intermediate = JSON.parse(readFileSync(new URL("./pins.json", import.meta.url)));
   await assert.rejects(upgrade({},dir,intermediate.previous));

@@ -1,5 +1,5 @@
 name: "[PROD] Verify or upgrade sponsorship packages and club payouts"
-run-name: "Marketplace ${{ inputs.confirm }} ${{ inputs.route }} at ${{ github.sha }}"
+run-name: "Marketplace ${{ inputs.confirm }} at ${{ github.sha }} (${{ inputs.route }})"
 on:
   workflow_dispatch:
     inputs:
@@ -78,7 +78,7 @@ jobs:
             if(r.conclusion!=="success" || r.event!=="workflow_dispatch" || r.head_branch!=="prod" ||
                r.head_sha!==context.sha || r.run_attempt!==1 || !(age>=0 && age<1800000) ||
                r.path!==".github/workflows/marketplace-maintenance.yml" ||
-               r.display_title!=="Marketplace CHECK PACKAGE SIGNING "+process.env.RELEASE_ROUTE+" at "+context.sha)
+               r.display_title!=="Marketplace CHECK PACKAGE SIGNING at "+context.sha+" ("+process.env.RELEASE_ROUTE+")")
               throw Error("Fresh signing check required");
       - name: Sign only the approved marketplace operation
         env:

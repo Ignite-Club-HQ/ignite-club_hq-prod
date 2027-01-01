@@ -48,8 +48,9 @@ export async function capacity(agent,create=Actor.createActor.bind(Actor)){
     cycles:String(row.cycles),dailyIdleBurn:String(row.idle_cycles_burned_per_day),
     freezeSeconds:String(row.settings.freezing_threshold)};
 }
-export async function upgrade(agent,dir,release,create=Actor.createActor.bind(Actor)) {
-  assert([releasePair("requests").candidate,releasePair("recovery").candidate].includes(release));
+export async function upgrade(agent,dir,release,create=Actor.createActor.bind(Actor),route="requests") {
+  const pins=releasePair(route);
+  assert.equal(release,pins.candidate);
   const wasm=readFileSync(dir+"/"+release+".wasm.gz");
   if(createHash("sha256").update(wasm).digest("hex")!==release) throw Error("Artifact mismatch");
   const proxy=management(agent,create);
@@ -184,7 +185,7 @@ async function run(env) {
   record("snapshot-inventory",env.RELEASE_ROUTE,(await inventory(proxy)).length);
   const token=env.SUPABASE_ACCESS_TOKEN;
   await windowRun({actor,verify,record,route:env.RELEASE_ROUTE,
-    snapshot:()=>checkpoint(proxy),install:()=>upgrade(agent,dir,pins.candidate),
+    snapshot:()=>checkpoint(proxy),install:()=>upgrade(agent,dir,pins.candidate,undefined,env.RELEASE_ROUTE),
     health:endpoints,fresh:()=>sweep(token,Date.now()-240000),refresh:after=>awaitRefresh(token,after)},execute);
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
