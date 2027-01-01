@@ -5,7 +5,7 @@ import {generateKeyPairSync,verify} from "node:crypto";
 import {IDL as I} from "@icp-sdk/core/candid";
 import {Ed25519KeyIdentity} from "@icp-sdk/core/identity";
 import {identityFromPem} from "../../../scripts/prod-connection-check.mjs";
-import {guard,signer,upgrade,windowRun,bindings} from "./governor.mjs";
+import {capacity,guard,signer,upgrade,windowRun,bindings} from "./governor.mjs";
 import {hash,ledger,sweep,endpoints} from "./evidence.mjs";
 import {target} from "./maintenance.mjs";
 import pins from "./payout-rehearsal.json" with {type:"json"};
@@ -141,4 +141,22 @@ test("check the scheduled sweep before the unsigned probe and block missing evid
   assert.equal(last,401);
   await assert.rejects(windowRun(io,true),/No recent scheduled sweep/);
   assert.deepEqual(state.writes,[]);
+});
+
+test("capacity reads only the pinned marketplace and refuses missing evidence",async()=>{
+  const fake=(_idl,options)=>({proxy:async req=>{
+    assert.equal(options.canisterId,"s53an-5aaaa-aaac5-aaaaa-cai");
+    assert.equal(req.method,"canister_status");
+    assert.equal(req.cycles,0n);
+    assert.equal(req.canister_id.toText(),"aaaaa-aa");
+    const [payload]=I.decode([I.Record({canister_id:I.Principal})],req.args);
+    assert.equal(payload.canister_id.toText(),target);
+    const status=I.Record({memory_size:I.Nat,cycles:I.Nat,idle_cycles_burned_per_day:I.Nat,
+      settings:I.Record({wasm_memory_limit:I.Nat,freezing_threshold:I.Nat}),extra:I.Text});
+    return {Ok:{result:I.encode([status],[{memory_size:100n,cycles:2n**60n,
+      idle_cycles_burned_per_day:10n,settings:{wasm_memory_limit:500n,freezing_threshold:30n},extra:"omit"}])}};
+  }});
+  assert.deepEqual(await capacity({},fake),{memoryBytes:"100",cycles:String(2n**60n),
+    dailyIdleBurn:"10",wasmLimit:"500",freezeSeconds:"30"});
+  await assert.rejects(capacity({},()=>({proxy:async()=>({Err:null})})));
 });
