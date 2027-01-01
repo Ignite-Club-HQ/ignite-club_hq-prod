@@ -10,6 +10,10 @@ Ordinary public checkout and settlement reporting remain available.
 Both routes require a separate successful signing check for the same route
 and production commit. Confirm that the engine supports snapshots, has room
 for a fresh snapshot and has a reviewed retention plan before maintenance.
+Snapshot calls use direct ICP management ingress with the pinned marketplace
+as effective target and the existing certified governor as controller. The
+engine proxy does not relay snapshots. Never change protection or controllers
+to resolve a rejected preflight. Listing alone does not prove creation.
 The signing check lists snapshots without creating any. After pause, the
 upgrade takes a new snapshot, checks its ID, timestamp and size against a
 second inventory and records only a hashed ID and metadata. No snapshot is
