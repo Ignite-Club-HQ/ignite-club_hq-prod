@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useCallback, useEffect, useState } from "react";
 import { withFeatureBackend } from "@/live/featureRouter";
 import {
   market,
@@ -40,9 +42,9 @@ export function SponsorshipFees() {
   const [min, setMin] = useState("");
   const [max, setMax] = useState("");
   const [payments, setPayments] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [message, setMessage] = useState("");
-  async function refresh(input?: FeePolicy) {
+  const refresh = useCallback(async (input?: FeePolicy) => {
     setBusy(true);
     setMessage("");
     try {
@@ -66,7 +68,10 @@ export function SponsorshipFees() {
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
   const draft: FeePolicy = {
     bps: parse(rate),
     minimum: parse(min),
@@ -84,22 +89,16 @@ export function SponsorshipFees() {
     (draft.bps !== 0n || !draft.minimum);
   const fee = serviceFee(70000n, draft);
   return (
-    <details
-      className="rounded-xl border p-3"
-      onToggle={(e) => {
-        if (e.currentTarget.open && !policy && !busy) void refresh();
-      }}
-    >
-      <summary className="cursor-pointer font-semibold">
-        Sponsorship fees
-      </summary>
+    <>
       {busy && <p role="status">Checking settings…</p>}
       <p role="status">{message}</p>
       {!policy && !busy && (
-        <button onClick={() => void refresh()}>Reload</button>
+        <Button variant="outline" onClick={() => void refresh()}>
+          Reload
+        </Button>
       )}
       {policy && (
-        <fieldset disabled={busy} className="space-y-3 pt-3">
+        <fieldset disabled={busy} className="min-w-0 space-y-4">
           <p>Current settings · {description(policy)}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             {(
@@ -111,11 +110,11 @@ export function SponsorshipFees() {
             ).map(([label, value, set]) => (
               <label key={label}>
                 {label}
-                <input
-                  className="block w-full rounded-md border bg-background p-2"
+                <Input
+                  className="mt-1"
                   value={value}
                   inputMode="decimal"
-                  placeholder="No cap"
+                  placeholder={label === "Maximum (AUD)" ? "No cap" : undefined}
                   onChange={(e) => set(e.target.value)}
                 />
               </label>
@@ -149,8 +148,8 @@ export function SponsorshipFees() {
               cannot exceed the cap.
             </p>
           )}
-          <button
-            className="rounded-lg bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50"
+          <Button
+            className="w-full sm:w-auto"
             disabled={!valid || description(policy) === description(draft)}
             onClick={() => {
               if (
@@ -162,7 +161,7 @@ export function SponsorshipFees() {
             }}
           >
             Save changes
-          </button>
+          </Button>
           <details>
             <summary>Change history</summary>
             {history.length === 0 && <p>No changes yet.</p>}
@@ -175,6 +174,6 @@ export function SponsorshipFees() {
           </details>
         </fieldset>
       )}
-    </details>
+    </>
   );
 }

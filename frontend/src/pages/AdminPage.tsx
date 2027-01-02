@@ -1,9 +1,8 @@
-import { SponsorshipFees } from "@/components/sponsor/SponsorshipFees";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { useNavigate } from "react-router-dom";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Ticket, CreditCard, MessageSquare, UserCog, FileArchive, BarChart3, Megaphone, Bell, Settings, FileText, Smartphone, Send, Activity, KeyRound, Sparkles, Paperclip, TrendingUp, Image as ImageIcon, Bug, RotateCcw, Globe2 } from "lucide-react";
+import { ArrowLeft, Percent, Ticket, CreditCard, MessageSquare, UserCog, FileArchive, BarChart3, Megaphone, Bell, Settings, FileText, Smartphone, Send, Activity, KeyRound, Sparkles, Paperclip, TrendingUp, Image as ImageIcon, Bug, RotateCcw, Globe2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { ChevronRight } from "lucide-react";
@@ -199,7 +198,6 @@ function SupabaseAdminPage() {
             <CardDescription>Global app management tools</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
-            {isIcp && <SponsorshipFees />}
             <AdminMenuItem
               icon={Ticket}
               label="Manage Promo Codes"
@@ -240,6 +238,14 @@ function SupabaseAdminPage() {
               description="Backup and restore club data"
               onClick={() => navigate("/admin/backups")}
             />
+            {isIcp && (
+              <AdminMenuItem
+                icon={Percent}
+                label="Sponsorship Fees"
+                description="Manage marketplace commission and checkout"
+                onClick={() => navigate("/admin/sponsorship-fees")}
+              />
+            )}
             <AdminMenuItem
               icon={BarChart3}
               label="Sponsor Analytics"
