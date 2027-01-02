@@ -46,3 +46,11 @@ it("previews capped fees, warns for free promotions and requires confirmation", 
     confirm.mockRestore();
   }
 });
+
+it("never offers a default rate or save action when fee settings are unavailable", async () => {
+  actor.fee_history.mockRejectedValueOnce(new Error("Method unavailable"));
+  const view = render(<SponsorshipFees />);
+  await view.findByText(/Fee editing is unavailable/);
+  expect(view.queryByText("Save changes")).toBeNull();
+  expect(view.queryByText(/Sponsor pays/)).toBeNull();
+});
