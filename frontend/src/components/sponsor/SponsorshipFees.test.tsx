@@ -22,7 +22,6 @@ it("previews capped fees, warns for free promotions and requires confirmation", 
     .mockReturnValueOnce(true);
   try {
     render(<SponsorshipFees />);
-    fireEvent.click(screen.getByText("Sponsorship fees"));
     await screen.findByText(/Sponsor pays A\$770.00/);
     const change = (label: RegExp, value: string) =>
       fireEvent.change(screen.getByLabelText(label), { target: { value } });

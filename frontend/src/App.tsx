@@ -138,6 +138,7 @@ const ClubRewardsPage = lazyWithRetry(() => import("./pages/ClubRewardsPage"));
 const ClubNewsPage = lazyWithRetry(() => import("./pages/ClubNewsPage"));
 const ClubNewsPostPage = lazyWithRetry(() => import("./pages/ClubNewsPostPage"));
 const ClubRewardsReportPage = lazyWithRetry(() => import("./pages/ClubRewardsReportPage"));
+const SponsorshipFeesPage = lazyWithRetry(() => import("./pages/SponsorshipFeesPage"));
 const SponsorAnalyticsPage = lazyWithRetry(() => import("./pages/SponsorAnalyticsPage"));
 const ManageAdsPage = lazyWithRetry(() => import("./pages/ManageAdsPage"));
 const VideoGuideDownloadPage = lazyWithRetry(() => import("./pages/VideoGuideDownloadPage"));
@@ -694,6 +695,7 @@ const App = () => {
                   <Route path="/admin/users" element={<ManageUsersPage />} />
                   <Route path="/admin/temp-password" element={<AdminTempPasswordPage />} />
                   <Route path="/admin/backups" element={<ManageBackupsPage />} />
+                  <Route path="/admin/sponsorship-fees" element={<SponsorshipFeesPage />} />
                   <Route path="/admin/sponsor-analytics" element={<SponsorAnalyticsPage />} />
                   <Route path="/admin/ads" element={<ManageAdsPage />} />
                   <Route path="/admin/push-analytics" element={<PushAnalyticsPage />} />
