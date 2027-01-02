@@ -19,6 +19,7 @@ export type Listing = {
   state: string;
   club: string;
   offer: Offer;
+  fee: bigint;
 };
 export type Placement = {
   id: bigint;
@@ -38,7 +39,7 @@ interface Service {
     clubs: Principal[];
   }>;
   package_catalog(club: string): Promise<Listing[]>;
-  club_package(
+  club_package_net(
     club: string,
     id: bigint,
     revision: bigint,
@@ -58,7 +59,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     gross: n,
     days: n,
   });
-  const listing = I.Record({ id: n, revision: n, state: t, club: t, offer });
+  const listing = I.Record({ id: n, revision: n, state: t, club: t, offer, fee:n });
   const ad = I.Record({
     id: n,
     revision: n,
@@ -76,7 +77,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
       ["query"],
     ),
     package_catalog: I.Func([t], [I.Vec(listing)], []),
-    club_package: I.Func(
+    club_package_net: I.Func(
       [t, n, n, I.Variant({ create: offer, edit: offer, withdraw: I.Null })],
       [listing],
       [],

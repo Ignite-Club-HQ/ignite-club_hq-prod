@@ -46,6 +46,35 @@ existing payout release, private requests, retained financial records and
 a pending request across a local snapshot restore and recovery upgrades. Address remapping exercises the
 OpenCloud-only checks locally. No Stripe payment is executed.
 
+## Sponsor-paid fee rollout
+
+Use the worker from the same change. Preserve the connected-account webhook
+for historical direct charges. Before enabling new pricing, configure a separate
+Stripe **platform account** webhook at the existing worker URL with the final
+path segment changed from `connect` to `destination`. Use the same event set
+as `connect-endpoint.json` with connected-account events off. Store its unique
+signing secret in Supabase as `IGNITE_DESTINATION_WEBHOOK_SECRET`. Do not
+configure live secrets in Dev. The unsigned release probe expects 400 after
+configuration. This does not prove signed delivery. Verify delivery, platform
+fee liability, transfer capability, GST treatment, terms and dispute handling
+before the pilot. Keep both endpoints until all legacy obligations are resolved.
+
+New clients use `club_package_net` with the club amount in cents. Deploy the
+canister and clients in a coordinated window. Stale write calls reject. An
+edit requires review and recalculates the total. Existing listings and orders
+keep their old quotes until repriced. Check the catalogue before reopening.
+
+The minimum A$1 club amount implies a fee of at least ten cents. Calculating
+10% of the all-in total therefore always differs from calculating 10% of
+the club amount by at least one cent. The worker requires exactly one match.
+Do not change these bounds or rates without versioning the stored contract.
+
+For an A$700 package verify a single A$770 platform charge, A$70 application
+fee, A$700 club balance credit and processing fees debited to Ignite. Verify
+the actual bank payout separately. A full refund must reverse the transfer
+and return the fee. Check both balances. Processing costs may not be returned.
+Do not auto-retry or mark a refund complete on missing evidence.
+
 ## Release order
 
 1. Review both Dev changes and their complete promotion diffs. Confirm the

@@ -36,7 +36,7 @@ vi.mock("@/live/features/marketplace", async (original) => ({
     can_enter: async () => true,
     active_placements: m.placements,
     package_catalog: async () => [],
-    club_package: m.save,
+    club_package_net: m.save,
   }),
 }));
 const ad: Placement = {
@@ -96,9 +96,10 @@ it("excludes inactive, duplicate and wrong-club rows, and player-only viewers", 
 it("submits a tier and integer cents from the app manager", async () => {
   mount(true);
   await screen.findByText(/Verified Co/);
-  fireEvent.change(screen.getByLabelText("Price (AUD)"), {
+  fireEvent.change(screen.getByLabelText("Club amount (AUD)"), {
     target: { value: "125.05" },
   });
+  expect(screen.getByText(/Sponsor pays .*137.56.*125.05.*12.51/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("sport"), {
     target: { value: "Netball" },
   });

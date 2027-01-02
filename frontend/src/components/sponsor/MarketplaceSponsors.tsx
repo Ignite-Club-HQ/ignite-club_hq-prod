@@ -91,7 +91,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
         {
           supabase: unavailable,
           icp: async (ctx) =>
-            (await market(ctx)).club_package(
+            (await market(ctx)).club_package_net(
               club,
               item?.id ?? 0n,
               item?.revision ?? 0n,
@@ -160,7 +160,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
             .filter((l) => l.club === club && !l.offer.title.startsWith("Club · "))
             .map((l) => (
               <div key={String(l.id)} className="border-b py-2">
-                {l.offer.title} · {money(l.offer.gross)} ·{" "}
+                {l.offer.title} · Club {money(l.offer.gross - l.fee)} · Sponsor {money(l.offer.gross)} ·{" "}
                 {String(l.offer.days)} days · {l.state}
                 {["Review", "Available"].includes(l.state) && (
                   <div className="flex gap-4">
@@ -236,21 +236,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
                   />
                 </label>
               ))}
-              <label>
-                Price (AUD)
-                <input
-                  className={field}
-                  required
-                  name="price"
-                  inputMode="decimal"
-                  pattern="[0-9]{1,6}([.][0-9]{1,2})?"
-                  defaultValue={
-                    editing
-                      ? (Number(editing.offer.gross) / 100).toFixed(2)
-                      : ""
-                  }
-                />
-              </label>
+              <ClubPrice editing={editing} />
               <label>
                 Days
                 <input
@@ -287,4 +273,27 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
       )}
     </details>
   );
+}
+
+function ClubPrice({ editing }: { editing?: Listing }) {
+  const [price, setPrice] = useState(editing
+    ? (Number(editing.offer.gross - editing.fee) / 100).toFixed(2)
+    : "");
+  const [whole, fraction = ""] = price.split(".");
+  const cents = /^[0-9]{1,6}([.][0-9]{1,2})?$/.test(price)
+    ? BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0")) : 0n;
+  const fee = (cents + 5n) / 10n;
+  const valid = cents >= 100n && cents + fee <= 99999999n;
+  return <>
+    <label>Club amount (AUD)
+      <input className={field} required name="price" inputMode="decimal"
+        pattern="[0-9]{1,6}([.][0-9]{1,2})?" value={price}
+        onChange={e => setPrice(e.target.value)}
+        ref={input => { input?.setCustomValidity(valid ? "" : "Enter A$1 to A$909,090.90"); }} />
+    </label>
+    <p aria-live="polite">{valid
+      ? "Sponsor pays " + money(cents + fee) + " · Club receives " + money(cents) +
+        " · Ignite fee (10%) " + money(fee) + ". Ignite covers Stripe processing."
+      : "Enter A$1 to A$909,090.90 to see the sponsor total."}</p>
+  </>;
 }

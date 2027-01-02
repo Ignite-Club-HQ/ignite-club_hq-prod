@@ -21,7 +21,9 @@ const block = section(dev,"  // A connected business",orders)
 assert(!/testing\(|simulated\(|devRelay|IGNITE_DEV|testSubject/.test(block));
 assert(block.includes("x.verified and x.owner == user"));
 assert(block.includes("transient let remindersOn = false;"));
-const next = source.replace(section(source,reserve,orders),()=>block);
+const pricing = ["  func quote(", "  public query func published_packages("];
+const next = source.replace(section(source,reserve,orders),()=>block)
+  .replace(section(source,...pricing),()=>section(dev,...pricing));
 module.exports = {source,next};
 if(require.main===module) {
   const dir=process.argv[2];

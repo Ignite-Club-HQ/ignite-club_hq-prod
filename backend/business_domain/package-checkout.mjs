@@ -22,6 +22,7 @@ function payments(
     returnUrl,
     namespace,
     webhookSecret,
+    platformSecret,
     clock = Date.now,
   },
   live,
@@ -47,13 +48,19 @@ function payments(
     const order = await actor.sandbox_order(id);
     const s = await actor.sandbox_status(id);
     const l = order.listing;
+    // The immutable (gross, fee) pair identifies the pricing contract.
+    // For a minimum A$1 club amount the fee is >=10 cents, so the
+    // inclusive and additive rounded fees differ by at least one cent.
+    const base = l.offer.gross - l.fee;
+    const destination = base >= 100n && l.fee === (base + 5n) / 10n;
+    const legacy = l.offer.gross >= 100n && l.fee === (l.offer.gross + 5n) / 10n;
     const account = s.account || accountFor(l.club);
     if (
       !/^acct_[A-Za-z0-9]+$/.test(account) ||
       l.id !== id ||
       s.id !== id ||
       s.revision !== l.revision ||
-      l.fee !== (l.offer.gross + 5n) / 10n ||
+      destination === legacy ||
       l.fee <= 0n ||
       l.offer.gross <= l.fee ||
       l.offer.gross > 99999999n
@@ -65,11 +72,12 @@ function payments(
       l,
       account,
       ref: namespace + "-" + id + "-" + l.revision,
-      options: { stripeAccount: account },
+      destination,
+      options: destination ? {} : { stripeAccount: account },
     };
   }
   async function create(id) {
-    const { order, s, l, account, ref, options } = await context(id);
+    const { order, s, l, account, ref, options, destination } = await context(id);
     if (order.reference.length || !["Creating", "Reserved"].includes(s.state))
       throw Error("Already processed");
     const start = Number(order.created / 1000000000n);
@@ -82,6 +90,9 @@ function payments(
       throw Error("Operator reconciliation required");
     const seller = await stripe.accounts.retrieve(account);
     requireSeller(seller, account, l.club);
+    if (destination && (seller.capabilities?.transfers !== "active" ||
+        (live && (!/^whsec_[A-Za-z0-9]{16,}$/.test(platformSecret) || platformSecret === webhookSecret))))
+      throw Error("Destination payments not ready");
     await actor.begin_checkout(id, l.revision, account);
     const session = await stripe.checkout.sessions.create(
       {
@@ -96,12 +107,18 @@ function payments(
             quantity: 1,
             price_data: {
               currency: "aud",
-              unit_amount: Number(l.offer.gross),
+              unit_amount: Number(destination ? l.offer.gross - l.fee : l.offer.gross),
               product_data: { name: l.offer.title },
             },
           },
+          ...(destination ? [{
+            quantity: 1,
+            price_data: {currency:"aud", unit_amount:Number(l.fee),
+              product_data:{name:"Ignite service fee (10%)"}}
+          }] : []),
         ],
         payment_intent_data: {
+          ...(destination ? {transfer_data:{destination:account}} : {}),
           application_fee_amount: Number(l.fee),
           metadata: { package: ref },
         },
@@ -110,6 +127,10 @@ function payments(
     );
     if (
       session.livemode !== live ||
+      session.currency !== "aud" ||
+      session.amount_total !== Number(l.offer.gross) ||
+      session.client_reference_id !== ref ||
+      session.mode !== "payment" ||
       !sessionPattern.test(session.id) ||
       !session.url?.startsWith(
         "https://checkout.stripe.com/c/pay/" + session.id,
@@ -120,7 +141,7 @@ function payments(
   }
 
   async function reconcile(id) {
-    const { s, l, ref, options } = await context(id);
+    const { s, l, ref, options, account, destination } = await context(id);
     if (!sessionPattern.test(s.session)) throw Error("Missing checkout");
     const session = await stripe.checkout.sessions.retrieve(
       s.session,
@@ -153,6 +174,9 @@ function payments(
       intent.metadata?.package !== ref ||
       intent.amount_received !== session.amount_total ||
       intent.application_fee_amount !== Number(l.fee) ||
+      (destination && (intent.transfer_data?.destination !== account ||
+        (intent.transfer_data.amount != null && intent.transfer_data.amount !== session.amount_total) || charge?.transfer_data?.destination !== account ||
+        !charge.transfer)) ||
       charge?.livemode !== live ||
       !charge.paid ||
       charge.payment_intent !== intent.id ||
@@ -165,8 +189,8 @@ function payments(
     if (
       fee.livemode !== live ||
       fee.id !== charge.application_fee ||
-      fee.charge !== charge.id ||
-      fee.account !== options.stripeAccount ||
+      (destination ? fee.originating_transaction ?? fee.charge : fee.charge) !== charge.id ||
+      fee.account !== account ||
       fee.amount !== Number(l.fee) ||
       fee.currency !== "aud"
     )
@@ -187,7 +211,7 @@ function payments(
 
   async function refundApproved(id) {
     const charge = await reconcile(id);
-    const { s, ref, options } = await context(id);
+    const { s, ref, options, destination } = await context(id);
     if (
       !charge ||
       s.state !== "Refund approved" ||
@@ -196,19 +220,20 @@ function payments(
     )
       throw Error("Explicit full refund approval required");
     await stripe.refunds.create(
-      { charge: charge.id, refund_application_fee: true },
+      { charge: charge.id, refund_application_fee: true, ...(destination ? {reverse_transfer:true} : {}) },
       { ...options, idempotencyKey: ref + "-refund" },
     );
     await reconcile(id);
   }
 
-  async function webhook(rawBody, signature) {
+  async function webhook(rawBody, signature, platform = false) {
+    if (platform && (!platformSecret || platformSecret === webhookSecret)) throw Error("Missing platform secret");
     const event = await stripe.webhooks.constructEventAsync(
       rawBody,
       signature,
-      webhookSecret,
+      platform ? platformSecret : webhookSecret,
     );
-    if (event.livemode !== live || !event.account)
+    if (event.livemode !== live || Boolean(event.account) === platform)
       throw Error("Connect event mode mismatch");
     const obj = event.data.object;
     const checkout = event.type.startsWith("checkout.session.");
@@ -218,7 +243,7 @@ function payments(
       ? await stripe.charges.retrieve(
           obj.charge,
           {},
-          { stripeAccount: event.account },
+          platform ? {} : { stripeAccount: event.account },
         )
       : obj;
     const ref = checkout
@@ -233,7 +258,7 @@ function payments(
     const ctx = await context(id);
     if (
       ctx.ref !== ref ||
-      ctx.account !== event.account ||
+      ctx.destination !== platform || (!platform && ctx.account !== event.account) ||
       (checkout && ctx.s.session !== source.id)
     )
       throw Error("Event mismatch");

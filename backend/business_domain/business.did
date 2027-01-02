@@ -200,7 +200,9 @@ type Businesses =
        url: text;
      });
    close_request: (id: nat, revision: nat, business: text) -> ();
-   club_package: (club: text, id: nat, revision: nat, action:
+   club_package: (_club: text, _id: nat, _revision: nat, _action:
+    PackageAction) -> (Listing);
+   club_package_net: (club: text, id: nat, revision: nat, action:
     PackageAction) -> (Listing);
    club_payout: (club: text, request: bool) ->
     (record {

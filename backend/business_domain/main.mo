@@ -974,12 +974,17 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   func quote(offer : Offer) : ?Nat {
     if (not validTitle(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
         offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
-        offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
-    // Preview only. Inclusive fee rounded half up in AUD cents.
+        offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 90_909_090) return null;
+    // Input is the club amount. Store the all-in total for every downstream reader.
     ?((offer.gross * 1000 + 5000) / 10000)
   };
 
-  public shared ({caller}) func club_package(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
+  // Stale forms supplied an all-inclusive price. Never reinterpret it as club proceeds.
+  public shared func club_package(_club : Text, _id : Nat, _revision : Nat, _action : PackageAction) : async Listing {
+    throw Error.reject("Refresh Ignite before changing sponsorship pricing")
+  };
+
+  public shared ({caller}) func club_package_net(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
     if (not pilot(caller)) throw Error.reject("Preview only");
     let start = epoch;
     switch action {
@@ -995,7 +1000,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
         let ?fee = quote(offer) else throw Error.reject("Invalid package");
         if (listings.size() >= 100 or listings.any(func(l) = l.club == club and blocksTier(l.id,l.state) and
           normal(l.offer.title) == normal(offer.title))) throw Error.reject("Duplicate or full");
-        {id=listings.size()+1; revision=1; club; name=profile.name; offer; fee; state="Review"}
+        {id=listings.size()+1; revision=1; club; name=profile.name; offer={offer with gross=offer.gross+fee}; fee; state="Review"}
       };
       case _ {
         let ?l = getListing(id,revision) else throw Error.reject("Refresh");
@@ -1004,7 +1009,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
           case (#edit(offer)) {
             if (listings.any(func(x) = x.id != id and x.club == club and blocksTier(x.id,x.state) and normal(x.offer.title) == normal(offer.title))) throw Error.reject("Duplicate tier");
             let ?fee = quote(offer) else throw Error.reject("Invalid package");
-            {l with offer; fee; name=profile.name; revision=revision+1; state="Review"}
+            {l with offer={offer with gross=offer.gross+fee}; fee; name=profile.name; revision=revision+1; state="Review"}
           };
           case _ ({l with revision=revision+1;state="Withdrawn"})
         }

@@ -130,6 +130,7 @@ test("no authenticated sweep is triggered and logs must be fresh and successful"
   assert(await sweep("fixture",now-1000,log(204,now*1000),now));
   await assert.rejects(sweep("fixture",now-1000,log(204,(now-2000)*1000),now));
   await assert.rejects(sweep("fixture",now-1000,log(503,now*1000),now));
+  await assert.rejects(endpoints(async url=>({status:url.endsWith("/destination")?503:url.endsWith("/sweep")?401:400})),/Unexpected worker gate/);
   await endpoints(async(url,options)=>{
     assert(!options.headers && !options.body);
     return {status:url.endsWith("/sweep")?401:400};

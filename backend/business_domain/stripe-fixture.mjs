@@ -2,18 +2,22 @@
 // The SDK instance is used only for its local webhook utilities.
 import SDK from "stripe";
 import { sandboxPayments } from "./package-checkout.mjs";
-export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
+export function fixture(actor, clock, {club = "old", revision = 4, base = 10005, legacy = false} = {}) {
   const account = "acct_dev",
     key = "sk_test_mock",
     webhookSecret = "whsec_offline_fixture";
   const webhooks = new SDK(key).webhooks;
+  const platformSecret = "whsec_platformfixture";
+  const commission = Math.floor((base + 5) / 10);
+  const total = legacy ? base : base + commission;
   const charge = {
+    ...(!legacy && { transfer:"tr_fixture", transfer_data:{destination:account} }),
     id: "ch_test",
     livemode: false,
     paid: true,
     payment_intent: "pi_1",
     currency: "aud",
-    amount: 10005,
+    amount: total,
     amount_refunded: 0,
     application_fee: "fee_1",
     disputed: false,
@@ -23,7 +27,7 @@ export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
     livemode: false,
     account,
     charge: charge.id,
-    amount: 1001,
+    amount: commission,
     currency: "aud",
     amount_refunded: 0,
   };
@@ -36,15 +40,16 @@ export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
     client_reference_id: ref,
     payment_status: "unpaid",
     status: "open",
-    amount_total: 10005,
+    amount_total: total,
     currency: "aud",
     payment_intent: {
+      ...(!legacy && {transfer_data:{destination:account}}),
       id: "pi_1",
       livemode: false,
       status: "succeeded",
       currency: "aud",
-      amount_received: 10005,
-      application_fee_amount: 1001,
+      amount_received: total,
+      application_fee_amount: commission,
       metadata: { package: ref },
       latest_charge: charge,
     },
@@ -56,7 +61,7 @@ export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
     charges_enabled: true,
     payouts_enabled: true,
     details_submitted: true,
-    capabilities: { card_payments: "active" },
+    capabilities: { card_payments: "active", transfers:"active" },
   };
   class Stripe {
     webhooks = webhooks;
@@ -84,7 +89,7 @@ export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
     clock,
     Stripe,
     key,
-    webhookSecret,
+    webhookSecret, platformSecret,
     accounts: new Map([[club, account]]),
     namespace: "dev",
     returnUrl: "https://example.invalid/business/preview",
@@ -94,16 +99,16 @@ export function fixture(actor, clock, {club = "old", revision = 4} = {}) {
     const payload = JSON.stringify({
       object: "event",
       type: "checkout.session.completed",
-      account,
+      ...(legacy && {account}),
       livemode: false,
       data: { object: session },
       ...overrides,
     });
     const header = webhooks.generateTestHeaderString({
       payload,
-      secret: webhookSecret,
+      secret: legacy ? webhookSecret : platformSecret,
     });
-    return worker.webhook(Buffer.from(payload), header);
+    return worker.webhook(Buffer.from(payload), header, !legacy);
   }
   return { config, event, worker, session, charge, fee, requests, seller };
 }
