@@ -41,8 +41,7 @@ export default function SponsorshipFeesPage() {
           <CardHeader>
             <CardTitle className="text-lg">Marketplace commission</CardTitle>
             <CardDescription>
-              The website shows sponsors the club price plus the Ignite fee. The
-              club receives its full price.
+              Manage fees for sponsorship packages sold on the website.
             </CardDescription>
           </CardHeader>
           <CardContent>

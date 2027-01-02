@@ -63,7 +63,7 @@ export function SponsorshipFees() {
       setPolicy(undefined);
       setHistory([]);
       setMessage(
-        "Could not confirm settings. Check fee administrator access and reload before retrying.",
+        "Fee editing is unavailable. The marketplace must support fee settings and your account needs fee administrator access.",
       );
     } finally {
       setBusy(false);
@@ -99,6 +99,7 @@ export function SponsorshipFees() {
       )}
       {policy && (
         <fieldset disabled={busy} className="min-w-0 space-y-4">
+          <p>The website adds the Ignite fee to the club price.</p>
           <p>Current settings · {description(policy)}</p>
           <div className="grid gap-3 sm:grid-cols-3">
             {(
