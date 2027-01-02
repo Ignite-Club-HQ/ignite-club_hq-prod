@@ -17,7 +17,7 @@ export const workerIdl = ({ IDL: I }) => {
     club: t,
     offer: I.Record({ title: t, gross: n }),
   });
-  const order = I.Record({ listing, created: I.Int, reference: I.Opt(t) });
+  const order = I.Record({ destination:I.Opt(I.Bool), listing, created: I.Int, reference: I.Opt(t) });
   return I.Service({
     attest_destinations: I.Func([I.Vec(I.Tuple(t, t))], [], []),
     marketplace_status: I.Func(

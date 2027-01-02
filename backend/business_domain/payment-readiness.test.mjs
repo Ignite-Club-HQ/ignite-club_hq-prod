@@ -16,7 +16,7 @@ test("only a matching payment-ready club is attested", async () => {
   const accounts = destinations('{"alpha":"acct_A","beta":"acct_B","gamma":"acct_C"}');
   const stripe = {accounts:{retrieve:async id=>({
     id, metadata:{platform:"ignite",club_id:id==="acct_B"?"beta":"alpha"},
-    capabilities:{card_payments:"active"},details_submitted:true,
+    capabilities:{card_payments:"active",transfers:"active"},details_submitted:true,
     charges_enabled:true,payouts_enabled:id!=="acct_B",
   })}};
   const actor = {attest_destinations:async pairs=>assert.deepEqual(pairs,[["alpha","acct_A"]])};
@@ -28,7 +28,7 @@ test("approved unfinished onboarding is pending, not a failed payment destinatio
   const accounts = destinations('{"alpha":"acct_A","beta":"acct_B"}');
   const seller = {id:"acct_A",metadata:{platform:"ignite",club_id:"alpha"},details_submitted:false};
   const ready = {id:"acct_B",metadata:{platform:"ignite",club_id:"beta"},details_submitted:true,
-    charges_enabled:true,payouts_enabled:true,capabilities:{card_payments:"active"}};
+    charges_enabled:true,payouts_enabled:true,capabilities:{card_payments:"active",transfers:"active"}};
   const actor = {attest_destinations: async pairs => assert.deepEqual(pairs,[["beta","acct_B"]])};
   const sweep = (candidate, grants=approvals) => refreshDestinations(actor,
     {accounts:{retrieve:async id=>id==="acct_B"?ready:candidate}},accounts,grants);

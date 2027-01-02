@@ -161,6 +161,20 @@ type Grant =
    pending: bool;
    role: Role;
  };
+type FeePolicy = 
+ record {
+   bps: nat;
+   maximum: opt nat;
+   minimum: nat;
+   payments: bool;
+   version: nat;
+ };
+type FeeChange = 
+ record {
+   at: int;
+   by: principal;
+   policy: FeePolicy;
+ };
 type Details = 
  record {
    amountMinor: nat;
@@ -200,8 +214,10 @@ type Businesses =
        url: text;
      });
    close_request: (id: nat, revision: nat, business: text) -> ();
-   club_package: (club: text, id: nat, revision: nat, action:
+   club_package: (_club: text, _id: nat, _revision: nat, _action:
     PackageAction) -> (Listing);
+   club_package_net: (club: text, id: nat, revision: nat, action:
+    PackageAction, expected: opt nat) -> (Listing);
    club_payout: (club: text, request: bool) ->
     (record {
        state: text;
@@ -223,6 +239,7 @@ type Businesses =
        mailConfigured: bool;
      }) query;
    expire_checkout: (id: nat, revision: nat, session: text) -> ();
+   fee_history: () -> (vec FeeChange);
    is_live: () -> (bool) query;
    issue_code: (id: text, code: text) -> (text);
    marketplace_status: () -> (record {
@@ -284,14 +301,23 @@ type Businesses =
    review_queue: () -> (vec Listing);
    rotate_mail_worker: ("service": principal) -> ();
    rotate_marketplace_worker: ("service": opt principal) -> ();
-   sandbox_order: (id: nat) -> (Order);
+   sandbox_order: (id: nat) ->
+    (record {
+       business: text;
+       created: int;
+       destination: opt bool;
+       listing: Listing;
+       reference: opt text;
+     });
    sandbox_queue: () -> (vec nat);
    sandbox_receipt: (id: nat, ref: text, gross: nat, fee: nat) -> ();
    sandbox_status: (id: nat) -> (Settlement);
    set_club_domains: (ids: vec principal) -> ();
+   set_fee_admins: (ids: vec principal) -> ();
    set_sandbox_worker: (worker: opt principal) -> ();
    settlement_log: (offset: nat) -> (vec Journal);
    sponsor_preferences: (id: text, update: opt Preferences) -> (Preferences);
+   sponsorship_fees: () -> (FeePolicy);
    start_registration: () -> ();
    trial_access: (token: text) -> (text);
    trial_manage: (action: variant {
@@ -304,6 +330,7 @@ type Businesses =
        entries: vec PassInfo;
        token: text;
      });
+   update_fees: (input: FeePolicy) -> (FeePolicy);
    workspace: (id: text, revision: nat, action: Action) -> (Workspace);
  };
 type Brand = 
