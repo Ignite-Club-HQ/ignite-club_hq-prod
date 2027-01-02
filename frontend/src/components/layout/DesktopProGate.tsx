@@ -3,7 +3,8 @@ import { mergeListsById } from "@/live/featureRouter";
 import { Capacitor } from "@capacitor/core";
 import { Smartphone, Sparkles } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
+import { useIsAppAdmin } from "@/hooks/useIsAppAdmin";
+import { useLocation, useMatch } from "react-router-dom";
 import { LogoImage } from "@/components/ui/logo-image";
 import { Button } from "@/components/ui/button";
 import { useUserHasAnyClubPro } from "@/hooks/useUserHasAnyClubPro";
@@ -181,6 +182,18 @@ function useUserProClubs(enabled: boolean) {
  * we render nothing (no lock).
  */
 export function DesktopProGate() {
+  // Platform administration is independent of the selected club's plan.
+  // Keep the role lookup scoped to this route tree and leave page permissions intact.
+  return useMatch("/admin/*") ? <AdminDesktopGate /> : <ClubDesktopGate />;
+}
+
+function AdminDesktopGate() {
+  const { isAppAdmin, isLoading, error } = useIsAppAdmin();
+  if (isAppAdmin && !isLoading && !error) return null;
+  return <ClubDesktopGate />;
+}
+
+function ClubDesktopGate() {
   const { activeThemeData, activeClubFilter, setActiveClubTheme } = useClubTheme();
   const activeClubId = activeClubFilter ?? null;
   const { pathname } = useLocation();
