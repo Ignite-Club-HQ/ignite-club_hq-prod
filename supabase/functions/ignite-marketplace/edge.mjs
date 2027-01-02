@@ -52,7 +52,7 @@ async function service(json, idl) {
   const agent = await HttpAgent.create({ identity, host });
   return Actor.createActor(idl, { agent, canisterId: id });
 }
-async function signedBody(req, stripe, secret) {
+async function signedBody(req, stripe, secret, platform) {
   const sig = req.headers.get("stripe-signature");
   if (!sig || !secret?.startsWith("whsec_") || !req.body) throw Error();
   const data = new Uint8Array(262144);
@@ -64,7 +64,7 @@ async function signedBody(req, stripe, secret) {
   }
   const raw = data.subarray(0, n);
   const event = await stripe.webhooks.constructEventAsync(raw, sig, secret);
-  if (!event.livemode || !event.account) throw Error();
+  if (!event.livemode || Boolean(event.account) === platform) throw Error();
   return { raw, sig };
 }
 import { provision, secretName, validSecret } from "./commission.mjs";
@@ -87,13 +87,13 @@ async function withVault(get, operation) {
 export async function handle(req, get, claim = consume) {
   if (req.method !== "POST") return reply(405);
   const action = new URL(req.url).pathname.split("/").pop();
-  if (!["check", "connect", "contact", "sweep", "mail-test", "preflight", "commission"].includes(action))
+  if (!["check", "connect", "destination", "contact", "sweep", "mail-test", "preflight", "commission"].includes(action))
     return reply(404);
   const project = get("SUPABASE_URL");
   if (project !== dev && project !== prod) return reply(403);
   try {
     if (action === "contact") return reply(await contact(req, get));
-    if (action !== "connect") {
+    if (action !== "connect" && action !== "destination") {
       const ticket = req.headers.get("x-ignite-ticket") || "";
       if (!/^[0-9a-f]{64}$/.test(ticket)) return reply(401);
       if (action === "mail-test") {
@@ -141,9 +141,12 @@ export async function handle(req, get, claim = consume) {
     const webhookSecret = release ? get("IGNITE_MARKETPLACE_WEBHOOK_SECRET") : saved?.secret;
     if (!validSecret(webhookSecret)) return reply(503);
     let payload;
-    if (action === "connect") {
+    const platformSecret = get("IGNITE_DESTINATION_WEBHOOK_SECRET");
+    const platform = action === "destination";
+    if (platform && (!validSecret(platformSecret) || platformSecret === webhookSecret)) return reply(503);
+    if (action === "connect" || platform) {
       try {
-        payload = await signedBody(req, stripe, webhookSecret);
+        payload = await signedBody(req, stripe, platform ? platformSecret : webhookSecret, platform);
       } catch {
         return reply(400);
       }
@@ -161,10 +164,10 @@ export async function handle(req, get, claim = consume) {
       accounts,
       namespace: "prod-" + id,
       returnUrl: "https://igniteclubhq.com/business",
-      webhookSecret,
+      webhookSecret, platformSecret,
     });
     await verifyPlatform(stripe);
-    if (payload) await worker.webhook(payload.raw, payload.sig);
+    if (payload) await worker.webhook(payload.raw, payload.sig, platform);
     else {
       const status = await actor.marketplace_status();
       if (!status.production || !status.open) return reply(503);

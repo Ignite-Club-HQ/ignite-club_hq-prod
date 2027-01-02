@@ -20,6 +20,7 @@ export async function refreshDestinations(actor, stripe, accounts, approvals = n
         continue;
       }
       requireSeller(seller, id, club);
+      if (seller.capabilities?.transfers !== "active") continue;
       ready.push([club, id]);
     } catch {
       continue;

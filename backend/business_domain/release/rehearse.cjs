@@ -60,8 +60,14 @@ async function run(pic, mapped) {
   await as(gov).review_brand({id:"1",name:profile.name,industry:profile.industry},true);
   await as(worker).attest_destinations([["old","acct_mock"]]);
   async function order(id,title) {
-    const draft=await as(seller).club_package("old",0n,0n,{create:{...offer,title}});
-    assert.equal(draft.fee,1001n);
+    const net = requests && id===4n;
+    const draft=await as(seller)[net?"club_package_net":"club_package"]("old",0n,0n,
+      {create:{...offer,title,gross:net?70000n:offer.gross}});
+    if(net) {
+      assert.equal(draft.offer.gross-draft.fee,70000n);
+      assert.equal(draft.offer.gross,77000n);
+    }
+    assert.equal(draft.fee,net?7000n:1001n);
     await as(gov).review_package(id,1n,true);
     await as(owner).reserve_package(id,2n,"1");
     await as(worker).begin_checkout(id,2n,"acct_mock");
@@ -133,11 +139,11 @@ async function run(pic, mapped) {
   await auth.setPro(false);
   assert.equal(await as(seller).package_pro("old"),false);
   assert.deepEqual(await a.active_placements("old"),[]);
-  await assert.rejects(a.club_package("old",0n,0n,{create:{...offer,title:"Bronze"}}),/Club Pro required/);
+  await assert.rejects(a[requests?"club_package_net":"club_package"]("old",0n,0n,{create:{...offer,title:"Bronze"}}),/Club Pro required/);
   await assert.rejects(as(owner).attest_destinations([["old","acct_mock"]]));
   await as(worker).attest_destinations([["old","acct_mock"]]);
   await order(4n,"Club · Newsletter");
-  await a.sandbox_receipt(4n,"cs_live_fixture4",10005n,1001n);
+  await a.sandbox_receipt(4n,"cs_live_fixture4",requests?77000n:10005n,requests?7000n:1001n);
   await auth.setPro(true);
   assert.deepEqual((await as(seller).active_placements("old")).map(x=>x.id),[1n,2n]);
   if(requests) {

@@ -904,7 +904,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     ignore await* admitted(seller);
     let user = await* admitted(buyer);
     let ?s = payment(id) else throw Error.reject("Unavailable");
-    if (epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
+    if (not policy.payments or epoch != start or not worker(caller) or s.revision != revision or club.name != o.listing.name or
         not pilot(seller) or not pilot(buyer) or not companies.any(func(c) = c.owner == user and c.id == o.business and approved(c) and reservedBrands.any(func(b) = b == (id,revision,brand(c)))))
       throw Error.reject("Refresh required");
     if (production and (not ready(o.listing.club) or not readyAccounts.any(func(pair) = pair.0 == o.listing.club and pair.1 == account))) throw Error.reject("Destination unavailable");
@@ -971,15 +971,53 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
   func writeListing(l : Listing) {
     listings := listings.map(func(x) = if (x.id == l.id) l else x)
   };
+  type FeePolicy = {bps:Nat; minimum:Nat; maximum:?Nat; payments:Bool; version:Nat};
+  type FeeChange = {policy:FeePolicy; by:Principal; at:Int};
+  var policy : FeePolicy = {bps=1000; minimum=0; maximum=null; payments=true; version=0};
+  var feeLog : [FeeChange] = [];
+  var feeAdmins : [Principal] = [];
+  // Listing IDs are never reused. Editing replaces the price before reservation only.
+  var destinationIds : [Nat] = [];
+  public shared ({caller}) func set_fee_admins(ids:[Principal]) : async () {
+    if (not caller.isController() or ids.size() > 10 or ids.any(func(p)=p.isAnonymous()))
+      throw Error.reject("Controller required");
+    feeAdmins := ids
+  };
+  func feeAdmin(p:Principal) : Bool { feeAdmins.any(func(x)=x==p) };
+  public shared func sponsorship_fees() : async FeePolicy { policy };
+  public shared ({caller}) func fee_history() : async [FeeChange] {
+    if (not feeAdmin(caller)) throw Error.reject("Fee administrator required");
+    feeLog
+  };
+  public shared ({caller}) func update_fees(input:FeePolicy) : async FeePolicy {
+    if (not feeAdmin(caller)) throw Error.reject("Fee administrator required");
+    if (input.version != policy.version) throw Error.reject("Refresh pricing");
+    if (input.bps > 10000 or input.minimum > 99999899 or (input.bps == 0 and input.minimum != 0))
+      throw Error.reject("Invalid rate or minimum");
+    switch (input.maximum) {
+      case (?cap) { if (cap < input.minimum or cap > 99999899) throw Error.reject("Invalid maximum") };
+      case null {}
+    };
+    policy := {input with version=policy.version+1};
+    feeLog := [{policy;by=caller;at=Time.now()}].concat(feeLog);
+    policy
+  };
   func quote(offer : Offer) : ?Nat {
     if (not validTitle(offer.title) or offer.title.size() > 100 or normal(offer.benefits) == "" or
         offer.benefits.size() > 1200 or offer.region.size() > 80 or offer.sport.size() > 80 or
         offer.days < 1 or offer.days > 730 or offer.gross < 100 or offer.gross > 99_999_999) return null;
-    // Preview only. Inclusive fee rounded half up in AUD cents.
-    ?((offer.gross * 1000 + 5000) / 10000)
+    // Input is the club amount. Store the all-in total for every downstream reader.
+    let amount = Nat.max(policy.minimum,(offer.gross * policy.bps + 5000) / 10000);
+    let fee = switch (policy.maximum) { case null amount; case (?cap) Nat.min(cap,amount) };
+    if (offer.gross + fee > 99_999_999) null else ?fee
   };
 
-  public shared ({caller}) func club_package(club : Text, id : Nat, revision : Nat, action : PackageAction) : async Listing {
+  // Stale forms supplied an all-inclusive price. Never reinterpret it as club proceeds.
+  public shared func club_package(_club : Text, _id : Nat, _revision : Nat, _action : PackageAction) : async Listing {
+    throw Error.reject("Refresh Ignite before changing sponsorship pricing")
+  };
+
+  public shared ({caller}) func club_package_net(club : Text, id : Nat, revision : Nat, action : PackageAction, expected : ?Nat) : async Listing {
     if (not pilot(caller)) throw Error.reject("Preview only");
     let start = epoch;
     switch action {
@@ -990,12 +1028,16 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     let profile = await* adminClub(club,caller);
     ignore await* admitted(caller);
     if (start != epoch or not pilot(caller)) throw Error.reject("Refresh");
+    switch action {
+      case (#withdraw) {};
+      case _ { if (expected != ?policy.version and not (expected == null and policy.version == 0)) throw Error.reject("Refresh pricing") }
+    };
     let next = switch action {
       case (#create(offer)) {
         let ?fee = quote(offer) else throw Error.reject("Invalid package");
         if (listings.size() >= 100 or listings.any(func(l) = l.club == club and blocksTier(l.id,l.state) and
           normal(l.offer.title) == normal(offer.title))) throw Error.reject("Duplicate or full");
-        {id=listings.size()+1; revision=1; club; name=profile.name; offer; fee; state="Review"}
+        {id=listings.size()+1; revision=1; club; name=profile.name; offer={offer with gross=offer.gross+fee}; fee; state="Review"}
       };
       case _ {
         let ?l = getListing(id,revision) else throw Error.reject("Refresh");
@@ -1004,7 +1046,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
           case (#edit(offer)) {
             if (listings.any(func(x) = x.id != id and x.club == club and blocksTier(x.id,x.state) and normal(x.offer.title) == normal(offer.title))) throw Error.reject("Duplicate tier");
             let ?fee = quote(offer) else throw Error.reject("Invalid package");
-            {l with offer; fee; name=profile.name; revision=revision+1; state="Review"}
+            {l with offer={offer with gross=offer.gross+fee}; fee; name=profile.name; revision=revision+1; state="Review"}
           };
           case _ ({l with revision=revision+1;state="Withdrawn"})
         }
@@ -1013,6 +1055,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     if (id == 0 and revision == 0 and next.revision == 1) listings := listings.concat([next])
     else if (next.revision > 1) writeListing(next)
     else throw Error.reject("Invalid creation");
+    if (next.state == "Review" and not destinationIds.any(func(x)=x==next.id)) destinationIds := destinationIds.concat([next.id]);
     sellers := sellers.filter(func(x) = x.0 != next.id).concat([(next.id,caller)]);
     next
   };
@@ -1209,7 +1252,7 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     let ?l = getListing(id,revision) else throw Error.reject("Refresh");
     let privateOffer = l.state == "Requested" and requests.any(func(r) =
       r.id == id and r.revision == revision and r.sponsor == brand(c) and recipient(r.key,l.club) == ?r.sponsor);
-    if (generation != epoch or (l.state != "Available" and not privateOffer) or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
+    if (not policy.payments or generation != epoch or (l.state != "Available" and not privateOffer) or not ready(l.club) or not pilot(caller)) throw Error.reject("Unavailable");
     if (not approved(c) or not validTitle(l.offer.title)) throw Error.reject("Sponsor or tier review required");
     if (privateOffer) requests := requests.filter(func(r) = r.id != id);
     let order : Order = {listing=l;business=c.id;created=Time.now();reference=null};
@@ -1238,10 +1281,10 @@ persistent actor class Businesses(identity : Principal, verifier : Principal) = 
     };
     sandboxWorker := worker
   };
-  public shared ({caller}) func sandbox_order(id : Nat) : async Order {
+  public shared ({caller}) func sandbox_order(id : Nat) : async (Order and {destination:?Bool}) {
     if (not worker(caller)) throw Error.reject("Worker required");
     let ?o = orders.find(func(x) = x.listing.id == id) else throw Error.reject("Unavailable");
-    o
+    {o with destination=if (destinationIds.any(func(x)=x==id)) ?true else null}
   };
   public shared ({caller}) func sandbox_receipt(id : Nat, ref : Text, gross : Nat, fee : Nat) : async () {
     if (not worker(caller)) throw Error.reject("Worker required");

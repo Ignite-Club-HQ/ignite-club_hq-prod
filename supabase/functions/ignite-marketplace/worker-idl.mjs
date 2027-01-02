@@ -17,7 +17,7 @@ export const workerIdl = ({ IDL: I }) => {
     club: t,
     offer: I.Record({ title: t, gross: n }),
   });
-  const order = I.Record({ listing, created: I.Int, reference: I.Opt(t) });
+  const order = I.Record({ destination:I.Opt(I.Bool), listing, created: I.Int, reference: I.Opt(t) });
   return I.Service({
     payout_requests: I.Func([], [I.Vec(I.Tuple(n, t, I.Principal))], []),
     payout_reply: I.Func([n, t, n], [], []),
