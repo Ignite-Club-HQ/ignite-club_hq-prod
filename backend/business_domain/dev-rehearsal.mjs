@@ -18,7 +18,7 @@ assert.equal(listing.offer.title,'Gold');
 assert.equal(listing.offer.gross,10005n);
 assert.equal(listing.fee,1001n);
 assert.equal(listing.revision,2n);
-const {worker,session,event,charge,fee,requests}=fixture(actor,Date.now,{club,revision:2});
+const {worker,session,event,charge,fee,requests}=fixture(actor,Date.now,{club,revision:2,legacy:true});
 const status=()=>actor.sandbox_status(1n);
 const before=await status();
 if(stage==='pay'){

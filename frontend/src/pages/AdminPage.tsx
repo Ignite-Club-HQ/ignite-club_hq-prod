@@ -1,3 +1,4 @@
+import { SponsorshipFees } from "@/components/sponsor/SponsorshipFees";
 import { readMembershipInScope } from "@/live/membershipRouting";
 import { useNavigate } from "react-router-dom";
 import { withFeatureBackend } from "@/live/featureRouter";
@@ -198,6 +199,7 @@ function SupabaseAdminPage() {
             <CardDescription>Global app management tools</CardDescription>
           </CardHeader>
           <CardContent className="space-y-2">
+            {isIcp && <SponsorshipFees />}
             <AdminMenuItem
               icon={Ticket}
               label="Manage Promo Codes"

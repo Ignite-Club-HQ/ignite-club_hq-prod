@@ -46,6 +46,46 @@ existing payout release, private requests, retained financial records and
 a pending request across a local snapshot restore and recovery upgrades. Address remapping exercises the
 OpenCloud-only checks locally. No Stripe payment is executed.
 
+## Sponsor-paid fee rollout
+
+Use the worker from the same change. Preserve the connected-account webhook
+for historical direct charges. Before enabling new pricing, configure a separate
+Stripe **platform account** webhook at the existing worker URL with the final
+path segment changed from `connect` to `destination`. Use the same event set
+as `connect-endpoint.json` with connected-account events off. Store its unique
+signing secret in Supabase as `IGNITE_DESTINATION_WEBHOOK_SECRET`. Do not
+configure live secrets in Dev. The unsigned release probe expects 400 after
+configuration. This does not prove signed delivery. Verify delivery, platform
+fee liability, transfer capability, GST treatment, terms and dispute handling
+before the pilot. Keep both endpoints until all legacy obligations are resolved.
+
+New clients use `club_package_net` with the club amount in cents. Deploy the
+canister and clients in a coordinated window. Stale write calls reject. An
+edit requires review and recalculates the total. Existing listings and orders
+keep their old quotes until repriced. Check the catalogue before reopening.
+
+Deploy the destination-aware worker and its Candid binding first. The
+ledger tags newly priced listings explicitly. Only untagged historical orders
+use the original two 10% formulas. Never roll back to a formula-only worker
+after enabling custom rates.
+
+A controller must set the complete list of approved Ignite super-admin app
+principals with set_fee_admins in each environment. Use the principal for
+the app origin, not a website principal. No one has access by default.
+Remove access here when revoking an app admin role. Verify a non-admin
+cannot read history or save changes. Open Admin → Sponsorship fees.
+The default is 1000 basis points, no floor or cap. Check 0% with zero
+minimum, a capped quote and a stale tab before piloting. The checkout
+switch is an additional gate. It cannot open a closed marketplace or
+cancel Stripe sessions already created. Keep settlement and refunds running.
+When no fee applies, omit Stripe application fee and fee refund parameters.
+
+At the default rate for an A$700 package verify a single A$770 platform charge, A$70 application
+fee, A$700 club balance credit and processing fees debited to Ignite. Verify
+the actual bank payout separately. A full refund must reverse the transfer
+and return the fee. Check both balances. Processing costs may not be returned.
+Do not auto-retry or mark a refund complete on missing evidence.
+
 ## Release order
 
 1. Review both Dev changes and their complete promotion diffs. Confirm the

@@ -21,7 +21,13 @@ const block = section(dev,"  // A connected business",orders)
 assert(!/testing\(|simulated\(|devRelay|IGNITE_DEV|testSubject/.test(block));
 assert(block.includes("x.verified and x.owner == user"));
 assert(block.includes("transient let remindersOn = false;"));
-const next = source.replace(section(source,reserve,orders),()=>block);
+const pricing = ["  func quote(", "  public query func published_packages("];
+const next = source.replace(section(source,reserve,orders),()=>block)
+  .replace(section(source,...pricing),()=>section(dev,"  type FeePolicy =",pricing[1]))
+  .replace("if (epoch != start or not worker(caller) or s.revision","if (not policy.payments or epoch != start or not worker(caller) or s.revision")
+  .replace(section(source,"  public shared ({caller}) func sandbox_order(","  public shared ({caller}) func sandbox_receipt("),
+    ()=>section(dev,"  public shared ({caller}) func sandbox_order(","  public shared ({caller}) func sandbox_receipt("));
+assert(next.includes("not policy.payments or epoch != start"));
 module.exports = {source,next};
 if(require.main===module) {
   const dir=process.argv[2];

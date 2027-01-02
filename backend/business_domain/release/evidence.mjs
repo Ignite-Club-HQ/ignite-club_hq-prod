@@ -28,7 +28,7 @@ export async function catalogue(actor){
   return digest((await actor.published_packages()).map(x=>[x.id,x.revision]));
 }
 export async function endpoints(request=fetch){
-  for(const [route,status] of [["contact",400],["connect",400],["sweep",401]]) {
+  for(const [route,status] of [["contact",400],["connect",400],["destination",400],["sweep",401]]) {
     const result=await request(worker+route,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000)});
     assert.equal(result.status,status,"Unexpected worker gate");
   }

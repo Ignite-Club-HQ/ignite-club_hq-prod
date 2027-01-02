@@ -104,6 +104,7 @@ export async function pilotReport(
     needsReview: 0,
     pending: 0,
     paidGrossCents: 0n,
+    clubShareCents: 0n,
     paidFeeCents: 0n,
     returnedCents: 0n,
     returnedFeeCents: 0n,
@@ -115,6 +116,7 @@ export async function pilotReport(
       case "Paid":
         sandbox.paid++;
         sandbox.paidGrossCents += r.gross;
+        sandbox.clubShareCents += r.gross - r.fee;
         sandbox.paidFeeCents += r.fee;
         break;
       case "Expired":
