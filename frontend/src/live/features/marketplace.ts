@@ -31,7 +31,17 @@ export type Placement = {
 };
 export type PackageAction =
   { create: Offer } | { edit: Offer } | { withdraw: null };
+export type FeePolicy = { bps:bigint; minimum:bigint; maximum:[] | [bigint]; payments:boolean; version:bigint };
+export function serviceFee(amount:bigint, policy:FeePolicy) {
+  const rounded = (amount * policy.bps + 5000n) / 10000n;
+  const fee = rounded < policy.minimum ? policy.minimum : rounded;
+  const cap = policy.maximum[0];
+  return cap !== undefined && fee > cap ? cap : fee;
+}
 interface Service {
+  sponsorship_fees(): Promise<FeePolicy>;
+  fee_history(): Promise<{policy:FeePolicy; by:Principal; at:bigint}[]>;
+  update_fees(input:FeePolicy): Promise<FeePolicy>;
   marketplace_status(): Promise<{production: boolean; open: boolean}>;
   can_enter(): Promise<boolean>;
   deployment_status(): Promise<{
@@ -44,6 +54,7 @@ interface Service {
     id: bigint,
     revision: bigint,
     action: PackageAction,
+    expected: [] | [bigint],
   ): Promise<Listing>;
   club_placements(club: string): Promise<Placement[]>;
   active_placements(club: string): Promise<Placement[]>;
@@ -68,7 +79,11 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     tier: t,
     ends: I.Int,
   });
+  const policy = I.Record({bps:I.Nat, minimum:I.Nat, maximum:I.Opt(I.Nat), payments:I.Bool, version:I.Nat});
   return I.Service({
+    sponsorship_fees:I.Func([], [policy], []),
+    fee_history:I.Func([], [I.Vec(I.Record({policy,by:I.Principal,at:I.Int}))], []),
+    update_fees:I.Func([policy],[policy],[]),
     marketplace_status: I.Func([], [I.Record({production:I.Bool,open:I.Bool})], []),
     can_enter: I.Func([], [I.Bool], []),
     deployment_status: I.Func(
@@ -78,7 +93,7 @@ export const marketplaceIdl: IDL.InterfaceFactory = ({ IDL: I }) => {
     ),
     package_catalog: I.Func([t], [I.Vec(listing)], []),
     club_package_net: I.Func(
-      [t, n, n, I.Variant({ create: offer, edit: offer, withdraw: I.Null })],
+      [t, n, n, I.Variant({ create: offer, edit: offer, withdraw: I.Null }), I.Opt(I.Nat)],
       [listing],
       [],
     ),

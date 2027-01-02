@@ -32,6 +32,7 @@ vi.mock("@/live/features/marketplace", async (original) => ({
   ...(await original<typeof import("@/live/features/marketplace")>()),
   businessId: "cqb7g-hyaaa-aaac5-aaera-cai",
   market: async () => ({
+    sponsorship_fees:async()=>({bps:1000n,minimum:0n,maximum:[],payments:true,version:0n}),
     marketplace_status: m.status,
     can_enter: async () => true,
     active_placements: m.placements,
@@ -120,7 +121,7 @@ it("submits a tier and integer cents from the app manager", async () => {
         benefits: "Signage",
         days: 365n,
       },
-    }),
+    }, [0n]),
   );
 });
 

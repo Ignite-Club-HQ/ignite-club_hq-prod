@@ -2,13 +2,13 @@
 // The SDK instance is used only for its local webhook utilities.
 import SDK from "stripe";
 import { sandboxPayments } from "./package-checkout.mjs";
-export function fixture(actor, clock, {club = "old", revision = 4, base = 10005, legacy = false} = {}) {
+export function fixture(actor, clock, {club = "old", revision = 4, base = 10005, feeOverride, legacy = false} = {}) {
   const account = "acct_dev",
     key = "sk_test_mock",
     webhookSecret = "whsec_offline_fixture";
   const webhooks = new SDK(key).webhooks;
   const platformSecret = "whsec_platformfixture";
-  const commission = Math.floor((base + 5) / 10);
+  const commission = feeOverride ?? Math.floor((base + 5) / 10);
   const total = legacy ? base : base + commission;
   const charge = {
     ...(!legacy && { transfer:"tr_fixture", transfer_data:{destination:account} }),
@@ -19,7 +19,7 @@ export function fixture(actor, clock, {club = "old", revision = 4, base = 10005,
     currency: "aud",
     amount: total,
     amount_refunded: 0,
-    application_fee: "fee_1",
+    application_fee: commission ? "fee_1" : null,
     disputed: false,
   };
   const fee = {
@@ -49,7 +49,7 @@ export function fixture(actor, clock, {club = "old", revision = 4, base = 10005,
       status: "succeeded",
       currency: "aud",
       amount_received: total,
-      application_fee_amount: commission,
+      application_fee_amount: commission || null,
       metadata: { package: ref },
       latest_charge: charge,
     },

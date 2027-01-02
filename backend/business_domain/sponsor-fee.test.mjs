@@ -3,14 +3,14 @@ import test from "node:test";
 import {fixture} from "./stripe-fixture.mjs";
 import {readFileSync} from "node:fs";
 
-function setup(base=70000,legacy=false) {
-  const fee=BigInt(Math.floor((base+5)/10));
+function setup(base=70000,legacy=false,feeOverride) {
+  const fee=BigInt(feeOverride ?? Math.floor((base+5)/10));
   const listing={id:1n,revision:4n,club:"old",fee,
     offer:{title:"Gold",gross:BigInt(base)+(legacy?0n:fee)}};
   const state={id:1n,revision:4n,account:"",state:"Reserved",version:0n};
   const actor={
     marketplace_status:async()=>({production:false}),
-    sandbox_order:async()=>({listing,created:0n,reference:[]}),
+    sandbox_order:async()=>({destination:feeOverride === undefined ? [] : [true],listing,created:0n,reference:[]}),
     sandbox_status:async()=>({...state}),
     begin_checkout:async(id,rev,account)=>Object.assign(state,{account,state:"Creating"}),
     bind_checkout:async(id,rev,session)=>Object.assign(state,{session,state:"Open"}),
@@ -23,7 +23,7 @@ function setup(base=70000,legacy=false) {
       if (refund===listing.offer.gross && returned===fee) state.state="Refunded";
     }
   };
-  return {...fixture(actor,()=>0,{base,legacy}),listing,state};
+  return {...fixture(actor,()=>0,{base,legacy,feeOverride}),listing,state};
 }
 
 test("AUD 700 club + 70 Ignite, platform bears processing and reverses the transfer on refund",async()=>{
@@ -84,4 +84,23 @@ test("bounds, half cents, invalid quotes, missing transfers and deployed worker 
   assert.equal(requests.length,0);
   assert.equal(readFileSync(new URL("./package-checkout.mjs",import.meta.url),"utf8"),
     readFileSync(new URL("../../supabase/functions/ignite-marketplace/package-checkout.mjs",import.meta.url),"utf8"));
+});
+
+test("policy marker overrides old fee formulas, including zero fees and refunds",async()=>{
+  for (const fee of [0,3500,7778,10500]) {
+    const {worker,requests,session,event,state}=setup(70000,false,fee);
+    await worker.create(1n);
+    const body=requests[0].body;
+    assert.equal(body.line_items.length,fee?2:1);
+    assert.equal(body.payment_intent_data.application_fee_amount,fee||undefined);
+    assert.equal(body.payment_intent_data.transfer_data.destination,"acct_dev");
+    session.status="complete";
+    session.payment_status="paid";
+    await event();
+    assert.equal(state.state,"Paid");
+    state.state="Refund approved";
+    await worker.refundApproved(1n);
+    assert.equal(requests[1].body.refund_application_fee,fee?true:undefined);
+    assert.equal(state.state,"Refunded");
+  }
 });

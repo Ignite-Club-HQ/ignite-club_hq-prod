@@ -64,12 +64,23 @@ canister and clients in a coordinated window. Stale write calls reject. An
 edit requires review and recalculates the total. Existing listings and orders
 keep their old quotes until repriced. Check the catalogue before reopening.
 
-The minimum A$1 club amount implies a fee of at least ten cents. Calculating
-10% of the all-in total therefore always differs from calculating 10% of
-the club amount by at least one cent. The worker requires exactly one match.
-Do not change these bounds or rates without versioning the stored contract.
+Deploy the destination-aware worker and its Candid binding first. The
+ledger tags newly priced listings explicitly. Only untagged historical orders
+use the original two 10% formulas. Never roll back to a formula-only worker
+after enabling custom rates.
 
-For an A$700 package verify a single A$770 platform charge, A$70 application
+A controller must set the complete list of approved Ignite super-admin app
+principals with set_fee_admins in each environment. Use the principal for
+the app origin, not a website principal. No one has access by default.
+Remove access here when revoking an app admin role. Verify a non-admin
+cannot read history or save changes. Open Admin → Sponsorship fees.
+The default is 1000 basis points, no floor or cap. Check 0% with zero
+minimum, a capped quote and a stale tab before piloting. The checkout
+switch is an additional gate. It cannot open a closed marketplace or
+cancel Stripe sessions already created. Keep settlement and refunds running.
+When no fee applies, omit Stripe application fee and fee refund parameters.
+
+At the default rate for an A$700 package verify a single A$770 platform charge, A$70 application
 fee, A$700 club balance credit and processing fees debited to Ignite. Verify
 the actual bank payout separately. A full refund must reverse the transfer
 and return the fee. Check both balances. Processing costs may not be returned.

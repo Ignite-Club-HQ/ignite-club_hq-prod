@@ -6,7 +6,7 @@ import { resolveAuthBackend } from "@/live/authBackendMode";
 import { withFeatureBackend } from "@/live/featureRouter";
 import { myLiveRoleGrants, isLiveClubPro } from "@/live/features/club";
 import {
-  market,
+  market, serviceFee, type FeePolicy,
   businessId,
   active,
   canDisplay,
@@ -54,6 +54,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
         ads: Placement[];
         catalog: Listing[];
         eligible: boolean;
+        policy?: FeePolicy;
         denied?: boolean;
       }>(
         "membership",
@@ -74,7 +75,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
               return { ads: [], catalog: [], eligible: false, denied: true };
             const ads = await placementRows(service, club, eligible, businessId);
             const catalog = manage ? await service.package_catalog(club) : [];
-            return { ads, catalog, eligible };
+            return { ads, catalog, eligible, policy:manage ? await service.sponsorship_fees() : undefined };
           },
         },
         { clubId: club },
@@ -95,7 +96,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
               club,
               item?.id ?? 0n,
               item?.revision ?? 0n,
-              action,
+              action, q.data?.policy ? [q.data.policy.version] : [],
             ),
         },
         { clubId: club },
@@ -236,7 +237,7 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
                   />
                 </label>
               ))}
-              <ClubPrice editing={editing} />
+              <ClubPrice policy={q.data?.policy} editing={editing} />
               <label>
                 Days
                 <input
@@ -275,25 +276,25 @@ function Placements({ club, manage }: { club: string; manage: boolean }) {
   );
 }
 
-function ClubPrice({ editing }: { editing?: Listing }) {
+function ClubPrice({ editing, policy }: { editing?: Listing; policy?:FeePolicy }) {
   const [price, setPrice] = useState(editing
     ? (Number(editing.offer.gross - editing.fee) / 100).toFixed(2)
     : "");
   const [whole, fraction = ""] = price.split(".");
   const cents = /^[0-9]{1,6}([.][0-9]{1,2})?$/.test(price)
     ? BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0")) : 0n;
-  const fee = (cents + 5n) / 10n;
-  const valid = cents >= 100n && cents + fee <= 99999999n;
+  const fee = policy ? serviceFee(cents, policy) : 0n;
+  const valid = !!policy && cents >= 100n && cents + fee <= 99999999n;
   return <>
     <label>Club amount (AUD)
       <input className={field} required name="price" inputMode="decimal"
         pattern="[0-9]{1,6}([.][0-9]{1,2})?" value={price}
         onChange={e => setPrice(e.target.value)}
-        ref={input => { input?.setCustomValidity(valid ? "" : "Enter A$1 to A$909,090.90"); }} />
+        ref={input => { input?.setCustomValidity(valid ? "" : "Enter at least A$1 and keep the total below A$1 million"); }} />
     </label>
     <p aria-live="polite">{valid
       ? "Sponsor pays " + money(cents + fee) + " · Club receives " + money(cents) +
-        " · Ignite fee (10%) " + money(fee) + ". Ignite covers Stripe processing."
-      : "Enter A$1 to A$909,090.90 to see the sponsor total."}</p>
+        " · Ignite fee " + money(fee) + ". Ignite covers Stripe processing."
+      : "Enter at least A$1 and keep the total below A$1 million to see the sponsor total."}</p>
   </>;
 }

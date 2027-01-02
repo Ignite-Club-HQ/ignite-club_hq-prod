@@ -48,12 +48,11 @@ function payments(
     const order = await actor.sandbox_order(id);
     const s = await actor.sandbox_status(id);
     const l = order.listing;
-    // The immutable (gross, fee) pair identifies the pricing contract.
-    // For a minimum A$1 club amount the fee is >=10 cents, so the
-    // inclusive and additive rounded fees differ by at least one cent.
+    // The ledger pins the route. Only pre-policy records use the historical formulas.
+    const marked = order.destination?.[0] === true;
     const base = l.offer.gross - l.fee;
-    const destination = base >= 100n && l.fee === (base + 5n) / 10n;
-    const legacy = l.offer.gross >= 100n && l.fee === (l.offer.gross + 5n) / 10n;
+    const destination = base >= 100n && (marked || l.fee === (base + 5n) / 10n);
+    const legacy = !marked && l.offer.gross >= 100n && l.fee === (l.offer.gross + 5n) / 10n;
     const account = s.account || accountFor(l.club);
     if (
       !/^acct_[A-Za-z0-9]+$/.test(account) ||
@@ -61,7 +60,7 @@ function payments(
       s.id !== id ||
       s.revision !== l.revision ||
       destination === legacy ||
-      l.fee <= 0n ||
+      l.fee < 0n ||
       l.offer.gross <= l.fee ||
       l.offer.gross > 99999999n
     )
@@ -111,15 +110,15 @@ function payments(
               product_data: { name: l.offer.title },
             },
           },
-          ...(destination ? [{
+          ...(destination && l.fee ? [{
             quantity: 1,
             price_data: {currency:"aud", unit_amount:Number(l.fee),
-              product_data:{name:"Ignite service fee (10%)"}}
+              product_data:{name:"Ignite service fee"}}
           }] : []),
         ],
         payment_intent_data: {
           ...(destination ? {transfer_data:{destination:account}} : {}),
-          application_fee_amount: Number(l.fee),
+          ...(l.fee ? {application_fee_amount: Number(l.fee)} : {}),
           metadata: { package: ref },
         },
       },
@@ -173,7 +172,7 @@ function payments(
       intent.currency !== "aud" ||
       intent.metadata?.package !== ref ||
       intent.amount_received !== session.amount_total ||
-      intent.application_fee_amount !== Number(l.fee) ||
+      (intent.application_fee_amount ?? 0) !== Number(l.fee) ||
       (destination && (intent.transfer_data?.destination !== account ||
         (intent.transfer_data.amount != null && intent.transfer_data.amount !== session.amount_total) || charge?.transfer_data?.destination !== account ||
         !charge.transfer)) ||
@@ -182,17 +181,17 @@ function payments(
       charge.payment_intent !== intent.id ||
       charge.currency !== "aud" ||
       charge.amount !== session.amount_total ||
-      !charge.application_fee
+      Boolean(charge.application_fee) !== Boolean(l.fee)
     )
       throw Error("Unconfirmed package payment");
-    const fee = await stripe.applicationFees.retrieve(charge.application_fee);
-    if (
+    const fee = l.fee ? await stripe.applicationFees.retrieve(charge.application_fee) : null;
+    if (fee && (
       fee.livemode !== live ||
       fee.id !== charge.application_fee ||
       (destination ? fee.originating_transaction ?? fee.charge : fee.charge) !== charge.id ||
       fee.account !== account ||
       fee.amount !== Number(l.fee) ||
-      fee.currency !== "aud"
+      fee.currency !== "aud")
     )
       throw Error("Fee mismatch");
     if (s.state === "Open")
@@ -203,7 +202,7 @@ function payments(
       version,
       s.session,
       BigInt(charge.amount_refunded),
-      BigInt(fee.amount_refunded),
+      BigInt(fee?.amount_refunded ?? 0),
       Boolean(charge.disputed),
     );
     return charge;
@@ -220,7 +219,7 @@ function payments(
     )
       throw Error("Explicit full refund approval required");
     await stripe.refunds.create(
-      { charge: charge.id, refund_application_fee: true, ...(destination ? {reverse_transfer:true} : {}) },
+      { charge: charge.id, ...(charge.application_fee ? {refund_application_fee:true} : {}), ...(destination ? {reverse_transfer:true} : {}) },
       { ...options, idempotencyKey: ref + "-refund" },
     );
     await reconcile(id);
